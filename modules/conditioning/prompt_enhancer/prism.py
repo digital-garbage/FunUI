@@ -1,0 +1,264 @@
+"""Ternary GGUF models (Ternary Bonsai and the like), run by PrismML's own llama.cpp.
+
+Their weight formats (PQ2_0, PTQ1_0, Q2_0) need the ternary kernels and Hadamard activation transforms of PrismML's fork, which the
+llama-cpp-python wheels do not carry. So for these files FunUI builds the fork's `llama-server` once (git, cmake, and the CUDA toolkit
+for a graphics card), starts it itself on a free local port, and talks to it over HTTP. Any other GGUF keeps the in-process path.
+
+The server is a child of ComfyUI: it ends with it, and when the model is unloaded.
+"""
+
+import atexit
+import base64
+import codecs
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.request
+
+from . import gguf
+from .gguf import Backend, find_projector, nvcc_version, toolkit_gaps, install_toolkit
+
+REPO = "https://github.com/PrismML-Eng/llama.cpp"
+BRANCH = "prism"
+#: File names of the formats the fork reads (and the family's own names): matched on the name, since the formats are not in the wheels to ask.
+NAMES = re.compile(r"pq2_0|ptq1_0|tq1_0|tq2_0|ternary|bonsai", re.IGNORECASE)
+MARKER = "<__media__>"             # what llama-server's multimodal prompts mark a picture with
+
+_RUNNING = []                      # the servers this process started
+
+
+def wants_prism(path) -> bool:
+    return bool(NAMES.search(os.path.basename(str(path))))
+
+
+def home() -> str:
+    from . import engine
+    return os.path.join(engine.models_dir(), "prism_llama")
+
+
+def server_exe(root=None) -> str:
+    root = root or home()
+    for sub in ("build/bin/llama-server", "build/bin/Release/llama-server.exe", "build/bin/llama-server.exe"):
+        if os.path.isfile(os.path.join(root, sub)):
+            return os.path.join(root, sub)
+    return ""
+
+
+def _run(args, say, what, cwd=None, env=None):
+    """A command with its lines going to `say`, so a long build does not look stuck. -> (success, last line)."""
+    proc = subprocess.Popen(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env={**os.environ, **(env or {})})
+    last = ""
+    for line in proc.stdout:
+        line = line.strip()
+        if line:
+            last = line
+            say(f"{what}: {line[:110]}")
+    return proc.wait() == 0, last
+
+
+def ensure_server(say=lambda text: None, cuda=False) -> str:
+    """-> the path of the fork's llama-server, built here once. Raises with the reason when it cannot be."""
+    root = home()
+    found = server_exe(root)
+    if found:
+        return found
+    for tool in ("git", "cmake"):
+        if shutil.which(tool) is None:
+            raise RuntimeError(f"{tool} is needed to build PrismML's llama.cpp for this model and was not found (apt install {tool})")
+    env = {}
+    flags = ["-DCMAKE_BUILD_TYPE=Release", "-DLLAMA_CURL=OFF"]
+    if cuda:
+        exe, version = nvcc_version()
+        if not exe:
+            say("engine: no CUDA toolkit (nvcc) was found, so PrismML's llama.cpp is built for the processor only (much slower)")
+        else:
+            gaps = toolkit_gaps(exe)
+            if gaps and not (install_toolkit(version, gaps, say) and not toolkit_gaps(exe)):
+                say(f"engine: the CUDA toolkit lacks {', '.join(n for n, _ in gaps)}: building for the processor only (much slower)")
+            else:
+                flags += ["-DGGML_CUDA=ON", "-DCMAKE_CUDA_COMPILER=" + exe]
+                env = {"CUDACXX": exe, "PATH": os.path.dirname(exe) + os.pathsep + os.environ.get("PATH", "")}
+    os.makedirs(os.path.dirname(root), exist_ok=True)
+    if not os.path.isdir(os.path.join(root, ".git")):
+        shutil.rmtree(root, ignore_errors=True)
+        say("engine: this model needs PrismML's llama.cpp: fetching it (once)")
+        done, last = _run(["git", "clone", "--depth", "1", "--branch", BRANCH, REPO, root], say, "fetching llama.cpp")
+        if not done:
+            raise RuntimeError(f"PrismML's llama.cpp could not be fetched ({last[:200]})")
+    say("engine: building PrismML's llama.cpp (llama-server): this takes a while, once")
+    done, last = _run(["cmake", "-B", "build", *flags], say, "configuring llama.cpp", cwd=root, env=env)
+    if not done:
+        raise RuntimeError(f"PrismML's llama.cpp could not be configured ({last[:200]})")
+    jobs = str(max(1, (os.cpu_count() or 2) - 1))
+    done, last = _run(["cmake", "--build", "build", "--target", "llama-server", "-j", jobs], say, "building llama.cpp", cwd=root, env=env)
+    found = server_exe(root)
+    if not done or not found:
+        raise RuntimeError(f"PrismML's llama.cpp could not be built ({last[:200]})")
+    return found
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _get(port, path, timeout=5):
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=timeout) as answer:
+        return json.loads(answer.read().decode("utf-8") or "{}")
+
+
+def start(exe, path, projector, cuda, context, say):
+    """-> (process, port) once the server answers: the model is loaded then."""
+    port = _free_port()
+    args = [exe, "-m", str(path), "--host", "127.0.0.1", "--port", str(port), "-c", str(int(context) or gguf.WORKING_WINDOW + gguf.ANSWER_HEADROOM),
+            "--jinja", "--no-webui", "-ngl", "99" if cuda else "0"]
+    if projector:
+        args += ["--mmproj", projector]
+    say(f"loading {os.path.basename(str(path))} in PrismML's llama.cpp")
+    proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    tail = []
+
+    def drain():
+        for line in proc.stdout:
+            tail.append(line.rstrip())
+            del tail[:-40]
+    threading.Thread(target=drain, daemon=True).start()
+    began = time.time()
+    while time.time() - began < 1800:
+        if proc.poll() is not None:
+            raise RuntimeError(f"PrismML's llama-server stopped while loading {os.path.basename(str(path))}: {' | '.join(tail[-6:])[:600]}")
+        try:
+            if _get(port, "/health", 3).get("status") in ("ok", None):
+                _RUNNING.append(proc)
+                return proc, port
+        except (urllib.error.URLError, OSError, ValueError):
+            pass
+        time.sleep(1.0)
+    proc.terminate()
+    raise RuntimeError("PrismML's llama-server did not finish loading in 30 minutes")
+
+
+@atexit.register
+def _stop_all():
+    for proc in _RUNNING:
+        if proc.poll() is None:
+            proc.terminate()
+
+
+class ServerBackend(Backend):
+    """A model held by the fork's llama-server. The engine uses it like the in-process one: the same chat template, pictures and streaming."""
+
+    funui_precision = "llama.cpp (Prism)"
+
+    def __init__(self, proc, port, path, projector=""):
+        self.proc, self.port, self.path = proc, port, str(path)
+        props = _get(port, "/props", 30)
+        self.chat_template = props.get("chat_template", "") or ""
+        self.name = os.path.basename(self.path)
+        self.device = "gguf"
+        self.lock = threading.Lock()
+        self.projector, self.handler, self.llm = projector, None, None
+        self._bos, self._eos = props.get("bos_token", "") or "", props.get("eos_token", "") or ""
+        self._marker = props.get("media_marker") or MARKER
+        self.window = int(((props.get("default_generation_settings") or {}).get("n_ctx")) or 0)
+
+    @property
+    def bos(self) -> str:
+        return self._bos
+
+    @property
+    def eos(self) -> str:
+        return self._eos
+
+    def marker(self) -> str:
+        return self._marker
+
+    def can_trim(self) -> bool:
+        return True                    # the server keeps its own cache of the start of the prompt
+
+    def close(self):
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(10)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+        if self.proc in _RUNNING:
+            _RUNNING.remove(self.proc)
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:              # noqa: BLE001 -- at exit the pieces may be gone already
+            pass
+
+    def text_stream(self, text, *, max_new_tokens, temperature, top_p, top_k, min_p, repetition_penalty, presence_penalty, seed, greedy,
+                    stops=(), cancel=None, stats=None, picture=None):
+        """Yield the model's text as it forms."""
+        prompt = {"prompt_string": text, "multimodal_data": [base64.b64encode(p).decode("ascii") for p in
+                                                             ([picture] if isinstance(picture, (bytes, bytearray)) else list(picture))]} if picture else text
+        body = {"prompt": prompt, "stream": True, "cache_prompt": True, "n_predict": int(max_new_tokens) if int(max_new_tokens) > 0 else -1,
+                "temperature": 0.0 if greedy or float(temperature) <= 0 else float(temperature), "top_p": float(top_p), "top_k": int(top_k),
+                "min_p": float(min_p), "repeat_penalty": float(repetition_penalty), "presence_penalty": float(presence_penalty),
+                "stop": list(stops), "seed": int(seed) if seed else -1, "special": True}
+        request = urllib.request.Request(f"http://127.0.0.1:{self.port}/completion", data=json.dumps(body).encode("utf-8"),
+                                         headers={"Content-Type": "application/json"})
+        count = 0
+        decoder = codecs.getincrementaldecoder("utf-8")("ignore")
+        try:
+            answer = urllib.request.urlopen(request, timeout=3600)
+        except urllib.error.HTTPError as exc:
+            raise ValueError(f"PrismML's llama-server refused the request: {exc.read().decode('utf-8', 'ignore')[:300]}") from exc
+        try:
+            for raw in answer:
+                if cancel is not None and cancel.is_set():
+                    if stats is not None:
+                        stats["why"] = "cancelled (stopped, or the page that asked went away)"
+                    break
+                line = raw.decode("utf-8", "ignore").strip()
+                if not line.startswith("data:"):
+                    continue
+                chunk = json.loads(line[5:].strip() or "{}")
+                piece = chunk.get("content", "")
+                if piece:
+                    count += 1
+                    if stats is not None:
+                        stats["steps"] = count
+                        stats["last"] = time.time()
+                        if count == 1:
+                            stats["first"] = stats["last"]
+                    yield piece
+                if chunk.get("stop"):
+                    if stats is not None:
+                        stats["prompt"] = int(chunk.get("tokens_evaluated") or 0)
+                        stats["cached"] = int(chunk.get("tokens_cached") or 0)
+                        if not count:
+                            stats["why"] = "the model ended its turn at once"
+                        elif chunk.get("stop_type") == "limit":
+                            stats["why"] = "the answer reached its length limit"
+                    break
+        finally:
+            answer.close()                  # closing the connection also stops the server's work on it
+        if stats is not None:
+            stats["tokens"] = count
+
+
+def load(path, *, cuda, context=0, say=lambda text: None):
+    """-> a ServerBackend for a ternary .gguf file (a projector file beside it is given to the server too, so it can see pictures)."""
+    exe = ensure_server(say, cuda)
+    projector = find_projector(path)
+    proc, port = start(exe, path, projector, cuda, context, say)
+    try:
+        backend = ServerBackend(proc, port, path, projector)
+    except Exception:
+        proc.terminate()
+        raise
+    say(f"engine: PrismML's llama.cpp loaded {os.path.basename(str(path))}" + (f" with {os.path.basename(projector)}" if projector else ""))
+    return backend

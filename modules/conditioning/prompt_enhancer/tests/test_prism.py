@@ -1,0 +1,101 @@
+"""Ternary GGUF files go to PrismML's llama-server. The server here is a small stand-in speaking the same HTTP, so the plumbing
+(start, wait for it, the template, streaming, stopping, closing) is what is tested, not the model."""
+
+import json
+import os
+import stat
+import sys
+import textwrap
+
+import pytest
+
+FAKE = textwrap.dedent('''\
+    #!{python}
+    import json, sys
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    args = sys.argv[1:]
+    port = int(args[args.index("--port") + 1])
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def do_GET(self):
+            body = json.dumps({{"status": "ok"}} if self.path == "/health" else
+                              {{"chat_template": "{{{{ messages[-1].content }}}}", "bos_token": "<s>", "eos_token": "</s>",
+                               "default_generation_settings": {{"n_ctx": 4096}}}}).encode()
+            self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+        def do_POST(self):
+            n = int(self.headers["Content-Length"]); req = json.loads(self.rfile.read(n))
+            self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
+            text = req["prompt"] if isinstance(req["prompt"], str) else req["prompt"]["prompt_string"]
+            for word in ("one ", "two ", "three"):
+                self.wfile.write(("data: " + json.dumps({{"content": word, "stop": False}}) + "\\n\\n").encode()); self.wfile.flush()
+            self.wfile.write(("data: " + json.dumps({{"content": "", "stop": True, "tokens_evaluated": len(text), "stop_type": "eos"}}) + "\\n\\n").encode())
+
+    HTTPServer(("127.0.0.1", port), H).serve_forever()
+''')
+
+
+@pytest.fixture
+def fake_server(tmp_path, monkeypatch):
+    from modules.conditioning.prompt_enhancer import prism
+    exe = tmp_path / "llama-server"
+    exe.write_text(FAKE.format(python=sys.executable))
+    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setattr(prism, "ensure_server", lambda say=None, cuda=False: str(exe))
+    return prism
+
+
+def test_only_the_ternary_formats_go_to_prism():
+    from modules.conditioning.prompt_enhancer import prism
+    assert prism.wants_prism("/m/Ternary-Bonsai-2-27B-Uncensored-Heretic-PTQ1_0.gguf") and prism.wants_prism("x-PQ2_0.gguf")
+    assert not prism.wants_prism("/m/Qwen3-8B-Q4_K_M.gguf")
+
+
+def test_a_ternary_file_is_loaded_through_the_server_and_streams(fake_server, tmp_path):
+    from modules.conditioning.prompt_enhancer import gguf
+    path = tmp_path / "Bonsai-PTQ1_0.gguf"
+    path.write_bytes(b"GGUF")
+    (tmp_path / "mmproj-Q8_0.gguf").write_bytes(b"GGUF")
+    model = gguf.load(str(path), cuda=False, say=lambda t: None)
+    try:
+        assert model.gguf and model.bos == "<s>" and model.eos == "</s>" and model.projector.endswith("mmproj-Q8_0.gguf")
+        assert model.render([{"role": "user", "content": "hello"}]).endswith("hello")
+        stats = {}
+        out = "".join(model.text_stream("write", max_new_tokens=10, temperature=0.7, top_p=0.9, top_k=20, min_p=0.0, repetition_penalty=1.0,
+                                        presence_penalty=0.0, seed=1, greedy=False, stops=["<|im_end|>"], stats=stats))
+        assert out == "one two three" and stats["steps"] == 3 and stats["prompt"] == len("write") and stats["tokens"] == 3
+        out = "".join(model.text_stream("write", max_new_tokens=10, temperature=0, top_p=1, top_k=0, min_p=0, repetition_penalty=1,
+                                        presence_penalty=0, seed=0, greedy=True, picture=b"png"))
+        assert out == "one two three"
+    finally:
+        model.close()
+    assert model.proc.poll() is not None
+
+
+def test_a_cancelled_request_stops_reading(fake_server, tmp_path):
+    import threading
+    from modules.conditioning.prompt_enhancer import gguf
+    path = tmp_path / "Bonsai-PQ2_0.gguf"
+    path.write_bytes(b"GGUF")
+    model = gguf.load(str(path), cuda=False, say=lambda t: None)
+    try:
+        cancel = threading.Event()
+        cancel.set()
+        stats = {}
+        assert "".join(model.text_stream("x", max_new_tokens=5, temperature=1, top_p=1, top_k=0, min_p=0, repetition_penalty=1,
+                                         presence_penalty=0, seed=0, greedy=False, cancel=cancel, stats=stats)) == ""
+        assert "cancelled" in stats["why"]
+    finally:
+        model.close()
+
+
+def test_a_server_that_dies_while_loading_says_why(tmp_path, monkeypatch):
+    from modules.conditioning.prompt_enhancer import gguf, prism
+    exe = tmp_path / "llama-server"
+    exe.write_text(f"#!{sys.executable}\nprint('unknown tensor type 40')\nraise SystemExit(1)\n")
+    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setattr(prism, "ensure_server", lambda say=None, cuda=False: str(exe))
+    path = tmp_path / "Bonsai-PTQ1_0.gguf"
+    path.write_bytes(b"GGUF")
+    with pytest.raises(RuntimeError, match="unknown tensor type 40"):
+        gguf.load(str(path), cuda=False, say=lambda t: None)

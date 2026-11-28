@@ -738,6 +738,9 @@ WORKING_WINDOW, ANSWER_HEADROOM = 32768, 8192
 def load(path, *, cuda, context=0, say=lambda text: None):
     """-> a Backend for the .gguf file `path` (the first part of a split model: llama.cpp finds the others beside it).
     A projector file beside it is loaded too, so the model can see pictures."""
+    from . import prism
+    if prism.wants_prism(path):                                     # a ternary format: only PrismML's own llama.cpp reads it
+        return prism.load(path, cuda=cuda, context=context, say=say)
     llama_cpp = ensure_llama(say)
     watch_native(llama_cpp, say)
     started = time.time()
