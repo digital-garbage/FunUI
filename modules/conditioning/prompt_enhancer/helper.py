@@ -600,6 +600,8 @@ class Actions:
             pre = args.get("prefix")
             if (not isinstance(text, str) or not text.strip()) and not num(secs) and not isinstance(pre, str) and args.get("project_prefix") is not True:
                 return "Error: give a new text, a length in seconds, a prefix, or project_prefix."
+            if secs is not None and not (num(secs) and secs <= 600):
+                return "Error: seconds must be a number above 0 and at most 600."
             if isinstance(pre, str) and len(pre) > MAX_TEXT:
                 return f"Error: the prefix is longer than {MAX_TEXT} characters."
             if isinstance(text, str) and len(text) > MAX_TEXT:
