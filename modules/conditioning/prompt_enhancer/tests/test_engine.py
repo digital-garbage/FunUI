@@ -1725,7 +1725,7 @@ def test_an_answer_that_stops_a_few_tokens_short_of_the_window_says_the_window_w
     assert 0 < out.count("<") < 4096 and stats["why"].startswith("the context window was full")
     stats = {}
     short = "".join(gguf.Backend(_llama_that_writes(list(range(10, 5000))), "x.gguf").text_stream("hello there", stats=stats, **{**args, "max_new_tokens": 5}))
-    assert short == "xxxxx" and not stats.get("why")                # the length setting was the limit, not the window
+    assert short == "xxxxx" and stats.get("why") == "the answer reached its length limit"                # the length setting was the limit, not the window
 
 
 def test_a_probe_that_fails_for_a_reason_other_than_the_build_does_not_ask_for_a_rebuild(monkeypatch, tmp_path):
@@ -1756,3 +1756,10 @@ def test_unload_and_delete_do_not_wait_for_a_load_that_holds_the_engine(tmp_path
             e.unload()
     finally:
         e.lock.release()
+
+
+def test_loops_up_to_twelve_hundred_characters_are_caught():
+    from .. import engine as eng, gguf
+    said = "".join(chr(97 + (i * 7) % 26) + chr(97 + (i * 13) % 26) for i in range(500))      # one 1000-character piece
+    assert eng.repeating("start " + said * 3) and gguf.looping("start " + said * 4)
+    assert not eng.repeating("one two " * 3 + "then something else entirely")

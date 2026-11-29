@@ -174,7 +174,7 @@ export function chat(app, own) {
           const show = () => { if (queued) return; queued = true; later(() => { queued = false; if (live) draw(true); }); };
           try {
             r = await app.api.enhancerChatStream(body, (ev) => {
-              if (ev.kind === "thinking") live.thinking += ev.text; else if (ev.kind === "answer") live.answer += ev.text; else if (ev.kind === "status") live.status = ev.text; else if (ev.kind === "end" && ev.tps) live.tps = ev.tps;
+              if (ev.kind === "discard") { live.thinking = ""; live.answer = ""; } else if (ev.kind === "thinking") live.thinking += ev.text; else if (ev.kind === "answer") live.answer += ev.text; else if (ev.kind === "status") live.status = ev.text; else if (ev.kind === "end" && ev.tps) live.tps = ev.tps;
               else if (ev.kind === "edit_request") proposal(ev, slot);
               show();
             });

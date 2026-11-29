@@ -505,10 +505,12 @@ class Job:
         self.lenient = False               # a download takes whatever was picked; only a load needs a model file among them
 
 
-def repeating(text, size=160, times=3):
-    """True when the text ends in one stretch (of any length from 40 to `size` x 2 characters) written `times` times in a row: a thought that goes round in circles.
+def repeating(text, times=3):
+    """True when the text ends in one stretch (40 to 1200 characters) written `times` times in a row: a thought that goes round in circles.
     (A line that is only quoted again and again, as a model does with its instructions, is not a loop.)"""
-    return any(text[-p * times:] == text[-p:] * times for p in range(40, size * 2 + 1) if len(text) >= p * times)
+    text = str(text)
+    last = text[-1:]
+    return any(text[-1 - p] == last and text[-p * times:] == text[-p:] * times for p in range(40, min(1200, len(text) // times) + 1))
 
 
 class Engine:
@@ -1072,16 +1074,17 @@ class Engine:
                     thought += piece
                     seen += 1
                     if budget and spent >= budget:           # it has thought long enough: the thought is closed for it and it answers
-                        over = True
+                        over = "the thinking budget was reached, so the thought was closed there"
                         break
                     if seen >= 20:
                         seen = 0
                         if repeating(thought):               # it says the same thing again and again: the thought is closed for it and it answers
-                            over = True
+                            over = "the thought went round in circles, so it was closed there"
                             break
             if not over:
                 return
             stream.close()
+            stats["why"] = over
             first = stats["steps"]
             yield dialect.think_close + ("" if dialect.name == "gemma4" else "\n\n")
             more = {"prompt": stats["prompt"]}
@@ -1182,6 +1185,13 @@ class Live:
             elif kind == "end":
                 run.update(done=True, tps=ev.get("tps", 0.0), status="")
 
+    def discard(self, rid=None):
+        """An attempt was thrown away: what it showed so far goes with it."""
+        with self.lock:
+            run = self.runs.get(rid if rid is not None else self.seq)
+            if run and not run["done"]:
+                run["thinking"] = run["answer"] = ""
+
     def finish(self, status="", rid=None):
         with self.lock:
             run = self.runs.get(rid if rid is not None else self.seq)
@@ -1257,6 +1267,10 @@ class EngineClip:
                 if why.startswith("it repeated the same text") and loops < 2 and step < self.MAX_TOOL_ROUNDS:
                     loops += 1                                          # the model got stuck repeating itself: the round is thrown away and asked again, told so, with thinking off
                     thought, answer = before
+                    if self.on_event:
+                        self.on_event({"kind": "discard"})              # what the page showed of this attempt is taken back
+                    if self.live:
+                        LIVE.discard(rid)
                     seed, think = (seed or 0) + 104729, False
                     from .helper import app_note
                     last = dict(messages[-1])
@@ -1288,4 +1302,8 @@ class EngineClip:
             note += "; the answer was cut because the model's context window was full (shorten the conversation or the prompts)"
         elif why.startswith("the answer reached its length limit"):
             note += "; the answer reached its length limit and may be cut (raise the length setting)"
+        elif why.startswith(("the thinking budget", "the thought went round")):
+            note += "; " + why
+        elif why.startswith("it repeated the same text"):
+            note += "; the model kept repeating itself, so the answer was stopped there (asked again twice already)"
         return raw, f"generated {len(answer)} chars in {time.time() - started:.1f}s on {self.engine.device} (engine){speed}{note}"
