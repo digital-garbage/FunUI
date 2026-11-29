@@ -424,12 +424,12 @@ test("the enhancer's picture: the first reference by default, the previous scene
   learn([]);
 });
 
-test("Pass the rating names the scene right before, when it was rated, and only when switched on", async () => {
+test("Pass the rating names the scene's own rating when run again, else the scene right before when it was rated, and only when switched on", async () => {
   const scenes = [{ id: "a", text: "a", rating: "liked" }, { id: "b", text: "b" }, { id: "c", text: "c" }];
   const go = (on, scene) => buildInputs({ project: { scenes }, scene, slots: [{ id: "e", node: "FunUIEnhancePrompt", inputs: { pass_rating: on, to_chat: true } }], expand: async ({ text }) => ({ text }) });
-  assert.match((await go(true, scenes[1])).inputs.e.rating_line, /liked/);
-  assert.equal((await go(true, scenes[2])).inputs.e.rating_line, "");          // the one before is unrated: a rating of an older scene is not put after its answer
-  assert.equal((await go(true, scenes[0])).inputs.e.rating_line, "");
+  assert.equal((await go(true, scenes[2])).inputs.e.rating_line, "");          // the one before is unrated: an older scene's rating is not put after its answer
+  assert.match((await go(true, scenes[0])).inputs.e.rating_line, /liked/);          // run again: its own rating, the answer it is about to correct
+  assert.match((await go(true, scenes[1])).inputs.e.rating_line, /liked/);          // an unrated scene right after a rated one
   assert.equal((await go(false, scenes[2])).inputs.e.rating_line, undefined);
 });
 
@@ -438,7 +438,7 @@ test("Send everything into chat names the project's conversation, and Reset star
   assert.equal((await go(true, 2)).inputs.e.conversation, "p1:2");
   assert.equal((await go(true, undefined)).inputs.e.conversation, "p1:0");
   assert.equal((await go(false, 2)).inputs.e.conversation, undefined);
-  assert.equal((await go(true, 2)).inputs.e.scene, "s");          // so a new request for the scene replaces its earlier turn
+  assert.equal((await go(true, 2)).inputs.e.scene, "s");          // a label onlyn
   assert.equal((await go(false, 2)).inputs.e.scene, undefined);
 });
 

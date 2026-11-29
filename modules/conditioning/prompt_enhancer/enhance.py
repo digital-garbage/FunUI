@@ -78,11 +78,9 @@ BARE_INTRO = ("Scene and action user dictionary. Use it only as reference to ada
 REFERENCE_INTRO = (BARE_INTRO + "\nENTRY NAMES NEVER TRIGGER THEIR SCENES AUTOMATICALLY: DO NOT OUTPUT THEM, "
                    "nor their labels or trigger words, nor the words \"shortcut\" or \"reference\".")
 
-CONVO_SYSTEM = """CONVERSATION: this is an ongoing chat, not a one-time request.
-The message shows EARLIER IN THIS CONVERSATION (your earlier answers, each with the user's rating and comments about it, oldest first) and then the NEW REQUEST.
-- Rewrite only the NEW REQUEST, and keep the characters, setting, style and tone the earlier turns established unless the new request changes them.
-- The NEW REQUEST is always the prompt to rewrite, even when it repeats an earlier request word for word (it is another scene): write a fresh rewrite for it, and never say that no new prompt was given.
-- Everything under EARLIER IN THIS CONVERSATION is history: it was already answered. Never answer it again, never treat an earlier answer as the current request, and only the NEW REQUEST is to be rewritten now.
+CONVO_SYSTEM = """CONVERSATION: ongoing chat. Above: your earlier answers, each with the user's rating and comments, oldest first. Last: the NEW REQUEST.
+- Rewrite only the NEW REQUEST, even if it repeats an earlier one (another scene, or a redo). Never say no prompt was given.
+- Earlier turns are history. Use the ratings and comments on them to correct yourself. Keep the characters, setting, style and tone they established unless the new request changes them.
 - Never repeat an earlier answer word for word, and never quote or mention the earlier turns.
 Output only the rewritten prompt, nothing else."""
 COMPACT_SYSTEM = """You are the note-taker of a conversation between a person and a writer of text-to-video prompts. Your only job: write the notes that replace the transcript, so the writer can carry on from them alone.
@@ -98,11 +96,9 @@ COMPACT_TOKENS = 600         # longest summary the model may write
 COMPACT_AT = 0.8             # compact once a request would fill this share of the context window
 DEFAULT_WINDOW = 32768       # the working window when the model does not say or reports more, and nothing is set
 CONVO_KEEP = 200             # turns a compacting conversation holds in memory
-CONVO_NATIVE_SYSTEM = """CONVERSATION: this is an ongoing chat, not a one-time request.
-The earlier turns are above; the last message, which starts with NEW REQUEST:, is the new request.
-- Rewrite only the new request, and keep the characters, setting, style and tone the earlier turns established unless the new request changes them.
-- The last message is always the prompt to rewrite, even when it repeats an earlier request word for word (it is another scene): write a fresh rewrite for it, and never say that no new prompt was given.
-- Everything above the last message is history: it was already asked and answered. Never answer it again, never treat an earlier request or answer as the current one, and rewrite only the last message now.
+CONVO_NATIVE_SYSTEM = """CONVERSATION: ongoing chat. The earlier turns are above, each answer followed by the user's rating and comments. The last message, starting with NEW REQUEST:, is the new request.
+- Rewrite only the new request, even if it repeats an earlier one (another scene, or a redo). Never say no prompt was given.
+- Earlier turns are history. Use the ratings and comments on them to correct yourself. Keep the characters, setting, style and tone they established unless the new request changes them.
 - Never repeat an earlier answer word for word, and never quote or mention the earlier turns.
 Output only the rewritten prompt, nothing else."""
 CHAT_REPLY_SYSTEM = """CHAT: you are helping a person write prompts for a text-to-video model, in a live conversation about the prompts you rewrite for them.

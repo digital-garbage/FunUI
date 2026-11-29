@@ -599,19 +599,16 @@ def test_a_chat_reply_keeps_the_models_thinking_for_the_chat_tab(node, monkeypat
     assert out["reply"] == "Sure, warmer." and node.RUNS[-1]["thinking"] == "warm means orange"
 
 
-def test_a_new_request_for_the_same_scene_replaces_its_earlier_turn(node):
+def test_running_the_same_scene_again_is_a_new_turn_and_nothing_is_removed(node):
     node.CONVOS.clear()
     run = lambda clip, text, scene: node.FunUIEnhancePrompt.execute(clip, text, enabled=True, seed=3, to_chat=True, conversation="p:0", scene=scene)
     run(FakeClip("A red fox runs."), "a fox", "s1")
     run(FakeClip("A dog sleeps."), "a dog", "s2")
-    edited = FakeClip("An owl glides.")
-    run(edited, "an owl", "s1")
-    seen = edited.seen["text"]
-    assert "a fox" not in seen and "A red fox runs." not in seen         # the abandoned version of scene 1 is gone
-    assert "You: A dog sleeps." in seen and "User: a dog" not in seen      # another scene stays, as the model's own answer
-    assert [t["request"] for t in node.CONVOS["p:0"]["turns"]] == ["a dog", "an owl"]
-    run(FakeClip(""), "a cat", "s2")                                        # a failed run replaces nothing
-    assert [t["request"] for t in node.CONVOS["p:0"]["turns"]] == ["a dog", "an owl"]
+    again = FakeClip("An owl glides.")
+    run(again, "an owl", "s1")
+    seen = again.seen["text"]
+    assert "You: A red fox runs." in seen and "You: A dog sleeps." in seen
+    assert [t["request"] for t in node.CONVOS["p:0"]["turns"]] == ["a fox", "a dog", "an owl"]
 
 
 def test_the_note_taker_sees_comments_ratings_and_answers_labelled_and_is_not_penalised_for_repeating_words(node):
