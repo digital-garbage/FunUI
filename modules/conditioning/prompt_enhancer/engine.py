@@ -1185,12 +1185,13 @@ class Live:
             elif kind == "end":
                 run.update(done=True, tps=ev.get("tps", 0.0), status="")
 
-    def discard(self, rid=None):
-        """An attempt was thrown away: what it showed so far goes with it."""
+    def discard(self, rid=None, answer=0, thinking=0):
+        """An attempt was thrown away: the last `answer` and `thinking` characters it wrote go with it, what earlier rounds wrote stays."""
         with self.lock:
             run = self.runs.get(rid if rid is not None else self.seq)
             if run and not run["done"]:
-                run["thinking"] = run["answer"] = ""
+                run["answer"] = run["answer"][:max(len(run["answer"]) - int(answer), 0)]
+                run["thinking"] = run["thinking"][:max(len(run["thinking"]) - int(thinking), 0)]
 
     def finish(self, status="", rid=None):
         with self.lock:
@@ -1266,11 +1267,12 @@ class EngineClip:
                     continue
                 if why.startswith("it repeated the same text") and loops < 2 and step < self.MAX_TOOL_ROUNDS:
                     loops += 1                                          # the model got stuck repeating itself: the round is thrown away and asked again, told so, with thinking off
+                    gone = {"answer": len(answer) - len(before[1]), "thinking": len(thought) - len(before[0])}
                     thought, answer = before
                     if self.on_event:
-                        self.on_event({"kind": "discard"})              # what the page showed of this attempt is taken back
+                        self.on_event({"kind": "discard", **gone})      # what the page showed of this attempt, and only that, is taken back
                     if self.live:
-                        LIVE.discard(rid)
+                        LIVE.discard(rid, **gone)
                     seed, think = (seed or 0) + 104729, False
                     from .helper import app_note
                     last = dict(messages[-1])

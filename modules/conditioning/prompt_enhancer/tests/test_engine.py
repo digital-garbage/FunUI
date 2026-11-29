@@ -1763,3 +1763,15 @@ def test_loops_up_to_twelve_hundred_characters_are_caught():
     said = "".join(chr(97 + (i * 7) % 26) + chr(97 + (i * 13) % 26) for i in range(500))      # one 1000-character piece
     assert eng.repeating("start " + said * 3) and gguf.looping("start " + said * 4)
     assert not eng.repeating("one two " * 3 + "then something else entirely")
+
+
+def test_a_thrown_away_round_takes_back_only_what_it_wrote():
+    from .. import engine as eng
+    live = eng.Live() if hasattr(eng, "Live") else eng.LIVE.__class__()
+    rid = live.start("chat", "q")
+    live.feed({"kind": "answer", "text": "Round zero. "}, rid)
+    live.feed({"kind": "answer", "text": "stuck stuck"}, rid)
+    live.feed({"kind": "thinking", "text": "hmm"}, rid)
+    live.discard(rid, answer=len("stuck stuck"), thinking=3)
+    run = live.runs[rid]
+    assert run["answer"] == "Round zero. " and run["thinking"] == ""
