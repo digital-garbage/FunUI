@@ -625,8 +625,8 @@ def test_the_note_taker_sees_comments_ratings_and_answers_labelled_and_is_not_pe
     import unittest.mock as mock
     with mock.patch.object(en(), "generate", spy):
         assert en().compact(notes, "", list(node.CONVOS["c:2"]["turns"])) == "SCENES: a red fox."
-    assert "Person's request" not in seen["user"] and "Rating of the earlier answer: The previous scene was rated: Liked" in seen["user"] and "Writer's answer: A red fox runs." in seen["user"]
-    assert seen["user"].endswith(en().COMPACT_ASK) and "PERSON'S FEEDBACK" in seen["system"]
+    assert "Person's request" not in seen["user"] and "User's rating of the earlier output: The previous scene was rated: Liked" in seen["user"] and "Model's output (rewritten prompt): A red fox runs." in seen["user"]
+    assert seen["user"].endswith(en().COMPACT_ASK) and "User's notes, messages and commentary" in seen["system"]
     assert seen["kw"]["repetition_penalty"] == 1.0 and seen["kw"]["do_sample"] is False
 
 

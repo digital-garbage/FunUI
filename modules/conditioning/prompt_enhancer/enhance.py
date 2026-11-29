@@ -83,13 +83,18 @@ CONVO_SYSTEM = """CONVERSATION: ongoing chat. Above: your earlier answers, each 
 - Earlier turns are history. Use the ratings and comments on them to correct yourself. Keep the characters, setting, style and tone they established unless the new request changes them.
 - Never repeat an earlier answer word for word, and never quote or mention the earlier turns.
 Output only the rewritten prompt, nothing else."""
-COMPACT_SYSTEM = """You are the note-taker of a conversation between a person and a writer of text-to-video prompts. Write the notes that replace the transcript, so the writer can carry on from them alone. Do not continue the conversation, write a video prompt, or answer anything in it.
-Plain text, under these headings (leave out one with nothing):
-SCENES: one short line per scene, oldest first: what the writer produced (subject, setting, style, key visual details).
-PERSON'S FEEDBACK: every comment, correction and instruction, close to the person's words, and every rating with the answer it was about.
-STILL APPLIES: lasting preferences and rules the writer must keep following.
-Keep what still applies from EARLIER NOTES and add the new turns. Drop greetings, repetition and anything superseded. Under 300 words."""
-COMPACT_ASK = "Now write the notes for the conversation above, under the headings. Output only the notes."
+COMPACT_SYSTEM = """You are writing a summary of conversation between a user and a large language model that enhances user prompts according to given set of rules.
+
+Your summary must include:
+
+* User's notes, messages and commentary; compact and concise while preserving the full meaning;
+* Summary of model's outputs (rewritten prompts) and their ratings; compact and concise while preserving the full meaning.
+
+
+Do not continue the conversation. Do not output any information that is non-essential for the summary (e.g. model's own thoughts).
+
+Your final answer is only a summary for the large language model to read."""
+COMPACT_ASK = "Write the summary of the conversation above."
 COMPACT_THINK_TOKENS = 3000  # the same with a thinking model: its reasoning comes out of this budget first
 COMPACT_TOKENS = 600         # longest summary the model may write
 COMPACT_AT = 0.8             # compact once a request would fill this share of the context window
@@ -327,20 +332,20 @@ def compact_turn(t, cut) -> str:
     """One turn of the transcript for the note-taker, each part labelled. The person's prompts are never in it: only the writer's answers
     and what the person said about them (chat messages, comments, ratings)."""
     if t.get("kind") == "chat":
-        return f"[Chat] Person: {cut(t['request'])}\nWriter: {cut(t['reply'])}"
+        return f"[Chat] User's message: {cut(t['request'])}\nModel's reply: {cut(t['reply'])}"
     rows = []
     if t.get("feedback"):
-        rows.append("Person's comments on the earlier answer: " + cut(" | ".join(t["feedback"])))
+        rows.append("User's commentary on the earlier output: " + cut(" | ".join(t["feedback"])))
     if t.get("rating"):
-        rows.append("Rating of the earlier answer: " + cut(t["rating"]))
-    rows.append(f"[Scene] Writer's answer: {cut(t['reply'])}")
+        rows.append("User's rating of the earlier output: " + cut(t["rating"]))
+    rows.append(f"Model's output (rewritten prompt): {cut(t['reply'])}")
     return "\n".join(rows)
 
 
 def compact(clip, summary, turns, prompts=None, macros=None, **sampling):
     """-> new notes text of the old notes plus these turns, or "" when the model could not write them."""
     cut = lambda x: str(x).strip()[:CONVO_CHARS]      # noqa: E731
-    text = (f"EARLIER NOTES:\n{summary}\n\n" if summary else "") + "TRANSCRIPT:\n" + "\n\n".join(compact_turn(t, cut) for t in turns) + "\n\n" + COMPACT_ASK
+    text = (f"EARLIER SUMMARY:\n{summary}\n\n" if summary else "") + "CONVERSATION:\n" + "\n\n".join(compact_turn(t, cut) for t in turns) + "\n\n" + COMPACT_ASK
     # A repetition penalty would punish the notes for using the words they are about. Gemma 4 thinks first, with Google's own sampling.
     plain = {"max_length": COMPACT_TOKENS, "do_sample": False, "thinking": False, "repetition_penalty": 1.0}
     gemma = {"max_length": COMPACT_THINK_TOKENS, "do_sample": True, "thinking": True, "temperature": 1.0, "top_p": 0.95, "top_k": 64, "min_p": 0.05,
