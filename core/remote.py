@@ -171,13 +171,15 @@ def connect_sync(login: ssh.Login, token: int | None = None) -> None:
         funui_dir, changed = ssh.bring_funui_here(client, comfy.folder, funui_dir, url, branch, _say)
         if changed:
             ssh.install_requirements(client, funui_dir, comfy.exe, _say)
+        if changed or health.get("version") != here["version"]:        # files already in place can still be running as the old version
             ssh.restart_comfy(client, comfy, _say)
             _say("Checking FunUI on the remote machine")
-            deadline = time.time() + 60
-            health = {}
-            while time.time() < deadline and health.get("version") is None:
+            deadline = time.time() + 90
+            health = {}                                                # the old ComfyUI can still answer while it shuts down: wait for the new version
+            while time.time() < deadline and health.get("version") != here["version"]:
                 health = ssh.http_get_json(fwd.local_port, P + "/api/health") or {}
-                time.sleep(2)
+                if health.get("version") != here["version"]:
+                    time.sleep(2)
         if health.get("version") != here["version"]:
             raise ssh.RemoteError("FunUI on the remote machine still reports version "
                                   f"{health.get('version') or 'none'}, not {here['version']}. Restart ComfyUI there and connect again.")

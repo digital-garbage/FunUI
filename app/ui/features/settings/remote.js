@@ -31,9 +31,10 @@ export const remote = (app) => function mount() {
     }
     const L = s.login || {};
     saved = L;
-    const address = field("Address", { value: addressText(L), placeholder: "host:port or the ssh line" }, "Where the machine is. The whole ssh line from a rental site works.");
-    const user = field("Login", { value: L.user || "root", placeholder: "root" });
-    const key = field("Key file", { value: L.key || "", placeholder: "~/.ssh/id_ed25519" }, "Leave empty to use the password, or your default keys.");
+    const typed = s.state === "failed" && form ? form : null;          // after a failure the person's own entries stay, so Trust names the machine the warning named
+    const address = field("Address", { value: typed ? typed.address.input.value : addressText(L), placeholder: "host:port or the ssh line" }, "Where the machine is. The whole ssh line from a rental site works.");
+    const user = field("Login", { value: typed ? typed.user.input.value : L.user || "root", placeholder: "root" });
+    const key = field("Key file", { value: typed ? typed.key.input.value : L.key || "", placeholder: "~/.ssh/id_ed25519" }, "Leave empty to use the password, or your default keys.");
     const pass = field("Password", { value: "", type: "password" }, "Or the passphrase of the key. It is not saved.");
     form = { address, user, key, pass };
     const go = c.button.sm({ label: "Connect", tone: "primary", onClick: () => connect(false) });

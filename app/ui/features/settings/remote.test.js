@@ -28,3 +28,23 @@ test("a connection that comes up while the section is open reloads the page once
   await later(1400);
   assert.equal(reloads, 1);
 });
+
+test("after a failed connection the typed address stays, so Trust names the machine the warning named", async () => {
+  const sent = [];
+  Object.defineProperty(globalThis, "location", { value: { reload() {} }, configurable: true, writable: true });
+  let state = { state: "off", login: { host: "x.example.com", port: 22 }, steps: [] };
+  const page = mount({
+    remote: async () => state,
+    connectRemote: async (b) => { sent.push(b); state = { state: "failed", message: "key changed", hostkey: true, login: { host: "x.example.com", port: 22 }, steps: [] }; },
+    disconnectRemote: async () => {},
+  });
+  await later();
+  const input = page.node.querySelector("input");
+  input.value = "y.example.com";
+  [...page.node.querySelectorAll("button")].find((b) => b.textContent.includes("Connect")).click();
+  await later(1300);
+  [...page.node.querySelectorAll("button")].find((b) => b.textContent.includes("Trust")).click();
+  await later();
+  assert.equal(sent[1].host, "y.example.com");
+  assert.equal(sent[1].trust_new, true);
+});

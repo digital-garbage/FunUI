@@ -26,3 +26,8 @@ test("flags that take a value never become the host", () => {
   assert.equal(parseAddress("ssh -F /dev/null root@h.io").host, "h.io");
   assert.equal(parseAddress("ssh -R 9000:localhost:9000 -p 2200 root@h.io").host, "h.io");
 });
+
+test("-l names the user and an ssh:// address is read like the others", () => {
+  assert.deepEqual(parseAddress("ssh -l ubuntu 203.0.113.9"), { user: "ubuntu", host: "203.0.113.9" });
+  assert.deepEqual(parseAddress("ssh://ubuntu@203.0.113.9:2222"), { user: "ubuntu", host: "203.0.113.9", port: 2222 });
+});

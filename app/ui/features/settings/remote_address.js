@@ -13,13 +13,15 @@ export function parseAddress(text) {
       if (w === "ssh") continue;
       if (w === "-p" && words[i + 1]) { out.port = Number(words[++i]); continue; }
       if (w === "-i" && words[i + 1]) { out.key = words[++i]; continue; }
-      if (/^-[LRDJFWbcEeImOQSwBo]$/.test(w) || w === "-l") { i++; continue; }          // flags that take a value: the tunnel is made here, the rest is not needed
+      if (w === "-l" && words[i + 1]) { out.user = words[++i]; continue; }
+      if (/^-[LRDJFWbcEeImOQSwBo]$/.test(w)) { i++; continue; }          // flags that take a value: the tunnel is made here, the rest is not needed
       if (/^-p\d+$/.test(w)) { out.port = Number(w.slice(2)); continue; }
       if (w.startsWith("-")) continue;
       keep.push(w);
     }
     rest = keep[0] || "";
   }
+  rest = rest.replace(/^ssh:\/\//i, "").replace(/\/+$/, "");
   const at = rest.lastIndexOf("@");
   if (at > 0) { out.user = rest.slice(0, at); rest = rest.slice(at + 1); }
   const m = rest.match(/^\[?([^\]]+?)\]?(?::(\d{1,5}))?$/);                            // host, host:port, [v6]:port

@@ -487,6 +487,7 @@ def test_a_changed_host_key_is_refused_until_the_person_trusts_the_new_one(tmp_p
             await remote.connect(ssh.Login("127.0.0.1", first.port, "root", password="pw"))
             assert remote.Conn.state == "failed" and "not the one FunUI saw the first time" in remote.Conn.message
             assert remote.snapshot()["hostkey"] is True
+            assert "SHA256:" in remote.Conn.message                                                 # the person can compare it with the machine's own
             assert all("pw" not in c for c in first.commands)
             await remote.connect(ssh.Login("127.0.0.1", first.port, "root", password="pw", trust_new=True))
             assert "no ComfyUI answers" in remote.Conn.message and remote.snapshot()["hostkey"] is False     # trusted: the login went through
@@ -612,5 +613,95 @@ def test_a_media_copy_the_remote_refuses_is_said_and_the_call_is_not_sent_withou
             sshd.stop()
             await near.close()
             await far.close()
+
+    run(go())
+
+
+def _stale_remote(fake, state, head):
+    def answer(cmd):
+        if "system_stats" in cmd and "for p in" in cmd:
+            return f"{state['port']}\n"
+        if cmd.startswith("ss -ltnp"):
+            return "4242\n"
+        if "readlink /proc/4242/exe" in cmd:
+            return "/venv/bin/python\n/srv/comfy\n"
+        if cmd.startswith("cat /proc/4242/cmdline"):
+            return b"/venv/bin/python\0main.py\0"
+        if cmd.startswith("cat /proc/4242/environ"):
+            return b"PATH=/usr/bin\0"
+        if cmd.startswith("grep"):
+            return "/srv/comfy/custom_nodes/FunUI/pyproject.toml\n"
+        if "rev-parse HEAD" in cmd:
+            return head + "\n"
+        if "setsid nohup" in cmd:
+            threading.Timer(1.0, lambda: setattr(fake, "version", "9.9.9")).start()        # the old ComfyUI answers a moment longer
+            return ""
+        return ""
+    return answer
+
+
+def test_files_already_updated_but_still_running_old_are_restarted_and_the_overlap_is_waited_out():
+    fake = FakeRemote(version="8.0.0")
+    state = {}
+
+    async def go():
+        far = TestServer(fake.app())
+        await far.start_server()
+        state["port"] = far.port
+        sshd = SshServer(_stale_remote(fake, state, "aaaa"))
+        orig = remote._git_here
+        remote._git_here = lambda *a: "dev" if "--abbrev-ref" in a else "https://example.invalid/FunUI"
+        try:
+            await remote.connect(ssh.Login("127.0.0.1", sshd.port, "root", password="pw"))
+            assert remote.Conn.state == "on", remote.Conn.message
+            assert "setsid nohup" in "\n".join(sshd.commands) and "pip install" not in "\n".join(sshd.commands)
+        finally:
+            remote._git_here = orig
+            sshd.stop()
+            await far.close()
+
+    run(go())
+
+
+def test_a_relative_main_py_in_the_arguments_is_placed_by_the_folder_the_process_runs_in(monkeypatch):
+    out = {"ss": "4242\n", "readlink": "/venv/bin/python\n/srv/comfy\n"}
+
+    def fake_run(client, cmd, timeout=60, raw=False):
+        if cmd.startswith("ss -ltnp"):
+            return 0, out["ss"], ""
+        if cmd.startswith("readlink"):
+            return 0, out["readlink"], ""
+        if "cmdline" in cmd:
+            return 0, b"/venv/bin/python\0main.py\0", ""
+        return 0, b"" if raw else "", ""
+    monkeypatch.setattr(ssh, "run", fake_run)
+    found = ssh.describe_comfy(None, 8188, {"system": {"argv": ["main.py"]}})
+    assert found.folder == "/srv/comfy"
+
+
+def test_the_password_is_never_offered_as_the_login_when_a_key_is_given(monkeypatch, tmp_path):
+    seen = {}
+
+    class Client:
+        def set_missing_host_key_policy(self, _): pass
+        def load_host_keys(self, _): pass
+        def get_host_keys(self): return {}
+        def connect(self, *a, **kw): seen.update(kw); raise paramiko.AuthenticationException("no")
+        def close(self): pass
+    monkeypatch.setattr(ssh.paramiko, "SSHClient", Client)
+    with pytest.raises(ssh.RemoteError):
+        ssh.connect(ssh.Login("h", 22, "root", key="k", password="phrase"))
+    assert seen["password"] is None and seen["passphrase"] == "phrase"
+
+
+def test_a_pin_file_nobody_can_read_does_not_block_connecting():
+    async def go():
+        remote.HOSTS_FILE.write_text("this line is not a host key entry\n")
+        sshd = SshServer(lambda cmd: "")
+        try:
+            await remote.connect(ssh.Login("127.0.0.1", sshd.port, "root", password="pw"))
+            assert "no ComfyUI answers" in remote.Conn.message
+        finally:
+            sshd.stop()
 
     run(go())

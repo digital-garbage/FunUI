@@ -38,6 +38,14 @@ class Login:
     trust_new: bool = False         # the person saw the host key change and accepts the new one
 
 
+def _fingerprint(key) -> str:
+    try:
+        import base64, hashlib
+        return "SHA256:" + base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip("=")
+    except Exception:                       # noqa: BLE001 -- only a nicety in a sentence
+        return ""
+
+
 def reason(exc: BaseException) -> str:
     """What went wrong, as a sentence."""
     if isinstance(exc, RemoteError):
@@ -46,8 +54,10 @@ def reason(exc: BaseException) -> str:
         if isinstance(exc, paramiko.BadAuthenticationType) or isinstance(exc, paramiko.AuthenticationException):
             return "The server refused the login. Check the user name and the key or password."
         if isinstance(exc, paramiko.BadHostKeyException):
-            return (f"The key of {exc.hostname} is not the one FunUI saw the first time. A new machine on the same address does this, and so does "
-                    "someone sitting between you and it. Only if you know it is the same machine, press Trust the new key.")
+            seen = _fingerprint(getattr(exc, "key", None))
+            return (f"The key of {exc.hostname} is not the one FunUI saw the first time" + (f" (it now shows {seen})" if seen else "") + ". "
+                    "A new machine on the same address does this, and so does someone sitting between you and it. "
+                    "Only if you know it is the same machine, press Trust the new key.")
         if isinstance(exc, paramiko.SSHException) and ("expected" in str(exc).lower() and "encountered" in str(exc).lower() or "encrypted" in str(exc).lower()):
             return "That key file has a passphrase, or the passphrase is wrong. Put the passphrase in the password field."
         if isinstance(exc, paramiko.PasswordRequiredException):
@@ -80,8 +90,10 @@ def connect(login: Login, known=None):
         try:
             if known.exists():
                 client.load_host_keys(str(known))                      # ...and a different key later is refused (BadHostKeyException)
-        except (OSError, paramiko.SSHException):
-            pass
+        except Exception:                                              # noqa: BLE001 -- a pin file nobody can read is the same as none: start clean, it is written again below
+            known.unlink(missing_ok=True)
+            client = paramiko.SSHClient()
+            client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
         if login.trust_new:                                            # the person accepts the new key: the old one goes
             keys = client.get_host_keys()
             host, port = login.host.strip(), int(login.port or 22)
@@ -92,7 +104,7 @@ def connect(login: Login, known=None):
     try:
         client.connect(
             login.host.strip(), port=int(login.port or 22), username=login.user.strip() or "root",
-            password=login.password or None, key_filename=str(Path(login.key).expanduser()) if login.key else None,
+            password=None if login.key else login.password or None, key_filename=str(Path(login.key).expanduser()) if login.key else None,
             passphrase=login.password or None if login.key else None,
             look_for_keys=not explicit, allow_agent=not explicit, timeout=12, banner_timeout=12, auth_timeout=12,
         )
@@ -106,7 +118,8 @@ def connect(login: Login, known=None):
             client.save_host_keys(str(known))
             known.chmod(0o600)
         except OSError:
-            pass                                                       # not kept: the next connect trusts the first contact again
+            from . import log
+            log.alert("Remote Instance", "The key of that machine could not be saved, so a changed key will not be noticed next time.")
     return client
 
 
@@ -248,7 +261,7 @@ def describe_comfy(client, port: int, stats: dict | None) -> Comfy:
     found = Comfy(port=port)
     argv = ((stats or {}).get("system") or {}).get("argv") or []
     if argv:
-        found.folder = str(Path(argv[0]).parent) if argv[0].endswith(".py") else ""
+        found.folder = str(Path(argv[0]).parent) if argv[0].endswith(".py") and argv[0].startswith("/") else ""     # "main.py" is relative to a folder only the process knows
     _c, out, _e = run(client, f"ss -ltnp 'sport = :{port}' 2>/dev/null | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2 || true")
     pid = out.strip()
     if not pid:
