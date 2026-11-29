@@ -36,8 +36,13 @@ def cover(img, size):
     img = ImageOps.exif_transpose(img)
     if img.mode.startswith("I"):                                              # grey with more than 8 bits: 16-bit (I;16) is scaled from 0-65535, a 32-bit integer by its own range, never clipped to white
         grey = np.asarray(img, dtype=np.float64)
-        top = 65535.0 if img.mode.startswith("I;16") else max(255.0, float(grey.max()) if grey.size else 255.0)
+        top = max(255.0, float(grey.max()) if grey.size else 255.0)
+        if img.mode.startswith("I;16") and top > 255.0:
+            top = 65535.0                                                   # a 16-bit picture that uses the high levels: 0-65535; one that stays in 0-255 is read as it is
         img = Image.fromarray(np.clip(grey * (255.0 / top), 0, 255).astype(np.uint8), "L")
+    if img.mode == "F":                                                       # float grey: 0-1 is the usual range
+        grey = np.asarray(img, dtype=np.float64)
+        img = Image.fromarray(np.clip(grey * (255.0 if grey.size and grey.max() <= 1.0 else 1.0), 0, 255).astype(np.uint8), "L")
     if img.mode in ("RGBA", "LA", "PA") or "transparency" in img.info:        # the see-through parts show the white of the sheet, not black
         img = img.convert("RGBA")
         page = Image.new("RGBA", img.size, (255, 255, 255, 255))

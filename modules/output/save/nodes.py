@@ -210,7 +210,7 @@ def encode(path, frames, fps, audio=None, metadata=None, encoder="auto", codec="
     if audio is not None and not bool(audio["waveform"].isfinite().all()):      # NaN/Inf sound (typically the model loaded in fp16): AAC refuses it, so the video is kept without it
         audio = None
         log.alert("FunUI Save Video", "The audio contains NaN/Inf values, so you are most likely using the wrong precision for this model (fp16?). The audio has been removed; the video was saved without it.")
-    if audio is not None and audio["waveform"].shape[-1] == 0:                  # a sound with no samples: AAC cannot be given nothing, the video is kept without it
+    if audio is not None and audio["waveform"].numel() == 0:                  # a sound with no samples: AAC cannot be given nothing, the video is kept without it
         audio = None
         log.info("FunUI Save Video", "The audio is empty, so the video was saved without it.")
     gpu = _with_quality(NVENC[codec], quality)

@@ -134,3 +134,11 @@ def test_a_dark_16_bit_picture_stays_dark():
     arr = np.array([[0, 100], [200, 256]], dtype=np.uint16)
     got = sheet.cover(Image.fromarray(arr), (2, 2))
     assert max(got.getpixel((x, y))[0] for y in (0, 1) for x in (0, 1)) <= 2
+
+
+def test_a_16_bit_picture_that_stays_in_0_255_is_read_as_it_is_and_float_grey_as_0_to_1():
+    import numpy as np
+    low = sheet.cover(Image.fromarray(np.array([[0, 100], [200, 255]], dtype=np.uint16)), (2, 2))
+    assert [low.getpixel((x, y))[0] for y in (0, 1) for x in (0, 1)] == [0, 100, 200, 255]
+    flt = sheet.cover(Image.fromarray(np.array([[0.0, 0.5], [1.0, 0.25]], dtype=np.float32)), (2, 2))
+    assert flt.getpixel((0, 1))[0] == 255 and 120 <= flt.getpixel((1, 0))[0] <= 135

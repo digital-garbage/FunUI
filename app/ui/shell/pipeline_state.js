@@ -578,7 +578,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
     for (let waited = 0; saving && waited < 10000; waited += 20) await new Promise((r) => setTimeout(r, 20));
     if (saving) return { refused: ["A save is still in progress: try again in a moment."] };
     const keep = currentValues();
-    let refill = false;
+    let refill = false, droppedNote = "";
     const mine = epoch;
     saving = true;
     let refusedNow = [];
@@ -602,7 +602,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
         incomplete = res.incomplete || []; refused = []; queueable = !!res.queueable;
         skipped = skipMap(res);
         saveNotes = res.notes || [];
-        if (droppedQueued) saveNotes = ["Could not save: the pipeline was replaced at the same moment, so this edit was dropped"];     // an edit queued behind the restore does not survive it
+        if (droppedQueued) saveNotes = [droppedNote = "Could not save: the pipeline was replaced at the same moment, so this edit was dropped"];     // an edit queued behind the restore does not survive it
         try { await refreshManifest(); } catch (_) { /* the next save retries it */ }
         refill = fillEmptySinks(keep);
         _changed("shape");                              // a change of shape: may replace a refused saved pipeline
@@ -612,7 +612,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
     } finally {
       saving = false;
     }
-    if (refill) await save({});
+    if (refill) { const dropped = droppedNote; await save({}); if (dropped) saveNotes = [dropped, ...saveNotes]; }          // the note of a dropped edit is not lost to the save that fills the settings
     return { refused: refusedNow };
   }
 

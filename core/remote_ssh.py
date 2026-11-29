@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import uuid
 import socket
 import threading
 import time
@@ -289,7 +290,7 @@ def describe_comfy(client, port: int, stats: dict | None) -> Comfy:
         if found.argv and found.argv[0].startswith("/") and os.path.basename(found.argv[0]).startswith("python"):
             found.exe = found.argv[0]
         elif found.argv and os.path.basename(found.argv[0]).startswith("python") and found.env:
-            _c, out, _e = run(client, _find_program(found.env, found.argv[0]))              # started as plain "python" from an activated venv: the one that name meant to that process
+            _c, out, _e = run(client, _find_program(found.env, found.argv[0], found.cwd))              # started as plain "python" from an activated venv: the one that name meant to that process
             if out.strip().startswith("/"):
                 found.exe = out.strip().splitlines()[0]
         if not found.folder and found.argv:
@@ -341,9 +342,9 @@ def install_requirements(client, funui_dir: str, python: str, say):
         raise RemoteError("FunUI's requirements did not install on the remote machine: " + (err.strip().splitlines() or ["pip failed"])[-1])
 
 
-def _find_program(env, program: str) -> str:
-    """The command that prints where `program` is found with the environment `env` (a path, or nothing)."""
-    return f"env -i {' '.join(shlex.quote(e) for e in env)} sh -c 'command -v \"$0\"' {shlex.quote(program)} 2>/dev/null"
+def _find_program(env, program: str, cwd: str = "") -> str:
+    """The command that prints where `program` is found with the environment `env`, from the folder `cwd` the process runs in (a path, or nothing)."""
+    return f"{'cd ' + shlex.quote(cwd) + ' && ' if cwd else ''}env -i {' '.join(shlex.quote(e) for e in env)} sh -c 'command -v \"$0\"' {shlex.quote(program)} 2>/dev/null"
 
 
 def restart_comfy(client, comfy: Comfy, say, wait: float = 120):
@@ -351,13 +352,17 @@ def restart_comfy(client, comfy: Comfy, say, wait: float = 120):
     if not (comfy.pid and comfy.argv and comfy.cwd and comfy.env):
         raise RemoteError("FunUI is in place on the remote machine, but ComfyUI there could not be restarted from here. Restart it there, then connect again.")
     q = shlex.quote
-    if not run(client, _find_program(comfy.env, comfy.argv[0]), timeout=20)[1].strip():         # nothing is stopped yet: a program that is gone cannot start it again
+    if not run(client, _find_program(comfy.env, comfy.argv[0], comfy.cwd), timeout=20)[1].strip():         # nothing is stopped yet: a program that is gone cannot start it again
         raise RemoteError(f"ComfyUI on the remote machine runs from {comfy.argv[0]}, which is not there any more, so it could not be started again. Restart it there, then connect again.")
+    gone = [a for a in comfy.argv[1:] if a.endswith(".py") and not a.startswith("-")]
+    if gone and run(client, f"cd {q(comfy.cwd)} && test -f {q(gone[0])}", timeout=20)[0]:
+        raise RemoteError(f"ComfyUI on the remote machine was started from {gone[0]}, which is not there any more, so it could not be started again. Restart it there, then connect again.")
     say("Restarting ComfyUI on the remote machine")
     env = " ".join(q(e) for e in comfy.env)
     cmd = " ".join(q(a) for a in comfy.argv)
     envfile = "funui_restart.sh"             # the environment (tokens among it) goes through a private file, never onto a command line that lives as long as ComfyUI
-    code, _o, err = run(client, f"cd {q(comfy.cwd)} && umask 077 && cat > {envfile} <<'FUNUI_ENV_END'\nrm -f {envfile}\nexec env -i {env} {cmd}\nFUNUI_ENV_END", timeout=20)
+    end_mark = "FUNUI_ENV_END_" + uuid.uuid4().hex                  # no value of the environment can be this line
+    code, _o, err = run(client, f"cd {q(comfy.cwd)} && umask 077 && cat > {envfile} <<'{end_mark}'\nrm -f {envfile}\nexec env -i {env} {cmd}\n{end_mark}", timeout=20)
     if code:                                 # nothing was stopped yet: ComfyUI there keeps running as it was
         raise RemoteError("ComfyUI on the remote machine could not be restarted from here (" + (err.strip().splitlines() or ["its folder cannot be written"])[-1] + "). Restart it there, then connect again.")
     # One script that runs on the remote machine on its own (stop, wait, start): pressing Cancel here closes the connection, and
@@ -365,11 +370,7 @@ def restart_comfy(client, comfy: Comfy, say, wait: float = 120):
     script = (f"kill {comfy.pid}; i=0; while kill -0 {comfy.pid} 2>/dev/null && [ $i -lt 40 ]; do sleep 1; i=$((i+1)); done; "
               f"kill -0 {comfy.pid} 2>/dev/null && kill -9 {comfy.pid}; "
               f"cd {q(comfy.cwd)} && . ./{envfile} > funui_restart.log 2>&1 < /dev/null")
-    try:
-        run(client, f"setsid nohup sh -c {q(script)} > /dev/null 2>&1 < /dev/null &", timeout=20)
-    except Exception:
-        run(client, f"rm -f {q(comfy.cwd)}/{envfile}", timeout=20)          # the script never ran: the environment is not left in a file
-        raise
+    run(client, f"setsid nohup sh -c {q(script)} > /dev/null 2>&1 < /dev/null &", timeout=20)          # the script removes the environment file itself once it has read it
     end = time.time() + wait
     while time.time() < end:                    # the old one must be gone first: while it shuts down it still answers on the port
         if "alive" not in run(client, f"kill -0 {comfy.pid} 2>/dev/null && echo alive", timeout=20)[1]:
@@ -379,5 +380,5 @@ def restart_comfy(client, comfy: Comfy, say, wait: float = 120):
         if comfy.port in comfy_ports(client, [comfy.port]):
             return
         time.sleep(3)
-    raise RemoteError("ComfyUI did not come back on the remote machine in time. See funui_restart.log in its folder.")
+    raise RemoteError("ComfyUI was stopped on the remote machine and did not come back in time. See funui_restart.log in its folder, or start it there yourself.")
 
