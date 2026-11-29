@@ -55,7 +55,7 @@ export default {
     let foot = () => {};
     let win = null, body = null, timers = [], offSession = null, tagPoll = null, runPoll = null;
 
-    const button = c.button.sm({ label: "🎓 Training", tone: "neutral", title: "Make a LoRA from your media and rated results", onClick: () => (win ? win.close() : open()) });
+    const button = c.button.sm({ icon: "🎓", label: "Training", tone: "neutral", title: "Make a LoRA from your media and rated results", onClick: () => (win ? win.close() : open()) });
     button.node.hidden = true;
     host.append(button.node);
     api.trainState().then((s) => { button.node.hidden = !(s && s.enabled); }).catch(() => {});

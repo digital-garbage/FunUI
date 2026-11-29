@@ -11,7 +11,7 @@ export default {
   needs: ["project", "api", "editorSettings"],
   modules: ["conditioning_prompt_enhancer"],
   setup({ host, app }) {
-    const button = c.button.sm({ label: "✦ Helper", tone: "neutral", title: "Ask the model to change the project", onClick: () => openHelper(app, button) });
+    const button = c.button.sm({ icon: "✦", label: "Helper", tone: "neutral", title: "Ask the model to change the project", onClick: () => openHelper(app, button) });
     const show = () => { button.node.hidden = app.project.pref("helper", false) !== true; };
     const first = () => { if (host.firstElementChild !== button.node) host.prepend(button.node); };       // the row starts with the Helper, whichever feature added its button later
     const keepFirst = typeof MutationObserver === "function" ? new MutationObserver(first) : null;

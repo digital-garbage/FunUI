@@ -1,6 +1,7 @@
 // The app at the screens people really have, in a real browser: no page overflow, every window inside the viewport,
 // both timeline lanes visible, the timeline header on one row from 1024px wide, idle and while a render is running (a fake ComfyUI queue and socket). Not part of `npm test` (it needs browsers): run it with `npm run test:viewport`.
 // FUNUI_BROWSERS=chromium,firefox picks the engines (default: every one that is installed).
+// FUNUI_CHROMIUM=<path> runs chromium from an existing install (no download).
 import playwright from "playwright";
 import { start } from "./stub.mjs";
 
@@ -171,7 +172,7 @@ const problems = [];
 let ran = 0;
 for (const name of wanted) {
   let browser;
-  try { browser = await playwright[name].launch(); } catch { console.log(`skipping ${name}: not installed`); continue; }
+  try { browser = await playwright[name].launch(name === "chromium" && process.env.FUNUI_CHROMIUM ? { executablePath: process.env.FUNUI_CHROMIUM, args: ["--no-sandbox"] } : {}); } catch { console.log(`skipping ${name}: not installed`); continue; }
   try {
   for (const [w, h, running] of SIZES.flatMap(([w, h]) => [[w, h, false], [w, h, true]])) {
     const page = await browser.newPage({ viewport: { width: w, height: h } });
