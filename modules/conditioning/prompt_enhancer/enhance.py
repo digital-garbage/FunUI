@@ -83,13 +83,12 @@ CONVO_SYSTEM = """CONVERSATION: ongoing chat. Above: your earlier answers, each 
 - Earlier turns are history. Use the ratings and comments on them to correct yourself. Keep the characters, setting, style and tone they established unless the new request changes them.
 - Never repeat an earlier answer word for word, and never quote or mention the earlier turns.
 Output only the rewritten prompt, nothing else."""
-COMPACT_SYSTEM = """You are the note-taker of a conversation between a person and a writer of text-to-video prompts. Your only job: write the notes that replace the transcript, so the writer can carry on from them alone.
-Do not continue the conversation. Do not write a video prompt. Do not answer anything in it.
-Write plain text under these headings, leaving out a heading that has nothing:
+COMPACT_SYSTEM = """You are the note-taker of a conversation between a person and a writer of text-to-video prompts. Write the notes that replace the transcript, so the writer can carry on from them alone. Do not continue the conversation, write a video prompt, or answer anything in it.
+Plain text, under these headings (leave out one with nothing):
 SCENES: one short line per scene, oldest first: what the writer produced (subject, setting, style, key visual details).
-PERSON'S FEEDBACK: every comment, correction and instruction the person gave, close to their own words, and every rating with the scene it was about.
+PERSON'S FEEDBACK: every comment, correction and instruction, close to the person's words, and every rating with the answer it was about.
 STILL APPLIES: lasting preferences and rules the writer must keep following.
-If EARLIER NOTES are given, keep everything in them that still applies and add the new turns. Drop greetings, repetition and anything superseded. Under 300 words."""
+Keep what still applies from EARLIER NOTES and add the new turns. Drop greetings, repetition and anything superseded. Under 300 words."""
 COMPACT_ASK = "Now write the notes for the conversation above, under the headings. Output only the notes."
 COMPACT_THINK_TOKENS = 3000  # the same with a thinking model: its reasoning comes out of this budget first
 COMPACT_TOKENS = 600         # longest summary the model may write
@@ -333,7 +332,7 @@ def compact_turn(t, cut) -> str:
     if t.get("feedback"):
         rows.append("Person's comments on the earlier answer: " + cut(" | ".join(t["feedback"])))
     if t.get("rating"):
-        rows.append("Rating of the scene before: " + cut(t["rating"]))
+        rows.append("Rating of the earlier answer: " + cut(t["rating"]))
     rows.append(f"[Scene] Writer's answer: {cut(t['reply'])}")
     return "\n".join(rows)
 
