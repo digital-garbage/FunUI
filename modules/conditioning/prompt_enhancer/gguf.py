@@ -10,6 +10,7 @@ need it until a .gguf is picked. Imports of it stay inside functions.
 
 import codecs
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -524,10 +525,13 @@ class Backend:
 def find_projector(path) -> str:
     """The picture projector (`*mmproj*.gguf`) that sits beside the model file, or ""."""
     folder = os.path.dirname(str(path))
-    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
-        if "mmproj" in name.lower() and name.lower().endswith(".gguf"):
-            return os.path.join(folder, name)
-    return ""
+    found = [n for n in sorted(os.listdir(folder)) if "mmproj" in n.lower() and n.lower().endswith(".gguf")] if os.path.isdir(folder) else []
+    if not found:
+        return ""
+    words = lambda n: {w for w in re.split(r"[^a-z0-9]+", n.lower()) if len(w) > 1 and w not in ("gguf", "mmproj")}        # noqa: E731
+    mine = words(os.path.basename(str(path)))
+    best = max(found, key=lambda n: len(words(n) & mine))              # a folder with several families' projectors: the one that shares the most of the model's name
+    return os.path.join(folder, best)
 
 
 def projector_handler(llama_cpp, projector, name=""):

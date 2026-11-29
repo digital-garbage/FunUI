@@ -1676,3 +1676,25 @@ def test_a_big_int8_table_unrotates_the_same_in_slices():
     scale = torch.rand(50, 1) + 0.1
     whole = fp8.dequantize(q, scale, torch.float32, 16)
     assert torch.allclose(fp8.dequantize(q, scale, torch.float32, 16, chunk=7), whole)
+
+
+def test_an_answer_cut_because_the_context_window_filled_says_so_in_its_status():
+    from .. import engine as eng
+
+    class Engine:
+        cancel = None
+        device = "cpu"
+        def sees(self): return False
+        def stream(self, messages, **kw):
+            yield {"kind": "answer", "text": "Half an answ"}
+            yield {"kind": "end", "calls": [], "tokens": 3, "seconds": 1, "tps": 3, "cached": 0, "why": "the context window was full, so the answer ended there"}
+    raw, status = eng.EngineClip(Engine()).run("sys", "hi", seed=5)
+    assert raw == "Half an answ" and "context window was full" in status
+
+
+def test_with_several_projectors_in_a_folder_the_one_that_shares_the_models_name_is_found(tmp_path):
+    from .. import gguf
+    for name in ("gemma-4-E4B-mmproj-f16.gguf", "Qwen3.5-VL-mmproj.gguf", "Ternary-Bonsai-8B-PTQ1_0.gguf"):
+        (tmp_path / name).write_bytes(b"GGUF")
+    assert gguf.find_projector(tmp_path / "gemma-4-E4B-it-Q4_K_M.gguf").endswith("gemma-4-E4B-mmproj-f16.gguf")
+    assert gguf.find_projector(tmp_path / "Qwen3.5-VL-9B-Q4_K_M.gguf").endswith("Qwen3.5-VL-mmproj.gguf")

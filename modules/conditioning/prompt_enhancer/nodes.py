@@ -65,12 +65,26 @@ def _stop_if_interrupted():
     stop()
 
 
+def loaded_window(clip) -> int:
+    """The context window a loaded GGUF model really has (tokens), 0 for any other model."""
+    model = getattr(getattr(clip, "engine", None), "model", None)
+    if not getattr(model, "gguf", False):
+        return 0
+    try:
+        return int(getattr(model, "window", 0) or model.llm.n_ctx())
+    except Exception:                                               # noqa: BLE001 -- not asked: no cap
+        return 0
+
+
 def fit(clip, state, fixed_chars, max_length, compact, context_tokens, prompts=None, macros=None):
     """-> (about how many tokens the next request fills, the context window, a status note, whether it was summarised now).
     The conversation is summarised first when the request would fill COMPACT_AT of the window (4 characters a token, the answer's room included)."""
     # A small local model slows down and loses focus on a very long context, so what it reports is only a ceiling: summarising
     # works to DEFAULT_WINDOW unless the person sets a size.
     window = int(context_tokens or 0) or min(en.context_window(clip) or en.DEFAULT_WINDOW, en.DEFAULT_WINDOW)
+    real = loaded_window(clip)
+    if real and window > real:                                      # a llama.cpp model has the window it was loaded with: summarising has to start before that one fills
+        window = real
     keep = en.CONVO_KEEP if compact else en.CONVO_TURNS
     size = lambda: (fixed_chars + len(en.convo_block(state["turns"] if state else (), state["summary"] if state else "", keep))) // en.CHARS_PER_TOKEN + (int(max_length) or 1024)    # noqa: E731
     note, did = "", False
@@ -375,6 +389,7 @@ def _briefed(clip, masked, conversation="", **given) -> str:
     from . import briefing
     run = _prompt_id()
     before = briefing.asked(conversation)
+    new = []                                                        # what this request asked and was answered (a conversation keeps the rest in its history)
     try:
         question = en.briefing_question(clip, masked, earlier=before, **given)
     except Exception as e:                                          # noqa: BLE001 -- a briefing that fails must not stop the rewrite
@@ -388,9 +403,13 @@ def _briefed(clip, masked, conversation="", **given) -> str:
         except Exception:                                           # noqa: BLE001 -- no page to ask
             send = None
         if send:
-            briefing.remember(question, briefing.ask(question, run, send, _stop_if_interrupted), conversation)
+            new_answer = briefing.ask(question, run, send, _stop_if_interrupted)
+            briefing.remember(question, new_answer, conversation)
+            if conversation:
+                new = [(question, new_answer)]
     # in a conversation the earlier answers are already in its history (they went in with the request they belong to): only what this request asked is new
-    return "\n".join(f'You asked the person: "{q}"\nTheir answer: {a}' for q, a in briefing.asked(conversation)[len(before) if conversation else 0:] if a)
+    notes = new if conversation else briefing.asked(conversation)
+    return "\n".join(f'You asked the person: "{q}"\nTheir answer: {a}' for q, a in notes if a)
 
 
 def _prompt_id():

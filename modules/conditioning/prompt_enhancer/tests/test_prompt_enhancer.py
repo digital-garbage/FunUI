@@ -1006,3 +1006,39 @@ def test_a_conversation_keeps_its_briefing_answers_for_as_long_as_it_lasts_and_a
     assert seen[1] == [("Which season is it?", "Winter")] and len(briefing.asked("chat-1")) == 2
     assert briefing.asked("chat-2") == [] and briefing.asked() == []      # another conversation, and the no-conversation list, are not touched
     assert nodes.clear_chat("chat-1") in (True, False) and briefing.asked("chat-1") == []
+
+
+def test_an_answer_is_kept_for_the_request_even_when_the_list_of_questions_is_full(monkeypatch):
+    from .. import briefing, nodes, enhance as en
+    import sys, types
+    monkeypatch.setattr(nodes, "_prompt_id", lambda: "r")
+    monkeypatch.setattr(briefing, "ask", lambda q, run, send, check=None, wait=0: "Winter")
+    server = types.ModuleType("server")
+    server.PromptServer = types.SimpleNamespace(instance=types.SimpleNamespace(send_sync=lambda *a: None))
+    monkeypatch.setitem(sys.modules, "server", server)
+    monkeypatch.setattr(en, "briefing_question", lambda clip, text, earlier=(), **kw: f"Question {len(earlier)} number {text}?")
+    for key in ("chat-full", ""):
+        briefing._ASKED.clear()
+        briefing._BOOK.clear()
+        for n in range(40):                                              # past the 30 a conversation keeps and the 20 the plain list keeps
+            note = nodes._briefed(object(), f"s{n}", key)
+            assert "Winter" in note, (key, n)
+
+
+def test_the_ternary_files_go_to_prism_by_their_format_and_ordinary_quantisations_of_a_family_do_not():
+    from .. import prism
+    for name in ("Ternary-Bonsai-2-27B-Heretic-PTQ1_0.gguf", "x-PQ2_0.gguf", "Qwen3-4B-Q2_0.gguf", "Ternary-Bonsai-8B.gguf"):
+        assert prism.wants_prism("/m/" + name), name
+    for name in ("Bonsai-4B-Q4_K_M.gguf", "Qwen3-8B-Q4_K_M.gguf", "Qwen3-8B-Q2_K.gguf"):
+        assert not prism.wants_prism("/m/" + name), name
+
+
+def test_summarising_never_waits_for_more_room_than_a_llama_cpp_model_was_loaded_with():
+    import types
+    from .. import nodes
+    llm = types.SimpleNamespace(n_ctx=lambda: 40960)
+    clip = types.SimpleNamespace(engine=types.SimpleNamespace(model=types.SimpleNamespace(gguf=True, llm=llm)))
+    assert nodes.fit(clip, None, 100, 100, True, 65536)[1] == 40960            # a set size above the real window is cut to it
+    assert nodes.fit(clip, None, 100, 100, True, 8192)[1] == 8192              # a smaller one is kept
+    other = types.SimpleNamespace(engine=types.SimpleNamespace(model=types.SimpleNamespace()))
+    assert nodes.fit(other, None, 100, 100, True, 65536)[1] == 65536           # another kind of model: as set

@@ -101,3 +101,31 @@ def test_a_server_that_dies_while_loading_says_why(tmp_path, monkeypatch):
     path.write_bytes(b"GGUF")
     with pytest.raises(RuntimeError, match="unknown tensor type 40"):
         gguf.load(str(path), cuda=False, say=lambda t: None)
+
+
+def test_a_server_that_dies_while_serving_says_to_load_the_model_again(fake_server, tmp_path):
+    from modules.conditioning.prompt_enhancer import gguf
+    path = tmp_path / "Bonsai-PTQ1_0.gguf"
+    path.write_bytes(b"GGUF")
+    model = gguf.load(str(path), cuda=False, say=lambda t: None)
+    kwargs = dict(max_new_tokens=10, temperature=0.7, top_p=0.9, top_k=20, min_p=0.0, repetition_penalty=1.0, presence_penalty=0.0, seed=1, greedy=False)
+    try:
+        assert "".join(model.text_stream("write", **kwargs)) == "one two three"
+        model.proc.kill()
+        model.proc.wait(10)
+        with pytest.raises(RuntimeError, match="Load the model again"):
+            "".join(model.text_stream("write", **kwargs))
+    finally:
+        model.close()
+
+
+def test_a_ternary_file_gets_the_same_room_check_as_any_gguf_file_before_the_server_starts(fake_server, tmp_path, monkeypatch):
+    from modules.conditioning.prompt_enhancer import gguf
+    path = tmp_path / "Bonsai-PTQ1_0.gguf"
+    path.write_bytes(b"GGUF")
+    asked = []
+    monkeypatch.setattr(gguf, "make_room", lambda p, projector, say: asked.append(str(p)))
+    gguf.load(str(path), cuda=True, say=lambda t: None).close()
+    assert asked == [str(path)]
+    gguf.load(str(path), cuda=False, say=lambda t: None).close()
+    assert asked == [str(path)]                                             # no card, nothing to make room on

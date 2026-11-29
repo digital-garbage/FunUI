@@ -768,5 +768,7 @@ def run_text_calls(ask, actions, message, state, first, rounds=4):
     finally:
         for _ in range(pushed):
             state["turns"].pop()
-    text, _calls = parse_calls(reply)
+    text, left = parse_calls(reply)
+    if left:                                                       # the rounds ran out with the model still asking for changes: say so, never "Done."
+        text = f"{text} (Stopped after {rounds} rounds of changes, with more still asked for: that part was not done. Ask again to continue.)".strip()
     return text or "Done.", status, add, drop, thought
