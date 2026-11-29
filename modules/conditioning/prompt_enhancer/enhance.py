@@ -350,7 +350,7 @@ def compact(clip, summary, turns, prompts=None, macros=None, **sampling):
     plain = {"max_length": COMPACT_TOKENS, "do_sample": False, "thinking": False, "repetition_penalty": 1.0}
     gemma = {"max_length": COMPACT_THINK_TOKENS, "do_sample": True, "thinking": True, "temperature": 1.0, "top_p": 0.95, "top_k": 64, "min_p": 0.05,
              "repetition_penalty": 1.0, "presence_penalty": 0.0, "seed": 0}
-    raw, _ = generate(clip, expand_macros(pick(prompts, "compact_prompt"), macros), text, **{**sampling, **(gemma if native_turns(clip) else plain), "image": None})
+    raw, _ = generate(clip, expand_macros(pick(prompts, "compact_prompt"), macros), text, **{**sampling, **(gemma if turn_style(clip) in ("gemma4", "engine") else plain), "image": None})
     return clean(raw)
 
 
@@ -478,14 +478,40 @@ def _is_gemma4(tokenizer) -> bool:
     return any(c.__name__ == "Gemma4_Tokenizer" for c in type(tokenizer).__mro__)
 
 
-def native_turns(clip) -> bool:
-    """True when this encoder takes a conversation as real role-tagged turns (Gemma 4: a text that opens with its turn marker is used as written)."""
+def turn_style(clip) -> str:
+    """How this encoder takes real role-tagged turns: "engine" (our own), "gemma4", "gemma3" or "chatml" (the Qwen family): a text that opens
+    with the format's own turn marker is used as written. "" when it has no such format we can trust."""
     if getattr(clip, "is_engine", False):
-        return True
+        return "engine"
     outer = getattr(clip, "tokenizer", None)
     stock = getattr(getattr(outer, "tokenize_with_weights", None), "__qualname__", "").startswith("SD1Tokenizer.")
     inner = (getattr(outer, getattr(outer, "clip", None) or "", None) if stock else None) or outer
-    return inner is not None and _is_gemma4(inner)
+    if inner is None:
+        return ""
+    names = {c.__name__ for c in type(inner).__mro__}
+    if "Gemma4_Tokenizer" in names:
+        return "gemma4"
+    if "Gemma3_Tokenizer" in names:
+        return "gemma3"
+    if any(n.startswith("Qwen") for n in names):
+        return "chatml"
+    return ""
+
+
+def native_turns(clip) -> bool:
+    """True when this encoder takes a conversation as real role-tagged turns."""
+    return bool(turn_style(clip))
+
+
+def role_text(style, system, rounds, user) -> str:
+    """The Gemma 3 or ChatML (Qwen) conversation as written: a system turn, each earlier request and answer, then the new request, the model's turn open."""
+    if style == "gemma3":
+        turn = lambda role, body: f"<start_of_turn>{role}\n{body}<end_of_turn>\n"      # noqa: E731
+        sys_turn = turn("system", system) if str(system).strip() else ""
+        return sys_turn + "".join(turn("user", q) + turn("model", a) for q, a in rounds) + turn("user", user) + "<start_of_turn>model\n"
+    turn = lambda role, body: f"<|im_start|>{role}\n{body}<|im_end|>\n"                # noqa: E731
+    sys_turn = turn("system", system) if str(system).strip() else ""
+    return sys_turn + "".join(turn("user", q) + turn("assistant", a) for q, a in rounds) + turn("user", user) + "<|im_start|>assistant\n"
 
 
 def gemma4_text(system, rounds, user, *, thinking=False, picture=False, primed=False) -> str:
@@ -524,8 +550,12 @@ def generate(clip, system, user, *, seed=None, rounds=(), image=None, thinking=F
         inner = (getattr(outer, getattr(outer, "clip", None) or "", None) if stock else None) or outer
         takes = _accepted(getattr(inner, "tokenize_with_weights", None), swallows=True)
         merged = f"{system}\n\n{user}" if str(system).strip() else str(user)
-        real = bool(rounds) and native_turns(clip) and (takes is None or "skip_template" in takes)
-        if real:
+        style = turn_style(clip)
+        real = bool(style) and (bool(rounds) or bool(str(system).strip())) and (takes is None or "skip_template" in takes) and (style == "gemma4" or image is None)      # Qwen and Gemma 3 place a picture themselves: with one, the template is theirs
+        if real and style in ("gemma3", "chatml"):
+            merged = role_text(style, system, rounds, user)
+            notes.append("the conversation went in as real turns")
+        elif real:
             merged = gemma4_text(system, rounds, user, thinking=thinking, picture=image is not None and (takes is None or "image" in takes),
                                  primed=bool(getattr(inner, "prime_empty_thought", False)))
             notes.append("the conversation went in as real turns")

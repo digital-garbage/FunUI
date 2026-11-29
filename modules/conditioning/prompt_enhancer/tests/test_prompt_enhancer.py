@@ -307,7 +307,7 @@ def test_gemma4_gets_the_conversation_as_real_turns_and_other_encoders_a_flat_bl
         return clip.seen["text"]
     gemma = FakeClip("A fox runs."); gemma.tokenizer = type("Gemma4SDTokenizer", (Gemma4_Tokenizer,), {})()
     first = run(gemma, "fox")
-    assert not first.startswith("<|turn>") and gemma.seen["skip_template"] is False        # nothing earlier yet: the encoder's own template
+    assert first.startswith("<|turn>system\n") and first.endswith("<|turn>user\nfox<turn|>\n<|turn>model\n<|channel>thought\n<channel|>") and gemma.seen["skip_template"] is True      # roles from the first request on
     second = run(gemma, "owl")
     assert second.startswith("<|turn>system\n") and second.endswith("<|turn>user\nNEW REQUEST:\nowl<turn|>\n<|turn>model\n<|channel>thought\n<channel|>")
     assert "<|turn>user\n(no comment)<turn|>\n<|turn>model\nA fox runs.<turn|>\n<|turn>user\nNEW REQUEST:\nowl<turn|>" in second and "<|turn>user\nfox<turn|>" not in second and "EARLIER IN THIS CONVERSATION" not in second
@@ -315,6 +315,23 @@ def test_gemma4_gets_the_conversation_as_real_turns_and_other_encoders_a_flat_bl
     plain = FakeClip("A fox runs.")
     flat = run(plain, "bat")
     assert "EARLIER IN THIS CONVERSATION" in flat and "<|turn>" not in flat           # no turn format known: the flat block
+
+
+def test_qwen_and_gemma3_encoders_get_real_role_turns_too(node):
+    node.CONVOS.clear()
+    def run(clip, text, conv):
+        node.FunUIEnhancePrompt.execute(clip, text, enabled=True, seed=3, to_chat=True, conversation=conv)
+        return clip.seen["text"]
+    qwen = FakeClip("A fox runs."); qwen.tokenizer = type("Qwen3VLSDTokenizer", (), {})()
+    run(qwen, "fox", "q:0")
+    second = run(qwen, "owl", "q:0")
+    assert second.startswith("<|im_start|>system\n") and second.endswith("<|im_start|>user\nNEW REQUEST:\nowl<|im_end|>\n<|im_start|>assistant\n")
+    assert "<|im_start|>assistant\nA fox runs.<|im_end|>" in second and qwen.seen["skip_template"] is True
+    g3 = FakeClip("A fox runs."); g3.tokenizer = type("Gemma3_Tokenizer", (), {})()
+    run(g3, "fox", "g3:0")
+    second = run(g3, "owl", "g3:0")
+    assert second.startswith("<start_of_turn>system\n") and second.endswith("<start_of_turn>user\nNEW REQUEST:\nowl<end_of_turn>\n<start_of_turn>model\n")
+    assert "<start_of_turn>model\nA fox runs.<end_of_turn>" in second
 
 
 def test_a_live_chat_reply_uses_its_own_prompt_joins_the_conversation_and_is_shown_as_a_chat_entry(node, monkeypatch):
