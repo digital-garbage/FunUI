@@ -1140,3 +1140,31 @@ def test_an_answer_over_the_limit_says_it_was_cut_and_keeps_its_rating():
     turns = [{"request": "a", "reply": "x" * 3000, "scene": "a"}, {"request": "b", "reply": "y", "scene": "b", "rating": "R", "rated_scene": "a"}]
     (_, answer) = en.shown_turns(turns)[0]
     assert answer.endswith("[...]\nR")
+
+
+def test_an_unrated_turn_in_between_does_not_hide_a_later_rating():
+    from .. import enhance as en
+    liked = "User rated this enhanced prompt as: Liked"
+    turns = [{"request": "x", "reply": "A1", "scene": "x"}, {"request": "y", "reply": "B1", "scene": "y"},
+             {"request": "y", "reply": "B2", "scene": "y", "rating": liked, "rated_scene": "x"}]
+    rows = [r for _, r in en.shown_turns(turns)]
+    assert rows[0] == "A1\n" + liked and rows[1] == "B1"
+
+
+def test_the_newest_rating_of_a_scene_wins_over_an_older_one():
+    from .. import enhance as en
+    liked, bad = "User rated this enhanced prompt as: Liked", "User rated this enhanced prompt as: Disliked"
+    turns = [{"request": "x", "reply": "A1", "scene": "x"}, {"request": "y", "reply": "B1", "scene": "y", "rating": liked, "rated_scene": "x"}]
+    rows = [r for _, r in en.shown_turns(turns, pending=bad, pending_scene="x")]
+    assert rows[0] == "A1\n" + bad
+
+
+def test_the_note_takers_transcript_puts_a_rating_beside_the_answer_it_is_about():
+    from .. import enhance as en
+    bad = "User rated this enhanced prompt as: Disliked"
+    turns = [{"request": "x", "reply": "A1", "scene": "x"}, {"request": "y", "reply": "B1", "scene": "y"},
+             {"request": "x", "reply": "A2", "scene": "x", "rating": bad, "rated_scene": "x"}]
+    text = en.transcript(turns, lambda v: str(v))
+    assert text.index("A1") < text.index(bad) < text.index("B1")           # after the answer it rates, not before the next one
+    near = [{"request": "x", "reply": "A1", "scene": "x"}, {"request": "y", "reply": "B1", "scene": "y", "rating": bad, "rated_scene": "x"}]
+    assert en.transcript(near, lambda v: str(v)).index(bad) < en.transcript(near, lambda v: str(v)).index("B1")      # the answer right before: the usual place
