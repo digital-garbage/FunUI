@@ -169,6 +169,7 @@ class Forward:
         self.sock.listen(32)
         self.local_port = self.sock.getsockname()[1]
         self._open = []
+        self._guard = threading.Lock()
         self._closed = False
         threading.Thread(target=self._accept, daemon=True).start()
 
@@ -186,7 +187,8 @@ class Forward:
         except Exception:                   # noqa: BLE001 -- the far side refused or never answered: drop this one connection
             conn.close()
             return
-        self._open = [s for s in self._open if not _finished(s)] + [conn, chan]      # what has ended is let go
+        with self._guard:
+            self._open = [s for s in self._open if not _finished(s)] + [conn, chan]      # what has ended is let go
         for a, b in ((conn, chan), (chan, conn)):
             threading.Thread(target=_pump, args=(a, b), daemon=True).start()
 

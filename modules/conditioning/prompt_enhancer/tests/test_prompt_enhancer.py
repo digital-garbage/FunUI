@@ -1191,3 +1191,4 @@ def test_a_rating_belongs_to_the_latest_answer_of_a_scene_when_it_is_run_again_a
     assert [r for _, r in en.shown_turns(two, pending=bad, pending_scene="s1")] == ["A1", "A2\n" + bad]
     three = two + [{"request": "a", "reply": "A3", "scene": "s1", "rating": bad, "rated_scene": "s1"}]
     assert [r for _, r in en.shown_turns(three)][:2] == ["A1", "A2\n" + bad]
+

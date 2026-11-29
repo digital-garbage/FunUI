@@ -344,10 +344,11 @@ export function openHelper(app, origin) {
         turn.waiting = true; paint();
         const yes = !turn.stopped && (await askEdit(ev, turn.abort.signal)) && !turn.stopped, sl = slot();
         turn.waiting = false;
-        if (yes && sl && app.pipeline) await app.pipeline.save({ inputs: { [sl.id]: { [ev.field]: ev.new } } });
-        turn.done.push(yes ? `Saved the system prompt: ${ev.field}` : `Refused: change to ${ev.field}`);
+        let saved = yes;
+        try { if (yes && sl && app.pipeline) await app.pipeline.save({ inputs: { [sl.id]: { [ev.field]: ev.new } } }); } catch { saved = false; }       // the answer below must go out either way
+        turn.done.push(saved ? `Saved the system prompt: ${ev.field}` : (yes ? `Not saved: ${ev.field}` : `Refused: change to ${ev.field}`));
         paint();
-        await app.api.enhancerEditDecision(ev.id, yes).catch(() => {});
+        await app.api.enhancerEditDecision(ev.id, saved).catch(() => {});
       })();
       else if (ev.kind === "action_request") (async () => {
         turn.waiting = true; paint();
