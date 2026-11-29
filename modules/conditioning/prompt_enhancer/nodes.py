@@ -552,7 +552,7 @@ class FunUIEnhancePrompt(io.ComfyNode):
                 io.String.Input("conversation", default="", optional=True,
                                 tooltip="Which conversation the requests belong to (set by the app). Only used with Send everything into chat."),
                 io.String.Input("scene", default="", optional=True,
-                                tooltip="Which scene this request is for (set by the app). A new request for the same scene replaces that scene's earlier turn in the conversation."),
+                                tooltip="Which scene this request is for (set by the app). A repeated request for the same scene is a new turn like any other."),
                 io.Boolean.Input("compact", default=True, optional=True,
                                  tooltip="When a request nearly fills the context window, the conversation so far is summarised and the summary is sent instead of every turn."),
                 io.Int.Input("context_tokens", default=0, min=0, max=1048576, optional=True,
@@ -655,10 +655,6 @@ class FunUIEnhancePrompt(io.ComfyNode):
         history, compacted, context, did = "", "", None, False
         state = CONVOS.get(key) if key else None
         scene = str(scene or "").strip()
-        before_turns = None
-        if state and scene:            # an edited or repeated prompt replaces this scene's earlier turn: the old version must not pull the new one back
-            before_turns = list(state["turns"])
-            state["turns"] = collections.deque((t for t in before_turns if t.get("scene") != scene), maxlen=en.CONVO_KEEP)
         # In a conversation every comment is part of it, in order: the ones it has not seen yet go in with this request (and so into
         # its turn), and the next request does not repeat them. Outside one, the comments are the Chat tab's labelled block.
         fresh = []
@@ -702,8 +698,6 @@ class FunUIEnhancePrompt(io.ComfyNode):
                 final = " ".join(x for x in (pre, back, post) if x)
                 info.update(before=text, after=final, asked=asked, answered=back)      # asked/answered: what the model was given and said, without the global prefix and postfix
                 out = final
-        if not info["ok"] and before_turns is not None:
-            state["turns"] = collections.deque(before_turns, maxlen=en.CONVO_KEEP)          # nothing was replaced: the earlier turn stays
         if not info["ok"]:
             # The prompt went through UNCHANGED and the person must know why.
             out = text
