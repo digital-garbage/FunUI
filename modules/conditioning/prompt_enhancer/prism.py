@@ -221,6 +221,7 @@ class ServerBackend(Backend):
         request = urllib.request.Request(f"http://127.0.0.1:{self.port}/completion", data=json.dumps(body).encode("utf-8"),
                                          headers={"Content-Type": "application/json"})
         count = 0
+        written = ""
         decoder = codecs.getincrementaldecoder("utf-8")("ignore")
         try:
             answer = urllib.request.urlopen(request, timeout=3600)
@@ -249,7 +250,12 @@ class ServerBackend(Backend):
                         stats["last"] = time.time()
                         if count == 1:
                             stats["first"] = stats["last"]
+                    written = (written + piece)[-5000:]
                     yield piece
+                    if count % 24 == 0 and count >= 96 and gguf.looping(written):         # it only repeats itself now: end it instead of filling the window
+                        if stats is not None:
+                            stats["why"] = "it repeated the same text again and again, so it was stopped"
+                        break
                 if chunk.get("stop"):
                     if stats is not None:
                         stats["prompt"] = int(chunk.get("tokens_evaluated") or 0)

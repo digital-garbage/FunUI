@@ -360,7 +360,8 @@ export function openHelper(app, origin) {
         catch (err) { result = `Not done: ${ev.summary} (${err && err.message ? err.message : "it failed"})`; }       // the answer below must go out, or the request waits ten minutes
         turn.done.push(result);
         paint();
-        await app.api.enhancerEditDecision(ev.id, yes).catch(() => {});
+        const failed = yes && /^(not done|no such|unknown change|that action is not|that scene cannot|not changed|story not changed|shortcut not saved)/i.test(String(result));
+        await app.api.enhancerEditDecision(ev.id, yes && !failed).catch(() => {});        // the model is told what really happened
       })();
       paint();
   };

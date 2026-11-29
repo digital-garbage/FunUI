@@ -165,3 +165,22 @@ def test_a_checkout_cut_off_half_way_is_fetched_again(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError):
         prism.ensure_server()
     assert calls[0] == ["git", "clone"]
+
+
+
+def test_a_stream_that_only_repeats_itself_is_stopped_and_said(tmp_path, monkeypatch):
+    from modules.conditioning.prompt_enhancer import gguf, prism
+    exe = tmp_path / "llama-server"
+    exe.write_text(FAKE.format(python=sys.executable).replace('("one ", "two ", "three")', '("go the camera pans slowly. ",) * 400'))
+    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setattr(prism, "ensure_server", lambda say=None, cuda=False: str(exe))
+    path = tmp_path / "Bonsai-PTQ1_0.gguf"
+    path.write_bytes(b"GGUF")
+    model = gguf.load(str(path), cuda=False, say=lambda t: None)
+    try:
+        stats = {}
+        out = "".join(model.text_stream("write", max_new_tokens=0, temperature=0.7, top_p=0.9, top_k=20, min_p=0.0, repetition_penalty=1.0,
+                                        presence_penalty=0.0, seed=1, greedy=False, stats=stats))
+        assert len(out) < 400 * 28 and "repeated the same text" in stats["why"]
+    finally:
+        model.close()

@@ -154,8 +154,8 @@ export function chat(app, own) {
     const eng = engineOf(inp), canChat = inp.to_chat === true && Boolean(inp.encoder_file || eng);
     // The model proposes a change to one of its own rules: the person decides, an allowed text is saved into the project.
     const proposal = async (ev, sl) => {
-      const yes = await askEdit(ev);
-      if (yes && sl && app.pipeline) await app.pipeline.save({ inputs: { [sl.id]: { [ev.field]: ev.new } } });
+      let yes = await askEdit(ev);
+      try { if (yes && sl && app.pipeline) await app.pipeline.save({ inputs: { [sl.id]: { [ev.field]: ev.new } } }); } catch { yes = false; }       // the model is told what really happened, never left waiting
       await app.api.enhancerEditDecision(ev.id, yes).catch(() => {});
     };
     const shown = () => (p.project.scenes || []).find((s) => s.id === app.selection.focus && isGenerative(s)) || (p.project.scenes || []).find(isGenerative);
