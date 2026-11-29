@@ -18,6 +18,9 @@
 > [!NOTE]
 > The SSH connection to a remote machine (Settings > Remote Instance) has not been tested yet.
 
+> [!WARNING]
+> Helper (LLM-based project control) is still a work in progress. Result is not guaranteed. Model can loop, misunderstand the intent or misuse a tool - by enabling Helper, you acknowledge all risks of LLM having control over your project files. Please review each change before accepting it.
+
 
 <p align="center"><img src="docs/images/studio.jpg" alt="FunUI studio: preview, scene settings and a six-clip timeline" width="900"></p>
 
