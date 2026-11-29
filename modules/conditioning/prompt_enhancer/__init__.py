@@ -238,7 +238,7 @@ def routes(table, base, web):
             body = None
         if not isinstance(body, dict) or not body.get("id"):
             return web.json_response({"ok": False}, status=400)
-        return web.json_response({"ok": rules.decide(body["id"], body.get("allow") is True)})
+        return web.json_response({"ok": rules.decide(body["id"], body.get("allow") is True, body.get("failed") or "")})
 
     @table.post(base + "/briefing_answer")
     async def _briefing_answer(req):

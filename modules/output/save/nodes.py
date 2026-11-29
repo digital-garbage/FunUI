@@ -174,7 +174,11 @@ def _write(path, frames, fps, audio, metadata, codec):
             rate, wave = int(audio["sample_rate"]), audio["waveform"]
             wave = wave[0, :, :int(rate * len(frames) / fps + 0.999)].float().cpu().contiguous().numpy()
             if wave.shape[0] > 2:                              # 4 or 6 channels: AAC here takes two; the left and right sides are mixed down
-                wave = np.stack([wave[0::2].mean(axis=0), wave[1::2].mean(axis=0)])
+                if wave.shape[0] == 6:                         # front left, front right, centre, low frequency (dropped), back left, back right
+                    left, right = wave[0] + 0.707 * wave[2] + 0.707 * wave[4], wave[1] + 0.707 * wave[2] + 0.707 * wave[5]
+                    wave = np.stack([left, right]) / 2.4
+                else:                                          # any other count: the even channels on the left, the odd ones on the right
+                    wave = np.stack([wave[0::2].mean(axis=0), wave[1::2].mean(axis=0)])
             layout = {1: "mono", 2: "stereo"}.get(wave.shape[0], "stereo")
             sound = out.add_stream("aac", rate=rate, layout=layout)
         for frame in frames:

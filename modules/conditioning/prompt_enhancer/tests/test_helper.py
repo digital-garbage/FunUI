@@ -566,3 +566,11 @@ def test_an_item_cannot_be_checked_done_by_a_change_that_already_ticked_another(
     acts.changes = acts.plan_changes + 1
     acts.tick()                                                         # one change, one item ticked by the app
     assert acts({"name": "check_item", "arguments": {"item": 2, "result": "done"}}).startswith("Error")
+
+
+def test_an_allowed_change_the_page_could_not_make_is_told_as_that():
+    def on_event(ev):
+        threading.Timer(0.01, lambda: rules.decide(ev["id"], True, "no such scene")).start()
+    acts = helper.Actions(2, on_event, wait=2)
+    out = acts({"name": "edit_scene", "args": {"scene": 1, "seconds": 5, "reason": "asked"}})
+    assert out.startswith("Allowed, but the page could not make the change") and "no such scene" in out and acts.changes == 0

@@ -1,6 +1,6 @@
 // Chat: comment on the enhancer's last rewrite. The next Generate rewrites again with every comment still applying; Reset starts over.
 // The comments are the project's own (editor_settings.enhance_chat); a generate hook hands them to the enhancer node for the prompt they were about.
-import { engineOf, rulesOf as rulesIn, scrollParent } from "../../shell/chatkit.js";
+import { dropEnd, engineOf, rulesOf as rulesIn, scrollParent } from "../../shell/chatkit.js";
 import { composer as c } from "../../composer/composer.js";
 import { effFps, effFrames, genUnitId, isGenerative, unitRoot } from "../../shell/scenes.js";
 import { RATING_PREFIX } from "../rating/choices.js";
@@ -154,9 +154,11 @@ export function chat(app, own) {
     const eng = engineOf(inp), canChat = inp.to_chat === true && Boolean(inp.encoder_file || eng);
     // The model proposes a change to one of its own rules: the person decides, an allowed text is saved into the project.
     const proposal = async (ev, sl) => {
-      let yes = await askEdit(ev);
-      try { if (yes && sl && app.pipeline) await app.pipeline.save({ inputs: { [sl.id]: { [ev.field]: ev.new } } }); } catch { yes = false; }       // the model is told what really happened, never left waiting
-      await app.api.enhancerEditDecision(ev.id, yes).catch(() => {});
+      const answer = await askEdit(ev);
+      if (answer === null) return;                                  // no answer in time: the server tells the model so itself
+      let why = "";
+      try { if (answer && sl && app.pipeline) await app.pipeline.save({ inputs: { [sl.id]: { [ev.field]: ev.new } } }); } catch (err) { why = String((err && err.message) || "saving failed"); }       // the model is told what really happened, never left waiting
+      await app.api.enhancerEditDecision(ev.id, answer, why).catch(() => {});
     };
     const shown = () => (p.project.scenes || []).find((s) => s.id === app.selection.focus && isGenerative(s)) || (p.project.scenes || []).find(isGenerative);
     const say = async () => {
@@ -174,7 +176,7 @@ export function chat(app, own) {
           const show = () => { if (queued) return; queued = true; later(() => { queued = false; if (live) draw(true); }); };
           try {
             r = await app.api.enhancerChatStream(body, (ev) => {
-              if (ev.kind === "discard") { live.thinking = live.thinking.slice(0, Math.max(live.thinking.length - (ev.thinking || 0), 0)); live.answer = live.answer.slice(0, Math.max(live.answer.length - (ev.answer || 0), 0)); } else if (ev.kind === "thinking") live.thinking += ev.text; else if (ev.kind === "answer") live.answer += ev.text; else if (ev.kind === "status") live.status = ev.text; else if (ev.kind === "end" && ev.tps) live.tps = ev.tps;
+              if (ev.kind === "discard") { live.thinking = dropEnd(live.thinking, ev.thinking); live.answer = dropEnd(live.answer, ev.answer); } else if (ev.kind === "thinking") live.thinking += ev.text; else if (ev.kind === "answer") live.answer += ev.text; else if (ev.kind === "status") live.status = ev.text; else if (ev.kind === "end" && ev.tps) live.tps = ev.tps;
               else if (ev.kind === "edit_request") proposal(ev, slot);
               show();
             });

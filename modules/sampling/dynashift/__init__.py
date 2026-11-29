@@ -82,7 +82,7 @@ def install(patcher, values, key):
     adapt = bool(values.get("adapt", True))
 
     def wrapper(executor, model_wrap, sigmas, *args, **kwargs):
-        guider = getattr(model_wrap, "inner_model", None)
+        guider = model_wrap                      # the guider of the run: Two stages marks its stage on it
         stage = dit_hooks.stage_of(guider)
         full = getattr(guider, dit_hooks.FULL, None)
         steps = len(sigmas) - 1

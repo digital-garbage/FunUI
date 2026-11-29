@@ -5,7 +5,7 @@ import { effFps, effFrames, genUnitId, snapFrames } from "../../shell/scenes.js"
 import { addScene, split } from "../../shell/edits.js";
 import { applyStory, shownStory } from "../../shell/story.js";
 import { MAX_REFERENCES, sceneReferences } from "../../shell/reference_wiring.js";
-import { engineOf, rulesOf, scrollParent } from "../../shell/chatkit.js";
+import { dropEnd, engineOf, rulesOf, scrollParent } from "../../shell/chatkit.js";
 import { askEdit } from "../../shell/editrequest.js";
 import { clampBlocks } from "../../shell/blocks.js";
 
@@ -230,7 +230,7 @@ export function applyAction(project, ev, ps, api, app) {
 export function askAction(ev, signal) {
   return new Promise((resolve) => {
     let settled = false;
-    const late = setTimeout(() => done(false), 590000);          // the server stops waiting after ten minutes and tells the model nothing changed: a later Allow must not change it
+    const late = setTimeout(() => done(null), 590000);          // the server stops waiting after ten minutes and tells the model nothing changed: a later Allow must not change it
     const done = (yes) => { if (settled) return; settled = true; clearTimeout(late); win.close("answered"); resolve(yes); };
     const no = c.button.md({ label: "Disallow", tone: "ghost", onClick: () => done(false) }), yes = c.button.md({ label: "Allow", tone: "primary", onClick: () => done(true) });
     const win = c.modal.generic({ title: "Allow the helper to change the project?", subtitle: ev.reason || "", size: "md", closeOnOutside: false, closeOnEsc: false,
@@ -340,29 +340,29 @@ export function openHelper(app, origin) {
   }
   // what a request tells the page, for the turn that shows it: the writing so far, and each question that waits for Allow
   const hear = (turn, presets) => (ev) => {
-      if (ev.kind === "plan") turn.plan = ev.items; else if (ev.kind === "discard") { turn.live = turn.live.slice(0, Math.max(turn.live.length - (ev.answer || 0), 0)); turn.thinking = turn.thinking.slice(0, Math.max(turn.thinking.length - (ev.thinking || 0), 0)); } else if (ev.kind === "doing") { turn.doing = ev.tool || ""; if (p.pref("helper_comments", false) === true && turn.live.trim()) { turn.done.push(turn.live.trim()); turn.live = ""; } } else if (ev.kind === "answer") turn.live += ev.text; else if (ev.kind === "thinking") turn.thinking += ev.text; else if (ev.kind === "status") turn.status = ev.text;
+      if (ev.kind === "plan") turn.plan = ev.items; else if (ev.kind === "discard") { turn.live = dropEnd(turn.live, ev.answer); turn.thinking = dropEnd(turn.thinking, ev.thinking); } else if (ev.kind === "doing") { turn.doing = ev.tool || ""; if (p.pref("helper_comments", false) === true && turn.live.trim()) { turn.done.push(turn.live.trim()); turn.live = ""; } } else if (ev.kind === "answer") turn.live += ev.text; else if (ev.kind === "thinking") turn.thinking += ev.text; else if (ev.kind === "status") turn.status = ev.text;
       else if (ev.kind === "edit_request") (async () => {          // a change to one of the enhancer's own system prompts: the same Allow as in the Chat tab
         turn.waiting = true; paint();
-        const yes = !turn.stopped && (await askEdit(ev, turn.abort.signal)) && !turn.stopped, sl = slot();
+        const answer = turn.stopped ? false : await askEdit(ev, turn.abort.signal), yes = answer === true && !turn.stopped, sl = slot();
         turn.waiting = false;
-        let saved = yes;
-        try { if (yes && sl && app.pipeline) await app.pipeline.save({ inputs: { [sl.id]: { [ev.field]: ev.new } } }); } catch { saved = false; }       // the answer below must go out either way
-        turn.done.push(saved ? `Saved the system prompt: ${ev.field}` : (yes ? `Not saved: ${ev.field}` : `Refused: change to ${ev.field}`));
+        let saved = yes, why = "";
+        try { if (yes && sl && app.pipeline) await app.pipeline.save({ inputs: { [sl.id]: { [ev.field]: ev.new } } }); } catch (err) { saved = false; why = String((err && err.message) || "saving failed"); }       // the answer below must go out either way
+        turn.done.push(answer === null ? `No answer in time: ${ev.field} not changed` : saved ? `Saved the system prompt: ${ev.field}` : (yes ? `Not saved: ${ev.field}` : `Refused: change to ${ev.field}`));
         paint();
-        await app.api.enhancerEditDecision(ev.id, saved).catch(() => {});
+        if (answer !== null) await app.api.enhancerEditDecision(ev.id, yes, why).catch(() => {});          // no answer at all: the server says so to the model itself
       })();
       else if (ev.kind === "action_request") (async () => {
         turn.waiting = true; paint();
-        const yes = !turn.stopped && (await askAction(ev, turn.abort.signal)) && !turn.stopped;
+        const answer = turn.stopped ? false : await askAction(ev, turn.abort.signal), yes = answer === true && !turn.stopped;
         turn.waiting = false;
         if (ev.tool === "apply_preset") ev.preset = presets.find((x) => x.id === ev.args.preset);
         let result;
-        try { result = yes ? await applyAction(p, ev, app.pipeline, app.api, app) : `Refused: ${ev.summary}`; }
+        try { result = answer === null ? `No answer in time: ${ev.summary} not done` : yes ? await applyAction(p, ev, app.pipeline, app.api, app) : `Refused: ${ev.summary}`; }
         catch (err) { result = `Not done: ${ev.summary} (${err && err.message ? err.message : "it failed"})`; }       // the answer below must go out, or the request waits ten minutes
         turn.done.push(result);
         paint();
-        const failed = yes && /(not done|no such|unknown change|that action is not|cannot be cut|not changed|not saved)/i.test(String(result));
-        await app.api.enhancerEditDecision(ev.id, yes && !failed).catch(() => {});        // the model is told what really happened
+        const failed = yes && /(not done|no such|unknown change|that action is not|cannot be cut|not changed|not saved|changed \d+ of \d+)/i.test(String(result));
+        if (answer !== null) await app.api.enhancerEditDecision(ev.id, yes, failed ? String(result) : "").catch(() => {});        // the model is told what really happened (no answer at all: the server says so itself)
       })();
       paint();
   };

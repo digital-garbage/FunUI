@@ -48,3 +48,26 @@ def test_it_runs_through_the_loader(tiny_h3):
     from modules.sampling.modifiers.nodes import FunUILoadModifiers
     patched, status = FunUILoadModifiers.execute(tiny_h3.patcher, {"dynashift": {"enabled": True}}).result
     assert "shift" in str(status)
+
+
+def test_the_wrapper_reads_the_stage_from_the_guider_it_is_given():
+    from comfy.patcher_extension import WrappersMP
+    from modules.sampling import dynashift
+    from core import dit_hooks
+    seen = {}
+
+    class Patcher:
+        def add_wrapper_with_key(self, where, key, fn):
+            seen["fn"] = fn
+
+    dynashift.install(Patcher(), {"enabled": True, "start": 3.0, "end": 1.0, "adapt": False}, "k")
+
+    class Guider:
+        pass
+    g = Guider()
+    setattr(g, dit_hooks.STAGE, 2)
+    setattr(g, dit_hooks.FULL, _s(6))
+    got = {}
+    seen["fn"](lambda wrap, sig, *a, **k: got.update(sig=sig), g, _s(2))
+    from modules.sampling.dynashift import shifted
+    assert torch.allclose(got["sig"], shifted(_s(2), 3.0, 1.0, 4, 6, False))

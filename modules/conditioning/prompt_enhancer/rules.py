@@ -60,12 +60,13 @@ def parse_edits(text):
     return re.sub(r"\n{3,}", "\n\n", clean).strip(), found
 
 
-def decide(proposal, allow) -> bool:
-    """The page's answer to a proposal. -> whether a proposal was waiting for it."""
+def decide(proposal, allow, failed="") -> bool:
+    """The page's answer to a proposal. `failed`: why an allowed change could not be made. -> whether a proposal was waiting for it."""
     slot = _DECISIONS.get(str(proposal))
     if slot is None:
         return False
     slot["allow"] = bool(allow)
+    slot["failed"] = str(failed or "")[:300]
     slot["event"].set()
     return True
 
@@ -126,6 +127,8 @@ class Editor:
             _DECISIONS.pop(pid, None)
         if not answered:
             return "No answer from the user in time, so nothing was changed."
+        if slot.get("failed"):
+            return f"Allowed, but the page could not save the change ({slot['failed']}). Nothing was changed. Tell the user, or try again."
         if slot["allow"]:
             self.rules[field] = new.strip()
             return "Allowed: the user saved the change. It applies from the next request."

@@ -18,3 +18,6 @@ export async function rulesOf(app, inp, ratingPrefix = "") {
   return Object.fromEntries(Object.keys(RULE_LABELS).map((k) => [k, String(inp[k] || built[k] || "")]).filter(([, v]) => v));
 }
 
+
+// The server counts characters as code points; a string's own length counts UTF-16 units: this cuts n code points off the end.
+export const dropEnd = (text, n) => { const all = Array.from(String(text || "")); return all.slice(0, Math.max(all.length - (Number(n) || 0), 0)).join(""); };

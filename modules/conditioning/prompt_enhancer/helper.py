@@ -71,7 +71,7 @@ _WORDS = {"scenes": r"scene|shot|clip|second|length|story|cut|picture|image|refe
 _CHANGE = re.compile(r"\b(change|update|edit|make|set|add|remove|delete|rewrite|replace|fix|apply|put|turn|switch|inherit|use|let|tell|teach|rename|shorten|lengthen|extend|copy|run|save|create|merge|split|correct|adjust|modify|improve|tweak|reword|rephrase|include|exclude|ensure|stop|avoid|drop|enable|disable|increase|decrease|reduce|raise|lower)\b", re.I)
 
 
-REFUSED = ("Error", "Nothing to change", "No answer", "Disallowed")       # what a call that changed nothing starts with
+REFUSED = ("Error", "Nothing to change", "No answer", "Disallowed", "Allowed, but")       # what a call that changed nothing starts with
 READS = ("read_chat_log", "read_prompt", "find_settings", "find_shortcuts", "find_node_inputs", "plan", "check_item")
 MAX_PLAN_ROUNDS = 40         # how many times the app sends the model back to an unfinished checklist
 _CALLBACK = re.compile(r"didn'?t|did not|not (?:done|changed|call)|nothing (?:changed|happened)|call the tool|do it|go ahead|correct (?:it|them)|fix (?:it|them)|so\b.*\?", re.I)
@@ -626,6 +626,8 @@ class Actions:
             rules._DECISIONS.pop(pid, None)
         if not answered:
             return "No answer from the user in time, so nothing was changed."
+        if slot.get("failed"):
+            return f"Allowed, but the page could not make the change ({slot['failed']}). Nothing was changed or only part of it. Tell the user, or try again."
         if slot["allow"]:
             if name == "add_scene":
                 self.scenes += 1
