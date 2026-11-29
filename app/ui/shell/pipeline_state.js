@@ -302,6 +302,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
         incomplete = (res && res.incomplete) || [];
         skipped = skipMap(res);
         refused = (res && res.refused) || [];
+        if (!refused.length) baseRefused = [];                  // a write that went through: whatever stood refused before is settled
         writeRefusals = refused.filter((r) => !baseRefused.includes(r));          // what this write was refused for, not what stood refused when the pipeline went in
         queueable = !!(res && res.queueable);
         saveNotes = (res && res.notes) || [];
@@ -606,7 +607,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
         groupEdits = {}; bypassEdits = {}; pendingValues = {};
         incomplete = res.incomplete || []; refused = []; baseRefused = []; queueable = !!res.queueable;
         skipped = skipMap(res);
-        saveNotes = droppedNote ? [droppedNote] : (res.notes || []);
+        saveNotes = droppedNote ? [droppedNote, ...(res.notes || [])] : (res.notes || []);
         try { await refreshManifest(); } catch (_) { /* the next save retries it */ }
         refill = fillEmptySinks(keep);
         _changed("shape");                              // a change of shape: may replace a refused saved pipeline

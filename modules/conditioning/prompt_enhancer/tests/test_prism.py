@@ -184,3 +184,39 @@ def test_a_stream_that_only_repeats_itself_is_stopped_and_said(tmp_path, monkeyp
         assert len(out) < 400 * 28 and "repeated the same text" in stats["why"]
     finally:
         model.close()
+
+
+def test_a_start_that_fails_leaves_no_server_running(tmp_path, monkeypatch):
+    import http.client
+    import sys
+    from .. import prism
+    script = tmp_path / "srv.py"
+    script.write_text("import time\ntime.sleep(60)\n")
+    started = []
+    real = prism.subprocess.Popen
+
+    def spy(args, **kw):
+        p = real([sys.executable, str(script)], **kw)
+        started.append(p)
+        return p
+    monkeypatch.setattr(prism.subprocess, "Popen", spy)
+
+    def broken(port, path, timeout=3):
+        raise RuntimeError("broken answer")
+    monkeypatch.setattr(prism, "_get", broken)
+    with pytest.raises(RuntimeError, match="broken answer"):
+        prism.start("llama-server", tmp_path / "m.gguf", None, False, 0, lambda _m: None)
+    assert started and started[0].poll() is not None, "the server that was started is gone"
+    assert started[0] not in prism._RUNNING
+    monkeypatch.setattr(prism, "_get", lambda *a, **k: (_ for _ in ()).throw(http.client.BadStatusLine("x")))
+    real_sleep, calls = prism.time.sleep, []
+
+    def sleep_once(seconds):
+        if not calls:
+            calls.append(1)
+            raise RuntimeError("stop waiting")
+        real_sleep(seconds)
+    monkeypatch.setattr(prism.time, "sleep", sleep_once)
+    with pytest.raises(RuntimeError, match="stop waiting"):
+        prism.start("llama-server", tmp_path / "m.gguf", None, False, 0, lambda _m: None)
+    assert started[1].poll() is not None

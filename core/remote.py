@@ -270,6 +270,7 @@ def _is_text_call(req) -> bool:
 
 
 async def _mirror_media(body: bytes, session, base: str) -> None:
+    attempt = Conn.attempt                                  # the connection these copies are for
     for mid in set(_MEDIA_ID.findall(body.decode("utf-8", "ignore"))):
         if mid in Conn.mirrored:
             continue
@@ -282,7 +283,8 @@ async def _mirror_media(body: bytes, session, base: str) -> None:
         form.add_field("file", await asyncio.to_thread(path.read_bytes), filename=item.get("name") or path.name)
         async with session.post(base + P + "/api/mirror/media", data=form) as r:
             if r.status == 200:
-                Conn.mirrored.add(mid)
+                if attempt == Conn.attempt:                 # a copy that finished after a disconnect says nothing on the next machine
+                    Conn.mirrored.add(mid)
             else:
                 raise OSError(f"it answered {r.status} to the copy of {item.get('name') or mid}")
 

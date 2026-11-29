@@ -948,3 +948,18 @@ test("the same refusal twice in a row is told both times, and a value edit queue
   await restoring; await queued;
   assert.deepStrictEqual(PS.currentValues(), {}, "the dropped value is not left in the values");
 });
+
+test("a refusal that comes back after a write cleared it is told again", async () => {
+  const PS = load([], {});
+  await PS.ensureLoaded();
+  const orig = lastApi.editPipeline;
+  let refuse = true;
+  lastApi.editPipeline = async (body) => ({ ...(await orig(body)), refused: refuse ? ["there is no such slot"] : [] });
+  await PS.save({ inputs: { gen: { steps: 4 } } });
+  refuse = false;
+  await PS.save({ inputs: { gen: { steps: 5 } } });
+  assert.deepStrictEqual(PS.writeRefusals(), []);
+  refuse = true;
+  await PS.save({ inputs: { gen: { steps: 6 } } });
+  assert.deepStrictEqual(PS.writeRefusals(), ["there is no such slot"]);
+});

@@ -135,18 +135,26 @@ def start(exe, path, projector, cuda, context, say):
             del tail[:-40]
     threading.Thread(target=drain, daemon=True).start()
     began = time.time()
-    while time.time() - began < 1800:
-        if proc.poll() is not None:
-            raise RuntimeError(f"PrismML's llama-server stopped while loading {os.path.basename(str(path))}: {' | '.join(tail[-6:])[:600]}")
-        try:
-            if _get(port, "/health", 3).get("status") in ("ok", None):
-                _RUNNING.append(proc)
-                return proc, port
-        except (urllib.error.URLError, OSError, ValueError):
-            pass
-        time.sleep(1.0)
-    proc.terminate()
-    raise RuntimeError("PrismML's llama-server did not finish loading in 30 minutes")
+    try:
+        while time.time() - began < 1800:
+            if proc.poll() is not None:
+                raise RuntimeError(f"PrismML's llama-server stopped while loading {os.path.basename(str(path))}: {' | '.join(tail[-6:])[:600]}")
+            try:
+                if _get(port, "/health", 3).get("status") in ("ok", None):
+                    _RUNNING.append(proc)
+                    return proc, port
+            except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
+                pass
+            time.sleep(1.0)
+        raise RuntimeError("PrismML's llama-server did not finish loading in 30 minutes")
+    except BaseException:                                  # a start that fails leaves no server holding the port and the card
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        raise
 
 
 @atexit.register
