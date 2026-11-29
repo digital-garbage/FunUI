@@ -310,7 +310,7 @@ def test_gemma4_gets_the_conversation_as_real_turns_and_other_encoders_a_flat_bl
     assert first.startswith("<|turn>system\n") and first.endswith("<|turn>user\nfox<turn|>\n<|turn>model\n<|channel>thought\n<channel|>") and gemma.seen["skip_template"] is True      # roles from the first request on
     second = run(gemma, "owl")
     assert second.startswith("<|turn>system\n") and second.endswith("<|turn>user\nNEW REQUEST:\nowl<turn|>\n<|turn>model\n<|channel>thought\n<channel|>")
-    assert "<|turn>user\n(no comment)<turn|>\n<|turn>model\nA fox runs.<turn|>\n<|turn>user\nNEW REQUEST:\nowl<turn|>" in second and "<|turn>user\nfox<turn|>" not in second and "EARLIER IN THIS CONVERSATION" not in second
+    assert "(no comment)" not in second and "<|turn>model\nA fox runs.<turn|>\n<|turn>user\nNEW REQUEST:\nowl<turn|>" in second and "<|turn>user\nfox<turn|>" not in second and "EARLIER IN THIS CONVERSATION" not in second
     assert gemma.seen["skip_template"] is True
     plain = FakeClip("A fox runs.")
     flat = run(plain, "bat")
@@ -768,7 +768,7 @@ def test_every_switch_that_is_on_reaches_the_model(comfyui, monkeypatch):
     run("a fox in rain", "s1", "more rain please")
     system, user, rounds = Engineish.asked[-1]
     assert "A fox runs through snow." in system and "more rain please" in system and "keep it short" in system and "Rating: 4/5 stars" in system
-    assert "more rain please" in user and rounds and rounds[0][1] == "A fox runs through snow.\nRating: 4/5 stars" and rounds[0][0] == "(no comment)"      # the rating follows the answer it is about
+    assert "more rain please" in user and rounds and rounds[0][1] == "A fox runs through snow.\nRating: 4/5 stars" and rounds[0][0] == ""      # the rating follows the answer it is about
     assert "a fox in rain" in nodes.RUNS[-1]["sent"] and "more rain please" in nodes.RUNS[-1]["sent"] and "EARLIER TURN 1" in nodes.RUNS[-1]["sent"]
     assert "USER:\nNEW REQUEST:\n" in nodes.RUNS[-1]["sent"]
 

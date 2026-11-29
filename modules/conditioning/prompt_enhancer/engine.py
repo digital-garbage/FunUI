@@ -1209,7 +1209,12 @@ class EngineClip:
         """-> (raw text with the thinking inside <think>..</think>, status); the same as enhance.generate."""
         messages = ([{"role": "system", "content": str(system)}] if str(system).strip() else [])
         for q, a in rounds:
-            messages += [{"role": "user", "content": str(q)}, {"role": "assistant", "content": str(a)}]
+            if str(q).strip():
+                messages.append({"role": "user", "content": str(q)})
+            if messages and messages[-1]["role"] == "assistant":          # a turn with no comment: the model's answers follow one another, in one turn (templates want the roles to alternate)
+                messages[-1]["content"] += "\n\n" + str(a)
+            else:
+                messages.append({"role": "assistant", "content": str(a)})
         messages.append({"role": "user", "content": str(user)})
         started, thought, answer, speed, why = time.time(), "", "", "", ""
         self.calls = []

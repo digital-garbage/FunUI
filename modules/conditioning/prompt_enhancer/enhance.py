@@ -276,14 +276,11 @@ def chat_block(chat, scene=None) -> str:
     return "\n\n" + "\n\n".join(parts)
 
 
-NO_COMMENT = "(no comment)"
-
-
 def shown_turns(turns, pending="") -> list:
     """-> [(user part, model part)] for the earlier turns, oldest first. The model is shown ITS OWN outputs, never the person's earlier
     prompts: the model part of a rewrite turn is its output with the person's rating of it after it (the rating line that came with the
     NEXT request, or `pending`, the one that comes with this request), and the person's part is only what they said about the answer
-    before ("User commented: ..."), or "(no comment)". A chat turn is "User responded with: <message>" and the answer."""
+    before ("User commented: ...") and empty when there was none. A chat turn is "User responded with: <message>" and the answer."""
     kept = [t for t in (turns or []) if isinstance(t, dict) and str(t.get("request") or "").strip() and str(t.get("reply") or "").strip()]
     out = []
     for i, t in enumerate(kept):
@@ -510,17 +507,17 @@ def role_text(style, system, rounds, user) -> str:
     if style == "gemma3":
         turn = lambda role, body: f"<start_of_turn>{role}\n{body}<end_of_turn>\n"      # noqa: E731
         sys_turn = turn("system", system) if str(system).strip() else ""
-        return sys_turn + "".join(turn("user", q) + turn("model", a) for q, a in rounds) + turn("user", user) + "<start_of_turn>model\n"
+        return sys_turn + "".join((turn("user", q) if q else "") + turn("model", a) for q, a in rounds) + turn("user", user) + "<start_of_turn>model\n"
     turn = lambda role, body: f"<|im_start|>{role}\n{body}<|im_end|>\n"                # noqa: E731
     sys_turn = turn("system", system) if str(system).strip() else ""
-    return sys_turn + "".join(turn("user", q) + turn("assistant", a) for q, a in rounds) + turn("user", user) + "<|im_start|>assistant\n"
+    return sys_turn + "".join((turn("user", q) if q else "") + turn("assistant", a) for q, a in rounds) + turn("user", user) + "<|im_start|>assistant\n"
 
 
 def gemma4_text(system, rounds, user, *, thinking=False, picture=False, primed=False) -> str:
     """Gemma 4's own conversation format: a system turn, every earlier request and answer as user and model turns, then the new request."""
     think = "<|think|>\n" if thinking else ""
     sys_turn = f"<|turn>system\n{think}{system}<turn|>\n" if (thinking or str(system).strip()) else ""
-    past = "".join(f"<|turn>user\n{q}<turn|>\n<|turn>model\n{a}<turn|>\n" for q, a in rounds)
+    past = "".join((f"<|turn>user\n{q}<turn|>\n" if q else "") + f"<|turn>model\n{a}<turn|>\n" for q, a in rounds)
     media = "\n\n<|image><|image|><image|>\n\n" if picture else ""
     opened = "<|channel>thought\n<channel|>" if primed and not thinking else ""
     return f"{sys_turn}{past}<|turn>user\n{user}{media}<turn|>\n<|turn>model\n{opened}"
@@ -621,7 +618,7 @@ def enhance(clip, text, *, system="", reference_text="", chat="", style="default
     rounds = ()
     if convo and (history or convo.get("summary")) and native_turns(clip):
         # real turns: the model's own earlier answers (with their ratings) go in as turns of their own, the person's part being only their comments; the summary into the system turn
-        rounds = tuple(((a or NO_COMMENT)[:CONVO_CHARS], r[:CONVO_CHARS + 200]) for a, r in shown_turns(convo.get("turns"), convo.get("pending_rating"))[-int(convo.get("keep") or CONVO_TURNS):])
+        rounds = tuple((a[:CONVO_CHARS], r[:CONVO_CHARS + 200]) for a, r in shown_turns(convo.get("turns"), convo.get("pending_rating"))[-int(convo.get("keep") or CONVO_TURNS):])
         system += "\n\n" + pick(prompts, "turns_prompt")
         if rounds:
             user = "NEW REQUEST:\n" + user                                  # the label marks the last turn as the one to answer, whatever the earlier turns asked
@@ -631,7 +628,7 @@ def enhance(clip, text, *, system="", reference_text="", chat="", style="default
         system += "\n\n" + pick(prompts, "conversation_prompt")
         user = str(history) + user
     system = expand_macros(system, macros)
-    earlier = "".join(f"EARLIER TURN {i}\nUSER: {q}\nMODEL: {a}\n\n" for i, (q, a) in enumerate(rounds, 1))
+    earlier = "".join(f"EARLIER TURN {i}\n" + (f"USER: {q}\n" if q else "") + f"MODEL: {a}\n\n" for i, (q, a) in enumerate(rounds, 1))
     info["sent"] = f"SYSTEM:\n{system}\n\n{earlier}USER:\n{user}"          # exactly what the model is given, whatever switches are on
     raw, status = generate(clip, system, user, rounds=rounds, **sampling)
     info["thinking"] = extract_thinking(raw)
@@ -686,7 +683,7 @@ def converse(clip, message, *, convo=None, notes="", prompts=None, macros=None, 
     system, rounds, user = pick(prompts, "chat_prompt") + "\n" + pick(prompts, "notes_prompt") + notes_system(notes, numbered=True) + (("\n\n" + system_extra) if system_extra else ""), (), message
     convo = convo or {}
     if native_turns(clip) and (convo.get("turns") or convo.get("summary")):
-        rounds = tuple(((a or NO_COMMENT)[:CONVO_CHARS], r[:CONVO_CHARS + 200]) for a, r in shown_turns(convo.get("turns"))[-int(convo.get("keep") or CONVO_TURNS):])
+        rounds = tuple((a[:CONVO_CHARS], r[:CONVO_CHARS + 200]) for a, r in shown_turns(convo.get("turns"))[-int(convo.get("keep") or CONVO_TURNS):])
         if str(convo.get("summary") or "").strip():
             system += "\n\nSUMMARY OF THE CONVERSATION SO FAR:\n" + str(convo["summary"]).strip()
     else:

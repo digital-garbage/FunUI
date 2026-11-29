@@ -4,6 +4,7 @@ What is new in each version, in plain words. Newest first.
 
 ## [Unreleased]
 
+- Enhancer: a turn with no comment no longer gets a "(no comment)" line. The comment is attached only when there is one.
 - Ternary models: answers could be cut short because the server split the context window between four parallel slots. It now uses one slot with the whole window, and says so when the window is full.
 - Enhancer: the model is told that a chat message is only a chat: it reacts, acknowledges and may correct its notes, but does not rewrite anything.
 - Enhancer: every request, not only a long conversation, now goes to the model as real role turns (system, user, model) for Gemma 4, Gemma 3 and the Qwen family. With a picture attached, Gemma 3 and Qwen keep their own template. Encoders without a chat format still get one labelled message.
