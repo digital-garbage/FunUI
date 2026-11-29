@@ -649,7 +649,10 @@ class FunUIEnhancePrompt(io.ComfyNode):
                      if isinstance(r, dict) and str(r.get("comment") or "").strip() and f"{i}:{r.get('id') or r['comment']}" not in seen]
         macros = en.macro_values(state["turns"] if state else (), state["summary"] if state else "", [r.get("comment") for r in rounds if isinstance(r, dict)], notes, body, rating_line if pass_rating else "", prefix=pre, postfix=post, length=video_length, aspect=aspect_ratio)
         feedback = ("Feedback on your earlier rewrite, apply it:\n" + "\n".join("- " + c for _, c in fresh)) if fresh else ""
-        note_text = "\n".join(x for x in (feedback, rating_line if pass_rating else "") if x)
+        # With earlier turns to show, the rating goes with the model's answer it is about (in the history), not beside this request.
+        attach = bool(key and state and not en.native_turns(clip) and any(t.get("prompt") is not None and t.get("kind") != "chat" for t in state["turns"]))
+        pending = rating_line if pass_rating and attach else ""
+        note_text = "\n".join(x for x in (feedback, rating_line if pass_rating and not attach else "") if x)
         if key:
             keep = en.CONVO_KEEP if compact else en.CONVO_TURNS
             fixed = len(system) + len(masked) + len(reference_text) + len(note_text)
@@ -657,7 +660,7 @@ class FunUIEnhancePrompt(io.ComfyNode):
             if did:
                 macros = en.macro_values(state["turns"], state["summary"], [r.get("comment") for r in rounds if isinstance(r, dict)], notes, body, rating_line if pass_rating else "", prefix=pre, postfix=post, length=video_length, aspect=aspect_ratio)
             if state:
-                history = en.convo_block(state["turns"], state["summary"], keep)
+                history = en.convo_block(state["turns"], state["summary"], keep, pending)
             context = {"used": used, "window": window, "compact": bool(compact)}
         if briefing:
             note_text = "\n".join(x for x in (note_text, _briefed(clip, masked, key, system=system, reference_text=reference_text, notes=notes, seed=seed)) if x)

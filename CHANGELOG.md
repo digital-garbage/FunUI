@@ -4,6 +4,7 @@ What is new in each version, in plain words. Newest first.
 
 ## [Unreleased]
 
+- **The enhancer sees its own answers with their ratings.** In the conversation history, a rating now sits right after the model's answer it is about ("User rated this enhanced prompt as: Liked"), not under your next request where it read like part of your prompt. With real chat turns (Gemma 4) the rating stays in your next message, which is where it belongs there.
 - **Ternary GGUF models for the enhancer (Ternary Bonsai and the like).** Files in the PQ2_0, PTQ1_0 or Q2_0 formats need PrismML's own llama.cpp. When you pick one, FunUI builds that program's server once (it needs git and cmake, and the CUDA toolkit for a graphics card), starts it by itself and talks to it; it ends with FunUI. A `mmproj` file beside the model gives it pictures. Other GGUF files run as before. The first load builds for a while.
 - **Two stages sets the steps itself.** With Two stages on, the steps of the first stage and "Steps at the full size" (both up to 100) are the run: 4 and 3 make 7 calls, and the sampler's own Steps are not used (they only give the schedule its shape). With "Finish the video in the first stage" the first stage's schedule is made from its own step count over the whole range; without it, one schedule of both counts is cut at the hand-over.
 - **Two stages says what is wrong when an LTX upscaler file is picked on another model.** On H3 the log now says the file is made for LTX and the hand-over is enlarged by Bicubic, instead of talking about LTX's VAE.

@@ -274,16 +274,34 @@ def chat_block(chat, scene=None) -> str:
     return "\n\n" + "\n\n".join(parts)
 
 
-def convo_block(turns, summary="", keep=CONVO_TURNS) -> str:
+def shown_turns(turns, pending="") -> list:
+    """-> [(what the person asked, what the model answered)] for the earlier turns, oldest first. The model sees its own answers, and a rating
+    is put with the answer it is about: the rating line that came with the NEXT request (or `pending`, the one coming with this request)
+    belongs to the answer before it, not to the person's request it was written beside. (Real chat turns keep the rating in the next
+    message of the person, which is where it belongs there.)"""
+    kept = [t for t in (turns or []) if isinstance(t, dict) and str(t.get("request") or "").strip() and str(t.get("reply") or "").strip()]
+    out = []
+    for i, t in enumerate(kept):
+        asked, answer = t["request"], str(t["reply"]).strip()
+        if t.get("prompt") is not None and t.get("kind") != "chat":
+            later = next((n for n in kept[i + 1:] if n.get("prompt") is not None and n.get("kind") != "chat"), None)
+            line = str(later.get("rating") or "").strip() if later is not None else str(pending or "").strip()
+            if line:
+                answer += "\n" + line
+        out.append((str(asked).strip(), answer))
+    return out
+
+
+def convo_block(turns, summary="", keep=CONVO_TURNS, pending="") -> str:
     """The earlier turns of a conversation as the first part of the message (oldest first, newest `keep` only), after the
     summary of the turns that were compacted."""
-    rows = [t for t in (turns or []) if isinstance(t, dict) and str(t.get("request") or "").strip() and str(t.get("reply") or "").strip()][-keep:]
+    rows = shown_turns(turns, pending)[-keep:]
     summary = str(summary or "").strip()
     if not rows and not summary:
         return ""
     cut = lambda x: str(x).strip()[:CONVO_CHARS]      # noqa: E731
     head = f"SUMMARY OF THE CONVERSATION SO FAR:\n{summary}\n\n" if summary else ""
-    body = ("EARLIER IN THIS CONVERSATION (oldest first):\n" + "\n".join(f"User: {cut(t['request'])}\nYou: {cut(t['reply'])}" for t in rows) + "\n\n") if rows else ""
+    body = ("EARLIER IN THIS CONVERSATION (oldest first):\n" + "\n".join(f"User: {cut(a)}\nYou: {cut(r)}" for a, r in rows) + "\n\n") if rows else ""
     return head + body + "NEW REQUEST:\n"
 
 
