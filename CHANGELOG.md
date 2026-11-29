@@ -4,6 +4,7 @@ What is new in each version, in plain words. Newest first.
 
 ## [Unreleased]
 
+- Enhancer: a rewrite that carries a rating now thinks like one with comments (the "Thinking on comments" switch), so the model reasons about how its earlier answer was rated.
 - Enhancer: the summary of a long conversation is written from a new short prompt (the user's notes, messages and commentary, plus the model's outputs and their ratings), and the conversation is labelled to match.
 - Enhancer: the notes that replace a long conversation are written from shorter rules, and ratings are labelled as belonging to the earlier answer.
 - Enhancer: the conversation rules the model reads are shorter and now say that ratings and comments on its earlier answers are for correcting itself, including when a scene is redone.
