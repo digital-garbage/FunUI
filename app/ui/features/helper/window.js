@@ -230,7 +230,8 @@ export function applyAction(project, ev, ps, api, app) {
 export function askAction(ev, signal) {
   return new Promise((resolve) => {
     let settled = false;
-    const done = (yes) => { if (settled) return; settled = true; win.close("answered"); resolve(yes); };
+    const late = setTimeout(() => done(false), 590000);          // the server stops waiting after ten minutes and tells the model nothing changed: a later Allow must not change it
+    const done = (yes) => { if (settled) return; settled = true; clearTimeout(late); win.close("answered"); resolve(yes); };
     const no = c.button.md({ label: "Disallow", tone: "ghost", onClick: () => done(false) }), yes = c.button.md({ label: "Allow", tone: "primary", onClick: () => done(true) });
     const win = c.modal.generic({ title: "Allow the helper to change the project?", subtitle: ev.reason || "", size: "md", closeOnOutside: false, closeOnEsc: false,
       body: c.region.stack({ gap: "sm", children: [c.text.sm({ text: ev.summary })] }), actions: [no, yes], onClose: () => { if (!settled) { settled = true; resolve(false); } } });
@@ -360,7 +361,7 @@ export function openHelper(app, origin) {
         catch (err) { result = `Not done: ${ev.summary} (${err && err.message ? err.message : "it failed"})`; }       // the answer below must go out, or the request waits ten minutes
         turn.done.push(result);
         paint();
-        const failed = yes && /^(not done|no such|unknown change|that action is not|that scene cannot|not changed|story not changed|shortcut not saved)/i.test(String(result));
+        const failed = yes && /(not done|no such|unknown change|that action is not|cannot be cut|not changed|not saved)/i.test(String(result));
         await app.api.enhancerEditDecision(ev.id, yes && !failed).catch(() => {});        // the model is told what really happened
       })();
       paint();

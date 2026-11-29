@@ -339,7 +339,7 @@ def install_requirements(client, funui_dir: str, python: str, say):
 
 def restart_comfy(client, comfy: Comfy, say, wait: float = 120):
     """Stop the ComfyUI process and start it again with the same arguments, folder and environment."""
-    if not (comfy.pid and comfy.argv and comfy.cwd):
+    if not (comfy.pid and comfy.argv and comfy.cwd and comfy.env):
         raise RemoteError("FunUI is in place on the remote machine, but ComfyUI there could not be restarted from here. Restart it there, then connect again.")
     say("Restarting ComfyUI on the remote machine")
     q = shlex.quote
