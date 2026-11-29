@@ -119,3 +119,11 @@ def test_a_see_through_picture_shows_white_where_it_is_see_through():
     img.paste((0, 0, 255, 255), (0, 0, 20, 40))
     got = sheet.cover(img, (40, 40))
     assert got.getpixel((30, 20)) == (255, 255, 255) and got.getpixel((5, 20)) == (0, 0, 255)
+
+
+def test_a_16_bit_grey_picture_keeps_its_tones():
+    import numpy as np
+    arr = np.array([[0, 32768], [65535, 16384]], dtype=np.uint16)
+    got = sheet.cover(Image.fromarray(arr), (2, 2))
+    px = [got.getpixel((x, y))[0] for y in (0, 1) for x in (0, 1)]
+    assert px[0] == 0 and 120 <= px[1] <= 135 and px[2] == 255 and 60 <= px[3] <= 68

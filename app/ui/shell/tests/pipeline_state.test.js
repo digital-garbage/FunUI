@@ -871,3 +871,18 @@ test("an edit queued behind a write in flight answers after the write that carri
   assert.deepStrictEqual(PS.saveNotes(), [], "an old failure is not told again once a write went through");
   assert.strictEqual(PS.slots().find((s) => s.id === "gen").inputs.steps, 6);
 });
+
+test("an edit queued behind a shape change answers after its own write", async () => {
+  const PS = load([], { delay: 30 });
+  await PS.ensureLoaded();
+  const orig = lastApi.editPipeline;
+  let n = 0;
+  lastApi.editPipeline = async (body) => { n += 1; if (n === 2 && !body.action) throw new Error("tunnel"); return orig(body); };
+  const shape = PS.edit({ action: "replace", slot: "gen", node: "Other" });
+  await new Promise((r) => setTimeout(r, 5));
+  let answered = false;
+  const queued = PS.save({ inputs: { model: { dtype: "int8" } } }).then(() => { answered = true; });
+  await shape;
+  await queued;
+  assert.deepStrictEqual(PS.saveNotes(), ["Could not save: tunnel"], "it was answered after the write that carried it, and that write failed");
+});

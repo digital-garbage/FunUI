@@ -448,3 +448,13 @@ def test_a_failed_cpu_write_leaves_no_half_file(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError):
         nodes.encode(str(path), frames, 24, encoder="cpu")
     assert not path.exists()
+
+
+def test_a_sound_with_no_samples_is_left_out_and_the_video_is_kept(tmp_path):
+    import torch
+    from .. import nodes
+    frames = (torch.rand(4, 32, 32, 3) * 255).to(torch.uint8).numpy()
+    path = tmp_path / "empty.mp4"
+    nodes.encode(str(path), frames, 24, audio={"waveform": torch.zeros(1, 2, 0), "sample_rate": 24000}, encoder="cpu")
+    with av.open(str(path)) as f:
+        assert len(f.streams.video) == 1 and len(f.streams.audio) == 0

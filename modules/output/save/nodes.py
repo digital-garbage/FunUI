@@ -173,7 +173,10 @@ def _write(path, frames, fps, audio, metadata, codec):
         if audio is not None:                                  # both tracks before the first write: the header is fixed then
             rate, wave = int(audio["sample_rate"]), audio["waveform"]
             wave = wave[0, :, :int(rate * len(frames) / fps + 0.999)].float().cpu().contiguous().numpy()
+            channels = wave.shape[0]
             wave = mixdown(wave)
+            if channels > 2:
+                log.once("save_mixdown", log.INFO, "FunUI Save Video", f"The sound has {channels} channels; it was mixed down to stereo (the file's AAC track is stereo).")
             layout = {1: "mono", 2: "stereo"}.get(wave.shape[0], "stereo")
             sound = out.add_stream("aac", rate=rate, layout=layout)
         for frame in frames:
@@ -207,6 +210,9 @@ def encode(path, frames, fps, audio=None, metadata=None, encoder="auto", codec="
     if audio is not None and not bool(audio["waveform"].isfinite().all()):      # NaN/Inf sound (typically the model loaded in fp16): AAC refuses it, so the video is kept without it
         audio = None
         log.alert("FunUI Save Video", "The audio contains NaN/Inf values, so you are most likely using the wrong precision for this model (fp16?). The audio has been removed; the video was saved without it.")
+    if audio is not None and audio["waveform"].shape[-1] == 0:                  # a sound with no samples: AAC cannot be given nothing, the video is kept without it
+        audio = None
+        log.info("FunUI Save Video", "The audio is empty, so the video was saved without it.")
     gpu = _with_quality(NVENC[codec], quality)
     why = None
     if encoder != "cpu":

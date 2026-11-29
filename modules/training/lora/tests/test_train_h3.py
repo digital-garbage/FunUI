@@ -482,6 +482,26 @@ def test_carrying_on_a_run_that_was_stopped_says_its_state_is_gone(run_env, monk
         train.run(tiny_h3_patcher(), FakeClip(), FakeVae(), FakeAudioVae(), "tiny", settings(steps=6, resume=run))
 
 
+def test_a_cut_short_saved_state_says_why_in_the_window(run_env, monkeypatch):
+    from modules.training.lora import jobs as j, loop, train
+    _, jobs = run_env
+    real = j.step
+
+    def press(loss, seconds=None):
+        real(loss, seconds)
+        j.request_pause()
+    monkeypatch.setattr(j, "step", press)
+    train.run(tiny_h3_patcher(), FakeClip(), FakeVae(), FakeAudioVae(), "tiny", settings(steps=6))
+    run = jobs.snapshot()["run"]
+    path = loop._checkpoint_file(run)
+    assert path.is_file() and not path.with_name(path.name + ".part").exists()
+    path.write_bytes(path.read_bytes()[:40])
+    monkeypatch.setattr(j, "step", real)
+    with pytest.raises(ValueError, match="could not be read"):
+        train.run(tiny_h3_patcher(), FakeClip(), FakeVae(), FakeAudioVae(), "tiny", settings(steps=6, resume=run))
+    assert jobs.snapshot()["state"] == "error"
+
+
 def test_a_second_request_to_carry_on_a_finished_run_is_ignored(run_env):
     from modules.training.lora import train
     _, jobs = run_env

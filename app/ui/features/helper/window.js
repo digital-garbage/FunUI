@@ -97,7 +97,7 @@ export function saveFailed(ps) {
 
 /** Whether the text an applied change returned says it did not happen. Each failure text starts with its own words; model-typed text inside a good result never counts. */
 export function actionFailed(result) {
-  return /^(not done|no such|unknown change|that action is not|that scene cannot|the story was not changed|story not changed|cut words not saved|shortcut not saved|not changed|not saved|changed \d+ of \d+)/i.test(String(result));
+  return /^(not done|no such|unknown change|that action is not|that scene cannot|the story was not changed|story not changed|every scene already has|cut words not saved|shortcut not saved|not changed|not saved|changed \d+ of \d+)/i.test(String(result));
 }
 
 export function applyAction(project, ev, ps, api, app) {
@@ -367,6 +367,7 @@ export function openHelper(app, origin) {
         turn.done.push(answer === null ? `No answer in time: ${ev.field} not changed` : saved ? `Saved the system prompt: ${ev.field}` : (yes ? `Not saved: ${ev.field}` : `Refused: change to ${ev.field}`));
         paint();
         const sent = answer !== null ? await app.api.enhancerEditDecision(ev.id, yes, why).catch(() => null) : null;
+        if (answer !== null && !sent) { turn.done.push(yes ? "The answer could not be sent to the Helper, so it does not know whether the change was made." : "The answer could not be sent to the Helper."); paint(); }
         if (sent && sent.ok === false && saved) { turn.done.push("The Helper had already stopped waiting for that answer, but the change was saved."); paint(); }          // no answer at all: the server says so to the model itself
       })();
       else if (ev.kind === "action_request") (async () => {
@@ -381,6 +382,7 @@ export function openHelper(app, origin) {
         paint();
         const failed = yes && actionFailed(result);
         const sent = answer !== null ? await app.api.enhancerEditDecision(ev.id, yes, failed ? String(result) : "").catch(() => null) : null;
+        if (answer !== null && !sent) { turn.done.push(yes ? "The answer could not be sent to the Helper, so it does not know whether the change was made." : "The answer could not be sent to the Helper."); paint(); }
         if (sent && sent.ok === false && yes && !failed) { turn.done.push("The Helper had already stopped waiting for that answer, but the change was made."); paint(); }        // the model is told what really happened (no answer at all: the server says so itself)
       })();
       paint();

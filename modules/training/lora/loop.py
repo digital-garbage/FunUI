@@ -34,8 +34,11 @@ def _checkpoint_file(run):
 
 def save_checkpoint(run, lora, optimizer, step, torch):
     """Everything a resumed run needs besides the data: the LoRA, the optimizer's memory, the loss so far and where it stopped."""
+    target = _checkpoint_file(run)
+    part = target.with_name(target.name + ".part")                  # written aside and renamed: an interrupted save never cuts the one good copy short
     torch.save({"lora": {n: tuple(p.detach().cpu() for p in pair) for n, pair in lora.pairs.items()}, "optimizer": optimizer.state_dict(),
-                "step": int(step), "loss": jobs.losses(), "times": jobs.times(), "seconds": jobs.spent()}, _checkpoint_file(run))
+                "step": int(step), "loss": jobs.losses(), "times": jobs.times(), "seconds": jobs.spent()}, part)
+    part.replace(target)
 
 
 def load_checkpoint(run, torch):

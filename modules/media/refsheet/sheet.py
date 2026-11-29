@@ -6,6 +6,7 @@ all cells are the same size whatever went in. An empty slot keeps its label and 
 
 import io
 
+import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 FORMATS = {"1:1": (1, 1), "4:3": (4, 3), "3:4": (3, 4), "3:2": (3, 2), "2:3": (2, 3), "16:9": (16, 9), "9:16": (9, 16)}
@@ -33,6 +34,9 @@ def _fit(draw, text, font_px, width):
 def cover(img, size):
     """`img` cut to the shape of `size` from the middle, then resized to it."""
     img = ImageOps.exif_transpose(img)
+    if img.mode.startswith("I"):                                              # 16-bit grey: its 0-65535 is brought to 0-255, not clipped to white
+        grey = np.asarray(img, dtype=np.float64)
+        img = Image.fromarray(np.clip(grey / (257.0 if grey.size and grey.max() > 255 else 1.0), 0, 255).astype(np.uint8), "L")
     if img.mode in ("RGBA", "LA", "PA") or "transparency" in img.info:        # the see-through parts show the white of the sheet, not black
         img = img.convert("RGBA")
         page = Image.new("RGBA", img.size, (255, 255, 255, 255))

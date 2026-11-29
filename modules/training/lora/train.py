@@ -193,7 +193,9 @@ def _run(model, clip, vae, audio_vae, set_name: str, cfg: dict, prompt_id: str =
     if cfg.get("resume"):
         try:
             resume = loop.load_checkpoint(cfg["resume"], torch)
-        except ValueError as exc:
+        except Exception as exc:
+            if not isinstance(exc, ValueError):                 # a file cut short (an interrupted save): said in the window like a missing one
+                exc = ValueError(f"the paused run's saved state could not be read ({exc}): start the training again")
             now = jobs.snapshot()
             if now["run"] == cfg["resume"] and now["state"] in ("done", "training"):
                 log.info("FunUI LoRA training", f"a second request to carry on run {cfg['resume']} was ignored: that run is {now['state']}")      # the window asked twice, or after the run ended

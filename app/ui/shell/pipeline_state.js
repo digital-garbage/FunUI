@@ -493,7 +493,11 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   // A change to the pipeline's SHAPE (add / replace / remove / wire / unwire), sent on its own: two
   // of these folded into one request would lose the first. Waits for any value edit in flight and
   // for a project's pipeline going in. -> {refused: [...]}; empty when it happened.
-  async function editNow(body) {
+  const flushWaiters = () => waiters.splice(0).forEach((resolve) => resolve());
+  async function editNow(body) {          // an edit queued behind this one is answered after the write that carries it (the one below), or here when none follows
+    try { return await editNowInner(body); } finally { flushWaiters(); }
+  }
+  async function editNowInner(body) {
     await ensureLoaded();
     if (slots === null) return { refused: ["The pipeline has not loaded: is ComfyUI reachable?"] };
     if (adoptGate) await adoptGate;
@@ -544,7 +548,6 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
       refusedNow = [e && e.message ? e.message : String(e)];
     } finally {
       saving = false;
-      waiters.splice(0).forEach((resolve) => resolve());
     }
     if (refill || pending) await save({});              // the filled settings, or a value edit queued behind this one
     return { refused: refusedNow, notes: notesNow };   // notes: this edit's own (a node added but left unconnected), not a later save's
@@ -557,6 +560,9 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   }
   // -> {refused: [...]}; empty when the snapshot is back. Announced as a change, so the project follows.
   async function restoreNow(snap) {
+    try { return await restoreNowInner(snap); } finally { flushWaiters(); }
+  }
+  async function restoreNowInner(snap) {
     if (!snap || !Array.isArray(snap.slots)) return { refused: ["Nothing to go back to."] };
     // Already what is live: nothing to do. Above all not a change of shape, which would let Revert replace a refused saved pipeline.
     if (JSON.stringify(snap.slots) === JSON.stringify(slots)) return { refused: [] };
@@ -583,10 +589,13 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
         removed = new Set([...(snap.removed || []), ...(offered || []).map((s) => s.id).filter((id) => !kept.has(id))]);
         whole = snap.whole !== false;                   // only a snapshot of an edited default says otherwise
         unwired = JSON.parse(JSON.stringify(snap.unwired || {}));
-        groupEdits = {}; bypassEdits = {}; pendingValues = {}; pendingBody = null; pending = false;
+        groupEdits = {}; bypassEdits = {}; pendingValues = {}; pendingBody = null;
+        const droppedQueued = pending && waiters.length > 0;
+        pending = false;
         incomplete = res.incomplete || []; refused = []; queueable = !!res.queueable;
         skipped = skipMap(res);
         saveNotes = res.notes || [];
+        if (droppedQueued) saveNotes = ["Could not save: the pipeline was replaced at the same moment, so this edit was dropped"];     // an edit queued behind the restore does not survive it
         try { await refreshManifest(); } catch (_) { /* the next save retries it */ }
         refill = fillEmptySinks(keep);
         _changed("shape");                              // a change of shape: may replace a refused saved pipeline
@@ -595,7 +604,6 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
       refusedNow = [e && e.message ? e.message : String(e)];
     } finally {
       saving = false;
-      waiters.splice(0).forEach((resolve) => resolve());
     }
     if (refill) await save({});
     return { refused: refusedNow };

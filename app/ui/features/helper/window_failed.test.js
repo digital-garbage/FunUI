@@ -22,3 +22,7 @@ test("a pipeline save that failed is told as a change that did not happen", asyn
   assert.equal(await applyAction({ project: {} }, { tool: "set_node_inputs", args: { changes: [{ slot: "a", input: "b", value: 1 }] } }, ps), "Changed 1 pipeline input(s)");
   assert.equal(saveFailed(ps), "");
 });
+
+test("a change that left everything as it was is a failure to the model", () => {
+  assert.equal(actionFailed("every scene already has them"), true);
+});
