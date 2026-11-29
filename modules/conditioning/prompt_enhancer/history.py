@@ -37,11 +37,11 @@ def load(runs, convos, keep):
 
 def save(runs, convos):
     """Write both, atomically."""
-    data = {"runs": [_small(r) for r in runs],
-            "convos": {k: {"summary": v["summary"], "turns": list(v["turns"]), "seen": sorted(v["seen"], key=str)} for k, v in convos.items()}}
     tmp = FILE.with_suffix(".tmp")
     try:
+        data = {"runs": [_small(r) for r in list(runs)],           # other threads add to these while they are read: a failure here only skips one save
+                "convos": {k: {"summary": v["summary"], "turns": list(v["turns"]), "seen": sorted(v["seen"], key=str)} for k, v in list(convos.items())}}
         tmp.write_text(json.dumps(data, ensure_ascii=False, default=str), encoding="utf-8")
         os.replace(tmp, FILE)
-    except OSError as exc:
+    except (OSError, RuntimeError, ValueError, TypeError) as exc:
         log.once("enhancer:history", log.WARNING, "FunUI Prompt enhancer", f"the chat history could not be saved ({exc})")

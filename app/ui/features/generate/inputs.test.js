@@ -430,6 +430,7 @@ test("Pass the rating names the scene's own rating when run again, else the scen
   assert.equal((await go(true, scenes[2])).inputs.e.rating_line, "");          // the one before is unrated: an older scene's rating is not put after its answer
   assert.match((await go(true, scenes[0])).inputs.e.rating_line, /liked/);          // run again: its own rating, the answer it is about to correct
   assert.match((await go(true, scenes[1])).inputs.e.rating_line, /liked/);          // an unrated scene right after a rated one
+  assert.equal((await go(true, scenes[1])).inputs.e.rating_scene, "a");          // the line says which scene it is about
   assert.equal((await go(false, scenes[2])).inputs.e.rating_line, undefined);
 });
 

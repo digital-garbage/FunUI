@@ -222,10 +222,13 @@ def shut(s) -> None:
             pass
 
 
+_direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))           # the tunnel is on this computer: never through a proxy from the environment
+
+
 def http_get_json(port: int, path: str, timeout: float = 6):
     """GET through a local tunnel port; the parsed JSON, or None for anything but a clean answer."""
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=timeout) as r:
+        with _direct.open(f"http://127.0.0.1:{port}{path}", timeout=timeout) as r:
             return json.loads(r.read().decode("utf-8"))
     except Exception:                       # noqa: BLE001
         return None
@@ -334,11 +337,13 @@ def restart_comfy(client, comfy: Comfy, say, wait: float = 120):
     q = shlex.quote
     env = " ".join(q(e) for e in comfy.env)
     cmd = " ".join(q(a) for a in comfy.argv)
+    envfile = "funui_restart.sh"             # the environment (tokens among it) goes through a private file, never onto a command line that lives as long as ComfyUI
+    run(client, f"cd {q(comfy.cwd)} && umask 077 && cat > {envfile} <<'FUNUI_ENV_END'\nrm -f {envfile}\nexec env -i {env} {cmd}\nFUNUI_ENV_END", timeout=20)
     # One script that runs on the remote machine on its own (stop, wait, start): pressing Cancel here closes the connection, and
     # the machine must not be left with ComfyUI stopped and nothing to start it again.
     script = (f"kill {comfy.pid}; i=0; while kill -0 {comfy.pid} 2>/dev/null && [ $i -lt 40 ]; do sleep 1; i=$((i+1)); done; "
               f"kill -0 {comfy.pid} 2>/dev/null && kill -9 {comfy.pid}; "
-              f"cd {q(comfy.cwd)} && env -i {env} {cmd} > funui_restart.log 2>&1 < /dev/null")
+              f"cd {q(comfy.cwd)} && . ./{envfile} > funui_restart.log 2>&1 < /dev/null")
     run(client, f"setsid nohup sh -c {q(script)} > /dev/null 2>&1 < /dev/null &", timeout=20)
     end = time.time() + wait
     while time.time() < end:

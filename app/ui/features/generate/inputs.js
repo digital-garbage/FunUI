@@ -130,6 +130,7 @@ export async function buildInputs({ project, scene, slots, expand, nodeInfo, fra
     if (on("pass_rating") && on("to_chat")) {          // the rating belongs to the conversation: without it nothing is sent
       const all = project.scenes || [], at = all.findIndex((s) => s.id === scene.id), rated = scene.rating ? scene : (all[at - 1] && all[at - 1].rating ? all[at - 1] : null);      // else only the scene right before: its answer is the one the rating goes after
       const prefix = String((raw[e.id] || {}).rating_prefix ?? (e.inputs || {}).rating_prefix ?? "").trim() || RATING_PREFIX;
+      put(e, "rating_scene", rated ? String(rated.id) : "");
       put(e, "rating_line", rated ? (nameOf(rated.rating) ? `${prefix} ${nameOf(rated.rating)}` : NOT_RATED) : "");
     }
   }

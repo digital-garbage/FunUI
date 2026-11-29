@@ -558,7 +558,7 @@ class FunUIEnhancePrompt(io.ComfyNode):
                 io.Int.Input("context_tokens", default=0, min=0, max=1048576, optional=True,
                              tooltip="Summarising starts at 80% of this. 0 uses 32768, or the model's own size if smaller."),
                 io.Boolean.Input("pass_rating", default=False, optional=True,
-                                 tooltip="Adds one line with the rating of the last rated scene before this one to the end of the request."),
+                                 tooltip="Adds one line with the rating of this scene (when run again) or of the scene right before it, after the answer it is about."),
                 io.Boolean.Input("comment_button", default=False, optional=True,
                                  tooltip="Shows a Comment button next to a scene's rating: a comment on the last rewrite, the same as one in the Chat tab (used by the app)."),
                 io.String.Input("notes", multiline=True, default="", optional=True,
@@ -577,6 +577,8 @@ class FunUIEnhancePrompt(io.ComfyNode):
                                 tooltip="The clip's target aspect ratio, as text such as '16:9 landscape' (set by the app). The ASPECT_RATIO macro."),
                 io.Custom("FUNUI_SETTINGS").Input("settings", optional=True,
                                                   tooltip="The pipeline's settings: the prompt steps switched on there (such as Shot camera) run on the prompt first, before it goes to the model."),
+                io.String.Input("rating_scene", default="", optional=True,
+                                tooltip="The scene the rating line is about (set by the app), so it is shown after that scene's answer."),
             ],
             outputs=[io.String.Output(display_name="enhanced"),
                      io.String.Output(display_name="status")],
@@ -592,7 +594,7 @@ class FunUIEnhancePrompt(io.ComfyNode):
     def execute(cls, clip, text, enabled=False, engine_model="", instructions="", max_length=0, greedy=False,
                 temperature=0.7, top_p=0.92, top_k=50, min_p=0.05, repetition_penalty=1.3,
                 presence_penalty=0.0, seed=0, thinking=False, thinking_comments=True, thinking_chat=True, thinking_helper=True, helper_max_length=0, helper_temperature=0.3, thinking_budget=0, encoder_file="", encoder_family="stable_diffusion", image=None, image_2=None, image_3=None, image_4=None, use_image=True, shortcuts="",
-                lorebooks="", reference_intro="", name_entries=True, chat="", style="default", scope="whole", last_frame=False, pass_rating=False, comment_button=False, notes="", video_length="", aspect_ratio="", rating_prefix="", rating_line="", to_chat=False, conversation="", scene="", compact=True, context_tokens=0, head="", tail="",
+                lorebooks="", reference_intro="", name_entries=True, chat="", style="default", scope="whole", last_frame=False, pass_rating=False, comment_button=False, notes="", video_length="", aspect_ratio="", rating_prefix="", rating_scene="", rating_line="", to_chat=False, conversation="", scene="", compact=True, context_tokens=0, head="", tail="",
                 chat_prompt="", notes_prompt="", compact_prompt="", revision_prompt="", conversation_prompt="", turns_prompt="", marks_prompt="", fixed_prompt="", edit_prompt="", self_edit=False, refine_passes=0, refine_prompt="", precision="auto", prefix_cache=True, lookup_tokens=0, compile_decode=False, briefing=False, use_comfy=False, settings=None) -> io.NodeOutput:
         from . import engine as _eng
         _eng.ASKING.budget = max(int(thinking_budget or 0), 0)
@@ -665,7 +667,7 @@ class FunUIEnhancePrompt(io.ComfyNode):
         macros = en.macro_values(state["turns"] if state else (), state["summary"] if state else "", [r.get("comment") for r in rounds if isinstance(r, dict)], notes, body, rating_line if pass_rating else "", prefix=pre, postfix=post, length=video_length, aspect=aspect_ratio)
         feedback = ("Feedback on your earlier rewrite, apply it:\n" + "\n".join("- " + c for _, c in fresh)) if fresh else ""
         # With earlier turns to show, the rating goes with the model's answer it is about (in the history), not beside this request.
-        attach = bool(key and state and any(t.get("kind") != "chat" for t in state["turns"]))
+        attach = bool(key and state and any(t.get("kind") != "chat" and (not rating_scene or str(t.get("scene") or "") == str(rating_scene)) for t in state["turns"]))
         pending = rating_line if pass_rating and attach else ""
         note_text = "\n".join(x for x in (feedback, rating_line if pass_rating and not attach else "") if x)
         if key:
@@ -675,7 +677,7 @@ class FunUIEnhancePrompt(io.ComfyNode):
             if did:
                 macros = en.macro_values(state["turns"], state["summary"], [r.get("comment") for r in rounds if isinstance(r, dict)], notes, body, rating_line if pass_rating else "", prefix=pre, postfix=post, length=video_length, aspect=aspect_ratio)
             if state:
-                history = en.convo_block(state["turns"], state["summary"], keep, pending)
+                history = en.convo_block(state["turns"], state["summary"], keep, pending, rating_scene)
                 if pending and not any(t.get("kind") != "chat" for t in state["turns"]):       # its answer was just folded into the summary: the rating still goes in
                     history = history.replace("NEW REQUEST:\n", pending + "\n\nNEW REQUEST:\n") if history else history
             context = {"used": used, "window": window, "compact": bool(compact)}
@@ -685,7 +687,7 @@ class FunUIEnhancePrompt(io.ComfyNode):
             clip, masked, system=system,
             reference_text=reference_text, chat="" if key else en.chat_block(rounds), style=style,
             note=note_text, notes=notes, prompts=prompts, macros=macros, refine=refine_passes,
-            history=history, convo={"summary": state["summary"], "turns": list(state["turns"]), "keep": keep, "pending_rating": pending} if state else None,
+            history=history, convo={"summary": state["summary"], "turns": list(state["turns"]), "keep": keep, "pending_rating": pending, "pending_scene": rating_scene if pending else ""} if state else None,
             seed=seed, image=_pictures(image, image_2, image_3, image_4) if use_image else None, thinking=(bool(thinking_comments) if fresh or any(isinstance(r, dict) and str(r.get("comment") or "").strip() for r in rounds) else bool(thinking)), max_length=max_length,
             temperature=temperature, top_p=top_p, top_k=top_k, min_p=min_p,
             repetition_penalty=repetition_penalty, presence_penalty=presence_penalty,
@@ -711,7 +713,7 @@ class FunUIEnhancePrompt(io.ComfyNode):
             kept["seen"].update(k for k, _ in fresh)
             CONVOS.move_to_end(key)
             turns.append({"request": "\n".join(x for x in (body, note_text) if x), "reply": info.get("answered") or out,
-                          "prompt": body, "feedback": [c for _, c in fresh], "rating": rating_line if pass_rating else "", **({"scene": scene} if scene else {})})
+                          "prompt": body, "feedback": [c for _, c in fresh], "rating": rating_line if pass_rating else "", **({"rated_scene": str(rating_scene)} if pass_rating and rating_line and rating_scene else {}), **({"scene": scene} if scene else {})})
             while len(CONVOS) > MAX_CONVOS:
                 CONVOS.popitem(last=False)
         _log({"prompt_id": _prompt_id(), "status": status + compacted, "conversation": key, "context": context, "compacted": did, "summary": state["summary"] if (did and state) else "", **info})

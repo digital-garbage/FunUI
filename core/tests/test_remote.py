@@ -380,6 +380,8 @@ def test_older_remote_is_updated_restarted_then_connected():
             assert "/venv/bin/python -m pip install" in joined
             assert "cd /srv/comfy" in joined and "/venv/bin/python main.py --listen" in joined and "setsid nohup sh -c" in joined
             assert joined.count("setsid nohup") == 1 and "kill 4242" in joined          # stop, wait and start are one script on the remote machine: a Cancel here cannot leave it stopped
+            start = [c for c in sshd.commands if "setsid nohup" in c][0]
+            assert "HOME=/root" not in start and any("HOME=/root" in c and "FUNUI_ENV_END" in c for c in sshd.commands)      # the environment never sits on the command line of the running restart
             assert "Downloading FunUI onto the remote machine" in remote.Conn.steps
             assert "Restarting ComfyUI on the remote machine" in remote.Conn.steps
         finally:
@@ -705,3 +707,17 @@ def test_a_pin_file_nobody_can_read_does_not_block_connecting():
             sshd.stop()
 
     run(go())
+
+
+def test_the_tunnel_is_never_reached_through_a_proxy_from_the_environment(monkeypatch):
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")
+
+    async def go():
+        far = TestServer(FakeRemote().app())
+        await far.start_server()
+        try:
+            return await asyncio.to_thread(ssh.http_get_json, far.port, P + "/api/health")
+        finally:
+            await far.close()
+    assert run(go())["version"] == "9.9.9"

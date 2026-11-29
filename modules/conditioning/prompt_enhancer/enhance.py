@@ -273,7 +273,26 @@ def chat_block(chat, scene=None) -> str:
 NO_COMMENT = "(no comment)"
 
 
-def shown_turns(turns, pending="") -> list:
+def _rating_of(kept, i, pending, pending_scene) -> str:
+    """The rating line that is about answer `i`: it came with the next request that names this answer's scene (or, with no scene
+    named, with the next request), or it is `pending`, the one that comes with this request."""
+    scene = str(kept[i].get("scene") or "")
+    for n in kept[i + 1:]:
+        if n.get("kind") == "chat":
+            continue
+        said = str(n.get("rated_scene") or "")
+        if not said:
+            return str(n.get("rating") or "").strip()
+        if scene and said == scene:
+            return str(n.get("rating") or "").strip()
+        if scene and str(n.get("scene") or "") == scene:      # a newer answer of the same scene stands for it
+            return ""
+    if pending_scene:
+        return str(pending or "").strip() if scene and scene == str(pending_scene) else ""
+    return str(pending or "").strip() if not any(n.get("kind") != "chat" for n in kept[i + 1:]) else ""
+
+
+def shown_turns(turns, pending="", pending_scene="") -> list:
     """-> [(user part, model part)] for the earlier turns, oldest first. The model is shown ITS OWN outputs, never the person's earlier
     prompts: the model part of a rewrite turn is its output with the person's rating of it after it (the rating line that came with the
     NEXT request, or `pending`, the one that comes with this request), and the person's part is only what they said about the answer
@@ -285,17 +304,16 @@ def shown_turns(turns, pending="") -> list:
         if t.get("kind") == "chat":
             out.append((f"User responded with: {str(t['request']).strip()}", answer))
             continue
-        later = next((n for n in kept[i + 1:] if n.get("kind") != "chat"), None)
-        line = str(later.get("rating") or "").strip() if later is not None else str(pending or "").strip()
+        line = _rating_of(kept, i, pending, pending_scene)
         said = " | ".join(str(c).strip() for c in (t.get("feedback") or ()) if str(c).strip())
-        out.append((f"User commented: {said}" if said else "", answer[:CONVO_CHARS].rstrip() + (f"\n{line}" if line else "")))
+        out.append((f"User commented: {said}" if said else "", (answer[:CONVO_CHARS].rstrip() + " [...]" if len(answer) > CONVO_CHARS else answer) + (f"\n{line}" if line else "")))
     return out
 
 
-def convo_block(turns, summary="", keep=CONVO_TURNS, pending="") -> str:
+def convo_block(turns, summary="", keep=CONVO_TURNS, pending="", pending_scene="") -> str:
     """The earlier turns of a conversation as the first part of the message (oldest first, newest `keep` only), after the
     summary of the turns that were compacted."""
-    rows = shown_turns(turns, pending)[-keep:]
+    rows = shown_turns(turns, pending, pending_scene)[-keep:]
     summary = str(summary or "").strip()
     if not rows and not summary:
         return ""
@@ -585,7 +603,7 @@ def enhance(clip, text, *, system="", reference_text="", chat="", style="default
     rounds = ()
     if convo and (history or convo.get("summary")) and native_turns(clip):
         # real turns: the model's own earlier answers (with their ratings) go in as turns of their own, the person's part being only their comments; the summary into the system turn
-        rounds = tuple(((a or NO_COMMENT)[:CONVO_CHARS], r[:CONVO_CHARS + 200]) for a, r in shown_turns(convo.get("turns"), convo.get("pending_rating"))[-int(convo.get("keep") or CONVO_TURNS):])
+        rounds = tuple(((a or NO_COMMENT)[:CONVO_CHARS], r[:CONVO_CHARS + 200]) for a, r in shown_turns(convo.get("turns"), convo.get("pending_rating"), convo.get("pending_scene"))[-int(convo.get("keep") or CONVO_TURNS):])
         system += "\n\n" + pick(prompts, "turns_prompt")
         if rounds:
             user = "NEW REQUEST:\n" + user                                  # the label marks the last turn as the one to answer, whatever the earlier turns asked

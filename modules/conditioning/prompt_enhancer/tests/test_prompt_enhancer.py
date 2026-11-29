@@ -374,7 +374,7 @@ def test_the_model_s_own_context_size_is_read_when_it_reports_one():
 
 def test_the_node_has_a_style_input_last_and_passes_it_on(node):
     schema = node.FunUIEnhancePrompt.define_schema()
-    assert [i.id for i in schema.inputs][-18:-3] == ["style", "scope", "last_frame", "to_chat", "conversation", "scene", "compact", "context_tokens", "pass_rating", "comment_button", "notes", "rating_prefix", "rating_line", "head", "tail"]
+    assert [i.id for i in schema.inputs][-19:-4] == ["style", "scope", "last_frame", "to_chat", "conversation", "scene", "compact", "context_tokens", "pass_rating", "comment_button", "notes", "rating_prefix", "rating_line", "head", "tail"]
     clip = FakeClip("A fox sprints.")
     node.FunUIEnhancePrompt.execute(clip, "a fox", enabled=True, seed=3, style="dynamic")
     assert en().DYNAMIC_PROMPT in clip.seen["text"]
@@ -1079,3 +1079,28 @@ def test_live_chat_on_native_turns_never_sends_the_persons_rewrite_prompts():
     finally:
         en.generate, en.native_turns = orig_generate, orig_native
     assert "SECRET PROMPT" not in str(seen["rounds"]) and "a red fox runs" in str(seen["rounds"])
+
+
+def test_a_rating_goes_after_the_answer_of_the_scene_it_is_about_even_when_runs_are_out_of_order():
+    from .. import enhance as en
+    liked, disliked = "User rated this enhanced prompt as: Liked", "User rated this enhanced prompt as: Disliked"
+    turns = [{"request": "a", "reply": "A1", "scene": "a"}, {"request": "b", "reply": "B1", "scene": "b", "rating": liked, "rated_scene": "a"},
+             {"request": "a", "reply": "A2", "scene": "a", "rating": disliked, "rated_scene": "b"}]
+    shown = dict((r.split("\n")[0], r) for _, r in en.shown_turns(turns))
+    assert shown["A1"].endswith(liked) and shown["B1"].endswith(disliked) and shown["A2"] == "A2"
+    rows = en.shown_turns(turns, pending=liked, pending_scene="a")
+    assert rows[2][1].endswith(liked) and rows[1][1].endswith(disliked)           # the newest answer of the scene is the one the pending rating is about
+
+
+def test_a_rating_without_a_scene_still_follows_the_answer_before_it():
+    from .. import enhance as en
+    turns = [{"request": "a", "reply": "A1"}, {"request": "b", "reply": "B1", "rating": "R"}]
+    assert [r for _, r in en.shown_turns(turns)] == ["A1\nR", "B1"]
+    assert [r for _, r in en.shown_turns(turns, pending="P")] == ["A1\nR", "B1\nP"]
+
+
+def test_an_answer_over_the_limit_says_it_was_cut_and_keeps_its_rating():
+    from .. import enhance as en
+    turns = [{"request": "a", "reply": "x" * 3000, "scene": "a"}, {"request": "b", "reply": "y", "scene": "b", "rating": "R", "rated_scene": "a"}]
+    (_, answer) = en.shown_turns(turns)[0]
+    assert answer.endswith("[...]\nR")
