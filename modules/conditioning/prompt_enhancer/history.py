@@ -7,6 +7,7 @@ rewritten after every run; a file that cannot be read or written costs the histo
 import collections
 import json
 import os
+import threading
 
 from ..._core import config, log
 
@@ -37,11 +38,15 @@ def load(runs, convos, keep):
 
 def save(runs, convos):
     """Write both, atomically."""
-    tmp = FILE.with_suffix(".tmp")
+    tmp = FILE.with_suffix(f".{threading.get_ident()}.tmp")           # one file per writer: two saves at once never share it
     try:
         data = {"runs": [_small(r) for r in list(runs)],           # other threads add to these while they are read: a failure here only skips one save
                 "convos": {k: {"summary": v["summary"], "turns": list(v["turns"]), "seen": sorted(v["seen"], key=str)} for k, v in list(convos.items())}}
         tmp.write_text(json.dumps(data, ensure_ascii=False, default=str), encoding="utf-8")
         os.replace(tmp, FILE)
     except (OSError, RuntimeError, ValueError, TypeError) as exc:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
         log.once("enhancer:history", log.WARNING, "FunUI Prompt enhancer", f"the chat history could not be saved ({exc})")

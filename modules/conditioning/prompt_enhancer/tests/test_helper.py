@@ -558,3 +558,11 @@ def test_the_helper_is_not_shown_the_persons_rewrite_prompts():
         assert "a red fox runs" in out and "SECRET PROMPT" not in out
     finally:
         nodes.CONVOS.pop("p:2", None)
+
+
+def test_an_item_cannot_be_checked_done_by_a_change_that_already_ticked_another():
+    acts = helper.Actions(3, lambda ev: None)
+    acts({"name": "plan", "arguments": {"items": ["scene 1", "scene 2", "scene 3"]}})
+    acts.changes = acts.plan_changes + 1
+    acts.tick()                                                         # one change, one item ticked by the app
+    assert acts({"name": "check_item", "arguments": {"item": 2, "result": "done"}}).startswith("Error")

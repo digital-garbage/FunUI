@@ -285,7 +285,7 @@ class Actions:
             if len(result) < 12:
                 return "Error: say why it cannot be done, after 'cannot: '."
             state = "skipped"
-        elif self.changes <= self.plan_changes:
+        elif self.changes - self.plan_changes <= sum(1 for x in self.plan if x["state"] == "done"):          # each item done is one change made since the list was written
             return "Error: no change was made since the checklist was written, so nothing can be done yet. Make the change with its tool first, then check the item."
         else:
             state = "done"
