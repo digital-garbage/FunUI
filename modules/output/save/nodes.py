@@ -157,6 +157,8 @@ def keep_last_frame(video_file, frame):
 
 def _write(path, frames, fps, audio, metadata, codec):
     name, options = codec
+    if frames.shape[1] % 2 or frames.shape[2] % 2:           # yuv420p needs even sides: a row or column is dropped rather than losing the whole run at the last step
+        frames = frames[:, :frames.shape[1] // 2 * 2, :frames.shape[2] // 2 * 2]
     # use_metadata_tags keeps the workflow in the file; faststart puts the index first, which the preview player needs to seek
     with av.open(path, mode="w", format="mp4", options={"movflags": "use_metadata_tags+faststart"}) as out:
         for key, value in (metadata or {}).items():

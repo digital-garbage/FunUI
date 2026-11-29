@@ -117,3 +117,12 @@ def test_the_loader_applies_the_adapter_it_is_given(tmp_path, monkeypatch):
     monkeypatch.setattr(comfy.sd, "load_clip", lambda **kw: plain)
     nodes.FunUICLIPLoader.execute(clip_name1="e.safetensors", type="minimax")
     assert not hasattr(plain, "funui_adapter")
+
+
+def test_the_token_tags_sit_on_the_device_of_the_conditioning(tmp_path, monkeypatch):
+    from modules.loaders.clip import adapter
+    _file(tmp_path, monkeypatch)
+    clip = _Clip(torch.randn(1, LAYERS, T, D))
+    adapter.attach(clip, adapter.load_key("key.safetensors"))
+    cond, _, extra = clip.cond_stage_model.encode_token_weights([[(1, 1.0)]])
+    assert extra["minimax_token_tags"].device == cond.device

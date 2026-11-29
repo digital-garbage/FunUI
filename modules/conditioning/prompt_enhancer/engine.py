@@ -869,6 +869,9 @@ class Engine:
         path = os.path.join(models_dir(), name)
         if not os.path.isdir(path):
             raise ValueError(f"'{name}' is not a downloaded model")
+        for job in (self.dl, self.ld):
+            if job is not None and job.dir and os.path.abspath(job.dir) == os.path.abspath(path):
+                raise ValueError(f"'{name}' is being downloaded or loaded right now. Delete it when that has finished.")
         if self.model is not None and self.loaded_dir == path:
             self.unload()
         with self.lock:
@@ -1208,7 +1211,7 @@ class EngineClip:
         for q, a in rounds:
             messages += [{"role": "user", "content": str(q)}, {"role": "assistant", "content": str(a)}]
         messages.append({"role": "user", "content": str(user)})
-        started, thought, answer, speed = time.time(), "", "", ""
+        started, thought, answer, speed, why = time.time(), "", "", "", ""
         self.calls = []
         if self.live:
             rid = LIVE.start(self.live, str(user)[:80])
@@ -1267,4 +1270,8 @@ class EngineClip:
             LIVE.finish(rid=rid)
         raw = (f"<think>{thought}</think>" if thought.strip() else "") + answer
         note = "; the picture was not sent (this model reads text only)" if image is not None and not self.engine.sees() else ""
+        if why.startswith("the context window was full"):
+            note += "; the answer was cut because the model's context window was full (shorten the conversation or the prompts)"
+        elif why.startswith("the answer reached its length limit"):
+            note += "; the answer reached its length limit and may be cut (raise the length setting)"
         return raw, f"generated {len(answer)} chars in {time.time() - started:.1f}s on {self.engine.device} (engine){speed}{note}"

@@ -1676,3 +1676,72 @@ def test_a_big_int8_table_unrotates_the_same_in_slices():
     scale = torch.rand(50, 1) + 0.1
     whole = fp8.dequantize(q, scale, torch.float32, 16)
     assert torch.allclose(fp8.dequantize(q, scale, torch.float32, 16, chunk=7), whole)
+
+
+def test_an_answer_cut_because_the_context_window_filled_says_so_in_its_status():
+    from .. import engine as eng
+
+    class Engine:
+        cancel = None
+        device = "cpu"
+        def sees(self): return False
+        def stream(self, messages, **kw):
+            yield {"kind": "answer", "text": "Half an answ"}
+            yield {"kind": "end", "calls": [], "tokens": 3, "seconds": 1, "tps": 3, "cached": 0, "why": "the context window was full, so the answer ended there"}
+    raw, status = eng.EngineClip(Engine()).run("sys", "hi", seed=5)
+    assert raw == "Half an answ" and "context window was full" in status
+
+
+def test_with_several_projectors_in_a_folder_the_one_that_shares_the_models_name_is_found(tmp_path):
+    from .. import gguf
+    for name in ("gemma-4-E4B-mmproj-f16.gguf", "Qwen3.5-VL-mmproj.gguf", "Ternary-Bonsai-8B-PTQ1_0.gguf"):
+        (tmp_path / name).write_bytes(b"GGUF")
+    assert gguf.find_projector(tmp_path / "gemma-4-E4B-it-Q4_K_M.gguf").endswith("gemma-4-E4B-mmproj-f16.gguf")
+    assert gguf.find_projector(tmp_path / "Qwen3.5-VL-9B-Q4_K_M.gguf").endswith("Qwen3.5-VL-mmproj.gguf")
+
+
+def test_a_model_that_is_being_downloaded_cannot_be_deleted_under_the_download(tiny, tmp_path, monkeypatch):
+    monkeypatch.setattr(eng, "models_dir", lambda: str(tmp_path))
+    (tmp_path / "a__big").mkdir()
+    (tmp_path / "a__big" / "w.part").write_bytes(b"x")
+    job = eng.Job("a/big")
+    job.dir = str(tmp_path / "a__big")
+    tiny.dl = job
+    with pytest.raises(ValueError, match="being downloaded or loaded right now"):
+        tiny.delete("a__big")
+    assert (tmp_path / "a__big" / "w.part").exists()
+    tiny.dl = None
+    tiny.delete("a__big")
+    assert not (tmp_path / "a__big").exists()
+
+
+def test_an_answer_that_stops_a_few_tokens_short_of_the_window_says_the_window_was_full():
+    from .. import gguf
+    args = dict(max_new_tokens=0, temperature=0.5, top_p=1, top_k=1, min_p=0, repetition_penalty=1, presence_penalty=0, seed=0, greedy=False)
+    llm = _llama_that_writes(list(range(10, 5000)))                # an answer longer than the 4096 window leaves room for
+    llm.detokenize = lambda ids, special=False: f"<{ids[0]}>".encode()      # words that do not repeat, so the loop guard stays out of it
+    stats = {}
+    out = "".join(gguf.Backend(llm, "x.gguf").text_stream("hello there", stats=stats, **args))
+    assert 0 < out.count("<") < 4096 and stats["why"].startswith("the context window was full")
+    stats = {}
+    short = "".join(gguf.Backend(_llama_that_writes(list(range(10, 5000))), "x.gguf").text_stream("hello there", stats=stats, **{**args, "max_new_tokens": 5}))
+    assert short == "xxxxx" and not stats.get("why")                # the length setting was the limit, not the window
+
+
+def test_a_probe_that_fails_for_a_reason_other_than_the_build_does_not_ask_for_a_rebuild(monkeypatch, tmp_path):
+    import subprocess
+    import types
+    import torch
+    from .. import engine as eng, gguf
+    monkeypatch.setattr(eng, "models_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(torch.cuda, "get_device_name", lambda i=0: "Card X")
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda i=0: (12, 0))
+    llama = types.SimpleNamespace(__version__="9.9")
+    monkeypatch.setattr(gguf.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 1, "", "ValueError: Failed to load model from file: m.gguf"))
+    with pytest.raises(RuntimeError) as bad:
+        gguf.probe(llama, "m.gguf", "", lambda t: None)
+    assert bad.value.build_fault is False                                # a file llama.cpp cannot read is not a reason to compile anything
+    monkeypatch.setattr(gguf.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, -11, "", ""))
+    with pytest.raises(RuntimeError) as crash:
+        gguf.probe(llama, "m.gguf", "", lambda t: None)
+    assert crash.value.build_fault is True

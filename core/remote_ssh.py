@@ -35,6 +35,15 @@ class Login:
     user: str = "root"
     key: str = ""
     password: str = ""
+    trust_new: bool = False         # the person saw the host key change and accepts the new one
+
+
+def _fingerprint(key) -> str:
+    try:
+        import base64, hashlib
+        return "SHA256:" + base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip("=")
+    except Exception:                       # noqa: BLE001 -- only a nicety in a sentence
+        return ""
 
 
 def reason(exc: BaseException) -> str:
@@ -44,6 +53,13 @@ def reason(exc: BaseException) -> str:
     if paramiko is not None:
         if isinstance(exc, paramiko.BadAuthenticationType) or isinstance(exc, paramiko.AuthenticationException):
             return "The server refused the login. Check the user name and the key or password."
+        if isinstance(exc, paramiko.BadHostKeyException):
+            seen = _fingerprint(getattr(exc, "key", None))
+            return (f"The key of {exc.hostname} is not the one FunUI saw the first time" + (f" (it now shows {seen})" if seen else "") + ". "
+                    "A new machine on the same address does this, and so does someone sitting between you and it. "
+                    "Only if you know it is the same machine, press Trust the new key.")
+        if isinstance(exc, paramiko.SSHException) and ("expected" in str(exc).lower() and "encountered" in str(exc).lower() or "encrypted" in str(exc).lower()):
+            return "That key file has a passphrase, or the passphrase is wrong. Put the passphrase in the password field."
         if isinstance(exc, paramiko.PasswordRequiredException):
             return "That key file has a passphrase. Put the passphrase in the password field."
         if isinstance(exc, paramiko.ssh_exception.NoValidConnectionsError):
@@ -62,18 +78,33 @@ def reason(exc: BaseException) -> str:
     return text.splitlines()[-1] if text else "The SSH connection failed."
 
 
-def connect(login: Login):
+def connect(login: Login, known=None):
     if paramiko is None:
         raise RemoteError("The SSH library is missing. Install it with: pip install paramiko")
     if not login.host.strip():
         raise RemoteError("Fill in the host.")
     client = paramiko.SSHClient()
-    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())        # first contact is trusted, like ssh's accept-new
+    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())        # first contact is trusted, like ssh's accept-new; the key is kept...
+    if known is not None:
+        known = Path(known)
+        try:
+            if known.exists():
+                client.load_host_keys(str(known))                      # ...and a different key later is refused (BadHostKeyException)
+        except Exception:                                              # noqa: BLE001 -- a pin file nobody can read is the same as none: start clean, it is written again below
+            known.unlink(missing_ok=True)
+            client = paramiko.SSHClient()
+            client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        if login.trust_new:                                            # the person accepts the new key: the old one goes
+            keys = client.get_host_keys()
+            host, port = login.host.strip(), int(login.port or 22)
+            for name in (host, f"[{host}]:{port}"):
+                if name in keys:
+                    del keys[name]
     explicit = bool(login.key or login.password)
     try:
         client.connect(
             login.host.strip(), port=int(login.port or 22), username=login.user.strip() or "root",
-            password=login.password or None, key_filename=str(Path(login.key).expanduser()) if login.key else None,
+            password=None if login.key else login.password or None, key_filename=str(Path(login.key).expanduser()) if login.key else None,
             passphrase=login.password or None if login.key else None,
             look_for_keys=not explicit, allow_agent=not explicit, timeout=12, banner_timeout=12, auth_timeout=12,
         )
@@ -81,6 +112,14 @@ def connect(login: Login):
         client.close()
         raise RemoteError(reason(exc)) from exc
     client.get_transport().set_keepalive(15)
+    if known is not None:
+        try:
+            known.parent.mkdir(parents=True, exist_ok=True)
+            client.save_host_keys(str(known))
+            known.chmod(0o600)
+        except OSError:
+            from . import log
+            log.alert("Remote Instance", "The key of that machine could not be saved, so a changed key will not be noticed next time.")
     return client
 
 
@@ -89,13 +128,24 @@ def alive(client) -> bool:
     return bool(t and t.is_active())
 
 
-def ping(client, timeout: float = 8) -> bool:
-    """Does the remote machine still answer? A link can die without anyone being told."""
+def ping(client, timeout: float = 5, port: int = 0) -> bool:
+    """Does the remote machine still answer? A link can die without anyone being told. With `port` (the local end of the tunnel) the
+    tunnel itself is asked too: a server that still runs commands but no longer carries connections is as good as gone."""
     try:
         code, _o, _e = run(client, "true", timeout=timeout)
-        return code == 0
+        if code != 0:
+            return False
     except Exception:                       # noqa: BLE001
         return False
+    if port:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=timeout) as probe:
+                probe.settimeout(timeout)
+                probe.sendall(b"GET /system_stats HTTP/1.0\r\n\r\n")
+                return bool(probe.recv(1))
+        except OSError:
+            return False
+    return True
 
 
 def run(client, command: str, timeout: float = 60, raw: bool = False):
@@ -128,11 +178,11 @@ class Forward:
             except OSError:
                 return
             try:
-                chan = self.transport.open_channel("direct-tcpip", (self.host, self.port), addr)
-            except Exception:               # noqa: BLE001 -- the far side refused: drop this one connection
+                chan = self.transport.open_channel("direct-tcpip", (self.host, self.port), addr, timeout=15)
+            except Exception:               # noqa: BLE001 -- the far side refused or never answered: drop this one connection
                 conn.close()
                 continue
-            self._open += [conn, chan]
+            self._open = [s for s in self._open if not _finished(s)] + [conn, chan]      # what has ended is let go
             for a, b in ((conn, chan), (chan, conn)):
                 threading.Thread(target=_pump, args=(a, b), daemon=True).start()
 
@@ -140,6 +190,13 @@ class Forward:
         self._closed = True
         for s in [self.sock, *self._open]:
             shut(s)
+
+
+def _finished(s) -> bool:
+    try:
+        return bool(getattr(s, "closed", False)) or s.fileno() == -1
+    except Exception:                       # noqa: BLE001
+        return True
 
 
 def _pump(src, dst):
@@ -204,7 +261,7 @@ def describe_comfy(client, port: int, stats: dict | None) -> Comfy:
     found = Comfy(port=port)
     argv = ((stats or {}).get("system") or {}).get("argv") or []
     if argv:
-        found.folder = str(Path(argv[0]).parent) if argv[0].endswith(".py") else ""
+        found.folder = str(Path(argv[0]).parent) if argv[0].endswith(".py") and argv[0].startswith("/") else ""     # "main.py" is relative to a folder only the process knows
     _c, out, _e = run(client, f"ss -ltnp 'sport = :{port}' 2>/dev/null | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2 || true")
     pid = out.strip()
     if not pid:
@@ -277,16 +334,12 @@ def restart_comfy(client, comfy: Comfy, say, wait: float = 120):
     q = shlex.quote
     env = " ".join(q(e) for e in comfy.env)
     cmd = " ".join(q(a) for a in comfy.argv)
-    run(client, f"kill {comfy.pid}")
-    end = time.time() + 40
-    while time.time() < end:
-        _c, out, _e = run(client, f"kill -0 {comfy.pid} 2>/dev/null && echo up || echo down")
-        if out.strip() == "down":
-            break
-        time.sleep(1)
-    else:
-        run(client, f"kill -9 {comfy.pid}")
-    run(client, f"cd {q(comfy.cwd)} && (env -i {env} setsid nohup {cmd} > funui_restart.log 2>&1 < /dev/null &)", timeout=20)
+    # One script that runs on the remote machine on its own (stop, wait, start): pressing Cancel here closes the connection, and
+    # the machine must not be left with ComfyUI stopped and nothing to start it again.
+    script = (f"kill {comfy.pid}; i=0; while kill -0 {comfy.pid} 2>/dev/null && [ $i -lt 40 ]; do sleep 1; i=$((i+1)); done; "
+              f"kill -0 {comfy.pid} 2>/dev/null && kill -9 {comfy.pid}; "
+              f"cd {q(comfy.cwd)} && env -i {env} {cmd} > funui_restart.log 2>&1 < /dev/null")
+    run(client, f"setsid nohup sh -c {q(script)} > /dev/null 2>&1 < /dev/null &", timeout=20)
     end = time.time() + wait
     while time.time() < end:
         if comfy.port in comfy_ports(client, [comfy.port]):

@@ -87,7 +87,7 @@ def shape(images, width=0, height=0, fit="crop", crop_left=0, crop_right=0, crop
     if fit == "crop":
         y, x = (sh - th) // 2, (sw - tw) // 2
         return scaled[:, y:y + th, x:x + tw]
-    out = torch.zeros((n, th, tw, c), dtype=scaled.dtype)
+    out = torch.zeros((n, th, tw, c), dtype=scaled.dtype, device=scaled.device)
     y, x = (th - sh) // 2, (tw - sw) // 2
     out[:, y:y + sh, x:x + sw] = scaled
     return out

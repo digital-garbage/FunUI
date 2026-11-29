@@ -45,7 +45,16 @@ def sigmas_for(scheduler, steps, model, latent):
         return distilled(steps)
     if scheduler == LTXV:
         return ltxv(steps, latent)
-    return comfy.samplers.calculate_sigmas(model.get_model_object("model_sampling"), scheduler, steps).cpu()
+    out = comfy.samplers.calculate_sigmas(model.get_model_object("model_sampling"), scheduler, steps).cpu()
+    if not bool(torch.isfinite(out).all()):
+        raise ValueError(f"the {scheduler} scheduler cannot make a schedule of {steps} step(s). Pick another scheduler or more steps.")
+    if len(out) != steps + 1:                                   # some ComfyUI schedulers (ddim_uniform) give another count: the same curve, read at the asked count
+        at = torch.linspace(0, len(out) - 1, steps + 1, dtype=torch.float64)
+        lo = at.floor().long().clamp(max=len(out) - 1)
+        hi = (lo + 1).clamp(max=len(out) - 1)
+        frac = (at - lo).to(out.dtype)
+        out = out[lo] * (1 - frac) + out[hi] * frac
+    return out
 
 
 class FunUISchedule(io.ComfyNode):

@@ -9,6 +9,8 @@ import textwrap
 
 import pytest
 
+from modules.conditioning.prompt_enhancer import prism  # noqa: F401 -- imported before any test patches gguf, which prism binds names from
+
 FAKE = textwrap.dedent('''\
     #!{python}
     import json, sys
@@ -99,3 +101,67 @@ def test_a_server_that_dies_while_loading_says_why(tmp_path, monkeypatch):
     path.write_bytes(b"GGUF")
     with pytest.raises(RuntimeError, match="unknown tensor type 40"):
         gguf.load(str(path), cuda=False, say=lambda t: None)
+
+
+def test_a_server_that_dies_while_serving_says_to_load_the_model_again(fake_server, tmp_path):
+    from modules.conditioning.prompt_enhancer import gguf
+    path = tmp_path / "Bonsai-PTQ1_0.gguf"
+    path.write_bytes(b"GGUF")
+    model = gguf.load(str(path), cuda=False, say=lambda t: None)
+    kwargs = dict(max_new_tokens=10, temperature=0.7, top_p=0.9, top_k=20, min_p=0.0, repetition_penalty=1.0, presence_penalty=0.0, seed=1, greedy=False)
+    try:
+        assert "".join(model.text_stream("write", **kwargs)) == "one two three"
+        model.proc.kill()
+        model.proc.wait(10)
+        with pytest.raises(RuntimeError, match="Load the model again"):
+            "".join(model.text_stream("write", **kwargs))
+    finally:
+        model.close()
+
+
+def test_a_ternary_file_gets_the_same_room_check_as_any_gguf_file_before_the_server_starts(fake_server, tmp_path, monkeypatch):
+    from modules.conditioning.prompt_enhancer import gguf
+    path = tmp_path / "Bonsai-PTQ1_0.gguf"
+    path.write_bytes(b"GGUF")
+    asked = []
+    monkeypatch.setattr(gguf, "make_room", lambda p, projector, say: asked.append(str(p)))
+    gguf.load(str(path), cuda=True, say=lambda t: None).close()
+    assert asked == [str(path)]
+    gguf.load(str(path), cuda=False, say=lambda t: None).close()
+    assert asked == [str(path)]                                             # no card, nothing to make room on
+
+
+def test_an_error_the_server_sends_in_the_middle_of_an_answer_is_raised_not_swallowed(fake_server, tmp_path):
+    from modules.conditioning.prompt_enhancer import gguf
+    path = tmp_path / "Bonsai-PTQ1_0.gguf"
+    path.write_bytes(b"GGUF")
+    model = gguf.load(str(path), cuda=False, say=lambda t: None)
+    try:
+        import io
+        import urllib.request
+        lines = [b'data: {"content": "The rain", "stop": false}\n', b'data: {"error": {"message": "out of memory"}}\n']
+        real = urllib.request.urlopen
+        urllib.request.urlopen = lambda *a, **k: io.BytesIO(b"".join(lines))
+        try:
+            with pytest.raises(RuntimeError, match="stopped the answer: out of memory"):
+                "".join(model.text_stream("write", max_new_tokens=10, temperature=0.7, top_p=0.9, top_k=20, min_p=0.0, repetition_penalty=1.0, presence_penalty=0.0, seed=1, greedy=False))
+        finally:
+            urllib.request.urlopen = real
+    finally:
+        model.close()
+
+
+def test_a_checkout_cut_off_half_way_is_fetched_again(tmp_path, monkeypatch):
+    root = tmp_path / "llama"
+    (root / ".git").mkdir(parents=True)
+    monkeypatch.setattr(prism, "home", lambda: str(root))
+    monkeypatch.setattr(prism.shutil, "which", lambda tool: "/usr/bin/" + tool)
+    calls = []
+
+    def run(args, say, what, cwd=None, env=None):
+        calls.append(args[:2])
+        return args[0] != "cmake", "stop"
+    monkeypatch.setattr(prism, "_run", run)
+    with pytest.raises(RuntimeError):
+        prism.ensure_server()
+    assert calls[0] == ["git", "clone"]

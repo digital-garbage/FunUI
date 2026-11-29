@@ -10,6 +10,7 @@ The server is a child of ComfyUI: it ends with it, and when the model is unloade
 import atexit
 import base64
 import codecs
+import http.client
 import json
 import os
 import re
@@ -27,14 +28,17 @@ from .gguf import Backend
 REPO = "https://github.com/PrismML-Eng/llama.cpp"
 BRANCH = "prism"
 #: File names of the formats the fork reads (and the family's own names): matched on the name, since the formats are not in the wheels to ask.
-NAMES = re.compile(r"pq2_0|ptq1_0|tq1_0|tq2_0|ternary|bonsai", re.IGNORECASE)
+NAMES = re.compile(r"pq2_0|ptq1_0|tq1_0|tq2_0|(?<![a-z0-9])q2_0(?![a-z0-9])", re.IGNORECASE)
+FAMILY = re.compile(r"ternary|bonsai", re.IGNORECASE)                  # a family name routes a file whose name gives no format, unless the name gives an ordinary one
+ORDINARY = re.compile(r"(?<![a-z0-9])(i?q[1-8]_[a-z0-9_]+|f16|f32|bf16)(?![a-z0-9])", re.IGNORECASE)
 MARKER = "<__media__>"             # what llama-server's multimodal prompts mark a picture with
 
 _RUNNING = []                      # the servers this process started
 
 
 def wants_prism(path) -> bool:
-    return bool(NAMES.search(os.path.basename(str(path))))
+    name = os.path.basename(str(path))
+    return bool(NAMES.search(name)) or bool(FAMILY.search(name) and not ORDINARY.search(name))
 
 
 def home() -> str:
@@ -85,7 +89,7 @@ def ensure_server(say=lambda text: None, cuda=False) -> str:
                 flags += ["-DGGML_CUDA=ON", "-DCMAKE_CUDA_COMPILER=" + exe]
                 env = {"CUDACXX": exe, "PATH": os.path.dirname(exe) + os.pathsep + os.environ.get("PATH", "")}
     os.makedirs(os.path.dirname(root), exist_ok=True)
-    if not os.path.isdir(os.path.join(root, ".git")):
+    if not os.path.isdir(os.path.join(root, ".git")) or not os.path.exists(os.path.join(root, "CMakeLists.txt")):       # no checkout, or one cut off half way
         shutil.rmtree(root, ignore_errors=True)
         say("engine: this model needs PrismML's llama.cpp: fetching it (once)")
         done, last = _run(["git", "clone", "--depth", "1", "--branch", BRANCH, REPO, root], say, "fetching llama.cpp")
@@ -199,6 +203,12 @@ class ServerBackend(Backend):
         except Exception:              # noqa: BLE001 -- at exit the pieces may be gone already
             pass
 
+    def _gone(self, exc) -> str:
+        """What to tell the person when the server cannot be reached: it is gone for good, so the model has to be loaded again."""
+        code = self.proc.poll()
+        state = f"stopped (exit code {code})" if code is not None else "does not answer"
+        return f"PrismML's llama-server {state} ({exc}), so {self.name} cannot write. Load the model again (Enhance > Load)."
+
     def text_stream(self, text, *, max_new_tokens, temperature, top_p, top_k, min_p, repetition_penalty, presence_penalty, seed, greedy,
                     stops=(), cancel=None, stats=None, picture=None):
         """Yield the model's text as it forms."""
@@ -216,6 +226,8 @@ class ServerBackend(Backend):
             answer = urllib.request.urlopen(request, timeout=3600)
         except urllib.error.HTTPError as exc:
             raise ValueError(f"PrismML's llama-server refused the request: {exc.read().decode('utf-8', 'ignore')[:300]}") from exc
+        except (urllib.error.URLError, ConnectionError, OSError) as exc:
+            raise RuntimeError(self._gone(exc)) from exc
         try:
             for raw in answer:
                 if cancel is not None and cancel.is_set():
@@ -226,6 +238,9 @@ class ServerBackend(Backend):
                 if not line.startswith("data:"):
                     continue
                 chunk = json.loads(line[5:].strip() or "{}")
+                if isinstance(chunk.get("error"), (dict, str)) and not chunk.get("content"):          # the server failed in the middle of the answer
+                    err = chunk["error"].get("message", chunk["error"]) if isinstance(chunk["error"], dict) else chunk["error"]
+                    raise RuntimeError(f"PrismML's llama-server stopped the answer: {str(err)[:300]}")
                 piece = chunk.get("content", "")
                 if piece:
                     count += 1
@@ -244,6 +259,8 @@ class ServerBackend(Backend):
                         elif chunk.get("stop_type") == "limit":
                             stats["why"] = "the answer reached its length limit"
                     break
+        except (ConnectionError, OSError, http.client.HTTPException) as exc:     # the server went away in the middle of the answer
+            raise RuntimeError(self._gone(exc)) from exc
         finally:
             answer.close()                  # closing the connection also stops the server's work on it
         if stats is not None:
@@ -254,6 +271,8 @@ def load(path, *, cuda, context=0, say=lambda text: None):
     """-> a ServerBackend for a ternary .gguf file (a projector file beside it is given to the server too, so it can see pictures)."""
     exe = ensure_server(say, cuda)
     projector = gguf.find_projector(path)
+    if cuda:
+        gguf.make_room(path, projector, say)                        # as for any GGUF file: ComfyUI's models make room, and a file that cannot fit is refused with the numbers
     proc, port = start(exe, path, projector, cuda, context, say)
     try:
         backend = ServerBackend(proc, port, path, projector)

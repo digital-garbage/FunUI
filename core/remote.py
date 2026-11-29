@@ -27,12 +27,13 @@ except ImportError:                         # pragma: no cover -- tests of the p
 
 P = config.UI_PREFIX
 CONFIG_FILE = config.ROOT / "remote.json"
+HOSTS_FILE = config.ROOT / "remote_hosts"          # the host keys seen at first contact
 
 # What stays on this machine while connected (everything else under the server goes to the remote one).
 _LOCAL = re.compile(
     "^(" + re.escape(P) + r"(/app/.*|/?|/api/(projects|media|shortcuts|story|files|remote|health|mirror|prompt/expand).*)"
     + "|" + re.escape(config.LEGACY_PREFIX) + "/?.*" + ")$")
-_MEDIA_ID = re.compile(r'"([0-9a-f]{12})"')
+_MEDIA_ID = re.compile(r'\\?"([0-9a-f]{12})\\?"')       # also inside a JSON text that is itself a string (guide frames)
 _HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding",
         "upgrade", "host", "content-length"}
 
@@ -80,6 +81,7 @@ class Conn:
     mirrored: set = set()
     attempt = 0             # which Connect press is current: a cancelled one finishing late must change nothing
     watch = None
+    hostkey = False         # the last failure was a changed host key: the page offers to trust the new one
     lock = threading.Lock()
 
 
@@ -97,7 +99,7 @@ def _save_login(login: ssh.Login) -> None:
 
 def snapshot() -> dict:
     return {"state": Conn.state, "message": Conn.message, "steps": list(Conn.steps), "login": saved_login(),
-            "paramiko": ssh.paramiko is not None, "target": Conn.login.host if Conn.state == "on" and Conn.login else ""}
+            "paramiko": ssh.paramiko is not None, "hostkey": Conn.hostkey and Conn.state == "failed", "target": Conn.login.host if Conn.state == "on" and Conn.login else ""}
 
 
 def active() -> bool:
@@ -138,7 +140,7 @@ def connect_sync(login: ssh.Login, token: int | None = None) -> None:
     """Everything between pressing Connect and being connected. Raises RemoteError with a sentence."""
     token = Conn.attempt if token is None else token
     here = identity()
-    client = ssh.connect(login)
+    client = ssh.connect(login, HOSTS_FILE)
     if token != Conn.attempt:               # cancelled while logging in
         client.close()
         raise Cancelled()
@@ -169,16 +171,22 @@ def connect_sync(login: ssh.Login, token: int | None = None) -> None:
         funui_dir, changed = ssh.bring_funui_here(client, comfy.folder, funui_dir, url, branch, _say)
         if changed:
             ssh.install_requirements(client, funui_dir, comfy.exe, _say)
+        if changed or health.get("version") != here["version"]:        # files already in place can still be running as the old version
             ssh.restart_comfy(client, comfy, _say)
             _say("Checking FunUI on the remote machine")
-            deadline = time.time() + 60
-            health = {}
-            while time.time() < deadline and health.get("version") is None:
+            deadline = time.time() + 90
+            health = {}                                                # the old ComfyUI can still answer while it shuts down: wait for the new version
+            while time.time() < deadline and health.get("version") != here["version"]:
                 health = ssh.http_get_json(fwd.local_port, P + "/api/health") or {}
-                time.sleep(2)
+                if health.get("version") != here["version"]:
+                    time.sleep(2)
         if health.get("version") != here["version"]:
             raise ssh.RemoteError("FunUI on the remote machine still reports version "
                                   f"{health.get('version') or 'none'}, not {here['version']}. Restart ComfyUI there and connect again.")
+    if here["commit"] and health.get("commit") and health["commit"] != here["commit"]:
+        from . import log
+        log.alert("Remote Instance", "FunUI on the remote machine has the same version but is another build than this one (this one may have changes that are not pushed). "
+                                     "Things can behave differently there.")
     held = ssh.http_get_json(fwd.local_port, P + "/api/media") or {}
     Conn.mirrored = {m.get("id") for m in held.get("media", []) if isinstance(m, dict)}
     if token != Conn.attempt:
@@ -195,6 +203,7 @@ async def connect(login: ssh.Login) -> None:
     with Conn.lock:
         Conn.attempt += 1
         token = Conn.attempt
+        Conn.hostkey = False
         Conn.state, Conn.message, Conn.steps = "working", "Connecting", ["Connecting to " + login.host]
 
     def job():
@@ -204,7 +213,9 @@ async def connect(login: ssh.Login) -> None:
             return                          # the person pressed Cancel: drop() already set the state
         except Exception as exc:            # noqa: BLE001
             if token == Conn.attempt:       # a cancelled attempt's late failure says nothing
+                bad = ssh.paramiko is not None and isinstance(exc, ssh.paramiko.BadHostKeyException) or isinstance(getattr(exc, "__cause__", None), getattr(ssh.paramiko, "BadHostKeyException", ()))
                 drop(ssh.reason(exc), "failed")
+                Conn.hostkey = bool(bad)
             return
         with Conn.lock:
             if token != Conn.attempt:
@@ -224,7 +235,7 @@ async def connect(login: ssh.Login) -> None:
 
 
 OVERALL = 20 * 60           # the longest a connect may take: a clone, requirements and a restart can be slow
-WATCH_EVERY, WATCH_MISSES = 6, 2
+WATCH_EVERY, WATCH_MISSES = 4, 2
 
 
 async def _watch(token: int) -> None:
@@ -234,7 +245,7 @@ async def _watch(token: int) -> None:
         await asyncio.sleep(WATCH_EVERY)
         if token != Conn.attempt or Conn.state != "on":
             return
-        ok = await asyncio.to_thread(ssh.ping, Conn.client)
+        ok = await asyncio.to_thread(ssh.ping, Conn.client, 5, Conn.forward.local_port if Conn.forward else 0)
         misses = 0 if ok else misses + 1
         if misses >= WATCH_MISSES and token == Conn.attempt:
             drop("The remote machine stopped answering. FunUI is back on this machine.")
@@ -262,15 +273,18 @@ async def _mirror_media(body: bytes, session, base: str) -> None:
         async with session.post(base + P + "/api/mirror/media", data=form) as r:
             if r.status == 200:
                 Conn.mirrored.add(mid)
+            else:
+                raise OSError(f"it answered {r.status} to the copy of {item.get('name') or mid}")
 
 
 async def _proxy(req):
+    attempt = Conn.attempt                  # the connection this request belongs to
     base = f"http://127.0.0.1:{Conn.forward.local_port}"
     url = base + req.rel_url.raw_path_qs
     headers = {k: v for k, v in req.headers.items() if k.lower() not in _HOP}
     if req.headers.get("Upgrade", "").lower() == "websocket":
         return await _proxy_ws(req, url, headers)
-    async with aiohttp.ClientSession(auto_decompress=False, timeout=aiohttp.ClientTimeout(total=None, sock_connect=15)) as session:
+    async with aiohttp.ClientSession(auto_decompress=False, timeout=aiohttp.ClientTimeout(total=None, sock_connect=15, sock_read=180)) as session:
         body = await req.read() if req.can_read_body else None
         if body and _is_text_call(req):
             try:
@@ -285,8 +299,8 @@ async def _proxy(req):
                     await out.write(chunk)
                 await out.write_eof()
                 return out
-        except (aiohttp.ClientError, OSError) as exc:
-            if not ssh.alive(Conn.client):
+        except (aiohttp.ClientError, OSError, asyncio.TimeoutError) as exc:
+            if attempt == Conn.attempt and not ssh.alive(Conn.client):      # a request cut off by a Disconnect or a new Connect says nothing about the link
                 drop("The SSH connection was lost. FunUI is back on this machine.")
             return web.json_response({"why": f"The remote machine did not answer: {ssh.reason(exc)}"}, status=502)
 
@@ -327,11 +341,17 @@ async def _proxy_ws(req, url: str, headers: dict):
     return mine
 
 
+_PROJECT_ROUTES = re.compile("^" + re.escape(P) + r"/api/m/render/projects/.*")       # they work on this machine's projects and files
+
+
 if web is not None:
     @web.middleware
     async def middleware(request, handler):
         if Conn.state != "on" or is_local(request.path) or not active():
             return await handler(request)
+        if _PROJECT_ROUTES.match(request.path):
+            return web.json_response({"why": "Rendering and exporting a project, and carrying a last frame, are not available in Remote Mode yet "
+                                             "(the project is on this computer, the generated files on the other). Disconnect to use them."}, status=409)
         return await _proxy(request)
 
 
@@ -364,7 +384,7 @@ def register(routes, prefix=None):
         except (TypeError, ValueError):
             return web.json_response({"why": "The port is a number."}, status=400)
         login = ssh.Login(host=str(b["host"]), port=port, user=str(b.get("user") or "root"),
-                          key=str(b.get("key") or ""), password=str(b.get("password") or ""))
+                          key=str(b.get("key") or ""), password=str(b.get("password") or ""), trust_new=b.get("trust_new") is True)
         asyncio.ensure_future(connect(login))                 # the page follows it by asking GET /api/remote
         await asyncio.sleep(0)
         return web.json_response(snapshot())

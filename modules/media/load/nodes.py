@@ -202,8 +202,8 @@ class FunUIFitPicture(io.ComfyNode):
             description="Brings a picture to the width and height given: crop what overflows, pad the gap with black, or stretch.",
             inputs=[
                 io.Image.Input("image"),
-                io.Int.Input("width", default=0, min=0, max=16384, tooltip="0 keeps the picture's own width."),
-                io.Int.Input("height", default=0, min=0, max=16384, tooltip="0 keeps the picture's own height."),
+                io.Int.Input("width", default=0, min=0, max=16384, tooltip="0 follows the height and keeps the picture's shape. Both 0 keep its own size."),
+                io.Int.Input("height", default=0, min=0, max=16384, tooltip="0 follows the width and keeps the picture's shape. Both 0 keep its own size."),
                 io.Combo.Input("fit", options=list(prep.FITS), default="crop",
                                tooltip="crop: fill the size, cutting what overflows. pad: keep the whole picture, black bars. stretch: fill the size, changing the shape."),
             ],

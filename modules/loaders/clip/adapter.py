@@ -120,7 +120,7 @@ def attach(clip, key, strength=1.0):
             mask = extra.get("attention_mask")
             if isinstance(mask, torch.Tensor) and mask.shape[-1] > 1:
                 extra["attention_mask"] = mask[..., 1:]
-        extra["minimax_token_tags"] = torch.ones(cond.shape[-2], dtype=torch.long)       # all text: no picture blocks
+        extra["minimax_token_tags"] = torch.ones(cond.shape[-2], dtype=torch.long, device=cond.device)       # all text: no picture blocks
         return cond, pooled, extra
     model.encode_token_weights = encode_token_weights
     clip.funui_adapter = key.name

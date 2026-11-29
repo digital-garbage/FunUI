@@ -55,7 +55,7 @@ SETTINGS = {
     "steps": {
         "type": "int", "default": 2, "min": 1, "max": 100, "step": 1,
         "label": "Steps in the first stage",
-        "hint": "With Two stages on, the sampler's own Steps are not used: the steps here and at the full size are the run (4 and 3 make 7 calls). The sampler's Steps and scheduler only give the schedule its shape.",
+        "hint": "The steps here and at the full size are the run (4 and 3 make 7 calls). The sampler's own Steps only shape the schedule.",
         "when": {"enabled": True},
     },
     "refine_steps": {
@@ -67,7 +67,7 @@ SETTINGS = {
     "finish_first": {
         "type": "bool", "default": False,
         "label": "Finish the video in the first stage",
-        "hint": "The first stage goes through the whole schedule in its steps and makes a finished small video; the full size then runs the last steps of the schedule on the enlarged picture. Off: the first stage runs the first part of the schedule and the full size the rest.",
+        "hint": "The first stage runs the whole schedule and makes a finished small video; the full size refines it. Off: the schedule is cut at the hand-over.",
         "when": {"enabled": True},
     },
     "back_up": {

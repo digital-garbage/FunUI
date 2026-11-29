@@ -71,6 +71,7 @@ _WORDS = {"scenes": r"scene|shot|clip|second|length|story|cut|picture|image|refe
 _CHANGE = re.compile(r"\b(change|update|edit|make|set|add|remove|delete|rewrite|replace|fix|apply|put|turn|switch|inherit|use|let|tell|teach|rename|shorten|lengthen|extend|copy|run|save|create|merge|split|correct|adjust|modify|improve|tweak|reword|rephrase|include|exclude|ensure|stop|avoid|drop|enable|disable|increase|decrease|reduce|raise|lower)\b", re.I)
 
 
+REFUSED = ("Error", "Nothing to change", "No answer", "Disallowed")       # what a call that changed nothing starts with
 READS = ("read_chat_log", "read_prompt", "find_settings", "find_shortcuts", "find_node_inputs", "plan", "check_item")
 MAX_PLAN_ROUNDS = 40         # how many times the app sends the model back to an unfinished checklist
 _CALLBACK = re.compile(r"didn'?t|did not|not (?:done|changed|call)|nothing (?:changed|happened)|call the tool|do it|go ahead|correct (?:it|them)|fix (?:it|them)|so\b.*\?", re.I)
@@ -550,8 +551,10 @@ class Actions:
         self.on_event({"kind": "doing", "tool": str(call.get("name") or "")})
         try:
             result = self._call(call)
-            if call.get("name") not in READS and str(result).startswith("Allowed"):
-                self.tick()
+            if call.get("name") not in READS and not str(result).startswith(REFUSED):        # a change counts once it was made, not when it was asked for
+                self.changes += 1
+                if str(result).startswith("Allowed"):
+                    self.tick()
             return result
         finally:
             self.on_event({"kind": "doing", "tool": ""})
@@ -562,8 +565,6 @@ class Actions:
         if call.get("unreadable"):
             return ("Error: the call to " + str(name) + " could not be read, so nothing happened. Write it again with each text argument between the quote marks the format uses, "
                     "lists in [ ] and objects in { }, and with every argument the tool needs. A very long call can go wrong, so send at most 20 changes in one call. What you wrote starts: " + str(call["unreadable"])[:160])
-        if name not in READS:
-            self.changes += 1
         if name in ("plan", "check_item"):
             return self.planning(name, args)
         if name == "read_chat_log":
@@ -768,5 +769,7 @@ def run_text_calls(ask, actions, message, state, first, rounds=4):
     finally:
         for _ in range(pushed):
             state["turns"].pop()
-    text, _calls = parse_calls(reply)
+    text, left = parse_calls(reply)
+    if left:                                                       # the rounds ran out with the model still asking for changes: say so, never "Done."
+        text = f"{text} (Stopped after {rounds} rounds of changes, with more still asked for: that part was not done. Ask again to continue.)".strip()
     return text or "Done.", status, add, drop, thought

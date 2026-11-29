@@ -531,3 +531,19 @@ def test_a_bulk_edit_answer_says_how_many_are_left_and_names_the_next_ones():
     out = acts({"name": "edit_shortcuts", "args": {"changes": [{"name": f"s{i}", "new_name": f"n{i}"} for i in range(5)], "reason": "r"}})
     assert out.startswith("Allowed") and "5 of 30 shortcuts have been changed" in out and "25 have not been touched yet" in out and "s5; s6" in out
     assert "n0" not in out.split("The next ones:")[1]
+
+
+def test_text_mode_that_runs_out_of_rounds_says_so_instead_of_done():
+    acts = helper.Actions(1, lambda ev: None, wait=1, settings=SETTINGS)
+    state = {"turns": []}
+    block = 'TOOL: find_settings\n{"query": "contrast"}\nEND_TOOL'
+    reply, _status, _add, _drop, _thought = helper.run_text_calls(lambda text: (block, "ok", [], [], ""), acts, "do five things", state, (block, "ok", [], [], ""), rounds=4)
+    assert "not done" in reply and "Stopped after 4 rounds" in reply and reply != "Done."
+
+
+def test_a_call_that_changed_nothing_does_not_unlock_the_checklist():
+    acts = helper.Actions(2, lambda ev: None, wait=1)
+    acts({"name": "plan", "args": {"items": ["scene 1 longer", "scene 2 shorter"]}})
+    assert acts({"name": "edit_scene", "args": {"scene": 99, "text": "x", "reason": "r"}}).startswith("Error")      # refused as malformed
+    assert acts.changes == 0
+    assert acts({"name": "check_item", "args": {"item": 1, "result": "done"}}).startswith("Error: no change was made")
