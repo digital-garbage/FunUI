@@ -79,16 +79,16 @@ REFERENCE_INTRO = (BARE_INTRO + "\nENTRY NAMES NEVER TRIGGER THEIR SCENES AUTOMA
                    "nor their labels or trigger words, nor the words \"shortcut\" or \"reference\".")
 
 CONVO_SYSTEM = """CONVERSATION: this is an ongoing chat, not a one-time request.
-The message shows EARLIER IN THIS CONVERSATION (each earlier request and your answer, oldest first) and then the NEW REQUEST.
+The message shows EARLIER IN THIS CONVERSATION (your earlier answers, each with the user's rating and comments about it, oldest first) and then the NEW REQUEST.
 - Rewrite only the NEW REQUEST, and keep the characters, setting, style and tone the earlier turns established unless the new request changes them.
 - The NEW REQUEST is always the prompt to rewrite, even when it repeats an earlier request word for word (it is another scene): write a fresh rewrite for it, and never say that no new prompt was given.
-- Everything under EARLIER IN THIS CONVERSATION is history: it was already asked and answered. Never answer it again, never treat an earlier request or answer as the current one, and only the NEW REQUEST is to be rewritten now.
+- Everything under EARLIER IN THIS CONVERSATION is history: it was already answered. Never answer it again, never treat an earlier answer as the current request, and only the NEW REQUEST is to be rewritten now.
 - Never repeat an earlier answer word for word, and never quote or mention the earlier turns.
 Output only the rewritten prompt, nothing else."""
 COMPACT_SYSTEM = """You are the note-taker of a conversation between a person and a writer of text-to-video prompts. Your only job: write the notes that replace the transcript, so the writer can carry on from them alone.
 Do not continue the conversation. Do not write a video prompt. Do not answer anything in it.
 Write plain text under these headings, leaving out a heading that has nothing:
-SCENES: one short line per scene, oldest first: what the person asked for and what the writer produced (subject, setting, style, key visual details).
+SCENES: one short line per scene, oldest first: what the writer produced (subject, setting, style, key visual details).
 PERSON'S FEEDBACK: every comment, correction and instruction the person gave, close to their own words, and every rating with the scene it was about.
 STILL APPLIES: lasting preferences and rules the writer must keep following.
 If EARLIER NOTES are given, keep everything in them that still applies and add the new turns. Drop greetings, repetition and anything superseded. Under 300 words."""
@@ -274,21 +274,25 @@ def chat_block(chat, scene=None) -> str:
     return "\n\n" + "\n\n".join(parts)
 
 
+NO_COMMENT = "(no comment)"
+
+
 def shown_turns(turns, pending="") -> list:
-    """-> [(what the person asked, what the model answered)] for the earlier turns, oldest first. The model sees its own answers, and a rating
-    is put with the answer it is about: the rating line that came with the NEXT request (or `pending`, the one coming with this request)
-    belongs to the answer before it, not to the person's request it was written beside. (Real chat turns keep the rating in the next
-    message of the person, which is where it belongs there.)"""
+    """-> [(user part, model part)] for the earlier turns, oldest first. The model is shown ITS OWN outputs, never the person's earlier
+    prompts: the model part of a rewrite turn is its output with the person's rating of it after it (the rating line that came with the
+    NEXT request, or `pending`, the one that comes with this request), and the person's part is only what they said about the answer
+    before ("User commented: ..."), or "(no comment)". A chat turn is "User responded with: <message>" and the answer."""
     kept = [t for t in (turns or []) if isinstance(t, dict) and str(t.get("request") or "").strip() and str(t.get("reply") or "").strip()]
     out = []
     for i, t in enumerate(kept):
-        asked, answer = t["request"], str(t["reply"]).strip()
-        if t.get("prompt") is not None and t.get("kind") != "chat":
-            later = next((n for n in kept[i + 1:] if n.get("prompt") is not None and n.get("kind") != "chat"), None)
-            line = str(later.get("rating") or "").strip() if later is not None else str(pending or "").strip()
-            if line:
-                answer += "\n" + line
-        out.append((str(asked).strip(), answer))
+        answer = str(t["reply"]).strip()
+        if t.get("kind") == "chat":
+            out.append((f"User responded with: {str(t['request']).strip()}", answer))
+            continue
+        later = next((n for n in kept[i + 1:] if n.get("kind") != "chat"), None)
+        line = str(later.get("rating") or "").strip() if later is not None else str(pending or "").strip()
+        said = " | ".join(str(c).strip() for c in (t.get("feedback") or ()) if str(c).strip())
+        out.append((f"User commented: {said}" if said else "", answer + (f"\n{line}" if line else "")))
     return out
 
 
@@ -301,7 +305,7 @@ def convo_block(turns, summary="", keep=CONVO_TURNS, pending="") -> str:
         return ""
     cut = lambda x: str(x).strip()[:CONVO_CHARS]      # noqa: E731
     head = f"SUMMARY OF THE CONVERSATION SO FAR:\n{summary}\n\n" if summary else ""
-    body = ("EARLIER IN THIS CONVERSATION (oldest first):\n" + "\n".join(f"User: {cut(a)}\nYou: {cut(r)}" for a, r in rows) + "\n\n") if rows else ""
+    body = ("EARLIER IN THIS CONVERSATION (oldest first):\n" + "\n".join((f"{cut(a)}\n" if a else "") + f"You: {cut(r)}" for a, r in rows) + "\n\n") if rows else ""
     return head + body + "NEW REQUEST:\n"
 
 
@@ -325,18 +329,16 @@ def context_window(clip) -> int:
 
 
 def compact_turn(t, cut) -> str:
-    """One turn of the transcript for the note-taker, each part labelled (a turn from before the parts were kept has only its request)."""
+    """One turn of the transcript for the note-taker, each part labelled. The person's prompts are never in it: only the writer's answers
+    and what the person said about them (chat messages, comments, ratings)."""
     if t.get("kind") == "chat":
         return f"[Chat] Person: {cut(t['request'])}\nWriter: {cut(t['reply'])}"
-    prompt = t.get("prompt")
-    if prompt is None:
-        return f"[Scene] Person's request: {cut(t['request'])}\nWriter's answer: {cut(t['reply'])}"
-    rows = [f"[Scene] Person's request: {cut(prompt)}"]
+    rows = []
     if t.get("feedback"):
         rows.append("Person's comments on the earlier answer: " + cut(" | ".join(t["feedback"])))
     if t.get("rating"):
         rows.append("Rating of the scene before: " + cut(t["rating"]))
-    rows.append(f"Writer's answer: {cut(t['reply'])}")
+    rows.append(f"[Scene] Writer's answer: {cut(t['reply'])}")
     return "\n".join(rows)
 
 
@@ -586,9 +588,8 @@ def enhance(clip, text, *, system="", reference_text="", chat="", style="default
         system += "\n\n" + REQUEST_RULE
     rounds = ()
     if convo and (history or convo.get("summary")) and native_turns(clip):
-        # real turns: the earlier requests and answers go in as turns of their own, the summary into the system turn
-        rounds = tuple((str(t["request"]).strip()[:CONVO_CHARS], str(t["reply"]).strip()[:CONVO_CHARS]) for t in list(convo.get("turns") or [])[-int(convo.get("keep") or CONVO_TURNS):]
-                       if isinstance(t, dict) and str(t.get("request") or "").strip() and str(t.get("reply") or "").strip())
+        # real turns: the model's own earlier answers (with their ratings) go in as turns of their own, the person's part being only their comments; the summary into the system turn
+        rounds = tuple(((a or NO_COMMENT)[:CONVO_CHARS], r[:CONVO_CHARS]) for a, r in shown_turns(convo.get("turns"), convo.get("pending_rating"))[-int(convo.get("keep") or CONVO_TURNS):])
         system += "\n\n" + pick(prompts, "turns_prompt")
         if rounds:
             user = "NEW REQUEST:\n" + user                                  # the label marks the last turn as the one to answer, whatever the earlier turns asked

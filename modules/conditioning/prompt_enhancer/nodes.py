@@ -669,7 +669,7 @@ class FunUIEnhancePrompt(io.ComfyNode):
         macros = en.macro_values(state["turns"] if state else (), state["summary"] if state else "", [r.get("comment") for r in rounds if isinstance(r, dict)], notes, body, rating_line if pass_rating else "", prefix=pre, postfix=post, length=video_length, aspect=aspect_ratio)
         feedback = ("Feedback on your earlier rewrite, apply it:\n" + "\n".join("- " + c for _, c in fresh)) if fresh else ""
         # With earlier turns to show, the rating goes with the model's answer it is about (in the history), not beside this request.
-        attach = bool(key and state and not en.native_turns(clip) and any(t.get("prompt") is not None and t.get("kind") != "chat" for t in state["turns"]))
+        attach = bool(key and state and any(t.get("kind") != "chat" for t in state["turns"]))
         pending = rating_line if pass_rating and attach else ""
         note_text = "\n".join(x for x in (feedback, rating_line if pass_rating and not attach else "") if x)
         if key:
@@ -687,7 +687,7 @@ class FunUIEnhancePrompt(io.ComfyNode):
             clip, masked, system=system,
             reference_text=reference_text, chat="" if key else en.chat_block(rounds), style=style,
             note=note_text, notes=notes, prompts=prompts, macros=macros, refine=refine_passes,
-            history=history, convo={"summary": state["summary"], "turns": list(state["turns"]), "keep": keep} if state else None,
+            history=history, convo={"summary": state["summary"], "turns": list(state["turns"]), "keep": keep, "pending_rating": pending} if state else None,
             seed=seed, image=_pictures(image, image_2, image_3, image_4) if use_image else None, thinking=(bool(thinking_comments) if fresh or any(isinstance(r, dict) and str(r.get("comment") or "").strip() for r in rounds) else bool(thinking)), max_length=max_length,
             temperature=temperature, top_p=top_p, top_k=top_k, min_p=min_p,
             repetition_penalty=repetition_penalty, presence_penalty=presence_penalty,

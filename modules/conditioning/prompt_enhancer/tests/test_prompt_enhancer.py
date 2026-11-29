@@ -244,7 +244,7 @@ def test_send_everything_into_chat_keeps_earlier_turns_per_conversation(node):
     first = run("fox", "p:0")
     assert "EARLIER IN THIS CONVERSATION" not in first
     second = run("owl", "p:0")
-    assert "User: fox\nYou: Answer for fox." in second and "NEW REQUEST:" in second and en().CONVO_SYSTEM in second
+    assert "You: Answer for fox." in second and "User: fox" not in second and "NEW REQUEST:" in second and en().CONVO_SYSTEM in second
     assert "EARLIER IN THIS CONVERSATION" not in run("bat", "p:1")           # Reset: a new conversation
     assert "EARLIER IN THIS CONVERSATION" not in run("cat", "p:0", on=False)  # off: a one-time request
     assert [t["request"] for t in node.CONVOS["p:0"]["turns"]] == ["fox", "owl"]
@@ -261,8 +261,8 @@ def test_in_a_conversation_every_comment_goes_in_once_and_stays_in_the_history(n
     second = run("owl", [{"id": "a", "comment": "warmer", "original": "something else"}])
     assert "Feedback on your earlier rewrite, apply it:\n- warmer" in second and "USER FEEDBACK" not in second
     third = run("bat", [{"id": "a", "comment": "warmer", "original": "something else"}, {"id": "b", "comment": "slower"}])
-    assert third.count("- warmer") == 1 and "User: owl\nFeedback on your earlier rewrite, apply it:\n- warmer" in third      # kept in its turn, not repeated
-    assert third.rstrip().endswith("- slower") and "User: fox" in third
+    assert third.count("- warmer") == 0 and "User commented: warmer\nYou: A fox runs." in third      # kept with the answer it was about, not repeated
+    assert third.rstrip().endswith("- slower") and "User: fox" not in third and "User: owl" not in third      # never the person's prompts
 
 
 def test_a_conversation_near_the_context_window_is_summarised_and_the_summary_replaces_the_turns(node):
@@ -279,7 +279,7 @@ def test_a_conversation_near_the_context_window_is_summarised_and_the_summary_re
     assert state["summary"] == "A fox runs." and [t["request"] for t in state["turns"]] == ["cat"]
     assert "SUMMARY OF THE CONVERSATION SO FAR:\nA fox runs." in sent and "User: fox" not in sent
     off = run("dog", context_tokens=80, compact=False)                                      # compacting off: the last turns, no summary
-    assert "User: cat" in off
+    assert "You: A fox runs." in off and "User: cat" not in off
     ctx = node.RUNS[-1]["context"]
     assert ctx["window"] == 80 and ctx["used"] > 0 and ctx["compact"] is False       # shown in the Chat tab: how full the context window is
 
@@ -310,7 +310,7 @@ def test_gemma4_gets_the_conversation_as_real_turns_and_other_encoders_a_flat_bl
     assert not first.startswith("<|turn>") and gemma.seen["skip_template"] is False        # nothing earlier yet: the encoder's own template
     second = run(gemma, "owl")
     assert second.startswith("<|turn>system\n") and second.endswith("<|turn>user\nNEW REQUEST:\nowl<turn|>\n<|turn>model\n<|channel>thought\n<channel|>")
-    assert "<|turn>user\nfox<turn|>\n<|turn>model\nA fox runs.<turn|>\n<|turn>user\nNEW REQUEST:\nowl<turn|>" in second and "EARLIER IN THIS CONVERSATION" not in second
+    assert "<|turn>user\n(no comment)<turn|>\n<|turn>model\nA fox runs.<turn|>\n<|turn>user\nNEW REQUEST:\nowl<turn|>" in second and "<|turn>user\nfox<turn|>" not in second and "EARLIER IN THIS CONVERSATION" not in second
     assert gemma.seen["skip_template"] is True
     plain = FakeClip("A fox runs.")
     flat = run(plain, "bat")
@@ -330,7 +330,7 @@ def test_a_live_chat_reply_uses_its_own_prompt_joins_the_conversation_and_is_sho
     # the next rewrite in that conversation carries the exchange
     rewrite = FakeClip("A fox runs.")
     node.FunUIEnhancePrompt.execute(rewrite, "a fox", enabled=True, seed=3, to_chat=True, conversation="c:0")
-    assert "User: make it warmer?\nYou: Sure, warmer light it is." in rewrite.seen["text"]
+    assert "User responded with: make it warmer?\nYou: Sure, warmer light it is." in rewrite.seen["text"]
     # no encoder picked / no conversation: said, nothing runs
     assert not node.chat_reply("c:0", "hi", encoder_file="")["ok"] and not node.chat_reply("", "hi", encoder_file="g")["ok"]
 
@@ -608,7 +608,7 @@ def test_a_new_request_for_the_same_scene_replaces_its_earlier_turn(node):
     run(edited, "an owl", "s1")
     seen = edited.seen["text"]
     assert "a fox" not in seen and "A red fox runs." not in seen         # the abandoned version of scene 1 is gone
-    assert "User: a dog\nYou: A dog sleeps." in seen                       # another scene stays
+    assert "You: A dog sleeps." in seen and "User: a dog" not in seen      # another scene stays, as the model's own answer
     assert [t["request"] for t in node.CONVOS["p:0"]["turns"]] == ["a dog", "an owl"]
     run(FakeClip(""), "a cat", "s2")                                        # a failed run replaces nothing
     assert [t["request"] for t in node.CONVOS["p:0"]["turns"]] == ["a dog", "an owl"]
@@ -628,7 +628,7 @@ def test_the_note_taker_sees_comments_ratings_and_answers_labelled_and_is_not_pe
     import unittest.mock as mock
     with mock.patch.object(en(), "generate", spy):
         assert en().compact(notes, "", list(node.CONVOS["c:2"]["turns"])) == "SCENES: a red fox."
-    assert "Person's request: a fox" in seen["user"] and "Rating of the scene before: The previous scene was rated: Liked" in seen["user"] and "Writer's answer: A red fox runs." in seen["user"]
+    assert "Person's request" not in seen["user"] and "Rating of the scene before: The previous scene was rated: Liked" in seen["user"] and "Writer's answer: A red fox runs." in seen["user"]
     assert seen["user"].endswith(en().COMPACT_ASK) and "PERSON'S FEEDBACK" in seen["system"]
     assert seen["kw"]["repetition_penalty"] == 1.0 and seen["kw"]["do_sample"] is False
 
@@ -735,7 +735,7 @@ def test_every_switch_that_is_on_reaches_the_model(comfyui, monkeypatch):
     run("a fox in rain", "s1", "more rain please")
     system, user, rounds = Engineish.asked[-1]
     assert "A fox runs through snow." in system and "more rain please" in system and "keep it short" in system and "Rating: 4/5 stars" in system
-    assert "more rain please" in user and "Rating: 4/5 stars" in user and rounds and rounds[0][1] == "A fox runs through snow."
+    assert "more rain please" in user and rounds and rounds[0][1] == "A fox runs through snow.\nRating: 4/5 stars" and rounds[0][0] == "(no comment)"      # the rating follows the answer it is about
     assert "a fox in rain" in nodes.RUNS[-1]["sent"] and "more rain please" in nodes.RUNS[-1]["sent"] and "EARLIER TURN 1" in nodes.RUNS[-1]["sent"]
     assert "USER:\nNEW REQUEST:\n" in nodes.RUNS[-1]["sent"]
 
@@ -825,7 +825,7 @@ def test_on_the_comfy_path_every_switch_still_reaches_the_encoder_and_the_engine
     run("PRE a fox in rain POST", "s1", comment)
     second = gemma.seen["text"]
     assert second.startswith("<|turn>system\n") and "<|turn>user\n" in second           # real Gemma turns, the instructions in the system turn
-    for needed in ("a fox in rain", "more rain please", "keep it short", "Rating: 4/5 stars", "A fox runs through snow.", "PRE", "POST", "<|turn>model\nA fox runs through snow.<turn|>"):
+    for needed in ("a fox in rain", "more rain please", "keep it short", "Rating: 4/5 stars", "A fox runs through snow.", "PRE", "POST", "<|turn>model\nA fox runs through snow.\nRating: 4/5 stars<turn|>"):
         assert needed in second, needed
     assert gemma.seen["thinking"] is True and asked == []
 
@@ -1021,7 +1021,7 @@ def test_a_rating_is_shown_with_the_models_answer_it_is_about_not_beside_the_nex
     assert second.split("NEW REQUEST:")[1].count(line) == 0                                   # not repeated beside the new request
     third = seen[2].split("EARLIER IN THIS CONVERSATION (oldest first):")[1]
     assert "You: A white fox walks.\n" + line in third and "You: A red fox runs.\n" + line in third
-    assert "User: a fox in snow\nYou: A white fox" in third                                    # the person's request is only the request
+    assert "a fox in snow" not in third.split("NEW REQUEST:")[0] and "a fox in a field" not in third      # the person's earlier prompts are never in the history
 
 
 def test_an_answer_is_kept_for_the_request_even_when_the_list_of_questions_is_full(monkeypatch):
