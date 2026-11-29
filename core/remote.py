@@ -127,7 +127,13 @@ def drop(message: str = "", state: str = "off") -> None:
         Conn.state, Conn.message = state, message
 
 
+_STEP = threading.local()           # the attempt a thread is working for
+
+
 def _say(text: str) -> None:
+    mine = getattr(_STEP, "token", None)
+    if mine is not None and mine != Conn.attempt:      # an attempt that was cancelled says nothing on the state of the next one
+        return
     Conn.steps.append(text)
     Conn.message = text
 
@@ -139,6 +145,7 @@ class Cancelled(Exception):
 def connect_sync(login: ssh.Login, token: int | None = None) -> None:
     """Everything between pressing Connect and being connected. Raises RemoteError with a sentence."""
     token = Conn.attempt if token is None else token
+    _STEP.token = token
     here = identity()
     client = ssh.connect(login, HOSTS_FILE)
     if token != Conn.attempt:               # cancelled while logging in
@@ -151,6 +158,9 @@ def connect_sync(login: ssh.Login, token: int | None = None) -> None:
         raise ssh.RemoteError("SSH works, but no ComfyUI answers on that machine.")
     port = ports[0]
     fwd = ssh.Forward(client.get_transport(), "127.0.0.1", port)
+    if token != Conn.attempt:               # cancelled meanwhile: its tunnel is not the connection's
+        fwd.close()
+        raise Cancelled()
     Conn.forward = fwd
     stats = ssh.http_get_json(fwd.local_port, "/system_stats")
     comfy = ssh.describe_comfy(client, port, stats)
@@ -187,10 +197,10 @@ def connect_sync(login: ssh.Login, token: int | None = None) -> None:
         log.alert("Remote Instance", "FunUI on the remote machine has the same version but is another build than this one (this one may have changes that are not pushed). "
                                      "Things can behave differently there.")
     held = ssh.http_get_json(fwd.local_port, P + "/api/media") or {}
-    Conn.mirrored = {m.get("id") for m in held.get("media", []) if isinstance(m, dict)}
     if token != Conn.attempt:
         fwd.close()
         raise Cancelled()
+    Conn.mirrored = {m.get("id") for m in held.get("media", []) if isinstance(m, dict)}
     Conn.comfy, Conn.login = comfy, login
     _save_login(login)
 

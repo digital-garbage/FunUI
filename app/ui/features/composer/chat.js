@@ -162,7 +162,8 @@ export function chat(app, own) {
         else if (answer && sl && app.pipeline) {
           await app.pipeline.save({ inputs: { [sl.id]: { [ev.field]: ev.new } } });
           const bad = ((app.pipeline.saveNotes && app.pipeline.saveNotes()) || []).find((n) => /^could not save/i.test(String(n)));       // save() reports a failure as a note, it does not throw
-          if (bad) why = String(bad);
+          const refusal = ((app.pipeline.writeRefusals && app.pipeline.writeRefusals()) || [])[0];
+          if (bad) why = String(bad); else if (refusal) why = String(refusal);
         }
       } catch (err) { why = String((err && err.message) || "saving failed"); }       // the model is told what really happened, never left waiting
       await app.api.enhancerEditDecision(ev.id, answer, why).catch(() => c.toast.warn({ text: "The answer could not be sent to the Helper, so it does not know whether the change was made." }));

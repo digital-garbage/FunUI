@@ -100,6 +100,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   }
   let incomplete = [];
   let refused = [];
+  let baseRefused = [];         // what stood refused when the pipeline was loaded, put back or replaced
   let writeRefusals = [];       // the refusals of the last write that are new
   let queueable = false;
   let loading = false;
@@ -199,7 +200,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
         offered = JSON.parse(JSON.stringify(slots));
         incomplete = pipe.incomplete || [];
         skipped = skipMap(pipe);
-        refused = pipe.refused || [];
+        refused = pipe.refused || []; baseRefused = refused;
         queueable = !!pipe.queueable;
         await refreshManifest();
       } catch (e) {
@@ -278,6 +279,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   async function save(body) {
     if (adoptGate) await adoptGate;                     // an edit made while a project's pipeline goes in lands on THAT pipeline
     if (blocked()) return;
+    writeRefusals = [];                                 // what this save is refused for is known when it has been written
     placeInputs(body && body.inputs);
     pendingBody = mergeBodies(pendingBody, body);
     if (saving) { pending = true; return new Promise((resolve) => waiters.push(resolve)); }          // this edit rides on the write that follows: its answer comes after that write
@@ -299,9 +301,8 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
         applyGroups();
         incomplete = (res && res.incomplete) || [];
         skipped = skipMap(res);
-        const prior = refused;
         refused = (res && res.refused) || [];
-        writeRefusals = refused.filter((r) => !prior.includes(r));          // what this write was refused for, not what stood refused before it
+        writeRefusals = refused.filter((r) => !baseRefused.includes(r));          // what this write was refused for, not what stood refused when the pipeline went in
         queueable = !!(res && res.queueable);
         saveNotes = (res && res.notes) || [];
         _changed("edit");                               // now: the project this edit was made in takes it, even if another opens during the probe
@@ -527,7 +528,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
       if (res && res.slots && !refusedNow.length) { const before = slots; slots = res.slots; keepTyped(before); applyGroups(); }
       incomplete = (res && res.incomplete) || [];
       skipped = skipMap(res);
-      refused = refusedNow;
+      refused = refusedNow; baseRefused = refused;
       queueable = !!(res && res.queueable);
       saveNotes = notesNow = (res && res.notes) || [];
       if (!refusedNow.length) {
@@ -593,7 +594,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
         const before = slots;
         slots = res.slots;
         const queued = pending && waiters.length > 0;       // an edit queued behind a restore belongs to the pipeline that was put back: it does not survive it, and says so
-        pendingBody = null; pending = false;
+        pendingBody = null; pending = false; pendingValues = {};
         keepTyped(before);
         if (queued) droppedNote = "Could not save: the pipeline was put back at the same moment, so this edit was not made";
         // A default slot the new pipeline lacks is removed, whatever the caller said: otherwise the next
@@ -603,7 +604,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
         whole = snap.whole !== false;                   // only a snapshot of an edited default says otherwise
         unwired = JSON.parse(JSON.stringify(snap.unwired || {}));
         groupEdits = {}; bypassEdits = {}; pendingValues = {};
-        incomplete = res.incomplete || []; refused = []; queueable = !!res.queueable;
+        incomplete = res.incomplete || []; refused = []; baseRefused = []; queueable = !!res.queueable;
         skipped = skipMap(res);
         saveNotes = droppedNote ? [droppedNote] : (res.notes || []);
         try { await refreshManifest(); } catch (_) { /* the next save retries it */ }
@@ -759,7 +760,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
         if (mine !== epoch) return true;                // a later project was opened meanwhile: not this one's to report
         if (res && res.slots && !(res.refused || []).length) {
           slots = res.slots;
-          incomplete = res.incomplete || []; refused = []; queueable = !!res.queueable;
+          incomplete = res.incomplete || []; refused = []; baseRefused = []; queueable = !!res.queueable;
           skipped = skipMap(res);
           saveNotes = res.notes || [];
           // The modules offered depend on the model this pipeline names, which may differ from the
@@ -782,7 +783,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
     slots = JSON.parse(JSON.stringify(offered));
     skipped = {};                // the stand-in is the default pipeline: whatever the last project skipped says nothing about it
     removed = new Set(); unwired = {}; whole = false;   // the stand-in is the plain default: no flags of the project it could not load
-    incomplete = []; refused = []; queueable = false;   // nor the last project's readiness
+    incomplete = []; refused = []; baseRefused = []; queueable = false;   // nor the last project's readiness
     saveNotes = ["This project's saved pipeline could not be loaded, so the default is in use."];
     return (adoptedOk = false);
   }

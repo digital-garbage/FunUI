@@ -918,14 +918,33 @@ test("an edit queued behind a restore that went through does not undo it, and sa
   assert.strictEqual(PS.slots().find((s) => s.id === "gen").inputs.steps, 8, "the pipeline that was put back is the one that stands");
 });
 
-test("what a write was refused for is told apart from what was refused before it", async () => {
+test("what stood refused when the pipeline went in is not told as the refusal of a write", async () => {
   const PS = load([], {});
   await PS.ensureLoaded();
   const orig = lastApi.editPipeline;
-  let n = 0;
-  lastApi.editPipeline = async (body) => { n += 1; const r = await orig(body); return { ...r, refused: n === 1 ? ["old trouble"] : ["old trouble", "there is no such slot"] }; };
-  await PS.save({ inputs: { gen: { steps: 3 } } });
-  assert.deepStrictEqual(PS.writeRefusals(), ["old trouble"]);
+  lastApi.editPipeline = async (body) => ({ ...(await orig(body)), refused: ["there is no such slot"] });
   await PS.save({ inputs: { gen: { steps: 4 } } });
   assert.deepStrictEqual(PS.writeRefusals(), ["there is no such slot"]);
+  lastApi.editPipeline = orig;
+  await PS.save({ inputs: { gen: { steps: 5 } } });
+  assert.deepStrictEqual(PS.writeRefusals(), [], "a write that goes through has no refusal");
+});
+
+test("the same refusal twice in a row is told both times, and a value edit queued behind a restore is dropped whole", async () => {
+  const PS = load([], { delay: 20 });
+  await PS.ensureLoaded();
+  const orig = lastApi.editPipeline;
+  lastApi.editPipeline = async (body) => ({ ...(await orig(body)), refused: ["there is no such slot"] });
+  await PS.save({ inputs: { gen: { steps: 3 } } });
+  assert.deepStrictEqual(PS.writeRefusals(), ["there is no such slot"]);
+  await PS.save({ inputs: { gen: { steps: 3 } } });
+  assert.deepStrictEqual(PS.writeRefusals(), ["there is no such slot"], "told again, not filtered as already known");
+  lastApi.editPipeline = orig;
+  const snap = PS.snapshot();
+  await PS.save({ inputs: { gen: { steps: 5 } } });
+  const restoring = PS.restore(snap);
+  await new Promise((r) => setTimeout(r, 5));
+  const queued = PS.setModuleValue("m", "x", 9);
+  await restoring; await queued;
+  assert.deepStrictEqual(PS.currentValues(), {}, "the dropped value is not left in the values");
 });
