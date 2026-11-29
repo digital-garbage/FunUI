@@ -9,6 +9,8 @@ import textwrap
 
 import pytest
 
+from modules.conditioning.prompt_enhancer import prism  # noqa: F401 -- imported before any test patches gguf, which prism binds names from
+
 FAKE = textwrap.dedent('''\
     #!{python}
     import json, sys

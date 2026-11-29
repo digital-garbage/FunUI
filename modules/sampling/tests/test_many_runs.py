@@ -20,8 +20,8 @@ import random
 import pytest
 import torch
 
-from modules.sampling.tests.test_combinations import (FEATURES, SIGMAS, STAGES, _check, _load, fresh,  # noqa: F401
-                                                      _name)
+from modules.sampling.tests.test_combinations import (FEATURES, SIGMAS, STAGES, _check, _corrector, _load,  # noqa: F401
+                                                      _name, fresh)
 from modules.sampling.two_stage.tests.test_two_stage import model  # noqa: F401 -- the module-scoped tiny H3
 
 SEEDS = (1, 2, 3, 1)

@@ -12,6 +12,7 @@ import types
 import pytest
 import torch
 
+from modules.sampling.tests.test_combinations import _corrector  # noqa: F401 -- the tiny corrector that FEATURES names
 from modules.loaders import sla_attention as sla, veda_attention as va, veda_core as core, veda_download
 
 HEADS, DIM, LAYERS = 2, 32, 8               # the tiny H3: two heads of 32; eight blocks so MXFP8 has a middle

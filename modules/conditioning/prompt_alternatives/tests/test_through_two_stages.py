@@ -19,7 +19,7 @@ def _seen(model, typed, staged, **alt):
     clip = importlib.import_module("modules.conditioning.prompt_markup.tests.test_prompt_markup").FakeH3Clip()
     settings = {"taste": {"key": "fox"}, "prompt_alternatives": {"separate": True, **alt}}
     if staged:
-        settings["two_stage"] = {"enabled": True, "size": 0.5, "steps": 2, "back_up": 0.5}
+        settings["two_stage"] = {"enabled": True, "size": 0.5, "steps": 2, "refine_steps": 2, "back_up": 0.5}   # the two counts are the run: 2 and 2 make the 4 calls
     patched, _ = FunUILoadModifiers.execute(model.clone(), settings).result
     text = prompt_build.build(typed)                         # what the app sends: the expand step first
     clean, markup, _ = FunUIPromptMarkup.execute(text, settings).result
