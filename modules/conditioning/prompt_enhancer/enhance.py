@@ -451,7 +451,7 @@ def extract_thinking(raw) -> str:
     return "\n\n".join(p.strip() for p in parts if p.strip())
 
 
-def clean(raw) -> str:
+def clean(raw, notes=True) -> str:
     """Strip what a chat model wraps around a prompt it was asked to output bare:
     thinking traces, code fences, "Here is..." preambles, whole-answer quotes.
     Quotes INSIDE the prompt survive -- speech is quoted on purpose."""
@@ -460,7 +460,8 @@ def clean(raw) -> str:
     text = re.sub(r"(?is)<think>.*", "", text)
     text = re.sub(r"```[a-zA-Z]*\n?", "", text).replace("```", "")
     text = re.sub(r"(?i)^[\s*_#]*(here(?:'s| is)[^:\n]*:|(?:final |rewritten |new |revised )?(?:output|prompt|rewrite|result)\s*:)[\s*_]*", "", text.strip())
-    text = re.sub(r"(?is)\n\s*\n[\s*_(\[-]*(?:notes?|explanation|changes made|what i changed|reasoning)\s*[:)\]*].*$", "", text)         # a closing note about what was done is not part of the prompt
+    if notes:
+        text = re.sub(r"(?is)\n\s*\n[\s*_(\[-]*(?:notes?|explanation|changes made|what i changed|reasoning)\s*[:)\]*].*$", "", text)         # a closing note about what was done is not part of the prompt
     text = text.strip().strip("`").strip()
     if len(text) > 1 and text[0] in "\"'“" and text[-1] in "\"'”":
         text = text[1:-1].strip()
@@ -754,7 +755,7 @@ def converse(clip, message, *, convo=None, notes="", prompts=None, macros=None, 
         user = convo_block(convo.get("turns"), convo.get("summary"), int(convo.get("keep") or CONVO_TURNS)) + message
     raw, status = generate(clip, expand_macros(system, macros), user, rounds=rounds, **{**sampling, "image": None})
     body, add, drop = parse_notes(raw)
-    text, _ = trim_runaway(cut_chat_echo(clean(body)), max_length=sampling.get("max_length"))
+    text, _ = trim_runaway(cut_chat_echo(clean(body, notes=False)), max_length=sampling.get("max_length"))
     if not text:
         return "", (status if "failed" in status or "unavailable" in status else "the model returned nothing"), [], [], extract_thinking(raw)
     return text, status, add, drop, extract_thinking(raw)

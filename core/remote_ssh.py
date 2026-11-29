@@ -346,7 +346,9 @@ def restart_comfy(client, comfy: Comfy, say, wait: float = 120):
     env = " ".join(q(e) for e in comfy.env)
     cmd = " ".join(q(a) for a in comfy.argv)
     envfile = "funui_restart.sh"             # the environment (tokens among it) goes through a private file, never onto a command line that lives as long as ComfyUI
-    run(client, f"cd {q(comfy.cwd)} && umask 077 && cat > {envfile} <<'FUNUI_ENV_END'\nrm -f {envfile}\nexec env -i {env} {cmd}\nFUNUI_ENV_END", timeout=20)
+    code, _o, err = run(client, f"cd {q(comfy.cwd)} && umask 077 && cat > {envfile} <<'FUNUI_ENV_END'\nrm -f {envfile}\nexec env -i {env} {cmd}\nFUNUI_ENV_END", timeout=20)
+    if code:                                 # nothing was stopped yet: ComfyUI there keeps running as it was
+        raise RemoteError("ComfyUI on the remote machine could not be restarted from here (" + (err.strip().splitlines() or ["its folder cannot be written"])[-1] + "). Restart it there, then connect again.")
     # One script that runs on the remote machine on its own (stop, wait, start): pressing Cancel here closes the connection, and
     # the machine must not be left with ComfyUI stopped and nothing to start it again.
     script = (f"kill {comfy.pid}; i=0; while kill -0 {comfy.pid} 2>/dev/null && [ $i -lt 40 ]; do sleep 1; i=$((i+1)); done; "

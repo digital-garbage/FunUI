@@ -1207,3 +1207,9 @@ def test_a_rating_belongs_to_the_latest_answer_of_a_scene_when_it_is_run_again_a
     three = two + [{"request": "a", "reply": "A3", "scene": "s1", "rating": bad, "rated_scene": "s1"}]
     assert [r for _, r in en.shown_turns(three)][:2] == ["A1", "A2\n" + bad]
 
+
+
+def test_a_chat_reply_keeps_a_closing_note_paragraph():
+    from .. import enhance as en
+    text = "Done, scene 2 is 8 seconds now.\n\nNote: scene 3 still has the fox."
+    assert en.clean(text, notes=False) == text and en.clean(text) == "Done, scene 2 is 8 seconds now."
