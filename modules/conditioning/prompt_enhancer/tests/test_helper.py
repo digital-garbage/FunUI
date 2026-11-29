@@ -539,3 +539,11 @@ def test_text_mode_that_runs_out_of_rounds_says_so_instead_of_done():
     block = 'TOOL: find_settings\n{"query": "contrast"}\nEND_TOOL'
     reply, _status, _add, _drop, _thought = helper.run_text_calls(lambda text: (block, "ok", [], [], ""), acts, "do five things", state, (block, "ok", [], [], ""), rounds=4)
     assert "not done" in reply and "Stopped after 4 rounds" in reply and reply != "Done."
+
+
+def test_a_call_that_changed_nothing_does_not_unlock_the_checklist():
+    acts = helper.Actions(2, lambda ev: None, wait=1)
+    acts({"name": "plan", "args": {"items": ["scene 1 longer", "scene 2 shorter"]}})
+    assert acts({"name": "edit_scene", "args": {"scene": 99, "text": "x", "reason": "r"}}).startswith("Error")      # refused as malformed
+    assert acts.changes == 0
+    assert acts({"name": "check_item", "args": {"item": 1, "result": "done"}}).startswith("Error: no change was made")

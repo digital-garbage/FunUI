@@ -89,7 +89,7 @@ def ensure_server(say=lambda text: None, cuda=False) -> str:
                 flags += ["-DGGML_CUDA=ON", "-DCMAKE_CUDA_COMPILER=" + exe]
                 env = {"CUDACXX": exe, "PATH": os.path.dirname(exe) + os.pathsep + os.environ.get("PATH", "")}
     os.makedirs(os.path.dirname(root), exist_ok=True)
-    if not os.path.isdir(os.path.join(root, ".git")):
+    if not os.path.isdir(os.path.join(root, ".git")) or not os.path.exists(os.path.join(root, "CMakeLists.txt")):       # no checkout, or one cut off half way
         shutil.rmtree(root, ignore_errors=True)
         say("engine: this model needs PrismML's llama.cpp: fetching it (once)")
         done, last = _run(["git", "clone", "--depth", "1", "--branch", BRANCH, REPO, root], say, "fetching llama.cpp")
@@ -238,6 +238,9 @@ class ServerBackend(Backend):
                 if not line.startswith("data:"):
                     continue
                 chunk = json.loads(line[5:].strip() or "{}")
+                if isinstance(chunk.get("error"), (dict, str)) and not chunk.get("content"):          # the server failed in the middle of the answer
+                    err = chunk["error"].get("message", chunk["error"]) if isinstance(chunk["error"], dict) else chunk["error"]
+                    raise RuntimeError(f"PrismML's llama-server stopped the answer: {str(err)[:300]}")
                 piece = chunk.get("content", "")
                 if piece:
                     count += 1

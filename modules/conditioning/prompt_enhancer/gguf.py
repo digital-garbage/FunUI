@@ -472,7 +472,9 @@ class Backend:
         window = llm.n_ctx()
         if len(tokens) + 64 > window:
             raise ValueError(f"the request is {len(tokens)} tokens but the model's window is {window}; shorten the conversation (Summarise long conversations) or the prompts")
-        max_new_tokens = min(int(max_new_tokens) or window, window - len(tokens) - 8)           # what is left of the window after the request
+        room = window - len(tokens) - 8                                                         # what is left of the window after the request
+        walled = not int(max_new_tokens) or int(max_new_tokens) > room                          # the window, not the length setting, is the limit
+        max_new_tokens = min(int(max_new_tokens) or window, room)
         sampling = dict(top_k=int(top_k), top_p=float(top_p), min_p=float(min_p), temp=0.0 if greedy or float(temperature) <= 0 else float(temperature),
                         repeat_penalty=float(repetition_penalty), presence_penalty=float(presence_penalty))
         feed, fresh = tokens, True
@@ -502,7 +504,7 @@ class Backend:
                                 stats["why"] = "it repeated the same text again and again, so it was stopped"
                             break
                     if count >= max_new_tokens or count + len(tokens) >= window - 1:
-                        if stats is not None and count + len(tokens) >= window - 1 and count < max_new_tokens:
+                        if stats is not None and walled and (count + len(tokens) >= window - 1 or count >= max_new_tokens):
                             stats["why"] = "the context window was full, so the answer ended there"
                         break
                 break
@@ -713,7 +715,9 @@ def probe(llama_cpp, path, projector, say, timeout=900):
     say("engine: trying the graphics-card build of llama.cpp once in a separate process first (a bad build would otherwise stop ComfyUI itself)")
     started = time.time()
     try:
-        done = subprocess.run([sys.executable, "-I", "-c", PROBE, os.path.abspath(__file__), str(path), projector or ""], capture_output=True, text=True, timeout=timeout)
+        import tempfile
+        done = subprocess.run([sys.executable, "-c", PROBE, os.path.abspath(__file__), str(path), projector or ""], capture_output=True, text=True, timeout=timeout,
+                              cwd=tempfile.gettempdir())            # the same packages as ComfyUI's own process (the user's site included), and nothing of the current folder
         code, out = done.returncode, (done.stdout or "") + (done.stderr or "")
     except subprocess.TimeoutExpired:
         code, out = None, "no answer within the time allowed"
@@ -728,10 +732,13 @@ def probe(llama_cpp, path, projector, say, timeout=900):
         return
     lines = [x.strip() for x in out.splitlines() if x.strip()][-8:]
     how = f"ended with signal {-code}" if code is not None and code < 0 else (f"ended with exit code {code}" if code is not None else out)
-    raise RuntimeError(f"the graphics-card build of llama.cpp ({getattr(llama_cpp, '__version__', '?')}) stopped while loading the model on {card}: it {how}. "
+    error = RuntimeError(f"the graphics-card build of llama.cpp ({getattr(llama_cpp, '__version__', '?')}) stopped while loading the model on {card}: it {how}. "
                        f"Last lines: {' | '.join(x[:160] for x in lines) or 'none'}. ComfyUI was not touched. "
                        "A pack built for older cards is the usual reason on a new one: use a safetensors or fp8 model instead, or build llama-cpp-python from source "
                        "for this card (CMAKE_ARGS=\"-DGGML_CUDA=on\" pip install llama-cpp-python --no-binary llama-cpp-python --force-reinstall).")
+    # only a crash or a CUDA complaint says the build is the fault; a file llama.cpp cannot read, or a missing package, is not a reason to compile anything
+    error.build_fault = bool(code is None or code < 0 or re.search(r"cuda|kernel image|ggml_abort|illegal instruction|segmentation", out, re.IGNORECASE))
+    raise error
 
 
 #: The window the conversation is kept inside (see enhance.DEFAULT_WINDOW), and the extra room a long answer may run into after it:
@@ -773,7 +780,8 @@ def load(path, *, cuda, context=0, say=lambda text: None):
         try:
             probe(llama_cpp, path, projector, say)
         except RuntimeError as exc:
-            rebuild_for_card(exc, say, force=True)          # the prebuilt build failed its trial: only now one is made here
+            if getattr(exc, "build_fault", True):
+                rebuild_for_card(exc, say, force=True)      # the prebuilt build failed its trial: only now one is made here
             raise
     llm = llama_cpp.Llama(model_path=str(path), n_gpu_layers=-1 if cuda else 0, n_ctx=int(context) or WORKING_WINDOW + ANSWER_HEADROOM, flash_attn=bool(cuda), verbose=False, chat_handler=handler, swa_full=False)
     try:
