@@ -408,3 +408,12 @@ def test_a_clip_with_an_odd_size_is_saved_with_the_odd_row_and_column_dropped(tm
     with av.open(path) as f:
         v = f.streams.video[0]
         assert (v.width, v.height) == (94, 66) and v.frames == 6
+
+
+def test_a_six_channel_soundtrack_is_saved_as_stereo(tmp_path):
+    import torch
+    from .. import nodes
+    frames = (torch.rand(4, 32, 32, 3) * 255).to(torch.uint8).numpy()
+    path = tmp_path / "six.mp4"
+    nodes.encode(str(path), frames, 24, audio={"waveform": torch.rand(1, 6, 24000), "sample_rate": 24000}, encoder="cpu")
+    assert path.stat().st_size > 1000

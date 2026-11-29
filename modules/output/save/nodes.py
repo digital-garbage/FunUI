@@ -173,6 +173,8 @@ def _write(path, frames, fps, audio, metadata, codec):
         if audio is not None:                                  # both tracks before the first write: the header is fixed then
             rate, wave = int(audio["sample_rate"]), audio["waveform"]
             wave = wave[0, :, :int(rate * len(frames) / fps + 0.999)].float().cpu().contiguous().numpy()
+            if wave.shape[0] > 2:                              # 4 or 6 channels: AAC here takes two; the left and right sides are mixed down
+                wave = np.stack([wave[0::2].mean(axis=0), wave[1::2].mean(axis=0)])
             layout = {1: "mono", 2: "stereo"}.get(wave.shape[0], "stereo")
             sound = out.add_stream("aac", rate=rate, layout=layout)
         for frame in frames:

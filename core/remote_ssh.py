@@ -178,14 +178,17 @@ class Forward:
                 conn, addr = self.sock.accept()
             except OSError:
                 return
-            try:
-                chan = self.transport.open_channel("direct-tcpip", (self.host, self.port), addr, timeout=15)
-            except Exception:               # noqa: BLE001 -- the far side refused or never answered: drop this one connection
-                conn.close()
-                continue
-            self._open = [s for s in self._open if not _finished(s)] + [conn, chan]      # what has ended is let go
-            for a, b in ((conn, chan), (chan, conn)):
-                threading.Thread(target=_pump, args=(a, b), daemon=True).start()
+            threading.Thread(target=self._carry, args=(conn, addr), daemon=True).start()       # a slow far side holds up only its own connection
+
+    def _carry(self, conn, addr):
+        try:
+            chan = self.transport.open_channel("direct-tcpip", (self.host, self.port), addr, timeout=15)
+        except Exception:                   # noqa: BLE001 -- the far side refused or never answered: drop this one connection
+            conn.close()
+            return
+        self._open = [s for s in self._open if not _finished(s)] + [conn, chan]      # what has ended is let go
+        for a, b in ((conn, chan), (chan, conn)):
+            threading.Thread(target=_pump, args=(a, b), daemon=True).start()
 
     def close(self):
         self._closed = True

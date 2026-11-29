@@ -1182,3 +1182,12 @@ def test_a_rating_of_a_scene_that_is_no_longer_in_the_turns_is_not_put_beside_an
     from .. import enhance as en
     text = en.transcript([{"request": "p", "reply": "P1", "scene": "p"}, {"request": "x", "reply": "X1", "scene": "x", "rating": "RATE", "rated_scene": "w"}], lambda v: str(v))
     assert "RATE" not in text
+
+
+def test_a_rating_belongs_to_the_latest_answer_of_a_scene_when_it_is_run_again_and_again():
+    from .. import enhance as en
+    bad = "User rated this enhanced prompt as: Disliked"
+    two = [{"request": "a", "reply": "A1", "scene": "s1"}, {"request": "a", "reply": "A2", "scene": "s1"}]
+    assert [r for _, r in en.shown_turns(two, pending=bad, pending_scene="s1")] == ["A1", "A2\n" + bad]
+    three = two + [{"request": "a", "reply": "A3", "scene": "s1", "rating": bad, "rated_scene": "s1"}]
+    assert [r for _, r in en.shown_turns(three)][:2] == ["A1", "A2\n" + bad]

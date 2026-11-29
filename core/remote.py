@@ -161,7 +161,7 @@ def connect_sync(login: ssh.Login, token: int | None = None) -> None:
             and (not here["commit"] or not health.get("commit") or health.get("commit") == here["commit"]))
     if not same:
         branch = _git_here("rev-parse", "--abbrev-ref", "HEAD")
-        url = _git_here("config", "--get", "remote.origin.url")
+        url = re.sub(r"^(\w+://)[^/@]*@", r"\1", _git_here("config", "--get", "remote.origin.url") or "")       # a login in the address stays on this computer
         if not branch or branch == "HEAD" or not url:
             raise ssh.RemoteError("FunUI on the remote machine is missing or a different version, and this FunUI is not a Git checkout, "
                                   "so it cannot copy itself there. Install FunUI there with Git, then connect again.")
@@ -190,6 +190,7 @@ def connect_sync(login: ssh.Login, token: int | None = None) -> None:
     held = ssh.http_get_json(fwd.local_port, P + "/api/media") or {}
     Conn.mirrored = {m.get("id") for m in held.get("media", []) if isinstance(m, dict)}
     if token != Conn.attempt:
+        fwd.close()
         raise Cancelled()
     Conn.comfy, Conn.login = comfy, login
     _save_login(login)
@@ -269,7 +270,7 @@ async def _mirror_media(body: bytes, session, base: str) -> None:
             continue
         form = aiohttp.FormData()
         form.add_field("id", mid)
-        form.add_field("file", path.read_bytes(), filename=item.get("name") or path.name)
+        form.add_field("file", await asyncio.to_thread(path.read_bytes), filename=item.get("name") or path.name)
         async with session.post(base + P + "/api/mirror/media", data=form) as r:
             if r.status == 200:
                 Conn.mirrored.add(mid)

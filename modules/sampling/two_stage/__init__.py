@@ -142,7 +142,7 @@ def install(patcher, values, key):
                                   int(values.get("refine_steps", 0)), bool(values.get("finish_first"))))
     patcher.add_wrapper_with_key(WrappersMP.SAMPLER_SAMPLE, f"{key}.schedule", keep_whole_schedule)
     other = [n for n in (values.get("sampler2"), values.get("scheduler2")) if _known(n, comfy.samplers.SAMPLER_NAMES + comfy.samplers.SCHEDULER_NAMES)]
-    return (f"{'the whole schedule in ' if values.get('finish_first') else 'first '}{steps} step(s) at {size:.0%} of the size, then {int(values.get("refine_steps") or 0) or "the rest"} at the full size" + (f", full size by {'/'.join(other)}" if other else "") + (f", enlarged by {resize}" if resize else ", no latent upscaler file found: enlarged by Bicubic" if nofile else f", enlarged by {method}" if method != "bicubic" else ""))
+    return (f"{'the whole schedule in ' if values.get('finish_first') else 'first '}{steps} step(s) at {size:.0%} of the size, then {int(values.get('refine_steps') or 0) or 'the rest'} at the full size" + (f", full size by {'/'.join(other)}" if other else "") + (f", enlarged by {resize}" if resize else ", no latent upscaler file found: enlarged by Bicubic" if nofile else f", enlarged by {method}" if method != "bicubic" else ""))
 
 
 PROVIDES = {"modifier": install, "setting_options": lambda: {"upscaler": _options()}}

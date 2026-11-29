@@ -287,10 +287,8 @@ def _rating_of(kept, i, pending, pending_scene) -> str:
         if n.get("kind") == "chat":
             continue
         said = str(n.get("rated_scene") or "")
-        if not said:
-            if n.get("rating") or not n.get("scene"):         # a rating with no scene named, or from before scenes were named: the answer right before
-                return str(n.get("rating") or "").strip()
-            continue
+        if not said and (n.get("rating") or not n.get("scene")):      # a rating with no scene named, or from before scenes were named: the answer right before
+            return str(n.get("rating") or "").strip()
         if scene and said == scene:
             found = str(n.get("rating") or "").strip()        # the newest one up to the scene's next answer wins
         if scene and str(n.get("scene") or "") == scene:      # a newer answer of the same scene stands for it from here on
@@ -670,7 +668,7 @@ def enhance(clip, text, *, system="", reference_text="", chat="", style="default
         user = "PROMPT TO REWRITE:\n" + user           # with a dictionary or notes after it, a model must still know which part is the request
         system += "\n\n" + REQUEST_RULE
     rounds = ()
-    if convo and (history or convo.get("summary")) and native_turns(clip):
+    if convo and (history or convo.get("summary")) and native_turns(clip) and (sampling.get("image") is None or turn_style(clip) == "gemma4"):
         # real turns: the model's own earlier answers (with their ratings) go in as turns of their own, the person's part being only their comments; the summary into the system turn
         rounds = tuple((a[:CONVO_CHARS], r[:CONVO_CHARS + 200]) for a, r in shown_turns(convo.get("turns"), convo.get("pending_rating"), convo.get("pending_scene"))[-int(convo.get("keep") or CONVO_TURNS):])
         system += "\n\n" + pick(prompts, "turns_prompt")
