@@ -81,6 +81,7 @@ REFERENCE_INTRO = (BARE_INTRO + "\nENTRY NAMES NEVER TRIGGER THEIR SCENES AUTOMA
 CONVO_SYSTEM = """CONVERSATION: ongoing chat. Above: your earlier answers, each with the user's rating and comments, oldest first. Last: the NEW REQUEST.
 - Rewrite only the NEW REQUEST, even if it repeats an earlier one (another scene, or a redo). Never say no prompt was given.
 - Earlier turns are history. Use the ratings and comments on them to correct yourself. Keep the characters, setting, style and tone they established unless the new request changes them.
+- "User responded with:" lines are only chat messages: they ask for no rewrite.
 - Never repeat an earlier answer word for word, and never quote or mention the earlier turns.
 Output only the rewritten prompt, nothing else."""
 COMPACT_SYSTEM = """You are writing a summary of conversation between a user and a large language model that enhances user prompts according to given set of rules.
@@ -103,10 +104,11 @@ CONVO_KEEP = 200             # turns a compacting conversation holds in memory
 CONVO_NATIVE_SYSTEM = """CONVERSATION: ongoing chat. The earlier turns are above, each answer followed by the user's rating and comments. The last message, starting with NEW REQUEST:, is the new request.
 - Rewrite only the new request, even if it repeats an earlier one (another scene, or a redo). Never say no prompt was given.
 - Earlier turns are history. Use the ratings and comments on them to correct yourself. Keep the characters, setting, style and tone they established unless the new request changes them.
+- "User responded with:" lines are only chat messages: they ask for no rewrite.
 - Never repeat an earlier answer word for word, and never quote or mention the earlier turns.
 Output only the rewritten prompt, nothing else."""
 CHAT_REPLY_SYSTEM = """CHAT: you are helping a person write prompts for a text-to-video model, in a live conversation about the prompts you rewrite for them.
-Answer the message directly and briefly (one to four sentences, plain text). You may suggest wording, but never output a full rewritten prompt unless asked: rewrites happen later, when the person generates, and any comments they leave are applied then.
+The person is only chatting with you here: do not enhance or rewrite anything. React to the message and acknowledge it, answer directly and briefly (one to four sentences, plain text), and correct your notes if it calls for that. You may suggest wording, but never output a full rewritten prompt unless asked: rewrites happen later, when the person generates, and any comments they leave are applied then.
 Earlier turns are history: they were already answered, so answer only the newest message and never repeat or redo an earlier answer. Stay consistent with the earlier turns. Do not use markdown or headings."""
 NOTES_RULE = """NOTES: the person keeps standing notes that apply to every rewrite. When they state a lasting preference or correction, add it on a line of its own at the very end of your answer as "REMEMBER: <short instruction>". To drop a note that no longer applies, write "FORGET: <its number>". Never mention these lines in your answer. Do not note one-off requests."""
 PROMPT_FIELDS = {"chat_prompt": "CHAT_REPLY_SYSTEM", "notes_prompt": "NOTES_RULE", "compact_prompt": "COMPACT_SYSTEM", "revision_prompt": "CHAT_SYSTEM",

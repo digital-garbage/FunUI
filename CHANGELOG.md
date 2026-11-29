@@ -4,6 +4,7 @@ What is new in each version, in plain words. Newest first.
 
 ## [Unreleased]
 
+- Enhancer: the model is told that a chat message is only a chat: it reacts, acknowledges and may correct its notes, but does not rewrite anything.
 - Enhancer: every request, not only a long conversation, now goes to the model as real role turns (system, user, model) for Gemma 4, Gemma 3 and the Qwen family. With a picture attached, Gemma 3 and Qwen keep their own template. Encoders without a chat format still get one labelled message.
 - Enhancer: a rewrite that carries a rating now thinks like one with comments (the "Thinking on comments" switch), so the model reasons about how its earlier answer was rated.
 - Enhancer: the summary of a long conversation is written from a new short prompt (the user's notes, messages and commentary, plus the model's outputs and their ratings), and the conversation is labelled to match.
