@@ -358,7 +358,8 @@ export function openHelper(app, origin) {
         turn.waiting = false;
         let saved = yes, why = "";
         try {
-          if (yes && sl && app.pipeline) {
+          if (yes && !(sl && app.pipeline)) { saved = false; why = "the Enhance node is not in the pipeline any more"; }
+          else if (yes && sl && app.pipeline) {
             await app.pipeline.save({ inputs: { [sl.id]: { [ev.field]: ev.new } } });
             const bad = saveFailed(app.pipeline);
             if (bad) { saved = false; why = bad.replace(/^Not changed: /, ""); }

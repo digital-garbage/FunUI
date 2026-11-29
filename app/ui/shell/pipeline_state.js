@@ -578,7 +578,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
     for (let waited = 0; saving && waited < 10000; waited += 20) await new Promise((r) => setTimeout(r, 20));
     if (saving) return { refused: ["A save is still in progress: try again in a moment."] };
     const keep = currentValues();
-    let refill = false, droppedNote = "";
+    let refill = false;
     const mine = epoch;
     saving = true;
     let refusedNow = [];
@@ -596,13 +596,10 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
         removed = new Set([...(snap.removed || []), ...(offered || []).map((s) => s.id).filter((id) => !kept.has(id))]);
         whole = snap.whole !== false;                   // only a snapshot of an edited default says otherwise
         unwired = JSON.parse(JSON.stringify(snap.unwired || {}));
-        groupEdits = {}; bypassEdits = {}; pendingValues = {}; pendingBody = null;
-        const droppedQueued = pending && waiters.length > 0;
-        pending = false;
+        groupEdits = {}; bypassEdits = {}; pendingValues = {};          // an edit queued behind the restore stays queued: it is written right after it
         incomplete = res.incomplete || []; refused = []; queueable = !!res.queueable;
         skipped = skipMap(res);
         saveNotes = res.notes || [];
-        if (droppedQueued) saveNotes = [droppedNote = "Could not save: the pipeline was replaced at the same moment, so this edit was dropped"];     // an edit queued behind the restore does not survive it
         try { await refreshManifest(); } catch (_) { /* the next save retries it */ }
         refill = fillEmptySinks(keep);
         _changed("shape");                              // a change of shape: may replace a refused saved pipeline
@@ -612,7 +609,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
     } finally {
       saving = false;
     }
-    if (refill) { const dropped = droppedNote; await save({}); if (dropped) saveNotes = [dropped, ...saveNotes]; }          // the note of a dropped edit is not lost to the save that fills the settings
+    if (refill || pending) await save({});               // the filled settings, or a value edit queued behind this one
     return { refused: refusedNow };
   }
 

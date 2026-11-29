@@ -128,7 +128,11 @@ export const api = {
   enhancerBriefingAnswer: (id, text) => call("POST", "/api/m/conditioning_prompt_enhancer/briefing_answer", { id, text: text || "" }),
   enhancerEditDecision: async (id, allow, failed = "") => {          // the answer to a question reaches the Helper, or says it did not: one more try after a failed send
     const send = () => call("POST", "/api/m/conditioning_prompt_enhancer/edit_decision", { id, allow: !!allow, failed: String(failed || "") });
-    try { return await send(); } catch (_) { await new Promise((r) => setTimeout(r, 1500)); return send(); }
+    try { return await send(); } catch (_) {
+      await new Promise((r) => setTimeout(r, 1500));
+      const again = await send();
+      return again && again.ok === false ? { ok: true, unsure: true } : again;          // the first send may have got through: "already answered" is not "too late"
+    }
   },
   rateTaste: (promptId, rating, axis) => call("POST", "/api/m/taste/rate", { prompt_id: promptId, rating, axis: axis || null }),
   newTasteGeneration: (promptId) => call("POST", "/api/m/taste/generation", promptId ? { prompt_id: promptId } : {}),

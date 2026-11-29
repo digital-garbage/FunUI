@@ -775,3 +775,16 @@ def test_a_restart_whose_program_is_gone_stops_before_anything_is_stopped():
 def test_a_bare_python_is_resolved_the_way_the_running_process_saw_it():
     cmd = ssh._find_program(("PATH=/venv/bin:/usr/bin", "HOME=/root"), "python")
     assert cmd.startswith("env -i PATH=/venv/bin:/usr/bin HOME=/root sh -c") and "command -v" in cmd and cmd.rstrip().endswith("python 2>/dev/null")
+
+
+def test_a_restart_that_never_began_says_so_and_leaves_no_environment_file():
+    class Alive(_Client):
+        def exec_command(self, cmd, timeout=None):
+            self.seen.append(cmd)
+            out = b"alive\n" if cmd.startswith("kill -0 4242") else (b"/venv/bin/python\n" if "command -v" in cmd else b"")
+            return None, _Pipe(out), _Pipe(b"")
+    comfy = ssh.Comfy(port=8188, pid=4242, argv=("/venv/bin/python", "main.py"), cwd="/srv/comfy", env=("PATH=/usr/bin",))
+    client = Alive("")
+    with pytest.raises(ssh.RemoteError, match="still running as it was"):
+        ssh.restart_comfy(client, comfy, lambda _m: None, wait=1.2)
+    assert any(c.startswith("rm -f /srv/comfy/funui_restart.sh") for c in client.seen)

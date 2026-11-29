@@ -134,3 +134,13 @@ def test_a_question_shown_again_carries_only_the_time_that_is_left_for_it(monkey
         assert ev["left"] == rules.WAIT - 60 and "at" not in ev
     finally:
         rules._DECISIONS.pop("act-late", None)
+
+
+def test_a_question_takes_the_first_answer_only():
+    import threading
+    slot = rules._DECISIONS["act-once"] = {"event": threading.Event(), "allow": False}
+    try:
+        assert rules.decide("act-once", True) is True
+        assert rules.decide("act-once", False, "late") is False and slot["allow"] is True and not slot.get("failed")
+    finally:
+        rules._DECISIONS.pop("act-once", None)

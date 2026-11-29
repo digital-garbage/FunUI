@@ -136,9 +136,11 @@ def test_a_dark_16_bit_picture_stays_dark():
     assert max(got.getpixel((x, y))[0] for y in (0, 1) for x in (0, 1)) <= 2
 
 
-def test_a_16_bit_picture_that_stays_in_0_255_is_read_as_it_is_and_float_grey_as_0_to_1():
+def test_float_grey_with_a_missing_value_and_16_bit_grey_keep_their_tones():
     import numpy as np
-    low = sheet.cover(Image.fromarray(np.array([[0, 100], [200, 255]], dtype=np.uint16)), (2, 2))
-    assert [low.getpixel((x, y))[0] for y in (0, 1) for x in (0, 1)] == [0, 100, 200, 255]
-    flt = sheet.cover(Image.fromarray(np.array([[0.0, 0.5], [1.0, 0.25]], dtype=np.float32)), (2, 2))
-    assert flt.getpixel((0, 1))[0] == 255 and 120 <= flt.getpixel((1, 0))[0] <= 135
+    nan = sheet.cover(Image.fromarray(np.array([[np.nan, 0.5], [1.0, 0.25]], dtype=np.float32)), (2, 2))
+    assert nan.getpixel((0, 1))[0] == 255 and nan.getpixel((0, 0))[0] == 0
+    big = sheet.cover(Image.fromarray(np.array([[0.0, 500.0], [1000.0, 250.0]], dtype=np.float32)), (2, 2))
+    assert big.getpixel((0, 1))[0] == 255 and 120 <= big.getpixel((1, 0))[0] <= 135
+    dim = sheet.cover(Image.fromarray(np.array([[0, 100], [200, 255]], dtype=np.uint16)), (2, 2))
+    assert max(dim.getpixel((x, y))[0] for y in (0, 1) for x in (0, 1)) <= 2, "a 16-bit picture is read as 16 bits, whatever its brightest value"

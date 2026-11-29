@@ -353,10 +353,10 @@ def restart_comfy(client, comfy: Comfy, say, wait: float = 120):
         raise RemoteError("FunUI is in place on the remote machine, but ComfyUI there could not be restarted from here. Restart it there, then connect again.")
     q = shlex.quote
     if not run(client, _find_program(comfy.env, comfy.argv[0], comfy.cwd), timeout=20)[1].strip():         # nothing is stopped yet: a program that is gone cannot start it again
-        raise RemoteError(f"ComfyUI on the remote machine runs from {comfy.argv[0]}, which is not there any more, so it could not be started again. Restart it there, then connect again.")
+        raise RemoteError(f"ComfyUI on the remote machine runs from {comfy.argv[0]}, which is not there any more, so ComfyUI was left running as it is. Restart it there, then connect again.")
     gone = [a for a in comfy.argv[1:] if a.endswith(".py") and not a.startswith("-")]
     if gone and run(client, f"cd {q(comfy.cwd)} && test -f {q(gone[0])}", timeout=20)[0]:
-        raise RemoteError(f"ComfyUI on the remote machine was started from {gone[0]}, which is not there any more, so it could not be started again. Restart it there, then connect again.")
+        raise RemoteError(f"ComfyUI on the remote machine was started from {gone[0]}, which is not there any more, so ComfyUI was left running as it is. Restart it there, then connect again.")
     say("Restarting ComfyUI on the remote machine")
     env = " ".join(q(e) for e in comfy.env)
     cmd = " ".join(q(a) for a in comfy.argv)
@@ -380,5 +380,8 @@ def restart_comfy(client, comfy: Comfy, say, wait: float = 120):
         if comfy.port in comfy_ports(client, [comfy.port]):
             return
         time.sleep(3)
+    if "alive" in run(client, f"kill -0 {comfy.pid} 2>/dev/null && echo alive", timeout=20)[1]:
+        run(client, f"rm -f {q(comfy.cwd)}/{envfile}", timeout=20)              # the restart never began: the old ComfyUI still runs, and its environment is not left in a file
+        raise RemoteError("The restart could not be started on the remote machine: ComfyUI there is still running as it was. Restart it there, then connect again.")
     raise RemoteError("ComfyUI was stopped on the remote machine and did not come back in time. See funui_restart.log in its folder, or start it there yourself.")
 

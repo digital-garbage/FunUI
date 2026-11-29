@@ -63,7 +63,7 @@ def parse_edits(text):
 def decide(proposal, allow, failed="") -> bool:
     """The page's answer to a proposal. `failed`: why an allowed change could not be made. -> whether a proposal was waiting for it."""
     slot = _DECISIONS.get(str(proposal))
-    if slot is None:
+    if slot is None or slot["event"].is_set():              # one answer to a question: the first
         return False
     slot["allow"] = bool(allow)
     slot["failed"] = str(failed or "")[:300]

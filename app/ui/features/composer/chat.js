@@ -158,7 +158,8 @@ export function chat(app, own) {
       if (answer === null) return;                                  // no answer in time: the server tells the model so itself
       let why = "";
       try {
-        if (answer && sl && app.pipeline) {
+        if (answer && !(sl && app.pipeline)) why = "the Enhance node is not in the pipeline any more";
+        else if (answer && sl && app.pipeline) {
           await app.pipeline.save({ inputs: { [sl.id]: { [ev.field]: ev.new } } });
           const bad = ((app.pipeline.saveNotes && app.pipeline.saveNotes()) || []).find((n) => /^could not save/i.test(String(n)));       // save() reports a failure as a note, it does not throw
           if (bad) why = String(bad);

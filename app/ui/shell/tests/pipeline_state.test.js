@@ -904,3 +904,16 @@ test("an edit queued behind a refused restore is written and answered after that
   assert.ok(answered >= 2, "the queued edit was sent before it was answered");
   assert.strictEqual(posts[posts.length - 1].slots.find((s) => s.id === "gen").inputs.steps, 9);
 });
+
+test("an edit queued behind a restore that went through is written after it, not reported as dropped", async () => {
+  const PS = load([], { delay: 30 });
+  await PS.ensureLoaded();
+  const snap = PS.snapshot();
+  await PS.save({ inputs: { gen: { steps: 3 } } });
+  const restoring = PS.restore(snap);
+  await new Promise((r) => setTimeout(r, 5));
+  const queued = PS.save({ inputs: { gen: { steps: 9 } } });
+  await restoring; await queued;
+  assert.deepStrictEqual(PS.saveNotes(), []);
+  assert.strictEqual(PS.slots().find((s) => s.id === "gen").inputs.steps, 9);
+});
