@@ -255,6 +255,8 @@ def second_schedule(model_sampling, scheduler, sigmas, steps, second):
     own = comfy.samplers.calculate_sigmas(model_sampling, scheduler, len(sigmas) - 1)[steps:]
     own = own.to(device=second.device, dtype=second.dtype).clone()
     if len(own) != len(second):
+        log.once(f"two_stage:scheduler:{scheduler}:count", log.WARNING, TITLE,
+                 f"the second stage's scheduler {scheduler} gives another number of steps than the run, so the first stage's is used")
         return second
     own[0] = second[0]
     if len(own) > 1 and bool((own[1:] >= own[:-1]).any()):

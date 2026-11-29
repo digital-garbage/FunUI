@@ -501,3 +501,14 @@ def test_guide_frames_skipping_two_stages_is_a_warning_not_a_quiet_line(model, m
     _n, _o, calls = _run(model, {"enabled": True, "size": 0.5, "steps": 2})
     assert said and said[0][0] == stages.log.WARNING and "guide frames" in said[0][1]
     assert calls == [(8, 8)] * 4                                            # the run went on at full size
+
+
+def test_a_full_size_scheduler_with_another_step_count_is_said_and_the_first_curve_is_used(monkeypatch):
+    import comfy.samplers
+    from modules.sampling.two_stage import stages
+    monkeypatch.setattr(comfy.samplers, "calculate_sigmas", lambda ms, name, n: torch.linspace(1.0, 0.0, n + 2))      # one value too many
+    said = []
+    monkeypatch.setattr(stages.log, "once", lambda key, level, title, text: said.append(text))
+    second = torch.tensor([0.8, 0.3, 0.0])
+    out = stages.second_schedule(None, "ddim_uniform", torch.tensor([1.0, 0.9, 0.7, 0.3, 0.0]), 2, second)
+    assert out.tolist() == second.tolist() and any("another number of steps" in m for m in said)
