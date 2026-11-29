@@ -292,7 +292,7 @@ def shown_turns(turns, pending="") -> list:
         later = next((n for n in kept[i + 1:] if n.get("kind") != "chat"), None)
         line = str(later.get("rating") or "").strip() if later is not None else str(pending or "").strip()
         said = " | ".join(str(c).strip() for c in (t.get("feedback") or ()) if str(c).strip())
-        out.append((f"User commented: {said}" if said else "", answer + (f"\n{line}" if line else "")))
+        out.append((f"User commented: {said}" if said else "", answer[:CONVO_CHARS].rstrip() + (f"\n{line}" if line else "")))
     return out
 
 
@@ -303,7 +303,7 @@ def convo_block(turns, summary="", keep=CONVO_TURNS, pending="") -> str:
     summary = str(summary or "").strip()
     if not rows and not summary:
         return ""
-    cut = lambda x: str(x).strip()[:CONVO_CHARS]      # noqa: E731
+    cut = lambda x: str(x).strip()[:CONVO_CHARS + 200]      # noqa: E731   (the answer was cut before its rating was added)
     head = f"SUMMARY OF THE CONVERSATION SO FAR:\n{summary}\n\n" if summary else ""
     body = ("EARLIER IN THIS CONVERSATION (oldest first):\n" + "\n".join((f"{cut(a)}\n" if a else "") + f"You: {cut(r)}" for a, r in rows) + "\n\n") if rows else ""
     return head + body + "NEW REQUEST:\n"
@@ -589,7 +589,7 @@ def enhance(clip, text, *, system="", reference_text="", chat="", style="default
     rounds = ()
     if convo and (history or convo.get("summary")) and native_turns(clip):
         # real turns: the model's own earlier answers (with their ratings) go in as turns of their own, the person's part being only their comments; the summary into the system turn
-        rounds = tuple(((a or NO_COMMENT)[:CONVO_CHARS], r[:CONVO_CHARS]) for a, r in shown_turns(convo.get("turns"), convo.get("pending_rating"))[-int(convo.get("keep") or CONVO_TURNS):])
+        rounds = tuple(((a or NO_COMMENT)[:CONVO_CHARS], r[:CONVO_CHARS + 200]) for a, r in shown_turns(convo.get("turns"), convo.get("pending_rating"))[-int(convo.get("keep") or CONVO_TURNS):])
         system += "\n\n" + pick(prompts, "turns_prompt")
         if rounds:
             user = "NEW REQUEST:\n" + user                                  # the label marks the last turn as the one to answer, whatever the earlier turns asked
@@ -654,8 +654,7 @@ def converse(clip, message, *, convo=None, notes="", prompts=None, macros=None, 
     system, rounds, user = pick(prompts, "chat_prompt") + "\n" + pick(prompts, "notes_prompt") + notes_system(notes, numbered=True) + (("\n\n" + system_extra) if system_extra else ""), (), message
     convo = convo or {}
     if native_turns(clip) and (convo.get("turns") or convo.get("summary")):
-        rounds = tuple((str(t["request"]).strip()[:CONVO_CHARS], str(t["reply"]).strip()[:CONVO_CHARS]) for t in list(convo.get("turns") or [])[-int(convo.get("keep") or CONVO_TURNS):]
-                       if isinstance(t, dict) and str(t.get("request") or "").strip() and str(t.get("reply") or "").strip())
+        rounds = tuple(((a or NO_COMMENT)[:CONVO_CHARS], r[:CONVO_CHARS + 200]) for a, r in shown_turns(convo.get("turns"))[-int(convo.get("keep") or CONVO_TURNS):])
         if str(convo.get("summary") or "").strip():
             system += "\n\nSUMMARY OF THE CONVERSATION SO FAR:\n" + str(convo["summary"]).strip()
     else:

@@ -1058,3 +1058,27 @@ def test_summarising_never_waits_for_more_room_than_a_llama_cpp_model_was_loaded
     assert nodes.fit(clip, None, 100, 100, True, 8192)[1] == 8192              # a smaller one is kept
     other = types.SimpleNamespace(engine=types.SimpleNamespace(model=types.SimpleNamespace()))
     assert nodes.fit(other, None, 100, 100, True, 65536)[1] == 65536           # another kind of model: as set
+
+
+def test_a_long_answer_keeps_its_rating_in_the_history():
+    from .. import enhance as en
+    turns = [{"request": "p1", "reply": "x" * 3000, "kind": "rewrite"}, {"request": "p2", "reply": "y", "rating": "User rated this enhanced prompt as: Liked"}]
+    (_, answer), = en.shown_turns(turns)[:1]
+    assert answer.endswith("User rated this enhanced prompt as: Liked") and "p1" not in answer
+    assert "User rated this enhanced prompt as: Liked" in en.convo_block(turns, "", 5)
+
+
+def test_live_chat_on_native_turns_never_sends_the_persons_rewrite_prompts():
+    from .. import enhance as en
+    seen = {}
+
+    class Clip:
+        def __init__(self): self.is_engine = True
+    orig_generate, orig_native = en.generate, en.native_turns
+    en.native_turns = lambda clip: True
+    en.generate = lambda clip, system, user, rounds=(), **kw: (seen.update(rounds=rounds, user=user) or ("fine", "ok"))
+    try:
+        en.converse(Clip(), "warmer?", convo={"turns": [{"request": "SECRET PROMPT", "reply": "a red fox runs"}], "summary": ""})
+    finally:
+        en.generate, en.native_turns = orig_generate, orig_native
+    assert "SECRET PROMPT" not in str(seen["rounds"]) and "a red fox runs" in str(seen["rounds"])

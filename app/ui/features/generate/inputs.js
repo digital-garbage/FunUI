@@ -125,10 +125,10 @@ export async function buildInputs({ project, scene, slots, expand, nodeInfo, fra
     // "Send everything into chat": the conversation is the project's, and Reset in the Chat tab starts a new one.
     // The scene goes along, so a new request for it replaces its earlier turn instead of following it.
     if (((raw[e.id] || {}).to_chat ?? (e.inputs || {}).to_chat) === true) { put(e, "conversation", `${project.id || ""}:${(project.editor_settings || {}).enhance_chat_epoch || 0}`); if (scene && scene.id) put(e, "scene", String(scene.id)); }
-    // "Pass the rating": the nearest earlier scene that was rated (or had its rating forgotten) tells the model how it was received,
+    // "Pass the rating": the scene right before, when it was rated (or had its rating forgotten), tells the model how it was received,
     const on = (name) => ((raw[e.id] || {})[name] ?? (e.inputs || {})[name]) === true;
     if (on("pass_rating") && on("to_chat")) {          // the rating belongs to the conversation: without it nothing is sent
-      const all = project.scenes || [], at = all.findIndex((s) => s.id === scene.id), rated = all.slice(0, Math.max(at, 0)).reverse().find((s) => s.rating);
+      const all = project.scenes || [], at = all.findIndex((s) => s.id === scene.id), rated = all[at - 1] && all[at - 1].rating ? all[at - 1] : null;      // the scene right before: its answer is the one the rating goes after
       const prefix = String((raw[e.id] || {}).rating_prefix ?? (e.inputs || {}).rating_prefix ?? "").trim() || RATING_PREFIX;
       put(e, "rating_line", rated ? (nameOf(rated.rating) ? `${prefix} ${nameOf(rated.rating)}` : NOT_RATED) : "");
     }

@@ -127,7 +127,7 @@ def test_helper_reads_notes_but_never_the_chat_conversation():
 def test_chat_log_is_read_only_through_the_tool():
     from .. import nodes
     from collections import deque
-    nodes.CONVOS["p:1"] = {"summary": "talked about dogs", "turns": deque([{"request": "make it warmer", "reply": "ok"}]), "seen": set()}
+    nodes.CONVOS["p:1"] = {"summary": "talked about dogs", "turns": deque([{"request": "make it warmer", "reply": "ok", "kind": "chat"}]), "seen": set()}
     try:
         acts = helper.Actions(1, lambda ev: None, chat_log=lambda n: nodes._chat_log({"chat": "p:1"}, n))
         out = acts({"name": "read_chat_log", "arguments": {"turns": 3}})
@@ -547,3 +547,14 @@ def test_a_call_that_changed_nothing_does_not_unlock_the_checklist():
     assert acts({"name": "edit_scene", "args": {"scene": 99, "text": "x", "reason": "r"}}).startswith("Error")      # refused as malformed
     assert acts.changes == 0
     assert acts({"name": "check_item", "args": {"item": 1, "result": "done"}}).startswith("Error: no change was made")
+
+
+def test_the_helper_is_not_shown_the_persons_rewrite_prompts():
+    from .. import nodes
+    from collections import deque
+    nodes.CONVOS["p:2"] = {"summary": "", "turns": deque([{"request": "SECRET PROMPT", "reply": "a red fox runs"}]), "seen": set()}
+    try:
+        out = nodes._chat_log({"chat": "p:2"})
+        assert "a red fox runs" in out and "SECRET PROMPT" not in out
+    finally:
+        nodes.CONVOS.pop("p:2", None)

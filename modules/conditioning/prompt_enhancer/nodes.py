@@ -364,7 +364,7 @@ def _chat_log(helper, n=6) -> str:
     chat = CONVOS.get(str((helper or {}).get("chat") or ""))
     if not chat or not (chat["turns"] or chat["summary"]):
         return ""
-    turns = "\n".join(f"User: {t['request']}\nModel: {t['reply']}" for t in list(chat["turns"])[-n:])
+    turns = "\n".join((f"User: {t['request']}\n" if t.get("kind") == "chat" else "") + f"Model: {t['reply']}" for t in list(chat["turns"])[-n:])      # the person's rewrite prompts are not part of what is shown
     return ((("Condensed earlier part of the conversation: " + chat["summary"] + "\n") if chat["summary"] else "") + turns)[-6000:]
 
 
@@ -680,6 +680,8 @@ class FunUIEnhancePrompt(io.ComfyNode):
                 macros = en.macro_values(state["turns"], state["summary"], [r.get("comment") for r in rounds if isinstance(r, dict)], notes, body, rating_line if pass_rating else "", prefix=pre, postfix=post, length=video_length, aspect=aspect_ratio)
             if state:
                 history = en.convo_block(state["turns"], state["summary"], keep, pending)
+                if pending and not any(t.get("kind") != "chat" for t in state["turns"]):       # its answer was just folded into the summary: the rating still goes in
+                    history = history.replace("NEW REQUEST:\n", pending + "\n\nNEW REQUEST:\n") if history else history
             context = {"used": used, "window": window, "compact": bool(compact)}
         if briefing:
             note_text = "\n".join(x for x in (note_text, _briefed(clip, masked, key, system=system, reference_text=reference_text, notes=notes, seed=seed)) if x)
