@@ -350,6 +350,25 @@ def test_the_model_edits_the_standing_notes_from_the_chat_and_every_rewrite_carr
     assert "STANDING NOTES" not in plain.seen["text"]
 
 
+def test_the_summary_is_a_call_of_its_own_that_finishes_before_the_rewrite_is_asked(node):
+    node.CONVOS.clear()
+    calls = []
+    class Logging(FakeClip):
+        def tokenize(self, text, **kw):
+            calls.append(("start", text)); return super().tokenize(text, **kw)
+        def decode(self, ids, skip_special_tokens=True):
+            calls.append(("end", self.seen["text"])); return super().decode(ids, skip_special_tokens)
+    run = lambda text, **kw: node.FunUIEnhancePrompt.execute(Logging("A fox runs."), text, enabled=True, seed=3, to_chat=True, conversation="c:9", **kw)
+    run("fox", context_tokens=4000); run("owl", context_tokens=4000)
+    calls.clear()
+    run("cat", context_tokens=80)
+    kinds = [(k, "summary" if "Write the summary of the conversation above." in t else "rewrite") for k, t in calls]
+    assert kinds == [("start", "summary"), ("end", "summary"), ("start", "rewrite"), ("end", "rewrite")]      # one finishes before the other begins
+    summary_call, rewrite_call = calls[0][1], calls[2][1]
+    assert "NEW REQUEST" not in summary_call and "cat" not in summary_call           # the summary never sees the new prompt
+    assert "Write the summary" not in rewrite_call and "SUMMARY OF THE CONVERSATION SO FAR:\nA fox runs." in rewrite_call
+
+
 def test_summarising_works_to_a_practical_window_even_when_the_model_reports_a_huge_one(node):
     class Cfg: max_position_embeddings = 131072
     class Stage: config = Cfg()
