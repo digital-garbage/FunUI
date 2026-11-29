@@ -506,10 +506,9 @@ class Job:
 
 
 def repeating(text, size=160, times=3):
-    """True when the end of the text is a stretch of `size` characters that the text already holds `times` times: a thought that goes round in circles."""
-    if len(text) < size * times:
-        return False
-    return text.count(text[-size:]) >= times
+    """True when the text ends in one stretch (of any length from 40 to `size` x 2 characters) written `times` times in a row: a thought that goes round in circles.
+    (A line that is only quoted again and again, as a model does with its instructions, is not a loop.)"""
+    return any(text[-p * times:] == text[-p:] * times for p in range(40, size * 2 + 1) if len(text) >= p * times)
 
 
 class Engine:
