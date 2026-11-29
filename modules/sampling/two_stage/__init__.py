@@ -99,14 +99,14 @@ SETTINGS = {
         "type": "enum", "default": "", "keep_missing": True,
         "options": [{"value": "", "label": "Same as the first stage"}] + [{"value": n, "label": n} for n in comfy.samplers.SAMPLER_NAMES],
         "label": "Sampler for the full size",
-        "hint": "Lets the last steps use another sampler. Leave on the first stage's to change nothing.",
+        "hint": "Another sampler for the last steps. The Sampler's step modifiers then apply only to the first stage.",
         "when": {"enabled": True},
     },
     "scheduler2": {
         "type": "enum", "default": "", "keep_missing": True,
         "options": [{"value": "", "label": "Same as the first stage"}] + [{"value": n, "label": n} for n in comfy.samplers.SCHEDULER_NAMES],
         "label": "Scheduler for the full size",
-        "hint": "Spaces the last steps by another scheduler, joined at the hand-over. Leave on the first stage's to change nothing.",
+        "hint": "Another scheduler for the last steps. If it cannot join the hand-over, the first stage's is used and the Log says so.",
         "when": {"enabled": True},
     },
     "upscaler": {

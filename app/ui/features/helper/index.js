@@ -16,7 +16,7 @@ export default {
     const first = () => { if (host.firstElementChild !== button.node) host.prepend(button.node); };       // the row starts with the Helper, whichever feature added its button later
     const keepFirst = typeof MutationObserver === "function" ? new MutationObserver(first) : null;
     const section = () => c.region.stack({ gap: "sm", children: [
-      c.toggle.default({ label: "Helper", hint: "A button that opens a window where the model can change scenes, their length and the clip length when you ask. You allow each change first.",
+      c.toggle.default({ label: "Helper", hint: "A button that opens a chat where the model can change your project, prompts, shortcuts and settings when you ask. You allow each change first.",
         checked: app.project.pref("helper", false) === true, onChange: async (v) => {
           if (v && !(await c.modal.dialogue({ title: "Switch on the Helper?", message: RISK, tone: "danger", confirmLabel: "I understand, switch it on" }).result)) { app.project.setPref("helper", false); show(); return; }
           app.project.setPref("helper", v); show();
