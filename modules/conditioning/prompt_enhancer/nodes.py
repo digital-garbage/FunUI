@@ -509,7 +509,7 @@ class FunUIEnhancePrompt(io.ComfyNode):
                 io.Boolean.Input("thinking", default=False, optional=True,
                                  tooltip="Let a thinking model reason first. Its reasoning eats the token budget."),
                 io.Boolean.Input("thinking_comments", default=True, optional=True,
-                                 tooltip="Enable thinking on a rewrite that has comments to follow. Off: such a rewrite does not think."),
+                                 tooltip="Enable thinking on a rewrite that has comments or a rating to follow. Off: such a rewrite does not think."),
                 io.Boolean.Input("thinking_chat", default=True, optional=True,
                                  tooltip="Enable thinking on messages of the Chat tab."),
                 io.Boolean.Input("thinking_helper", default=True, optional=True,
@@ -688,7 +688,7 @@ class FunUIEnhancePrompt(io.ComfyNode):
             reference_text=reference_text, chat="" if key else en.chat_block(rounds), style=style,
             note=note_text, notes=notes, prompts=prompts, macros=macros, refine=refine_passes,
             history=history, convo={"summary": state["summary"], "turns": list(state["turns"]), "keep": keep, "pending_rating": pending, "pending_scene": rating_scene if pending else ""} if state else None,
-            seed=seed, image=_pictures(image, image_2, image_3, image_4) if use_image else None, thinking=(bool(thinking_comments) if fresh or any(isinstance(r, dict) and str(r.get("comment") or "").strip() for r in rounds) else bool(thinking)), max_length=max_length,
+            seed=seed, image=_pictures(image, image_2, image_3, image_4) if use_image else None, thinking=(bool(thinking_comments) if fresh or (pass_rating and rating_line) or any(isinstance(r, dict) and str(r.get("comment") or "").strip() for r in rounds) else bool(thinking)), max_length=max_length,
             temperature=temperature, top_p=top_p, top_k=top_k, min_p=min_p,
             repetition_penalty=repetition_penalty, presence_penalty=presence_penalty,
             do_sample=not greedy)

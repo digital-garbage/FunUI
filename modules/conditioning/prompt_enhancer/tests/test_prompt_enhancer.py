@@ -307,14 +307,31 @@ def test_gemma4_gets_the_conversation_as_real_turns_and_other_encoders_a_flat_bl
         return clip.seen["text"]
     gemma = FakeClip("A fox runs."); gemma.tokenizer = type("Gemma4SDTokenizer", (Gemma4_Tokenizer,), {})()
     first = run(gemma, "fox")
-    assert not first.startswith("<|turn>") and gemma.seen["skip_template"] is False        # nothing earlier yet: the encoder's own template
+    assert first.startswith("<|turn>system\n") and first.endswith("<|turn>user\nfox<turn|>\n<|turn>model\n<|channel>thought\n<channel|>") and gemma.seen["skip_template"] is True      # roles from the first request on
     second = run(gemma, "owl")
     assert second.startswith("<|turn>system\n") and second.endswith("<|turn>user\nNEW REQUEST:\nowl<turn|>\n<|turn>model\n<|channel>thought\n<channel|>")
-    assert "<|turn>user\n(no comment)<turn|>\n<|turn>model\nA fox runs.<turn|>\n<|turn>user\nNEW REQUEST:\nowl<turn|>" in second and "<|turn>user\nfox<turn|>" not in second and "EARLIER IN THIS CONVERSATION" not in second
+    assert "(no comment)" not in second and "<|turn>model\nA fox runs.<turn|>\n<|turn>user\nNEW REQUEST:\nowl<turn|>" in second and "<|turn>user\nfox<turn|>" not in second and "EARLIER IN THIS CONVERSATION" not in second
     assert gemma.seen["skip_template"] is True
     plain = FakeClip("A fox runs.")
     flat = run(plain, "bat")
     assert "EARLIER IN THIS CONVERSATION" in flat and "<|turn>" not in flat           # no turn format known: the flat block
+
+
+def test_qwen_and_gemma3_encoders_get_real_role_turns_too(node):
+    node.CONVOS.clear()
+    def run(clip, text, conv):
+        node.FunUIEnhancePrompt.execute(clip, text, enabled=True, seed=3, to_chat=True, conversation=conv)
+        return clip.seen["text"]
+    qwen = FakeClip("A fox runs."); qwen.tokenizer = type("Qwen3VLSDTokenizer", (), {})()
+    run(qwen, "fox", "q:0")
+    second = run(qwen, "owl", "q:0")
+    assert second.startswith("<|im_start|>system\n") and second.endswith("<|im_start|>user\nNEW REQUEST:\nowl<|im_end|>\n<|im_start|>assistant\n")
+    assert "<|im_start|>assistant\nA fox runs.<|im_end|>" in second and qwen.seen["skip_template"] is True
+    g3 = FakeClip("A fox runs."); g3.tokenizer = type("Gemma3_Tokenizer", (), {})()
+    run(g3, "fox", "g3:0")
+    second = run(g3, "owl", "g3:0")
+    assert second.startswith("<start_of_turn>system\n") and second.endswith("<start_of_turn>user\nNEW REQUEST:\nowl<end_of_turn>\n<start_of_turn>model\n")
+    assert "<start_of_turn>model\nA fox runs.<end_of_turn>" in second
 
 
 def test_a_live_chat_reply_uses_its_own_prompt_joins_the_conversation_and_is_shown_as_a_chat_entry(node, monkeypatch):
@@ -348,6 +365,25 @@ def test_the_model_edits_the_standing_notes_from_the_chat_and_every_rewrite_carr
     plain = FakeClip("A fox runs.")
     node.FunUIEnhancePrompt.execute(plain, "a fox", enabled=True, seed=3)
     assert "STANDING NOTES" not in plain.seen["text"]
+
+
+def test_the_summary_is_a_call_of_its_own_that_finishes_before_the_rewrite_is_asked(node):
+    node.CONVOS.clear()
+    calls = []
+    class Logging(FakeClip):
+        def tokenize(self, text, **kw):
+            calls.append(("start", text)); return super().tokenize(text, **kw)
+        def decode(self, ids, skip_special_tokens=True):
+            calls.append(("end", self.seen["text"])); return super().decode(ids, skip_special_tokens)
+    run = lambda text, **kw: node.FunUIEnhancePrompt.execute(Logging("A fox runs."), text, enabled=True, seed=3, to_chat=True, conversation="c:9", **kw)
+    run("fox", context_tokens=4000); run("owl", context_tokens=4000)
+    calls.clear()
+    run("cat", context_tokens=80)
+    kinds = [(k, "summary" if "Write the summary of the conversation above." in t else "rewrite") for k, t in calls]
+    assert kinds == [("start", "summary"), ("end", "summary"), ("start", "rewrite"), ("end", "rewrite")]      # one finishes before the other begins
+    summary_call, rewrite_call = calls[0][1], calls[2][1]
+    assert "NEW REQUEST" not in summary_call and "cat" not in summary_call           # the summary never sees the new prompt
+    assert "Write the summary" not in rewrite_call and "SUMMARY OF THE CONVERSATION SO FAR:\nA fox runs." in rewrite_call
 
 
 def test_summarising_works_to_a_practical_window_even_when_the_model_reports_a_huge_one(node):
@@ -625,8 +661,8 @@ def test_the_note_taker_sees_comments_ratings_and_answers_labelled_and_is_not_pe
     import unittest.mock as mock
     with mock.patch.object(en(), "generate", spy):
         assert en().compact(notes, "", list(node.CONVOS["c:2"]["turns"])) == "SCENES: a red fox."
-    assert "Person's request" not in seen["user"] and "Rating of the scene before: The previous scene was rated: Liked" in seen["user"] and "Writer's answer: A red fox runs." in seen["user"]
-    assert seen["user"].endswith(en().COMPACT_ASK) and "PERSON'S FEEDBACK" in seen["system"]
+    assert "Person's request" not in seen["user"] and "User's rating of the earlier output: The previous scene was rated: Liked" in seen["user"] and "Model's output (rewritten prompt): A red fox runs." in seen["user"]
+    assert seen["user"].endswith(en().COMPACT_ASK) and "User's notes, messages and commentary" in seen["system"]
     assert seen["kw"]["repetition_penalty"] == 1.0 and seen["kw"]["do_sample"] is False
 
 
@@ -732,7 +768,7 @@ def test_every_switch_that_is_on_reaches_the_model(comfyui, monkeypatch):
     run("a fox in rain", "s1", "more rain please")
     system, user, rounds = Engineish.asked[-1]
     assert "A fox runs through snow." in system and "more rain please" in system and "keep it short" in system and "Rating: 4/5 stars" in system
-    assert "more rain please" in user and rounds and rounds[0][1] == "A fox runs through snow.\nRating: 4/5 stars" and rounds[0][0] == "(no comment)"      # the rating follows the answer it is about
+    assert "more rain please" in user and rounds and rounds[0][1] == "A fox runs through snow.\nRating: 4/5 stars" and rounds[0][0] == ""      # the rating follows the answer it is about
     assert "a fox in rain" in nodes.RUNS[-1]["sent"] and "more rain please" in nodes.RUNS[-1]["sent"] and "EARLIER TURN 1" in nodes.RUNS[-1]["sent"]
     assert "USER:\nNEW REQUEST:\n" in nodes.RUNS[-1]["sent"]
 

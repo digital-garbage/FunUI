@@ -81,16 +81,21 @@ REFERENCE_INTRO = (BARE_INTRO + "\nENTRY NAMES NEVER TRIGGER THEIR SCENES AUTOMA
 CONVO_SYSTEM = """CONVERSATION: ongoing chat. Above: your earlier answers, each with the user's rating and comments, oldest first. Last: the NEW REQUEST.
 - Rewrite only the NEW REQUEST, even if it repeats an earlier one (another scene, or a redo). Never say no prompt was given.
 - Earlier turns are history. Use the ratings and comments on them to correct yourself. Keep the characters, setting, style and tone they established unless the new request changes them.
+- "User responded with:" lines are only chat messages: they ask for no rewrite.
 - Never repeat an earlier answer word for word, and never quote or mention the earlier turns.
 Output only the rewritten prompt, nothing else."""
-COMPACT_SYSTEM = """You are the note-taker of a conversation between a person and a writer of text-to-video prompts. Your only job: write the notes that replace the transcript, so the writer can carry on from them alone.
-Do not continue the conversation. Do not write a video prompt. Do not answer anything in it.
-Write plain text under these headings, leaving out a heading that has nothing:
-SCENES: one short line per scene, oldest first: what the writer produced (subject, setting, style, key visual details).
-PERSON'S FEEDBACK: every comment, correction and instruction the person gave, close to their own words, and every rating with the scene it was about.
-STILL APPLIES: lasting preferences and rules the writer must keep following.
-If EARLIER NOTES are given, keep everything in them that still applies and add the new turns. Drop greetings, repetition and anything superseded. Under 300 words."""
-COMPACT_ASK = "Now write the notes for the conversation above, under the headings. Output only the notes."
+COMPACT_SYSTEM = """You are writing a summary of conversation between a user and a large language model that enhances user prompts according to given set of rules.
+
+Your summary must include:
+
+* User's notes, messages and commentary; compact and concise while preserving the full meaning;
+* Summary of model's outputs (rewritten prompts) and their ratings; compact and concise while preserving the full meaning.
+
+
+Do not continue the conversation. Do not output any information that is non-essential for the summary (e.g. model's own thoughts).
+
+Your final answer is only a summary for the large language model to read."""
+COMPACT_ASK = "Write the summary of the conversation above."
 COMPACT_THINK_TOKENS = 3000  # the same with a thinking model: its reasoning comes out of this budget first
 COMPACT_TOKENS = 600         # longest summary the model may write
 COMPACT_AT = 0.8             # compact once a request would fill this share of the context window
@@ -99,10 +104,11 @@ CONVO_KEEP = 200             # turns a compacting conversation holds in memory
 CONVO_NATIVE_SYSTEM = """CONVERSATION: ongoing chat. The earlier turns are above, each answer followed by the user's rating and comments. The last message, starting with NEW REQUEST:, is the new request.
 - Rewrite only the new request, even if it repeats an earlier one (another scene, or a redo). Never say no prompt was given.
 - Earlier turns are history. Use the ratings and comments on them to correct yourself. Keep the characters, setting, style and tone they established unless the new request changes them.
+- "User responded with:" lines are only chat messages: they ask for no rewrite.
 - Never repeat an earlier answer word for word, and never quote or mention the earlier turns.
 Output only the rewritten prompt, nothing else."""
 CHAT_REPLY_SYSTEM = """CHAT: you are helping a person write prompts for a text-to-video model, in a live conversation about the prompts you rewrite for them.
-Answer the message directly and briefly (one to four sentences, plain text). You may suggest wording, but never output a full rewritten prompt unless asked: rewrites happen later, when the person generates, and any comments they leave are applied then.
+The person is only chatting with you here: do not enhance or rewrite anything. React to the message and acknowledge it, answer directly and briefly (one to four sentences, plain text), and correct your notes if it calls for that. You may suggest wording, but never output a full rewritten prompt unless asked: rewrites happen later, when the person generates, and any comments they leave are applied then.
 Earlier turns are history: they were already answered, so answer only the newest message and never repeat or redo an earlier answer. Stay consistent with the earlier turns. Do not use markdown or headings."""
 NOTES_RULE = """NOTES: the person keeps standing notes that apply to every rewrite. When they state a lasting preference or correction, add it on a line of its own at the very end of your answer as "REMEMBER: <short instruction>". To drop a note that no longer applies, write "FORGET: <its number>". Never mention these lines in your answer. Do not note one-off requests."""
 PROMPT_FIELDS = {"chat_prompt": "CHAT_REPLY_SYSTEM", "notes_prompt": "NOTES_RULE", "compact_prompt": "COMPACT_SYSTEM", "revision_prompt": "CHAT_SYSTEM",
@@ -270,9 +276,6 @@ def chat_block(chat, scene=None) -> str:
     return "\n\n" + "\n\n".join(parts)
 
 
-NO_COMMENT = "(no comment)"
-
-
 def _rating_of(kept, i, pending, pending_scene) -> str:
     """The rating line that is about answer `i`: it came with the next request that names this answer's scene (or, with no scene
     named, with the next request), or it is `pending`, the one that comes with this request."""
@@ -296,7 +299,7 @@ def shown_turns(turns, pending="", pending_scene="") -> list:
     """-> [(user part, model part)] for the earlier turns, oldest first. The model is shown ITS OWN outputs, never the person's earlier
     prompts: the model part of a rewrite turn is its output with the person's rating of it after it (the rating line that came with the
     NEXT request, or `pending`, the one that comes with this request), and the person's part is only what they said about the answer
-    before ("User commented: ..."), or "(no comment)". A chat turn is "User responded with: <message>" and the answer."""
+    before ("User commented: ...") and empty when there was none. A chat turn is "User responded with: <message>" and the answer."""
     kept = [t for t in (turns or []) if isinstance(t, dict) and str(t.get("request") or "").strip() and str(t.get("reply") or "").strip()]
     out = []
     for i, t in enumerate(kept):
@@ -346,25 +349,25 @@ def compact_turn(t, cut) -> str:
     """One turn of the transcript for the note-taker, each part labelled. The person's prompts are never in it: only the writer's answers
     and what the person said about them (chat messages, comments, ratings)."""
     if t.get("kind") == "chat":
-        return f"[Chat] Person: {cut(t['request'])}\nWriter: {cut(t['reply'])}"
+        return f"[Chat] User's message: {cut(t['request'])}\nModel's reply: {cut(t['reply'])}"
     rows = []
     if t.get("feedback"):
-        rows.append("Person's comments on the earlier answer: " + cut(" | ".join(t["feedback"])))
+        rows.append("User's commentary on the earlier output: " + cut(" | ".join(t["feedback"])))
     if t.get("rating"):
-        rows.append("Rating of the scene before: " + cut(t["rating"]))
-    rows.append(f"[Scene] Writer's answer: {cut(t['reply'])}")
+        rows.append("User's rating of the earlier output: " + cut(t["rating"]))
+    rows.append(f"Model's output (rewritten prompt): {cut(t['reply'])}")
     return "\n".join(rows)
 
 
 def compact(clip, summary, turns, prompts=None, macros=None, **sampling):
     """-> new notes text of the old notes plus these turns, or "" when the model could not write them."""
     cut = lambda x: str(x).strip()[:CONVO_CHARS]      # noqa: E731
-    text = (f"EARLIER NOTES:\n{summary}\n\n" if summary else "") + "TRANSCRIPT:\n" + "\n\n".join(compact_turn(t, cut) for t in turns) + "\n\n" + COMPACT_ASK
+    text = (f"EARLIER SUMMARY:\n{summary}\n\n" if summary else "") + "CONVERSATION:\n" + "\n\n".join(compact_turn(t, cut) for t in turns) + "\n\n" + COMPACT_ASK
     # A repetition penalty would punish the notes for using the words they are about. Gemma 4 thinks first, with Google's own sampling.
     plain = {"max_length": COMPACT_TOKENS, "do_sample": False, "thinking": False, "repetition_penalty": 1.0}
     gemma = {"max_length": COMPACT_THINK_TOKENS, "do_sample": True, "thinking": True, "temperature": 1.0, "top_p": 0.95, "top_k": 64, "min_p": 0.05,
              "repetition_penalty": 1.0, "presence_penalty": 0.0, "seed": 0}
-    raw, _ = generate(clip, expand_macros(pick(prompts, "compact_prompt"), macros), text, **{**sampling, **(gemma if native_turns(clip) else plain), "image": None})
+    raw, _ = generate(clip, expand_macros(pick(prompts, "compact_prompt"), macros), text, **{**sampling, **(gemma if turn_style(clip) in ("gemma4", "engine") else plain), "image": None})
     return clean(raw)
 
 
@@ -492,21 +495,47 @@ def _is_gemma4(tokenizer) -> bool:
     return any(c.__name__ == "Gemma4_Tokenizer" for c in type(tokenizer).__mro__)
 
 
-def native_turns(clip) -> bool:
-    """True when this encoder takes a conversation as real role-tagged turns (Gemma 4: a text that opens with its turn marker is used as written)."""
+def turn_style(clip) -> str:
+    """How this encoder takes real role-tagged turns: "engine" (our own), "gemma4", "gemma3" or "chatml" (the Qwen family): a text that opens
+    with the format's own turn marker is used as written. "" when it has no such format we can trust."""
     if getattr(clip, "is_engine", False):
-        return True
+        return "engine"
     outer = getattr(clip, "tokenizer", None)
     stock = getattr(getattr(outer, "tokenize_with_weights", None), "__qualname__", "").startswith("SD1Tokenizer.")
     inner = (getattr(outer, getattr(outer, "clip", None) or "", None) if stock else None) or outer
-    return inner is not None and _is_gemma4(inner)
+    if inner is None:
+        return ""
+    names = {c.__name__ for c in type(inner).__mro__}
+    if "Gemma4_Tokenizer" in names:
+        return "gemma4"
+    if "Gemma3_Tokenizer" in names:
+        return "gemma3"
+    if any(n.startswith("Qwen") for n in names):
+        return "chatml"
+    return ""
+
+
+def native_turns(clip) -> bool:
+    """True when this encoder takes a conversation as real role-tagged turns."""
+    return bool(turn_style(clip))
+
+
+def role_text(style, system, rounds, user) -> str:
+    """The Gemma 3 or ChatML (Qwen) conversation as written: a system turn, each earlier request and answer, then the new request, the model's turn open."""
+    if style == "gemma3":
+        turn = lambda role, body: f"<start_of_turn>{role}\n{body}<end_of_turn>\n"      # noqa: E731
+        sys_turn = turn("system", system) if str(system).strip() else ""
+        return sys_turn + "".join((turn("user", q) if q else "") + turn("model", a) for q, a in rounds) + turn("user", user) + "<start_of_turn>model\n"
+    turn = lambda role, body: f"<|im_start|>{role}\n{body}<|im_end|>\n"                # noqa: E731
+    sys_turn = turn("system", system) if str(system).strip() else ""
+    return sys_turn + "".join((turn("user", q) if q else "") + turn("assistant", a) for q, a in rounds) + turn("user", user) + "<|im_start|>assistant\n"
 
 
 def gemma4_text(system, rounds, user, *, thinking=False, picture=False, primed=False) -> str:
     """Gemma 4's own conversation format: a system turn, every earlier request and answer as user and model turns, then the new request."""
     think = "<|think|>\n" if thinking else ""
     sys_turn = f"<|turn>system\n{think}{system}<turn|>\n" if (thinking or str(system).strip()) else ""
-    past = "".join(f"<|turn>user\n{q}<turn|>\n<|turn>model\n{a}<turn|>\n" for q, a in rounds)
+    past = "".join((f"<|turn>user\n{q}<turn|>\n" if q else "") + f"<|turn>model\n{a}<turn|>\n" for q, a in rounds)
     media = "\n\n<|image><|image|><image|>\n\n" if picture else ""
     opened = "<|channel>thought\n<channel|>" if primed and not thinking else ""
     return f"{sys_turn}{past}<|turn>user\n{user}{media}<turn|>\n<|turn>model\n{opened}"
@@ -538,8 +567,12 @@ def generate(clip, system, user, *, seed=None, rounds=(), image=None, thinking=F
         inner = (getattr(outer, getattr(outer, "clip", None) or "", None) if stock else None) or outer
         takes = _accepted(getattr(inner, "tokenize_with_weights", None), swallows=True)
         merged = f"{system}\n\n{user}" if str(system).strip() else str(user)
-        real = bool(rounds) and native_turns(clip) and (takes is None or "skip_template" in takes)
-        if real:
+        style = turn_style(clip)
+        real = bool(style) and (bool(rounds) or bool(str(system).strip())) and (takes is None or "skip_template" in takes) and (style == "gemma4" or image is None)      # Qwen and Gemma 3 place a picture themselves: with one, the template is theirs
+        if real and style in ("gemma3", "chatml"):
+            merged = role_text(style, system, rounds, user)
+            notes.append("the conversation went in as real turns")
+        elif real:
             merged = gemma4_text(system, rounds, user, thinking=thinking, picture=image is not None and (takes is None or "image" in takes),
                                  primed=bool(getattr(inner, "prime_empty_thought", False)))
             notes.append("the conversation went in as real turns")
@@ -603,7 +636,7 @@ def enhance(clip, text, *, system="", reference_text="", chat="", style="default
     rounds = ()
     if convo and (history or convo.get("summary")) and native_turns(clip):
         # real turns: the model's own earlier answers (with their ratings) go in as turns of their own, the person's part being only their comments; the summary into the system turn
-        rounds = tuple(((a or NO_COMMENT)[:CONVO_CHARS], r[:CONVO_CHARS + 200]) for a, r in shown_turns(convo.get("turns"), convo.get("pending_rating"), convo.get("pending_scene"))[-int(convo.get("keep") or CONVO_TURNS):])
+        rounds = tuple((a[:CONVO_CHARS], r[:CONVO_CHARS + 200]) for a, r in shown_turns(convo.get("turns"), convo.get("pending_rating"), convo.get("pending_scene"))[-int(convo.get("keep") or CONVO_TURNS):])
         system += "\n\n" + pick(prompts, "turns_prompt")
         if rounds:
             user = "NEW REQUEST:\n" + user                                  # the label marks the last turn as the one to answer, whatever the earlier turns asked
@@ -613,7 +646,7 @@ def enhance(clip, text, *, system="", reference_text="", chat="", style="default
         system += "\n\n" + pick(prompts, "conversation_prompt")
         user = str(history) + user
     system = expand_macros(system, macros)
-    earlier = "".join(f"EARLIER TURN {i}\nUSER: {q}\nMODEL: {a}\n\n" for i, (q, a) in enumerate(rounds, 1))
+    earlier = "".join(f"EARLIER TURN {i}\n" + (f"USER: {q}\n" if q else "") + f"MODEL: {a}\n\n" for i, (q, a) in enumerate(rounds, 1))
     info["sent"] = f"SYSTEM:\n{system}\n\n{earlier}USER:\n{user}"          # exactly what the model is given, whatever switches are on
     raw, status = generate(clip, system, user, rounds=rounds, **sampling)
     info["thinking"] = extract_thinking(raw)
@@ -668,7 +701,7 @@ def converse(clip, message, *, convo=None, notes="", prompts=None, macros=None, 
     system, rounds, user = pick(prompts, "chat_prompt") + "\n" + pick(prompts, "notes_prompt") + notes_system(notes, numbered=True) + (("\n\n" + system_extra) if system_extra else ""), (), message
     convo = convo or {}
     if native_turns(clip) and (convo.get("turns") or convo.get("summary")):
-        rounds = tuple(((a or NO_COMMENT)[:CONVO_CHARS], r[:CONVO_CHARS + 200]) for a, r in shown_turns(convo.get("turns"))[-int(convo.get("keep") or CONVO_TURNS):])
+        rounds = tuple((a[:CONVO_CHARS], r[:CONVO_CHARS + 200]) for a, r in shown_turns(convo.get("turns"))[-int(convo.get("keep") or CONVO_TURNS):])
         if str(convo.get("summary") or "").strip():
             system += "\n\nSUMMARY OF THE CONVERSATION SO FAR:\n" + str(convo["summary"]).strip()
     else:

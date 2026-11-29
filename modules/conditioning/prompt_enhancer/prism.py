@@ -122,7 +122,7 @@ def start(exe, path, projector, cuda, context, say):
     """-> (process, port) once the server answers: the model is loaded then."""
     port = _free_port()
     args = [exe, "-m", str(path), "--host", "127.0.0.1", "--port", str(port), "-c", str(int(context) or gguf.WORKING_WINDOW + gguf.ANSWER_HEADROOM),
-            "--jinja", "--no-webui", "-ngl", "99" if cuda else "0"]
+            "--jinja", "--no-webui", "-np", "1", "-ngl", "99" if cuda else "0"]
     if projector:
         args += ["--mmproj", projector]
     say(f"loading {os.path.basename(str(path))} in PrismML's llama.cpp")
@@ -256,6 +256,8 @@ class ServerBackend(Backend):
                         stats["cached"] = int(chunk.get("tokens_cached") or 0)
                         if not count:
                             stats["why"] = "the model ended its turn at once"
+                        elif chunk.get("truncated"):
+                            stats["why"] = "the context window was full"
                         elif chunk.get("stop_type") == "limit":
                             stats["why"] = "the answer reached its length limit"
                     break
