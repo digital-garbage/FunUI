@@ -398,3 +398,13 @@ def test_comfyuis_own_picture_savers_in_a_saved_pipeline_become_ours():
     got = upgrade(slots, lambda node: [])
     assert got[1] == {"id": "a", "node": "FunUISavePicture", "inputs": {"images": ["d", 0], "filename_prefix": "mine"}}
     assert got[2] == {"id": "b", "node": "FunUISavePicture", "inputs": {"images": ["d", 0], "filename_prefix": "FunUI"}}
+
+
+def test_a_clip_with_an_odd_size_is_saved_with_the_odd_row_and_column_dropped(tmp_path):
+    rng = np.random.default_rng(1)
+    clip = rng.integers(0, 255, (6, 67, 95, 3), dtype=np.uint8)
+    path = str(tmp_path / "odd.mp4")
+    nodes.encode(path, clip, 24.0, None, None, encoder="cpu")
+    with av.open(path) as f:
+        v = f.streams.video[0]
+        assert (v.width, v.height) == (94, 66) and v.frames == 6

@@ -2,6 +2,7 @@
 // both timeline lanes visible, the timeline header on one row from 1024px wide, idle and while a render is running (a fake ComfyUI queue and socket). Not part of `npm test` (it needs browsers): run it with `npm run test:viewport`.
 // FUNUI_BROWSERS=chromium,firefox picks the engines (default: every one that is installed).
 // FUNUI_CHROMIUM=<path> runs chromium from an existing install (no download).
+import { readFileSync } from "node:fs";
 import playwright from "playwright";
 import { start } from "./stub.mjs";
 
@@ -62,7 +63,8 @@ async function walkTour(page, note) {
     await page.getByRole("button", { name: done ? "Done" : "Next", exact: true }).click();
     if (done) break;
   }
-  if (!seen.length || seen.some((n, i) => n !== i + 1) || seen.length < 5) note(`the tour skipped a step or did not run (saw ${seen.join(",") || "nothing"})`);
+  const steps = (readFileSync(new URL("../ui/features/tour/index.js", import.meta.url), "utf8").match(/\{ at: "/g) || []).length;       // every step the tour has, hidden or not
+  if (!seen.length || seen.some((n, i) => n !== i + 1) || seen.length !== steps) note(`the tour skipped a step or did not run (saw ${seen.join(",") || "nothing"} of ${steps})`);
 }
 
 // Auto-hide: with the pointer resting on the strip the timeline opens, and it must hold its lanes with no empty space under them or past them.
