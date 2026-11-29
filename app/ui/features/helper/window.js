@@ -340,16 +340,24 @@ export function openHelper(app, origin) {
   }
   // what a request tells the page, for the turn that shows it: the writing so far, and each question that waits for Allow
   const hear = (turn, presets) => (ev) => {
+      if (ev.kind === "edit_request" || ev.kind === "action_request") { turn.asked = turn.asked || new Set(); if (turn.asked.has(ev.id)) return; turn.asked.add(ev.id); }          // a replayed question that is already open is not asked twice
       if (ev.kind === "plan") turn.plan = ev.items; else if (ev.kind === "discard") { turn.live = dropEnd(turn.live, ev.answer); turn.thinking = dropEnd(turn.thinking, ev.thinking); } else if (ev.kind === "doing") { turn.doing = ev.tool || ""; if (p.pref("helper_comments", false) === true && turn.live.trim()) { turn.done.push(turn.live.trim()); turn.live = ""; } } else if (ev.kind === "answer") turn.live += ev.text; else if (ev.kind === "thinking") turn.thinking += ev.text; else if (ev.kind === "status") turn.status = ev.text;
       else if (ev.kind === "edit_request") (async () => {          // a change to one of the enhancer's own system prompts: the same Allow as in the Chat tab
         turn.waiting = true; paint();
         const answer = turn.stopped ? false : await askEdit(ev, turn.abort.signal), yes = answer === true && !turn.stopped, sl = slot();
         turn.waiting = false;
         let saved = yes, why = "";
-        try { if (yes && sl && app.pipeline) await app.pipeline.save({ inputs: { [sl.id]: { [ev.field]: ev.new } } }); } catch (err) { saved = false; why = String((err && err.message) || "saving failed"); }       // the answer below must go out either way
+        try {
+          if (yes && sl && app.pipeline) {
+            await app.pipeline.save({ inputs: { [sl.id]: { [ev.field]: ev.new } } });
+            const bad = ((app.pipeline.saveNotes && app.pipeline.saveNotes()) || []).find((n) => /^could not save/i.test(String(n)));       // save() reports a failure as a note, it does not throw
+            if (bad) { saved = false; why = String(bad); }
+          }
+        } catch (err) { saved = false; why = String((err && err.message) || "saving failed"); }       // the answer below must go out either way
         turn.done.push(answer === null ? `No answer in time: ${ev.field} not changed` : saved ? `Saved the system prompt: ${ev.field}` : (yes ? `Not saved: ${ev.field}` : `Refused: change to ${ev.field}`));
         paint();
-        if (answer !== null) await app.api.enhancerEditDecision(ev.id, yes, why).catch(() => {});          // no answer at all: the server says so to the model itself
+        const sent = answer !== null ? await app.api.enhancerEditDecision(ev.id, yes, why).catch(() => null) : null;
+        if (sent && sent.ok === false && saved) { turn.done.push("The Helper had already stopped waiting for that answer, but the change was saved."); paint(); }          // no answer at all: the server says so to the model itself
       })();
       else if (ev.kind === "action_request") (async () => {
         turn.waiting = true; paint();
@@ -362,7 +370,8 @@ export function openHelper(app, origin) {
         turn.done.push(result);
         paint();
         const failed = yes && /(not done|no such|unknown change|that action is not|cannot be cut|not changed|not saved|changed \d+ of \d+)/i.test(String(result));
-        if (answer !== null) await app.api.enhancerEditDecision(ev.id, yes, failed ? String(result) : "").catch(() => {});        // the model is told what really happened (no answer at all: the server says so itself)
+        const sent = answer !== null ? await app.api.enhancerEditDecision(ev.id, yes, failed ? String(result) : "").catch(() => null) : null;
+        if (sent && sent.ok === false && yes && !failed) { turn.done.push("The Helper had already stopped waiting for that answer, but the change was made."); paint(); }        // the model is told what really happened (no answer at all: the server says so itself)
       })();
       paint();
   };

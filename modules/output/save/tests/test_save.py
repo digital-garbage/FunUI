@@ -417,3 +417,18 @@ def test_a_six_channel_soundtrack_is_saved_as_stereo(tmp_path):
     path = tmp_path / "six.mp4"
     nodes.encode(str(path), frames, 24, audio={"waveform": torch.rand(1, 6, 24000), "sample_rate": 24000}, encoder="cpu")
     assert path.stat().st_size > 1000
+
+
+def test_a_failed_cpu_write_leaves_no_half_file(tmp_path, monkeypatch):
+    import torch
+    from modules.output.save import nodes
+    path = tmp_path / "fail.mp4"
+
+    def broken(p, *a, **k):
+        open(p, "wb").write(b"half")
+        raise RuntimeError("boom")
+    monkeypatch.setattr(nodes, "_write", broken)
+    frames = (torch.rand(2, 32, 32, 3) * 255).to(torch.uint8).numpy()
+    with pytest.raises(RuntimeError):
+        nodes.encode(str(path), frames, 24, encoder="cpu")
+    assert not path.exists()

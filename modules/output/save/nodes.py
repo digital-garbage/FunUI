@@ -176,9 +176,14 @@ def _write(path, frames, fps, audio, metadata, codec):
             if wave.shape[0] > 2:                              # 4 or 6 channels: AAC here takes two; the left and right sides are mixed down
                 if wave.shape[0] == 6:                         # front left, front right, centre, low frequency (dropped), back left, back right
                     left, right = wave[0] + 0.707 * wave[2] + 0.707 * wave[4], wave[1] + 0.707 * wave[2] + 0.707 * wave[5]
-                    wave = np.stack([left, right]) / 2.4
+                    wave = np.stack([left, right])
+                elif wave.shape[0] == 4:                       # front left, front right, back left, back right
+                    wave = np.stack([wave[0] + 0.707 * wave[2], wave[1] + 0.707 * wave[3]])
                 else:                                          # any other count: the even channels on the left, the odd ones on the right
                     wave = np.stack([wave[0::2].mean(axis=0), wave[1::2].mean(axis=0)])
+                peak = float(np.abs(wave).max()) if wave.size else 0.0
+                if peak > 1.0:                                 # the mix can pass full scale: it is brought back, never clipped
+                    wave = wave / peak
             layout = {1: "mono", 2: "stereo"}.get(wave.shape[0], "stereo")
             sound = out.add_stream("aac", rate=rate, layout=layout)
         for frame in frames:
@@ -210,7 +215,12 @@ def encode(path, frames, fps, audio=None, metadata=None, encoder="auto", codec="
                 if os.path.exists(path):
                     os.remove(path)
                 why = f"the GPU encoder (NVENC) could not start: {exc}{_HINT}"
-    _write(path, frames, fps, audio, metadata, _with_quality(X264, quality))
+    try:
+        _write(path, frames, fps, audio, metadata, _with_quality(X264, quality))
+    except BaseException:                                      # a half file would pass for a video
+        if os.path.exists(path):
+            os.remove(path)
+        raise
     if why:                                                    # the video is saved either way; never lose a generation to the encoder
         log.once("save_nvenc", log.ALERT, "FunUI Save Video", f"{why}. Saved as H.264 on the CPU instead.")
     return "H.264 on libx264 (CPU, all cores)"

@@ -157,7 +157,13 @@ export function chat(app, own) {
       const answer = await askEdit(ev);
       if (answer === null) return;                                  // no answer in time: the server tells the model so itself
       let why = "";
-      try { if (answer && sl && app.pipeline) await app.pipeline.save({ inputs: { [sl.id]: { [ev.field]: ev.new } } }); } catch (err) { why = String((err && err.message) || "saving failed"); }       // the model is told what really happened, never left waiting
+      try {
+        if (answer && sl && app.pipeline) {
+          await app.pipeline.save({ inputs: { [sl.id]: { [ev.field]: ev.new } } });
+          const bad = ((app.pipeline.saveNotes && app.pipeline.saveNotes()) || []).find((n) => /^could not save/i.test(String(n)));       // save() reports a failure as a note, it does not throw
+          if (bad) why = String(bad);
+        }
+      } catch (err) { why = String((err && err.message) || "saving failed"); }       // the model is told what really happened, never left waiting
       await app.api.enhancerEditDecision(ev.id, answer, why).catch(() => {});
     };
     const shown = () => (p.project.scenes || []).find((s) => s.id === app.selection.focus && isGenerative(s)) || (p.project.scenes || []).find(isGenerative);
