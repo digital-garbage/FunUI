@@ -7,6 +7,7 @@ in-process. Nothing here knows about aiohttp or the page.
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import socket
 import threading
@@ -274,15 +275,17 @@ def describe_comfy(client, port: int, stats: dict | None) -> Comfy:
         found.pid = int(pid)
         _c, out, _e = run(client, f"readlink /proc/{pid}/exe; readlink /proc/{pid}/cwd")
         lines = out.splitlines()
-        found.exe = lines[0] if lines else ""
+        found.exe = lines[0] if lines else ""             # a venv's python links to the base one: the path it was started by is the one with ComfyUI's packages
         found.cwd = lines[1] if len(lines) > 1 else ""
         _c, raw, _e = run(client, f"cat /proc/{pid}/cmdline", raw=True)
-        found.argv = tuple(x.decode("utf-8", "replace") for x in raw.split(b"\0") if x)
+        found.argv = tuple(x.decode("utf-8", "replace") for x in (raw[:-1] if raw.endswith(b"\0") else raw).split(b"\0")) if raw else ()      # an empty argument stays: it is the value of a flag
         _c, raw, _e = run(client, f"cat /proc/{pid}/environ", raw=True)
         found.env = tuple(x.decode("utf-8", "replace") for x in raw.split(b"\0") if b"=" in x)
+        if found.argv and found.argv[0].startswith("/") and os.path.basename(found.argv[0]).startswith("python"):
+            found.exe = found.argv[0]
         if not found.folder and found.argv:
             main = next((a for a in found.argv if a.endswith("main.py")), "")
-            if main:
+            if main and (main.startswith("/") or found.cwd):
                 found.folder = str(Path(main if main.startswith("/") else f"{found.cwd}/{main}").parent)
     return found
 
@@ -346,6 +349,10 @@ def restart_comfy(client, comfy: Comfy, say, wait: float = 120):
               f"cd {q(comfy.cwd)} && . ./{envfile} > funui_restart.log 2>&1 < /dev/null")
     run(client, f"setsid nohup sh -c {q(script)} > /dev/null 2>&1 < /dev/null &", timeout=20)
     end = time.time() + wait
+    while time.time() < end:                    # the old one must be gone first: while it shuts down it still answers on the port
+        if "alive" not in run(client, f"kill -0 {comfy.pid} 2>/dev/null && echo alive", timeout=20)[1]:
+            break
+        time.sleep(1)
     while time.time() < end:
         if comfy.port in comfy_ports(client, [comfy.port]):
             return

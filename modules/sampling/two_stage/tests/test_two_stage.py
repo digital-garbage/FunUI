@@ -512,3 +512,10 @@ def test_a_full_size_scheduler_with_another_step_count_is_said_and_the_first_cur
     second = torch.tensor([0.8, 0.3, 0.0])
     out = stages.second_schedule(None, "ddim_uniform", torch.tensor([1.0, 0.9, 0.7, 0.3, 0.0]), 2, second)
     assert out.tolist() == second.tolist() and any("another number of steps" in m for m in said)
+
+
+def test_the_whole_range_follows_the_device_of_the_sigmas():
+    import torch
+    from .. import stages
+    out = stages.whole_range(torch.linspace(1, 0, 8, device="meta"), 5)
+    assert out.device.type == "meta" and out.shape[0] == 6

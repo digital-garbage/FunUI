@@ -227,7 +227,8 @@ def whole_range(sigmas, steps):
     at = torch.linspace(0, total, steps + 1, dtype=torch.float64)
     lo = at.floor().long().clamp(max=total)
     hi = (lo + 1).clamp(max=total)
-    frac = (at - lo).to(sigmas.dtype)
+    frac = (at - lo).to(device=sigmas.device, dtype=sigmas.dtype)
+    lo, hi = lo.to(sigmas.device), hi.to(sigmas.device)
     return sigmas[lo] * (1 - frac) + sigmas[hi] * frac
 
 

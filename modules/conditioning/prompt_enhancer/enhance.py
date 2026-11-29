@@ -282,6 +282,7 @@ def _rating_of(kept, i, pending, pending_scene) -> str:
     scene = str(kept[i].get("scene") or "")
     if pending_scene and scene and scene == str(pending_scene) and not any(str(n.get("scene") or "") == scene for n in kept[i + 1:] if n.get("kind") != "chat"):
         return str(pending or "").strip()            # the newest rating of the latest answer of the scene wins over an older one
+    found = ""
     for n in kept[i + 1:]:
         if n.get("kind") == "chat":
             continue
@@ -291,9 +292,11 @@ def _rating_of(kept, i, pending, pending_scene) -> str:
                 return str(n.get("rating") or "").strip()
             continue
         if scene and said == scene:
-            return str(n.get("rating") or "").strip()
-        if scene and str(n.get("scene") or "") == scene:      # a newer answer of the same scene stands for it
-            return ""
+            found = str(n.get("rating") or "").strip()        # the newest one up to the scene's next answer wins
+        if scene and str(n.get("scene") or "") == scene:      # a newer answer of the same scene stands for it from here on
+            return found
+    if found:
+        return found
     if pending_scene:
         return str(pending or "").strip() if scene and scene == str(pending_scene) else ""
     return str(pending or "").strip() if not any(n.get("kind") != "chat" for n in kept[i + 1:]) else ""
@@ -357,7 +360,9 @@ def rating_targets(turns) -> dict:
         if isinstance(t, dict) and t.get("kind") != "chat":
             if t.get("rating") and last:
                 said = str(t.get("rated_scene") or "")
-                out[i] = next((j for j in reversed(last) if str(turns[j].get("scene") or "") == said), last[-1]) if said else last[-1]
+                j = next((j for j in reversed(last) if str(turns[j].get("scene") or "") == said), None) if said else last[-1]
+                if j is not None:                                  # the scene it names may be gone (folded into a summary): then there is no answer to put it beside
+                    out[i] = j
             last.append(i)
     return out
 
@@ -387,7 +392,7 @@ def transcript(turns, cut) -> str:
     aside = {}
     for i in away:
         aside.setdefault(targets[i], []).append(turns[i]["rating"])
-    return "\n\n".join(compact_turn({**t, "rating_here": i not in away}, cut, aside.get(i, ())) for i, t in enumerate(turns))
+    return "\n\n".join(compact_turn({**t, "rating_here": (i in targets and i not in away) or not any(u.get("kind") != "chat" for u in turns[:i])}, cut, aside.get(i, ())) for i, t in enumerate(turns))
 
 
 def compact(clip, summary, turns, prompts=None, macros=None, **sampling):
@@ -671,8 +676,7 @@ def enhance(clip, text, *, system="", reference_text="", chat="", style="default
         system += "\n\n" + pick(prompts, "turns_prompt")
         if not rounds and str(convo.get("pending_rating") or "").strip():
             user = str(convo["pending_rating"]).strip() + "\n\n" + user          # its answer was just folded into the summary: the rating still reaches the model
-        if rounds:
-            user = "NEW REQUEST:\n" + user                                  # the label marks the last turn as the one to answer, whatever the earlier turns asked
+        user = "NEW REQUEST:\n" + user                                      # the label marks the last turn as the one to answer, whatever the earlier turns asked
         if str(convo.get("summary") or "").strip():
             system += "\n\nSUMMARY OF THE CONVERSATION SO FAR:\n" + str(convo["summary"]).strip()
     elif history:

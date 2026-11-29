@@ -1168,3 +1168,17 @@ def test_the_note_takers_transcript_puts_a_rating_beside_the_answer_it_is_about(
     assert text.index("A1") < text.index(bad) < text.index("B1")           # after the answer it rates, not before the next one
     near = [{"request": "x", "reply": "A1", "scene": "x"}, {"request": "y", "reply": "B1", "scene": "y", "rating": bad, "rated_scene": "x"}]
     assert en.transcript(near, lambda v: str(v)).index(bad) < en.transcript(near, lambda v: str(v)).index("B1")      # the answer right before: the usual place
+
+
+def test_a_newer_rating_of_a_scene_replaces_the_older_one_in_the_history():
+    from .. import enhance as en
+    liked, bad = "User rated this enhanced prompt as: Liked", "User rated this enhanced prompt as: Disliked"
+    turns = [{"request": "a", "reply": "A1", "scene": "s1"}, {"request": "b", "reply": "B1", "scene": "s2", "rating": liked, "rated_scene": "s1"},
+             {"request": "a", "reply": "A2", "scene": "s1", "rating": bad, "rated_scene": "s1"}]
+    assert [r for _, r in en.shown_turns(turns)][0] == "A1\n" + bad
+
+
+def test_a_rating_of_a_scene_that_is_no_longer_in_the_turns_is_not_put_beside_another_answer():
+    from .. import enhance as en
+    text = en.transcript([{"request": "p", "reply": "P1", "scene": "p"}, {"request": "x", "reply": "X1", "scene": "x", "rating": "RATE", "rated_scene": "w"}], lambda v: str(v))
+    assert "RATE" not in text
