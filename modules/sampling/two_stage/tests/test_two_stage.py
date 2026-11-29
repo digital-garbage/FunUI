@@ -447,3 +447,57 @@ def test_an_ltx_upscaler_picked_on_another_model_says_so_and_is_not_run(model, m
     monkeypatch.setattr(stages.log, "warning", lambda title, msg: said.append(msg))
     _run(model, {"enabled": True, "size": 0.5, "steps": 2, "resize": "upscaler", "upscaler": "ltx-x2.safetensors"})
     assert any("made for LTX" in m for m in said)
+
+
+def test_the_full_size_count_is_the_count_set_even_when_the_finishing_stage_has_more_steps_than_the_schedule(model):
+    sigmas = (1.0, 0.9, 0.7, 0.3, 0.0)                                      # 4 steps
+    for first, refine in [(2, 4), (4, 4), (2, 6)]:
+        note, _out, calls = _run(model, {"enabled": True, "size": 0.5, "steps": first, "finish_first": True, "refine_steps": refine, "back_up": 0.0}, sigmas=sigmas)
+        assert calls == [(4, 4)] * first + [(8, 8)] * refine, (first, refine, calls)
+        assert f"then {refine} at the full" in note
+
+
+def test_a_start_level_that_is_not_used_as_set_is_said(model, monkeypatch):
+    from modules.sampling.two_stage import stages
+    said = []
+    monkeypatch.setattr(stages.log, "once", lambda key, level, title, text: said.append(text))
+    base = {"enabled": True, "size": 0.5, "steps": 2, "back_up": 0.5}
+    _run(model, {**base, "start_sigma": 0.6})                               # below where the first stage stopped (0.70)
+    assert any("start level 0.6 not used" in m and "back-up" in m for m in said), said
+    said.clear()
+    _run(model, {**base, "start_sigma": 0.95, "back_up": 0.0})              # capped short of the previous step
+    assert any("start level 0.95 not used" in m and "just short" in m for m in said), said
+    said.clear()
+    _run(model, {**base, "start_sigma": 0.8})                               # used as set: nothing to say
+    assert not said, said
+
+
+def test_an_h3_upscaler_on_an_ltx_run_is_refused_before_stage_one_not_after(model, monkeypatch):
+    from modules.sampling.two_stage import stages
+    monkeypatch.setattr(stages, "takes_picture", lambda guider: True)       # an LTX model
+    monkeypatch.setattr(stages, "_upscaler", lambda name: __import__("types").SimpleNamespace(model=type("H3LatentResizer3D", (), {})()))
+    said = []
+    monkeypatch.setattr(stages.log, "warning", lambda title, msg: said.append(msg))
+    _n, out, calls = _run(model, {"enabled": True, "size": 0.5, "steps": 2, "resize": "upscaler", "upscaler": "h3-x2.safetensors"})
+    assert any("not made for LTX" in m for m in said), said
+    assert calls == [(4, 4), (4, 4), (8, 8), (8, 8)] and torch.isfinite(out.unbind()[0]).all()
+
+
+def test_an_upscaler_that_fails_on_the_latent_does_not_lose_the_run(monkeypatch):
+    from modules.sampling.two_stage import stages
+    import modules.latent.second_pass.nodes as sp
+    monkeypatch.setattr(sp, "run_upscaler", lambda up, video, ratio: (_ for _ in ()).throw(ValueError("statistics are 24-channel and the latent is 128-channel")))
+    said = []
+    monkeypatch.setattr(stages.log, "warning", lambda title, msg: said.append(msg))
+    out = stages.enlarge(torch.zeros(1, 24, 2, 4, 4), 8, 8, upscaler=__import__("types").SimpleNamespace(model=object()))
+    assert out.shape[-2:] == (8, 8) and any("bicubic instead" in m for m in said)
+
+
+def test_guide_frames_skipping_two_stages_is_a_warning_not_a_quiet_line(model, monkeypatch):
+    from modules.sampling.two_stage import stages
+    monkeypatch.setattr(stages, "_why_not", lambda *a: "the shot has guide frames placed on the full picture")
+    said = []
+    monkeypatch.setattr(stages.log, "once", lambda key, level, title, text: said.append((level, text)))
+    _n, _o, calls = _run(model, {"enabled": True, "size": 0.5, "steps": 2})
+    assert said and said[0][0] == stages.log.WARNING and "guide frames" in said[0][1]
+    assert calls == [(8, 8)] * 4                                            # the run went on at full size

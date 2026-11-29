@@ -197,10 +197,14 @@ def enlarge(video, h, w, upscaler=None, method="bicubic"):
     if is_ltx_upscaler(upscaler):
         try:
             return resize_video(run_ltx_upscaler(upscaler, video), h, w)         # always 2x; trimmed to the exact grid
-        except RuntimeError as e:                                                # a run is not lost over the upscaler
+        except (RuntimeError, ValueError) as e:                                  # a run is not lost over the upscaler
             log.warning(TITLE, f"latent upscaler not used, bicubic instead: {e}")
             return resize_video(video, h, w)
-    return resize_video(run_upscaler(upscaler, video, ratio), h, w)
+    try:
+        return resize_video(run_upscaler(upscaler, video, ratio), h, w)
+    except (RuntimeError, ValueError) as e:                                      # e.g. an upscaler made for another latent size
+        log.warning(TITLE, f"latent upscaler not used, bicubic instead: {e}")
+        return resize_video(video, h, w)
 
 
 def make_wrapper(size, steps, resize=None, method="bicubic", back_up=0.0, sampler2=None, scheduler2=None, start_sigma=0.0, refine=0, finish=False):
@@ -231,7 +235,7 @@ def backed_up(sigmas, steps, amount, start=0.0):
     """The schedule for the full-size stage. The hand-over starts `amount` of the way from the cut back to the sigma
     before it: the enlarged guess gets more fresh noise, and the model is told the true noise level it now sees.
     `start` > 0 names that noise level directly (a LoRA trained to begin at 0.6 gets 0.6) and wins over `amount`; a level
-    below where the first stage stopped cannot take noise away, so it leaves the schedule as it is."""
+    below where the first stage stopped cannot take noise away, so the back-up amount is used instead."""
     second = sigmas[steps:].clone()
     if start and float(start) > float(second[0]):
         top = float(second[0]) + 0.95 * (float(sigmas[steps - 1]) - float(second[0])) if steps >= 1 else float(sigmas[0])
@@ -285,6 +289,8 @@ def _staged(original, guider, size, steps, resize, method, back_up, sampler2, sc
     # the whole schedule (a finished small video) and the full size runs the last `refine` steps of it.
     if refine and not finish:
         sigmas = whole_range(sigmas, steps + int(refine))
+    elif refine and finish and int(refine) >= len(sigmas) - 1:
+        sigmas = whole_range(sigmas, int(refine) + 1)       # the full size takes the last `refine` steps of the schedule: it needs one more step than that
     total = len(sigmas) - 1
     cut = max(1, total - int(refine)) if refine and finish else steps
     why = _why_not(guider, latent_image, denoise_mask, sigmas, latent_shapes, cut)
@@ -294,7 +300,7 @@ def _staged(original, guider, size, steps, resize, method, back_up, sampler2, sc
         if (h1, w1) == (h, w):
             why = "the first stage would be as large as the full picture"
     if why is not None:
-        log.once(f"two_stage:{why}", log.INFO, TITLE, f"not used this time: {why}")
+        log.once(f"two_stage:{why}", log.WARNING if "guide frames" in why else log.INFO, TITLE, f"not used this time: {why}")
         if guider.model_patcher.get_attachment(dit_hooks.STAGE_PATCHES):
             log.alert(TITLE, f"not used this time ({why}), so the LoRAs meant for one stage are not applied")
         return run(*args, **kwargs)
@@ -316,6 +322,12 @@ def _staged(original, guider, size, steps, resize, method, back_up, sampler2, sc
         small_image, _ = comfy.utils.pack_latents(
             (torch.zeros(*latent_shapes[0][:3], h1, w1, dtype=latent_image.dtype, device=latent_image.device), audio_zero))
     first, second = (whole_range(sigmas, steps) if finish and refine else sigmas[:steps + 1]), backed_up(sigmas, cut, back_up, start_sigma)
+    if start_sigma and abs(float(second[0]) - float(start_sigma)) > 1e-4:
+        stop = float(sigmas[cut])
+        log.once(f"two_stage:start:{start_sigma}:{stop:.3f}", log.WARNING, TITLE,
+                 f"start level {float(start_sigma):g} not used as set: the first stage stops at {stop:.2f}, so " +
+                 (f"a level below it cannot take noise away and the full size starts at {float(second[0]):.2f} from the back-up setting" if float(start_sigma) <= stop
+                  else f"the full size starts at {float(second[0]):.2f}, just short of the previous step's own level"))
     if scheduler2:
         second = second_schedule(guider.model_patcher.get_model_object("model_sampling"), scheduler2, sigmas, cut, second)
     sampler_two = sampler
@@ -343,6 +355,9 @@ def _staged(original, guider, size, steps, resize, method, back_up, sampler2, sc
             upscaler = _upscaler(resize)
             if is_ltx_upscaler(upscaler) and not takes_picture(guider):         # takes_picture: the model is an LTX one
                 log.warning(TITLE, f"latent upscaler not used, bicubic instead: {resize} is made for LTX, and this model is not LTX; pick the upscaler made for it")
+                upscaler = None
+            elif takes_picture(guider) and not is_ltx_upscaler(upscaler):
+                log.warning(TITLE, f"latent upscaler not used, bicubic instead: {resize} is not made for LTX, and this model is; pick an upscaler made for LTX")
                 upscaler = None
         except Exception as e:                      # noqa: BLE001 -- a missing file must not lose the run
             log.warning(TITLE, f"latent upscaler not used, bicubic instead: {e}")

@@ -56,6 +56,7 @@ class FunUIVAELoader(io.ComfyNode):
     @classmethod
     def execute(cls, vae_name: str, dtype: str, decode_vae_name: str = "None") -> io.NodeOutput:
         vae = cls._load(vae_name, dtype)
+        latent_stats.remember(vae)             # LTX's latent upscaler needs the main video VAE's tables (Two stages), never the decode VAE's
         status = f"{vae_name} loaded as {dtype}"
         if decode_vae_name and decode_vae_name != "None":
             # Rides on the VAE object: the decode node prefers it, everything else (encoding) uses this VAE.
@@ -79,6 +80,5 @@ class FunUIVAELoader(io.ComfyNode):
             keys = sorted(state_dict)
             raise RuntimeError(f"ComfyUI did not recognise {vae_name} as a VAE ({len(keys)} weights, first keys: "
                                f"{', '.join(keys[:6])}; header: {sorted(metadata or {})[:6]})")
-        latent_stats.remember(vae)             # LTX's latent upscaler needs the video VAE's tables (Two stages)
         log.info("FunUI VAE Loader", f"{vae_name} loaded as {dtype}")
         return vae
