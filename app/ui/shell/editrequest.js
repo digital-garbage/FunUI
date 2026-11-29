@@ -16,7 +16,7 @@ export function askEdit(request, signal) {
   const label = RULE_LABELS[request.field] || request.field;
   return new Promise((resolve) => {
     let settled = false;
-    const late = setTimeout(() => done(null), 590000);          // the server stops waiting after ten minutes and tells the model nothing changed: a later Allow must not change it
+    const late = setTimeout(() => done(null), Math.max(1, Number.isFinite(request.left) ? request.left - 10 : 590) * 1000);          // the server stops waiting after ten minutes and tells the model nothing changed: a later Allow must not change it
     const done = (yes) => { if (settled) return; settled = true; clearTimeout(late); win.close("answered"); resolve(yes); };
     const no = c.button.md({ label: "Disallow", tone: "ghost", onClick: () => done(false) }), yes = c.button.md({ label: "Allow", tone: "primary", onClick: () => done(true) });
     const win = c.modal.generic({ title: "Allow changes to system prompt?", subtitle: `${label}${request.reason ? `: ${request.reason}` : ""}`, size: "lg", closeOnOutside: false, closeOnEsc: false,

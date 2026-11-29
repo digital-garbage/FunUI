@@ -173,17 +173,7 @@ def _write(path, frames, fps, audio, metadata, codec):
         if audio is not None:                                  # both tracks before the first write: the header is fixed then
             rate, wave = int(audio["sample_rate"]), audio["waveform"]
             wave = wave[0, :, :int(rate * len(frames) / fps + 0.999)].float().cpu().contiguous().numpy()
-            if wave.shape[0] > 2:                              # 4 or 6 channels: AAC here takes two; the left and right sides are mixed down
-                if wave.shape[0] == 6:                         # front left, front right, centre, low frequency (dropped), back left, back right
-                    left, right = wave[0] + 0.707 * wave[2] + 0.707 * wave[4], wave[1] + 0.707 * wave[2] + 0.707 * wave[5]
-                    wave = np.stack([left, right])
-                elif wave.shape[0] == 4:                       # front left, front right, back left, back right
-                    wave = np.stack([wave[0] + 0.707 * wave[2], wave[1] + 0.707 * wave[3]])
-                else:                                          # any other count: the even channels on the left, the odd ones on the right
-                    wave = np.stack([wave[0::2].mean(axis=0), wave[1::2].mean(axis=0)])
-                peak = float(np.abs(wave).max()) if wave.size else 0.0
-                if peak > 1.0:                                 # the mix can pass full scale: it is brought back, never clipped
-                    wave = wave / peak
+            wave = mixdown(wave)
             layout = {1: "mono", 2: "stereo"}.get(wave.shape[0], "stereo")
             sound = out.add_stream("aac", rate=rate, layout=layout)
         for frame in frames:
@@ -194,6 +184,21 @@ def _write(path, frames, fps, audio, metadata, codec):
             chunk.sample_rate, chunk.pts = rate, 0
             out.mux(sound.encode(chunk))
             out.mux(sound.encode(None))
+
+
+def mixdown(wave):
+    """The sound as AAC takes it here: mono or stereo, never past full scale. `wave`: float [channels, samples]. 4 or 6 channels are mixed down
+    (6: front left, front right, centre, low frequency, back left, back right; the centre and the back go in at 0.707, the low frequency at 0.5).
+    A mix that passes full scale is brought back as a whole, so its balance stays and nothing is clipped."""
+    if wave.shape[0] > 2:
+        if wave.shape[0] == 6:
+            wave = np.stack([wave[0] + 0.707 * wave[2] + 0.5 * wave[3] + 0.707 * wave[4], wave[1] + 0.707 * wave[2] + 0.5 * wave[3] + 0.707 * wave[5]])
+        elif wave.shape[0] == 4:
+            wave = np.stack([wave[0] + 0.707 * wave[2], wave[1] + 0.707 * wave[3]])
+        else:                                              # any other count: the even channels on the left, the odd ones on the right
+            wave = np.stack([wave[0::2].mean(axis=0), wave[1::2].mean(axis=0)])
+    peak = float(np.abs(wave).max()) if wave.size else 0.0
+    return np.ascontiguousarray(wave / peak if peak > 1.0 else wave, dtype=np.float32)
 
 
 def encode(path, frames, fps, audio=None, metadata=None, encoder="auto", codec="h264", quality="high"):

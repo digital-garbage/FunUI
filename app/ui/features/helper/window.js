@@ -89,6 +89,17 @@ export async function inputsOf(app) {
 }
 
 /** Make an allowed change in the project. -> a short plain line saying what was done (or why not). */
+/** The note of a pipeline save that failed, as the text of a change that did not happen ("" when the write went through). save() reports a failure as a note, it does not throw. */
+export function saveFailed(ps) {
+  const bad = ((ps && ps.saveNotes && ps.saveNotes()) || []).find((n) => /^could not save/i.test(String(n)));
+  return bad ? `Not changed: ${bad}` : "";
+}
+
+/** Whether the text an applied change returned says it did not happen. Each failure text starts with its own words; model-typed text inside a good result never counts. */
+export function actionFailed(result) {
+  return /^(not done|no such|unknown change|that action is not|that scene cannot|the story was not changed|story not changed|cut words not saved|shortcut not saved|not changed|not saved|changed \d+ of \d+)/i.test(String(result));
+}
+
 export function applyAction(project, ev, ps, api, app) {
   const a = ev.args || {}, n = (project.project.scenes || []).length;
   const secs = (pr, sc, s) => snapFrames(s * effFps(sc, pr));
@@ -202,7 +213,7 @@ export function applyAction(project, ev, ps, api, app) {
   if (ev.tool === "set_node_inputs" && ps) {
     const inputs = {};
     for (const x of a.changes || []) (inputs[x.slot] ||= {})[x.input] = x.value;
-    return Promise.resolve(ps.save({ inputs })).then(() => `Changed ${(a.changes || []).length} pipeline input(s)`);
+    return Promise.resolve(ps.save({ inputs })).then(() => saveFailed(ps) || `Changed ${(a.changes || []).length} pipeline input(s)`);
   }
   if (ev.tool === "apply_preset" && ps && ev.preset) {
     return Promise.resolve(ps.restore({ slots: ev.preset.slots, removed: [], unwired: {} })).then((r) => {
@@ -216,8 +227,7 @@ export function applyAction(project, ev, ps, api, app) {
     const spec = (ps.modulesById()[a.module] || { settings: {} }).settings[a.setting];
     if (!spec) return "no such setting";
     const blocks = ps.blocks && ps.blocks(), value = spec.model_blocks && typeof a.value === "string" ? clampBlocks(a.value, blocks) : a.value;
-    ps.setModuleValue(a.module, a.setting, value);
-    return `${a.title || a.module}: ${a.label || a.setting} set to ${value}`;
+    return Promise.resolve(ps.setModuleValue(a.module, a.setting, value)).then(() => saveFailed(ps) || `${a.title || a.module}: ${a.label || a.setting} set to ${value}`);
   }
   if (ev.tool === "set_clip_length" && typeof a.seconds === "number" && a.seconds > 0) {
     project.edit((pr) => { pr.num_frames_per_scene = snapFrames(a.seconds * (Number(pr.frame_rate) || 25)); return true; });
@@ -230,7 +240,7 @@ export function applyAction(project, ev, ps, api, app) {
 export function askAction(ev, signal) {
   return new Promise((resolve) => {
     let settled = false;
-    const late = setTimeout(() => done(null), 590000);          // the server stops waiting after ten minutes and tells the model nothing changed: a later Allow must not change it
+    const late = setTimeout(() => done(null), Math.max(1, Number.isFinite(ev.left) ? ev.left - 10 : 590) * 1000);          // the server stops waiting after ten minutes and tells the model nothing changed: a later Allow must not change it
     const done = (yes) => { if (settled) return; settled = true; clearTimeout(late); win.close("answered"); resolve(yes); };
     const no = c.button.md({ label: "Disallow", tone: "ghost", onClick: () => done(false) }), yes = c.button.md({ label: "Allow", tone: "primary", onClick: () => done(true) });
     const win = c.modal.generic({ title: "Allow the helper to change the project?", subtitle: ev.reason || "", size: "md", closeOnOutside: false, closeOnEsc: false,
@@ -350,8 +360,8 @@ export function openHelper(app, origin) {
         try {
           if (yes && sl && app.pipeline) {
             await app.pipeline.save({ inputs: { [sl.id]: { [ev.field]: ev.new } } });
-            const bad = ((app.pipeline.saveNotes && app.pipeline.saveNotes()) || []).find((n) => /^could not save/i.test(String(n)));       // save() reports a failure as a note, it does not throw
-            if (bad) { saved = false; why = String(bad); }
+            const bad = saveFailed(app.pipeline);
+            if (bad) { saved = false; why = bad.replace(/^Not changed: /, ""); }
           }
         } catch (err) { saved = false; why = String((err && err.message) || "saving failed"); }       // the answer below must go out either way
         turn.done.push(answer === null ? `No answer in time: ${ev.field} not changed` : saved ? `Saved the system prompt: ${ev.field}` : (yes ? `Not saved: ${ev.field}` : `Refused: change to ${ev.field}`));
@@ -369,7 +379,7 @@ export function openHelper(app, origin) {
         catch (err) { result = `Not done: ${ev.summary} (${err && err.message ? err.message : "it failed"})`; }       // the answer below must go out, or the request waits ten minutes
         turn.done.push(result);
         paint();
-        const failed = yes && /(not done|no such|unknown change|that action is not|cannot be cut|not changed|not saved|changed \d+ of \d+)/i.test(String(result));
+        const failed = yes && actionFailed(result);
         const sent = answer !== null ? await app.api.enhancerEditDecision(ev.id, yes, failed ? String(result) : "").catch(() => null) : null;
         if (sent && sent.ok === false && yes && !failed) { turn.done.push("The Helper had already stopped waiting for that answer, but the change was made."); paint(); }        // the model is told what really happened (no answer at all: the server says so itself)
       })();

@@ -851,3 +851,23 @@ test("nothing is cleared while a module failed to load: it may be back next time
   await PS.adopt([{ id: "gen", node: "Gen", inputs: { steps: 8, settings: JSON.stringify({ lost_for_now: { a: 1 } }) } }]);
   assert.ok("lost_for_now" in JSON.parse(PS.slots().find((s) => s.id === "gen").inputs.settings));
 });
+
+test("an edit queued behind a write in flight answers after the write that carries it, with that write's notes", async () => {
+  const PS = load([], { delay: 30 });
+  await PS.ensureLoaded();
+  const orig = lastApi.editPipeline;
+  let n = 0;
+  lastApi.editPipeline = async (body) => { n += 1; const r = await orig(body); if (n === 2) throw new Error("network down"); return r; };
+  const first = PS.save({ inputs: { gen: { steps: 3 } } });
+  let queued = false;
+  const second = PS.save({ inputs: { gen: { steps: 4 } } }).then(() => { queued = true; });
+  await Promise.resolve();
+  assert.strictEqual(queued, false, "not answered before its own write");
+  await Promise.all([first, second]);
+  assert.deepStrictEqual(PS.saveNotes(), ["Could not save: network down"], "its own write failed: the caller can see it");
+  lastApi.editPipeline = orig;
+  const a = PS.save({ inputs: { gen: { steps: 5 } } }), b = PS.save({ inputs: { gen: { steps: 6 } } });
+  await Promise.all([a, b]);
+  assert.deepStrictEqual(PS.saveNotes(), [], "an old failure is not told again once a write went through");
+  assert.strictEqual(PS.slots().find((s) => s.id === "gen").inputs.steps, 6);
+});

@@ -464,6 +464,24 @@ def test_a_run_that_cannot_be_resumed_says_why(run_env):
     assert jobs.snapshot()["state"] == "error"
 
 
+def test_carrying_on_a_run_that_was_stopped_says_its_state_is_gone(run_env, monkeypatch):
+    from modules.training.lora import jobs as j, train
+    _, jobs = run_env
+    real = j.step
+
+    def press(loss, seconds=None):
+        real(loss, seconds)
+        j.request_pause()
+    monkeypatch.setattr(j, "step", press)
+    train.run(tiny_h3_patcher(), FakeClip(), FakeVae(), FakeAudioVae(), "tiny", settings(steps=6))
+    run = jobs.snapshot()["run"]
+    assert j.request_stop() and jobs.snapshot()["state"] == "stopped"
+    monkeypatch.setattr(j, "step", real)
+    train.discard(run, "tiny")                         # what Stop does with a run that is over
+    with pytest.raises(ValueError, match="saved state is gone"):
+        train.run(tiny_h3_patcher(), FakeClip(), FakeVae(), FakeAudioVae(), "tiny", settings(steps=6, resume=run))
+
+
 def test_a_second_request_to_carry_on_a_finished_run_is_ignored(run_env):
     from modules.training.lora import train
     _, jobs = run_env

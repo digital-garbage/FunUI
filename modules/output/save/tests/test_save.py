@@ -419,6 +419,22 @@ def test_a_six_channel_soundtrack_is_saved_as_stereo(tmp_path):
     assert path.stat().st_size > 1000
 
 
+def test_the_mixdown_keeps_the_low_frequency_channel_and_never_passes_full_scale():
+    from .. import nodes
+    lfe = np.zeros((6, 100), dtype=np.float32)
+    lfe[3] = 0.8
+    out = nodes.mixdown(lfe)
+    assert out.shape == (2, 100) and np.allclose(out, 0.4), "a track that is only low frequency is not silent"
+    loud = np.full((6, 100), 0.9, dtype=np.float32)
+    out = nodes.mixdown(loud)
+    assert out.shape == (2, 100) and np.isclose(np.abs(out).max(), 1.0) and np.allclose(out[0], out[1])
+    stereo = np.stack([np.full(100, 1.3), np.full(100, 0.65)]).astype(np.float32)
+    out = nodes.mixdown(stereo)
+    assert np.isclose(np.abs(out).max(), 1.0) and np.isclose(out[1, 0] / out[0, 0], 0.5), "stereo over full scale is scaled, not clipped, and keeps its balance"
+    quiet = np.full((2, 10), 0.3, dtype=np.float32)
+    assert np.array_equal(nodes.mixdown(quiet), quiet)
+
+
 def test_a_failed_cpu_write_leaves_no_half_file(tmp_path, monkeypatch):
     import torch
     from modules.output.save import nodes

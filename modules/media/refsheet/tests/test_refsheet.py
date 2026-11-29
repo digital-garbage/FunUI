@@ -112,3 +112,10 @@ def test_the_route_saves_the_sheet_to_the_bin_and_names_pictures_it_could_not_re
 def test_a_video_or_sound_in_a_slot_is_an_empty_slot(store):
     vid = media.save_upload("clip.mp4", b"not really a video")["id"]
     assert refsheet._open(vid) is None
+
+
+def test_a_see_through_picture_shows_white_where_it_is_see_through():
+    img = Image.new("RGBA", (40, 40), (255, 0, 0, 0))
+    img.paste((0, 0, 255, 255), (0, 0, 20, 40))
+    got = sheet.cover(img, (40, 40))
+    assert got.getpixel((30, 20)) == (255, 255, 255) and got.getpixel((5, 20)) == (0, 0, 255)

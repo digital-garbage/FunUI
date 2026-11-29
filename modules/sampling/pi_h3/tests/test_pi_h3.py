@@ -243,6 +243,9 @@ def test_a_second_pass_does_not_wrap_the_dwd_hook_twice(pih3, folder):
     again = model.clone()
     patching.strip(again, "funui.")
     _install(pih3, again, "pi_h3_2step_dwd_adapter.safetensors")
+    from comfy.patcher_extension import WrappersMP
+    ours = [k for k in again.wrappers.get(WrappersMP.OUTER_SAMPLE, {}) if str(k).endswith(".dwd")]
+    assert len(ours) == 1, f"the hook is on the model once, not {len(ours)} times"
     out = _sample_nested(again)
     from modules.sampling.pi_h3 import dwd
     assert dwd.take(out.unbind()[0]) is not None

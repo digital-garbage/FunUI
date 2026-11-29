@@ -116,3 +116,21 @@ def test_a_helper_request_goes_on_when_the_page_goes_away_and_the_next_page_foll
             assert (await again.json()) == {"running": False}               # its end was seen: nothing more to follow
     aio.run(scenario())
     jobs.JOBS.clear()
+
+
+def test_a_question_shown_again_carries_only_the_time_that_is_left_for_it(monkeypatch):
+    job = jobs.Job("h:4", "do it")
+    rules._DECISIONS["act-late"] = {"event": None, "allow": False}
+    try:
+        now = [1000.0]
+        monkeypatch.setattr(jobs.time, "time", lambda: now[0])
+        job.push({"kind": "action_request", "id": "act-late", "tool": "set_variable"})
+        now[0] += 60
+        loop = asyncio.new_event_loop()
+        try:
+            (ev,) = job.attach(loop, asyncio.Queue())
+        finally:
+            loop.close()
+        assert ev["left"] == rules.WAIT - 60 and "at" not in ev
+    finally:
+        rules._DECISIONS.pop("act-late", None)

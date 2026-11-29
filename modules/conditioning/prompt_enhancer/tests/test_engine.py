@@ -466,12 +466,13 @@ def test_a_rewrite_is_kept_in_live_as_it_forms_for_the_tabs_to_show(tiny):
 def test_a_loaded_model_stays_in_memory_across_requests_and_only_a_new_precision_loads_it_again(monkeypatch):
     from .. import engine as eng
     e = eng.Engine()
-    e.model, e.source, e.weights, e.precision = object(), "m", True, "auto"
+    first = e.model = object()
+    e.source, e.weights, e.precision = "m", True, "auto"
     e.load("m", "auto")
-    assert e.model is not None                                   # same model, same precision: nothing is read again
+    assert e.model is first                                      # same model, same precision: nothing is read again
     e.weights = False
     e.load("m", "bf16")
-    assert e.model is not None                                   # a model that is not a single fp8 file has no precision to change
+    assert e.model is first                                   # a model that is not a single fp8 file has no precision to change
 
 
 def test_a_tokenizer_carried_in_the_weights_file_is_written_out_when_the_folder_has_none(tmp_path):

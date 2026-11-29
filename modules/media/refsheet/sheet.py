@@ -32,7 +32,13 @@ def _fit(draw, text, font_px, width):
 
 def cover(img, size):
     """`img` cut to the shape of `size` from the middle, then resized to it."""
-    return ImageOps.fit(ImageOps.exif_transpose(img).convert("RGB"), size, Image.LANCZOS, centering=(0.5, 0.5))
+    img = ImageOps.exif_transpose(img)
+    if img.mode in ("RGBA", "LA", "PA") or "transparency" in img.info:        # the see-through parts show the white of the sheet, not black
+        img = img.convert("RGBA")
+        page = Image.new("RGBA", img.size, (255, 255, 255, 255))
+        page.alpha_composite(img)
+        img = page
+    return ImageOps.fit(img.convert("RGB"), size, Image.LANCZOS, centering=(0.5, 0.5))
 
 
 def check(rows, cols, shape, width, slots):

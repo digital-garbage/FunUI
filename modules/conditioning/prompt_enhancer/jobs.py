@@ -24,7 +24,7 @@ class Job:
             if ev.get("kind") in ("thinking", "answer") and last and last.get("kind") == ev["kind"]:
                 last["text"] = str(last.get("text", "")) + str(ev.get("text", ""))
             else:
-                self.events.append(dict(ev))
+                self.events.append(dict(ev, at=time.time()) if ev.get("kind") in ("action_request", "edit_request") else dict(ev))
             over = sum(len(str(e.get("text", ""))) for e in self.events) - KEEP_CHARS
             for e in [e for e in self.events if e.get("kind") in ("thinking", "answer")]:        # the oldest writing goes first
                 if over <= 0:
@@ -47,6 +47,9 @@ class Job:
         from . import rules
         with self.lock:
             backlog = [dict(e) for e in self.events if e.get("kind") not in ("action_request", "edit_request") or e.get("id") in rules._DECISIONS]
+            for e in backlog:
+                if "at" in e:
+                    e["left"] = max(1.0, rules.WAIT - (time.time() - e.pop("at")))          # a question shown again has only what is left of the time the Helper waits
             if not self.done:
                 self.subs.append((loop, queue))
         return backlog

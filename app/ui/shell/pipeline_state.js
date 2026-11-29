@@ -116,6 +116,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   let saving = false;
   let shaping = 0;             // node changes (swap, add, remove, preset, import) asked for and not yet answered: counted from the ask
   let pending = false;
+  const waiters = [];                 // edits queued behind the write in flight, waiting for it
   let pendingBody = null;
   let saveNotes = [];
   // Optional nodes the server left out of the run because their module did not load: { slotId: { slot, node, keeps } }.
@@ -278,7 +279,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
     if (blocked()) return;
     placeInputs(body && body.inputs);
     pendingBody = mergeBodies(pendingBody, body);
-    if (saving) { pending = true; return; }
+    if (saving) { pending = true; return new Promise((resolve) => waiters.push(resolve)); }          // this edit rides on the write that follows: its answer comes after that write
     saving = true;
     do {
       pending = false;
@@ -319,6 +320,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
       }
     } while (pending);
     saving = false;
+    waiters.splice(0).forEach((resolve) => resolve());
   }
 
   // Edits already sent toward the server but not yet confirmed by a landed
@@ -542,6 +544,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
       refusedNow = [e && e.message ? e.message : String(e)];
     } finally {
       saving = false;
+      waiters.splice(0).forEach((resolve) => resolve());
     }
     if (refill || pending) await save({});              // the filled settings, or a value edit queued behind this one
     return { refused: refusedNow, notes: notesNow };   // notes: this edit's own (a node added but left unconnected), not a later save's
@@ -592,6 +595,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
       refusedNow = [e && e.message ? e.message : String(e)];
     } finally {
       saving = false;
+      waiters.splice(0).forEach((resolve) => resolve());
     }
     if (refill) await save({});
     return { refused: refusedNow };
@@ -728,7 +732,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
       if (Array.isArray(list)) unwired[id] = list.filter((x) => typeof x === "string");
     });
     groupEdits = {}; bypassEdits = {};
-    pendingBody = null; pending = false;
+    pendingBody = null; pending = false; waiters.splice(0).forEach((resolve) => resolve());
     for (let waited = 0; saving && waited < 10000; waited += 20) await new Promise((r) => setTimeout(r, 20));
     let unreachable = false, reasons = [];
     for (const extras of [true, false]) {
