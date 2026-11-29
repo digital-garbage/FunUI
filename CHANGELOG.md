@@ -4,6 +4,7 @@ What is new in each version, in plain words. Newest first.
 
 ## [Unreleased]
 
+- Enhancer engine: a thought is now cut as "going round in circles" only when the same stretch is written three times in a row, not when a line is merely quoted again (a model re-reading its instructions was cut mid-sentence).
 - Enhancer: a turn with no comment no longer gets a "(no comment)" line. The comment is attached only when there is one.
 - Ternary models: answers could be cut short because the server split the context window between four parallel slots. It now uses one slot with the whole window, and says so when the window is full.
 - Enhancer: the model is told that a chat message is only a chat: it reacts, acknowledges and may correct its notes, but does not rewrite anything.
