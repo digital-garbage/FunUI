@@ -26,3 +26,11 @@ test("a pipeline save that failed is told as a change that did not happen", asyn
 test("a change that left everything as it was is a failure to the model", () => {
   assert.equal(actionFailed("every scene already has them"), true);
 });
+
+test("a write the server refused, or a setting nothing accepts, is told as not changed", async () => {
+  const ps = { refusals: ["there is no such slot"], notes: [], writeRefusals() { return this.refusals; }, saveNotes() { return this.notes; }, save: async () => {} };
+  const out = await applyAction({ project: {} }, { tool: "set_node_inputs", args: { changes: [{ slot: "zz", input: "b", value: 1 }] } }, ps);
+  assert.equal(out, "Not changed: there is no such slot");
+  ps.refusals = []; ps.notes = ["nothing in this pipeline accepts module settings, so what is set in the panels will not be applied"];
+  assert.equal(actionFailed(await applyAction({ project: {} }, { tool: "set_node_inputs", args: { changes: [] } }, ps)), true);
+});

@@ -165,7 +165,7 @@ export function chat(app, own) {
           if (bad) why = String(bad);
         }
       } catch (err) { why = String((err && err.message) || "saving failed"); }       // the model is told what really happened, never left waiting
-      await app.api.enhancerEditDecision(ev.id, answer, why).catch(() => {});
+      await app.api.enhancerEditDecision(ev.id, answer, why).catch(() => c.toast.warn({ text: "The answer could not be sent to the Helper, so it does not know whether the change was made." }));
     };
     const shown = () => (p.project.scenes || []).find((s) => s.id === app.selection.focus && isGenerative(s)) || (p.project.scenes || []).find(isGenerative);
     const say = async () => {

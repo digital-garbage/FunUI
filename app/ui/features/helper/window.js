@@ -91,7 +91,9 @@ export async function inputsOf(app) {
 /** Make an allowed change in the project. -> a short plain line saying what was done (or why not). */
 /** The note of a pipeline save that failed, as the text of a change that did not happen ("" when the write went through). save() reports a failure as a note, it does not throw. */
 export function saveFailed(ps) {
-  const bad = ((ps && ps.saveNotes && ps.saveNotes()) || []).find((n) => /^could not save/i.test(String(n)));
+  const refusal = ((ps && ps.writeRefusals && ps.writeRefusals()) || [])[0];
+  if (refusal) return `Not changed: ${refusal}`;
+  const bad = ((ps && ps.saveNotes && ps.saveNotes()) || []).find((n) => /^(could not save|nothing in this pipeline accepts)/i.test(String(n)));
   return bad ? `Not changed: ${bad}` : "";
 }
 
@@ -369,6 +371,7 @@ export function openHelper(app, origin) {
         paint();
         const sent = answer !== null ? await app.api.enhancerEditDecision(ev.id, yes, why).catch(() => null) : null;
         if (answer !== null && !sent) { turn.done.push(yes ? "The answer could not be sent to the Helper, so it does not know whether the change was made." : "The answer could not be sent to the Helper."); paint(); }
+        if (sent && sent.unsure) { turn.done.push("The Helper may already have stopped waiting for that answer."); paint(); }
         if (sent && sent.ok === false && saved) { turn.done.push("The Helper had already stopped waiting for that answer, but the change was saved."); paint(); }          // no answer at all: the server says so to the model itself
       })();
       else if (ev.kind === "action_request") (async () => {

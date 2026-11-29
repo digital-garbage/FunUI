@@ -905,7 +905,7 @@ test("an edit queued behind a refused restore is written and answered after that
   assert.strictEqual(posts[posts.length - 1].slots.find((s) => s.id === "gen").inputs.steps, 9);
 });
 
-test("an edit queued behind a restore that went through is written after it, not reported as dropped", async () => {
+test("an edit queued behind a restore that went through does not undo it, and says it was not made", async () => {
   const PS = load([], { delay: 30 });
   await PS.ensureLoaded();
   const snap = PS.snapshot();
@@ -914,6 +914,18 @@ test("an edit queued behind a restore that went through is written after it, not
   await new Promise((r) => setTimeout(r, 5));
   const queued = PS.save({ inputs: { gen: { steps: 9 } } });
   await restoring; await queued;
-  assert.deepStrictEqual(PS.saveNotes(), []);
-  assert.strictEqual(PS.slots().find((s) => s.id === "gen").inputs.steps, 9);
+  assert.match(PS.saveNotes()[0], /not made/);
+  assert.strictEqual(PS.slots().find((s) => s.id === "gen").inputs.steps, 8, "the pipeline that was put back is the one that stands");
+});
+
+test("what a write was refused for is told apart from what was refused before it", async () => {
+  const PS = load([], {});
+  await PS.ensureLoaded();
+  const orig = lastApi.editPipeline;
+  let n = 0;
+  lastApi.editPipeline = async (body) => { n += 1; const r = await orig(body); return { ...r, refused: n === 1 ? ["old trouble"] : ["old trouble", "there is no such slot"] }; };
+  await PS.save({ inputs: { gen: { steps: 3 } } });
+  assert.deepStrictEqual(PS.writeRefusals(), ["old trouble"]);
+  await PS.save({ inputs: { gen: { steps: 4 } } });
+  assert.deepStrictEqual(PS.writeRefusals(), ["there is no such slot"]);
 });

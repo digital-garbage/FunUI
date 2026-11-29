@@ -100,6 +100,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   }
   let incomplete = [];
   let refused = [];
+  let writeRefusals = [];       // the refusals of the last write that are new
   let queueable = false;
   let loading = false;
   let loadError = null;
@@ -298,7 +299,9 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
         applyGroups();
         incomplete = (res && res.incomplete) || [];
         skipped = skipMap(res);
+        const prior = refused;
         refused = (res && res.refused) || [];
+        writeRefusals = refused.filter((r) => !prior.includes(r));          // what this write was refused for, not what stood refused before it
         queueable = !!(res && res.queueable);
         saveNotes = (res && res.notes) || [];
         _changed("edit");                               // now: the project this edit was made in takes it, even if another opens during the probe
@@ -578,7 +581,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
     for (let waited = 0; saving && waited < 10000; waited += 20) await new Promise((r) => setTimeout(r, 20));
     if (saving) return { refused: ["A save is still in progress: try again in a moment."] };
     const keep = currentValues();
-    let refill = false;
+    let refill = false, droppedNote = "";
     const mine = epoch;
     saving = true;
     let refusedNow = [];
@@ -589,17 +592,20 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
       if (res && res.slots && !refusedNow.length) {
         const before = slots;
         slots = res.slots;
+        const queued = pending && waiters.length > 0;       // an edit queued behind a restore belongs to the pipeline that was put back: it does not survive it, and says so
+        pendingBody = null; pending = false;
         keepTyped(before);
+        if (queued) droppedNote = "Could not save: the pipeline was put back at the same moment, so this edit was not made";
         // A default slot the new pipeline lacks is removed, whatever the caller said: otherwise the next
         // open lays the default back over it (a preset, an import or the wizard would regain the default's loaders).
         const kept = new Set(res.slots.map((s) => s.id));
         removed = new Set([...(snap.removed || []), ...(offered || []).map((s) => s.id).filter((id) => !kept.has(id))]);
         whole = snap.whole !== false;                   // only a snapshot of an edited default says otherwise
         unwired = JSON.parse(JSON.stringify(snap.unwired || {}));
-        groupEdits = {}; bypassEdits = {}; pendingValues = {};          // an edit queued behind the restore stays queued: it is written right after it
+        groupEdits = {}; bypassEdits = {}; pendingValues = {};
         incomplete = res.incomplete || []; refused = []; queueable = !!res.queueable;
         skipped = skipMap(res);
-        saveNotes = res.notes || [];
+        saveNotes = droppedNote ? [droppedNote] : (res.notes || []);
         try { await refreshManifest(); } catch (_) { /* the next save retries it */ }
         refill = fillEmptySinks(keep);
         _changed("shape");                              // a change of shape: may replace a refused saved pipeline
@@ -609,7 +615,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
     } finally {
       saving = false;
     }
-    if (refill || pending) await save({});               // the filled settings, or a value edit queued behind this one
+    if (refill || pending) { await save({}); if (droppedNote) saveNotes = [droppedNote, ...saveNotes]; }               // the filled settings, or a value edit queued behind this one
     return { refused: refusedNow };
   }
 
@@ -782,7 +788,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   }
 
   return {
-    ensureLoaded, reloadModules, save, edit, restore, snapshot, setGroup, setBypass, adopt, settled, readyToRun, subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, valuesAlreadyPlaced, currentValues, setModuleValue,
+    ensureLoaded, reloadModules, writeRefusals: () => writeRefusals, save, edit, restore, snapshot, setGroup, setBypass, adopt, settled, readyToRun, subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, valuesAlreadyPlaced, currentValues, setModuleValue,
     modulesById: () => modulesById,
     setEditGuard: (fn) => { editGuard = fn; }, adoptedOk: () => adoptedOk, unreachable: () => slots === null || unreachableLast, refusal: () => refusalLast, activeModules, useful, usefulness, isOff, setOff, allOff, setAllOff, cameraOff, setCameraOff, guidanceOff, setGuidanceOff, refreshControl, control: () => controlState,
     removedIds: () => [...removed],
