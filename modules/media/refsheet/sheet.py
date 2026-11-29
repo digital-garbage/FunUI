@@ -34,9 +34,10 @@ def _fit(draw, text, font_px, width):
 def cover(img, size):
     """`img` cut to the shape of `size` from the middle, then resized to it."""
     img = ImageOps.exif_transpose(img)
-    if img.mode.startswith("I"):                                              # 16-bit grey: its 0-65535 is brought to 0-255, not clipped to white
+    if img.mode.startswith("I"):                                              # grey with more than 8 bits: 16-bit (I;16) is scaled from 0-65535, a 32-bit integer by its own range, never clipped to white
         grey = np.asarray(img, dtype=np.float64)
-        img = Image.fromarray(np.clip(grey / (257.0 if grey.size and grey.max() > 255 else 1.0), 0, 255).astype(np.uint8), "L")
+        top = 65535.0 if img.mode.startswith("I;16") else max(255.0, float(grey.max()) if grey.size else 255.0)
+        img = Image.fromarray(np.clip(grey * (255.0 / top), 0, 255).astype(np.uint8), "L")
     if img.mode in ("RGBA", "LA", "PA") or "transparency" in img.info:        # the see-through parts show the white of the sheet, not black
         img = img.convert("RGBA")
         page = Image.new("RGBA", img.size, (255, 255, 255, 255))

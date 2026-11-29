@@ -494,8 +494,15 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   // of these folded into one request would lose the first. Waits for any value edit in flight and
   // for a project's pipeline going in. -> {refused: [...]}; empty when it happened.
   const flushWaiters = () => waiters.splice(0).forEach((resolve) => resolve());
+  // What a shape change leaves behind: an edit queued behind it is written now (a refused change leaves it waiting) and answered after that write.
+  // While another write is in flight it answers the queue itself when it ends.
+  async function settleQueue() {
+    if (saving) return;
+    if (pending) await save({});
+    flushWaiters();
+  }
   async function editNow(body) {          // an edit queued behind this one is answered after the write that carries it (the one below), or here when none follows
-    try { return await editNowInner(body); } finally { flushWaiters(); }
+    try { return await editNowInner(body); } finally { await settleQueue(); }
   }
   async function editNowInner(body) {
     await ensureLoaded();
@@ -560,7 +567,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   }
   // -> {refused: [...]}; empty when the snapshot is back. Announced as a change, so the project follows.
   async function restoreNow(snap) {
-    try { return await restoreNowInner(snap); } finally { flushWaiters(); }
+    try { return await restoreNowInner(snap); } finally { await settleQueue(); }
   }
   async function restoreNowInner(snap) {
     if (!snap || !Array.isArray(snap.slots)) return { refused: ["Nothing to go back to."] };

@@ -350,6 +350,8 @@ def test_older_remote_is_updated_restarted_then_connected():
             return "4242\n"
         if "readlink /proc/4242/exe" in cmd:
             return "/venv/bin/python\n/srv/comfy\n"
+        if "command -v" in cmd:
+            return "/venv/bin/python\n"
         if cmd.startswith("cat /proc/4242/cmdline"):
             return b"/venv/bin/python\0main.py\0--listen\0"
         if cmd.startswith("cat /proc/4242/environ"):
@@ -627,6 +629,8 @@ def _stale_remote(fake, state, head):
             return "4242\n"
         if "readlink /proc/4242/exe" in cmd:
             return "/venv/bin/python\n/srv/comfy\n"
+        if "command -v" in cmd:
+            return "/venv/bin/python\n"
         if cmd.startswith("cat /proc/4242/cmdline"):
             return b"/venv/bin/python\0main.py\0"
         if cmd.startswith("cat /proc/4242/environ"):
@@ -656,7 +660,7 @@ def test_files_already_updated_but_still_running_old_are_restarted_and_the_overl
         try:
             await remote.connect(ssh.Login("127.0.0.1", sshd.port, "root", password="pw"))
             assert remote.Conn.state == "on", remote.Conn.message
-            assert "setsid nohup" in "\n".join(sshd.commands) and "pip install" not in "\n".join(sshd.commands)
+            assert "setsid nohup" in "\n".join(sshd.commands) and "pip install" in "\n".join(sshd.commands)          # the requirements are checked again: an install that failed on the last try is not forgotten
         finally:
             remote._git_here = orig
             sshd.stop()
@@ -735,3 +739,39 @@ def test_an_empty_argument_stays_and_a_venv_python_is_the_one_it_was_started_by(
     monkeypatch.setattr(ssh, "run", fake_run)
     found = ssh.describe_comfy(None, 8188, {"system": {"argv": ["main.py"]}})
     assert found.exe == "/venv/bin/python" and "" in found.argv and found.argv[-1] == "--port"
+
+
+class _Pipe:
+    def __init__(self, data, code=0):
+        self._data, self.channel = data, self
+        self._code = code
+
+    def read(self):
+        return self._data
+
+    def recv_exit_status(self):
+        return self._code
+
+
+class _Client:
+    """A remote machine that answers `command -v` with `found` and records every other command."""
+    def __init__(self, found):
+        self.found, self.seen = found, []
+
+    def exec_command(self, cmd, timeout=None):
+        self.seen.append(cmd)
+        out = (self.found + "\n").encode() if "command -v" in cmd else b""
+        return None, _Pipe(out), _Pipe(b"")
+
+
+def test_a_restart_whose_program_is_gone_stops_before_anything_is_stopped():
+    comfy = ssh.Comfy(port=8188, pid=4242, argv=("/gone/venv/bin/python", "main.py"), cwd="/srv/comfy", env=("PATH=/usr/bin",))
+    client = _Client("")
+    with pytest.raises(ssh.RemoteError, match="not there any more"):
+        ssh.restart_comfy(client, comfy, lambda _m: None, wait=1)
+    assert not any("kill" in c or "setsid" in c or "funui_restart" in c for c in client.seen), "ComfyUI was left running as it was"
+
+
+def test_a_bare_python_is_resolved_the_way_the_running_process_saw_it():
+    cmd = ssh._find_program(("PATH=/venv/bin:/usr/bin", "HOME=/root"), "python")
+    assert cmd.startswith("env -i PATH=/venv/bin:/usr/bin HOME=/root sh -c") and "command -v" in cmd and cmd.rstrip().endswith("python 2>/dev/null")

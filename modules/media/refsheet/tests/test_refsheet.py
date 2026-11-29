@@ -127,3 +127,10 @@ def test_a_16_bit_grey_picture_keeps_its_tones():
     got = sheet.cover(Image.fromarray(arr), (2, 2))
     px = [got.getpixel((x, y))[0] for y in (0, 1) for x in (0, 1)]
     assert px[0] == 0 and 120 <= px[1] <= 135 and px[2] == 255 and 60 <= px[3] <= 68
+
+
+def test_a_dark_16_bit_picture_stays_dark():
+    import numpy as np
+    arr = np.array([[0, 100], [200, 256]], dtype=np.uint16)
+    got = sheet.cover(Image.fromarray(arr), (2, 2))
+    assert max(got.getpixel((x, y))[0] for y in (0, 1) for x in (0, 1)) <= 2

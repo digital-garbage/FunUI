@@ -886,3 +886,21 @@ test("an edit queued behind a shape change answers after its own write", async (
   await queued;
   assert.deepStrictEqual(PS.saveNotes(), ["Could not save: tunnel"], "it was answered after the write that carried it, and that write failed");
 });
+
+test("an edit queued behind a refused restore is written and answered after that write", async () => {
+  const PS = load([], { delay: 30 });
+  await PS.ensureLoaded();
+  const snap = PS.snapshot();
+  await PS.save({ inputs: { gen: { steps: 3 } } });
+  const orig = lastApi.editPipeline;
+  const posts = [];
+  lastApi.editPipeline = async (body) => { posts.push(body); if (body.slots && posts.length === 1) return { slots: body.slots, refused: ["no"], incomplete: [], queueable: true }; return orig(body); };
+  const restoring = PS.restore(snap);
+  await new Promise((r) => setTimeout(r, 5));
+  let answered = 0;
+  const queued = PS.save({ inputs: { gen: { steps: 9 } } }).then(() => { answered = posts.length; });
+  await restoring;
+  await queued;
+  assert.ok(answered >= 2, "the queued edit was sent before it was answered");
+  assert.strictEqual(posts[posts.length - 1].slots.find((s) => s.id === "gen").inputs.steps, 9);
+});

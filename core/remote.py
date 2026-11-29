@@ -169,9 +169,8 @@ def connect_sync(login: ssh.Login, token: int | None = None) -> None:
             raise ssh.RemoteError("ComfyUI answers there, but its folder could not be found, so FunUI cannot be placed in it.")
         funui_dir = ssh.find_funui(client, comfy.folder)
         funui_dir, changed = ssh.bring_funui_here(client, comfy.folder, funui_dir, url, branch, _say)
-        if changed:
+        if changed or health.get("version") != here["version"]:        # files already in place can still be running as the old version; a requirements install that failed last time is tried again
             ssh.install_requirements(client, funui_dir, comfy.exe, _say)
-        if changed or health.get("version") != here["version"]:        # files already in place can still be running as the old version
             ssh.restart_comfy(client, comfy, _say)
             _say("Checking FunUI on the remote machine")
             deadline = time.time() + 90
