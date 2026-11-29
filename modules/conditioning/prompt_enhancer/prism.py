@@ -23,7 +23,7 @@ import urllib.error
 import urllib.request
 
 from . import gguf
-from .gguf import Backend, find_projector, nvcc_version, toolkit_gaps, install_toolkit
+from .gguf import Backend
 
 REPO = "https://github.com/PrismML-Eng/llama.cpp"
 BRANCH = "prism"
@@ -78,12 +78,12 @@ def ensure_server(say=lambda text: None, cuda=False) -> str:
     env = {}
     flags = ["-DCMAKE_BUILD_TYPE=Release", "-DLLAMA_CURL=OFF"]
     if cuda:
-        exe, version = nvcc_version()
+        exe, version = gguf.nvcc_version()
         if not exe:
             say("engine: no CUDA toolkit (nvcc) was found, so PrismML's llama.cpp is built for the processor only (much slower)")
         else:
-            gaps = toolkit_gaps(exe)
-            if gaps and not (install_toolkit(version, gaps, say) and not toolkit_gaps(exe)):
+            gaps = gguf.toolkit_gaps(exe)
+            if gaps and not (gguf.install_toolkit(version, gaps, say) and not gguf.toolkit_gaps(exe)):
                 say(f"engine: the CUDA toolkit lacks {', '.join(n for n, _ in gaps)}: building for the processor only (much slower)")
             else:
                 flags += ["-DGGML_CUDA=ON", "-DCMAKE_CUDA_COMPILER=" + exe]
@@ -270,7 +270,7 @@ class ServerBackend(Backend):
 def load(path, *, cuda, context=0, say=lambda text: None):
     """-> a ServerBackend for a ternary .gguf file (a projector file beside it is given to the server too, so it can see pictures)."""
     exe = ensure_server(say, cuda)
-    projector = find_projector(path)
+    projector = gguf.find_projector(path)
     if cuda:
         gguf.make_room(path, projector, say)                        # as for any GGUF file: ComfyUI's models make room, and a file that cannot fit is refused with the numbers
     proc, port = start(exe, path, projector, cuda, context, say)

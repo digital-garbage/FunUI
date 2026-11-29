@@ -1008,6 +1008,22 @@ def test_a_conversation_keeps_its_briefing_answers_for_as_long_as_it_lasts_and_a
     assert nodes.clear_chat("chat-1") in (True, False) and briefing.asked("chat-1") == []
 
 
+def test_a_rating_is_shown_with_the_models_answer_it_is_about_not_beside_the_next_request(node):
+    line = "User rated this enhanced prompt as: Liked"
+    seen = []
+    for i, (text, ans) in enumerate([("a fox in a field", "A red fox runs."), ("a fox in snow", "A white fox walks."), ("a fox at night", "A fox by moonlight.")]):
+        clip = FakeClip(ans)
+        node.FunUIEnhancePrompt.execute(clip, text, enabled=True, seed=3, to_chat=True, conversation="rate:0", scene=f"s{i}", pass_rating=True, rating_line=line if i else "")
+        seen.append(clip.seen["text"])
+    assert line not in seen[0]
+    second = seen[1].split("EARLIER IN THIS CONVERSATION (oldest first):")[1]
+    assert "You: A red fox runs.\n" + line in second.split("NEW REQUEST:")[0]                 # with the answer that was rated
+    assert second.split("NEW REQUEST:")[1].count(line) == 0                                   # not repeated beside the new request
+    third = seen[2].split("EARLIER IN THIS CONVERSATION (oldest first):")[1]
+    assert "You: A white fox walks.\n" + line in third and "You: A red fox runs.\n" + line in third
+    assert "User: a fox in snow\nYou: A white fox" in third                                    # the person's request is only the request
+
+
 def test_an_answer_is_kept_for_the_request_even_when_the_list_of_questions_is_full(monkeypatch):
     from .. import briefing, nodes, enhance as en
     import sys, types
