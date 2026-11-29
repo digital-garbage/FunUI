@@ -145,6 +145,8 @@ class FakeRemote:
 
         @r.post(P + "/api/mirror/media")
         async def mirror(req):
+            if getattr(self, "mirror_code", 200) != 200:
+                return web.json_response({"why": "disk full"}, status=self.mirror_code)
             rd = await req.multipart()
             mid = None
             while (part := await rd.next()) is not None:
@@ -197,6 +199,7 @@ def local_app():
 @pytest.fixture(autouse=True)
 def clean(tmp_path, monkeypatch):
     monkeypatch.setattr(remote, "CONFIG_FILE", tmp_path / "remote.json")
+    monkeypatch.setattr(remote, "HOSTS_FILE", tmp_path / "remote_hosts")
     monkeypatch.setattr(config, "MEDIA_DIR", tmp_path / "media")
     monkeypatch.setattr(remote, "identity", lambda: {"version": "9.9.9", "commit": "abc"})
     remote.drop()
@@ -357,11 +360,6 @@ def test_older_remote_is_updated_restarted_then_connected():
             return ""
         if "pip install" in cmd:
             return ""
-        if cmd.startswith("kill -0"):
-            return "down\n" if state["killed"] else "up\n"
-        if cmd.startswith("kill "):
-            state["killed"] = True
-            return ""
         if "setsid nohup" in cmd:
             fake.version, fake.commit = "9.9.9", "abc"             # ComfyUI came back with the new FunUI
             return ""
@@ -380,7 +378,8 @@ def test_older_remote_is_updated_restarted_then_connected():
             joined = "\n".join(sshd.commands)
             assert "git clone -q --depth 50 -b dev https://example.invalid/FunUI /srv/comfy/custom_nodes/FunUI" in joined
             assert "/venv/bin/python -m pip install" in joined
-            assert "cd /srv/comfy" in joined and "setsid nohup /venv/bin/python main.py --listen" in joined
+            assert "cd /srv/comfy" in joined and "/venv/bin/python main.py --listen" in joined and "setsid nohup sh -c" in joined
+            assert joined.count("setsid nohup") == 1 and "kill 4242" in joined          # stop, wait and start are one script on the remote machine: a Cancel here cannot leave it stopped
             assert "Downloading FunUI onto the remote machine" in remote.Conn.steps
             assert "Restarting ComfyUI on the remote machine" in remote.Conn.steps
         finally:
@@ -433,7 +432,7 @@ def test_a_link_that_stops_answering_is_dropped(monkeypatch):
         try:
             await remote.connect(ssh.Login("127.0.0.1", sshd.port, "root", password="pw"))
             assert remote.Conn.state == "on"
-            monkeypatch.setattr(ssh, "ping", lambda client, timeout=8: False)       # silent: the socket is open, nobody answers
+            monkeypatch.setattr(ssh, "ping", lambda *a, **k: False)       # silent: the socket is open, nobody answers
             deadline = time.time() + 5
             while remote.Conn.state == "on" and time.time() < deadline:
                 await asyncio.sleep(0.1)
@@ -469,6 +468,146 @@ def test_remote_comfyui_down_or_hung_gives_a_sentence_not_a_hang():
             status, body = await get_json(base + P + "/api/modules")
             assert status == 502 and body["why"].startswith("The remote machine did not answer")
             assert remote.Conn.state == "on"                # SSH itself is fine: the page can retry or disconnect
+        finally:
+            sshd.stop()
+            await near.close()
+            await far.close()
+
+    run(go())
+
+
+def test_a_changed_host_key_is_refused_until_the_person_trusts_the_new_one(tmp_path):
+    async def go():
+        first = SshServer(lambda cmd: "")
+        try:
+            await remote.connect(ssh.Login("127.0.0.1", first.port, "root", password="pw"))
+            assert remote.Conn.state == "failed" and "no ComfyUI answers" in remote.Conn.message     # the key was kept at first contact
+            assert remote.HOSTS_FILE.exists()
+            first.key = paramiko.RSAKey.generate(2048)                                             # another machine behind the same address
+            await remote.connect(ssh.Login("127.0.0.1", first.port, "root", password="pw"))
+            assert remote.Conn.state == "failed" and "not the one FunUI saw the first time" in remote.Conn.message
+            assert remote.snapshot()["hostkey"] is True
+            assert all("pw" not in c for c in first.commands)
+            await remote.connect(ssh.Login("127.0.0.1", first.port, "root", password="pw", trust_new=True))
+            assert "no ComfyUI answers" in remote.Conn.message and remote.snapshot()["hostkey"] is False     # trusted: the login went through
+            await remote.connect(ssh.Login("127.0.0.1", first.port, "root", password="pw"))
+            assert "no ComfyUI answers" in remote.Conn.message                                      # and the new key is the kept one
+        finally:
+            first.stop()
+
+    run(go())
+
+
+def test_render_routes_of_a_project_say_they_are_not_available_while_connected():
+    fake = FakeRemote()
+
+    async def go():
+        far = TestServer(fake.app())
+        await far.start_server()
+        sshd = SshServer(lambda cmd: f"{far.port}\n" if "system_stats" in cmd else "")
+        near = TestServer(local_app())
+        await near.start_server()
+        base = f"http://127.0.0.1:{near.port}"
+        try:
+            await remote.connect(ssh.Login("127.0.0.1", sshd.port, "root", password="pw"))
+            status, body = await get_json(base + P + "/api/m/render/projects/abc/render", method="POST", data=b"{}")
+            assert status == 409 and "not available in Remote Mode" in body["why"] and "Disconnect" in body["why"]
+        finally:
+            sshd.stop()
+            await near.close()
+            await far.close()
+
+    run(go())
+
+
+def test_media_inside_a_json_text_is_copied(tmp_path):
+    fake = FakeRemote()
+    saved = media.save_upload("a.png", b"\x89PNG\r\n\x1a\n" + b"x" * 40)
+
+    async def go():
+        far = TestServer(fake.app())
+        await far.start_server()
+        sshd = SshServer(lambda cmd: f"{far.port}\n" if "system_stats" in cmd else "")
+        near = TestServer(local_app())
+        await near.start_server()
+        base = f"http://127.0.0.1:{near.port}"
+        try:
+            await remote.connect(ssh.Login("127.0.0.1", sshd.port, "root", password="pw"))
+            import json as _json
+            guide = _json.dumps({"prompt": {"1": {"inputs": {"frames": _json.dumps([{"media_id": saved["id"], "at": 1}])}}}})      # the id sits inside an escaped string
+            await get_json(base + "/prompt", method="POST", data=guide.encode())
+            assert saved["id"] in fake.media
+        finally:
+            sshd.stop()
+            await near.close()
+            await far.close()
+
+    run(go())
+
+
+def test_the_tunnel_forgets_connections_that_ended(monkeypatch):
+    async def go():
+        far = TestServer(FakeRemote().app())
+        await far.start_server()
+        sshd = SshServer(lambda cmd: f"{far.port}\n" if "system_stats" in cmd else "")
+        try:
+            await remote.connect(ssh.Login("127.0.0.1", sshd.port, "root", password="pw"))
+            base = f"http://127.0.0.1:{remote.Conn.forward.local_port}"
+            for _ in range(30):
+                async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(force_close=True)) as s:
+                    async with s.get(base + "/system_stats") as r:
+                        await r.read()
+            await asyncio.sleep(0.3)
+            async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(force_close=True)) as s:
+                async with s.get(base + "/system_stats") as r:
+                    await r.read()
+            assert len(remote.Conn.forward._open) < 20, len(remote.Conn.forward._open)
+        finally:
+            sshd.stop()
+            await far.close()
+
+    run(go())
+
+
+def test_a_server_that_runs_commands_but_no_longer_carries_connections_is_noticed():
+    async def go():
+        far = TestServer(FakeRemote().app())
+        await far.start_server()
+        sshd = SshServer(lambda cmd: f"{far.port}\n" if "system_stats" in cmd else "")
+        try:
+            await remote.connect(ssh.Login("127.0.0.1", sshd.port, "root", password="pw"))
+            assert await asyncio.to_thread(ssh.ping, remote.Conn.client, 3, remote.Conn.forward.local_port) is True
+            far_port = remote.Conn.forward.local_port
+            await far.close()                                       # ComfyUI there goes away, the machine and its SSH stay
+            assert await asyncio.to_thread(ssh.ping, remote.Conn.client, 3, far_port) is False
+        finally:
+            sshd.stop()
+
+    run(go())
+
+
+def test_a_key_that_needs_its_passphrase_gets_a_sentence():
+    assert "passphrase" in ssh.reason(paramiko.SSHException("encountered RSA key, expected OPENSSH key"))
+
+
+def test_a_media_copy_the_remote_refuses_is_said_and_the_call_is_not_sent_without_it():
+    fake = FakeRemote()
+    fake.mirror_code = 500
+    saved = media.save_upload("a.png", b"\x89PNG\r\n\x1a\n" + b"x" * 40)
+
+    async def go():
+        far = TestServer(fake.app())
+        await far.start_server()
+        sshd = SshServer(lambda cmd: f"{far.port}\n" if "system_stats" in cmd else "")
+        near = TestServer(local_app())
+        await near.start_server()
+        base = f"http://127.0.0.1:{near.port}"
+        try:
+            await remote.connect(ssh.Login("127.0.0.1", sshd.port, "root", password="pw"))
+            body = ('{"prompt": {"1": {"inputs": {"image": "%s"}}}}' % saved["id"]).encode()
+            status, answer = await get_json(base + "/prompt", method="POST", data=body)
+            assert status == 502 and "did not take a media file" in answer["why"] and "500" in answer["why"], answer
+            assert fake.got == []
         finally:
             sshd.stop()
             await near.close()

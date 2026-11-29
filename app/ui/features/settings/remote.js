@@ -8,7 +8,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 export const remote = (app) => function mount() {
   const api = app.api;
   const body = c.region.stack({ gap: "sm", label: "Remote Instance" });
-  let saved = {}, timer = null, form = null, misses = 0;
+  let saved = {}, timer = null, form = null, misses = 0, connecting = false;
 
   const field = (label, props, hint) => {
     const input = c.input.md({ label, ...props });
@@ -36,25 +36,27 @@ export const remote = (app) => function mount() {
     const key = field("Key file", { value: L.key || "", placeholder: "~/.ssh/id_ed25519" }, "Leave empty to use the password, or your default keys.");
     const pass = field("Password", { value: "", type: "password" }, "Or the passphrase of the key. It is not saved.");
     form = { address, user, key, pass };
-    const go = c.button.sm({ label: "Connect", tone: "primary", onClick: connect });
+    const go = c.button.sm({ label: "Connect", tone: "primary", onClick: () => connect(false) });
+    const trust = s.state === "failed" && s.hostkey ? [c.button.sm({ label: "Trust the new key", tone: "danger", onClick: () => connect(true) })] : [];
     body.set([
       c.hint.default({ text: "Connect over SSH and this page controls ComfyUI and FunUI on another machine. FunUI there is installed or updated to this version first." }),
       address.row, user.row, key.row, pass.row,
       ...(s.state === "failed" && s.message ? [c.hint.default({ text: s.message })] : []),
       ...(s.paramiko === false ? [c.hint.default({ text: "The SSH library is not installed here. Update FunUI's requirements, then try again." })] : []),
-      go,
+      go, ...trust,
     ]);
   }
 
-  async function connect() {
+  async function connect(trustNew = false) {
     const parsed = parseAddress(form.address.input.value);
     if (!parsed.host) return c.toast.warn({ text: "Fill in the address first." });
     try {
       await api.connectRemote({
         host: parsed.host, port: parsed.port || 22, user: parsed.user || form.user.input.value || "root",
-        key: parsed.key || form.key.input.value, password: form.pass.input.value,
+        key: parsed.key || form.key.input.value, password: form.pass.input.value, trust_new: trustNew === true,
       });
     } catch (err) { return c.toast.warn({ text: `Could not start the connection: ${err.message}` }); }
+    connecting = true;
     follow();
   }
 
@@ -66,8 +68,9 @@ export const remote = (app) => function mount() {
       if (++misses < 4) { timer = setTimeout(follow, 1500); return; }
       return draw({ state: "failed", message: `This computer's FunUI is not answering (${err.message}).`, login: saved, steps: [] });
     }
-    if (s.state === "on") return location.reload();                 // everything on the page is now the remote machine's
-    draw(s);
+    if (s.state === "on" && connecting) return location.reload();   // the connection just came up: everything on the page is now the remote machine's
+    connecting = s.state === "working";
+    draw(s);                                                        // opened while already connected: show it, with the Disconnect button
     if (s.state === "working") timer = setTimeout(follow, 1000);
   }
 

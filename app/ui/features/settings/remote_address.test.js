@@ -19,3 +19,10 @@ test("nonsense ports are dropped, empty is empty", () => {
   assert.equal(addressText({ host: "h", port: 22 }), "h");
   assert.equal(addressText({ host: "h", port: 5 }), "h:5");
 });
+
+test("flags that take a value never become the host", () => {
+  assert.equal(parseAddress("ssh -D 1080 root@gpu.example.com").host, "gpu.example.com");
+  assert.deepEqual(parseAddress("ssh -J bastion.example.com -p 2200 root@10.0.0.7"), { port: 2200, user: "root", host: "10.0.0.7" });
+  assert.equal(parseAddress("ssh -F /dev/null root@h.io").host, "h.io");
+  assert.equal(parseAddress("ssh -R 9000:localhost:9000 -p 2200 root@h.io").host, "h.io");
+});
