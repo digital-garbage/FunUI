@@ -12,7 +12,7 @@ embeddings, the output layer and the text refiner too. The result is an approxim
 LTX has no published recipe, so it takes the same shape: the picture stream's attention (self and text) and feed-forward
 weights of the middle blocks. The sound stream, the audio-video cross attention, the first two and last three blocks and
 everything else stay as they are (plain low-precision weights are what gave H3 NaN sound). ComfyUI's own layers read the
-format from the tag, so nothing else is model-specific. Not yet run on a real LTX.
+format from the tag, so nothing else is model-specific.
 """
 
 import json
