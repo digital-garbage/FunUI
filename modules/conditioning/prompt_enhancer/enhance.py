@@ -95,6 +95,17 @@ Your summary must include:
 Do not continue the conversation. Do not output any information that is non-essential for the summary (e.g. model's own thoughts).
 
 Your final answer is only a summary for the large language model to read."""
+COMPACT_HELPER_SYSTEM = """You are writing a summary of a conversation between a user and an assistant that controls a video project for them: it changes project settings, scenes, prompts and presets with tools, and each change needs the user's approval.
+
+Your summary must include:
+
+* What the user asked for, their preferences and corrections, and any rules they gave; compact and concise while preserving the full meaning;
+* What the assistant did or proposed (changes made, changes refused, tools used, results) and what is still open or unfinished; compact and concise while preserving the full meaning.
+
+
+Do not continue the conversation and do not carry out any request in it. Do not output anything non-essential for the summary (e.g. the assistant's own thoughts).
+
+Your final answer is only a summary for the assistant to read."""
 COMPACT_ASK = "Write the summary of the conversation above."
 COMPACT_THINK_TOKENS = 3000  # the same with a thinking model: its reasoning comes out of this budget first
 COMPACT_TOKENS = 600         # longest summary the model may write
@@ -365,11 +376,11 @@ def rating_targets(turns) -> dict:
     return out
 
 
-def compact_turn(t, cut, aside=()) -> str:
+def compact_turn(t, cut, aside=(), helper=False) -> str:
     """One turn of the transcript for the note-taker, each part labelled. The person's prompts are never in it: only the writer's answers
     and what the person said about them (chat messages, comments, ratings). `aside`: ratings of this answer that came with later requests."""
     if t.get("kind") == "chat":
-        return f"[Chat] User's message: {cut(t['request'])}\nModel's reply: {cut(t['reply'])}"
+        return f"[Chat] User's message: {cut(t['request'])}\n{'Assistant' if helper else 'Model'}'s reply: {cut(t['reply'])}"
     rows = []
     if t.get("feedback"):
         rows.append("User's commentary on the earlier output: " + cut(" | ".join(t["feedback"])))
@@ -380,7 +391,7 @@ def compact_turn(t, cut, aside=()) -> str:
     return "\n".join(rows)
 
 
-def transcript(turns, cut) -> str:
+def transcript(turns, cut, helper=False) -> str:
     """The turns for the note-taker. A rating goes beside the answer it is about: right before the next answer when that is the answer
     it rates, otherwise after the answer it names."""
     turns = [t for t in turns if isinstance(t, dict)]
@@ -390,18 +401,18 @@ def transcript(turns, cut) -> str:
     aside = {}
     for i in away:
         aside.setdefault(targets[i], []).append(turns[i]["rating"])
-    return "\n\n".join(compact_turn({**t, "rating_here": (i in targets and i not in away) or not any(u.get("kind") != "chat" for u in turns[:i])}, cut, aside.get(i, ())) for i, t in enumerate(turns))
+    return "\n\n".join(compact_turn({**t, "rating_here": (i in targets and i not in away) or not any(u.get("kind") != "chat" for u in turns[:i])}, cut, aside.get(i, ()), helper) for i, t in enumerate(turns))
 
 
-def compact(clip, summary, turns, prompts=None, macros=None, **sampling):
+def compact(clip, summary, turns, prompts=None, macros=None, helper=False, **sampling):
     """-> new notes text of the old notes plus these turns, or "" when the model could not write them."""
     cut = lambda x: str(x).strip()[:CONVO_CHARS]      # noqa: E731
-    text = (f"EARLIER SUMMARY:\n{summary}\n\n" if summary else "") + "CONVERSATION:\n" + transcript(turns, cut) + "\n\n" + COMPACT_ASK
+    text = (f"EARLIER SUMMARY:\n{summary}\n\n" if summary else "") + "CONVERSATION:\n" + transcript(turns, cut, helper) + "\n\n" + COMPACT_ASK
     # A repetition penalty would punish the notes for using the words they are about. Gemma 4 thinks first, with Google's own sampling.
     plain = {"max_length": COMPACT_TOKENS, "do_sample": False, "thinking": False, "repetition_penalty": 1.0}
     gemma = {"max_length": COMPACT_THINK_TOKENS, "do_sample": True, "thinking": True, "temperature": 1.0, "top_p": 0.95, "top_k": 64, "min_p": 0.05,
              "repetition_penalty": 1.0, "presence_penalty": 0.0, "seed": 0}
-    raw, _ = generate(clip, expand_macros(pick(prompts, "compact_prompt"), macros), text, **{**sampling, **(gemma if turn_style(clip) in ("gemma4", "engine") else plain), "image": None})
+    raw, _ = generate(clip, expand_macros(COMPACT_HELPER_SYSTEM if helper and not str((prompts or {}).get("compact_prompt") or "").strip() else pick(prompts, "compact_prompt"), macros), text, **{**sampling, **(gemma if turn_style(clip) in ("gemma4", "engine") else plain), "image": None})
     return clean(raw)
 
 

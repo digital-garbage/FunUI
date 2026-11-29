@@ -4,6 +4,7 @@ What is new in each version, in plain words. Newest first.
 
 ## [Unreleased]
 
+- Helper: when a long Helper conversation is summarised, the summary is about project control (what was asked, what was changed or refused, what is still open), not about prompt writing.
 - Helper: what the Helper says between its steps (with "show its comments" on) is no longer cut after 400 characters mid-sentence.
 - Enhancer engine: a thought is now cut as "going round in circles" only when the same stretch is written three times in a row, not when a line is merely quoted again (a model re-reading its instructions was cut mid-sentence).
 - Enhancer: a turn with no comment no longer gets a "(no comment)" line. The comment is attached only when there is one.

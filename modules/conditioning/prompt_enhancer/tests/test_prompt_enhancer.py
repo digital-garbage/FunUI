@@ -666,6 +666,21 @@ def test_the_note_taker_sees_comments_ratings_and_answers_labelled_and_is_not_pe
     assert seen["kw"]["repetition_penalty"] == 1.0 and seen["kw"]["do_sample"] is False
 
 
+def test_the_helper_summary_is_about_project_control_not_prompt_writing():
+    seen = {}
+    real = en().generate
+    def spy(clip, system, user, **kw):
+        seen.update(system=system, user=user)
+        return real(clip, system, user, **kw)
+    import unittest.mock as mock
+    turn = [{"request": "make scene 2 longer", "reply": "Done, scene 2 is 8 seconds now.", "kind": "chat"}]
+    with mock.patch.object(en(), "generate", spy):
+        en().compact(FakeClip("They asked for a longer scene 2."), "", turn, helper=True)
+        assert "controls a video project" in seen["system"] and "Assistant's reply: Done, scene 2" in seen["user"] and "rewritten prompts" not in seen["system"]
+        en().compact(FakeClip("x"), "", turn)
+        assert "enhances user prompts" in seen["system"] and "Model's reply:" in seen["user"]
+
+
 def test_gemma4_writes_the_notes_thinking_with_its_own_sampling_and_other_encoders_plainly():
     gemma = FakeClip("<think>x</think>SCENES: a fox."); gemma.tokenizer = type("Gemma4SDTokenizer", (Gemma4_Tokenizer,), {})()
     turn = {"request": "a fox", "reply": "A red fox."}

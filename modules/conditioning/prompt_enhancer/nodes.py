@@ -76,7 +76,7 @@ def loaded_window(clip) -> int:
         return 0
 
 
-def fit(clip, state, fixed_chars, max_length, compact, context_tokens, prompts=None, macros=None):
+def fit(clip, state, fixed_chars, max_length, compact, context_tokens, prompts=None, macros=None, helper=False):
     """-> (about how many tokens the next request fills, the context window, a status note, whether it was summarised now).
     The conversation is summarised first when the request would fill COMPACT_AT of the window (4 characters a token, the answer's room included)."""
     # A small local model slows down and loses focus on a very long context, so what it reports is only a ceiling: summarising
@@ -89,7 +89,7 @@ def fit(clip, state, fixed_chars, max_length, compact, context_tokens, prompts=N
     size = lambda: (fixed_chars + len(en.convo_block(state["turns"] if state else (), state["summary"] if state else "", keep))) // en.CHARS_PER_TOKEN + (int(max_length) or 1024)    # noqa: E731
     note, did = "", False
     if state and compact and state["turns"] and size() > en.COMPACT_AT * window:
-        summary = en.compact(clip, state["summary"], list(state["turns"]), prompts=prompts, macros=macros)
+        summary = en.compact(clip, state["summary"], list(state["turns"]), prompts=prompts, macros=macros, helper=helper)
         if summary:
             state["summary"] = summary
             state["turns"].clear()
@@ -150,7 +150,7 @@ def _chat_reply(conversation, message, *, stop, notes="", prompts=None, comments
     CONVOS.move_to_end(key)
     sheet = __import__(__package__ + ".rules", fromlist=["sheet"]).sheet(rules) if editing else ""
     macros = en.macro_values(state["turns"], state["summary"], comments, notes, "", "", message, rules=sheet, length=video_length, aspect=aspect_ratio)
-    used, window, note, did = fit(clip, state, len(en.pick(prompts, "chat_prompt")) + len(en.pick(prompts, "notes_prompt")) + len(str(message)), max_length, compact, context_tokens, prompts, macros)
+    used, window, note, did = fit(clip, state, len(en.pick(prompts, "chat_prompt")) + len(en.pick(prompts, "notes_prompt")) + len(str(message)), max_length, compact, context_tokens, prompts, macros, helper=bool(helper))
     if did:
         macros = en.macro_values(state["turns"], state["summary"], comments, notes, "", "", message, rules=sheet, length=video_length, aspect=aspect_ratio)      # the shortened turns are in the notes now
     keep = en.CONVO_KEEP if compact else en.CONVO_TURNS
