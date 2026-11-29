@@ -354,7 +354,10 @@ export function openHelper(app, origin) {
         const yes = !turn.stopped && (await askAction(ev, turn.abort.signal)) && !turn.stopped;
         turn.waiting = false;
         if (ev.tool === "apply_preset") ev.preset = presets.find((x) => x.id === ev.args.preset);
-        turn.done.push(yes ? await applyAction(p, ev, app.pipeline, app.api, app) : `Refused: ${ev.summary}`);
+        let result;
+        try { result = yes ? await applyAction(p, ev, app.pipeline, app.api, app) : `Refused: ${ev.summary}`; }
+        catch (err) { result = `Not done: ${ev.summary} (${err && err.message ? err.message : "it failed"})`; }       // the answer below must go out, or the request waits ten minutes
+        turn.done.push(result);
         paint();
         await app.api.enhancerEditDecision(ev.id, yes).catch(() => {});
       })();

@@ -280,16 +280,21 @@ def _rating_of(kept, i, pending, pending_scene) -> str:
     """The rating line that is about answer `i`: it came with the next request that names this answer's scene (or, with no scene
     named, with the next request), or it is `pending`, the one that comes with this request."""
     scene = str(kept[i].get("scene") or "")
+    if pending_scene and scene and scene == str(pending_scene) and not any(str(n.get("scene") or "") == scene for n in kept[i + 1:] if n.get("kind") != "chat"):
+        return str(pending or "").strip()            # the newest rating of the latest answer of the scene wins over an older one
+    found = ""
     for n in kept[i + 1:]:
         if n.get("kind") == "chat":
             continue
         said = str(n.get("rated_scene") or "")
-        if not said:
+        if not said and (n.get("rating") or not n.get("scene")):      # a rating with no scene named, or from before scenes were named: the answer right before
             return str(n.get("rating") or "").strip()
         if scene and said == scene:
-            return str(n.get("rating") or "").strip()
-        if scene and str(n.get("scene") or "") == scene:      # a newer answer of the same scene stands for it
-            return ""
+            found = str(n.get("rating") or "").strip()        # the newest one up to the scene's next answer wins
+        if scene and str(n.get("scene") or "") == scene:      # a newer answer of the same scene stands for it from here on
+            return found
+    if found:
+        return found
     if pending_scene:
         return str(pending or "").strip() if scene and scene == str(pending_scene) else ""
     return str(pending or "").strip() if not any(n.get("kind") != "chat" for n in kept[i + 1:]) else ""
@@ -345,24 +350,53 @@ def context_window(clip) -> int:
     return 0
 
 
-def compact_turn(t, cut) -> str:
+def rating_targets(turns) -> dict:
+    """{index of a turn: index of the earlier turn its rating is about}. A rating that names a scene is about that scene's latest answer
+    before it; one that names none is about the answer right before."""
+    out, last = {}, []
+    for i, t in enumerate(turns):
+        if isinstance(t, dict) and t.get("kind") != "chat":
+            if t.get("rating") and last:
+                said = str(t.get("rated_scene") or "")
+                j = next((j for j in reversed(last) if str(turns[j].get("scene") or "") == said), None) if said else last[-1]
+                if j is not None:                                  # the scene it names may be gone (folded into a summary): then there is no answer to put it beside
+                    out[i] = j
+            last.append(i)
+    return out
+
+
+def compact_turn(t, cut, aside=()) -> str:
     """One turn of the transcript for the note-taker, each part labelled. The person's prompts are never in it: only the writer's answers
-    and what the person said about them (chat messages, comments, ratings)."""
+    and what the person said about them (chat messages, comments, ratings). `aside`: ratings of this answer that came with later requests."""
     if t.get("kind") == "chat":
         return f"[Chat] User's message: {cut(t['request'])}\nModel's reply: {cut(t['reply'])}"
     rows = []
     if t.get("feedback"):
         rows.append("User's commentary on the earlier output: " + cut(" | ".join(t["feedback"])))
-    if t.get("rating"):
+    if t.get("rating") and t.get("rating_here", True):
         rows.append("User's rating of the earlier output: " + cut(t["rating"]))
     rows.append(f"Model's output (rewritten prompt): {cut(t['reply'])}")
+    rows.extend("User's rating of that output: " + cut(r) for r in aside)
     return "\n".join(rows)
+
+
+def transcript(turns, cut) -> str:
+    """The turns for the note-taker. A rating goes beside the answer it is about: right before the next answer when that is the answer
+    it rates, otherwise after the answer it names."""
+    turns = [t for t in turns if isinstance(t, dict)]
+    targets = rating_targets(turns)
+    prior = {i: max((j for j in range(i) if turns[j].get("kind") != "chat"), default=None) for i in targets}
+    away = {i for i, j in targets.items() if j != prior[i]}
+    aside = {}
+    for i in away:
+        aside.setdefault(targets[i], []).append(turns[i]["rating"])
+    return "\n\n".join(compact_turn({**t, "rating_here": (i in targets and i not in away) or not any(u.get("kind") != "chat" for u in turns[:i])}, cut, aside.get(i, ())) for i, t in enumerate(turns))
 
 
 def compact(clip, summary, turns, prompts=None, macros=None, **sampling):
     """-> new notes text of the old notes plus these turns, or "" when the model could not write them."""
     cut = lambda x: str(x).strip()[:CONVO_CHARS]      # noqa: E731
-    text = (f"EARLIER SUMMARY:\n{summary}\n\n" if summary else "") + "CONVERSATION:\n" + "\n\n".join(compact_turn(t, cut) for t in turns) + "\n\n" + COMPACT_ASK
+    text = (f"EARLIER SUMMARY:\n{summary}\n\n" if summary else "") + "CONVERSATION:\n" + transcript(turns, cut) + "\n\n" + COMPACT_ASK
     # A repetition penalty would punish the notes for using the words they are about. Gemma 4 thinks first, with Google's own sampling.
     plain = {"max_length": COMPACT_TOKENS, "do_sample": False, "thinking": False, "repetition_penalty": 1.0}
     gemma = {"max_length": COMPACT_THINK_TOKENS, "do_sample": True, "thinking": True, "temperature": 1.0, "top_p": 0.95, "top_k": 64, "min_p": 0.05,
@@ -634,12 +668,13 @@ def enhance(clip, text, *, system="", reference_text="", chat="", style="default
         user = "PROMPT TO REWRITE:\n" + user           # with a dictionary or notes after it, a model must still know which part is the request
         system += "\n\n" + REQUEST_RULE
     rounds = ()
-    if convo and (history or convo.get("summary")) and native_turns(clip):
+    if convo and (history or convo.get("summary")) and native_turns(clip) and (sampling.get("image") is None or turn_style(clip) == "gemma4"):
         # real turns: the model's own earlier answers (with their ratings) go in as turns of their own, the person's part being only their comments; the summary into the system turn
         rounds = tuple((a[:CONVO_CHARS], r[:CONVO_CHARS + 200]) for a, r in shown_turns(convo.get("turns"), convo.get("pending_rating"), convo.get("pending_scene"))[-int(convo.get("keep") or CONVO_TURNS):])
         system += "\n\n" + pick(prompts, "turns_prompt")
-        if rounds:
-            user = "NEW REQUEST:\n" + user                                  # the label marks the last turn as the one to answer, whatever the earlier turns asked
+        if not rounds and str(convo.get("pending_rating") or "").strip():
+            user = str(convo["pending_rating"]).strip() + "\n\n" + user          # its answer was just folded into the summary: the rating still reaches the model
+        user = "NEW REQUEST:\n" + user                                      # the label marks the last turn as the one to answer, whatever the earlier turns asked
         if str(convo.get("summary") or "").strip():
             system += "\n\nSUMMARY OF THE CONVERSATION SO FAR:\n" + str(convo["summary"]).strip()
     elif history:
@@ -772,7 +807,7 @@ def macro_values(turns=(), summary="", comments=(), notes="", prompt="", rating=
             "LAST_CHAT_MESSAGE": last(said), "CHAT_MESSAGE_HISTORY": older(said), "LAST_CHAT_REPLY": last(replies), "CHAT_REPLY_HISTORY": older(replies),
             "RATING": str(rating or "").strip() or none, "LAST_RATING": last(rated), "RATINGS_HISTORY": older(rated), "NOTES": "\n".join(f"{i}. {x}" for i, x in enumerate(lines, 1)) or none,
             "CONVERSATION_SUMMARY": str(summary or "").strip() or none,
-            "CONVERSATION": "\n\n".join(compact_turn(t, cut) for t in turns) or none}
+            "CONVERSATION": transcript(turns, cut) or none}
 
 
 def expand_macros(text, values) -> str:

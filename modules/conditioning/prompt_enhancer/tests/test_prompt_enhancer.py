@@ -1140,3 +1140,54 @@ def test_an_answer_over_the_limit_says_it_was_cut_and_keeps_its_rating():
     turns = [{"request": "a", "reply": "x" * 3000, "scene": "a"}, {"request": "b", "reply": "y", "scene": "b", "rating": "R", "rated_scene": "a"}]
     (_, answer) = en.shown_turns(turns)[0]
     assert answer.endswith("[...]\nR")
+
+
+def test_an_unrated_turn_in_between_does_not_hide_a_later_rating():
+    from .. import enhance as en
+    liked = "User rated this enhanced prompt as: Liked"
+    turns = [{"request": "x", "reply": "A1", "scene": "x"}, {"request": "y", "reply": "B1", "scene": "y"},
+             {"request": "y", "reply": "B2", "scene": "y", "rating": liked, "rated_scene": "x"}]
+    rows = [r for _, r in en.shown_turns(turns)]
+    assert rows[0] == "A1\n" + liked and rows[1] == "B1"
+
+
+def test_the_newest_rating_of_a_scene_wins_over_an_older_one():
+    from .. import enhance as en
+    liked, bad = "User rated this enhanced prompt as: Liked", "User rated this enhanced prompt as: Disliked"
+    turns = [{"request": "x", "reply": "A1", "scene": "x"}, {"request": "y", "reply": "B1", "scene": "y", "rating": liked, "rated_scene": "x"}]
+    rows = [r for _, r in en.shown_turns(turns, pending=bad, pending_scene="x")]
+    assert rows[0] == "A1\n" + bad
+
+
+def test_the_note_takers_transcript_puts_a_rating_beside_the_answer_it_is_about():
+    from .. import enhance as en
+    bad = "User rated this enhanced prompt as: Disliked"
+    turns = [{"request": "x", "reply": "A1", "scene": "x"}, {"request": "y", "reply": "B1", "scene": "y"},
+             {"request": "x", "reply": "A2", "scene": "x", "rating": bad, "rated_scene": "x"}]
+    text = en.transcript(turns, lambda v: str(v))
+    assert text.index("A1") < text.index(bad) < text.index("B1")           # after the answer it rates, not before the next one
+    near = [{"request": "x", "reply": "A1", "scene": "x"}, {"request": "y", "reply": "B1", "scene": "y", "rating": bad, "rated_scene": "x"}]
+    assert en.transcript(near, lambda v: str(v)).index(bad) < en.transcript(near, lambda v: str(v)).index("B1")      # the answer right before: the usual place
+
+
+def test_a_newer_rating_of_a_scene_replaces_the_older_one_in_the_history():
+    from .. import enhance as en
+    liked, bad = "User rated this enhanced prompt as: Liked", "User rated this enhanced prompt as: Disliked"
+    turns = [{"request": "a", "reply": "A1", "scene": "s1"}, {"request": "b", "reply": "B1", "scene": "s2", "rating": liked, "rated_scene": "s1"},
+             {"request": "a", "reply": "A2", "scene": "s1", "rating": bad, "rated_scene": "s1"}]
+    assert [r for _, r in en.shown_turns(turns)][0] == "A1\n" + bad
+
+
+def test_a_rating_of_a_scene_that_is_no_longer_in_the_turns_is_not_put_beside_another_answer():
+    from .. import enhance as en
+    text = en.transcript([{"request": "p", "reply": "P1", "scene": "p"}, {"request": "x", "reply": "X1", "scene": "x", "rating": "RATE", "rated_scene": "w"}], lambda v: str(v))
+    assert "RATE" not in text
+
+
+def test_a_rating_belongs_to_the_latest_answer_of_a_scene_when_it_is_run_again_and_again():
+    from .. import enhance as en
+    bad = "User rated this enhanced prompt as: Disliked"
+    two = [{"request": "a", "reply": "A1", "scene": "s1"}, {"request": "a", "reply": "A2", "scene": "s1"}]
+    assert [r for _, r in en.shown_turns(two, pending=bad, pending_scene="s1")] == ["A1", "A2\n" + bad]
+    three = two + [{"request": "a", "reply": "A3", "scene": "s1", "rating": bad, "rated_scene": "s1"}]
+    assert [r for _, r in en.shown_turns(three)][:2] == ["A1", "A2\n" + bad]

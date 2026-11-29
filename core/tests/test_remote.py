@@ -721,3 +721,17 @@ def test_the_tunnel_is_never_reached_through_a_proxy_from_the_environment(monkey
         finally:
             await far.close()
     assert run(go())["version"] == "9.9.9"
+
+
+def test_an_empty_argument_stays_and_a_venv_python_is_the_one_it_was_started_by(monkeypatch):
+    def fake_run(client, cmd, timeout=60, raw=False):
+        if cmd.startswith("ss -ltnp"):
+            return 0, "4242\n", ""
+        if cmd.startswith("readlink"):
+            return 0, "/usr/bin/python3.12\n/srv/comfy\n", ""
+        if "cmdline" in cmd:
+            return 0, b"/venv/bin/python\0main.py\0--extra-model-paths-config\0\0--port\0\0".replace(b"\0\0--port\0\0", b"\0\0--port\0"), ""
+        return 0, b"" if raw else "", ""
+    monkeypatch.setattr(ssh, "run", fake_run)
+    found = ssh.describe_comfy(None, 8188, {"system": {"argv": ["main.py"]}})
+    assert found.exe == "/venv/bin/python" and "" in found.argv and found.argv[-1] == "--port"

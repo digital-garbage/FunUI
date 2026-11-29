@@ -1745,3 +1745,14 @@ def test_a_probe_that_fails_for_a_reason_other_than_the_build_does_not_ask_for_a
     with pytest.raises(RuntimeError) as crash:
         gguf.probe(llama, "m.gguf", "", lambda t: None)
     assert crash.value.build_fault is True
+
+
+def test_unload_and_delete_do_not_wait_for_a_load_that_holds_the_engine(tmp_path):
+    from .. import engine as eng
+    e = eng.Engine() if hasattr(eng, "Engine") else eng.ENGINE
+    assert e.lock.acquire(blocking=False)
+    try:
+        with pytest.raises(ValueError):
+            e.unload()
+    finally:
+        e.lock.release()

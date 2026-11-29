@@ -334,7 +334,10 @@ def routes(table, base, web):
     @table.post(base + "/engine/unload")
     async def _engine_unload(_req):
         from . import engine as eng
-        eng.ENGINE.unload()
+        try:
+            await asyncio.get_running_loop().run_in_executor(None, eng.ENGINE.unload)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "status": str(exc)}, status=400)
         return web.json_response(eng.ENGINE.status())
 
     @table.get(base + "/encoders")

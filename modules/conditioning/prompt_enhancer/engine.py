@@ -873,19 +873,29 @@ class Engine:
                 raise ValueError(f"'{name}' is being downloaded or loaded right now. Delete it when that has finished.")
         if self.model is not None and self.loaded_dir == path:
             self.unload()
-        with self.lock:
+        if not self.lock.acquire(blocking=False):
+            raise ValueError("A model is being loaded right now. Delete it when that has finished.")
+        try:
             shutil.rmtree(path)
+        finally:
+            self.lock.release()
 
     def unload(self):
-        with self.turns.exclusive("unloading the model"), self.lock:
-            self.model = self.tok = self._snap = None
-            self.phase, self.message = "idle", ""
-            try:
-                import torch
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
-            except Exception:                                       # noqa: BLE001
-                pass
+        # The load holds the lock for its whole download and then waits for a turn: waiting here for a turn first would wait for each other for ever.
+        if not self.lock.acquire(blocking=False):
+            raise ValueError("A model is being loaded right now. Unload it when that has finished.")
+        try:
+            with self.turns.exclusive("unloading the model"):
+                self.model = self.tok = self._snap = None
+                self.phase, self.message = "idle", ""
+                try:
+                    import torch
+                    if torch.cuda.is_available():
+                        torch.cuda.empty_cache()
+                except Exception:                                   # noqa: BLE001
+                    pass
+        finally:
+            self.lock.release()
 
     # -- generating ---------------------------------------------------------
     def sees(self) -> bool:

@@ -710,6 +710,8 @@ class FunUIEnhancePrompt(io.ComfyNode):
         if key and info["ok"]:
             kept = CONVOS.setdefault(key, {"summary": "", "turns": collections.deque(maxlen=en.CONVO_KEEP), "seen": set()})
             turns = kept["turns"]
+            if turns.maxlen and len(turns) >= turns.maxlen:
+                log.once("enhancer:turn-cap", log.WARNING, "FunUI Prompt enhancer", f"the conversation holds its latest {turns.maxlen} turns; the oldest ones are dropped. Reset the chat to start a new conversation.")
             kept["seen"].update(k for k, _ in fresh)
             CONVOS.move_to_end(key)
             turns.append({"request": "\n".join(x for x in (body, note_text) if x), "reply": info.get("answered") or out,
