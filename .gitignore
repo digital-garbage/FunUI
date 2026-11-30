@@ -53,3 +53,8 @@ app/playwright-report/
 /console.log
 /console.prev.log
 /remote.json
+
+# Made by install.sh
+.venv/
+funui.sh
+funui-backend.sh
