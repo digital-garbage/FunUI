@@ -118,7 +118,7 @@ Check Settings > About FunUI after installing to see which version you have.
 
 ## Models
 
-Manually tested on Hailuo MiniMax-H3, Hailuo MiniMax-H3 Image, Lightricks LTX2.3, Lightricks LTX 2.5 and Stable Diffusion 1.5. Running other models using built-in modules is possible but not guaranteed.
+FunUI's own backend runs Hailuo MiniMax-H3 and Stable Diffusion 1.5, with the same results and speed as ComfyUI. Hailuo MiniMax-H3 Image and Lightricks LTX 2.3 and 2.5 come back as they are ported.
 
 ## Documentation
 
@@ -161,9 +161,9 @@ I express my deepest gratitude to everyone who inspired FunUI, helped with its d
 - [PrismML's llama.cpp fork](https://github.com/PrismML-Eng/llama.cpp) (PrismML) — runs the ternary GGUF files (Ternary Bonsai and the like) for the prompt enhancer; FunUI builds and starts its server itself;
 - [RFC 8439](https://www.rfc-editor.org/rfc/rfc8439) (ChaCha20 and Poly1305, by Y. Nir and A. Langley) — the scrambling used for FunUI's light privacy between the page and the backend, written out natively;
 - Lightricks and the LTX-Video model; FunUI's identity-transfer phase tag is a port of `ltx_core` (Apache-2.0);
-- [ComfyUI-LTXVideo](https://github.com/Lightricks/ComfyUI-LTXVideo) — the LTX nodes used by the LTX pipeline presets;
-- [ComfyUI-KJNodes](https://github.com/kijai/ComfyUI-KJNodes) — utility nodes used by the H3 pipeline presets;
-- [ComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF) — reads quantized `.gguf` encoders when it is installed;
+- [ComfyUI-LTXVideo](https://github.com/Lightricks/ComfyUI-LTXVideo) — the LTX support FunUI's LTX pipeline is based on;
+- [ComfyUI-KJNodes](https://github.com/kijai/ComfyUI-KJNodes) — utilities FunUI's H3 pipeline is based on;
+- [ComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF) — reading quantized `.gguf` encoders;
 - ComfyUI-H3-SLA-Attention (MIT) — the SLA block-sparse attention for MiniMax H3 is ported from it, and its kernel and block map come from [LightX2V](https://github.com/ModelTC/LightX2V) (Apache-2.0);
 - [Veda](https://github.com/veda-sparse/Veda-on-ComfyUI) by veda-sparse (MIT; paper "Veda: Scalable Video Diffusion via Distilled Sparse Attention", Han, Yang, Hu, Mei, Jiang and Qi, ICML 2026, arXiv 2605.30325) and its training code [Miowtion](https://github.com/veda-sparse/Miowtion) (MIT) — the "veda" method of the loader's sparse attention (tiling, tile plans, predictor scoring and tile selection) is rewritten from their code; its INT8 kernel derives from [SageAttention](https://github.com/thu-ml/SageAttention) 1.0.6 by Jintao Zhang and Haofeng Huang (BSD-3-Clause). Licence notices in `modules/loaders/VEDA-NOTICE.txt`. The Veda predictor files are not part of FunUI: they stay under the MiniMax H3 Community License and are downloaded by you, on your click, from their official Hugging Face repositories;
 - CosPert (arXiv 2611.22318) — the idea of a small structured push on the attention input at the first step, which decides the layout, behind the Attention explorer's layout modes; here the push is a fixed set of modes that your ratings choose from;

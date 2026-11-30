@@ -1,42 +1,31 @@
 # How to start generating with FunUI
 
-This is the short path from "installed" to "first clip". It does not explain every node or loader: the app does that where you use them (hover a control, read its hint).
+This is the short path from "installed" to "first clip". It does not explain every station or setting: the app does that where you use them (hover a control, read its hint).
 
 ## 1. Install
 
-With git, inside `ComfyUI/custom_nodes`:
-
-`git clone https://github.com/digital-garbage/FunUI`
-
-`comfy node install FunUI` and ComfyUI-Manager install what is published on Comfy Registry, which is the current version (5.2) only once it is published there; check Settings ▸ About FunUI after installing.
-
-Then `pip install -r requirements.txt` in the same Python environment ComfyUI uses, and restart ComfyUI. FunUI uses your existing ComfyUI and PyTorch. If pip wants to upgrade a package ComfyUI compiles against (torch, numpy, transformers, comfy-kitchen), read what it will change first: FunUI's own updater only installs what is missing and reports the rest.
+Pick one line from the [README](../README.md#installation): the full bundle (app and backend on one machine), the app only (it reaches a backend on another machine over SSH), or the backend only (for a rental or a remote machine). Running the same line again updates FunUI. Check Settings ▸ About FunUI after installing.
 
 ## 2. Open FunUI
 
-Start ComfyUI as usual and open `/fun/` on the same address, for example `http://127.0.0.1:8188/fun/` (the number after the colon is whatever port your ComfyUI uses). The chip at the top right says whether ComfyUI is live.
+Start it with `funui`. It opens in your browser at `http://127.0.0.1:8189/fun/` and finds a backend on its own: one already running on this computer, the one installed here, or the last remote one you used. The chip at the top right says which. For a backend on another machine, open **Settings ▸ Backend** and give its ssh address (the whole ssh line from a rental site works) or the link it printed. The first time, FunUI shows the machine's fingerprints so you can compare them with what your provider shows.
 
 ## 3. Make a project
 
-**File ▸ Project Setup Wizard** has three steps (Back and Continue sit in its footer): choose your look, name the project and pick **Start from** (the pipeline of the model you will use), then say yes to the tour if you want a walk through the screen (Help ▸ Start tour runs it again).
+**File ▸ Project Setup Wizard** has three steps (Back and Continue sit in its footer): choose your look, name the project and pick the model, then say yes to the tour if you want a walk through the screen (Help ▸ Start tour runs it again).
 
-| Start from | State |
+| Model | State |
 |---|---|
-| MiniMax H3 · Reference to Video, MiniMax H3 · Fast & Simple R2V | The model FunUI is built and tested around. |
-| Stable Diffusion 1.5 · Text to Image (held as a clip) | Experimental. |
-| MiniMax H3-Image · Text to Image and Edit | Experimental. Add pictures as references: the first is the picture to edit (`<Picture 1>` in the prompt), the others are references (`<Picture 2>`, ...), up to 16. The result is a picture file (PNG), and Length and FPS are not offered (both are set to 1). Uses 6 steps at CFG 1; Width and Height set the size (about 4 megapixels is a good start). |
-| LTX 2.3 · Image to Video, from References, LTX 2.3 · Video to Video, direct | Tested on a real model, with LoRAs, Step merging and Attention explorer. Other enhancements are not tested on LTX yet; please report problems in [Issues](https://github.com/digital-garbage/FunUI/issues). |
+| MiniMax H3 | Text to video with sound. Same results and speed as ComfyUI. |
+| Stable Diffusion 1.5 | Text to picture (held as a clip). |
+| MiniMax H3-Image, LTX 2.3 and 2.5 | Coming back as they are ported to FunUI's backend. |
 
 ## 4. Pick your files
 
-The model's pipeline starts empty: it needs your files.
+1. Open **Settings ▸ Ready to generate?**. It checks the backend's machine: ffmpeg, GPU, model folders.
+2. Open **Settings ▸ Models & Pipeline**. Each model is a few fixed stations: model, prompt, size, sampling. Choose a file in each card marked with an orange dot (denoiser, text encoder, video and audio autoencoders). The page says how many stations still need something.
 
-1. Open **Settings** (in the menu bar, next to Help) and then **Ready to generate?**. It checks the machine: ffmpeg, GPU, model folders, node packs.
-2. Open **Settings ▸ Models & Pipeline** and choose a file in each card marked with an orange dot (diffusion model, text encoder, VAE, and so on). The page says how many cards still need something and says "Every slot is filled" when you are ready.
-
-Put model files where ComfyUI expects them (`models/diffusion_models`, `models/text_encoders`, `models/vae`, `models/loras`). 
-
-`.gguf` text encoders need the ComfyUI-GGUF node pack (FunUI does not install it) and work only for architectures it understands; otherwise they are refused with a message (Gemma 4 `.gguf` is one such case). Use the `.safetensors` file of the same model. A diffusion-model `.gguf` also loads without the pack, but is expanded to full size in memory.
+Put model files in the backend's `~/FunUI-data/models` (`checkpoints`, `diffusion_models`, `text_encoders`, `vae`, `loras`). Models already in a ComfyUI install on that machine are found and used where they are, never moved or copied.
 
 ## 5. Write the story
 
@@ -65,11 +54,11 @@ Rate a result with **Rate scene...** in the timeline header, next to **Takes ×N
 
 ## 9. Features marked experimental
 
-**Settings ▸ Modules** switches each feature on or off. Several features are experimental: built and run, but not yet proven over many runs. If a module fails while generating, the run carries on without it, the Log says why, and the module stays off until its code changes and ComfyUI restarts, or you turn it back on in Settings ▸ Modules.
+**Settings ▸ Modules** switches each feature on or off. Several features are experimental: built and run, but not yet proven over many runs. If a module fails while generating, the run carries on without it, the Log says why, and the module stays off until its code changes and the backend restarts, or you turn it back on in Settings ▸ Modules.
 
 ## If something goes wrong
 
-- Nothing happens: check the ComfyUI chip and the Log window.
+- Nothing happens: check the backend chip at the top right and the Log window.
 - Wrong look: Settings ▸ Appearance. Lost a layout: View ▸ Reset Layout. Lost a project: File ▸ Open recent.
 - A bug or a missing feature: please open an [issue](https://github.com/digital-garbage/FunUI/issues).
 
