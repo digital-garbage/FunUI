@@ -82,7 +82,7 @@ export const taste = (app) => function mount() {
     try {
       const r = await fetch(app.api.blockInfluenceExportUrl(key));
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).why || `The server refused (${r.status}).`);
-      app.dom.saveBlob(await r.blob(), `${key}.block_influence.pt`);
+      app.dom.saveBlob(await r.blob(), `${key}.block_influence.npz`);
     } catch (err) { tell(err.message); }
   };
   const clearInfluence = async (key) => {

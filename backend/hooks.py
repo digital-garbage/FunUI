@@ -38,7 +38,9 @@ class RunState:
     # The model's answer split into its streams: video_of(x) -> (video, rebuild), rebuild(video) giving the whole
     # answer back with the other streams untouched. A model with one plain latent leaves the default.
     video_of: Callable = field(default=lambda x: (x, lambda v: v))
-    payload: Any = None              # the model's own per-run inputs (H3: text token tags), for hooks that need them
+    payload: Any = None              # the model's own per-run inputs (H3: text token tags, and `layout`, the rows of each part of the stream), for hooks that need them
+    probing: bool = False            # an extra model call a measuring feature makes on its own: other measurements and nudges stand aside
+    block_map: Any = None            # the saved block map of this model (Block map), for features that act block by block
 
     def fit(self, tensor: torch.Tensor, like: torch.Tensor) -> torch.Tensor:
         """A hook's own tensor, moved to the device and dtype of the one it meets."""

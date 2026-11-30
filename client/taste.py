@@ -577,6 +577,7 @@ class Handle:
 # What each kind of learning is for, for the Files panel. Kinds are written by modules; an unknown kind shows its name.
 KIND_INFO = {
     "attention_bandit": ("Attention explorer", "Which attention changes per depth group were liked or disliked"),
+    "block_influence": ("Block influence", "How hard each model block pushes the picture, for liked and disliked clips"),
 }
 _KIND = re.compile(r"\A[a-z][a-z0-9_]{0,63}\Z")
 
