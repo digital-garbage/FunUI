@@ -1,7 +1,7 @@
 """FunUI client.
 
     python -m client [ui] [--port 8189]          the app; finds a backend on its own
-    python -m client local [--root ~/FunUI-data]
+    python -m client local [--root <FunUI folder>]
     python -m client ssh root@box [-p 2222] [--server-port 8190]
     python -m client url "https://name.trycloudflare.com/fun/?key=..."
 """
@@ -28,7 +28,7 @@ def main(argv=None):
     ui.add_argument("--install-file", default="~/.funui/install.json")
     ui.add_argument("--no-browser", action="store_true")
     lo = sub.add_parser("local")
-    lo.add_argument("--root", default="~/FunUI-data")
+    lo.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
     lo.add_argument("--port", type=int, default=0)
     sh = sub.add_parser("ssh")
     sh.add_argument("destination", help="user@host or a Host from ~/.ssh/config")

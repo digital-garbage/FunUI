@@ -126,6 +126,10 @@ def _caps(backend: Backend) -> dict:
         return {}
 
 
+def session_json(backend, path):
+    return backend.session.conn._json("GET", path)
+
+
 def _pipeline_answer(slots, caps, backend=None) -> dict:
     if not caps:
         why = backend.caps_error if backend is not None and backend.session is not None and backend.caps_error else ""
@@ -263,6 +267,40 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
             return web.json_response(await off(lambda: session.conn._json("GET", "/api/system")))
         except Exception as exc:  # noqa: BLE001  the reason is the answer
             return web.json_response({"error": str(exc)}, status=502)
+
+    @table.get(P + "/api/readiness")
+    async def _readiness(_req):
+        """Ready to generate?: plain checks, asked of the connected backend."""
+        def row(level, text):
+            return {"level": level, "text": text}
+        if backend.session is None:
+            return web.json_response({"rows": [row("warn", NO_BACKEND)]})
+        caps = await off(_caps, backend)
+        if not caps:
+            why = backend.caps_error or "no answer"
+            return web.json_response({"rows": [row("warn", f"The backend is connected but did not say what it can do: {why}")]})
+        rows = [row("ok", f"Backend {backend.where} is connected ({caps.get('backend_version', '?')}).")]
+        try:
+            info = await off(lambda: session_json(backend, "/api/system"))
+        except Exception:  # noqa: BLE001  the machine card is a courtesy
+            info = {}
+        gpus = info.get("gpus") or []
+        rows.append(row("ok" if gpus else "warn", ("Graphics: " + ", ".join(str(g.get("name", g)) if isinstance(g, dict) else str(g) for g in gpus))
+                        if gpus else "The backend has no graphics card (CPU only): generating will be very slow."))
+        disk = (info.get("disk") or {}).get("free_gb")
+        if disk is not None and disk < 20:
+            rows.append(row("warn", f"Only {disk} GB of disk is free on the backend."))
+        files = caps.get("models") or []
+        if not files:
+            rows.append(row("warn", "The backend found no model files. Put them in its FunUI/models folder (diffusion_models, text_encoders, vae, loras), then rescan in Settings > Models."))
+        else:
+            rows.append(row("ok", f"{len(files)} model files found."))
+        for family, decl in sorted(stations.families(caps).items()):
+            rows.append(row("ok" if stations._ready(decl, caps) else "warn",
+                            f"{decl.title}: " + ("all its files are there." if stations._ready(decl, caps) else "some of its files are missing.")))
+        for module_id, why in sorted((caps.get("modules_unavailable") or {}).items()):
+            rows.append(row("warn", f"{module_id} is not offered on this backend: {why}"))
+        return web.json_response({"rows": rows})
 
     @table.get(P + "/api/pipeline/presets")
     async def _presets(_req):

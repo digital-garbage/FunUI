@@ -61,3 +61,6 @@ funui-backend.sh
 
 # Models the installer makes room for
 /models/
+/state/
+/store/
+/temp/

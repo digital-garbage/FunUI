@@ -1,6 +1,6 @@
 """Start the FunUI server.
 
-    python -m backend --root ~/FunUI-data [--host 127.0.0.1] [--port 8190] [--comfy ~/ComfyUI] [--device auto]
+    python -m backend --root <FunUI folder> [--host 127.0.0.1] [--port 8190] [--comfy ~/ComfyUI] [--device auto]
 """
 
 import argparse
@@ -89,7 +89,7 @@ def main(argv=None):
     from core.update import default_requirements
     default_requirements("backend")                  # Update installs this process's own list, never the other's
     p = argparse.ArgumentParser(prog="funui-server")
-    p.add_argument("--root", default="~/FunUI-data")
+    p.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8190)
     p.add_argument("--comfy", action="append", default=[], help="a ComfyUI folder whose models FunUI may use (read only)")

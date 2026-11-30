@@ -23,6 +23,8 @@ MODULE = "FunUI Module "          # + module id: the card of one feature module
 NONE = "None"
 SAMPLERS = ("euler",)
 SCHEDULES = {"h3": ("simple",), "sd15": ("normal", "simple")}
+# The four groups the pipeline is shown in (tabs), as in v5. A feature sits in the group of the station it joins.
+GROUPS = {"load": "Loaders", "prepare": "Preparation", "sample": "Sampling", "decode": "Render", "post": "Render", "save": "Render"}
 TEXT_PRECISIONS = ("fp32", "bf16", "fp16")
 # Families whose denoiser can be made MXFP8 at load (the backend says whether its card runs it).
 MXFP8_FAMILIES = ("h3",)
@@ -141,22 +143,22 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
 
     extra = []
     if any(d.side == "both" and _usable(d, model) for d in modules(caps).values()):
-        extra.append({"id": "taste", "group": "Taste key", "node": TASTE, "station": True,
+        extra.append({"id": "taste", "group": "Sampling", "node": TASTE, "station": True,
                       "inputs": kept("taste", {"key": "", "freeze": False}),
                       "roles": [{"at": "generation.sampling", "input": "key", "label": "Taste key"}]})
     for module_id, decl in modules(caps).items():
         if not _usable(decl, model):
             continue
         slot_id = f"module.{module_id}"
-        extra.append({"id": slot_id, "group": decl.title, "node": MODULE + module_id, "station": True, "module": module_id,
+        extra.append({"id": slot_id, "group": GROUPS.get(decl.station, "Sampling"), "node": MODULE + module_id, "station": True, "module": module_id,
                       "inputs": kept(slot_id, {k: _form_value(spec) for k, spec in decl.settings.items()}), "roles": []})
 
     return [
-        {"id": "model", "group": "Model", "node": MODEL, "station": True, "inputs": model_inputs,
+        {"id": "model", "group": "Loaders", "node": MODEL, "station": True, "inputs": model_inputs,
          "roles": [{"at": "generation.model", "input": "family", "label": "Model"}]},
-        {"id": "prompt", "group": "Prompt", "node": PROMPT, "station": True,
+        {"id": "prompt", "group": "Preparation", "node": PROMPT, "station": True,
          "inputs": kept("prompt", prompt_inputs), "roles": roles_prompt},
-        {"id": "size", "group": "Size", "node": SIZE, "station": True, "inputs": kept("size", size),
+        {"id": "size", "group": "Preparation", "node": SIZE, "station": True, "inputs": kept("size", size),
          "roles": size_roles},
         {"id": "sampling", "group": "Sampling", "node": SAMPLING, "station": True,
          "inputs": kept("sampling", sampling), "roles": roles_sampling},
