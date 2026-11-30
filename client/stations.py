@@ -21,6 +21,39 @@ MODEL, PROMPT, SIZE, SAMPLING = "FunUI Model", "FunUI Prompt", "FunUI Size", "Fu
 TASTE = "FunUI Taste"
 START = "FunUI Start Picture"       # where a shot's own start picture goes (the role assets.source_image)
 MODULE = "FunUI Module "          # + module id: the card of one feature module
+# Modules the screens already know by a node name of their own (the Enhance panel, the Chat tab and the Helper look for it).
+NODE_NAMES = {"prompt_enhancer": "FunUIEnhancePrompt", "shot_camera": "FunUIShotCamera"}
+
+
+#: The names the screens call the backend's modules by (a gate: a screen shows only when its module is there).
+UI_IDS = {"prompt_enhancer": "conditioning_prompt_enhancer", "shot_camera": "conditioning_shot_camera"}
+
+
+def ui_manifest(caps: dict, local=()) -> dict:
+    """The module list the screens ask for. Each entry only says the module is there; its settings live in its station card."""
+    decls = (caps.get("module_decls") or {}) if caps else {}
+    installed = set((caps or {}).get("modules") or ())
+    out = []
+    for module_id, public in sorted(decls.items()):
+        if module_id not in installed:
+            continue
+        out.append({"id": UI_IDS.get(module_id, module_id), "title": public.get("title", module_id), "mount": public.get("mount", ""),
+                    "settings": {}, "requires": [], "uses": [], "uses_when": {}, "roles": list(public.get("roles") or ()),
+                    "after": [], "before": [], "stage": "", "category": public.get("category", ""), "status": public.get("status", "experimental"),
+                    "nodes": [NODE_NAMES.get(module_id, MODULE + module_id)]})
+    out += [{"id": m, "title": m.capitalize(), "mount": "", "settings": {}, "requires": [], "uses": [], "uses_when": {}, "roles": [],
+             "after": [], "before": [], "stage": "", "category": "", "status": "experimental", "nodes": []} for m in local]
+    return {"contract": 1, "installed": [m["id"] for m in out], "modules": out, "failed": [], "incompatible": [], "control": {}, "sinks": []}
+
+
+def module_of(node, mods) -> Optional[str]:
+    """The module a station's node name stands for, when the backend has that module."""
+    if not isinstance(node, str):
+        return None
+    for module_id, name in NODE_NAMES.items():
+        if node == name and module_id in mods:
+            return module_id
+    return node[len(MODULE):] if node.startswith(MODULE) and node[len(MODULE):] in mods else None
 NONE = "None"
 SAMPLERS = ("euler",)
 SCHEDULES = {"h3": ("simple",), "sd15": ("normal", "simple")}
@@ -156,7 +189,7 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
         if not _usable(decl, model):
             continue
         slot_id = f"module.{module_id}"
-        extra.append({"id": slot_id, "group": GROUPS.get(decl.station, "Sampling"), "node": MODULE + module_id, "station": True, "module": module_id,
+        extra.append({"id": slot_id, "group": GROUPS.get(decl.station, "Sampling"), "node": NODE_NAMES.get(module_id, MODULE + module_id), "station": True, "module": module_id,
                       "inputs": kept(slot_id, {k: _form_value(spec) for k, spec in decl.settings.items()}), "roles": []})
 
     if "start_picture" in model.traits:
@@ -231,8 +264,8 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
                     "tooltip": "Stops learning and exploring: features use the best values they know, no random tries, "
                                "and new ratings change nothing. Ratings are still kept."}]
         title = "Taste key"
-    elif node.startswith(MODULE) and node[len(MODULE):] in modules(caps):
-        decl = modules(caps)[node[len(MODULE):]]
+    elif module_of(node, modules(caps)):
+        decl = modules(caps)[module_of(node, modules(caps))]
         widgets = [_widget(key, spec, caps) for key, spec in decl.settings.items()]
         title = decl.title
     else:
@@ -386,8 +419,8 @@ def regroup(slots: List[dict], caps: dict) -> List[dict]:
             group = "Preparation"
         elif node in (SAMPLING, TASTE):
             group = "Sampling"
-        elif isinstance(node, str) and node.startswith(MODULE) and node[len(MODULE):] in mods:
-            group = GROUPS.get(mods[node[len(MODULE):]].station, "Sampling")
+        elif module_of(node, mods):
+            group = GROUPS.get(mods[module_of(node, mods)].station, "Sampling")
         out.append(dict(slot, group=group) if group else slot)
     return out
 

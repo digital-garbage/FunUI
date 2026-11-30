@@ -183,10 +183,10 @@ def test_the_prompt_enhancer_joins_at_prepare_only_when_switched_on():
     assert slots[-1]["id"] == "module.prompt_enhancer"
     slots, _ = stations.apply_inputs(slots, {"prompt": {"text": "a dog"}})
     assert stations.plan(slots, caps)["prompt"]["plan"] == []
-    slots, _ = stations.apply_inputs(slots, {"module.prompt_enhancer": {"enabled": True, "model": "google/gemma-3-4b-it"}})
+    slots, _ = stations.apply_inputs(slots, {"module.prompt_enhancer": {"enabled": True, "engine_model": "google/gemma-3-4b-it"}})
     m = stations.plan(slots, caps)["prompt"]
     assert m["plan"] == [{"station": "prepare", "module": "prompt_enhancer"}]
-    assert m["settings"]["prompt_enhancer"]["model"] == "google/gemma-3-4b-it"
+    assert m["settings"]["prompt_enhancer"]["engine_model"] == "google/gemma-3-4b-it"
 
 
 def test_a_connected_backend_that_will_not_answer_says_why_not_no_backend():
@@ -292,3 +292,18 @@ def test_the_video_and_the_audio_vae_get_their_own_files_by_default():
     caps = {**CAPS, "models": [{"name": n, "kind": "vae", "sha256": c * 64} for n, c in (("audio_vae_fp32.safetensors", "a"), ("video_vae_fp16.safetensors", "b"))]}
     assert stations._files_for("video_vae", caps)[0]["name"] == "video_vae_fp16.safetensors"
     assert stations._files_for("audio_vae", caps)[0]["name"] == "audio_vae_fp32.safetensors"
+
+
+def test_the_enhancer_is_the_station_the_screens_look_for_and_the_module_list_names_it():
+    import engine.modules.prompt_enhancer as pe
+    from shared.contract import read, validate
+    decl = validate(read(pe))
+    caps = dict(CAPS, modules=["prompt_enhancer"], module_decls={"prompt_enhancer": decl.to_public()})
+    slots = stations.slots_for("sd15", caps)
+    enhancer = [s for s in slots if s.get("module") == "prompt_enhancer"][0]
+    assert enhancer["node"] == "FunUIEnhancePrompt" and enhancer["id"] == "module.prompt_enhancer"
+    form = stations.describe("FunUIEnhancePrompt", caps, "sd15")
+    assert {"enabled", "engine_model", "scope", "head", "tail", "to_chat"} <= {w["name"] for w in form["widgets"]}
+    listed = stations.ui_manifest(caps, local=("render",))
+    assert [m["id"] for m in listed["modules"]] == ["conditioning_prompt_enhancer", "render"]
+    assert stations.ui_manifest({})["modules"] == []
