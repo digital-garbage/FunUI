@@ -294,7 +294,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
         const res = await API.editPipeline(toSend);
         // A different pipeline was put in while this was in flight (another project opened):
         // this answer is about the old one and must not overwrite the new.
-        if (mine !== epoch) continue;
+        if (mine !== epoch) { saveNotes = ["Could not save: another project was opened while this was being sent, so this edit was not made"]; continue; }
         const before = slots;
         if (res && res.slots) slots = res.slots;
         keepTyped(before);    // an edit queued behind this one stays in the slots a run reads
@@ -697,7 +697,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
     // load succeeds, so the default is never what the next edit is built on.
     const hadSomething = (Array.isArray(saved) && saved.length) || (Array.isArray(removedIds) && removedIds.length);
     if (slots === null) { if (hadSomething) deferred = [saved, removedIds, unwiredMap, wholeSaved]; return (adoptedOk = !hadSomething); }
-    if (!hadSomething && inherit) { saveNotes = []; return (adoptedOk = true); }      // a new project: no note about the last one's load
+    if (!hadSomething && inherit) { saveNotes = []; refused = []; baseRefused = []; writeRefusals = []; return (adoptedOk = true); }      // a new project: no note about the last one's load
     if (!Array.isArray(saved)) saved = [];
     // A saved slot is only what the server would accept: a project file outlives the code that
     // wrote it (v4 files name the node differently), and one bad slot refuses every later edit.
@@ -752,6 +752,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
       if (Array.isArray(list)) unwired[id] = list.filter((x) => typeof x === "string");
     });
     groupEdits = {}; bypassEdits = {};
+    if (pending && waiters.length) saveNotes = ["Could not save: another project was opened first, so this edit was not made"];
     pendingBody = null; pending = false; waiters.splice(0).forEach((resolve) => resolve());
     for (let waited = 0; saving && waited < 10000; waited += 20) await new Promise((r) => setTimeout(r, 20));
     let unreachable = false, reasons = [];

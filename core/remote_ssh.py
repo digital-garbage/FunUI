@@ -386,7 +386,6 @@ def restart_comfy(client, comfy: Comfy, say, wait: float = 120):
     except Exception as exc:                   # the link broke after the stop was launched: it carries on there without us
         raise RemoteError("The connection was lost while ComfyUI was being restarted on the remote machine. It may have been stopped there; if so it starts again by itself. Wait a minute, check it there, then connect again.") from exc
     if "alive" in run(client, f"kill -0 {comfy.pid} 2>/dev/null && ! grep -q '^State:[[:space:]]*Z' /proc/{comfy.pid}/status 2>/dev/null && echo alive", timeout=20)[1]:
-        run(client, f"rm -f {q(comfy.cwd)}/{envfile}", timeout=20)              # the restart never began: the old ComfyUI still runs, and its environment is not left in a file
-        raise RemoteError("The restart could not be started on the remote machine: ComfyUI there is still running as it was. Restart it there, then connect again.")
+        raise RemoteError("ComfyUI on the remote machine was told to stop but had not stopped when the time ran out. The restart goes on there by itself: wait a minute, check it there, then connect again.")
     raise RemoteError("ComfyUI was stopped on the remote machine and did not come back in time. See funui_restart.log in its folder, or start it there yourself.")
 

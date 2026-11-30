@@ -979,3 +979,14 @@ test("a refusal that cleared while another stayed is told when it comes back", a
   await PS.save({ inputs: { gen: { steps: 6 } } });
   assert.deepStrictEqual(PS.writeRefusals(), ["B"], "A was refused all along, B is news");
 });
+
+test("an edit that is in flight when another project opens says it was not made", async () => {
+  const PS = load([], { delay: 40 });
+  await PS.ensureLoaded();
+  const inflight = PS.save({ inputs: { gen: { steps: 3 } } });
+  await new Promise((r) => setTimeout(r, 5));
+  const adopting = PS.adopt([{ id: "model", node: "Loader", inputs: { file: "x" } }]);
+  await inflight;
+  assert.ok(PS.saveNotes().some((n) => /another project was opened/.test(n)), "the dropped edit is told as not made");
+  await adopting;
+});

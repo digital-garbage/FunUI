@@ -31,7 +31,7 @@ HOSTS_FILE = config.ROOT / "remote_hosts"          # the host keys seen at first
 
 # What stays on this machine while connected (everything else under the server goes to the remote one).
 _LOCAL = re.compile(
-    "^(" + re.escape(P) + r"(/app/.*|/?|/api/(projects|media|shortcuts|story|files|remote|health|mirror|prompt/expand).*)"
+    "^(" + re.escape(P) + r"(/app/.*|/?|/api/(projects|media|shortcuts|story|files|remote|health|mirror|prompt/expand|m/render/gone|m/refsheet).*)"
     + "|" + re.escape(config.LEGACY_PREFIX) + "/?.*" + ")$")
 _MEDIA_ID = re.compile(r'\\?"([0-9a-f]{12})\\?"')       # also inside a JSON text that is itself a string (guide frames)
 _HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding",
@@ -222,6 +222,9 @@ async def connect(login: ssh.Login) -> None:
         except Cancelled:
             return                          # the person pressed Cancel: drop() already set the state
         except Exception as exc:            # noqa: BLE001
+            if token != Conn.attempt and isinstance(exc, ssh.RemoteError) and "ComfyUI" in str(exc):
+                from . import log
+                log.alert("Remote Instance", str(exc))        # a restart that was started before Cancel went on there: how it ended is still said
             if token == Conn.attempt:       # a cancelled attempt's late failure says nothing
                 bad = ssh.paramiko is not None and isinstance(exc, ssh.paramiko.BadHostKeyException) or isinstance(getattr(exc, "__cause__", None), getattr(ssh.paramiko, "BadHostKeyException", ()))
                 drop(ssh.reason(exc), "failed")

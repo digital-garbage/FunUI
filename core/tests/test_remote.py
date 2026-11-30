@@ -777,7 +777,7 @@ def test_a_bare_python_is_resolved_the_way_the_running_process_saw_it():
     assert cmd.startswith("env -i PATH=/venv/bin:/usr/bin HOME=/root sh -c") and "command -v" in cmd and cmd.rstrip().endswith("python 2>/dev/null")
 
 
-def test_a_restart_that_never_began_says_so_and_leaves_no_environment_file():
+def test_a_restart_that_was_told_to_stop_but_had_not_stopped_says_it_goes_on_there():
     class Alive(_Client):
         def exec_command(self, cmd, timeout=None):
             self.seen.append(cmd)
@@ -785,6 +785,12 @@ def test_a_restart_that_never_began_says_so_and_leaves_no_environment_file():
             return None, _Pipe(out), _Pipe(b"")
     comfy = ssh.Comfy(port=8188, pid=4242, argv=("/venv/bin/python", "main.py"), cwd="/srv/comfy", env=("PATH=/usr/bin",))
     client = Alive("")
-    with pytest.raises(ssh.RemoteError, match="still running as it was"):
+    with pytest.raises(ssh.RemoteError, match="had not stopped when the time ran out"):
         ssh.restart_comfy(client, comfy, lambda _m: None, wait=1.2)
-    assert any(c.startswith("rm -f /srv/comfy/funui_restart.sh") for c in client.seen)
+    assert not any(c.startswith("rm -f") for c in client.seen), "the restart script still needs its file"
+
+
+def test_what_belongs_to_this_computers_files_stays_here_while_connected():
+    base = remote.P
+    assert remote.is_local(base + "/api/m/render/gone") and remote.is_local(base + "/api/m/refsheet/make")
+    assert not remote.is_local(base + "/api/m/render/projects/x")
