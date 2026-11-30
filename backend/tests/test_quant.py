@@ -35,8 +35,16 @@ def test_int8_rot_linear_matches_the_dequantized_weight():
     assert torch.allclose(layer.dequantized(), ref_w, atol=1e-6)
     x = torch.randn(5, 512)
     want = torch.nn.functional.linear(x, ref_w, layer.bias)
+    layer.exact_input = True
     assert (layer(x) - want).abs().max() < 1e-4
     assert (ref_w - w).abs().max() < 0.05                 # and the int8 copy is close to the original
+    # by default the input is cut to int8 too, exactly as ComfyUI runs these files
+    layer.exact_input = False
+    for shape in ((5, 512), (2, 7, 512), (1, 512)):
+        x = torch.randn(*shape) * 3
+        comfy = ck.int8_linear(x, q, scale, layer.bias, x.dtype, convrot=True, convrot_groupsize=256)
+        assert torch.equal(layer(x), comfy)
+        assert (layer(x) - torch.nn.functional.linear(x, ref_w, layer.bias)).abs().max() < 0.2
 
 
 def test_install_swaps_tagged_layers_and_refuses_unknown_formats():
@@ -50,8 +58,8 @@ def test_install_swaps_tagged_layers_and_refuses_unknown_formats():
     model.load_state_dict(rest, strict=True)
     assert isinstance(model[0], Int8RotLinear)
     x = torch.randn(2, 512)
-    ref = torch.nn.functional.linear(x, ck.dequantize_int8_convrot_weight(q, scale, 256))
-    assert (model[0](x) - ref).abs().max() < 1e-4
+    assert torch.equal(model[0](x), ck.int8_linear(x, q, scale.reshape(48, 1), model[0].bias, x.dtype,
+                                                   convrot=True, convrot_groupsize=256))
     bad = dict(state, **{"0.comfy_quant": torch.tensor(list(b'{"format": "mystery"}'), dtype=torch.uint8)})
     with pytest.raises(ValueError, match="mystery"):
         install_quantized(torch.nn.Sequential(torch.nn.Linear(512, 48), torch.nn.Linear(48, 4)), bad)

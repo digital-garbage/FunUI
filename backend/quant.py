@@ -49,8 +49,37 @@ def read_tag(raw: torch.Tensor) -> dict:
     return json.loads(bytes(raw.to(torch.uint8).tolist()).decode("utf-8"))
 
 
+def quantize_rows(x: torch.Tensor):
+    """int8 per row with a scale each (the input side of an int8 x int8 product)."""
+    scale = (x.abs().amax(dim=-1, keepdim=True).float() / 127.0).clamp(min=1e-30)
+    safe = scale.to(x.dtype)
+    safe = torch.where(safe == 0, torch.full_like(safe, torch.finfo(x.dtype).tiny), safe)
+    return (x / safe).round_().clamp_(-128.0, 127.0).to(torch.int8), scale
+
+
+def int8_matmul(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+    """a [M, K] int8 @ b [K, N] int8 -> int32, exact. Pads to the shapes the int8 kernels accept."""
+    m, k = a.shape
+    n = b.shape[1]
+    if a.is_cuda and m < 32:
+        a = torch.cat([a, a.new_zeros(32 - m, k)])
+    if k % 8:
+        a = torch.cat([a, a.new_zeros(a.shape[0], 8 - k % 8)], 1)
+        b = torch.cat([b, b.new_zeros(8 - k % 8, n)])
+    if n % 8:
+        b = torch.cat([b, b.new_zeros(b.shape[0], 8 - n % 8)], 1)
+    return torch._int_mm(a, b)[:m, :n]
+
+
 class Int8RotLinear(nn.Module):
-    """A Linear whose weight is int8 with per-row scales, rotated in groups (or not, when group is 0)."""
+    """A Linear whose weight is int8 with per-row scales, rotated in groups (or not, when group is 0).
+
+    By default it runs as ComfyUI does: the (rotated) input is also cut to int8 per row and the
+    product is an exact int8 x int8 one, rescaled after. `exact_input = True` keeps the input in
+    float instead (slower on a GPU, a hair closer to the original weights, but not what v5 did).
+    """
+
+    exact_input = False
 
     def __init__(self, in_features: int, out_features: int, bias: bool, group: int = 256,
                  bias_dtype=torch.float32, device=None):
@@ -70,14 +99,21 @@ class Int8RotLinear(nn.Module):
         return (x.reshape(-1, shape[-1] // self.group, self.group) @ h).reshape(shape)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        dtype = x.dtype if x.dtype in (torch.float32, torch.bfloat16, torch.float16) else torch.float32
-        if x.device.type == "cpu":
-            dtype = torch.float32                       # half-precision matmuls on a CPU are slow and lossy
-        xr = self.rotate(x.to(dtype))
-        y = F.linear(xr, self.weight.to(dtype)) * self.weight_scale.reshape(-1).to(dtype)
+        if self.exact_input:
+            dtype = torch.float32 if x.device.type == "cpu" or x.dtype not in (torch.bfloat16, torch.float16) else x.dtype
+            xr = self.rotate(x.to(dtype))
+            y = F.linear(xr, self.weight.to(dtype)) * self.weight_scale.reshape(-1).to(dtype)
+            if self.bias is not None:
+                y = y + self.bias.to(dtype)
+            return y.to(x.dtype)
+        shape = x.shape
+        xr = self.rotate(x).reshape(-1, shape[-1])
+        q, row_scale = quantize_rows(xr)
+        acc = int8_matmul(q, self.weight.t().contiguous() if self.weight.device.type != "cpu" else self.weight.t())
+        y = (acc.float() * (row_scale * self.weight_scale.reshape(1, -1).float())).to(x.dtype)
         if self.bias is not None:
-            y = y + self.bias.to(dtype)
-        return y.to(x.dtype)
+            y = y + self.bias.to(dtype=y.dtype).reshape(1, -1)
+        return y.reshape(*shape[:-1], self.out_features)
 
     def dequantized(self) -> torch.Tensor:
         """The weight in the original basis (for checks; the forward never builds it)."""
