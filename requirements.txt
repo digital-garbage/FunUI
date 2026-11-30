@@ -1,25 +1,5 @@
-# Version floors ONLY where FunUI needs one, and never a bare upgrade of
-# anything the rest of ComfyUI compiles against.
-#
-# SLA's sol-attn method needs comfy_kitchen's compiled sol_attn kernel, first in 0.2.32. A lower
-# version is reported on update, never upgraded automatically: it is compiled against torch.
-comfy-kitchen>=0.2.32
-
-# Reads .gguf containers in the FunUI loaders. Pure python + numpy; it does
-# not pull CUDA or any model. Without it a .gguf needs the ComfyUI-GGUF node
-# pack instead.
-gguf
-
-# spaCy (Automatic camera and focus) and nvidia-vfx (NVIDIA RTX Super Resolution) are add-ons:
-# installed on the next start after they are switched on in Settings ▸ Modules (core/addons.py).
-
-# The prompt enhancer's own engine builds a model without memory behind it before filling it from a
-# single-file fp8 checkpoint. Pure python; ComfyUI installs already carry it with transformers.
-accelerate
-
-# The enhancer engine reads any model's tokenizer; older ones ship only a sentencepiece file.
-sentencepiece
-protobuf
-
-# Remote Instance (Settings ▸ Remote Instance): the SSH connection to another machine, with key or password login and a tunnel.
-paramiko
+# The full bundle (app and backend on one machine). Install scripts pick one of:
+#   requirements/bundle.txt   app and backend
+#   requirements/ui.txt       the app only, for a machine that reaches a backend elsewhere
+#   requirements/backend.txt  the backend only, for a rental or remote machine
+-r requirements/bundle.txt

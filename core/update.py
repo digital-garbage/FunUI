@@ -299,6 +299,38 @@ def status(*, remote: bool = True) -> dict:
 REQUIREMENTS = "requirements.txt"
 
 
+def _requirements_file():
+    """Which list this install keeps: the install scripts record it (app, backend or both); a checkout keeps the bundle."""
+    import json
+    import os
+    chosen = os.environ.get("FUNUI_REQUIREMENTS")
+    if not chosen:
+        try:
+            chosen = json.loads((Path.home() / ".funui" / "install.json").read_text()).get("requirements")
+        except (OSError, ValueError, AttributeError):
+            chosen = None
+    path = REPO_ROOT / (chosen or REQUIREMENTS)
+    return path if path.is_file() else REPO_ROOT / REQUIREMENTS
+
+
+def requirement_lines(path, seen=None):
+    """Every line of a requirements file, with `-r other.txt` includes followed (once each)."""
+    seen = set() if seen is None else seen
+    path = Path(path)
+    key = str(path.resolve())
+    if key in seen or not path.is_file():
+        return []
+    seen.add(key)
+    out = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        bare = line.split("#", 1)[0].strip()
+        if bare.startswith("-r ") or bare.startswith("--requirement "):
+            out.extend(requirement_lines(path.parent / bare.split(None, 1)[1].strip(), seen))
+        else:
+            out.append(line)
+    return out
+
+
 def parse_requirement(line: str):
     """(name, specifier) for one requirements line, or None for a blank/comment.
 
@@ -336,12 +368,12 @@ def requirement_status() -> dict:
     and the compiled extensions on top of them do not survive being moved underneath.
     Deciding to upgrade is the user's call, with the command in hand.
     """
-    req = REPO_ROOT / REQUIREMENTS
+    req = _requirements_file()
     out = {"missing": [], "below_floor": [], "present": []}
     if not req.is_file():
         return out
     try:
-        lines = req.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = requirement_lines(req)
     except OSError:
         return out
     for line in lines:
@@ -399,14 +431,14 @@ def install_requirements(timeout: int = 900) -> dict:
     Never raises. A failed install must not turn a completed update into an error — the code
     IS updated by this point, and the remedy is a command the user can run.
     """
-    req = REPO_ROOT / REQUIREMENTS
+    req = _requirements_file()
     if not req.is_file():
         return {"ran": False, "ok": True, "detail": "no requirements.txt in this checkout"}
     status = requirement_status()
     floor_note = ""
     if status["below_floor"]:
         floor_note = ("Present but older than FunUI asks for, and LEFT ALONE — upgrading a "
-                      "package the rest of ComfyUI is built against is not something an "
+                      "package the rest of the install is built against is not something an "
                       "update should do behind you:\n"
                       + "\n".join(f"  {n}: have {h}, wants {sp}"
                                    for n, h, sp in status["below_floor"])

@@ -306,3 +306,21 @@ def test_v5_has_its_codename_and_so_does_every_major_with_one():
     assert update_mod.funui_codename("6.0.0-dev") == "Dulcet Daffodil"
     assert update_mod.funui_codename("4.2.1") == "Blinding Blackout"
     assert update_mod.funui_codename("9.0.0") == "", "an unnamed major says nothing rather than guessing"
+
+
+def test_requirement_lists_follow_includes_once(tmp_path):
+    from core import update
+    (tmp_path / "a.txt").write_text("aiohttp\n-r b.txt\n")
+    (tmp_path / "b.txt").write_text("torch  # floor-free\n-r a.txt\n")
+    (tmp_path / "top.txt").write_text("-r a.txt\n-r b.txt\n")
+    names = [update.parse_requirement(l)[0] for l in update.requirement_lines(tmp_path / "top.txt") if update.parse_requirement(l)]
+    assert names == ["aiohttp", "torch"]
+
+
+def test_the_three_lists_split_as_promised():
+    from core import update
+    root = update.REPO_ROOT / "requirements"
+    names = lambda f: {update.parse_requirement(l)[0] for l in update.requirement_lines(root / f) if update.parse_requirement(l)}
+    assert "torch" not in names("ui.txt")
+    assert "torch" in names("backend.txt")
+    assert names("bundle.txt") == names("ui.txt") | names("backend.txt")

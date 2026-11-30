@@ -327,3 +327,21 @@ def test_odd_requests_get_4xx(tmp_path):
         assert r.status == 302                         # an old link on this machine just opens
 
     run(server, body)
+
+
+def test_a_model_added_after_start_is_hashed_on_rescan(tmp_path):
+    from .test_assets_and_models import _safetensors
+    server = make(tmp_path)
+    _safetensors(tmp_path / "models" / "checkpoints" / "late.safetensors")
+
+    async def body(client):
+        r = await client.post("/api/models/rescan")
+        assert (await r.json())["models"][0]["name"] == "late.safetensors"
+        for _ in range(100):
+            listing = await (await client.get("/api/capabilities")).json()
+            if listing["models"][0]["sha256"]:
+                return listing["models"][0]["sha256"]
+            await asyncio.sleep(0.05)
+        return None
+
+    assert run(server, body)
