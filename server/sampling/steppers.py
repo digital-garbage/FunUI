@@ -1,0 +1,56 @@
+"""Step loops. Each takes a denoise(x, sigma) -> x0 function and walks the schedule.
+
+The run's hooks see every step: `step_before(i, sigma, x)` may return a new x,
+`step_after(i, x, denoised)` sees the result. Both chain in the run's order.
+"""
+
+from typing import Callable, Dict, Optional
+
+import torch
+
+Denoise = Callable[[torch.Tensor, torch.Tensor], torch.Tensor]
+
+
+def _hooks(hooks, name):
+    return (hooks or {}).get(name) or []
+
+
+def euler(denoise: Denoise, x: torch.Tensor, sigmas: torch.Tensor, hooks: Optional[Dict] = None) -> torch.Tensor:
+    s_in = x.new_ones([x.shape[0]])
+    for i in range(len(sigmas) - 1):
+        for hook in _hooks(hooks, "step_before"):
+            changed = hook(i, sigmas[i], x)
+            x = changed if changed is not None else x
+        d0 = denoise(x, sigmas[i] * s_in)
+        for hook in _hooks(hooks, "step_after"):
+            hook(i, x, d0)
+        d = (x - d0) / sigmas[i]
+        x = x + d * (sigmas[i + 1] - sigmas[i])
+    return x
+
+
+def dpmpp_2m(denoise: Denoise, x: torch.Tensor, sigmas: torch.Tensor, hooks: Optional[Dict] = None) -> torch.Tensor:
+    s_in = x.new_ones([x.shape[0]])
+    sigma_fn = lambda t: t.neg().exp()
+    t_fn = lambda sigma: sigma.log().neg()
+    old = None
+    for i in range(len(sigmas) - 1):
+        for hook in _hooks(hooks, "step_before"):
+            changed = hook(i, sigmas[i], x)
+            x = changed if changed is not None else x
+        d0 = denoise(x, sigmas[i] * s_in)
+        for hook in _hooks(hooks, "step_after"):
+            hook(i, x, d0)
+        t, t_next = t_fn(sigmas[i]), t_fn(sigmas[i + 1])
+        h = t_next - t
+        if old is None or sigmas[i + 1] == 0:
+            x = (sigma_fn(t_next) / sigma_fn(t)) * x - (-h).expm1() * d0
+        else:
+            r = (t - t_fn(sigmas[i - 1])) / h
+            dd = (1 + 1 / (2 * r)) * d0 - (1 / (2 * r)) * old
+            x = (sigma_fn(t_next) / sigma_fn(t)) * x - (-h).expm1() * dd
+        old = d0
+    return x
+
+
+STEPPERS: Dict[str, Callable] = {"euler": euler, "dpmpp_2m": dpmpp_2m}
