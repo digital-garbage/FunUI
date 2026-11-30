@@ -19,7 +19,6 @@ NOT_YET = {
     "conditioning_prompt_enhancer": {"briefing_answer", "chat", "chat_attach", "chat_clear", "chat_stop", "chat_stream",
                                      "defaults", "edit_decision", "encoders", "engine", "engine/delete", "engine/download",
                                      "engine/files", "engine/live", "engine/load", "engine/models", "engine/unload", "runs"},
-    "conditioning_shot_camera": {"forget", "memory"},
     "interpolate": {"frame_generation", "jobs", "run"},
     "loader_diffusion_model": {"torch", "veda", "veda/download"},
     "refsheet": {"make"},

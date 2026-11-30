@@ -319,7 +319,7 @@ def run(manifest, ctx) -> dict:
     ctx.join("load", model=model)
 
     ctx.check_cancel()
-    prepared = {"prompt": manifest["inputs"]["prompt"]}                 # the prompt enhancer may rewrite it here
+    prepared = {"prompt": manifest["inputs"]["prompt"], "seconds": frames_out / FPS}                 # the prompt enhancer may rewrite it here
     ctx.join("prepare", model=model, values=prepared)
     with ctx.memory.use(names["h3.text"], working_bytes=TEXT_WORKING):
         cond = model.encode(prepared["prompt"], precision)

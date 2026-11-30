@@ -1,0 +1,116 @@
+"""Shot camera on the backend: rewrites the [Shot N] blocks of the prompt before it is encoded."""
+
+import logging
+
+from . import engine, memory
+
+log = logging.getLogger(__name__)
+CAMERA_SWITCHES = ("camera_moves", "shot_cuts", "cut_same_shot", "reframe_same_shot", "shot_views", "detail_notes")
+
+
+def rewrites(values: dict, text: str) -> bool:
+    return bool(any(values.get(k) for k in CAMERA_SWITCHES) and engine.SHOT.search(text or ""))
+
+
+def rewrite(text: str, values: dict, seconds=None, pieces=(), project: str = ""):
+    """-> (new text, what happened, what the run chose for the rating that follows)."""
+    seed = f"{engine.content_fingerprint(text)}:{values.get('variation', 0)}"
+    said, arms, views = [], [], []
+    infuse = memory.infuse_chance(float(values.get("focus_infusion_chance", 0.0)))
+    bank = memory.infusion_bank(project) if infuse > 0 else []
+    splitting = bool(values.get("cut_same_shot"))
+    pieces = list(pieces)
+    if (values.get("shot_cuts") or splitting) and engine.SHOT.search(text or ""):
+        chance = memory.split_chance(float(values.get("shot_cuts_chance", 0.5))) if splitting else 0.0
+        text, info = engine.add_shot_cuts(text, seconds, seed=seed, chance=chance, pieces=pieces,
+                                          transition=float(values.get("cut_difference_chance", 0.0)),
+                                          uneven=memory.length_chance(float(values.get("uneven_shots_chance", 0.0))))
+        arms += info.get("arms", [])
+        said.append(f"cuts at {', '.join(info['times'])}" + (f" ({info['before']}→{info['after']} shots)" if info["after"] != info["before"] else "") if info["times"] else f"cuts: {info['why'] or 'none'}")
+        if info.get("transitions"):
+            said[-1] += f" · transitions: {', '.join(info['transitions'])}"
+    if values.get("reframe_same_shot") and engine.SHOT.search(text or ""):
+        text, info = engine.add_reframes(text, seed=seed, chance=memory.reframe_chance(float(values.get("reframe_chance", 0.5))),
+                                         pieces=pieces, stats=memory.view_stats(), arms=memory.arm_stats(), infuse=infuse, bank=bank)
+        arms += info["arms"]
+        views += [{"view": a["view"], "traits": a["traits"]} for a in info["added"] if a["view"]]
+        said.append("reframes: " + (", ".join(f"shot {a['shot']} " + (f"to {a['target']}" if a["target"] else "moves") + (f" ({a['view']})" if a["view"] else "") for a in info["added"])
+                                    if info["added"] else "none" + ("" if info["arms"] else " (no shortcut boundary inside a shot)")))
+    if values.get("shot_views") and engine.SHOT.search(text or ""):
+        skipped = []
+        text, added = engine.add_shot_views(text, seed=seed, chance=float(values.get("shot_views_chance", 0.4)), stats=memory.view_stats(), skipped=skipped)
+        views += [{"view": a["view"], "traits": a["traits"]} for a in added]
+        said.append("views: " + (", ".join(f"shot {a['shot']} {a['view']}" for a in added) if added else f"none ({'; '.join(skipped) or 'nothing to do'})"))
+    if values.get("camera_moves") and engine.SHOT.search(text or ""):
+        chance = memory.effective_chance(float(values.get("camera_moves_chance", 0.7)))
+        before = text
+        text, report = engine.add_camera_moves(text, seed=seed, chance=chance, prior=memory.prior(), arms=memory.arm_stats(), infuse=infuse, bank=bank)
+        arms += [a for r in report for a in r.get("arms", [])]
+        if report:
+            memory.observe(engine.content_fingerprint(before), [w for r in report for w in r.get("lemmas", [])], project)
+        moved = [r for r in report if r["move"]]
+        said.append(f"moves: {len(moved)} of {len(report)} shots" + ("" if moved else " (" + "; ".join(f"shot {r['shot']} {r['why']}" for r in report) + ")")
+                    + (" · infused: " + ", ".join(r["infused"] for r in report if r.get("infused")) if any(r.get("infused") for r in report) else ""))
+    details = []
+    if values.get("detail_notes") and engine.SHOT.search(text or ""):
+        base = float(values.get("detail_notes_chance", 0.5))
+        rows = []
+        for row in memory.detail_bank():
+            row = dict(row)
+            row["chance"] = memory.detail_chance(base, row["good"], row["bad"])
+            rows.append(row)
+        text, info = engine.add_detail_notes(text, seed=seed, chance=base, bank=rows)
+        details = info.get("added") or []
+        said.append("details: " + (", ".join(f"shot {d['shot']} {d['phrase']}" for d in details) if details else info.get("why") or "none"))
+    return text, "; ".join(said), {"views": views, "arms": arms, "details": details, "text": text if values.get("detail_notes") else None}
+
+
+def prepare(run) -> None:
+    text = str(run.values.get("prompt") or "")
+    values = run.settings
+    if not rewrites(values, text):
+        return
+    pieces = (run.learned or {}).get("pieces") or []
+    try:
+        out, said, chose = rewrite(text, values, run.values.get("seconds"), pieces, "")
+    except Exception as exc:                                     # noqa: BLE001 -- a rewrite is never worth the run
+        run.note(f"left the prompt as written ({type(exc).__name__}: {exc})")
+        return
+    run.values["prompt"] = out
+    run.note(said)
+    job = getattr(run.ctx, "job_id", None)
+    if job and (chose["views"] or chose["arms"] or chose.get("text") is not None):
+        try:
+            memory.record_run(job, chose)
+        except Exception as exc:                                 # noqa: BLE001 -- only the learning is lost
+            log.warning("shot camera could not remember this run: %s", exc)
+
+
+async def _memory(_request):
+    from aiohttp import web
+    return web.json_response(memory.summary())
+
+
+async def _forget(request):
+    from aiohttp import web
+    try:
+        body = await request.json()
+        gone = memory.forget(body.get("kind"), body.get("name"))
+    except (ValueError, AttributeError, TypeError) as exc:
+        return web.json_response({"why": str(exc)}, status=400)
+    return web.json_response({"forgotten": gone})
+
+
+async def _rating(request):
+    """A rating of a finished run, sent on by the app: what the camera chose then is learned from it."""
+    from aiohttp import web
+    try:
+        body = await request.json()
+        memory.on_rating(str(body["job"]), body["rating"], body.get("axis"))
+    except (KeyError, ValueError, TypeError) as exc:
+        return web.json_response({"why": str(exc)}, status=400)
+    return web.json_response({"ok": True})
+
+
+def routes():
+    return "conditioning_shot_camera", [("GET", "/memory", _memory), ("POST", "/forget", _forget), ("POST", "/rating", _rating)]
