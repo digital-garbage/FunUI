@@ -608,4 +608,4 @@ def serve(port: int, state: Path, install_file: Path, open_browser: bool = True)
             asyncio.get_running_loop().call_later(0.5, webbrowser.open, f"http://127.0.0.1:{port}{P}/")
         app.on_startup.append(_open)
     print(f"FunUI is open at http://127.0.0.1:{port}{P}/", flush=True)
-    web.run_app(app, host="127.0.0.1", port=port, print=None)
+    web.run_app(app, host="127.0.0.1", port=port, print=None, shutdown_timeout=1.0)      # a page still open (its event stream) must not hold the quit
