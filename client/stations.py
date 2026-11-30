@@ -23,6 +23,13 @@ NONE = "None"
 SAMPLERS = ("euler",)
 SCHEDULES = {"h3": ("simple",), "sd15": ("normal", "simple")}
 TEXT_PRECISIONS = ("fp32", "bf16", "fp16")
+# Families whose denoiser can be made MXFP8 at load (the backend says whether its card runs it).
+MXFP8_FAMILIES = ("h3",)
+
+
+def weight_choices(family: str, caps: dict) -> List[str]:
+    offered = (caps.get("providers") or {}).get("weights") or ["stored"]
+    return [w for w in offered if w == "stored" or family in MXFP8_FAMILIES]
 
 # Which files may fill a part. A model whose one part is the denoiser ships as one checkpoint file.
 PART_KINDS = {"denoiser": ("denoiser",), "text_encoder": ("text_encoder",),
@@ -98,9 +105,13 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
         choices = _files_for(part, caps, model)
         files[part] = choices[0]["name"] if choices else ""
     model_inputs = {"family": family, **files}
+    if len(weight_choices(family, caps)) > 1:
+        model_inputs["weights"] = "stored"
     old_model = keep.get("model") or {}
     if old_model.get("family") == family:
         model_inputs.update({k: old_model.get(k, v) for k, v in files.items()})
+        if "weights" in model_inputs and old_model.get("weights") in weight_choices(family, caps):
+            model_inputs["weights"] = old_model["weights"]
 
     prompt_inputs = {"text": ""}
     roles_prompt = [{"at": "generation.prompt", "input": "text", "label": "Prompt"}]
@@ -167,6 +178,10 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
         for part in parts:
             widgets.append(combo(part, [f["name"] for f in _files_for(part, caps, model)],
                                  tooltip=f"The {part.replace('_', ' ')} file, from the backend's model folders."))
+        if model is not None and len(weight_choices(family, caps)) > 1:
+            widgets.append(combo("weights", weight_choices(family, caps), required=False,
+                                 tooltip="mxfp8: the middle blocks run in FP8 on the tensor cores of a Blackwell card "
+                                         "(about twice as fast there). An approximation of the file; stored keeps it exact."))
         title = "Model"
     elif node == PROMPT:
         widgets = [{"name": "text", "type": "STRING", "multiline": True, "default": "", "required": True}]
@@ -283,7 +298,8 @@ def project_of(slots: List[dict], caps: dict) -> dict:
     sampling = {k: g[k] for k in ("steps", "sampler", "schedule", "cfg") if k in g}
     return {
         "model": {"family": family, "mode": "baseline", "files": files,
-                  **({"text_precision": g["text_precision"]} if g.get("text_precision") else {})},
+                  **({"text_precision": g["text_precision"]} if g.get("text_precision") else {}),
+                  **({"weights": m["weights"]} if m.get("weights") in weight_choices(family or "", caps) else {})},
         "prompt": p.get("text") or "", "negative": p.get("negative") or "",
         "size": {"width": s.get("width"), "height": s.get("height"), "length": s.get("length", 1)},
         "seed": g.get("seed", 0), "sampling": sampling,

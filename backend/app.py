@@ -166,12 +166,14 @@ class Server:
                                   "device": str(self.runner.device), "busy": self.queue.busy()})
 
     async def capabilities(self, request):
+        from .quant import mxfp8_fast
         return web.json_response({
             "backend_version": self.backend_version,
             "families": {f: d.to_public() for f, (d, _pkg) in self.runner.families.items()},
             "modules": sorted(self.runner.modules),
             "module_decls": {m: d.to_public() for m, (d, _pkg) in sorted(self.runner.modules.items())},
-            "providers": {"attention": ["sdpa"], "engine": ["native"], "precision": ["bf16", "fp16", "fp32"]},
+            "providers": {"attention": ["sdpa"], "engine": ["native"], "precision": ["bf16", "fp16", "fp32"],
+                          "weights": ["stored"] + (["mxfp8"] if mxfp8_fast(self.runner.device) else [])},
             "models": self.library.listing(),
         })
 
