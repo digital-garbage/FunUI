@@ -1,7 +1,7 @@
 """Checkpoint 2: the H3 baseline in ComfyUI (what v5 runs on) against the native v6 backend, same files,
 same seed, on one GPU. Each engine runs in its own process so memory numbers are clean.
 
-    python tools/v6/checkpoint2.py --comfy /path/to/ComfyUI --out /path/to/results [--steps 8 --seeds 1,2]
+    python tools/bench/checkpoint2.py --comfy /path/to/ComfyUI --out /path/to/results [--steps 8 --seeds 1,2]
 
 Writes, for every seed: the final latents of each engine, an mp4 from each, and a summary.json with
 times (load, text, sampling, decode), peak GPU memory, and the latent differences: FunUI against
@@ -115,7 +115,7 @@ def funui_engine(a, files, seed):
     from backend.jobs import Job, RunControl
     from backend.model_files import Library
     from backend.runner import Runner
-    from v6modules.models.h3 import server as h3
+    from engine.models.h3 import server as h3
     root = Path(a.out) / "funui-root"
     lib = Library(root / "models", root / "state", [a.comfy], False)
     lib.scan()
@@ -203,7 +203,7 @@ def funui_engine(a, files, seed):
 def save_clip(path, pixels, sound, rate, tag):
     """An mp4 to look at; skipped with a note when this machine has no ffmpeg."""
     sys.path.insert(0, str(REPO))
-    from v6modules.models.h3 import server as h3
+    from engine.models.h3 import server as h3
     try:
         sound = sound.reshape(-1, sound.shape[-1]) if sound.ndim > 2 else sound
         path.write_bytes(h3.mp4_bytes(pixels.float().clamp(0, 1), h3.wav_bytes(sound, int(rate)), 24, tag))

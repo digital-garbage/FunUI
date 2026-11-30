@@ -3,12 +3,12 @@
 import pytest
 import torch
 
-from v6modules.models.h3 import server
-from v6modules.models.h3 import sampling as S
+from engine.models.h3 import server
+from engine.models.h3 import sampling as S
 
 
 def test_frame_grid_and_latent_sizes_match_comfyui():
-    from v6modules.models.h3.tests import ref  # noqa: F401  (loads ComfyUI or skips)
+    from engine.models.h3.tests import ref  # noqa: F401  (loads ComfyUI or skips)
     from comfy_extras import nodes_minimax_h3 as node
     for length in (1, 5, 6, 21, 22, 23, 100, 124, 125, 362, 3600):
         frames, latent_t, audio_t = node.temporal_shape(length)
@@ -19,7 +19,7 @@ def test_frame_grid_and_latent_sizes_match_comfyui():
 
 
 def test_simple_schedule_matches_comfyui():
-    from v6modules.models.h3.tests import ref  # noqa: F401
+    from engine.models.h3.tests import ref  # noqa: F401
     import comfy.samplers
     from backend.sampling.schedules import SCHEDULES
     ms = S.ModelSamplingAV()

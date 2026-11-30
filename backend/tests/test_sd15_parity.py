@@ -24,7 +24,7 @@ FLOOR = {"euler_normal_8": 0.06, "dpmpp2m_karras_8": 0.0035}
 @pytest.fixture(scope="module")
 def setup():
     from safetensors.torch import load_file
-    from v6modules.models.sd15.server import SD15
+    from engine.models.sd15.server import SD15
     torch.set_grad_enabled(False)
     return SD15(CKPT), load_file(str(GOLDEN))
 

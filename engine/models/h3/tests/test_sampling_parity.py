@@ -7,7 +7,7 @@ import pytest
 import torch
 
 from .ref import TINY, TOL, comfy, dit, randomize, rnd
-from v6modules.models.h3 import sampling as S
+from engine.models.h3 import sampling as S
 
 import comfy.model_base as mb  # noqa: E402
 import comfy.model_sampling as cms  # noqa: E402

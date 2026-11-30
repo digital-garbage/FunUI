@@ -22,7 +22,7 @@ import comfy.model_detection  # noqa: E402,F401
 import comfy.ops  # noqa: E402
 import comfy.supported_models  # noqa: E402,F401
 
-from v6modules.models.h3 import dit  # noqa: E402
+from engine.models.h3 import dit  # noqa: E402
 
 OPS = comfy.ops.disable_weight_init
 TOL = 1e-5

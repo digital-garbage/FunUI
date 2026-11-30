@@ -1,6 +1,6 @@
 """Compare the native SD 1.5 path with ComfyUI's golden outputs (checkpoint 1).
 
-    python tools/v6/sd15_parity.py <sd15 .safetensors> <golden .safetensors> [--json out.json]
+    python tools/bench/sd15_parity.py <sd15 .safetensors> <golden .safetensors> [--json out.json]
 """
 
 import json
@@ -14,7 +14,7 @@ import torch  # noqa: E402
 from safetensors.torch import load_file  # noqa: E402
 
 from backend.sampling import guidance, schedules, steppers  # noqa: E402
-from v6modules.models.sd15.server import SD15  # noqa: E402
+from engine.models.sd15.server import SD15  # noqa: E402
 
 
 def diff(a, b):

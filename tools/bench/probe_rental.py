@@ -2,7 +2,7 @@
 the machine, the kernels it can run (and how fast), the layout of every model file, and ComfyUI plus FunUI 5.x
 reference results for each feature, so the native ports can be checked later without the box.
 
-    python tools/v6/probe_rental.py --comfy /path/to/ComfyUI --out /path/to/probe [--base /path/to/cp2]
+    python tools/bench/probe_rental.py --comfy /path/to/ComfyUI --out /path/to/probe [--base /path/to/cp2]
 
 Each part runs in its own process and writes its own file in --out, so a failure costs one part, not the rest.
 No prompt, picture or training data of the box's owner is read: file metadata is reduced to a list of safe fields.
@@ -409,8 +409,8 @@ def part_te(a):
         del clip
         mm.cleanup_models()
         mm.soft_empty_cache()
-        from v6modules.models.h3.server import load_text_encoder
-        from v6modules.models.h3.tokenizer import H3Tokenizer
+        from engine.models.h3.server import load_text_encoder
+        from engine.models.h3.tokenizer import H3Tokenizer
         te = load_text_encoder(te_path).to("cuda")
         hs = hooks(te.model.layers if hasattr(te, "model") else next(m for n, m in te.named_modules() if n.endswith("layers")), "funui")
         c = te.encode(H3Tokenizer(), PROMPT)
@@ -434,8 +434,8 @@ def part_te2(a):
     import torch
     sys.path.insert(0, str(REPO))
     from backend import quant
-    from v6modules.models.h3.server import load_text_encoder
-    from v6modules.models.h3.tokenizer import H3Tokenizer
+    from engine.models.h3.server import load_text_encoder
+    from engine.models.h3.tokenizer import H3Tokenizer
     ref = torch.load(Path(a.out) / "te-layers.pt")
     n = len([k for k in ref if k.startswith("comfy.") and k != "comfy.out"])
     te = load_text_encoder(files_of(a, "text_encoder")[0]).to("cuda")
