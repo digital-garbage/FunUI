@@ -428,7 +428,53 @@ def part_te(a):
     return res
 
 
-PARTS = {"te": part_te, "env": part_env, "files": part_files, "kernels": part_kernels, "upscaler": part_upscaler, "lora": part_lora, "mxfp8": part_mxfp8,
+def part_te2(a):
+    """Which int8 path explains the text encoder gap: FunUI's own W8A8, comfy-kitchen's int8_linear inside FunUI's
+    model, and float input (W8A16). Each compared per layer with ComfyUI's saved run (te-layers.pt from part te)."""
+    import torch
+    sys.path.insert(0, str(REPO))
+    from backend import quant
+    from v6modules.models.h3.server import load_text_encoder
+    from v6modules.models.h3.tokenizer import H3Tokenizer
+    ref = torch.load(Path(a.out) / "te-layers.pt")
+    n = len([k for k in ref if k.startswith("comfy.") and k != "comfy.out"])
+    te = load_text_encoder(files_of(a, "text_encoder")[0]).to("cuda")
+    layers = te.model.layers
+    real_forward = quant.Int8RotLinear.forward
+    res = {}
+
+    def ck_forward(self, x):
+        import comfy_kitchen as ck
+        shape = x.shape
+        y = ck.int8_linear(x.reshape(-1, shape[-1]), self.weight, self.weight_scale, self.bias, x.dtype,
+                           convrot=bool(self.group), convrot_groupsize=self.group or 256)
+        return y.reshape(*shape[:-1], -1)
+
+    for variant in ("funui", "kitchen", "float_input"):
+        quant.Int8RotLinear.forward = ck_forward if variant == "kitchen" else real_forward
+        quant.Int8RotLinear.exact_input = variant == "float_input"
+        got = {}
+        hs = [layer.register_forward_hook(lambda m, i, o, k=k: got.__setitem__(k, (o[0] if isinstance(o, (tuple, list)) else o).float().cpu()))
+              for k, layer in enumerate(layers)]
+        try:
+            with torch.inference_mode():
+                out = te.encode(H3Tokenizer(), PROMPT).embeds.float().cpu()
+            r = res[variant] = {}
+            for i in range(n):
+                x = ref[f"comfy.{i}"]
+                y = got[i].reshape(x.shape)
+                r[i] = round(((x - y).abs().mean() / x.abs().mean()).item(), 5)
+            x = ref["comfy.out"]
+            r["out"] = ((x - out.reshape(x.shape)).abs().mean() / x.abs().mean()).item()
+        except Exception:
+            res[variant] = {"error": traceback.format_exc()[-2000:]}
+        for h in hs:
+            h.remove()
+    quant.Int8RotLinear.forward, quant.Int8RotLinear.exact_input = real_forward, False
+    return res
+
+
+PARTS = {"te": part_te, "te2": part_te2, "env": part_env, "files": part_files, "kernels": part_kernels, "upscaler": part_upscaler, "lora": part_lora, "mxfp8": part_mxfp8,
          "sla": part_sla, "int8": part_int8}
 
 
