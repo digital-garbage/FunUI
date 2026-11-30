@@ -78,7 +78,7 @@ def listing(limit: int = MAX_FILES, where: str = "temp") -> dict:
     base = base_of(where)
     if not base:
         return {"files": [], "path": None,
-                "detail": f"ComfyUI is not here to ask where its {'saved' if saved else 'temp'} files go."}
+                "detail": f"There is no {'results' if saved else 'temp'} folder here yet."}
     if not os.path.isdir(base):
         return {"files": [], "path": base,
                 "detail": f"The {'output' if saved else 'temp'} directory does not exist yet. It is made when "
@@ -106,7 +106,7 @@ def listing(limit: int = MAX_FILES, where: str = "temp") -> dict:
 
     found.sort(key=lambda f: f.get("mtime", 0), reverse=True)
     detail = "" if found else ("FunUI saves nothing here. What other workflows save shows up here." if saved
-                                else "Nothing generated yet. These files are removed when ComfyUI restarts: export what you want to keep, or save it to the media bin.")
+                                else "Nothing generated yet. These files are removed when the backend restarts: export what you want to keep, or save it to the media bin.")
     return {"files": found[:limit], "path": base, "detail": detail}
 
 

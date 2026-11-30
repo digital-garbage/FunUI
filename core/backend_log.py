@@ -199,7 +199,7 @@ def recent(limit: int = 600, previous: bool = False) -> dict:
         return _answer(lines[-limit:], None)
     path = log_file()
     if path is None:
-        return _answer([], None, "ComfyUI is not writing a log file here, so there is nothing "
+        return _answer([], None, "The backend is not writing a log file here, so there is nothing "
                                  "to show. Its output is in the terminal it was started from.")
     try:
         size = path.stat().st_size

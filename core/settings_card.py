@@ -140,7 +140,6 @@ def _host_rows(host: dict) -> list:
         ("CUDA", _short(torch.get("cuda"))),
         ("Attention", _short(torch.get("attention"))),
         ("Python", _short(host.get("python"))),
-        ("ComfyUI", _short(host.get("comfyui"))),
     ]
     for gpu in gpus:
         label = _short(gpu.get("name"))

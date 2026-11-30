@@ -28,7 +28,7 @@ export default {
   setup({ app, warn = (text) => c.toast.warn({ text }) }) {       // `warn` is injectable so a test can read what is said
     const look = async () => {
       const n = await forgetGoneRenders(app.project, app.api);
-      if (n) warn(`${n} generated file(s) of this project are gone (deleted, or removed when ComfyUI restarted). Their clips can be generated again; their ratings are kept.`);
+      if (n) warn(`${n} generated file(s) of this project are gone (deleted, or removed when the backend restarted). Their clips can be generated again; their ratings are kept.`);
     };
     look();
     (app.beforeRun ||= []).push(look);                    // a run must not continue from, or put a take beside, a file that is no longer there

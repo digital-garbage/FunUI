@@ -488,7 +488,7 @@ test("a module list that failed once is asked for again, and the error clears wh
   assert.deepStrictEqual([PS.loadError(), Object.keys(PS.modulesById()), heard], [null, ["sharpen"], 1]);
 });
 
-test("a project opened while ComfyUI is down never gets an earlier project's waiting pipeline", async () => {
+test("a project opened while the backend is down never gets an earlier project's waiting pipeline", async () => {
   const PS = load([]);
   const real = lastApi.pipeline;
   lastApi.pipeline = async () => { throw new Error("down"); };

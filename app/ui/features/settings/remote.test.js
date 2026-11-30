@@ -9,42 +9,70 @@ test.after(() => teardownDom());
 
 const later = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const mount = (api) => { const page = remote({ dom: createDom(), api })(); document.body.append(page.node); return page; };
+const buttons = (page) => [...page.node.querySelectorAll("button")];
+const click = (page, text) => buttons(page).find((b) => b.textContent.includes(text)).click();
+const type = (page, label, value) => {
+  const input = [...page.node.querySelectorAll("input")].find((i) => (i.getAttribute("aria-label") || i.placeholder || "").length
+    && (i.closest("[data-label]") || i).outerHTML && page.node.textContent.includes(label) && i.placeholder.startsWith(
+    label === "SSH address" ? "root@" : label === "Or a link" ? "https" : "~"));
+  input.value = value;
+};
 
-test("opened while already connected, the section shows who it is connected to and a Disconnect button, and does not reload the page", async () => {
-  let reloads = 0;
-  Object.defineProperty(globalThis, "location", { value: { reload: () => { reloads += 1; } }, configurable: true, writable: true });
-  const page = mount({ remote: async () => ({ state: "on", target: "gpu1.example.com", login: {} }), disconnectRemote: async () => {} });
+test("a backend found on this computer is named, with what was tried", async () => {
+  const page = mount({ backend: async () => ({ phase: "connected", how: "running", where: "http://127.0.0.1:8190", tried: ["Found a backend running on this computer (port 8190)."] }) });
   await later();
-  assert.equal(reloads, 0);
-  assert.ok(page.node.textContent.includes("Connected to gpu1.example.com"));
-  assert.ok([...page.node.querySelectorAll("button")].some((b) => b.textContent.includes("Disconnect")));
+  assert.ok(page.node.textContent.includes("already running on this computer"));
+  assert.ok(page.node.textContent.includes("port 8190"));
+  assert.ok(buttons(page).some((b) => b.textContent.includes("Disconnect")));
 });
 
-test("a connection that comes up while the section is open reloads the page once", async () => {
-  let reloads = 0;
-  Object.defineProperty(globalThis, "location", { value: { reload: () => { reloads += 1; } }, configurable: true, writable: true });
-  const states = [{ state: "working", steps: ["Connecting"], login: {} }, { state: "on", target: "gpu1", login: {} }];
-  mount({ remote: async () => states.length > 1 ? states.shift() : states[0], disconnectRemote: async () => {} });
-  await later(1400);
-  assert.equal(reloads, 1);
+test("no backend says so, and that everything else still works", async () => {
+  const page = mount({ backend: async () => ({ phase: "none", tried: ["No backend is running on this computer."] }) });
+  await later();
+  assert.ok(page.node.textContent.includes("No backend is connected"));
+  assert.ok(!buttons(page).some((b) => b.textContent.includes("Disconnect")));
 });
 
-test("after a failed connection the typed address stays, so Trust names the machine the warning named", async () => {
+test("an SSH address is sent as typed, rental ssh line included", async () => {
   const sent = [];
-  Object.defineProperty(globalThis, "location", { value: { reload() {} }, configurable: true, writable: true });
-  let state = { state: "off", login: { host: "x.example.com", port: 22 }, steps: [] };
   const page = mount({
-    remote: async () => state,
-    connectRemote: async (b) => { sent.push(b); state = { state: "failed", message: "key changed", hostkey: true, login: { host: "x.example.com", port: 22 }, steps: [] }; },
-    disconnectRemote: async () => {},
+    backend: async () => ({ phase: "none" }),
+    backendConnect: async (t) => { sent.push(t); return { phase: "connected", how: "remote", where: "http://127.0.0.1:5555" }; },
   });
   await later();
-  const input = page.node.querySelector("input");
-  input.value = "y.example.com";
-  [...page.node.querySelectorAll("button")].find((b) => b.textContent.includes("Connect")).click();
-  await later(1300);
-  [...page.node.querySelectorAll("button")].find((b) => b.textContent.includes("Trust")).click();
+  type(page, "SSH address", "ssh -p 39317 root@ssh1.vast.ai");
+  click(page, "Connect");
   await later();
-  assert.equal(sent[1].host, "y.example.com");
-  assert.equal(sent[1].trust_new, true);
+  assert.deepEqual(sent[0], { kind: "ssh", host: "root@ssh1.vast.ai", port: 39317 });
+  assert.ok(page.node.textContent.includes("a remote backend"));
+});
+
+test("a new SSH host shows its fingerprints and connects only when they are accepted", async () => {
+  const sent = [];
+  const page = mount({
+    backend: async () => ({ phase: "none" }),
+    backendConnect: async (t) => {
+      sent.push(t);
+      if (!t.trust) throw Object.assign(new Error("FunUI has not connected to box before."), { status: 409, body: { fingerprints: [{ kind: "ED25519", fingerprint: "SHA256:abc" }] } });
+      return { phase: "connected", how: "remote", where: "x" };
+    },
+  });
+  await later();
+  type(page, "SSH address", "root@box");
+  click(page, "Connect");
+  await later();
+  assert.ok(page.node.textContent.includes("SHA256:abc"));
+  click(page, "They match");
+  await later();
+  assert.deepEqual(sent[1].trust, ["SHA256:abc"]);
+});
+
+test("a link is used when one is pasted", async () => {
+  const sent = [];
+  const page = mount({ backend: async () => ({ phase: "none" }), backendConnect: async (t) => { sent.push(t); return { phase: "connected", how: "remote" }; } });
+  await later();
+  type(page, "Or a link", "https://a.trycloudflare.com/fun/?key=k");
+  click(page, "Connect");
+  await later();
+  assert.deepEqual(sent[0], { kind: "url", address: "https://a.trycloudflare.com/fun/?key=k" });
 });

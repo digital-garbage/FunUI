@@ -236,7 +236,7 @@ def partition(specs: Iterable, settings) -> Tuple[List, List[str]]:
             if spec.id in held:
                 notes.append(f"{spec.id}: OFF -- it failed on {held[spec.id].get('when', '?')} "
                              f"({held[spec.id].get('reason', '')}). "
-                             + ("It has been edited since: restart ComfyUI to try it again, or turn it back on "
+                             + ("It has been edited since: restart the backend to try it again, or turn it back on "
                                 "in Settings ▸ Modules." if held[spec.id].get("restart")
                                 else "Turn it back on in Settings ▸ Modules."))
                 continue

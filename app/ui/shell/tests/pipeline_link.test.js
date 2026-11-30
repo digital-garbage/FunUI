@@ -140,7 +140,7 @@ test("opening an older project whose pipeline an update's defaults fill in does 
   assert.equal(writes.length, 0);
 });
 
-test("a project opened while ComfyUI is down is owned once it answers, so later edits are saved, and the toast is said once", async (t) => {
+test("a project opened while the backend is down is owned once it answers, so later edits are saved, and the toast is said once", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const writes = [], said = [];
   let opened, heard, up = false;
@@ -171,7 +171,7 @@ test("a slow pipeline load is waited for, never retried over while it can still 
   assert.equal(calls, 1);
 });
 
-test("a project whose pipeline could not get through mid-session keeps being retried, and is owned once ComfyUI answers", async (t) => {
+test("a project whose pipeline could not get through mid-session keeps being retried, and is owned once the backend answers", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const writes = [];
   let opened, heard, up = false;
@@ -181,7 +181,7 @@ test("a project whose pipeline could not get through mid-session keeps being ret
   const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
   await opened();
   for (let i = 0; i < 4; i++) { t.mock.timers.tick(6000); await flush(); }
-  assert.match(link.why(), /ComfyUI is not answering/);
+  assert.match(link.why(), /The backend is not answering/);
   up = true;
   t.mock.timers.tick(16000); await flush();
   assert.equal(link.owns(), true);
@@ -189,7 +189,7 @@ test("a project whose pipeline could not get through mid-session keeps being ret
   assert.deepStrictEqual(writes, ["edited"]);
 });
 
-test("a pipeline ComfyUI refuses says the server's reason; a value tweak on the stand-in is refused, a change of shape becomes the project's pipeline", async (t) => {
+test("a pipeline the backend refuses says the server's reason; a value tweak on the stand-in is refused, a change of shape becomes the project's pipeline", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const writes = [], said = [];
   let opened, heard;
@@ -221,7 +221,7 @@ test("while a project's pipeline could not go in, edits to the stand-in are refu
   await first;
   assert.match(guard(), /^Could not save: .*still loading/);
   for (let i = 0; i < 4; i++) { t.mock.timers.tick(6000); await flush(); }
-  assert.match(guard(), /ComfyUI is not answering/);
+  assert.match(guard(), /The backend is not answering/);
   up = true;
   t.mock.timers.tick(16000); await flush();
   assert.strictEqual(guard(), null);

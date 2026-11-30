@@ -99,7 +99,7 @@ export function dataStep({ app, session, go, ui }) {
     ratedGallery.setValue([...ratedPicked]);
     const n = all.length, p = ratedPicked.size;
     const other = (ui.rated.results || []).filter((r) => r.doubtful).length;
-    const left = other ? ` ${other} marked "old rating?": the rating may belong to another video that had this name on another ComfyUI instance. Its caption is still the prompt of the file you see.` : "";
+    const left = other ? ` ${other} marked "old rating?": the rating may belong to another video that had this name on another backend. Its caption is still the prompt of the file you see.` : "";
     ratedNote.setText((n ? `${n} rated result${n > 1 ? "s" : ""} found in your projects. ${p ? `${p} picked: only those are added.` : "None picked: all are added."}` : "None found yet. Rate results in your projects and they appear here.") + left);
     addRated.node.disabled = !n || !open;
   }

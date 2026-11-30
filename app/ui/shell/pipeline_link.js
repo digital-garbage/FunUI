@@ -40,7 +40,7 @@ export function linkPipeline({ project, pipeline, onOpen, say = () => {} }) {
       // ComfyUI is down: keep asking, slowly; and if a panel's own load gets there first, its announcement puts this project's in.
       waiting = pipeline.slots() ? "retry" : "load";       // "load": nothing loaded at all, so a panel's own load may get there first
       retry = setTimeout(adopt, 15000);
-      if (retries === 4) say("ComfyUI is not answering, so this project's pipeline is not loaded yet: it goes in as soon as ComfyUI answers.");
+      if (retries === 4) say("The backend is not answering, so this project's pipeline is not loaded yet: it goes in as soon as the backend answers.");
     } else {
       replaceOnEdit = true;
       say(refused());
@@ -59,14 +59,14 @@ export function linkPipeline({ project, pipeline, onOpen, say = () => {} }) {
   // Whether the live pipeline is the open project's (false while it is going in, or ComfyUI has not answered).
   const refused = () => {
     const reason = pipeline.refusal && pipeline.refusal();
-    return `ComfyUI refused this project's saved pipeline${reason ? ` (${reason})` : ""}, so the default is in use. To replace it, pick a pipeline or change a node in Settings ▸ Models & Pipeline; or open the project again to retry.`;
+    return `The backend refused this project's saved pipeline${reason ? ` (${reason})` : ""}, so the default is in use. To replace it, pick a pipeline or change a node in Settings ▸ Models & Pipeline; or open the project again to retry.`;
   };
   // An edit to the stand-in while this project's pipeline could not go in would be thrown away by the next retry: refused, said.
   // Asked once the load is through, so judged by how it ended: an edit queued behind a retry that worked goes in.
   if (pipeline.setEditGuard) pipeline.setEditGuard((kind) => (pipeline.adoptedOk && !pipeline.adoptedOk() && project.project && !owns() && !(replaceOnEdit && kind === "shape") ? `Could not save: ${why()}` : null));
   const owns = () => !!project.project && owner === project.project.id;
   /** Why the open project's pipeline is not live, in words for the person; null when it is. */
-  const why = () => owns() ? null : waiting ? "ComfyUI is not answering, so this project's pipeline is not loaded yet. It goes in as soon as ComfyUI answers."
+  const why = () => owns() ? null : waiting ? "The backend is not answering, so this project's pipeline is not loaded yet. It goes in as soon as the backend answers."
     : retries > 3 ? refused()
     : "This project's pipeline is still loading. Try again in a moment.";
   return { adopt, owns, why };

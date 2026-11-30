@@ -64,16 +64,16 @@ def machine(disk_free_gb=None) -> List[dict]:
         if kind == "mps":
             out.append(row("ok", "Apple GPU (MPS): generates, slowly; large video models may not fit in its memory."))
         elif kind == "cpu":
-            out.append(row("warn", "ComfyUI runs on the CPU: generating is very slow, and only small models fit."))
+            out.append(row("warn", "The backend runs on the CPU: generating is very slow, and only small models fit."))
         elif kind != "cuda":
-            out.append(row("warn", f"ComfyUI generates on a '{kind}' device, which FunUI is not tested on: expect slow runs, and some features may fail."))
+            out.append(row("warn", f"The backend generates on a '{kind}' device, which FunUI is not tested on: expect slow runs, and some features may fail."))
         else:
             props = torch.cuda.get_device_properties(gpu_index())
             out.append(row("ok", f"{props.name}, {props.total_memory / 1024 ** 3:.0f} GB, sm_{props.major}{props.minor}"))
             if props.major < 8:                               # bf16 arrived with Ampere (sm_80), on the card ComfyUI uses
                 out.append(row("warn", "This GPU has no native bf16 (before sm_80): the H3 VAEs, which need it, run emulated and slowly."))
             if props.major >= 12 and xformers_on():                  # installed is not active: --disable-xformers turns it off
-                out.append(row("warn", "xformers has no masked-attention kernel for this GPU: start ComfyUI with --disable-xformers --use-sage-attention."))
+                out.append(row("warn", "xformers has no masked-attention kernel for this GPU: use SageAttention or PyTorch attention on the backend."))
             if not have("sageattention"):                     # a CUDA-only library: nothing to install on a Mac
                 out.append(row("warn", "sageattention is not installed: attention runs slower (and the H3 SLA setting has no fast path)."))
     except Exception as exc:                                  # noqa: BLE001
@@ -87,7 +87,7 @@ def models(counts: dict) -> List[dict]:
     """`counts`: model folder -> number of files ComfyUI lists there."""
     out = []
     if not counts.get("diffusion_models") and not counts.get("checkpoints"):
-        out.append(row("fail", "No model files: put a diffusion model (or checkpoint) in ComfyUI's models folder."))
+        out.append(row("fail", "No model files: put a diffusion model (or checkpoint) in the backend's models folder."))
     for key, label in MODEL_FOLDERS:
         n = counts.get(key)
         if n is None:

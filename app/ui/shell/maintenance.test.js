@@ -5,7 +5,7 @@ import { setupDom, teardownDom } from "../composer/tests/_dom.js";
 test.before(() => setupDom());
 const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 
-test("Restart ComfyUI says it is restarting once, not twice", async () => {
+test("Restart backend says it is restarting once, not twice", async () => {
   const { createMaintenance } = await import("./maintenance.js");
   // The server answers that it is restarting, then stays down.
   const api = { git: async () => ({ ok: true, restarting: true }), health: async () => { throw new Error("down"); } };
@@ -14,10 +14,10 @@ test("Restart ComfyUI says it is restarting once, not twice", async () => {
   await tick();
   [...document.querySelectorAll("button")].find((b) => /Go ahead/.test(b.textContent)).click();
   await tick(100);
-  const said = (document.body.textContent.match(/Restarting ComfyUI…/g) || []).length;
+  const said = (document.body.textContent.match(/Restarting the backend…/g) || []).length;
   assert.equal(said, 1, "the working card repeats the restarting line");
 });
-test("Restart ComfyUI says which modules it will install on the way up", async () => {
+test("Restart backend says which modules it will install on the way up", async () => {
   const { createMaintenance } = await import("./maintenance.js");
   const api = { addons: async () => [{ title: "Sharp Hands", state: "pending" }, { title: "Other", state: "installed" }], git: async () => ({ ok: true, restarting: true }), health: async () => { throw new Error("down"); } };
   createMaintenance({ api, flush: async () => {} }).restart();

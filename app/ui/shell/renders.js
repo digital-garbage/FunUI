@@ -26,13 +26,13 @@ export async function waitJob(read, id, sleep = (ms) => new Promise((r) => setTi
       await sleep(1000);
       let r;
       try { r = await read(id); } catch (err) {
-        if (err.status === 404) throw new Error("ComfyUI restarted while it was working");
+        if (err.status === 404) throw new Error("The backend restarted while it was working");
         if (++lost < 30) continue;                                    // a dropped reply is not a failed job
-        throw new Error("lost contact with ComfyUI");
+        throw new Error("lost contact with the backend");
       }
       lost = 0;
       if (r.state === "stopped" || (r.state === "error" && asked.has(id))) throw new JobStopped();       // a chunk that failed while Stop was landing is still a stop
-      if (r.state === "error") throw new Error(r.detail || "failed inside ComfyUI");
+      if (r.state === "error") throw new Error(r.detail || "failed inside the backend");
       if (r.state === "done") return r.media;
     }
   } finally { active.delete(id); asked.delete(id); changed(); }

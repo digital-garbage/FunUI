@@ -46,7 +46,7 @@ test("Chat on a pipeline with no enhancer says so instead of taking comments tha
   assert.ok(page.node.querySelector("textarea"));
 });
 
-test("one model picker lists ComfyUI's files and saves the pick as the engine model, replacing an older encoder choice", async () => {
+test("one model picker lists the backend's files and saves the pick as the engine model, replacing an older encoder choice", async () => {
   let inputs = { enabled: true, encoder_file: "old.safetensors" }, saved;
   const ps = { slots: () => [{ id: "e", node: "FunUIEnhancePrompt", inputs }], ensureLoaded: async () => {}, save: async (b) => { saved = b; inputs = { ...inputs, ...b.inputs.e }; }, subscribe: () => () => {} };
   const api = { enhancerEngine: async () => ({ phase: "idle" }), enhancerEncoders: async () => ({ files: ["gemma4.safetensors", "old.safetensors"], families: [] }), enhancerDefaults: async () => ({}), enhancerRuns: async () => ({ runs: [] }), enhancerEngineFiles: async () => ({ files: [] }) };
@@ -55,7 +55,7 @@ test("one model picker lists ComfyUI's files and saves the pick as the engine mo
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(page.node.querySelector('select[aria-label="Encoder"]'), null);                         // no second picker for the same thing
   assert.equal(page.node.querySelector('select[aria-label="Encoder family"]'), null);
-  const pick = page.node.querySelector('select[aria-label="From ComfyUI\'s list"]');
+  const pick = page.node.querySelector('select[aria-label="From the backend\'s list"]');
   assert.equal(pick.value, "old.safetensors");                                                          // an older project's saved encoder shows as picked
   pick.value = "gemma4.safetensors"; pick.dispatchEvent(new window.Event("change", { bubbles: true }));
   await new Promise((r) => setTimeout(r, 0));
@@ -107,7 +107,7 @@ test("settings that hang on another switch follow it and are greyed out while it
     return find;
   };
   const off = await grey({ enabled: false });
-  assert.equal(off("From ComfyUI's list"), true); assert.equal(off("Send everything into chat"), true);
+  assert.equal(off("From the backend's list"), true); assert.equal(off("Send everything into chat"), true);
   const noChat = await grey({ enabled: true });
   assert.equal(noChat("Send everything into chat"), false);
   assert.equal(noChat("Summarise long conversations"), true); assert.equal(noChat("Pass the rating"), true); assert.equal(noChat("Context window (tokens)"), true);
