@@ -7,9 +7,12 @@ tunnel accepts and pick up where they stopped.
 """
 
 import hashlib
+import http.client
+import ipaddress
 import json
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Callable, Optional, Tuple
@@ -32,11 +35,32 @@ def file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Redirects are not followed: the key must never travel to an address it was not given for."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def is_loopback_url(url: str) -> bool:
+    host = urllib.parse.urlsplit(url).hostname or ""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 class Connection:
     def __init__(self, base_url: str, key: Optional[str] = None, chunk: int = CHUNK):
         self.base = base_url.rstrip("/")
         self.key = key
         self.chunk = chunk
+        handlers = [_NoRedirect()]
+        if is_loopback_url(self.base):
+            handlers.append(urllib.request.ProxyHandler({}))     # this machine is never reached through a proxy
+        self.opener = urllib.request.build_opener(*handlers)
 
     def _request(self, method: str, path: str, body: Optional[bytes] = None, headers: Optional[dict] = None,
                  timeout: float = TIMEOUT):
@@ -46,10 +70,18 @@ class Connection:
         h.update(headers or {})
         req = urllib.request.Request(self.base + path, data=body, method=method, headers=h)
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with self.opener.open(req, timeout=timeout) as resp:
                 return resp.status, dict(resp.headers), resp.read()
         except urllib.error.HTTPError as exc:
-            return exc.code, dict(exc.headers), exc.read()
+            try:
+                data = exc.read()
+            except (OSError, http.client.HTTPException):
+                data = b""
+            return exc.code, dict(exc.headers or {}), data
+        except http.client.HTTPException as exc:          # a connection cut mid-answer is not an OSError
+            raise ServerError(0, f"The connection broke during the answer ({type(exc).__name__}).") from None
+        except urllib.error.URLError as exc:
+            raise ServerError(0, f"The server cannot be reached: {exc.reason}.") from None
 
     def _json(self, method: str, path: str, payload=None, ok=(200, 201)):
         body = None if payload is None else json.dumps(payload).encode("utf-8")
@@ -61,6 +93,8 @@ class Connection:
         if status not in ok:
             message = parsed.get("error") if isinstance(parsed, dict) else None
             raise ServerError(status, message or f"The server answered {status}.")
+        if parsed is None and data:
+            raise ServerError(status, "The server's answer was not readable (a proxy page in the way?).")
         return parsed
 
     # --- calls ----------------------------------------------------------------------------------
@@ -115,7 +149,13 @@ class Connection:
                 block = f.read(self.chunk)
                 status, _h, data = self._request("PUT", f"/api/assets/{sha}?offset={offset}&size={size}", block,
                                                  {"Content-Type": "application/octet-stream"}, timeout=300)
-                answer = json.loads(data or b"{}")
+                try:
+                    answer = json.loads(data or b"{}")
+                    if not isinstance(answer, dict):
+                        raise ValueError
+                except ValueError:
+                    raise ServerError(status, f"The upload got an unreadable answer ({status}), "
+                                              "for example a tunnel error page.") from None
                 if status == 409 and "offset" in answer and answer["offset"] != offset and "match" not in answer.get("error", ""):
                     offset = answer["offset"]            # the server has a different amount: continue from there
                     continue
@@ -130,12 +170,14 @@ class Connection:
     def download(self, sha: str, dest: Path) -> Path:
         """Fetch an asset into `dest` in ranged chunks, resuming a partial file, checked by hash."""
         dest = Path(dest)
-        part = dest.with_name(dest.name + ".part")
+        part = dest.with_name(f".{sha[:16]}.part")               # one partial file per asset, never another's
         have = part.stat().st_size if part.exists() else 0
         while True:
             status, headers, data = self._request("GET", f"/api/assets/{sha}",
                                                   headers={"Range": f"bytes={have}-{have + self.chunk - 1}"}, timeout=300)
             if status == 416:
+                if not part.exists():
+                    part.touch()                                    # an empty file has no byte range to ask for
                 break
             if status not in (200, 206):
                 raise ServerError(status, f"The server answered {status} for a result file.")

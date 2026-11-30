@@ -48,7 +48,7 @@ def test_mode2_tunnel_with_host_key_checks(tmp_path):
     port = free_port()
     sshd = start_sshd(d, port, hostkey, d / "authorized_keys")
     server = launch.local(tmp_path / "srv", extra=["--no-comfy-search", "--device", "cpu"], wait=120)
-    known = tmp_path / "client" / "known_hosts"
+    known = tmp_path / "my client" / "known_hosts"                 # a folder name with a space
     target = Target("127.0.0.1", "root", port, int(server.conn.base.rsplit(":", 1)[1]), str(userkey))
     try:
         with pytest.raises(TunnelError) as err:                      # never seen: refused, not trusted
@@ -56,14 +56,19 @@ def test_mode2_tunnel_with_host_key_checks(tmp_path):
         assert err.value.reason == "unknown_host"
         keys = scan(target)
         assert keys and keys[0].fingerprint.startswith("SHA256:")
-        accept(known, keys)                                          # the person checked the fingerprint
-        t = Tunnel(target, known_hosts=str(known))
-        url = t.open(wait=15)
+        shown = []
+        with pytest.raises(TunnelError, match="not accepted"):
+            launch.ssh(target, known, confirm=lambda k: shown.append(k) or False)   # the person said no
+        assert shown and not known.exists()
+        session = launch.ssh(target, known, confirm=lambda k: True)               # the person said yes
         try:
-            from client.connection import Connection
-            assert Connection(url).health()["backend_version"].startswith("6.")
+            assert session.conn.health()["backend_version"].startswith("6.")
         finally:
-            t.close()
+            session.close()
+        assert known.exists()
+        t = Tunnel(target, known_hosts=str(known))                                 # next time: no question
+        t.open(wait=15)
+        t.close()
         # the machine at that address now has another key: refused, never replaced on its own
         sshd.terminate()
         sshd.wait(5)
