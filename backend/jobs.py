@@ -114,7 +114,8 @@ class RunControl:
             self._stage_at = (stage, done, now, now)
             started = self._stage_at
         elapsed = now - started[3]
-        left = f", about {max(0, (total - done) * elapsed / max(1, done - 0)):.0f}s left" if done and elapsed > 2 else ""
+        gone = done - started[1]                         # steps since the first line of this stage was written
+        left = f", about {max(0, (total - done) * elapsed / gone):.0f}s left" if gone > 0 and elapsed > 2 else ""
         log.info("job %s: %s %d of %d (%d%%), %.0fs in this stage%s", self._job.id[:8], stage, done, total, 100 * done // total, elapsed, left)
 
     def briefing(self, question) -> None:

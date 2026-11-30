@@ -108,7 +108,10 @@ def _routes(table, base, web):
         args = chat_args(body)
         from . import jobs
         loop, queue = asyncio.get_running_loop(), asyncio.Queue()
-        job = jobs.start(body["conversation"], body["message"]) if isinstance(body.get("helper"), dict) else None     # a helper request outlives the page that asked it
+        try:
+            job = jobs.start(body["conversation"], body["message"]) if isinstance(body.get("helper"), dict) else None     # a helper request outlives the page that asked it
+        except jobs.Busy as exc:
+            return web.json_response({"ok": False, "reply": "", "status": str(exc)}, status=409)
         if job is not None:
             job.attach(loop, queue)
             push = job.push

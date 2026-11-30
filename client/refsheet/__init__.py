@@ -31,8 +31,15 @@ def build(body):
     if not isinstance(body, dict):
         raise ValueError("Send {rows, cols, format, width, title, slots: [{picture, label}]}.")
     slots = body.get("slots") or []
-    missing = [str(s.get("label") or i + 1) for i, s in enumerate(slots) if isinstance(s, dict) and s.get("picture") and _open(s["picture"]) is None]
-    png = sheet.make(body.get("rows", 2), body.get("cols", 3), body.get("format", "1:1"), body.get("width", 512), body.get("title"), slots, _open)
+    seen: dict = {}
+
+    def opened(media_id):                   # each picture is decoded once, whether it is checked or drawn
+        key = media_id if isinstance(media_id, str) else None
+        if key not in seen:
+            seen[key] = _open(media_id)
+        return seen[key]
+    missing = [str(s.get("label") or i + 1) for i, s in enumerate(slots) if isinstance(s, dict) and s.get("picture") and opened(s["picture"]) is None]
+    png = sheet.make(body.get("rows", 2), body.get("cols", 3), body.get("format", "1:1"), body.get("width", 512), body.get("title"), slots, opened)
     name = " ".join(str(body.get("title") or "").split())[:60] or "Reference sheet"
     return media.save_upload(f"{name}.png", png, limit=None), missing
 

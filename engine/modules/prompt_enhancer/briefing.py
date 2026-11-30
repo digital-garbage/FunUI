@@ -40,7 +40,8 @@ def same(a, b) -> bool:
 
 def remember(question, reply, key=""):
     if key:
-        _BOOK.setdefault(key, []).append((question, reply))
+        _BOOK[key] = _BOOK.pop(key, [])                     # in use now: it goes to the end, so the longest unused one is the first to go
+        _BOOK[key].append((question, reply))
         del _BOOK[key][:-30]
         while len(_BOOK) > 20:                              # the longest unused conversations go first
             _BOOK.pop(next(iter(_BOOK)))

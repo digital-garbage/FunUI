@@ -319,7 +319,7 @@ class Tools:
                 out = video_pipe.free_name(str(self.temp), name or "clip.mp4", tag)
                 dst = os.path.join(str(self.temp), out)
                 frames = video_pipe.stream_file(src, dst, fn, interrupted, factor)
-                result = self.assets.put(Path(dst).read_bytes(), "video")
+                result = self.assets.put_file(dst, "video")
             self._set(job, state="done", result={"sha": result, "name": out, "frames": frames})
             log.info("%s of %s: %s frames -> %s", tool, name, frames, result[:12])
         except Stopped:
