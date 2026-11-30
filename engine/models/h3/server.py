@@ -319,9 +319,10 @@ def run(manifest, ctx) -> dict:
     ctx.join("load", model=model)
 
     ctx.check_cancel()
-    ctx.join("prepare", model=model)
+    prepared = {"prompt": manifest["inputs"]["prompt"]}                 # the prompt enhancer may rewrite it here
+    ctx.join("prepare", model=model, values=prepared)
     with ctx.memory.use(names["h3.text"], working_bytes=TEXT_WORKING):
-        cond = model.encode(manifest["inputs"]["prompt"], precision)
+        cond = model.encode(prepared["prompt"], precision)
     ctx.check_cancel()
 
     frames, shapes = latent_shapes(width, height, length)

@@ -172,3 +172,18 @@ def test_mxfp8_is_offered_only_where_the_backend_runs_it():
     slots, _ = stations.apply_inputs(stations.slots_for("h3", fast), {"prompt": {"text": "x"}, "model": {"weights": "mxfp8"}})
     assert stations.plan(slots, fast)["prompt"]["model"]["weights"] == "mxfp8"
     assert "weights" not in stations.slots_for("sd15", fast)[0]["inputs"]
+
+
+def test_the_prompt_enhancer_joins_at_prepare_only_when_switched_on():
+    from shared.contract import read, validate
+    import engine.modules.prompt_enhancer as pe
+    decl = validate(read(pe))
+    caps = dict(CAPS, modules=["prompt_enhancer"], module_decls={"prompt_enhancer": decl.to_public()})
+    slots = stations.slots_for("sd15", caps)
+    assert slots[-1]["id"] == "module.prompt_enhancer"
+    slots, _ = stations.apply_inputs(slots, {"prompt": {"text": "a dog"}})
+    assert stations.plan(slots, caps)["prompt"]["plan"] == []
+    slots, _ = stations.apply_inputs(slots, {"module.prompt_enhancer": {"enabled": True, "model": "google/gemma-3-4b-it"}})
+    m = stations.plan(slots, caps)["prompt"]
+    assert m["plan"] == [{"station": "prepare", "module": "prompt_enhancer"}]
+    assert m["settings"]["prompt_enhancer"]["model"] == "google/gemma-3-4b-it"

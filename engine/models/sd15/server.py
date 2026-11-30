@@ -155,9 +155,10 @@ def run(manifest, ctx) -> dict:
     ctx.join("load", model=model)
 
     ctx.check_cancel()
-    ctx.join("prepare", model=model)
+    prepared = {"prompt": manifest["inputs"]["prompt"]}                 # the prompt enhancer may rewrite it here
+    ctx.join("prepare", model=model, values=prepared)
     with ctx.memory.use(names["sd15.clip"]):
-        cond, _ = model.encode(manifest["inputs"]["prompt"])
+        cond, _ = model.encode(prepared["prompt"])
         uncond, _ = model.encode(manifest["inputs"].get("negative") or "")
     ctx.check_cancel()
 
