@@ -84,7 +84,7 @@ def test_run_takes_size_and_length_from_the_manifest(monkeypatch):
         device, dtype, job_id = torch.device("cpu"), torch.float32, "j"
         cache = types.SimpleNamespace(get=lambda k: None, add=lambda k, m, p, stream=None: {
             "h3.text": "t", "h3.dit": "d", "h3.vae": "v", "h3.audio": "a"})
-        memory = types.SimpleNamespace(use=lambda n: __import__("contextlib").nullcontext(), release=lambda n: None)
+        memory = types.SimpleNamespace(use=lambda n, working_bytes=None: __import__("contextlib").nullcontext(), release=lambda n: None)
         model_file = staticmethod(lambda sha: sha)
         check_cancel = staticmethod(lambda: None)
         progress = staticmethod(lambda d, t: None)

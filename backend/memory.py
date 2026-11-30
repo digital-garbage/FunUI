@@ -94,6 +94,16 @@ def resolve_device(device) -> torch.device:
     return device
 
 
+def _move_except(module: torch.nn.Module, path, device: torch.device) -> None:
+    """Everything in `module` but the block list at `path` (a dotted path, split) goes to `device`."""
+    for name, child in module.named_children():
+        if name != path[0]:
+            _move(child, device)
+        elif len(path) > 1:
+            _move_except(child, path[1:], device)
+    _move_direct_tensors(module, device)
+
+
 def _move(module: torch.nn.Module, device: torch.device) -> None:
     module.to(device)
     for name, buf in module.named_buffers():          # buffers registered without persistence, and ones a .to() may skip
@@ -167,8 +177,12 @@ class Memory:
             home_copies = _home_copies(module)
             for p in module.parameters():
                 p.requires_grad_(False)
-            if stream and ("." in stream or not isinstance(getattr(module, stream, None), torch.nn.ModuleList)):
-                raise ValueError(f"{name}.{stream} is not a list of blocks directly on the part")
+            try:
+                blocks = _attr(module, stream) if stream else None
+            except AttributeError:
+                blocks = None
+            if stream and not isinstance(blocks, torch.nn.ModuleList):
+                raise ValueError(f"{name}.{stream} is not a list of blocks in the part")
             part = Part(name=name, module=module, home=self.home, bytes=size_of(module),
                         on_device=self.device == self.home and not self.force_moves, stream=stream,
                         working_bytes=working_bytes)
@@ -186,10 +200,15 @@ class Memory:
     # --- use ------------------------------------------------------------------------------------
 
     @contextlib.contextmanager
-    def use(self, name: str):
-        """The part's module, on the compute device for the duration of the block."""
+    def use(self, name: str, working_bytes: Optional[int] = None):
+        """The part's module, on the compute device for the duration of the block. `working_bytes` is the room
+        this use needs beyond the weights (activations); it sets how much of the part may stay resident."""
         with self._lock:
             part = self.parts[name]
+            if working_bytes is not None and working_bytes != part.working_bytes:
+                if part.on_device and not part.users and self._short(part, working_bytes):
+                    self._send_home(part)                # re-plan with the new working room
+                part.working_bytes = working_bytes
             self._bring(part)
             part.users += 1
         try:
@@ -220,6 +239,10 @@ class Memory:
             torch.cuda.reset_peak_memory_stats(self.device)
 
     # --- inside ---------------------------------------------------------------------------------
+
+    def _short(self, part: Part, working_bytes: int) -> bool:
+        free = self.free_bytes(self.device)
+        return free is not None and free - self.reserve < working_bytes - part.working_bytes
 
     def _bring(self, part: Part) -> None:
         if part.on_device:
@@ -262,10 +285,7 @@ class Memory:
                               f"needs about {(rest + 2 * max(sizes) + part.working_bytes) / 2**30:.1f} GB free.")
         resident = plan_resident(sizes, budget)
         try:
-            for name, child in part.module.named_children():
-                if name != part.stream:
-                    _move(child, self.device)
-            _move_direct_tensors(part.module, self.device)
+            _move_except(part.module, part.stream.split("."), self.device)
             for i in resident:
                 _move(blocks[i], self.device)
             pin = self.pin_budget > self.pinned

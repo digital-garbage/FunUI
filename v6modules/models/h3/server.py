@@ -158,6 +158,18 @@ def sampling_settings(manifest) -> dict:
     return values
 
 
+TEXT_WORKING = 1 << 30
+# Measured on a 96 GB card (bf16, 2026-11-30): sampling used about 125 KB a video token beyond the weights at
+# 992x576 and 1280x768 alike. The estimate keeps a margin, so as many blocks stay resident as truly fit.
+WORKING_PER_TOKEN = 192 << 10
+WORKING_BASE = 1 << 30
+
+
+def denoise_working(shapes) -> int:
+    _b, _c, t, h, w = shapes[0]
+    return WORKING_BASE + t * (h // 2) * (w // 2) * WORKING_PER_TOKEN
+
+
 def run(manifest, ctx) -> dict:
     """The floor: prompt plus an empty video+audio latent, sampled, decoded, saved."""
     from backend.sampling import schedules, steppers
@@ -185,12 +197,12 @@ def run(manifest, ctx) -> dict:
     if hit is None:
         dtype = torch.float32 if ctx.device.type == "cpu" else ctx.dtype
         model = H3({p: ctx.model_file(s) for p, s in shas.items()}, dtype=dtype)
-        names = ctx.cache.add(key, model, model.parts(), stream={"h3.dit": "blocks"})
+        names = ctx.cache.add(key, model, model.parts(), stream={"h3.dit": "blocks", "h3.text": "model.layers"})
     else:
         model, names = hit
 
     ctx.check_cancel()
-    with ctx.memory.use(names["h3.text"]):
+    with ctx.memory.use(names["h3.text"], working_bytes=TEXT_WORKING):
         cond = model.encode(manifest["inputs"]["prompt"])
     ctx.check_cancel()
 
@@ -206,7 +218,7 @@ def run(manifest, ctx) -> dict:
             raise FloatingPointError(f"The denoiser returned NaN or infinity at step {i + 1}.")
         ctx.progress(i + 1, steps)
 
-    with ctx.memory.use(names["h3.dit"]):
+    with ctx.memory.use(names["h3.dit"], working_bytes=denoise_working(shapes)):
         video, audio = model.denoise(cond, shapes, manifest["seed"], sigmas, steppers.STEPPERS[settings["sampler"]],
                                      {"step_before": [before], "step_after": [after]}, ctx.device)
     ctx.check_cancel()
