@@ -1,0 +1,112 @@
+"""Update, Switch branch and Roll back, done on this computer and followed by the connected backend.
+
+The app's Settings ▸ Updates buttons call these (the paths v5 served). The code here moves first; then the
+backend follows: one running from this same folder restarts on the new code, one elsewhere (over SSH, or a
+link) moves its own copy to the same branch and commit and restarts. Then this app restarts and the page
+reloads. Refused while a run of this app is going.
+"""
+
+import asyncio
+import logging
+
+from aiohttp import web
+
+from .connection import ServerError
+
+log = logging.getLogger(__name__)
+
+
+def follow(backend, local_branch: str, local_commit: str, moved: bool) -> dict:
+    """The backend's part, as {"connected", "how", "say", ...}. Never raises: the code here already moved."""
+    session = backend.session
+    if session is None or session.conn is None:
+        return {"connected": False, "say": "No backend is connected; it takes the new code when it next starts."}
+    conn = session.conn
+    try:
+        code = (conn.health() or {}).get("code") or {}
+    except ServerError as exc:
+        return {"connected": True, "error": str(exc), "say": f"The backend did not answer, so it was not updated: {exc}"}
+    from core import update as u
+    same_folder = session.mode == "local" and code.get("repo") == str(u.REPO_ROOT)
+    if same_folder:
+        if not moved:
+            return {"connected": True, "how": "same folder", "say": "The backend runs from this folder: nothing to change."}
+        if getattr(session, "child", None) is not None:
+            return {"connected": True, "how": "same folder", "restarting": True,
+                    "say": "The backend this app started restarts with it, on the new code."}
+        try:
+            conn._json("POST", "/api/restart", {"mode": "keep"}, ok=(200, 202))
+            return {"connected": True, "how": "same folder", "restarting": True,
+                    "say": "The backend restarts on the new code too."}
+        except ServerError as exc:
+            return {"connected": True, "how": "same folder", "error": str(exc),
+                    "say": f"The backend could not restart: {exc} Restart it from Settings ▸ Backend."}
+    if not code:
+        return {"connected": True, "how": "elsewhere", "error": "no git",
+                "say": "The backend does not say which code it runs (not a git checkout), so update it by hand."}
+    if code.get("branch") == local_branch and code.get("commit") == local_commit:
+        return {"connected": True, "how": "elsewhere", "say": "The backend already runs the same code."}
+    try:
+        got = conn._json("POST", "/api/update", {"branch": local_branch, "commit": local_commit}, ok=(200, 202))
+    except ServerError as exc:
+        return {"connected": True, "how": "elsewhere", "error": str(exc),
+                "say": f"The backend was not updated: {exc}"}
+    if got.get("restarting"):
+        return {"connected": True, "how": "elsewhere", "restarting": True, **got,
+                "say": f"The backend moved to {local_branch} {local_commit[:8]} and restarts."}
+    return {"connected": True, "how": "elsewhere", **got, "say": "The backend already had this code."}
+
+
+def register(table, base: str, backend, runs) -> None:
+    from core import update as u
+    lock = asyncio.Lock()
+
+    async def off(fn, *args, **kw):
+        return await asyncio.get_running_loop().run_in_executor(None, lambda: fn(*args, **kw))
+
+    def restart_soon():
+        def fire():
+            from core import restart as restart_mod
+            try:
+                backend.close()              # our own backend stops (the new app starts it again), a tunnel closes
+            except Exception:  # noqa: BLE001
+                pass
+            restart_mod.restart()
+        asyncio.get_running_loop().call_later(0.7, fire)
+
+    async def act(action, **kw):
+        if lock.locked():
+            return web.json_response({"detail": "An update is already running."}, status=409)
+        async with lock:
+            live = runs.queue()
+            if live["running"] or live["pending"]:
+                return web.json_response({"detail": "A generation is running or waiting. Update when it has finished."},
+                                         status=409)
+            try:
+                result = await off(action, **kw) or {}
+            except u.GitUpdateError as exc:
+                return web.json_response({"detail": str(exc)}, status=400)
+            moved = result.get("before") != result.get("after") or bool(result.get("updated"))
+            branch, commit = await off(u._current_branch), await off(u._current_commit)
+            result["backend"] = await off(follow, backend, branch, commit, moved)
+            if moved:
+                restart_soon()
+            return web.json_response({"restarting": moved, **result})
+
+    @table.post(base + "/api/git/update")
+    async def _update(req):
+        body = await req.json() if req.can_read_body else {}
+        branch = str((body or {}).get("branch") or "").strip() or None
+        return await act(u.pull, branch=branch, install_deps=True)
+
+    @table.post(base + "/api/git/checkout")
+    async def _checkout(req):
+        body = await req.json() if req.can_read_body else {}
+        branch = str((body or {}).get("branch") or "").strip()
+        if not branch:
+            return web.json_response({"detail": "Which branch? Name one."}, status=400)
+        return await act(u.checkout, branch=branch, pull_after=True, install_deps=True)
+
+    @table.post(base + "/api/git/rollback")
+    async def _rollback(_req):
+        return await act(u.rollback)
