@@ -230,6 +230,7 @@ export const api = {
   health: () => call("GET", "/api/health"),
   backend: () => call("GET", "/api/backend"),
   backendConnect: (target) => call("POST", "/api/backend", target),
+  backendConnectCancel: () => call("POST", "/api/backend/connect/cancel", {}),
   backendDisconnect: () => call("DELETE", "/api/backend"),
   backendSearch: () => call("POST", "/api/backend/search"),
   backendStop: (dropQueue = false) => call("POST", "/api/backend/stop", { drop_queue: dropQueue }),

@@ -56,7 +56,9 @@ export const remote = (app) => function mount() {
                  ...(parsed.port ? { port: parsed.port } : {}),
                  ...((parsed.key || form.key.input.value) ? { identity: parsed.key || form.key.input.value } : {}) };
     }
-    body.set([c.hint.default({ text: "Connecting…" })]);
+    let cancelled = false;
+    body.set([c.hint.default({ text: "Connecting…" }),
+      c.button.sm({ label: "Cancel", tone: "ghost", onClick: () => { cancelled = true; api.backendConnectCancel().catch(() => {}); } })]);
     try {
       const s = await api.backendConnect(trust ? { ...target, trust } : target);
       pending = null;
@@ -64,7 +66,7 @@ export const remote = (app) => function mount() {
       app.pipeline && app.pipeline.reload && app.pipeline.reload();
     } catch (err) {
       if (err.status === 409 && err.body && err.body.fingerprints) pending = { fingerprints: err.body.fingerprints };
-      draw(await api.backend().catch(() => ({ phase: "none" })), err.message);
+      draw(await api.backend().catch(() => ({ phase: "none" })), cancelled ? "Connecting was cancelled." : err.message);
     }
   }
 
