@@ -1,0 +1,135 @@
+import threading
+import time
+
+import pytest
+
+from server.jobs import JobFailed, Queue  # noqa: E402
+from shared.manifest import ManifestError  # noqa: E402
+
+SHA = "a" * 64
+
+
+def manifest(seed=1, version="t"):
+    return {"manifest_version": 1, "backend_version": version,
+            "model": {"family": "sd15", "mode": "baseline", "files": {"denoiser": {"name": "x", "sha256": SHA}}},
+            "inputs": {"prompt": "p", "negative": "", "media": {}}, "size": {"width": 64, "height": 64, "length": 1, "fps": 1},
+            "seed": seed, "sampling": {}, "settings": {}, "plan": [], "hooks": {}, "providers": {}, "timeline": [],
+            "outputs": ["picture"]}
+
+
+def wait(cond, timeout=5.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_same_manifest_same_job_and_results_kept(tmp_path):
+    q = Queue(tmp_path, lambda job, c: {"picture": ["r"]}, "t")
+    q.start()
+    try:
+        a = q.submit(manifest())
+        assert q.submit(manifest()).id == a.id
+        assert wait(lambda: q.get(a.id).state == "done")
+        assert q.submit(manifest()).results == {"picture": ["r"]}
+    finally:
+        q.stop()
+
+
+def test_refuses_other_backend_and_bad_shape(tmp_path):
+    q = Queue(tmp_path, lambda j, c: {}, "t")
+    with pytest.raises(ManifestError, match="Plan it again"):
+        q.submit(manifest(version="other"))
+    bad = manifest()
+    bad["seed"] = -1
+    with pytest.raises(ManifestError):
+        q.submit(bad)
+
+
+def test_cancel_waiting_and_running(tmp_path):
+    started = threading.Event()
+
+    def runner(job, control):
+        started.set()
+        while True:
+            control.check_cancel()
+            time.sleep(0.01)
+
+    q = Queue(tmp_path, runner, "t")
+    a, b = q.submit(manifest(1)), q.submit(manifest(2))
+    q.start()
+    try:
+        assert started.wait(5)
+        q.cancel(b.id)
+        assert q.get(b.id).state == "cancelled"
+        q.cancel(a.id)
+        assert wait(lambda: q.get(a.id).state == "cancelled")
+        assert not q.busy()
+    finally:
+        q.stop()
+
+
+def test_reorder_must_name_every_waiting_job(tmp_path):
+    q = Queue(tmp_path, lambda j, c: {}, "t")
+    ids = [q.submit(manifest(i)).id for i in range(3)]
+    with pytest.raises(ValueError):
+        q.reorder(ids[:2])
+    with pytest.raises(ValueError):
+        q.reorder(ids[:2] + ids[:1])
+    assert q.reorder(ids[::-1]) == ids[::-1]
+    q2 = Queue(tmp_path, lambda j, c: {}, "t")         # the order survives a restart
+    assert q2.order == ids[::-1]
+
+
+def test_failures_are_reasons_and_server_lives(tmp_path):
+    def runner(job, control):
+        if job.manifest["seed"] == 1:
+            raise JobFailed("no room", stage="sample")
+        raise RuntimeError("bug")
+
+    q = Queue(tmp_path, runner, "t")
+    a, b = q.submit(manifest(1)), q.submit(manifest(2))
+    q.start()
+    try:
+        assert wait(lambda: q.get(b.id).state == "failed")
+        assert q.get(a.id).error["reason"] == "no room" and q.get(a.id).error["stage"] == "sample"
+        assert "bug" in q.get(b.id).error["reason"]
+    finally:
+        q.stop()
+
+
+def test_running_job_at_restart_is_failed_not_rerun(tmp_path):
+    q = Queue(tmp_path, lambda j, c: {}, "t")
+    job = q.submit(manifest())
+    job.state = "running"
+    q._save(job)
+    q2 = Queue(tmp_path, lambda j, c: {}, "t")
+    assert q2.get(job.id).state == "failed" and "stopped" in q2.get(job.id).error["reason"]
+    assert q2.order == []
+
+
+def test_unready_job_waits_without_blocking_others(tmp_path):
+    ready = {"x": False}
+    ran = []
+    q = Queue(tmp_path, lambda j, c: ran.append(j.manifest["seed"]) or {}, "t",
+              ready=lambda j: j.manifest["seed"] != 1 or ready["x"])
+    a, b = q.submit(manifest(1)), q.submit(manifest(2))
+    q.start()
+    try:
+        assert wait(lambda: q.get(b.id).state == "done")
+        assert q.get(a.id).state == "queued" and q.busy()
+        ready["x"] = True
+        q.poke()
+        assert wait(lambda: q.get(a.id).state == "done")
+        assert ran == [2, 1]
+    finally:
+        q.stop()
+
+
+def test_unreadable_job_file_is_set_aside(tmp_path):
+    (tmp_path / "jobs").mkdir()
+    (tmp_path / "jobs" / "x.json").write_text("{nope")
+    Queue(tmp_path, lambda j, c: {}, "t")
+    assert list((tmp_path / "jobs").glob("x.json.unreadable-*"))

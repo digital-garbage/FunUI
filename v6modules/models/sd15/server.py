@@ -92,3 +92,103 @@ class SD15:
     def encode_image(self, pixels: torch.Tensor) -> torch.Tensor:
         device = next(self.vae.parameters()).device
         return self.vae.encode(pixels.to(device, self.dtype)).float()
+
+
+# --- the baseline run ---------------------------------------------------------------------------
+
+SAMPLING_KEYS = {"steps": int, "cfg": (int, float), "sampler": str, "schedule": str}
+MAX_SIDE = 2048
+
+
+def sampling_settings(manifest) -> dict:
+    """The run's sampling values: the manifest's, over the declaration's defaults, checked."""
+    from . import BASELINE
+    from server.sampling import schedules, steppers
+    values = {k: BASELINE["defaults"][k] for k in SAMPLING_KEYS}
+    given = dict(manifest.get("sampling") or {})
+    unknown = sorted(set(given) - set(SAMPLING_KEYS))
+    if unknown:
+        raise ValueError(f"SD 1.5 has no sampling setting {unknown[0]!r}.")
+    values.update(given)
+    for key, kind in SAMPLING_KEYS.items():
+        if isinstance(values[key], bool) or not isinstance(values[key], kind):
+            raise ValueError(f"The sampling setting {key} has the wrong type.")
+    if not 1 <= values["steps"] <= 200:
+        raise ValueError("Steps must be between 1 and 200.")
+    if not 0.0 <= float(values["cfg"]) <= 30.0:
+        raise ValueError("CFG must be between 0 and 30.")
+    if values["sampler"] not in steppers.STEPPERS:
+        raise ValueError(f"SD 1.5 has no sampler {values['sampler']!r}.")
+    if values["schedule"] not in schedules.SCHEDULES:
+        raise ValueError(f"SD 1.5 has no schedule {values['schedule']!r}.")
+    return values
+
+
+def run(manifest, ctx) -> dict:
+    """The floor: prompt plus an empty latent, sampled, decoded, saved. Returns {"picture": [sha256]}.
+
+    `ctx` is the server's job context: `memory`, `model_file(sha256)`, `device`, `dtype`,
+    `job_id`, `progress(done, total)`, `check_cancel()`, `save(bytes, kind)` and `cache` (loaded models).
+    """
+    from server.sampling import guidance, schedules, steppers
+
+    size = manifest["size"]
+    width, height = size["width"], size["height"]
+    if width % 8 or height % 8 or not (64 <= width <= MAX_SIDE and 64 <= height <= MAX_SIDE):
+        raise ValueError(f"SD 1.5 sizes are multiples of 8 from 64 to {MAX_SIDE}; {width}x{height} is not.")
+    settings = sampling_settings(manifest)
+    sha = manifest["model"]["files"]["denoiser"]["sha256"]
+    model = ctx.cache.get(("sd15", sha, str(ctx.dtype)))
+    if model is None:
+        model = SD15(ctx.model_file(sha), dtype=ctx.dtype)
+        for name, part in model.parts().items():
+            ctx.memory.register(f"{name}:{sha[:12]}", part)
+        ctx.cache[("sd15", sha, str(ctx.dtype))] = model
+    names = {k: f"{k}:{sha[:12]}" for k in model.parts()}
+
+    ctx.check_cancel()
+    with ctx.memory.use(names["sd15.clip"]):
+        cond, _ = model.encode(manifest["inputs"]["prompt"])
+        uncond, _ = model.encode(manifest["inputs"].get("negative") or "")
+    ctx.check_cancel()
+
+    steps = settings["steps"]
+    gen = torch.Generator(device="cpu").manual_seed(manifest["seed"])
+    noise = torch.randn((1, 4, height // 8, width // 8), generator=gen, dtype=torch.float32)
+    sigmas = schedules.SCHEDULES[settings["schedule"]](model.sampling, steps)
+    with ctx.memory.use(names["sd15.unet"]):
+        device = ctx.device
+        x = model.sampling.start_noise(sigmas[0], noise, model.latent_in(torch.zeros_like(noise))).to(device)
+        sig = sigmas.to(device)
+        together = device.type != "cpu"
+        denoise = guidance.cfg(model.model_call, cond, uncond, float(settings["cfg"]), together=together)
+
+        def before(i, sigma, x):
+            ctx.check_cancel()
+
+        def after(i, x, denoised):
+            if not torch.isfinite(denoised).all():
+                raise FloatingPointError(f"The denoiser returned NaN or infinity at step {i + 1}.")
+            ctx.progress(i + 1, steps)
+
+        with torch.no_grad():
+            samples = steppers.STEPPERS[settings["sampler"]](denoise, x, sig, {"step_before": [before], "step_after": [after]})
+        samples = model.latent_out(samples).cpu()
+    ctx.check_cancel()
+    with ctx.memory.use(names["sd15.vae"]):
+        pixels = model.decode(samples)
+    if not torch.isfinite(pixels).all():
+        raise FloatingPointError("The image decoder returned NaN or infinity.")
+    return {"picture": [ctx.save(_png(pixels[0], ctx.job_id), "image/png")]}
+
+
+def _png(pixels: torch.Tensor, job: str) -> bytes:
+    import io
+    from PIL import Image
+    from PIL.PngImagePlugin import PngInfo
+    array = (pixels.clamp(0, 1) * 255.0).round().to(torch.uint8).cpu().numpy()
+    info = PngInfo()
+    info.add_text("funui_job", job)
+    out = io.BytesIO()
+    Image.fromarray(array).save(out, format="PNG", pnginfo=info)
+    return out.getvalue()

@@ -1,0 +1,226 @@
+"""The HTTP API, with a stand-in runner, plus one real SD 1.5 job end to end when the weights are here."""
+
+import asyncio
+import hashlib
+import os
+import time
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("aiohttp")
+torch = pytest.importorskip("torch")
+
+from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
+
+from server.app import Server  # noqa: E402
+from server.assets import Assets  # noqa: E402
+from server.jobs import Queue  # noqa: E402
+from server.model_files import Library  # noqa: E402
+
+from .test_jobs import manifest  # noqa: E402
+
+
+class FakeRunner:
+    device = torch.device("cpu")
+    families = {}
+
+    def __init__(self, assets):
+        self.assets = assets
+
+    def missing_assets(self, m):
+        return [i["sha256"] for items in (m.get("inputs", {}).get("media") or {}).values() for i in items
+                if not self.assets.has(i["sha256"])]
+
+    def __call__(self, job, control):
+        for i in range(3):
+            control.check_cancel()
+            control.progress(i + 1, 3)
+            time.sleep(0.02)
+        return {"picture": [self.assets.put(b"result " + job.id.encode(), "image/png")]}
+
+
+def make(tmp_path, runner=None, **kw):
+    assets = Assets(tmp_path / "temp")
+    runner = runner or FakeRunner(assets)
+    queue = Queue(tmp_path / "state", runner, "t", ready=lambda j: not runner.missing_assets(j.manifest))
+    lib = Library(tmp_path / "models", tmp_path / "state", guess_comfy=False)
+    return Server(queue, runner, assets, lib, tmp_path / "state", "t", **kw)
+
+
+def run(server, body):
+    async def go():
+        server.queue.start()
+        client = TestClient(TestServer(server.app()))
+        await client.start_server()
+        try:
+            return await body(client)
+        finally:
+            await client.close()
+            server.queue.stop()
+    return asyncio.run(go())
+
+
+async def until(client, job_id, state, timeout=10):
+    end = time.time() + timeout
+    while time.time() < end:
+        job = await (await client.get(f"/api/jobs/{job_id}")).json()
+        if job["state"] == state:
+            return job
+        await asyncio.sleep(0.02)
+    raise AssertionError(f"job never reached {state}: {job}")
+
+
+def test_job_round_trip_with_events(tmp_path):
+    server = make(tmp_path)
+
+    async def body(c):
+        ws = await c.ws_connect("/api/events")
+        hello = await ws.receive_json()
+        assert hello["type"] == "hello"
+        r = await c.post("/api/jobs", json=manifest())
+        assert r.status == 201
+        job = (await r.json())["job"]
+        done = await until(c, job["id"], "done")
+        seen = set()
+        while "done" not in seen:
+            e = await asyncio.wait_for(ws.receive_json(), 5)
+            seen.add(e.get("job", {}).get("state") if e["type"] == "job" else e["type"])
+        assert "progress" in seen
+        pic = done["results"]["picture"][0]
+        r = await c.get(f"/api/assets/{pic}")
+        assert r.status == 200 and (await r.read()).startswith(b"result")
+        await ws.close()
+
+    run(server, body)
+
+
+def test_upload_in_chunks_then_job_waiting_for_it_runs(tmp_path):
+    server = make(tmp_path)
+    data = os.urandom(300_000)
+    sha = hashlib.sha256(data).hexdigest()
+    m = manifest()
+    m["inputs"]["media"] = {"source_image": [{"sha256": sha, "name": "a.png"}]}
+
+    async def body(c):
+        r = await c.post("/api/jobs", json=m)
+        job = (await r.json())
+        assert job["waiting_for"] == [sha]
+        assert (await c.head(f"/api/assets/{sha}")).status == 404
+        r = await c.put(f"/api/assets/{sha}?offset=0&size={len(data)}", data=data[:100_000])
+        assert (await r.json()) == {"offset": 100_000, "done": False}
+        head = await c.head(f"/api/assets/{sha}")
+        assert head.headers["Upload-Offset"] == "100000"
+        assert (await c.get(f"/api/jobs/{job['job']['id']}")).status == 200
+        assert (await (await c.get(f"/api/jobs/{job['job']['id']}")).json())["state"] == "queued"
+        r = await c.put(f"/api/assets/{sha}?offset=100000&size={len(data)}", data=data[100_000:])
+        assert (await r.json())["done"] is True
+        await until(c, job["job"]["id"], "done")
+        r = await c.put(f"/api/assets/{'0' * 64}?offset=0&size=3", data=b"abc")
+        assert r.status == 409
+
+    run(server, body)
+
+
+def test_cancel_reorder_and_bad_jobs(tmp_path):
+    server = make(tmp_path)
+
+    async def body(c):
+        assert (await c.post("/api/jobs", data=b"{nope")).status == 400
+        bad = manifest()
+        bad["size"]["width"] = 0
+        r = await c.post("/api/jobs", json=bad)
+        assert r.status == 422 and "width" in (await r.json())["error"]
+        ids = [(await (await c.post("/api/jobs", json=manifest(i))).json())["job"]["id"] for i in range(1, 5)]
+        listing = await (await c.get("/api/jobs")).json()
+        waiting = [j["id"] for j in listing["queued"]]
+        r = await c.patch("/api/queue", json={"order": waiting[::-1]})
+        assert r.status == 200
+        assert (await c.patch("/api/queue", json={"order": waiting[:1]})).status == 409
+        await c.delete(f"/api/jobs/{ids[-1]}")
+        for i in ids:
+            job = await (await c.get(f"/api/jobs/{i}")).json()
+            assert job["state"] in ("queued", "running", "done", "cancelled")
+        assert (await c.delete(f"/api/jobs/{'f' * 64}")).status == 404
+
+    run(server, body)
+
+
+def test_key_needed_through_a_proxy_and_from_other_sites(tmp_path):
+    server = make(tmp_path)
+
+    async def body(c):
+        assert (await c.get("/api/health")).status == 200                     # same machine, straight
+        r = await c.get("/api/health", headers={"CF-Connecting-IP": "1.2.3.4"})
+        assert r.status == 401                                                  # a tunnel on this machine is not "local"
+        r = await c.get("/api/health", headers={"X-Forwarded-For": "1.2.3.4", "Authorization": f"Bearer {server.key}"})
+        assert r.status == 200
+        r = await c.get("/api/health", headers={"Host": "rebind.example"})
+        assert r.status == 401                                                  # a page that rebinds a name to 127.0.0.1
+        r = await c.get("/fun/", headers={"CF-Connecting-IP": "1.2.3.4"})
+        assert r.status == 403 and "link" in (await r.text())
+        r = await c.get(f"/fun/?key={server.key}", headers={"CF-Connecting-IP": "1.2.3.4"}, allow_redirects=False)
+        assert r.status == 302 and r.headers["Location"] == "/fun/" and "funui_key" in r.cookies
+        r = await c.post("/api/jobs", json=manifest(), headers={"Origin": "https://evil.example"})
+        assert r.status == 403
+        with pytest.raises(Exception):
+            await c.ws_connect("/api/events", headers={"Origin": "https://evil.example"})
+        r = await c.get("/api/health", headers={"Origin": f"http://{c.host}:{c.port}"})
+        assert r.status == 200
+        r = await c.get("/api/health", headers={"CF-Connecting-IP": "1.2.3.4"})
+        assert r.status == 200                                                  # the cookie from the link opens it now
+
+    run(server, body)
+
+
+def test_always_key(tmp_path):
+    server = make(tmp_path, always_key=True)
+
+    async def body(c):
+        assert (await c.get("/api/health")).status == 401
+        assert (await c.get("/api/health", headers={"Authorization": f"Bearer {server.key}"})).status == 200
+
+    run(server, body)
+
+
+CKPT = Path(os.environ.get("FUNUI_SD15", "/home/user/v6env/models/sd15.safetensors"))
+
+
+@pytest.mark.skipif(not CKPT.exists(), reason="SD 1.5 checkpoint missing")
+def test_real_sd15_job_through_the_api(tmp_path):
+    from server.__main__ import BACKEND_VERSION, build
+    comfy = tmp_path / "ComfyUI"
+    (comfy / "comfy").mkdir(parents=True)
+    (comfy / "models" / "checkpoints").mkdir(parents=True)
+    (comfy / "models" / "checkpoints" / "sd15.safetensors").symlink_to(CKPT)
+    server = build(tmp_path / "funui", comfy=[str(comfy)], guess_comfy=False, device="cpu")
+    files = [f for f in server.library.listing() if f["name"] == "sd15.safetensors"]
+    assert files and files[0]["source"].startswith("comfyui")
+    sha = server.library.hash(next(iter(server.library.files.values())))
+    m = manifest(seed=42, version=BACKEND_VERSION)
+    m["model"]["files"]["denoiser"]["sha256"] = sha
+    m["inputs"]["prompt"] = "a red bicycle leaning on a brick wall, photo"
+    m["size"].update(width=256, height=256)
+    m["sampling"] = {"steps": 4, "cfg": 7.0, "sampler": "dpmpp_2m", "schedule": "karras"}
+
+    async def body(c):
+        caps = await (await c.get("/api/capabilities")).json()
+        assert "sd15" in caps["families"]
+        job = (await (await c.post("/api/jobs", json=m)).json())["job"]
+        done = await until(c, job["id"], "done", timeout=300)
+        png = await (await c.get(f"/api/assets/{done['results']['picture'][0]}")).read()
+        from io import BytesIO
+        from PIL import Image
+        img = Image.open(BytesIO(png))
+        assert img.size == (256, 256) and img.info["funui_job"] == job["id"]
+        assert done["progress"] == {"done": 4, "total": 4, "stage": "sample"}
+        # the same request again is the same job, with the same result and no new run
+        again = (await (await c.post("/api/jobs", json=m)).json())["job"]
+        assert again["id"] == job["id"] and again["results"] == done["results"]
+        bad = dict(m, sampling={"steps": 4, "sampler": "nope"})
+        failed = await until(c, (await (await c.post("/api/jobs", json=bad)).json())["job"]["id"], "failed")
+        assert "no sampler" in failed["error"]["reason"]
+        return img
+
+    img = run(server, body)
+    img.save(tmp_path / "out.png")
