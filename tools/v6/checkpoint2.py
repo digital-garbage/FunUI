@@ -1,0 +1,252 @@
+"""Checkpoint 2: the H3 baseline in ComfyUI (what v5 runs on) against the native v6 backend, same files,
+same seed, on one GPU. Each engine runs in its own process so memory numbers are clean.
+
+    python tools/v6/checkpoint2.py --comfy /path/to/ComfyUI --out /path/to/results [--steps 8 --seeds 1,2]
+
+Writes, for every seed: the final latents of each engine, an mp4 from each, and a summary.json with
+times (load, text, sampling, decode), peak GPU memory, and the latent differences: FunUI against
+ComfyUI, and ComfyUI against itself with the prompt embedding nudged by 1e-7 (its own noise floor).
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+PROMPT = "An apple on a wooden table in soft morning light, the camera slowly circles it, a clock ticks quietly."
+
+
+def find_files(comfy: Path) -> dict:
+    """Pick the H3 files by what their headers hold, not by name."""
+    sys.path.insert(0, str(REPO))
+    from backend.weights import header
+    found = {"denoiser": [], "text_encoder": [], "video_vae": [], "audio_vae": []}
+    for folder in ("diffusion_models", "unet", "checkpoints", "text_encoders", "clip", "vae"):
+        for path in sorted((comfy / "models" / folder).rglob("*.safetensors")):
+            try:
+                keys, meta = header(path)
+            except Exception:
+                continue
+            k, meta = set(keys), set(meta or {})
+            if any(x.endswith("video_patch_proj.weight") for x in k) and any(x.endswith("audio_patch_proj.weight") for x in k):
+                found["denoiser"].append(str(path))
+            elif "model.embed_tokens.weight" in k and "model.layers.0.self_attn.q_norm.weight" in k:
+                found["text_encoder"].append(str(path))
+            elif "minimax_h3_video_vae" in meta:
+                # the base VAE has an encoder; the decode-only finetunes go after it
+                found["video_vae"].insert(0 if any(x.startswith("encoder.") for x in k) else len(found["video_vae"]), str(path))
+            elif "minimax_h3_audio_vae" in meta:
+                found["audio_vae"].append(str(path))
+    return found
+
+
+def comfy_engine(a, files, seed, nudge):
+    import torch
+    sys.argv = [sys.argv[0]] + (["--cpu"] if a.device == "cpu" else [])
+    sys.path.insert(0, a.comfy)
+    sys.path.insert(1, str(REPO))
+    from backend.weights import mapped, header
+    import comfy.options
+    comfy.options.enable_args_parsing()
+    import comfy.sd, comfy.sample, comfy.utils, comfy.model_management as mm
+    from comfy_extras import nodes_minimax_h3 as node
+    times = {}
+    t = time.time()
+    # file-backed tensors, as ComfyUI's own safetensors loading is, so a big file never needs a full RAM copy
+    clip = comfy.sd.load_text_encoder_state_dicts([mapped(files["text_encoder"])], clip_type=comfy.sd.CLIPType.MINIMAX)
+    tokens = clip.tokenize(PROMPT)
+    cond = clip.encode_from_tokens_scheduled(tokens)
+    times["text"] = time.time() - t
+    if nudge:
+        cond = [[c[0] * (1 + 1e-7), c[1]] for c in cond]
+    del clip
+    mm.cleanup_models()
+    mm.soft_empty_cache()
+    t = time.time()
+    model = comfy.sd.load_diffusion_model_state_dict(mapped(files["denoiser"]), metadata=header(files["denoiser"])[1])
+    times["load"] = time.time() - t
+    latent, frames = node._empty_av_latent(a.width, a.height, a.length)
+    samples = latent["samples"]
+    noise = comfy.sample.prepare_noise(samples, seed)
+    gpu = torch.cuda.is_available() and a.device != "cpu"
+    if gpu:
+        torch.cuda.reset_peak_memory_stats()
+    t = time.time()
+    out = comfy.sample.sample(model, noise, a.steps, 1.0, "euler", "simple", cond, [], samples, seed=seed)
+    if gpu:
+        torch.cuda.synchronize()
+    times["sample"] = time.time() - t
+    peak_sample = torch.cuda.max_memory_allocated() if gpu else 0
+    video, audio = out.unbind()
+    del model
+    mm.cleanup_models()
+    mm.soft_empty_cache()
+    t = time.time()
+    vae = comfy.sd.VAE(sd=mapped(files["video_vae"]), metadata=header(files["video_vae"])[1])
+    pixels = vae.decode(video)
+    del vae
+    mm.cleanup_models()
+    avae = comfy.sd.VAE(sd=mapped(files["audio_vae"]), metadata=header(files["audio_vae"])[1])
+    sound = avae.decode(audio)
+    times["rate"] = getattr(avae, "audio_sample_rate_output", None) or avae.audio_sample_rate
+    times["decode"] = time.time() - t
+    pixels = pixels.reshape(-1, *pixels.shape[-3:])[:frames].float().cpu()
+    sound = sound.reshape(-1, sound.shape[-1]).float().cpu() if sound.ndim > 2 else sound.float().cpu()
+    return video, audio, pixels, sound, times, peak_sample
+
+
+def funui_engine(a, files, seed):
+    """The real v6 server path: model library, runner, memory manager, H3 module."""
+    import torch
+    sys.path.insert(0, str(REPO))
+    from backend.assets import Assets
+    from backend.jobs import Job, RunControl
+    from backend.model_files import Library
+    from backend.runner import Runner
+    from v6modules.models.h3 import server as h3
+    root = Path(a.out) / "funui-root"
+    lib = Library(root / "models", root / "state", [a.comfy], False)
+    lib.scan()
+    shas = {}
+    for part, path in files.items():
+        f = next(f for f in lib.files.values() if str(f.path) == path or str(f.path.resolve()) == str(Path(path).resolve()))
+        shas[part] = lib.hash(f)
+    assets = Assets(root)
+    runner = Runner(lib, assets, a.device)
+    gpu = a.device != "cpu" 
+    captured, times, marks = {}, {}, {}
+    real_denoise, real_encode, real_decode, real_init = h3.H3.denoise, h3.H3.encode, h3.H3.decode, h3.H3.__init__
+
+    def timed(name, fn):
+        def inner(*args, **kw):
+            if gpu:
+                torch.cuda.synchronize()
+            t = time.time()
+            out = fn(*args, **kw)
+            if gpu:
+                torch.cuda.synchronize()
+            times[name] = time.time() - t
+            if name == "sample" and gpu:
+                marks["peak_sample"] = torch.cuda.max_memory_allocated()
+            return out
+        return inner
+
+    def denoise(self, *args, **kw):
+        if gpu:
+            torch.cuda.reset_peak_memory_stats()
+        v, au = timed("sample", real_denoise)(self, *args, **kw)
+        captured["video"], captured["audio"] = v, au
+        return v, au
+
+    def decode(self, v, au):
+        pixels, sound = timed("decode", real_decode)(self, v, au)
+        captured["pixels"], captured["sound"], captured["rate"] = pixels, sound, self.audio_vae.sample_rate
+        return pixels, sound
+
+    h3.H3.denoise, h3.H3.decode = denoise, decode
+    h3.H3.encode = lambda self, p: timed("text", real_encode)(self, p)
+    h3.H3.__init__ = lambda self, *x, **k: timed("load", real_init)(self, *x, **k)
+    manifest = {"manifest_version": 1, "backend_version": "6.0.0-dev",
+                "model": {"family": "h3", "mode": "baseline",
+                          "files": {p: {"name": Path(files[p]).name, "sha256": s} for p, s in shas.items()}},
+                "inputs": {"prompt": PROMPT, "negative": "", "media": {}},
+                "size": {"width": a.width, "height": a.height, "length": a.length, "fps": 24}, "seed": seed,
+                "sampling": {"steps": a.steps, "sampler": "euler", "schedule": "simple"}, "settings": {}, "plan": [],
+                "hooks": {}, "providers": {"precision": "bf16"}, "timeline": [], "outputs": ["video", "audio"]}
+
+    class Q:
+        def _emit(self, event):
+            pass
+
+    job = Job(id="checkpoint2", manifest=manifest)
+    t = time.time()
+    results = runner(job, RunControl(Q(), job))
+    times["total"] = time.time() - t
+    return captured, times, marks.get("peak_sample", 0), results, job.memory
+
+
+def save_clip(path, pixels, sound, rate, tag):
+    """An mp4 to look at; skipped with a note when this machine has no ffmpeg."""
+    sys.path.insert(0, str(REPO))
+    from v6modules.models.h3 import server as h3
+    try:
+        sound = sound.reshape(-1, sound.shape[-1]) if sound.ndim > 2 else sound
+        path.write_bytes(h3.mp4_bytes(pixels.float().clamp(0, 1), h3.wav_bytes(sound, int(rate)), 24, tag))
+    except Exception as exc:
+        print(f"no mp4 for {tag}: {exc}", flush=True)
+
+
+def run_one(a):
+    import torch
+    files = json.loads(a.files)
+    out = Path(a.out)
+    seed = a.seed
+    if a.engine.startswith("comfy"):
+        video, audio, pixels, sound, times, peak = comfy_engine(a, files, seed, a.engine == "comfy-nudge")
+        rate = times.pop("rate")
+        torch.save({"video": video.cpu(), "audio": audio.cpu()}, out / f"{a.engine}-{seed}.pt")
+        if a.engine == "comfy":
+            save_clip(out / f"comfy-{seed}.mp4", pixels, sound, rate, "comfy")
+        extra = {}
+    else:
+        cap, times, peak, results, memory = funui_engine(a, files, seed)
+        torch.save({"video": cap["video"], "audio": cap["audio"]}, out / f"funui-{seed}.pt")
+        save_clip(out / f"funui-{seed}.mp4", cap["pixels"], cap["sound"], cap["rate"], "funui")
+        extra = {"memory_report": memory}
+    (out / f"{a.engine}-{seed}.json").write_text(json.dumps({"times": times, "peak_sample_gb": peak / 2**30, **extra}, indent=1, default=str))
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--comfy", required=True)
+    p.add_argument("--out", required=True)
+    p.add_argument("--steps", type=int, default=8)
+    p.add_argument("--width", type=int, default=992)
+    p.add_argument("--height", type=int, default=576)
+    p.add_argument("--length", type=int, default=124)
+    p.add_argument("--seeds", default="1,2")
+    p.add_argument("--device", default="cuda")
+    p.add_argument("--engine", default="")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--files", default="")
+    a = p.parse_args()
+    if a.engine:
+        return run_one(a)
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    found = find_files(Path(a.comfy))
+    print("files found:", json.dumps(found, indent=1), flush=True)
+    files = {k: v[0] for k, v in found.items() if v}
+    if len(files) < 4:
+        raise SystemExit("Not all four H3 files were found; see the list above.")
+    summary = {"files": files, "settings": vars(a), "runs": {}}
+    for seed in [int(s) for s in a.seeds.split(",")]:
+        for engine in ("comfy", "funui", "comfy-nudge"):
+            print(f"seed {seed}: {engine} ...", flush=True)
+            cmd = [sys.executable, __file__, "--comfy", a.comfy, "--out", a.out, "--steps", str(a.steps),
+                   "--width", str(a.width), "--height", str(a.height), "--length", str(a.length), "--device", a.device,
+                   "--engine", engine, "--seed", str(seed), "--files", json.dumps(files)]
+            r = subprocess.run(cmd, cwd=str(REPO), env=dict(os.environ, PYTHONPATH=str(REPO)))
+            if r.returncode != 0:
+                summary["runs"][f"{engine}-{seed}"] = {"failed": r.returncode}
+                continue
+            summary["runs"][f"{engine}-{seed}"] = json.loads((out / f"{engine}-{seed}.json").read_text())
+        import torch
+        try:
+            c, f, n = (torch.load(out / f"{e}-{seed}.pt") for e in ("comfy", "funui", "comfy-nudge"))
+            diff = lambda x, y, k: {"mean": (x[k].float() - y[k].float()).abs().mean().item(),
+                                    "max": (x[k].float() - y[k].float()).abs().max().item()}
+            summary["runs"][f"compare-{seed}"] = {k: {"funui_vs_comfy": diff(c, f, k), "comfy_vs_nudged_comfy": diff(c, n, k),
+                                                      "scale": c[k].float().abs().mean().item()} for k in ("video", "audio")}
+        except Exception as exc:
+            summary["runs"][f"compare-{seed}"] = {"error": str(exc)}
+        (out / "summary.json").write_text(json.dumps(summary, indent=1))
+    print(json.dumps(summary["runs"], indent=1))
+
+
+if __name__ == "__main__":
+    main()
