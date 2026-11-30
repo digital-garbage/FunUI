@@ -75,7 +75,7 @@ def test_run_takes_size_and_length_from_the_manifest(monkeypatch):
             seen["precision"] = precision
             return None
 
-        def denoise(self, cond, shapes, seed, sigmas, stepper, hooks, device, wrap=None, state=None, run_hooks=None):
+        def denoise(self, cond, shapes, seed, sigmas, stepper, hooks, device, wrap=None, state=None, run_hooks=None, **kw):
             seen["shapes"], seen["steps"] = shapes, len(sigmas) - 1
             return torch.zeros(shapes[0]), torch.zeros(shapes[1])
 

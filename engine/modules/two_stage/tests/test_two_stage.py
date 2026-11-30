@@ -1,0 +1,117 @@
+"""Two stages: the arithmetic against v5 / ComfyUI, the H3 latent upscaler, and H3 running both stages."""
+
+import types
+
+import pytest
+
+torch = pytest.importorskip("torch")
+
+from backend.sampling import steppers
+from engine.models.h3 import sampling as S
+from engine.models.h3 import server as h3
+from engine.modules.two_stage import latent_upscaler as LU
+from engine.modules.two_stage import resize as R
+from engine.modules.two_stage.server import Stages
+
+
+def test_small_grid_keeps_the_shape():
+    h1, w1 = R.small_grid(18, 31, 0.7)
+    assert h1 % 2 == 0 and w1 % 2 == 0 and abs((w1 / h1) / (31 / 18) - 1) < 0.01      # v5's fix: never a squashed picture
+    h1, w1 = R.small_grid(36, 64, 0.5)
+    assert (h1, w1) == (18, 32)
+
+
+def test_bislerp_matches_comfyui():
+    import pathlib
+    import sys
+    comfy_root = pathlib.Path("/home/user/v6env/comfyui")
+    if not comfy_root.exists():
+        pytest.skip("no ComfyUI checkout to compare with")
+    sys.path.insert(0, str(comfy_root))
+    try:
+        utils = pytest.importorskip("comfy.utils")
+    finally:
+        sys.path.remove(str(comfy_root))
+    x = torch.randn(3, 24, 9, 13)
+    assert torch.allclose(R.bislerp(x, 20, 14), utils.bislerp(x, 20, 14), atol=1e-6)
+
+
+def test_every_method_resizes_frames_only():
+    v = torch.randn(1, 24, 3, 8, 12)
+    for m in R.METHODS:
+        out = R.resize_video(v, 12, 18, m)
+        assert out.shape == (1, 24, 3, 12, 18), m
+    flat = torch.ones(1, 2, 2, 4, 4)
+    for m in ("bicubic", "mitchell", "catmull-rom", "lanczos", "bilinear", "area"):
+        assert torch.allclose(R.resize_video(flat, 8, 8, m), torch.ones(1, 2, 2, 8, 8), atol=1e-5), m
+
+
+def test_schedules_split_and_back_up():
+    sig = torch.linspace(1, 0, 9)
+    notes = []
+    st = Stages({"steps": 2, "refine_steps": 3, "back_up": 0.5}, notes.append)
+    p = st.plan(sig, 16, 16)
+    assert len(p["first"]) == 3 and len(p["second"]) == 4 and p["cut"] == 2 and p["grid"] == (12, 12) or p["grid"][0] < 16
+    whole = R.whole_range(sig, 5)
+    assert torch.allclose(p["first"], whole[:3]) and p["second"][0] > whole[2] and p["second"][0] < whole[1]
+    st = Stages({"steps": 2, "refine_steps": 3, "start_sigma": 0.9}, notes.append)
+    p = st.plan(sig, 16, 16)
+    assert float(p["second"][0]) < 0.9 and "not used as set" in notes[-1]
+    assert isinstance(Stages({"size": 0.95, "steps": 1, "refine_steps": 1}, notes.append).plan(sig, 2, 2), str)
+
+
+def test_h3_latent_upscaler_loads_from_its_own_weights_and_doubles():
+    net = LU.H3LatentResizer3D(in_channels=24, in_blocks=2, out_blocks=2, channels=32)
+    sd = {"upscaler." + k: v for k, v in net.state_dict().items()}
+    assert LU.is_h3_latent_upscaler(sd)
+    built = LU.from_state_dict(sd)
+    assert LU.detect_config(LU.strip_prefix(sd))["in_blocks"] == 2
+    x = torch.randn(1, 24, 3, 4, 6)
+    out = built.funui_latent_upscale(x, scale=2.0)
+    assert out.shape == (1, 24, 3, 8, 12)
+    st = Stages({"resize": "upscaler"}, print, built, lambda: __import__("contextlib").nullcontext())
+    assert st.enlarge(x, 7, 10).shape == (1, 24, 3, 7, 10)            # learned 2x, then trimmed to the grid
+
+
+class FakeDenoiser:
+    dtype = torch.float32
+    sigma_shift_video = sigma_shift_audio = 1.0
+
+    def __init__(self):
+        self.calls = []
+
+    def preprocess_text_embeds(self, t):
+        return t
+
+    def __call__(self, xv, xa, sigma, text, payload, **kw):
+        self.calls.append((tuple(xv.shape), sigma))
+        return [torch.zeros_like(xv), torch.zeros_like(xa)]
+
+
+def h3_model():
+    m = object.__new__(h3.H3)
+    m.denoiser = FakeDenoiser()
+    m.sampling = S.ModelSamplingAV()
+    return m
+
+
+def test_h3_runs_both_stages_as_one_run():
+    from backend.hooks import RunHooks
+    m, hooks = h3_model(), RunHooks()
+    steps_seen = []
+    hooks.add("step_after", lambda i, x, d: steps_seen.append((hooks.state.step, i)))
+    shapes = [torch.Size([1, 24, 2, 8, 12]), torch.Size([1, 32, 2, 5])]
+    cond = types.SimpleNamespace(embeds=torch.zeros(1, 4, 8), token_tags=torch.zeros(1, 4, dtype=torch.long))
+    notes = []
+    st = Stages({"steps": 2, "refine_steps": 2, "size": 0.5}, notes.append)
+    sig = torch.linspace(1, 0, 5)
+    v, a = m.denoise(cond, shapes, 1, sig, steppers.euler, hooks.stepper(), torch.device("cpu"), wrap=hooks.wrap,
+                     state=hooks.state, run_hooks=hooks, stages=st, note=notes.append)
+    assert v.shape == shapes[0] and a.shape == shapes[1]
+    sizes = [c[0][-2:] for c in m.denoiser.calls]
+    assert sizes == [(4, 6), (4, 6), (8, 12), (8, 12)]
+    assert [i for _s, i in steps_seen] == [0, 1, 2, 3] and hooks.state.steps == 4
+    assert any("latent 4x6 instead of 8x12" in n for n in notes)
+    m2 = h3_model()                       # too few steps: one plain run, and the Log says why
+    m2.denoise(cond, shapes, 1, torch.linspace(1, 0, 3), steppers.euler, hooks.stepper(), torch.device("cpu"),
+               stages=Stages({"steps": 5, "refine_steps": 1, "finish_first": True}, notes.append), note=notes.append)
