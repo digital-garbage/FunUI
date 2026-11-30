@@ -321,3 +321,12 @@ def test_a_frozen_key_stops_exploring_and_uses_the_best_known_values():
     taste.install(p, {"key": "fox", "freeze": False}, "k")
     assert rated_dial.rng_for(h) is rated_dial.random                # thawed: draws again
     assert rated_dial.rng_for(None) is rated_dial.random
+
+
+def test_a_clip_no_key_remembers_teaches_nothing_while_every_key_is_frozen():
+    store.capture("fox", "reins", {25: _v(1)}, prompt_id="p1")
+    assert "frozen" not in store.rate("ghost", "liked")             # an unfrozen key may still be the clip's own: it is heard
+    store.set_frozen("fox", True)
+    out = store.rate("ghost", "liked")
+    assert out["frozen"] == ["fox"] and not out["recorded"] and not out["updated"]
+    assert store.rate("ghost", None)["frozen"] == ["fox"]

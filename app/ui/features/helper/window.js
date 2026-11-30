@@ -327,7 +327,7 @@ export function openHelper(app, origin) {
     const message = draft.trim(), inp = inputs(), eng = engineOf(inp);
     if (!message) return;
     if (!eng) { c.toast.warn({ text: "The helper needs an engine model: set one in Composer > Enhance." }); return; }
-    const turn = { you: message, thinking: "", live: "", reply: "", status: "", done: [], t0: Date.now(), t1: 0, open: false, seed: Math.floor(Math.random() * PHRASES.length), stopped: false, abort: new AbortController() };
+    const turn = { you: message, thinking: "", live: "", reply: "", status: "", done: [], t0: Date.now(), t1: 0, open: false, seed: Math.floor(Math.random() * PHRASES.length), stopped: false, abort: new AbortController(), pid: p.project.id };
     turns().forEach((t) => { t.open = false; t.planOpen = false; t.kept = null; });            // a new message never leaves a thought open
     turns().filter((t) => !t.t1).forEach(stopTurn);                        // new input stops what is still working; the server then reads the old message together with this one
     log.set(p.project.id, [...turns(), turn]); draft = ""; box.setValue(""); active += 1; busy = true; pin = true; paint(true);
@@ -345,18 +345,20 @@ export function openHelper(app, origin) {
   async function resume(turn, presets, tries = 0) {
     turn.status = "Reconnecting…"; turn.thinking = ""; turn.live = ""; paint();
     let r = null, err = null;
-    try { r = await app.api.enhancerChatAttach(`helper:${p.project.id}`, (ev) => { if (ev.kind !== "begin") hear(turn, presets)(ev); }); } catch (e) { err = e; }
+    try { r = await app.api.enhancerChatAttach(`helper:${turn.pid}`, (ev) => { if (ev.kind !== "begin") hear(turn, presets)(ev); }); } catch (e) { err = e; }
     if (!err && r === null) err = new Error("the helper stopped when the connection was lost (the server may have restarted)");
     else if (err && !turn.stopped && !err.status && tries < 5) { await new Promise((ok) => setTimeout(ok, 1000 * (tries + 1))); return resume(turn, presets, tries + 1); }
     settle(turn, r, err);
   }
   // what a request tells the page, for the turn that shows it: the writing so far, and each question that waits for Allow
-  const hear = (turn, presets) => (ev) => {
+  const hear = (turn, presets) => {
+    const elsewhere = () => !p.project || p.project.id !== turn.pid;          // an Allow clicked after another project was opened must not change that other project
+    return (ev) => {
       if (ev.kind === "edit_request" || ev.kind === "action_request") { turn.asked = turn.asked || new Set(); if (turn.asked.has(ev.id)) return; turn.asked.add(ev.id); }          // a replayed question that is already open is not asked twice
       if (ev.kind === "plan") turn.plan = ev.items; else if (ev.kind === "discard") { turn.live = dropEnd(turn.live, ev.answer); turn.thinking = dropEnd(turn.thinking, ev.thinking); } else if (ev.kind === "doing") { turn.doing = ev.tool || ""; if (p.pref("helper_comments", false) === true && turn.live.trim()) { turn.done.push(turn.live.trim()); turn.live = ""; } } else if (ev.kind === "answer") turn.live += ev.text; else if (ev.kind === "thinking") turn.thinking += ev.text; else if (ev.kind === "status") turn.status = ev.text;
       else if (ev.kind === "edit_request") (async () => {          // a change to one of the enhancer's own system prompts: the same Allow as in the Chat tab
         turn.waiting = true; paint();
-        const answer = turn.stopped ? false : await askEdit(ev, turn.abort.signal), yes = answer === true && !turn.stopped, sl = slot();
+        const answer = turn.stopped ? false : await askEdit(ev, turn.abort.signal), yes = answer === true && !turn.stopped && !elsewhere(), sl = slot();
         turn.waiting = false;
         let saved = yes, why = "";
         try {
@@ -367,29 +369,30 @@ export function openHelper(app, origin) {
             if (bad) { saved = false; why = bad.replace(/^Not changed: /, ""); }
           }
         } catch (err) { saved = false; why = String((err && err.message) || "saving failed"); }       // the answer below must go out either way
-        turn.done.push(answer === null ? `No answer in time: ${ev.field} not changed` : saved ? `Saved the system prompt: ${ev.field}` : (yes ? `Not saved: ${ev.field}` : `Refused: change to ${ev.field}`));
+        turn.done.push(answer === null ? `No answer in time: ${ev.field} not changed` : saved ? `Saved the system prompt: ${ev.field}` : (yes ? `Not saved: ${ev.field}` : turn.stopped ? `Stopped: change to ${ev.field} not made` : answer === true ? `Not saved: ${ev.field} (another project was opened)` : `Refused: change to ${ev.field}`));
         paint();
-        const sent = answer !== null ? await app.api.enhancerEditDecision(ev.id, yes, why).catch(() => null) : null;
+        const sent = answer !== null ? await app.api.enhancerEditDecision(ev.id, yes, why || ((answer === true || turn.stopped) && !yes ? turn.stopped ? "the request was stopped" : "another project was opened, so nothing was changed" : "")).catch(() => null) : null;
         if (answer !== null && !sent) { turn.done.push(yes ? "The answer could not be sent to the Helper, so it does not know whether the change was made." : "The answer could not be sent to the Helper."); paint(); }
         if (sent && sent.unsure) { turn.done.push("The Helper may already have stopped waiting for that answer."); paint(); }
         if (sent && sent.ok === false && saved) { turn.done.push("The Helper had already stopped waiting for that answer, but the change was saved."); paint(); }          // no answer at all: the server says so to the model itself
       })();
       else if (ev.kind === "action_request") (async () => {
         turn.waiting = true; paint();
-        const answer = turn.stopped ? false : await askAction(ev, turn.abort.signal), yes = answer === true && !turn.stopped;
+        const answer = turn.stopped ? false : await askAction(ev, turn.abort.signal), yes = answer === true && !turn.stopped && !elsewhere();
         turn.waiting = false;
         if (ev.tool === "apply_preset") ev.preset = presets.find((x) => x.id === ev.args.preset);
         let result;
-        try { result = answer === null ? `No answer in time: ${ev.summary} not done` : yes ? await applyAction(p, ev, app.pipeline, app.api, app) : `Refused: ${ev.summary}`; }
+        try { result = answer === null ? `No answer in time: ${ev.summary} not done` : yes ? await applyAction(p, ev, app.pipeline, app.api, app) : turn.stopped ? `Stopped: ${ev.summary} not done` : answer === true ? `Not done: ${ev.summary} (another project was opened)` : `Refused: ${ev.summary}`; }
         catch (err) { result = `Not done: ${ev.summary} (${err && err.message ? err.message : "it failed"})`; }       // the answer below must go out, or the request waits ten minutes
         turn.done.push(result);
         paint();
         const failed = yes && actionFailed(result);
-        const sent = answer !== null ? await app.api.enhancerEditDecision(ev.id, yes, failed ? String(result) : "").catch(() => null) : null;
+        const sent = answer !== null ? await app.api.enhancerEditDecision(ev.id, yes, failed || (!yes && (answer === true || turn.stopped)) ? String(result) : "").catch(() => null) : null;
         if (answer !== null && !sent) { turn.done.push(yes ? "The answer could not be sent to the Helper, so it does not know whether the change was made." : "The answer could not be sent to the Helper."); paint(); }
         if (sent && sent.ok === false && yes && !failed) { turn.done.push("The Helper had already stopped waiting for that answer, but the change was made."); paint(); }        // the model is told what really happened (no answer at all: the server says so itself)
       })();
       paint();
+    };
   };
   // the end of a turn: the answer, a stop, or what went wrong
   const settle = (turn, r, err) => {
@@ -409,7 +412,7 @@ export function openHelper(app, origin) {
     try {
       r = await app.api.enhancerChatAttach(`helper:${p.project.id}`, (ev) => {
         if (ev.kind === "begin") {
-          turn = { you: String(ev.message || ""), thinking: "", live: "", reply: "", status: "", done: [], t0: Date.now() - (Number(ev.seconds) || 0) * 1000, t1: 0, open: false, seed: Math.floor(Math.random() * PHRASES.length), stopped: false, abort: new AbortController() };
+          turn = { you: String(ev.message || ""), thinking: "", live: "", reply: "", status: "", done: [], t0: Date.now() - (Number(ev.seconds) || 0) * 1000, pid: p.project.id, t1: 0, open: false, seed: Math.floor(Math.random() * PHRASES.length), stopped: false, abort: new AbortController() };
           log.set(p.project.id, [...turns(), turn]); active += 1; busy = true; pin = true;
           if (!tick) tick = setInterval(paint, 1000);
           heard = hear(turn, presets);

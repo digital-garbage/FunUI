@@ -459,3 +459,25 @@ def test_a_read_that_fails_for_a_moment_does_not_rewrite_the_list(store, monkeyp
         media.listing()
     monkeypatch.undo()
     assert (store / "index.json").read_text() == before and not (store / "index.json.broken").exists()
+
+
+def test_a_listing_that_fills_in_sizes_keeps_an_upload_that_landed_meanwhile(store, monkeypatch):
+    first = media.save_upload("a.png", b"\x89PNG fake")
+    idx = json.loads((store / "index.json").read_text())
+    for row in idx:
+        row.pop("width", None)
+        row.pop("height", None)
+    (store / "index.json").write_text(json.dumps(idx))
+    late = {}
+    real = media._dims
+
+    def dims_then_upload(path, kind):
+        if "e" not in late:
+            late["e"] = {"id": "pending"}
+            late["e"] = media.save_upload("b.png", b"\x89PNG other")            # lands while the listing works outside the lock
+        return real(path, kind)
+
+    monkeypatch.setattr(media, "_dims", dims_then_upload)
+    media.listing()
+    ids = {i["id"] for i in media.listing()}
+    assert ids == {first["id"], late["e"]["id"]}

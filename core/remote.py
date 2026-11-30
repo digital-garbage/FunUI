@@ -12,6 +12,7 @@ media ids it names are copied across (once each).
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 import json
 import re
 import threading
@@ -183,6 +184,12 @@ def connect_sync(login: ssh.Login, token: int | None = None) -> None:
         funui_dir, changed = ssh.bring_funui_here(client, comfy.folder, funui_dir, url, branch, _say)
         if changed or health.get("version") != here["version"]:        # files already in place can still be running as the old version; a requirements install that failed last time is tried again
             ssh.install_requirements(client, funui_dir, comfy.exe, _say)
+            queue = ssh.http_get_json(fwd.local_port, "/queue")        # asked again now, just before the restart: the copying above takes minutes
+            if queue is None:
+                queue = ssh.http_get_json(fwd.local_port, "/queue")
+            if queue is None or queue.get("queue_running"):            # a restart ends what it is making; not knowing is not "idle"
+                raise ssh.RemoteError("ComfyUI on the remote machine is " + ("generating right now" if queue else "not telling whether it is generating")
+                                      + ", and FunUI has to restart it to finish placing itself there. Connect again when it is idle.")
             ssh.restart_comfy(client, comfy, _say)
             _say("Checking FunUI on the remote machine")
             deadline = time.time() + 90
@@ -274,6 +281,15 @@ def _is_text_call(req) -> bool:
     return req.method == "POST" and (req.path in ("/prompt", "/api/prompt") or req.path == P + "/api/pipeline")
 
 
+def _copy_name(item, path) -> str:
+    """The name the copy is sent under: what the person called it, with the stored file's own extension (the other side checks that)."""
+    ext = path.suffix
+    name = Path(str(item.get("name") or "")).name
+    if not name:
+        return item.get("filename") or path.name
+    return name if name.lower().endswith(ext.lower()) else name + ext          # a dot inside the name is part of the name
+
+
 async def _mirror_media(body: bytes, session, base: str) -> None:
     attempt = Conn.attempt                                  # the connection these copies are for
     for mid in set(_MEDIA_ID.findall(body.decode("utf-8", "ignore"))):
@@ -285,7 +301,7 @@ async def _mirror_media(body: bytes, session, base: str) -> None:
             continue
         form = aiohttp.FormData()
         form.add_field("id", mid)
-        form.add_field("file", await asyncio.to_thread(path.read_bytes), filename=item.get("filename") or path.name)
+        form.add_field("file", await asyncio.to_thread(path.read_bytes), filename=_copy_name(item, path))
         async with session.post(base + P + "/api/mirror/media", data=form) as r:
             if r.status == 200:
                 if attempt == Conn.attempt:                 # a copy that finished after a disconnect says nothing on the next machine
