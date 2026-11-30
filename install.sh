@@ -9,7 +9,8 @@
 #
 # Settings, all optional: FUNUI_DIR (where FunUI goes, default ~/FunUI), FUNUI_DATA (models, results,
 # default ~/FunUI-data), FUNUI_BRANCH (default main), FUNUI_REPO, FUNUI_TORCH_INDEX (a PyTorch wheel
-# index, to pick the build by hand), FUNUI_NO_START=1 (backend: do not start it at the end).
+# index, to pick the build by hand), FUNUI_NO_START=1 (backend: do not start it at the end),
+# FUNUI_YES=1 (install missing git, Python, ffmpeg or ssh without asking).
 # Running it again updates the same install. Nothing outside these folders is changed, apart from
 # two small launchers in ~/.local/bin.
 set -euo pipefail
@@ -27,19 +28,73 @@ STATE="$HOME/.funui"
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 fail() { printf 'FunUI install stopped: %s\n' "$*" >&2; exit 1; }
 
-# --- what this machine has --------------------------------------------------------------------------
-command -v git >/dev/null || fail "git is not installed. Install git, then run this again."
-PY=""
-for cand in python3.13 python3.12 python3.11 python3.10 python3; do
-  if command -v "$cand" >/dev/null && "$cand" -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null; then
-    PY="$(command -v "$cand")"; break
+# --- what this machine has, and what is missing ------------------------------------------------------
+py_ok() { command -v "$1" >/dev/null && "$1" -c 'import sys, venv, ensurepip; sys.exit(sys.version_info < (3, 10))' 2>/dev/null; }
+find_python() {
+  PY=""
+  for cand in python3.13 python3.12 python3.11 python3.10 python3; do
+    if py_ok "$cand"; then PY="$(command -v "$cand")"; return 0; fi
+  done
+  return 1
+}
+
+# The system's own package manager, and the package names it uses.
+SUDO=""; [ "$(id -u)" -eq 0 ] || SUDO="sudo"
+PM=""
+if [ "$(uname -s)" = Darwin ]; then command -v brew >/dev/null && PM=brew
+elif command -v apt-get >/dev/null; then PM=apt
+elif command -v dnf >/dev/null; then PM=dnf
+elif command -v pacman >/dev/null; then PM=pacman
+elif command -v zypper >/dev/null; then PM=zypper
+fi
+pkgs_for() {        # what to install for each missing thing, in this manager's names
+  case "$PM:$1" in
+    *:git) echo git ;;
+    *:ffmpeg) echo ffmpeg ;;
+    brew:python) echo python@3.12 ;;
+    apt:python) echo python3 python3-venv ;;
+    dnf:python) echo python3 ;;
+    pacman:python) echo python ;;
+    zypper:python) echo python3 ;;
+    brew:ssh) echo "" ;;
+    apt:ssh) echo openssh-client ;;
+    pacman:ssh|dnf:ssh|zypper:ssh) echo openssh ;;
+  esac
+}
+
+MISSING=()
+command -v git >/dev/null || MISSING+=(git)
+find_python || MISSING+=(python)
+command -v ffmpeg >/dev/null || MISSING+=(ffmpeg)
+[ "$ROLE" = backend ] || command -v ssh >/dev/null || MISSING+=(ssh)
+
+if [ "${#MISSING[@]}" -gt 0 ]; then
+  WANT=()
+  for m in "${MISSING[@]}"; do for p in $(pkgs_for "$m"); do WANT+=("$p"); done; done
+  if [ -z "$PM" ] || [ "${#WANT[@]}" -eq 0 ]; then
+    if [ "$(uname -s)" = Darwin ] && [ -z "$PM" ]; then
+      fail "missing: ${MISSING[*]}. Install Homebrew (https://brew.sh), then run this line again: FunUI installs the rest with it."
+    fi
+    fail "missing: ${MISSING[*]}, and this system's package manager is not one FunUI knows. Install them, then run this again."
   fi
-done
-[ -n "$PY" ] || fail "FunUI needs Python 3.10 or newer. Install it, then run this again."
-"$PY" -c 'import venv, ensurepip' 2>/dev/null || fail "Python's venv module is missing (on Debian or Ubuntu: apt install python3-venv)."
-command -v ffmpeg >/dev/null || say "Note: ffmpeg is not installed. Videos need it: install ffmpeg (apt install ffmpeg, or brew install ffmpeg)."
-[ "$ROLE" = ui ] || command -v ssh >/dev/null || true
-[ "$ROLE" = backend ] || command -v ssh >/dev/null || say "Note: ssh is not installed. Reaching a backend on another machine over SSH needs it."
+  say "Missing: ${MISSING[*]}. FunUI can install them now with $PM: ${WANT[*]}"
+  ANSWER=y
+  if [ -z "${FUNUI_YES:-}" ] && [ -r /dev/tty ]; then
+    printf 'Install them? [Y/n] ' > /dev/tty
+    read -r ANSWER < /dev/tty || ANSWER=y
+  fi
+  case "${ANSWER:-y}" in [nN]*) fail "${MISSING[*]} not installed; FunUI needs them. Install them, then run this again." ;; esac
+  case "$PM" in
+    brew)   brew install "${WANT[@]}" ;;
+    apt)    $SUDO apt-get update -qq && DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y -qq "${WANT[@]}" ;;
+    dnf)    $SUDO dnf install -y -q "${WANT[@]}" ;;
+    pacman) $SUDO pacman -S --needed --noconfirm "${WANT[@]}" ;;
+    zypper) $SUDO zypper --non-interactive install "${WANT[@]}" ;;
+  esac || fail "installing ${WANT[*]} with $PM did not work. Install them by hand, then run this again."
+fi
+command -v git >/dev/null || fail "git is still missing."
+find_python || fail "FunUI needs Python 3.10 or newer with its venv module, and none was found."
+command -v ffmpeg >/dev/null || say "Note: ffmpeg is still missing. Pictures work; videos need it."
 
 # --- the code ------------------------------------------------------------------------------------------
 if [ -d "$DIR/.git" ]; then
