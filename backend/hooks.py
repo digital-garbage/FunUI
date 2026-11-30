@@ -1,0 +1,178 @@
+"""The hook points of one run, and the weight additions it carries.
+
+Everything here belongs to one job: a fresh `RunHooks` is made for each, modules
+register on it, the model's run calls through it, and `close()` takes every
+trace away when the job ends, however it ends. Weights are never changed: a
+weight addition (a LoRA, say) rides beside a layer as a forward hook, and the
+hook is removed at the end of the run.
+
+Two kinds of point (contract section 7):
+- lists, called in order: `step_before`, `step_after`, `guidance_pre`, `guidance_post`, `schedule`;
+- wrappers, which chain: `run`, `loop`, `prepare`, `model_call`, `guidance`, `block`, `attention`,
+  `denoise_mask`. A wrapper is written as if it were alone: `hook(call, *args)` does its work and
+  calls `call(*args)` for the rest of the chain. The first registered is the outermost.
+"""
+
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional
+
+import torch
+
+from shared.vocab import HOOK_POINTS
+
+LISTS = frozenset({"step_before", "step_after", "guidance_pre", "guidance_post", "schedule"})
+WRAPPERS = HOOK_POINTS - LISTS
+
+
+@dataclass
+class RunState:
+    """What a hook may want to know about where the run is. The model's run keeps it current."""
+
+    step: int = 0
+    steps: int = 0
+    sigma: Optional[torch.Tensor] = None
+    stage: str = ""                  # "", or the name of a stage when a run splits into several
+    stream: str = ""                 # "video", "audio" or "picture" when a call is for one stream
+    device: Optional[torch.device] = None
+    dtype: Optional[torch.dtype] = None
+
+    def fit(self, tensor: torch.Tensor, like: torch.Tensor) -> torch.Tensor:
+        """A hook's own tensor, moved to the device and dtype of the one it meets."""
+        return tensor.to(device=like.device, dtype=like.dtype)
+
+
+class RunHooks:
+    def __init__(self):
+        self.points: Dict[str, List[Callable]] = {}
+        self.blocks: Dict[int, List[Callable]] = {}        # block(i) wrappers for one block; None key: every block
+        self.state = RunState()
+        self.additions = WeightAdditions()
+
+    # --- registering ---------------------------------------------------------------------------------------
+    def add(self, point: str, fn: Callable, block: Optional[int] = None) -> None:
+        if point not in HOOK_POINTS:
+            raise ValueError(f"{point!r} is no hook point.")
+        if point == "block":
+            self.blocks.setdefault(block, []).append(fn)
+            return
+        if block is not None:
+            raise ValueError("Only the block point takes a block number.")
+        self.points.setdefault(point, []).append(fn)
+
+    def has(self, point: str) -> bool:
+        return bool(self.blocks) if point == "block" else bool(self.points.get(point))
+
+    # --- calling -------------------------------------------------------------------------------------------
+    def stepper(self, before: Callable = None, after: Callable = None) -> Dict[str, List[Callable]]:
+        """The dict the step loops take. The model's own progress and cancel hooks go first, then the modules',
+        and the run state follows every step."""
+        state = self.state
+
+        def track(i, sigma, x):
+            state.step, state.sigma = i, sigma
+        return {"step_before": [track] + ([before] if before else []) + list(self.points.get("step_before", ())),
+                "step_after": ([after] if after else []) + list(self.points.get("step_after", ()))}
+
+    def guidance(self) -> Dict[str, List[Callable]]:
+        return {k: list(self.points.get(k, ())) for k in ("guidance_pre", "guidance", "guidance_post")}
+
+    def schedule(self, sigmas: torch.Tensor) -> torch.Tensor:
+        for hook in self.points.get("schedule", ()):
+            changed = hook(sigmas)
+            sigmas = changed if changed is not None else sigmas
+        return sigmas
+
+    def wrap(self, point: str, inner: Callable) -> Callable:
+        """`inner` with every hook at `point` around it; `inner` itself when there are none."""
+        if point not in WRAPPERS or point == "block":
+            raise ValueError(f"{point!r} is not a wrapping point.")
+        return _chain(self.points.get(point, ()), inner)
+
+    def wrap_block(self, i: int, inner: Callable) -> Callable:
+        return _chain(list(self.blocks.get(None, ())) + list(self.blocks.get(i, ())), inner, i)
+
+    def close(self) -> None:
+        """The end of the run: every hook and every weight addition is gone."""
+        self.additions.detach()
+        self.points.clear()
+        self.blocks.clear()
+
+
+def _chain(hooks, inner: Callable, *lead) -> Callable:
+    call = inner
+    for hook in reversed(list(hooks)):
+        call = (lambda h, rest: (lambda *a, **kw: h(rest, *lead, *a, **kw)))(hook, call)
+    return call
+
+
+# --- weight additions ----------------------------------------------------------------------------------------
+
+@dataclass
+class Addition:
+    """out += scale * up(down(x)) on a layer, optionally only on rows [start, start + length) of its output."""
+
+    down: torch.Tensor
+    up: torch.Tensor
+    scale: float
+    rows: Optional[tuple] = None           # (start, length)
+    cache: Dict[Any, tuple] = field(default_factory=dict)
+
+    def tensors(self, like: torch.Tensor):
+        key = (like.device, like.dtype)
+        got = self.cache.get(key)
+        if got is None:
+            got = (self.down.to(device=like.device, dtype=like.dtype), self.up.to(device=like.device, dtype=like.dtype))
+            self.cache.clear()                 # one copy per run: the device or dtype a layer works in does not change
+            self.cache[key] = got
+        return got
+
+
+class WeightAdditions:
+    """Low-rank additions beside layers, as forward hooks. The layer's own weights are never touched, so a quantized
+    or file-backed weight stays as it is, and removing the hooks restores the model exactly."""
+
+    def __init__(self):
+        self.by_layer: Dict[torch.nn.Module, List[Addition]] = {}
+        self.handles = []
+
+    def add(self, layer: torch.nn.Module, addition: Addition) -> None:
+        if layer not in self.by_layer:
+            self.by_layer[layer] = []
+            self.handles.append(layer.register_forward_hook(_make_hook(layer, self.by_layer[layer])))
+        self.by_layer[layer].append(addition)
+
+    def __len__(self) -> int:
+        return sum(len(v) for v in self.by_layer.values())
+
+    def detach(self) -> None:
+        for h in self.handles:
+            h.remove()
+        self.handles.clear()
+        self.by_layer.clear()
+
+
+def _make_hook(layer, additions: List[Addition]):
+    conv = isinstance(layer, torch.nn.modules.conv._ConvNd)
+
+    def hook(_module, args, out):
+        x = args[0]
+        for a in additions:
+            down, up = a.tensors(x if x.is_floating_point() else out)
+            xin = x.to(down.dtype)
+            if conv:
+                dims = down.dim() - 2
+                fn = (torch.nn.functional.conv1d, torch.nn.functional.conv2d, torch.nn.functional.conv3d)[dims - 1]
+                h = fn(xin, down, stride=layer.stride, padding=layer.padding, dilation=layer.dilation, groups=layer.groups)
+                h = fn(h, up)
+            else:
+                h = torch.nn.functional.linear(torch.nn.functional.linear(xin, down), up)
+            h = (h * a.scale).to(out.dtype)
+            if a.rows is None:
+                out = out + h
+            else:
+                start, length = a.rows
+                dim = 1 if conv else -1
+                out = out.clone()
+                out.narrow(dim, start, length).add_(h)
+        return out
+    return hook

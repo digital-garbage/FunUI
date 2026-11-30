@@ -16,8 +16,10 @@ import torch
 
 from shared.contract import read_model, validate_model
 
+from .hooks import RunHooks
 from .jobs import Cancelled, Job, JobFailed, RunControl
 from .memory import Memory, OutOfMemory, resolve_device
+from .modules import Stations, feature_modules
 
 log = logging.getLogger(__name__)
 
@@ -93,6 +95,13 @@ class JobContext:
     library: Any
     assets: Any
     cache: Any = None
+    hooks: Any = field(default_factory=RunHooks)
+    stations: Any = None
+
+    def join(self, station: str, **values) -> None:
+        """The model's run reached `station`: the plan's modules for it run now, in plan order."""
+        if self.stations is not None:
+            self.stations.join(station, self, self.hooks, **values)
 
     def model_file(self, sha: str):
         try:
@@ -121,6 +130,7 @@ class Runner:
         self.memory = Memory(device=str(self.device))
         self.library, self.assets = library, assets
         self.families = model_families()
+        self.modules = feature_modules()
         self.cache = ModelCache(self.memory, limit=1)
 
     def dtype(self, manifest) -> torch.dtype:
@@ -141,18 +151,31 @@ class Runner:
         family = manifest["model"]["family"]
         if family not in self.families:
             raise JobFailed(f"This server cannot run the model family {family!r}.", stage="load")
-        for step in manifest.get("plan") or []:
-            raise JobFailed(f"The module {step['module']} is not on this server.", stage=step["station"], module=step["module"])
+        try:
+            stations = Stations(manifest, self.modules)
+        except LookupError as exc:
+            module, station = exc.args
+            raise JobFailed(f"The module {module} is not on this server.", stage=station, module=module) from None
+        except ValueError as exc:
+            raise JobFailed(str(exc), stage="load") from None
         missing = self.missing_assets(manifest)
         if missing:
             raise JobFailed(f"{len(missing)} input file(s) never reached the server.", stage="prepare")
         _decl, package = self.families[family]
         model_server = importlib.import_module(f"{package}.server")
-        ctx = JobContext(job.id, self.memory, self.device, self.dtype(manifest), control, self.library, self.assets, self.cache)
+        hooks = RunHooks()
+        ctx = JobContext(job.id, self.memory, self.device, self.dtype(manifest), control, self.library, self.assets, self.cache,
+                         hooks=hooks, stations=stations)
+        hooks.state.device, hooks.state.dtype = self.device, ctx.dtype
         self.memory.new_job()
         try:
             with torch.inference_mode():
                 results = model_server.run(manifest, ctx)
+            skipped = [f"{s}:{m}" for s, m, _fn, _v in stations.steps if f"{s}:{m}" not in stations.done]
+            if skipped:
+                station, module = skipped[0].split(":")
+                raise JobFailed(f"{self.families[family][0].title} never reached the {station} station, so the module "
+                                f"{module} could not run.", stage=station, module=module)
         except (JobFailed, Cancelled):
             raise
         except OutOfMemory as exc:
@@ -169,5 +192,7 @@ class Runner:
         except ValueError as exc:
             raise JobFailed(str(exc), stage="prepare") from None
         finally:
+            hooks.close()
             job.memory = self.memory.report.to_dict()
+            job.notes = list(stations.notes)
         return results

@@ -1,8 +1,9 @@
 """The pipeline the app shows, made of the picked model's stations instead of ComfyUI nodes.
 
 A model's floor is a short fixed list: the model and its files, the prompt, the
-size, the sampling. Stations cannot be removed; features are added on top
-(when modules are ported). Each station is drawn by the app like any other
+size, the sampling. Stations cannot be removed; features are added on top: each
+feature module the backend has, and the model can use, gets a card of its own
+(LoRA, ...), drawn from the module's declared settings. Each station is drawn by the app like any other
 slot: an id, a group, a form, and roles that tell the main window which of its
 fields are the prompt, the size, the seed.
 
@@ -14,9 +15,11 @@ no torch, nothing read from disk: the backend's capabilities come in as a dict.
 from typing import Any, Dict, List, Optional, Tuple
 
 from shared import compiler
-from shared.contract import ModelDecl, SchemaError, validate_model
+from shared.contract import ModelDecl, ModuleDecl, SchemaError, validate, validate_model
 
 MODEL, PROMPT, SIZE, SAMPLING = "FunUI Model", "FunUI Prompt", "FunUI Size", "FunUI Sampling"
+MODULE = "FunUI Module "          # + module id: the card of one feature module
+NONE = "None"
 SAMPLERS = ("euler",)
 SCHEDULES = {"h3": ("simple",), "sd15": ("normal", "simple")}
 TEXT_PRECISIONS = ("fp32", "bf16", "fp16")
@@ -34,6 +37,34 @@ def families(caps: dict) -> Dict[str, ModelDecl]:
         except SchemaError:
             continue                                   # a family this client cannot read is left out, not fatal
     return out
+
+
+def modules(caps: dict) -> Dict[str, ModuleDecl]:
+    """The feature modules the backend has and that join jobs, as this client reads their declarations."""
+    out = {}
+    installed = set(caps.get("modules") or ())
+    for module_id, public in sorted((caps.get("module_decls") or {}).items()):
+        if module_id not in installed:
+            continue
+        try:
+            decl = validate({"contract": 2, **public}, source=f"backend:{module_id}")
+        except SchemaError:
+            continue
+        if decl.joins_jobs and decl.settings:
+            out[module_id] = decl
+    return out
+
+
+def _usable(decl: ModuleDecl, model: ModelDecl) -> bool:
+    return all(t in model.traits for t in decl.requires)
+
+
+def _model_files(kind: str, caps: dict) -> List[dict]:
+    return [f for f in caps.get("models") or [] if f.get("kind") == kind]
+
+
+def _form_value(spec: dict):
+    return NONE if spec["type"] == "model" else spec["default"]
 
 
 def _files_for(part: str, caps: dict, model: Optional[ModelDecl] = None) -> List[dict]:
@@ -96,6 +127,14 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
         size["length"] = d["length"]
         size_roles.append({"at": "project.video", "input": "length", "label": "Length", "drives": "frames"})
 
+    extra = []
+    for module_id, decl in modules(caps).items():
+        if not _usable(decl, model):
+            continue
+        slot_id = f"module.{module_id}"
+        extra.append({"id": slot_id, "group": decl.title, "node": MODULE + module_id, "station": True, "module": module_id,
+                      "inputs": kept(slot_id, {k: _form_value(spec) for k, spec in decl.settings.items()}), "roles": []})
+
     return [
         {"id": "model", "group": "Model", "node": MODEL, "station": True, "inputs": model_inputs,
          "roles": [{"at": "generation.model", "input": "family", "label": "Model"}]},
@@ -105,7 +144,7 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
          "roles": size_roles},
         {"id": "sampling", "group": "Sampling", "node": SAMPLING, "station": True,
          "inputs": kept("sampling", sampling), "roles": roles_sampling},
-    ]
+    ] + extra
 
 
 def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[dict]:
@@ -149,10 +188,65 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
             widgets.append(combo("text_precision", TEXT_PRECISIONS, required=False,
                                  tooltip="fp32 matches ComfyUI exactly; bf16 and fp16 use less memory."))
         title = "Sampling"
+    elif node.startswith(MODULE) and node[len(MODULE):] in modules(caps):
+        decl = modules(caps)[node[len(MODULE):]]
+        widgets = [_widget(key, spec, caps) for key, spec in decl.settings.items()]
+        title = decl.title
     else:
         return None
     return {"node": node, "title": title, "description": "", "category": "FunUI", "widgets": widgets,
             "sockets": [], "outputs": [], "output_names": []}
+
+
+def _widget(key: str, spec: dict, caps: dict) -> dict:
+    """One declared setting as a form field."""
+    base = {"name": key, "label": spec.get("label", key), "tooltip": spec.get("hint", ""), "required": False}
+    kind = spec["type"]
+    if kind == "model":
+        out = {**base, "type": "COMBO", "choices": [NONE] + [f["name"] for f in _model_files(spec["kind"], caps)],
+               "default": NONE}
+    elif kind in ("int", "float"):
+        out = {**base, "type": kind.upper(), "default": spec["default"]}
+        out.update({k: spec[k] for k in ("min", "max", "step") if k in spec})
+    elif kind == "bool":
+        out = {**base, "type": "BOOLEAN", "default": spec["default"]}
+    elif kind == "enum":
+        out = {**base, "type": "COMBO", "choices": [o["value"] for o in spec["options"]], "default": spec["default"]}
+    else:
+        out = {**base, "type": "STRING", "multiline": kind == "multiline", "default": spec["default"]}
+    if spec.get("when"):
+        out["shows"] = [{"input": k, "when": v if isinstance(v, list) else [v]} for k, v in spec["when"].items()]
+    return out
+
+
+def module_settings(slots: List[dict], caps: dict) -> Tuple[Dict[str, dict], List[str]]:
+    """What the module cards hold, as the compiler's settings: file names become the files' sha256."""
+    out, problems = {}, []
+    decls = modules(caps)
+    for slot in slots:
+        module_id = slot.get("module") if isinstance(slot, dict) else None
+        decl = decls.get(module_id)
+        if decl is None:
+            continue
+        values = {}
+        for key, value in (slot.get("inputs") or {}).items():
+            spec = decl.settings.get(key)
+            if spec is None:
+                continue
+            if spec["type"] == "model":
+                if value in (None, "", NONE):
+                    value = ""
+                else:
+                    hit = next((f for f in _model_files(spec["kind"], caps) if f.get("name") == value), None)
+                    if hit is None or not hit.get("sha256"):
+                        problems.append(f"{slot['id']}: {decl.title}: {value} is not among the backend's files"
+                                        + ("" if hit is None else " yet (it is still being read)") + ".")
+                        value = ""
+                    else:
+                        value = hit["sha256"]
+            values[key] = value
+        out[module_id] = values
+    return out, problems
 
 
 def _by_id(slots: List[dict]) -> Dict[str, dict]:
@@ -199,12 +293,16 @@ def project_of(slots: List[dict], caps: dict) -> dict:
 def plan(slots: List[dict], caps: dict) -> dict:
     """The answer the app expects from a pipeline check: queueable, the frozen request, and why not."""
     project = project_of(slots, caps)
+    project["settings"], missing = module_settings(slots, caps)
     fams = families(caps)
-    p = compiler.compile_plan(project, [], fams, caps)
-    manifest = p.manifest if p.ok else None
+    p = compiler.compile_plan(project, list(modules(caps).values()), fams, caps)
+    p.refusals.extend(missing)
+    manifest = p.manifest if p.ok and not missing else None
     if manifest is not None:
         # The baseline-only sampling keys a model takes; others stay out of the frozen request.
         allowed = {"steps", "sampler", "schedule"} | ({"cfg"} if "cfg" in fams[project["model"]["family"]].traits else set())
         manifest["sampling"] = {k: v for k, v in manifest["sampling"].items() if k in allowed}
-    return {"slots": slots, "refused": [], "incomplete": list(p.refusals), "skipped": [], "notes": list(p.notes),
+    by_module = {s.get("module"): s["id"] for s in slots if isinstance(s, dict) and s.get("module")}
+    skipped = [{"slot": by_module[m], "why": why} for m, why in p.inactive if m in by_module and why != "no file picked"]
+    return {"slots": slots, "refused": [], "incomplete": list(p.refusals), "skipped": skipped, "notes": list(p.notes),
             "queueable": manifest is not None, "prompt": manifest}

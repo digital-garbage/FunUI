@@ -82,7 +82,7 @@ export default {
     const menus = {
       File: async () => {
         const recent = await list().catch(() => []);
-        const live = await app.api.backend().then((b) => b.phase === "connected").catch(() => false);
+        const live = await Promise.resolve().then(() => app.api.backend()).then((b) => b.phase === "connected").catch(() => false);
         return [{ id: "new", label: "New Project" }, ...(app.has.has("wizard") ? [{ id: "wizard", label: "Project Setup Wizard…" }] : []), { separator: true },
           { heading: "Open recent" }, ...(recent.length ? recent.slice(0, 8).map((r) => ({ id: `open:${r.id}`, label: r.name })) : [{ id: "-", label: "No projects", disabled: true }]),
           { separator: true }, { id: "save", label: "Save Project File…", hint: "⬇", disabled: !p.project }, { id: "load", label: "Load Project File…" }, { separator: true }, { id: "import", label: "Import Media…" },

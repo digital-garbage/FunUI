@@ -55,11 +55,12 @@ class Job:
     results: Dict[str, List[str]] = field(default_factory=dict)
     error: Optional[Dict[str, str]] = None
     memory: Dict[str, Any] = field(default_factory=dict)
+    notes: List[str] = field(default_factory=list)       # what the job's modules did, or why they did less
 
     def to_public(self, with_manifest: bool = False) -> dict:
         out = {"id": self.id, "state": self.state, "created": self.created, "started": self.started,
                "finished": self.finished, "progress": dict(self.progress), "results": dict(self.results),
-               "error": self.error, "memory": dict(self.memory)}
+               "error": self.error, "memory": dict(self.memory), "notes": list(self.notes)}
         if with_manifest:
             out["manifest"] = self.manifest
         return out

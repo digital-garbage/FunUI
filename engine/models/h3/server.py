@@ -99,9 +99,15 @@ class H3:
         self.audio_vae = load_audio_vae(files["audio_vae"])
         self.sampling = S.ModelSamplingAV(shift=self.denoiser.sigma_shift_video, audio_shift=self.denoiser.sigma_shift_audio)
 
+    family = "h3"
+
     def parts(self) -> Dict[str, torch.nn.Module]:
         return {"h3.text": self.text_encoder, "h3.dit": self.denoiser,
                 "h3.vae": self.video_vae, "h3.audio": self.audio_vae}
+
+    def components(self) -> Dict[str, torch.nn.Module]:
+        """The parts a feature module may aim at, by their role, named as their files name their weights."""
+        return {"denoiser": self.denoiser, "text_encoder": self.text_encoder}
 
     def encode(self, prompt: str, precision: str = "fp32"):
         """fp32 matches ComfyUI exactly; bf16 and fp16 are faster and lighter, a little less exact.
@@ -110,7 +116,7 @@ class H3:
         with torch.no_grad():
             return self.text_encoder.encode(self.tokenizer, prompt)
 
-    def denoise(self, cond, shapes, seed: int, sigmas: torch.Tensor, stepper, hooks, device):
+    def denoise(self, cond, shapes, seed: int, sigmas: torch.Tensor, stepper, hooks, device, wrap=None):
         """Flow sampling of the packed video+audio latent; returns (video, audio) latents."""
         ms = self.sampling
         scale = ms.audio_scale
@@ -127,6 +133,8 @@ class H3:
                                                   sigma_shift_video=ms.shift, sigma_shift_audio=ms.audio_shift))
             return ms.calculate_denoised(sigma.reshape(-1)[:1], out, xp)
 
+        if wrap is not None:
+            denoise, stepper = wrap("model_call", denoise), wrap("loop", stepper)
         with torch.no_grad():
             x = stepper(denoise, x, sigmas.to(device), hooks)
         v, a = S.unpack_latents(x.cpu(), shapes)
@@ -207,15 +215,20 @@ def run(manifest, ctx) -> dict:
         names = ctx.cache.add(key, model, model.parts(), stream={"h3.dit": "blocks", "h3.text": "model.layers"})
     else:
         model, names = hit
+    hooks = ctx.hooks
+    ctx.join("load", model=model)
 
     ctx.check_cancel()
+    ctx.join("prepare", model=model)
     with ctx.memory.use(names["h3.text"], working_bytes=TEXT_WORKING):
         cond = model.encode(manifest["inputs"]["prompt"], precision)
     ctx.check_cancel()
 
     frames, shapes = latent_shapes(width, height, length)
     steps = settings["steps"]
-    sigmas = schedules.SCHEDULES[settings["schedule"]](model.sampling, steps)
+    sigmas = hooks.schedule(schedules.SCHEDULES[settings["schedule"]](model.sampling, steps))
+    hooks.state.steps = len(sigmas) - 1
+    ctx.join("sample", model=model)
 
     def before(i, sigma, x):
         ctx.check_cancel()
@@ -227,14 +240,17 @@ def run(manifest, ctx) -> dict:
 
     with ctx.memory.use(names["h3.dit"], working_bytes=denoise_working(shapes)):
         video, audio = model.denoise(cond, shapes, manifest["seed"], sigmas, steppers.STEPPERS[settings["sampler"]],
-                                     {"step_before": [before], "step_after": [after]}, ctx.device)
+                                     hooks.stepper(before, after), ctx.device, wrap=hooks.wrap)
     ctx.check_cancel()
     ctx.memory.release(names["h3.dit"])
+    ctx.join("decode", model=model)
     with ctx.memory.use(names["h3.vae"]), ctx.memory.use(names["h3.audio"]):
         pictures, sound = model.decode(video, audio)
     if not (torch.isfinite(pictures).all() and torch.isfinite(sound).all()):
         raise FloatingPointError("The decoders returned NaN or infinity.")
     pictures = pictures[:frames]
+    ctx.join("post", model=model)
+    ctx.join("save", model=model)
     wav = wav_bytes(sound, model.audio_vae.sample_rate)
     audio_sha = ctx.save(wav, "audio/wav")                        # kept even if the video cannot be written
     video = mp4_bytes(pictures, wav, FPS, ctx.job_id)

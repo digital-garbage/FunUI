@@ -33,6 +33,8 @@ def check(path) -> None:
 
 
 class SD15:
+    family = "sd15"
+
     def __init__(self, path, dtype: torch.dtype = torch.float32, attend=None):
         check(path)
         self.path, self.dtype = Path(path), dtype
@@ -54,6 +56,10 @@ class SD15:
 
     def parts(self) -> Dict[str, torch.nn.Module]:
         return {"sd15.unet": self.unet, "sd15.clip": self.clip, "sd15.vae": self.vae}
+
+    def components(self) -> Dict[str, torch.nn.Module]:
+        """The parts a feature module may aim at, by their role, named as the checkpoint names their weights."""
+        return {"denoiser": self.unet, "text_encoder": self.clip}
 
     @torch.no_grad()
     def encode(self, text: str) -> Tuple[torch.Tensor, torch.Tensor]:
@@ -145,8 +151,11 @@ def run(manifest, ctx) -> dict:
         names = ctx.cache.add(key, model, model.parts())
     else:
         model, names = hit
+    hooks = ctx.hooks
+    ctx.join("load", model=model)
 
     ctx.check_cancel()
+    ctx.join("prepare", model=model)
     with ctx.memory.use(names["sd15.clip"]):
         cond, _ = model.encode(manifest["inputs"]["prompt"])
         uncond, _ = model.encode(manifest["inputs"].get("negative") or "")
@@ -155,13 +164,16 @@ def run(manifest, ctx) -> dict:
     steps = settings["steps"]
     gen = torch.Generator(device="cpu").manual_seed(manifest["seed"])
     noise = torch.randn((1, 4, height // 8, width // 8), generator=gen, dtype=torch.float32)
-    sigmas = schedules.SCHEDULES[settings["schedule"]](model.sampling, steps)
+    sigmas = hooks.schedule(schedules.SCHEDULES[settings["schedule"]](model.sampling, steps))
+    hooks.state.steps = len(sigmas) - 1
+    ctx.join("sample", model=model)
     with ctx.memory.use(names["sd15.unet"]):
         device = ctx.device
         x = model.sampling.start_noise(sigmas[0], noise, model.latent_in(torch.zeros_like(noise))).to(device)
         sig = sigmas.to(device)
         together = device.type != "cpu"
-        denoise = guidance.cfg(model.model_call, cond, uncond, float(settings["cfg"]), together=together)
+        denoise = guidance.cfg(hooks.wrap("model_call", model.model_call), cond, uncond, float(settings["cfg"]),
+                               hooks=hooks.guidance(), together=together)
 
         def before(i, sigma, x):
             ctx.check_cancel()
@@ -172,13 +184,17 @@ def run(manifest, ctx) -> dict:
             ctx.progress(i + 1, steps)
 
         with torch.no_grad():
-            samples = steppers.STEPPERS[settings["sampler"]](denoise, x, sig, {"step_before": [before], "step_after": [after]})
+            loop = hooks.wrap("loop", steppers.STEPPERS[settings["sampler"]])
+            samples = loop(denoise, x, sig, hooks.stepper(before, after))
         samples = model.latent_out(samples).cpu()
     ctx.check_cancel()
+    ctx.join("decode", model=model)
     with ctx.memory.use(names["sd15.vae"]):
         pixels = model.decode(samples)
     if not torch.isfinite(pixels).all():
         raise FloatingPointError("The image decoder returned NaN or infinity.")
+    ctx.join("post", model=model)
+    ctx.join("save", model=model)
     return {"picture": [ctx.save(_png(pixels[0], ctx.job_id), "image/png")]}
 
 

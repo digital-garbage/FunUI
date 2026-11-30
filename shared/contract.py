@@ -177,7 +177,7 @@ def validate(announcement: Dict[str, Any], source: str = "") -> ModuleDecl:
         provided = _names(announcement, "provides", module_id)
 
     uses_when = announcement.get("uses_when")
-    if uses_when is not None:
+    if uses_when:                                      # {} is what to_public() gives for none
         _validate_when(uses_when, f"module {module_id!r}'s uses_when", raw, "")
 
     return ModuleDecl(
