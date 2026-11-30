@@ -1,0 +1,132 @@
+"""Learning features on this computer: their draw when a run is sent, and their record of it when it finishes.
+
+A feature module with SIDE "both" may have a torch-free `client.py` with `KIND` and `prepare(run)`. When a run
+is sent, `prepare` reads the Taste key's ratings and returns (learned, capture): `learned` goes into the job
+request under `learned.<module>` (the server applies exactly that), `capture` waits here. When the job
+finishes, the server's own captures for that module are added and the whole record waits for a rating
+under the Taste key (client/taste.py). Without a Taste key such a module is taken out of the run, and the
+Log says why.
+"""
+
+import base64
+import copy
+import hashlib
+import importlib
+import logging
+import threading
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, Optional
+
+import numpy as np
+
+from . import taste
+
+log = logging.getLogger(__name__)
+_LOCK = threading.Lock()
+
+
+@dataclass
+class PrepareRun:
+    id: str
+    settings: Dict[str, Any]
+    taste: Optional[taste.Handle]
+    cond: Any = None
+    notes: list = field(default_factory=list)
+
+    def note(self, text: str) -> None:
+        self.notes.append(text)
+
+
+def client_part(module_id: str):
+    try:
+        return importlib.import_module(f"engine.modules.{module_id}.client")
+    except ImportError:
+        return None
+
+
+def decode_array(entry: dict) -> np.ndarray:
+    a = np.frombuffer(base64.b64decode(entry["data"]), dtype=np.dtype(entry["dtype"]))
+    return a.reshape(entry["shape"]).copy()
+
+
+def _prompt_file(text: str):
+    return taste.ROOT.parent / "taste-prompts" / (hashlib.sha256(text.encode("utf-8")).hexdigest() + ".npy")
+
+
+def known_cond(text: str):
+    """The pooled prompt an earlier run of this exact prompt text reported, or None."""
+    try:
+        return np.load(_prompt_file(text), allow_pickle=False)
+    except (OSError, ValueError):
+        return None
+
+
+def remember_cond(text: str, cond: np.ndarray) -> None:
+    path = _prompt_file(text)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "wb") as fh:
+        np.save(fh, np.asarray(cond), allow_pickle=False)
+    tmp.replace(path)
+
+
+def prepare(manifest: dict, titles: Optional[Dict[str, str]] = None) -> tuple:
+    """-> (manifest to send, pending record, notes). The given manifest is not changed."""
+    out = copy.deepcopy(manifest)
+    titles = titles or {}
+    notes, pending = [], {"key": None, "kinds": {}, "prompt": (manifest.get("inputs") or {}).get("prompt") or ""}
+    chosen = out.pop("taste", None) or {}
+    key = str(chosen.get("key") or "").strip()
+    handle = None
+    if key:
+        handle = taste.Handle(key)                      # a bad name is the user's to fix: ValueError says so
+        if bool(chosen.get("freeze")) != taste.is_frozen(key):
+            taste.set_frozen(key, bool(chosen.get("freeze")))
+        pending["key"] = key
+    learned = {}
+    for step in list(out.get("plan") or []):
+        module_id = step.get("module")
+        part = client_part(module_id)
+        if part is None or not hasattr(part, "prepare"):
+            continue
+        title = titles.get(module_id, module_id)
+        run = PrepareRun(module_id, dict((out.get("settings") or {}).get(module_id) or {}), handle,
+                         known_cond(pending["prompt"]))
+        try:
+            got, capture = part.prepare(run)
+        except LookupError as exc:                          # needs something the run lacks: off for this run
+            out["plan"] = [s for s in out["plan"] if s.get("module") != module_id]
+            (out.get("settings") or {}).pop(module_id, None)
+            notes.append(f"{title}: {exc}")
+            continue
+        notes.extend(f"{title}: {n}" for n in run.notes)
+        learned[module_id] = got
+        if handle is not None:
+            pending["kinds"][module_id] = (part.KIND, dict(capture or {}))
+    if learned:
+        out["learned"] = learned
+    return out, pending, notes
+
+
+def finish(job_id: str, pending: Optional[dict], job: dict) -> None:
+    """A finished job: the server's captures join this computer's, and the record waits for a rating."""
+    if not pending:
+        return
+    with _LOCK:
+        for module_id, entries in (job.get("captures") or {}).items():
+            cond = entries.get("cond") if isinstance(entries, dict) else None
+            if cond is not None and pending.get("prompt"):
+                try:
+                    remember_cond(pending["prompt"], decode_array(cond))
+                except (KeyError, ValueError, OSError) as exc:
+                    log.warning("could not keep the pooled prompt: %s", exc)
+        if not pending.get("key"):
+            return
+        for module_id, (kind, rows) in pending["kinds"].items():
+            rows = dict(rows)
+            for name, entry in ((job.get("captures") or {}).get(module_id) or {}).items():
+                try:
+                    rows[name] = decode_array(entry)
+                except (KeyError, ValueError, TypeError) as exc:
+                    log.warning("capture %s of %s unreadable: %s", name, module_id, exc)
+            taste.capture(pending["key"], kind, rows, prompt_id=job_id)

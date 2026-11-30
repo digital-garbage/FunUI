@@ -153,6 +153,9 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
         folder.mkdir(parents=True, exist_ok=True)
     core_config.LOCAL_DIRS.update({"output": results, "temp": temp})
     runs = Runs(results, lambda: backend.session, broadcast)
+    from . import taste, taste_routes
+    taste.ROOT = backend.state / "taste"
+    taste_routes.register(table, P)
 
     @table.get("/view")
     async def _view(req):
@@ -264,6 +267,8 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
             return web.json_response({"error": "A run sends its frozen request as `manifest`."}, status=400)
         try:
             job_id = await off(lambda: runs.submit(manifest, str(body.get("client_id") or ""), body.get("extra")))
+        except ValueError as exc:
+            return web.json_response({"error": str(exc)}, status=400)
         except RuntimeError as exc:
             return web.json_response({"error": str(exc)}, status=503)
         except OSError as exc:

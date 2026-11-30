@@ -56,11 +56,13 @@ class Job:
     error: Optional[Dict[str, str]] = None
     memory: Dict[str, Any] = field(default_factory=dict)
     notes: List[str] = field(default_factory=list)       # what the job's modules did, or why they did less
+    captures: Dict[str, Dict[str, dict]] = field(default_factory=dict)    # module id -> what it kept of the run, for ratings
 
     def to_public(self, with_manifest: bool = False) -> dict:
         out = {"id": self.id, "state": self.state, "created": self.created, "started": self.started,
                "finished": self.finished, "progress": dict(self.progress), "results": dict(self.results),
-               "error": self.error, "memory": dict(self.memory), "notes": list(self.notes)}
+               "error": self.error, "memory": dict(self.memory), "notes": list(self.notes),
+               "captures": self.captures}
         if with_manifest:
             out["manifest"] = self.manifest
         return out

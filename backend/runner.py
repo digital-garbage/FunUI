@@ -192,6 +192,7 @@ class Runner:
                 station, module = skipped[0].split(":")
                 raise JobFailed(f"{self.families[family][0].title} never reached the {station} station, so the module "
                                 f"{module} could not run.", stage=station, module=module)
+            job.captures = dict(stations.captures)       # only a finished run is something a rating can teach from
         except (JobFailed, Cancelled):
             raise
         except OutOfMemory as exc:
