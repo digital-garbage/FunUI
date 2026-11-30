@@ -7,6 +7,12 @@ from . import core
 log = logging.getLogger(__name__)
 
 
+def unavailable():
+    if not (core.triton_available() or core.ck_available()):
+        return "it needs an NVIDIA card with Triton, or comfy-kitchen's sol_attn"
+    return None
+
+
 def resolve(settings, notes):
     """The run's settings, with the same fallbacks v5 made (an engine that is not here gives way to the other)."""
     cfg = {"method": settings.get("method", "sla"), "engine": settings.get("engine", "comfy_kitchen"),

@@ -145,14 +145,15 @@ class H3:
             return self.text_encoder.encode(self.tokenizer, prompt)
 
     def denoise(self, cond, shapes, seed: int, sigmas: torch.Tensor, stepper, hooks, device, wrap=None, state=None,
-                run_hooks=None):
-        """Flow sampling of the packed video+audio latent; returns (video, audio) latents."""
+                run_hooks=None, stages=None, note=None):
+        """Flow sampling of the packed video+audio latent; returns (video, audio) latents.
+
+        `stages` (from the Two stages module): the first steps on a smaller grid, the clean guess enlarged, the rest at
+        the full size. The step hooks and the run state count the steps of both stages as one run."""
         ms = self.sampling
         scale = ms.audio_scale
         gen = torch.manual_seed(seed)
         noise = [torch.randn(s, generator=gen) for s in shapes]          # as ComfyUI does for a video+audio latent
-        noise_p, _ = S.pack_latents(noise)
-        x = ms.noise_scaling(sigmas[:1], noise_p, torch.zeros_like(noise_p)).to(device)
         text = self.denoiser.preprocess_text_embeds(cond.embeds.to(device=device, dtype=self.denoiser.dtype or torch.float32))
         payload = dit.make_payload(text_token_tags=cond.token_tags.to(device), seed=seed, audio_scale=scale)
 
@@ -162,24 +163,68 @@ class H3:
             extra["attend"] = run_hooks.wrap("attention", sdpa)
         if run_hooks is not None and run_hooks.has("block"):
             extra["block"] = [lambda i, x, inner: run_hooks.wrap_block(i, inner)(x)]
+        if state is not None:
+            state.payload = payload
 
-        def denoise(xp, sigma):
-            xv, xa = S.unpack_latents(xp, shapes)
-            out, _ = S.pack_latents(self.denoiser(xv, xa, float(sigma.reshape(-1)[0]), text, payload,
-                                                  sigma_shift_video=ms.shift, sigma_shift_audio=ms.audio_shift, **extra))
-            return ms.calculate_denoised(sigma.reshape(-1)[:1], out, xp)
+        def run_stage(shp, x, sig, step_fn, step_hooks):
+            def denoise(xp, sigma):
+                xv, xa = S.unpack_latents(xp, shp)
+                out, _ = S.pack_latents(self.denoiser(xv, xa, float(sigma.reshape(-1)[0]), text, payload,
+                                                      sigma_shift_video=ms.shift, sigma_shift_audio=ms.audio_shift, **extra))
+                return ms.calculate_denoised(sigma.reshape(-1)[:1], out, xp)
 
-        if wrap is not None:
-            denoise, stepper = wrap("model_call", denoise), wrap("loop", stepper)
-            if state is not None:
-                state.payload = payload
+            if wrap is not None:
+                denoise, step_fn = wrap("model_call", denoise), wrap("loop", step_fn)
+                if state is not None:
+                    def video_of(packed):
+                        parts = S.unpack_latents(packed, shp)
+                        return parts[0], lambda v: S.pack_latents([v, *parts[1:]])[0]
+                    state.video_of = video_of
+            with torch.no_grad():
+                return step_fn(denoise, x, sig.to(device), step_hooks)
 
-                def video_of(packed):
-                    parts = S.unpack_latents(packed, shapes)
-                    return parts[0], lambda v: S.pack_latents([v, *parts[1:]])[0]
-                state.video_of = video_of
-        with torch.no_grad():
-            x = stepper(denoise, x, sigmas.to(device), hooks)
+        plan = None
+        if stages is not None:
+            plan = stages.plan(sigmas, shapes[0][-2], shapes[0][-1], ms)
+            if isinstance(plan, str):
+                if note:
+                    note(f"Two stages not used this time: {plan}")
+                plan = None
+        if plan is None:
+            noise_p, _ = S.pack_latents(noise)
+            x = ms.noise_scaling(sigmas[:1], noise_p, torch.zeros_like(noise_p)).to(device)
+            x = run_stage(shapes, x, sigmas, stepper, hooks)
+            v, a = S.unpack_latents(x.cpu(), shapes)
+            return v, S.scale_audio(a, 1.0 / scale)
+
+        first, second, (h1, w1) = plan["first"], plan["second"], plan["grid"]
+        n1 = len(first) - 1
+        if state is not None:
+            state.steps = n1 + len(second) - 1
+        small = [torch.Size([*shapes[0][:3], h1, w1]), shapes[1]]
+        # A crop of the full noise keeps its statistics (a resize would smooth them) and is fixed by the seed.
+        small_noise, _ = S.pack_latents([noise[0][..., :h1, :w1].contiguous(), noise[1]])
+        seen = {}
+
+        def keep(i, x, d0):
+            seen["x0"] = d0
+        hooks1 = {"step_before": list((hooks or {}).get("step_before", ())),
+                  "step_after": list((hooks or {}).get("step_after", ())) + [keep]}
+        x = ms.noise_scaling(first[:1], small_noise, torch.zeros_like(small_noise)).to(device)
+        if note:
+            note(f"first {n1} step(s) at latent {h1}x{w1} instead of {shapes[0][-2]}x{shapes[0][-1]}, "
+                 f"then {len(second) - 1} at the full size")
+        run_stage(small, x, first, stepper, hooks1)
+        if "x0" not in seen:
+            raise RuntimeError("The first stage gave no clean guess to hand over.")
+        video, audio = S.unpack_latents(seen.pop("x0").cpu(), small)
+        enlarged = stages.enlarge(video.float(), shapes[0][-2], shapes[0][-1])
+        handed, _ = S.pack_latents([enlarged.to(video.dtype), audio])
+        noise_p, _ = S.pack_latents(noise)
+        x = ms.noise_scaling(second[:1], noise_p, handed).to(device)
+        shift = lambda fns: [(lambda f: (lambda i, *a: f(i + n1, *a)))(f) for f in fns]
+        hooks2 = {k: shift((hooks or {}).get(k, ())) for k in ("step_before", "step_after")}
+        x = run_stage(shapes, x, second, stages.stepper(stepper), hooks2)
         v, a = S.unpack_latents(x.cpu(), shapes)
         return v, S.scale_audio(a, 1.0 / scale)
 
@@ -283,7 +328,8 @@ def run(manifest, ctx) -> dict:
     steps = settings["steps"]
     sigmas = hooks.schedule(schedules.SCHEDULES[settings["schedule"]](model.sampling, steps))
     hooks.state.steps = len(sigmas) - 1
-    ctx.join("sample", model=model)
+    sample_values = {"stages": None}                              # Two stages may hand its plan here
+    ctx.join("sample", model=model, values=sample_values)
 
     def before(i, sigma, x):
         ctx.check_cancel()
@@ -291,12 +337,13 @@ def run(manifest, ctx) -> dict:
     def after(i, x, denoised):
         if not torch.isfinite(denoised).all():
             raise FloatingPointError(f"The denoiser returned NaN or infinity at step {i + 1}.")
-        ctx.progress(i + 1, steps)
+        ctx.progress(i + 1, hooks.state.steps or steps)
 
     with ctx.memory.use(names["h3.dit"], working_bytes=denoise_working(shapes)):
         video, audio = model.denoise(cond, shapes, manifest["seed"], sigmas, steppers.STEPPERS[settings["sampler"]],
                                      hooks.stepper(before, after), ctx.device, wrap=hooks.wrap, state=hooks.state,
-                                     run_hooks=hooks)
+                                     run_hooks=hooks, stages=sample_values["stages"],
+                                     note=lambda text: ctx.note("Two stages", text))
     ctx.check_cancel()
     ctx.memory.release(names["h3.dit"])
     station = {"video_decoder": None, "video_decoder_part": None}      # a module may pick another decoder here
