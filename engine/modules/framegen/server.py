@@ -9,10 +9,10 @@ _held = {}
 def unavailable():
     try:
         from nvvfx import VideoFrameGeneration
-    except ImportError:
-        return "nvidia-vfx is not installed on the server (pip install 'nvidia-vfx>=0.2')"
+    except (ImportError, ValueError):
+        return "the RTX Frame Generation add-on is not installed yet (switch it on in Settings > Modules)"
     if not hasattr(VideoFrameGeneration, "Mode"):
-        return "this nvidia-vfx has no frame generation (needs 0.2 or newer)"
+        return "the installed RTX add-on has no frame generation yet (it updates when switched on again)"
     return None
 
 

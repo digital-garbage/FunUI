@@ -268,6 +268,27 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
             return web.json_response({"detail": str(exc)}, status=409)
         return web.json_response({"restarting": True, "restarted": True})
 
+    @table.get(P + "/api/addons")
+    async def _addons_get(_req):
+        session = backend.session
+        if session is None:
+            return web.json_response({"addons": []})
+        try:
+            return web.json_response(await off(lambda: session.conn._json("GET", "/api/addons")))
+        except Exception:  # noqa: BLE001  an older backend has none
+            return web.json_response({"addons": []})
+
+    @table.post(P + "/api/addons")
+    async def _addons_set(req):
+        session = backend.session
+        if session is None:
+            return web.json_response({"detail": NO_BACKEND}, status=409)
+        try:
+            body = await req.json()
+            return web.json_response(await off(lambda: session.conn._json("POST", "/api/addons", body)))
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"detail": str(exc)}, status=getattr(exc, "status", 0) or 502)
+
     @table.get(P + "/api/log")
     async def _log(req):
         """The Log page: the backend's own log file, asked of the backend (so also on a rental)."""

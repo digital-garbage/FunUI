@@ -68,3 +68,4 @@ funui-backend.sh
 /funui.sh
 /funui-backend.sh
 /.venv/
+/addons.json
