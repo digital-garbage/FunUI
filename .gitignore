@@ -69,3 +69,9 @@ funui-backend.sh
 /funui-backend.sh
 /.venv/
 /addons.json
+
+# Logs a backend or client writes where it was started
+/server.log
+/backend.log
+/backend.prev.log
+/log.jsonl
