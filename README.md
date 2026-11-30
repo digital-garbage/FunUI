@@ -112,7 +112,12 @@ Backend only (e.g. for rental instances/remote machines) - accessed via SSH:
 curl -fsSL https://raw.githubusercontent.com/digital-garbage/FunUI/main/install.sh | bash -s -- backend
 ```
 
-Then start the app with `funui`. Running the same line again updates FunUI. Linux and macOS; it needs Python 3.10 or newer, git, and ffmpeg for videos. Models go in `~/FunUI-data/models`, and models already in a ComfyUI install are found and used where they are.
+Paste the line into a terminal (Terminal on macOS, any terminal on Linux) and press Enter. When it finishes:
+
+- **Full bundle or UI only:** open a new terminal, type `funui` and press Enter. FunUI opens in your browser. (`~/FunUI/funui.sh` does the same.)
+- **Backend only:** it is already running when the installer ends. After a reboot, type `funui-backend` in a terminal. Then, on your own computer, open FunUI and connect in **Settings > Backend** with that machine's ssh address.
+
+Running the same install line again updates FunUI. It works on Linux and macOS and needs Python 3.10 or newer, git, and ffmpeg for videos. Models go in `~/FunUI-data/models`; models already in a ComfyUI install are found and used where they are.
 
 Check Settings > About FunUI after installing to see which version you have.
 

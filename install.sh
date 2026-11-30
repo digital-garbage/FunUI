@@ -102,16 +102,30 @@ cd "$DIR" && exec "$VPY" -m backend --root "$DATA" "\$@"
 EOF
   chmod +x "$BIN/funui-backend"
 fi
-case ":$PATH:" in *":$BIN:"*) ;; *) say "Add $BIN to your PATH to start FunUI by name, or use the full paths below." ;; esac
+# The same launchers inside the FunUI folder, for anyone who looks there first.
+[ "$ROLE" = backend ] || ln -sf "$BIN/funui" "$DIR/funui.sh"
+[ "$ROLE" = ui ] || ln -sf "$BIN/funui-backend" "$DIR/funui-backend.sh"
+# So typing `funui` works in a new terminal: ~/.local/bin goes on PATH in the shell's startup file, once.
+case ":$PATH:" in
+  *":$BIN:"*) ;;
+  *)
+    for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
+      if [ -f "$rc" ] || [ "$(basename "${SHELL:-}")" = "$(basename "$rc" | sed 's/^\.//; s/rc$//')" ]; then
+        grep -qs 'FunUI: launchers' "$rc" || printf '\n# FunUI: launchers\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$rc"
+      fi
+    done
+    NEWTERM=1 ;;
+esac
 
 # --- done ----------------------------------------------------------------------------------------------------
 echo
+[ -n "${NEWTERM:-}" ] && say "Open a new terminal first (or use the full path) so the funui command is found."
 case "$ROLE" in
   bundle)
-    say "FunUI is installed. Start it with: $BIN/funui"
+    say "FunUI is installed. To start it, type in a terminal: funui   (or run $BIN/funui)"
     echo "It opens in your browser and starts its backend on its own. Models go in $DATA/models (ComfyUI's model folders are found too)." ;;
   ui)
-    say "FunUI is installed. Start it with: $BIN/funui"
+    say "FunUI is installed. To start it, type in a terminal: funui   (or run $BIN/funui)"
     echo "It opens in your browser and finds a backend on its own; for one on another machine, use Settings > Backend." ;;
   backend)
     say "The FunUI backend is installed. Models go in $DATA/models (ComfyUI's model folders are found too)."
@@ -121,9 +135,10 @@ case "$ROLE" in
       else
         nohup "$BIN/funui-backend" >> "$DATA/backend.log" 2>&1 &
         echo "Started it in the background (log: $DATA/backend.log). It listens on this machine only, port 8190."
+        echo "After a reboot, start it again by typing: funui-backend"
       fi
     else
-      echo "Start it with: $BIN/funui-backend"
+      echo "To start it, type in a terminal: funui-backend   (or run $BIN/funui-backend)"
     fi
     echo "From your computer, open FunUI and connect in Settings > Backend with this machine's ssh address." ;;
 esac
