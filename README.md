@@ -16,6 +16,9 @@
 > "ComfyUI-FunPack" on Comfy Registry and FunUI on GitHub is the same app.
 
 > [!NOTE]
+> v5.3 is the last ComfyUI-based version available on Comfy Registry. From v6 on, FunUI moves to its own backend and will no longer be published there. The work on v6 happens on the `milestone` branch.
+
+> [!NOTE]
 > The SSH connection to a remote machine (Settings > Remote Instance) has not been tested yet.
 
 > [!WARNING]
