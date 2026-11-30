@@ -81,8 +81,10 @@ def _current_commit() -> str:
     return (proc.stdout or "").strip()
 
 
-def _is_dirty() -> bool:
-    proc = _run_git("status", "--porcelain")
+def _is_dirty(untracked: bool = True) -> bool:
+    """Changes git would have to carry. `untracked=False` counts only changed tracked files: a log or a script of the
+    person's own in the folder never blocks an update (a fast-forward leaves untracked files alone)."""
+    proc = _run_git("status", "--porcelain", *(() if untracked else ("--untracked-files=no",)))
     if proc.returncode != 0:
         raise GitUpdateError((proc.stderr or "git status failed").strip())
     return bool((proc.stdout or "").strip())
@@ -616,7 +618,7 @@ def pull(branch: str | None = None, *, install_deps: bool = False) -> dict:
     branch = (branch or _current_branch()).strip()
     if not branch:
         raise GitUpdateError("Could not determine current branch.")
-    if _is_dirty():
+    if _is_dirty(untracked=False):
         raise GitUpdateError("Working tree has local changes. Commit or stash them before updating.")
     before = _current_commit()
     fetch = _run_git("fetch", "--prune", "origin")
