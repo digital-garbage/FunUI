@@ -135,7 +135,7 @@ def _pipeline_answer(slots, caps, backend=None) -> dict:
         why = backend.caps_error if backend is not None and backend.session is not None and backend.caps_error else ""
         return {"slots": slots, "refused": [], "incomplete": [f"The backend is connected but did not answer what it can do: {why}" if why else NO_BACKEND], "skipped": [], "notes": [],
                 "queueable": False, "prompt": None}
-    return stations.plan(slots, caps)
+    return stations.plan(stations.regroup(slots, caps), caps)
 
 
 def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application:

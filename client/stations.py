@@ -327,6 +327,25 @@ def taste_of(slots: List[dict]) -> Optional[dict]:
     return {"key": key, "freeze": bool(t.get("freeze"))} if key else None
 
 
+def regroup(slots: List[dict], caps: dict) -> List[dict]:
+    """The model's own stations in the app's four groups, whatever group an older saved layout gave them."""
+    mods = modules(caps)
+    out = []
+    for slot in slots:
+        node = slot.get("node") if isinstance(slot, dict) else None
+        group = None
+        if node == MODEL:
+            group = "Loaders"
+        elif node in (PROMPT, SIZE):
+            group = "Preparation"
+        elif node in (SAMPLING, TASTE):
+            group = "Sampling"
+        elif isinstance(node, str) and node.startswith(MODULE) and node[len(MODULE):] in mods:
+            group = GROUPS.get(mods[node[len(MODULE):]].station, "Sampling")
+        out.append(dict(slot, group=group) if group else slot)
+    return out
+
+
 def plan(slots: List[dict], caps: dict) -> dict:
     """The answer the app expects from a pipeline check: queueable, the frozen request, and why not."""
     project = project_of(slots, caps)

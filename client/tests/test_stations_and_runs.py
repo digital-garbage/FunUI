@@ -229,3 +229,10 @@ def test_ready_to_generate_asks_the_backend_not_comfyui():
     rows = asyncio.run(go(pathlib.Path(tempfile.mkdtemp())))
     text = " | ".join(r["text"] for r in rows)
     assert "RTX 6000" in text and "framegen" in text and "model files found" in text
+
+
+def test_old_saved_groups_never_win_over_the_four_groups():
+    slots = stations.slots_for("sd15", CAPS)
+    old = [dict(s, group="Model" if s["id"] == "model" else "Sampling Old") for s in slots]
+    out = stations.regroup(old, CAPS)
+    assert [s["group"] for s in out] == ["Loaders", "Preparation", "Preparation", "Sampling"]

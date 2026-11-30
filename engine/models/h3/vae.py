@@ -1105,6 +1105,53 @@ def is_h3_vae_state_dict(sd):
             or ("blocks.0.scale1" in sd and "x_embedder.weight" in sd))
 
 
+_HADAMARD = {}
+
+
+def _hadamard(size):
+    """The normalised regular Hadamard matrix ConvRot rotates with (the 4x4 block by Kronecker products: sizes 4, 16, 64, 256 ...)."""
+    if size not in _HADAMARD:
+        four = torch.tensor([[1, 1, 1, -1], [1, 1, -1, 1], [1, -1, 1, 1], [-1, 1, 1, 1]], dtype=torch.float32)
+        h = four
+        while h.shape[0] < size:
+            h = torch.kron(h, four)
+        if h.shape[0] != size:
+            raise ValueError(f"a ConvRot group size must be a power of 4, not {size}")
+        _HADAMARD[size] = h / size ** 0.5
+    return _HADAMARD[size]
+
+
+def dequantize_state_dict(sd):
+    """A ComfyUI int8 file (`name.weight` int8 + `name.weight_scale` + a small `name.comfy_quant` JSON marker) as plain
+    weights: the stored values times their scale, and for ConvRot rotated back (H is orthogonal and symmetric, so the
+    original is the stored matrix times H per group of inputs). Other quantisations are refused by name."""
+    import json
+    out = dict(sd)
+    for marker in [k for k in sd if k.endswith(".comfy_quant")]:
+        prefix = marker[:-len("comfy_quant")]
+        try:
+            info = json.loads(bytes(sd[marker].tolist()).decode())
+        except (ValueError, UnicodeDecodeError):
+            info = {}
+        fmt = str(info.get("format", ""))
+        if fmt not in ("", "int8_tensorwise") and not info.get("convrot"):
+            raise NotImplementedError(f"the H3 decoder is stored as {fmt}, which is not supported (int8 is)")
+        weight = out.pop(prefix + "weight")
+        scale = out.pop(prefix + "weight_scale", None)
+        out.pop(marker)
+        out.pop(prefix + "input_scale", None)
+        if weight.dtype != torch.int8 or scale is None:
+            out[prefix + "weight"] = weight
+            continue
+        wide = weight.to(torch.float32) * scale.to(torch.float32).reshape(-1, *([1] * (weight.dim() - 1))) if scale.numel() > 1 else weight.to(torch.float32) * scale.to(torch.float32)
+        group = int(info.get("convrot_groupsize", 256)) if info.get("convrot") else 0
+        if group:
+            shape = wide.shape
+            wide = (wide.reshape(-1, shape[-1] // group, group) @ _hadamard(group)).reshape(shape)
+        out[prefix + "weight"] = wide.to(torch.bfloat16)
+    return out
+
+
 def create_h3_vae(sd, metadata=None):
     """Pick the VAE class and config from a state dict, as ComfyUI does. Returns (model, info, sd).
 
@@ -1112,7 +1159,7 @@ def create_h3_vae(sd, metadata=None):
     missing latent statistics are filled in). Call model.load_state_dict(sd) afterwards, or use load_h3_vae.
     """
     if any(k.endswith(".comfy_quant") for k in sd):
-        raise NotImplementedError("quantized (int8) H3 decoders are not supported")
+        sd = dequantize_state_dict(sd)
     if "blocks.0.scale1" in sd:  # Sol-H3-VAE as released: the decoder unprefixed, possibly merged with the H3 encoder
         top = ("encoder", "quant_conv", "post_quant_conv", "latents_mean", "latents_std")
         sd = {k if k.split(".")[0] in top else "decoder." + k: v for k, v in sd.items()}
