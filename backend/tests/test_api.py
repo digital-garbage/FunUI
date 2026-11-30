@@ -388,3 +388,24 @@ def test_the_backend_tells_about_its_own_machine(tmp_path):
         data = await r.json()
         assert r.status == 200 and "host" in data and "memory" in data
     run(make(tmp_path), body)
+
+
+def test_the_backend_log_is_written_and_served(tmp_path, monkeypatch):
+    import sys
+    from backend import logfile
+    monkeypatch.setattr(sys, "stdout", sys.stdout)
+    monkeypatch.setattr(sys, "stderr", sys.stderr)
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "backend.log").write_text("old run\n")
+    path = logfile.install(tmp_path / "data")
+    print("hello from the backend")
+    print("Traceback (most recent call last):\n  File x\nValueError: no", file=sys.stderr)
+    srv = make(tmp_path)
+
+    async def body(client):
+        got = await (await client.get("/api/log")).json()
+        assert any("hello from the backend" in ln for ln in got["lines"]) and "error" in got["tones"]
+        prev = await (await client.get("/api/log?previous=1")).json()
+        assert prev["lines"] == ["old run"]
+    run(srv, body)
+    assert path.exists()

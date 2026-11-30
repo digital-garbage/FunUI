@@ -257,6 +257,18 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
             return web.json_response({"detail": str(exc)}, status=409)
         return web.json_response({"restarting": True, "restarted": True})
 
+    @table.get(P + "/api/log")
+    async def _log(req):
+        """The Log page: the backend's own log file, asked of the backend (so also on a rental)."""
+        session = backend.session
+        if session is None:
+            return web.json_response({"lines": [], "tones": [], "path": None, "detail": NO_BACKEND})
+        query = "?limit=%d%s" % (int(req.query.get("limit", 600) or 600), "&previous=1" if req.query.get("previous") == "1" else "")
+        try:
+            return web.json_response(await off(lambda: session.conn._json("GET", "/api/log" + query)))
+        except Exception as exc:  # noqa: BLE001  the reason is the answer
+            return web.json_response({"lines": [], "tones": [], "path": None, "detail": f"The backend did not give its log: {exc}"})
+
     @table.get(P + "/api/system")
     async def _system(_req):
         """About: the machine the BACKEND runs on, asked of it (this computer only when the backend is here)."""

@@ -189,7 +189,7 @@ case "$ROLE" in
       if curl -fsS -o /dev/null "http://127.0.0.1:8190/api/health" 2>/dev/null; then
         echo "A backend is already running on port 8190; restart it from the app (Settings > Updates) to use this version."
       else
-        nohup "$BIN/funui-backend" >> "$DATA/backend.log" 2>&1 &
+        nohup "$BIN/funui-backend" >> "$DATA/backend-start.log" 2>&1 &
         echo "Started it in the background (log: $DATA/backend.log). It listens on this machine only, port 8190."
         echo "After a reboot, start it again by typing: funui-backend"
       fi

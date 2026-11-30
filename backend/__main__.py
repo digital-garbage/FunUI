@@ -99,6 +99,8 @@ def main(argv=None):
     p.add_argument("--address", default="", help="the public address to print in the link, for example a tunnel name")
     p.add_argument("--parent-pid", type=int, default=0, help="stop when this process is gone (set by the client)")
     a = p.parse_args(argv)
+    from . import logfile
+    logfile.install(a.root and Path(a.root).expanduser())
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     import threading
     from aiohttp import web
