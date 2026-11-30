@@ -19,6 +19,7 @@ from shared.contract import ModelDecl, ModuleDecl, SchemaError, validate, valida
 
 MODEL, PROMPT, SIZE, SAMPLING = "FunUI Model", "FunUI Prompt", "FunUI Size", "FunUI Sampling"
 TASTE = "FunUI Taste"
+START = "FunUI Start Picture"       # where a shot's own start picture goes (the role assets.source_image)
 MODULE = "FunUI Module "          # + module id: the card of one feature module
 NONE = "None"
 SAMPLERS = ("euler",)
@@ -79,7 +80,12 @@ def _form_value(spec: dict):
 
 def _files_for(part: str, caps: dict, model: Optional[ModelDecl] = None) -> List[dict]:
     kinds = ("checkpoint",) if model is not None and tuple(model.components) == ("denoiser",) else PART_KINDS.get(part, (part,))
-    return [f for f in caps.get("models") or [] if f.get("kind") in kinds]
+    found = [f for f in caps.get("models") or [] if f.get("kind") in kinds]
+    # Two parts can take the same kind of file (the video and the audio VAE): the file whose name says its part comes first.
+    mine, other = part.split("_")[0], {"video": "audio", "audio": "video"}.get(part.split("_")[0])
+    if part in ("video_vae", "audio_vae"):
+        found.sort(key=lambda f: 0 if mine in f.get("name", "").lower() else (2 if other in f.get("name", "").lower() else 1))
+    return found
 
 
 def _ready(model: ModelDecl, caps: dict) -> bool:
@@ -153,6 +159,10 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
         extra.append({"id": slot_id, "group": GROUPS.get(decl.station, "Sampling"), "node": MODULE + module_id, "station": True, "module": module_id,
                       "inputs": kept(slot_id, {k: _form_value(spec) for k, spec in decl.settings.items()}), "roles": []})
 
+    if "start_picture" in model.traits:
+        extra.insert(0, {"id": "source_image", "group": "Preparation", "node": START, "station": True,
+                         "inputs": {"media_id": ""}, "roles": [{"at": "assets.source_image", "input": "media_id", "label": "Start picture"}]})
+
     return [
         {"id": "model", "group": "Loaders", "node": MODEL, "station": True, "inputs": model_inputs,
          "roles": [{"at": "generation.model", "input": "family", "label": "Model"}]},
@@ -210,6 +220,10 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
             widgets.append(combo("text_precision", TEXT_PRECISIONS, required=False,
                                  tooltip="fp32 matches ComfyUI exactly; bf16 and fp16 use less memory."))
         title = "Sampling"
+    elif node == START:
+        widgets = [{"name": "media_id", "type": "STRING", "multiline": False, "default": "", "required": False,
+                    "tooltip": "The picture the shot starts from. Empty: the shot is made from the prompt alone."}]
+        title = "Start picture"
     elif node == TASTE:
         widgets = [{"name": "key", "type": "STRING", "multiline": False, "default": "", "required": False,
                     "tooltip": "Name what your ratings teach, e.g. a style or a character. Empty = learning features stay off."},
@@ -317,7 +331,39 @@ def project_of(slots: List[dict], caps: dict) -> dict:
         "prompt": p.get("text") or "", "negative": p.get("negative") or "",
         "size": {"width": s.get("width"), "height": s.get("height"), "length": s.get("length", 1)},
         "seed": g.get("seed", 0), "sampling": sampling,
+        "media": _media_of(slots),
     }
+
+
+MEDIA_FILES: Dict[str, str] = {}          # sha256 -> path of a picture this computer sends along (the run uploads what the backend lacks)
+_SHA_CACHE: Dict[tuple, str] = {}
+
+
+def _media_of(slots: List[dict]) -> Dict[str, list]:
+    """{role: [{"sha256", "name"}]} for the pictures the stations hold; the role is the one the backend's model reads."""
+    import hashlib
+    from core import media
+    out: Dict[str, list] = {}
+    for slot in slots:
+        for role in slot.get("roles") or []:
+            at = role.get("at") or ""
+            mid = (slot.get("inputs") or {}).get(role.get("input")) if at.startswith("assets.") else None
+            if not mid:
+                continue
+            path = media.path_for(str(mid))
+            if path is None or not path.is_file():
+                continue
+            key = (str(path), path.stat().st_mtime_ns, path.stat().st_size)
+            sha = _SHA_CACHE.get(key)
+            if sha is None:
+                h = hashlib.sha256()
+                with open(path, "rb") as fh:
+                    for chunk in iter(lambda: fh.read(1 << 20), b""):
+                        h.update(chunk)
+                sha = _SHA_CACHE[key] = h.hexdigest()
+            MEDIA_FILES[sha] = str(path)
+            out.setdefault(at[len("assets."):], []).append({"sha256": sha, "name": path.name})
+    return out
 
 
 def taste_of(slots: List[dict]) -> Optional[dict]:

@@ -137,15 +137,21 @@ class H3:
             raise ValueError(f"{Path(path).name} has no video decoder that fits MiniMax H3.")
         return vae, info
 
-    def encode(self, prompt: str, precision: str = "fp32"):
+    def encode(self, prompt: str, precision: str = "fp32", images=()):
         """fp32 matches ComfyUI exactly; bf16 and fp16 are faster and lighter, a little less exact.
         int8 files keep their int8 weights whatever is picked."""
         self.text_encoder.compute_dtype = TEXT_PRECISIONS[precision]
         with torch.no_grad():
-            return self.text_encoder.encode(self.tokenizer, prompt)
+            return self.text_encoder.encode(self.tokenizer, prompt, images=list(images))
+
+    def encode_picture(self, image, device):
+        """A picture [1, H, W, 3] in 0..1 as the condition latent of a pinned frame (what the video VAE makes of one frame)."""
+        x = (image[..., :3].float() * 2 - 1).movedim(-1, 1).unsqueeze(2)         # [1, 3, 1, H, W]
+        with torch.no_grad():
+            return self.video_vae.encode(x.to(device), device).cpu()
 
     def denoise(self, cond, shapes, seed: int, sigmas: torch.Tensor, stepper, hooks, device, wrap=None, state=None,
-                run_hooks=None, stages=None, note=None):
+                run_hooks=None, stages=None, note=None, keyframes=None):
         """Flow sampling of the packed video+audio latent; returns (video, audio) latents.
 
         `stages` (from the Two stages module): the first steps on a smaller grid, the clean guess enlarged, the rest at
@@ -155,7 +161,8 @@ class H3:
         gen = torch.manual_seed(seed)
         noise = [torch.randn(s, generator=gen) for s in shapes]          # as ComfyUI does for a video+audio latent
         text = self.denoiser.preprocess_text_embeds(cond.embeds.to(device=device, dtype=self.denoiser.dtype or torch.float32))
-        payload = dit.make_payload(text_token_tags=cond.token_tags.to(device), seed=seed, audio_scale=scale)
+        pins = [{"resolved_frame_index": k["index"], "latent": k["latent"].to(device, dtype=torch.float32)} for k in (keyframes or [])]
+        payload = dit.make_payload(keyframes=pins or None, text_token_tags=cond.token_tags.to(device), seed=seed, audio_scale=scale)
 
         extra = {}
         if run_hooks is not None and run_hooks.has("attention"):
@@ -166,7 +173,7 @@ class H3:
         if state is not None:
             state.payload = payload
 
-        def run_stage(shp, x, sig, step_fn, step_hooks):
+        def run_stage(shp, x, sig, step_fn, step_hooks, payload=payload):
             def denoise(xp, sigma):
                 xv, xa = S.unpack_latents(xp, shp)
                 out, _ = S.pack_latents(self.denoiser(xv, xa, float(sigma.reshape(-1)[0]), text, payload,
@@ -214,7 +221,14 @@ class H3:
         if note:
             note(f"first {n1} step(s) at latent {h1}x{w1} instead of {shapes[0][-2]}x{shapes[0][-1]}, "
                  f"then {len(second) - 1} at the full size")
-        run_stage(small, x, first, stepper, hooks1)
+        small_payload = payload
+        if pins:                                   # a pin is packed as rows of its own grid: it follows the stage's grid
+            import torch.nn.functional as F
+            fit = [{**k, "latent": F.interpolate(k["latent"].movedim(2, 1).reshape(-1, *k["latent"].shape[1:2], *k["latent"].shape[-2:]),
+                                                 size=(h1, w1), mode="bicubic", align_corners=False)
+                    .reshape(k["latent"].shape[0], k["latent"].shape[2], k["latent"].shape[1], h1, w1).movedim(1, 2)} for k in pins]
+            small_payload = dit.make_payload(keyframes=fit, text_token_tags=cond.token_tags.to(device), seed=seed, audio_scale=scale)
+        run_stage(small, x, first, stepper, hooks1, small_payload)
         if "x0" not in seen:
             raise RuntimeError("The first stage gave no clean guess to hand over.")
         video, audio = S.unpack_latents(seen.pop("x0").cpu(), small)
@@ -319,11 +333,18 @@ def run(manifest, ctx) -> dict:
     ctx.join("load", model=model)
 
     ctx.check_cancel()
-    prepared = {"prompt": manifest["inputs"]["prompt"], "seconds": frames_out / FPS}                 # the prompt enhancer may rewrite it here
+    pictures_in = _pictures(manifest, ctx, width, height)
+    prepared = {"prompt": manifest["inputs"]["prompt"], "seconds": frames_out / FPS,
+                "media": (manifest.get("inputs") or {}).get("media") or {}}                 # the prompt enhancer may rewrite it here
     ctx.join("prepare", model=model, values=prepared)
     with ctx.memory.use(names["h3.text"], working_bytes=TEXT_WORKING):
-        cond = model.encode(prepared["prompt"], precision)
+        cond = model.encode(prepared["prompt"], precision, images=[p["image"] for p in pictures_in])
     ctx.check_cancel()
+    keyframes = []
+    if pictures_in:
+        with ctx.memory.use(names["h3.vae"]):
+            for p in pictures_in:
+                keyframes.append({"index": p["index"] if p["index"] >= 0 else frames_out - 1, "latent": model.encode_picture(p["image"], ctx.device)})
 
     frames, shapes = latent_shapes(width, height, length)
     steps = settings["steps"]
@@ -344,7 +365,7 @@ def run(manifest, ctx) -> dict:
         video, audio = model.denoise(cond, shapes, manifest["seed"], sigmas, steppers.STEPPERS[settings["sampler"]],
                                      hooks.stepper(before, after), ctx.device, wrap=hooks.wrap, state=hooks.state,
                                      run_hooks=hooks, stages=sample_values["stages"],
-                                     note=lambda text: ctx.note("Two stages", text))
+                                     note=lambda text: ctx.note("Two stages", text), keyframes=keyframes)
     ctx.check_cancel()
     ctx.memory.release(names["h3.dit"])
     station = {"video_decoder": None, "video_decoder_part": None}      # a module may pick another decoder here
@@ -363,6 +384,17 @@ def run(manifest, ctx) -> dict:
     audio_sha = ctx.save(wav, "audio/wav")                        # kept even if the video cannot be written
     video = mp4_bytes(pictures, wav, fps, ctx.job_id)
     return {"video": [ctx.save(video, "video/mp4")]}                 # the sound is inside the video; the separate file stays in the store only
+
+
+def _pictures(manifest, ctx, width: int, height: int) -> list:
+    from backend import pictures
+    """The start picture (and a last one) the job carries, stretched to the canvas: [{"index", "image": [1, H, W, 3]}]."""
+    media = (manifest.get("inputs") or {}).get("media") or {}
+    out = []
+    for role, index in (("source_image", 0), ("last_image", -1)):
+        for item in (media.get(role) or [])[:1]:
+            out.append({"index": index, "image": pictures.load(ctx.assets.path(item["sha256"]), width, height, stretch=index == 0)})
+    return out
 
 
 def _host_memory() -> int:
