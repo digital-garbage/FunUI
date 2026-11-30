@@ -96,7 +96,7 @@ def move_code(branch: str, commit: str = "") -> dict:
         known = u._run_git("cat-file", "-e", f"{commit}^{{commit}}")
         if known.returncode != 0:
             raise u.GitUpdateError(f"The server cannot find commit {commit[:8]} on origin: push it first.")
-        if u._is_dirty():
+        if u._is_dirty(untracked=False):
             raise u.GitUpdateError("The server's copy has local changes; it was left as it is.")
         reset = u._run_git("reset", "--hard", commit)
         if reset.returncode != 0:
