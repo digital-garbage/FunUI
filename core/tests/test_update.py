@@ -303,5 +303,6 @@ def test_an_unreadable_installed_list_installs_nothing(repo, monkeypatch):
 def test_v5_has_its_codename_and_so_does_every_major_with_one():
     from core import update as update_mod
     assert update_mod.funui_codename("5.0.0") == "Classy Chopper"
+    assert update_mod.funui_codename("6.0.0-dev") == "Dulcet Daffodil"
     assert update_mod.funui_codename("4.2.1") == "Blinding Blackout"
     assert update_mod.funui_codename("9.0.0") == "", "an unnamed major says nothing rather than guessing"

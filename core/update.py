@@ -51,12 +51,13 @@ def funui_version() -> str:
         return ""
 
 
-# Adjective + vegetable sharing an initial, advancing alphabetically. Keyed by MAJOR, so
+# Adjective + plant sharing an initial, advancing alphabetically. Keyed by MAJOR, so
 # every 3.x release ships under one name.
 CODENAMES = {
     "3": "Auspicious Asparagus",
     "4": "Blinding Blackout",
     "5": "Classy Chopper",
+    "6": "Dulcet Daffodil",
 }
 
 

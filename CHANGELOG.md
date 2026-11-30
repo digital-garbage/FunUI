@@ -2,7 +2,7 @@
 
 What is new in each version, in plain words. Newest first.
 
-## [6.0.0] - unreleased
+## [6.0.0] "Dulcet Daffodil" - unreleased
 
 - FunUI runs on its own engine: ComfyUI is no longer needed.
 - MiniMax H3 (video with sound) and Stable Diffusion 1.5 run natively, with the same results as ComfyUI at the same speed.
