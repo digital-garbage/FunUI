@@ -94,7 +94,8 @@ def download(model_id: str, get=None) -> bool:
 
 def routes():
     async def torch_build(_req):
-        return web.json_response({"slow_int8": slow_int8_build()})
+        import asyncio
+        return web.json_response({"slow_int8": await asyncio.to_thread(slow_int8_build)})      # imports torch and asks the card: not on the event loop
 
     async def veda(_req):
         return web.json_response(listing())

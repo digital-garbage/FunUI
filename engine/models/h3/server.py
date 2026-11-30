@@ -399,13 +399,14 @@ def run(manifest, ctx) -> dict:
 
 
 def _pictures(manifest, ctx, width: int, height: int) -> list:
+    """The start picture (and a last one) the job carries, each stretched to the canvas, so both pinned frames are framed alike:
+    [{"index", "image": [1, H, W, 3]}]."""
     from backend import pictures
-    """The start picture (and a last one) the job carries, stretched to the canvas: [{"index", "image": [1, H, W, 3]}]."""
     media = (manifest.get("inputs") or {}).get("media") or {}
     out = []
     for role, index in (("source_image", 0), ("last_image", -1)):
         for item in (media.get(role) or [])[:1]:
-            out.append({"index": index, "image": pictures.load(ctx.assets.path(item["sha256"]), width, height, stretch=index == 0)})
+            out.append({"index": index, "image": pictures.load(ctx.assets.path(item["sha256"]), width, height, stretch=True)})
     return out
 
 

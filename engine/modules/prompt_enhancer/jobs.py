@@ -6,6 +6,7 @@ import time
 
 KEEP_CHARS = 200_000          # of text kept per request: the oldest text goes first
 MAX_JOBS = 20
+KEEP_SECONDS = 3600           # a finished request nobody came back for is dropped after this
 
 JOBS: dict = {}
 
@@ -59,9 +60,17 @@ class Job:
             self.subs = [s for s in self.subs if s[1] is not queue]
 
 
+class Busy(RuntimeError):
+    """The conversation already has a request running."""
+
+
 def start(conversation, message) -> Job:
+    running = JOBS.get(str(conversation))
+    if running is not None and not running.done:
+        raise Busy("This conversation is still answering the last request. Wait for it, or stop it first.")
     job = Job(conversation, message)
-    for key in [k for k, j in JOBS.items() if j.done and j.seen][:max(0, len(JOBS) - MAX_JOBS + 1)]:
+    now = time.time()
+    for key in [k for k, j in JOBS.items() if j.done and (j.seen or now - j.started > KEEP_SECONDS)][:max(0, len(JOBS) - MAX_JOBS + 1)]:
         JOBS.pop(key, None)
     JOBS[str(conversation)] = job
     return job

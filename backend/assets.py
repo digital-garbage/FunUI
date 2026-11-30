@@ -9,6 +9,7 @@ under, so a wrong or cut-short upload never becomes an asset.
 import hashlib
 import os
 import re
+import shutil
 import threading
 from pathlib import Path
 from typing import Optional
@@ -63,6 +64,24 @@ class Assets:
             target.parent.mkdir(parents=True, exist_ok=True)
             tmp = target.with_name(f"{sha}.{os.getpid()}.{threading.get_ident()}.tmp")
             tmp.write_bytes(data)
+            os.replace(tmp, target)
+        return sha
+
+    def put_file(self, source, kind: str = "") -> str:
+        """Store a file the server made itself without reading it all into memory (the file is moved into the store). Returns the sha256."""
+        source = Path(source)
+        digest = hashlib.sha256()
+        with open(source, "rb") as f:
+            for block in iter(lambda: f.read(8 * 1024 * 1024), b""):
+                digest.update(block)
+        sha = digest.hexdigest()
+        target = self.path(sha)
+        if target.is_file():
+            source.unlink(missing_ok=True)
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp = target.with_name(f"{sha}.{os.getpid()}.{threading.get_ident()}.tmp")
+            shutil.move(str(source), tmp)
             os.replace(tmp, target)
         return sha
 

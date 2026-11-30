@@ -6,6 +6,8 @@ from . import nodes
 
 log = logging.getLogger(__name__)
 ROUTE_KEYS = ()
+_NO_CANCEL = lambda: None            # noqa: E731
+_NO_JOB = lambda: ""                 # noqa: E731
 
 
 def unavailable():
@@ -45,6 +47,8 @@ def prepare(run) -> None:
             raise
         run.note(f"could not rewrite: {exc}; the prompt was used as typed")
         return
+    finally:
+        nodes.CANCEL, nodes.SEND, nodes.JOB = _NO_CANCEL, None, _NO_JOB       # this job is over: a later chat or Helper request is not its business
     run.values["prompt"] = out
     run.note(status if out == text else f"rewrote the prompt ({status})")
 

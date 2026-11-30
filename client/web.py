@@ -71,11 +71,13 @@ class Backend:
 
     def connect(self, remote: dict, trust=None, attempt=None) -> None:
         session = find.reach(remote, self.state / "known_hosts", trust)
-        if attempt is not None and attempt.get("cancelled"):
-            session.close()                                  # the person pressed Cancel while it was still opening: nothing stays open
-            raise RuntimeError("Connecting was cancelled.")
-        self.stopped = False
-        with self.lock:
+        with self.lock:                                      # Cancel and success settle under one lock: exactly one of them wins
+            if attempt is not None and attempt.get("cancelled"):
+                session.close()                              # the person pressed Cancel while it was still opening: nothing stays open
+                raise RuntimeError("Connecting was cancelled.")
+            if attempt is not None:
+                attempt["done"] = True
+            self.stopped = False
             self._set(session, "remote", [f"Connected to {find.describe(remote)}."])
         self.memory.remember_remote(remote)
 
@@ -151,6 +153,7 @@ STREAMED = ("chat_stream", "chat_attach")          # module answers that are sen
 
 async def _stream_through(req, conn, path, body, head):
     """A module's server-sent answer, passed on line by line as the backend writes it."""
+    import urllib.error
     import urllib.request
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue = asyncio.Queue()
@@ -168,6 +171,12 @@ async def _stream_through(req, conn, path, body, head):
                     if stop.is_set():
                         break
                     loop.call_soon_threadsafe(queue.put_nowait, ("line", line))
+        except urllib.error.HTTPError as exc:               # the backend's own refusal (its status and words), not a broken line
+            try:
+                data = exc.read()
+            except Exception:  # noqa: BLE001
+                data = b""
+            loop.call_soon_threadsafe(queue.put_nowait, ("refused", exc.code, data, exc.headers.get("Content-Type", "application/json")))
         except Exception as exc:  # noqa: BLE001 -- said to the page
             loop.call_soon_threadsafe(queue.put_nowait, ("fail", str(exc)))
         loop.call_soon_threadsafe(queue.put_nowait, ("end",))
@@ -186,6 +195,9 @@ async def _stream_through(req, conn, path, body, head):
                     resp = web.StreamResponse(headers={"Content-Type": "application/json"})
                     await resp.prepare(req)
                 await resp.write(item[1])
+            elif item[0] == "refused":
+                if resp is None:
+                    return web.Response(status=item[1], body=item[2], content_type=item[3].split(";")[0] or "application/json")
             elif item[0] == "fail":
                 if resp is None:
                     return web.json_response({"error": item[1]}, status=502)
@@ -517,9 +529,10 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
     async def _connect_cancel(_req):
         """The Cancel button of a connection that is still opening: the try is let go, and a session it opens late is closed."""
         attempt = getattr(backend, "attempt", None)
-        if not attempt or attempt.get("cancelled"):
-            return web.json_response({"cancelled": False})
-        attempt["cancelled"] = True
+        with backend.lock:
+            if not attempt or attempt.get("cancelled") or attempt.get("done"):     # nothing opening, or it has just connected
+                return web.json_response({"cancelled": False})
+            attempt["cancelled"] = True
         attempt["gone"]()
         return web.json_response({"cancelled": True})
 
