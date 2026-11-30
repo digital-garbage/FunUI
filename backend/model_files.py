@@ -102,8 +102,9 @@ def _unchanged(f: ModelFile) -> bool:
 
 
 class Library:
-    def __init__(self, own: Path, state: Path, comfy: Iterable[str] = (), guess_comfy: bool = True):
+    def __init__(self, own: Path, state: Path, comfy: Iterable[str] = (), guess_comfy: bool = True, also: Iterable[Path] = ()):
         self.own = Path(own)
+        self.also = [Path(a) for a in also if Path(a) != self.own]      # more folders of FunUI's own, e.g. the models folder in the install
         self.hash_cache = Path(state) / "hashes.json"
         self.hash_cache.parent.mkdir(parents=True, exist_ok=True)
         self.comfy = comfy_installs(comfy, guess_comfy)
@@ -111,7 +112,7 @@ class Library:
         self._lock = threading.Lock()
 
     def folders(self) -> List[Tuple[Path, str, str]]:
-        out = [(self.own / name, kind, "funui") for name, kind in COMFY_FOLDERS.items()]
+        out = [(root / name, kind, "funui") for root in (self.own, *self.also) for name, kind in COMFY_FOLDERS.items()]
         for install in self.comfy:
             label = f"comfyui: {install}"
             out += [(install / "models" / name, kind, label) for name, kind in COMFY_FOLDERS.items()]

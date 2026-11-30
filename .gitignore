@@ -58,3 +58,6 @@ app/playwright-report/
 .venv/
 funui.sh
 funui-backend.sh
+
+# Models the installer makes room for
+/models/

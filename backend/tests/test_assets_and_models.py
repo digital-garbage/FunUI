@@ -167,3 +167,12 @@ def test_model_cache_registers_all_parts_or_none():
         cache.add("k", "M", {"ok": torch.nn.Linear(1, 1), "bad": Bad()}, stream={"bad": "x"})
     assert mem.parts == {}
     cache.add("k", "M", {"ok": torch.nn.Linear(1, 1)})
+
+
+def test_the_models_folder_inside_the_install_is_looked_in_too(tmp_path):
+    installed = tmp_path / "FunUI" / "models"
+    (installed / "loras").mkdir(parents=True)
+    (installed / "loras" / "style.safetensors").write_bytes(b"x" * 64)
+    lib = Library(tmp_path / "data" / "models", tmp_path / "state", guess_comfy=False, also=[installed])
+    found = lib.scan()
+    assert [(f.name, f.kind) for f in found] == [("style.safetensors", "lora")]

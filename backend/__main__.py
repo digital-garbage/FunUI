@@ -22,7 +22,8 @@ def build(root: Path, comfy=(), guess_comfy=True, device="auto", always_key=Fals
     root = Path(root).expanduser()
     state = root / "state"
     assets = Assets(root)
-    library = Library(root / "models", state, comfy, guess_comfy)
+    installed = Path(__file__).resolve().parent.parent / "models"      # the models folder inside the FunUI folder
+    library = Library(root / "models", state, comfy, guess_comfy, also=[installed])
     library.scan()
     runner = Runner(library, assets, device)
     queue = Queue(state, runner, BACKEND_VERSION, ready=lambda job: not runner.missing_assets(job.manifest))
