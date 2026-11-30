@@ -8,6 +8,7 @@ the app still opens and works, and says where it looked.
 """
 
 import asyncio
+import json
 import shutil
 import threading
 from pathlib import Path
@@ -139,6 +140,61 @@ def _pipeline_answer(slots, caps, backend=None) -> dict:
         return {"slots": slots, "refused": [], "incomplete": [f"The backend is connected but did not answer what it can do: {why}" if why else NO_BACKEND], "skipped": [], "notes": [],
                 "queueable": False, "prompt": None}
     return stations.plan(stations.regroup(slots, caps), caps)
+
+
+STREAMED = ("chat_stream", "chat_attach")          # module answers that are sent as they form (server-sent events)
+
+
+async def _stream_through(req, conn, path, body, head):
+    """A module's server-sent answer, passed on line by line as the backend writes it."""
+    import urllib.request
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue = asyncio.Queue()
+    stop = threading.Event()
+
+    def pump():
+        try:
+            h = {"Accept": "text/event-stream", **(head or {})}
+            if conn.key:
+                h["Authorization"] = f"Bearer {conn.key}"
+            request = urllib.request.Request(conn.base + path, data=body or None, method=req.method, headers=h)
+            with conn.opener.open(request, timeout=3600) as resp:
+                loop.call_soon_threadsafe(queue.put_nowait, ("head", resp.status, resp.headers.get("Content-Type", "")))
+                for line in resp:
+                    if stop.is_set():
+                        break
+                    loop.call_soon_threadsafe(queue.put_nowait, ("line", line))
+        except Exception as exc:  # noqa: BLE001 -- said to the page
+            loop.call_soon_threadsafe(queue.put_nowait, ("fail", str(exc)))
+        loop.call_soon_threadsafe(queue.put_nowait, ("end",))
+    threading.Thread(target=pump, daemon=True, name="funui-module-stream").start()
+    resp = None
+    try:
+        while True:
+            item = await queue.get()
+            if item[0] == "head":
+                if item[2].startswith("text/event-stream"):
+                    resp = web.StreamResponse(headers={"Content-Type": "text/event-stream", "Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+                    await resp.prepare(req)
+                continue
+            if item[0] == "line":
+                if resp is None:                              # not a stream (an error answer as JSON): collect the rest
+                    resp = web.StreamResponse(headers={"Content-Type": "application/json"})
+                    await resp.prepare(req)
+                await resp.write(item[1])
+            elif item[0] == "fail":
+                if resp is None:
+                    return web.json_response({"error": item[1]}, status=502)
+                await resp.write(("data: " + json.dumps({"kind": "result", "result": {"ok": False, "reply": "", "status": item[1]}}) + "\n\n").encode())
+            else:
+                break
+    except (ConnectionResetError, asyncio.CancelledError):
+        stop.set()
+        raise
+    if resp is None:
+        return web.json_response({"error": "The backend sent nothing."}, status=502)
+    await resp.write_eof()
+    return resp
 
 
 def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application:
@@ -459,6 +515,12 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
         print(f"[Log] Warning: the preview and clip tools did not load -- {type(exc).__name__}: {exc}", flush=True)
     modcalls = web.RouteTableDef()
 
+    @table.get(P + "/api/modules")
+    async def _modules(_req):
+        """Which feature modules this app has: the ones the connected backend offers (under the names the screens know them by)
+        and the preview tools this client serves itself. A screen whose module is absent stays hidden."""
+        return web.json_response(stations.ui_manifest(_caps(backend), local=("render",)))
+
     @modcalls.route("*", P + "/api/m/{module}/{tail:.*}")
     async def _module_call(req):
         """A feature module's own screen calls (block map, enhancer chat, ...) are answered by the module on the backend."""
@@ -470,6 +532,8 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
             path += "?" + req.query_string
         body = await req.read() if req.can_read_body else None
         head = {"Content-Type": req.content_type} if body else None
+        if req.match_info["tail"] in STREAMED:
+            return await _stream_through(req, session.conn, path, body, head)
         try:
             status, headers, data = await off(lambda: session.conn._request(req.method, path, body or None, head, timeout=300))
         except Exception as exc:  # noqa: BLE001
