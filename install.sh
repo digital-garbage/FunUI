@@ -131,6 +131,7 @@ say "Installing what FunUI needs"
 
 # --- remember what this install is, so the app finds its backend and updates keep the right list ----------
 mkdir -p "$STATE" "$DATA" "$BIN"
+[ "$ROLE" = ui ] || mkdir -p "$DIR/models/diffusion_models" "$DIR/models/text_encoders" "$DIR/models/vae" "$DIR/models/loras" "$DIR/models/upscale_models"
 if [ "$ROLE" = ui ]; then BACKEND_PY=""; else BACKEND_PY="$VPY"; fi
 "$VPY" - "$STATE/install.json" "$ROLE" "$DIR" "$DATA" "$BACKEND_PY" <<'PYEOF'
 import json, sys
@@ -178,12 +179,12 @@ echo
 case "$ROLE" in
   bundle)
     say "FunUI is installed. To start it, type in a terminal: funui   (or run $BIN/funui)"
-    echo "It opens in your browser and starts its backend on its own. Models go in $DATA/models (ComfyUI's model folders are found too)." ;;
+    echo "It opens in your browser and starts its backend on its own. Models go in $DIR/models or $DATA/models (ComfyUI's model folders are found too)." ;;
   ui)
     say "FunUI is installed. To start it, type in a terminal: funui   (or run $BIN/funui)"
     echo "It opens in your browser and finds a backend on its own; for one on another machine, use Settings > Backend." ;;
   backend)
-    say "The FunUI backend is installed. Models go in $DATA/models (ComfyUI's model folders are found too)."
+    say "The FunUI backend is installed. Models go in $DIR/models or $DATA/models (ComfyUI's model folders are found too)."
     if [ -z "${FUNUI_NO_START:-}" ]; then
       if curl -fsS -o /dev/null "http://127.0.0.1:8190/api/health" 2>/dev/null; then
         echo "A backend is already running on port 8190; restart it from the app (Settings > Updates) to use this version."
