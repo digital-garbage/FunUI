@@ -78,3 +78,13 @@ def test_broken_extra_paths_file_is_skipped(tmp_path):
     comfy = _comfy(tmp_path / "c")
     (comfy / "extra_model_paths.yaml").write_text("::: not yaml [")
     assert extra_paths(comfy) == []
+
+
+def test_clean_empties_temp_only(tmp_path):
+    a = Assets(tmp_path)
+    kept = a.put(b"a result")
+    sha = hashlib.sha256(b"half").hexdigest()
+    a.write_chunk(sha, 0, b"ha", 4)
+    (a.temp / "job-scratch.bin").write_bytes(b"x")
+    assert a.clean_temp() == 2
+    assert a.has(kept) and a.received(sha) == 0 and a.parts.is_dir()

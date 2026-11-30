@@ -1,0 +1,80 @@
+"""Mode 2 with a real OpenSSH server on this machine (skipped where sshd is not installed)."""
+
+import os
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("aiohttp")
+pytest.importorskip("torch")
+
+from client import launch  # noqa: E402
+from client.hostkeys import accept, forget, scan  # noqa: E402
+from client.tunnel import Target, Tunnel, TunnelError, free_port, port_open  # noqa: E402
+
+SSHD = shutil.which("sshd") or ("/usr/sbin/sshd" if os.path.exists("/usr/sbin/sshd") else None)
+pytestmark = pytest.mark.skipif(not (SSHD and shutil.which("ssh") and os.geteuid() == 0),
+                                reason="needs OpenSSH and root to run a private sshd")
+
+
+def keygen(path: Path, kind="ed25519"):
+    subprocess.run(["ssh-keygen", "-q", "-t", kind, "-N", "", "-f", str(path)], check=True)
+
+
+def start_sshd(d: Path, port: int, hostkey: Path, authorized: Path):
+    cfg = d / "sshd_config"
+    cfg.write_text(f"Port {port}\nListenAddress 127.0.0.1\nHostKey {hostkey}\nAuthorizedKeysFile {authorized}\n"
+                   f"PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin prohibit-password\n"
+                   f"StrictModes no\nPidFile {d}/sshd.pid\nAllowTcpForwarding yes\nUsePAM no\n")
+    Path("/run/sshd").mkdir(exist_ok=True)
+    proc = subprocess.Popen([SSHD, "-D", "-e", "-f", str(cfg)], stderr=subprocess.PIPE)
+    end = time.time() + 10
+    while time.time() < end and not port_open(port):
+        time.sleep(0.1)
+    assert port_open(port), proc.stderr.read1().decode() if proc.poll() is not None else "sshd did not start"
+    return proc
+
+
+def test_mode2_tunnel_with_host_key_checks(tmp_path):
+    d = tmp_path / "ssh"
+    d.mkdir()
+    hostkey, userkey = d / "host_ed25519", d / "user_ed25519"
+    keygen(hostkey)
+    keygen(userkey)
+    (d / "authorized_keys").write_text((d / "user_ed25519.pub").read_text())
+    port = free_port()
+    sshd = start_sshd(d, port, hostkey, d / "authorized_keys")
+    server = launch.local(tmp_path / "srv", extra=["--no-comfy-search", "--device", "cpu"], wait=120)
+    known = tmp_path / "client" / "known_hosts"
+    target = Target("127.0.0.1", "root", port, int(server.conn.base.rsplit(":", 1)[1]), str(userkey))
+    try:
+        with pytest.raises(TunnelError) as err:                      # never seen: refused, not trusted
+            Tunnel(target, known_hosts=str(known)).open(wait=10)
+        assert err.value.reason == "unknown_host"
+        keys = scan(target)
+        assert keys and keys[0].fingerprint.startswith("SHA256:")
+        accept(known, keys)                                          # the person checked the fingerprint
+        t = Tunnel(target, known_hosts=str(known))
+        url = t.open(wait=15)
+        try:
+            from client.connection import Connection
+            assert Connection(url).health()["backend_version"].startswith("6.")
+        finally:
+            t.close()
+        # the machine at that address now has another key: refused, never replaced on its own
+        sshd.terminate()
+        sshd.wait(5)
+        hostkey.unlink()
+        (d / "host_ed25519.pub").unlink()
+        keygen(hostkey)
+        sshd = start_sshd(d, port, hostkey, d / "authorized_keys")
+        with pytest.raises(TunnelError) as err:
+            Tunnel(target, known_hosts=str(known)).open(wait=10)
+        assert err.value.reason == "host_key_changed"
+        assert forget(known, target) >= 1
+    finally:
+        server.close()
+        sshd.terminate()

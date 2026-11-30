@@ -116,7 +116,9 @@ def test_media_sync_job_files_jump_the_line(served, tmp_path):
 def test_tunnel_command_and_failures(tmp_path):
     cmd = command(Target("box", user="root", port=2222, server_port=8190), 9000)
     assert cmd[:3] == ["ssh", "-N", "-T"] and "127.0.0.1:9000:127.0.0.1:8190" in cmd and cmd[-1] == "root@box"
-    assert "BatchMode=yes" in cmd and "ExitOnForwardFailure=yes" in cmd
+    assert "BatchMode=yes" in cmd and "ExitOnForwardFailure=yes" in cmd and "StrictHostKeyChecking=yes" in cmd
+    with pytest.raises(TunnelError, match="host key"):
+        command(Target("box", extra=["-o", "StrictHostKeyChecking=no"]), 9000)
     fake = tmp_path / "ssh"
     fake.write_text("#!/bin/sh\necho 'Permission denied (publickey).' >&2\nexit 255\n")
     fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
@@ -149,3 +151,24 @@ while True:
     finally:
         t.close()
     assert not t.alive()
+
+
+@pytest.mark.parametrize("stderr,reason", [
+    ("Host key verification failed.", "unknown_host"),
+    ("@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @", "host_key_changed")])
+def test_host_key_problems_are_named_and_never_retried(tmp_path, stderr, reason):
+    fake = tmp_path / "ssh"
+    fake.write_text(f"#!/bin/sh\necho '{stderr}' >&2\nexit 255\n")
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    with pytest.raises(TunnelError) as err:
+        Tunnel(Target("box"), ssh=str(fake)).open(wait=5)
+    assert err.value.reason == reason
+
+
+def test_accept_and_forget_host_keys(tmp_path):
+    from client.hostkeys import HostKey, accept, forget
+    kh = tmp_path / "known_hosts"
+    accept(kh, [HostKey("[box]:2222 ssh-ed25519 AAAA", "ssh-ed25519", "SHA256:x")])
+    accept(kh, [HostKey("[box]:2222 ssh-ed25519 AAAA", "ssh-ed25519", "SHA256:x"), HostKey("other ssh-rsa BBBB", "ssh-rsa", "y")])
+    assert kh.read_text().count("box") == 1
+    assert forget(kh, Target("box", port=2222)) == 1 and kh.read_text() == "other ssh-rsa BBBB\n"

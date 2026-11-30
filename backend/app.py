@@ -25,7 +25,7 @@ from aiohttp import WSMsgType, web
 from shared import manifest as manifest_mod
 
 from .assets import MAX_CHUNK, AssetError
-from .jobs import Queue
+from .jobs import Paused, Queue
 
 COOKIE = "funui_key"
 PROXY_HEADERS = ("cf-connecting-ip", "x-forwarded-for", "x-forwarded-host", "forwarded", "x-real-ip", "cf-ray")
@@ -69,11 +69,12 @@ def is_local(request: web.Request) -> bool:
 
 class Server:
     def __init__(self, queue: Queue, runner, assets, library, state: Path, backend_version: str,
-                 always_key: bool = False):
+                 always_key: bool = False, restart_fn=None):
         self.queue, self.runner, self.assets, self.library = queue, runner, assets, library
         self.key = load_key(state)
         self.backend_version = backend_version
         self.always_key = always_key
+        self.restart_fn = restart_fn          # replaces this process with a fresh one; set by __main__
         self.sockets: Set[web.WebSocketResponse] = set()
         self.loop: Optional[asyncio.AbstractEventLoop] = None
         queue.listeners.append(self._from_worker)
@@ -217,6 +218,8 @@ class Server:
             job = self.queue.submit(manifest)
         except manifest_mod.ManifestError as exc:
             return web.json_response({"error": str(exc)}, status=422)
+        except Paused as exc:
+            return web.json_response({"error": str(exc)}, status=503)
         return web.json_response({"job": job.to_public(), "waiting_for": self.runner.missing_assets(manifest)},
                                  status=201)
 
@@ -243,6 +246,52 @@ class Server:
             return web.json_response({"error": str(exc)}, status=409)
         return web.json_response({"order": order})
 
+    def _busy_now(self) -> dict:
+        """Running and waiting counts. If they cannot be read, the answer is "busy" (never assume idle)."""
+        try:
+            counts = self.queue.counts()
+            if not isinstance(counts.get("running"), int) or not isinstance(counts.get("waiting"), int):
+                raise ValueError(counts)
+            return counts
+        except Exception:
+            return {"running": 1, "waiting": 1, "unknown": True}
+
+    async def restart(self, request):
+        """Restart and clean (empty temp) or Restart and keep. Refused while anything runs or waits,
+        unless the person chose to drop the queue. Checked before anything is touched and again just before."""
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or body.get("mode") not in ("clean", "keep"):
+            return web.json_response({"error": "Say whether to clean or keep."}, status=400)
+        if self.restart_fn is None:
+            return web.json_response({"error": "This server was not started in a way that can restart itself."}, status=409)
+        drop = body.get("drop_queue") is True
+        busy = self._busy_now()
+        if (busy["running"] or busy["waiting"]) and not drop:
+            return web.json_response({"error": "Jobs are running or waiting. Let them finish, or choose to drop them.",
+                                      **busy}, status=409)
+        self.queue.paused = "The server is restarting. Send the job again in a moment."
+        if drop:
+            stopped = await asyncio.to_thread(self.queue.drop_all)
+            if not stopped:
+                self.queue.paused = ""
+                return web.json_response({"error": "A running job did not stop, so the server did not restart."}, status=409)
+        busy = self._busy_now()                                   # again, right before the restart
+        if busy["running"] or busy["waiting"]:
+            self.queue.paused = ""
+            return web.json_response({"error": "A job arrived meanwhile, so the server did not restart.", **busy},
+                                     status=409)
+        cleaned = await asyncio.to_thread(self.assets.clean_temp) if body["mode"] == "clean" else 0
+        self._broadcast({"type": "restarting", "mode": body["mode"]})
+        asyncio.get_running_loop().call_later(0.3, self._do_restart)
+        return web.json_response({"restarting": True, "mode": body["mode"], "temp_files_removed": cleaned}, status=202)
+
+    def _do_restart(self) -> None:
+        self.queue.stop()
+        self.restart_fn()
+
     async def page(self, request):
         return web.Response(text=PAGE, content_type="text/html")
 
@@ -261,6 +310,7 @@ class Server:
         r.add_delete("/api/jobs/{id}", self.job_delete)
         r.add_patch("/api/queue", self.queue_patch)
         r.add_get("/api/events", self.events)
+        r.add_post("/api/restart", self.restart)
         r.add_get("/fun/", self.page)
         async def to_page(request):
             raise web.HTTPFound("/fun/")

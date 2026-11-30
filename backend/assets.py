@@ -23,9 +23,12 @@ class AssetError(ValueError):
 
 class Assets:
     def __init__(self, root: Path):
+        """`<root>/store` keeps Media bin files and results (they survive every restart);
+        `<root>/temp` holds unfinished uploads and a job's in-between files ("Restart and clean" empties it)."""
         self.root = Path(root)
-        self.files = self.root / "assets"
-        self.parts = self.root / "uploads"
+        self.files = self.root / "store"
+        self.temp = self.root / "temp"
+        self.parts = self.temp / "uploads"
         self.files.mkdir(parents=True, exist_ok=True)
         self.parts.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
@@ -95,3 +98,12 @@ class Assets:
             target.parent.mkdir(parents=True, exist_ok=True)
             os.replace(part, target)
             return have
+
+    def clean_temp(self) -> int:
+        """Empty the temp folder only. Returns how many files went. The store is never touched."""
+        import shutil
+        count = sum(1 for p in self.temp.rglob("*") if p.is_file()) if self.temp.exists() else 0
+        with self._lock:
+            shutil.rmtree(self.temp, ignore_errors=True)
+            self.parts.mkdir(parents=True, exist_ok=True)
+        return count
