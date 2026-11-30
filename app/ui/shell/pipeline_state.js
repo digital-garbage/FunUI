@@ -697,7 +697,8 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
     // load succeeds, so the default is never what the next edit is built on.
     const hadSomething = (Array.isArray(saved) && saved.length) || (Array.isArray(removedIds) && removedIds.length);
     if (slots === null) { if (hadSomething) deferred = [saved, removedIds, unwiredMap, wholeSaved]; return (adoptedOk = !hadSomething); }
-    if (!hadSomething && inherit) { epoch += 1; saveNotes = []; refused = []; baseRefused = []; writeRefusals = []; return (adoptedOk = true); }      // a new project: no note about the last one's load
+    const dropQueued = () => { const lost = pending && waiters.length; pendingBody = null; pending = false; waiters.splice(0).forEach((resolve) => resolve()); return lost ? ["Could not save: another project was opened first, so this edit was not made"] : []; };          // an edit still waiting for its turn belongs to the project that is closing
+    if (!hadSomething && inherit) { const lost = dropQueued(); epoch += 1; saveNotes = lost; refused = []; baseRefused = []; writeRefusals = []; return (adoptedOk = true); }      // a new project: no note about the last one's load
     if (!Array.isArray(saved)) saved = [];
     // A saved slot is only what the server would accept: a project file outlives the code that
     // wrote it (v4 files name the node differently), and one bad slot refuses every later edit.
@@ -752,8 +753,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
       if (Array.isArray(list)) unwired[id] = list.filter((x) => typeof x === "string");
     });
     groupEdits = {}; bypassEdits = {};
-    if (pending && waiters.length) saveNotes = ["Could not save: another project was opened first, so this edit was not made"];
-    pendingBody = null; pending = false; waiters.splice(0).forEach((resolve) => resolve());
+    const lostNote = dropQueued();
     for (let waited = 0; saving && waited < 10000; waited += 20) await new Promise((r) => setTimeout(r, 20));
     let unreachable = false, reasons = [];
     for (const extras of [true, false]) {
@@ -764,7 +764,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
           slots = res.slots;
           incomplete = res.incomplete || []; refused = []; baseRefused = []; queueable = !!res.queueable;
           skipped = skipMap(res);
-          saveNotes = res.notes || [];
+          saveNotes = [...(res.notes || []), ...lostNote];
           // The modules offered depend on the model this pipeline names, which may differ from the
           // previous project's: refresh, or the next settings edit drops this project's modules.
           try { await refreshManifest(); } catch (_) { /* the next save retries it */ }
@@ -786,7 +786,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
     skipped = {};                // the stand-in is the default pipeline: whatever the last project skipped says nothing about it
     removed = new Set(); unwired = {}; whole = false;   // the stand-in is the plain default: no flags of the project it could not load
     incomplete = []; refused = []; baseRefused = []; queueable = false;   // nor the last project's readiness
-    saveNotes = ["This project's saved pipeline could not be loaded, so the default is in use."];
+    saveNotes = ["This project's saved pipeline could not be loaded, so the default is in use.", ...lostNote];
     return (adoptedOk = false);
   }
 

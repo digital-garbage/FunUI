@@ -4,7 +4,8 @@ Their weight formats (PQ2_0, PTQ1_0, Q2_0) need the ternary kernels and Hadamard
 llama-cpp-python wheels do not carry. So for these files FunUI builds the fork's `llama-server` once (git, cmake, and the CUDA toolkit
 for a graphics card), starts it itself on a free local port, and talks to it over HTTP. Any other GGUF keeps the in-process path.
 
-The server is a child of ComfyUI: it ends with it, and when the model is unloaded.
+The server is a child of ComfyUI: it ends when ComfyUI exits or is stopped normally (Ctrl+C), and when the model is unloaded.
+A ComfyUI that is killed outright (SIGKILL, a crash) leaves it running; stop it by hand then, it holds the card's memory.
 """
 
 import atexit
