@@ -53,3 +53,49 @@ def test_video_and_sound_files(tmp_path):
     probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type:format_tags=comment",
                             "-of", "default=nw=1", str(path)], capture_output=True, text=True).stdout
     assert "codec_type=video" in probe and "codec_type=audio" in probe and "funui_job=job-1" in probe
+
+
+def test_run_takes_size_and_length_from_the_manifest(monkeypatch):
+    import types
+    seen = {}
+
+    class Fake:
+        sampling = S.ModelSamplingAV()
+        audio_vae = types.SimpleNamespace(sample_rate=32000)
+
+        def __init__(self, files, dtype, lazy_decoder):
+            seen["lazy"] = lazy_decoder
+
+        def parts(self):
+            return {}
+
+        def encode(self, prompt):
+            return None
+
+        def denoise(self, cond, shapes, seed, sigmas, stepper, hooks, device):
+            seen["shapes"], seen["steps"] = shapes, len(sigmas) - 1
+            return torch.zeros(shapes[0]), torch.zeros(shapes[1])
+
+        def decode(self, video, audio):
+            return torch.zeros(22, 64, 96, 3), torch.zeros(2, 100)
+
+    class Ctx:
+        device, dtype, job_id = torch.device("cpu"), torch.float32, "j"
+        cache = types.SimpleNamespace(get=lambda k: None, add=lambda k, m, p, stream=None: {
+            "h3.text": "t", "h3.dit": "d", "h3.audio": "a"})
+        memory = types.SimpleNamespace(use=lambda n: __import__("contextlib").nullcontext(), release=lambda n: None)
+        model_file = staticmethod(lambda sha: sha)
+        check_cancel = staticmethod(lambda: None)
+        progress = staticmethod(lambda d, t: None)
+        save = staticmethod(lambda data, kind: kind)
+
+    monkeypatch.setattr(server, "H3", Fake)
+    monkeypatch.setattr(server, "mp4_bytes", lambda *a: b"")
+    files = {p: {"name": p, "sha256": "0" * 64} for p in ("denoiser", "text_encoder", "video_vae", "audio_vae")}
+    m = {"model": {"files": files}, "inputs": {"prompt": "p"}, "seed": 1, "sampling": {"steps": 3},
+         "size": {"width": 96, "height": 64, "length": 20, "fps": 24}}
+    out = server.run(m, Ctx())
+    assert seen["shapes"][0] == torch.Size([1, 24, 7, 4, 6]) and seen["steps"] == 3 and seen["lazy"]
+    assert out == {"video": ["video/mp4"], "audio": ["audio/wav"]}
+    with pytest.raises(ValueError):
+        server.run(dict(m, size={"width": 100, "height": 64, "length": 20, "fps": 24}), Ctx())

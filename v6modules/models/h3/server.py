@@ -4,6 +4,7 @@ Files are memory-mapped, so a model bigger than the machine's memory still runs 
 the system keeps the parts in use and reads the rest again from disk.
 """
 
+import contextlib
 import io
 import json
 import subprocess
@@ -65,10 +66,10 @@ def load_text_encoder(path):
     return build_text_encoder(sd)
 
 
-def load_video_vae(path):
+def load_video_vae(path, dtype=torch.float32):
     from .vae import load_h3_vae
     _, meta = weights.header(path)
-    return load_h3_vae(weights.mapped(path), meta, dtype=torch.float32)
+    return load_h3_vae(weights.mapped(path), meta, dtype=dtype)
 
 
 def load_audio_vae(path):
@@ -77,18 +78,33 @@ def load_audio_vae(path):
 
 
 class H3:
-    def __init__(self, files: Dict[str, Path], dtype=torch.float32):
+    """The four parts. With `lazy_decoder` (a CPU server) the video decoder is read only for the
+    decode and let go right after: it is the one part held as a working copy in memory rather
+    than read from its file (about 10 GB in float32), and the text encoder and denoiser are
+    file-backed, so the system can make room for it."""
+
+    def __init__(self, files: Dict[str, Path], dtype=torch.float32, lazy_decoder=False):
         from .tokenizer import H3Tokenizer
+        self.files = dict(files)
+        self.vae_dtype = torch.float32 if lazy_decoder or dtype == torch.float32 else torch.float16
         self.text_encoder = load_text_encoder(files["text_encoder"])
         self.tokenizer = H3Tokenizer()
         self.denoiser = load_denoiser(files["denoiser"], dtype)
-        self.video_vae, self.video_info = load_video_vae(files["video_vae"])
+        self.video_vae = self.video_info = None
+        if not lazy_decoder:
+            self.video_vae, self.video_info = load_video_vae(files["video_vae"], self.vae_dtype)
+        else:
+            tensors, _ = weights.header(files["video_vae"])       # a cheap check now, the read comes later
+            if not any(k.startswith(("decoder.", "blocks.0.scale1")) for k in tensors):
+                raise ValueError(f"{Path(files['video_vae']).name} is not an H3 video decoder.")
         self.audio_vae = load_audio_vae(files["audio_vae"])
         self.sampling = S.ModelSamplingAV(shift=self.denoiser.sigma_shift_video, audio_shift=self.denoiser.sigma_shift_audio)
 
     def parts(self) -> Dict[str, torch.nn.Module]:
-        return {"h3.text": self.text_encoder, "h3.dit": self.denoiser,
-                "h3.vae": self.video_vae, "h3.audio": self.audio_vae}
+        parts = {"h3.text": self.text_encoder, "h3.dit": self.denoiser, "h3.audio": self.audio_vae}
+        if self.video_vae is not None:
+            parts["h3.vae"] = self.video_vae
+        return parts
 
     def encode(self, prompt: str):
         with torch.no_grad():
@@ -117,11 +133,21 @@ class H3:
         return v, S.scale_audio(a, 1.0 / scale)
 
     def decode(self, video, audio):
+        import gc
         from .vae import decode_latents
-        with torch.no_grad():
-            frames = decode_latents(self.video_vae, self.video_info, video.float())
-            sound = self.audio_vae.decode(audio.float())[0].clamp(-1, 1)
-        return frames.reshape(-1, *frames.shape[-3:]), sound
+        vae, info = self.video_vae, self.video_info
+        if vae is None:
+            vae, info = load_video_vae(self.files["video_vae"], self.vae_dtype)
+        try:
+            with torch.no_grad():
+                device = next(vae.parameters()).device
+                frames = decode_latents(vae, info, video.to(device))
+                sound = self.audio_vae.decode(audio.float().to(next(self.audio_vae.parameters()).device))[0].clamp(-1, 1)
+        finally:
+            if self.video_vae is None:
+                del vae
+                gc.collect()
+        return frames.reshape(-1, *frames.shape[-3:]).cpu(), sound.cpu()
 
 
 def sampling_settings(manifest) -> dict:
@@ -152,7 +178,7 @@ def run(manifest, ctx) -> dict:
     width, height = size["width"], size["height"]
     if width % 32 or height % 32 or not (64 <= width <= MAX_SIDE and 64 <= height <= MAX_SIDE):
         raise ValueError(f"MiniMax H3 sizes are multiples of 32 from 64 to {MAX_SIDE}; {width}x{height} is not.")
-    length = int(manifest.get("length") or 124)
+    length = size["length"]
     if not 5 <= length <= 3600:
         raise ValueError("The length must be between 5 and 3600 frames.")
     settings = sampling_settings(manifest)
@@ -162,7 +188,7 @@ def run(manifest, ctx) -> dict:
     hit = ctx.cache.get(key)
     if hit is None:
         dtype = torch.float32 if ctx.device.type == "cpu" else ctx.dtype
-        model = H3({p: ctx.model_file(s) for p, s in shas.items()}, dtype=dtype)
+        model = H3({p: ctx.model_file(s) for p, s in shas.items()}, dtype=dtype, lazy_decoder=ctx.device.type == "cpu")
         names = ctx.cache.add(key, model, model.parts(), stream={"h3.dit": "blocks"})
     else:
         model, names = hit
@@ -188,7 +214,11 @@ def run(manifest, ctx) -> dict:
         video, audio = model.denoise(cond, shapes, manifest["seed"], sigmas, steppers.STEPPERS[settings["sampler"]],
                                      {"step_before": [before], "step_after": [after]}, ctx.device)
     ctx.check_cancel()
-    with ctx.memory.use(names["h3.vae"]), ctx.memory.use(names["h3.audio"]):
+    ctx.memory.release(names["h3.dit"])
+    with contextlib.ExitStack() as stack:
+        for part in ("h3.vae", "h3.audio"):
+            if part in names:
+                stack.enter_context(ctx.memory.use(names[part]))
         pictures, sound = model.decode(video, audio)
     if not (torch.isfinite(pictures).all() and torch.isfinite(sound).all()):
         raise FloatingPointError("The decoders returned NaN or infinity.")
