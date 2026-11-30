@@ -129,4 +129,6 @@ def finish(job_id: str, pending: Optional[dict], job: dict) -> None:
                     rows[name] = decode_array(entry)
                 except (KeyError, ValueError, TypeError) as exc:
                     log.warning("capture %s of %s unreadable: %s", name, module_id, exc)
+            if not rows:
+                continue                                    # a module that recorded nothing this run leaves nothing to rate
             taste.capture(pending["key"], kind, rows, prompt_id=job_id)
