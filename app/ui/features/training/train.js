@@ -65,7 +65,7 @@ export function trainStep({ app, session, go, ui }) {
     num("seed", "Seed", "The same seed repeats the same run.", { min: 0, step: 1 }),
     flag("gradient_checkpointing", "Save memory (gradient checkpointing)", "Slower, but needs far less memory."),
     num("swap_blocks", "Blocks kept in system memory", "Block swap: this many transformer blocks wait in system memory and come to the card one layer at a time. Slower; each block frees about 0.75 GiB (H3 has 50). 0 keeps the whole model on the card.", { min: 0, max: 128, step: 1 }),
-    flag("offloading", "Keep weights in system memory (ComfyUI's own)", "Slower. It brought ComfyUI down with H3 on a rental: prefer Blocks kept in system memory."),
+    flag("offloading", "Keep weights in system memory (the backend's own)", "Slower. It brought the backend down with H3 on a rental: prefer Blocks kept in system memory."),
     flag("bypass", "Bypass mode", "Applies the LoRA by hooks, for quantized models."),
   ] }) });
 
@@ -151,7 +151,7 @@ export function monitor(ui) {
   const heading = { done: "Finished", error: "Stopped with an error", stopped: "Stopped", paused: `Paused at step ${done}`, previewing: `Making a preview at step ${done}` }[run.state] || "Training";
   return c.group.default({ label: heading, rows: [c.region.stack({ gap: "lg", children: [
     run.state === "previewing" ? c.progress.indeterminate({ label: "Making a preview" }) : null,
-    run.state === "training" ? c.progress.bar({ value: done, max: total, label: "Training progress" }) : run.state === "queued" ? c.progress.indeterminate({ label: "Waiting for ComfyUI" }) : null,
+    run.state === "training" ? c.progress.bar({ value: done, max: total, label: "Training progress" }) : run.state === "queued" ? c.progress.indeterminate({ label: "Waiting for the backend" }) : null,
     lines.length ? c.hint.default({ text: lines.join(" · ") }) : null,
     run.error ? c.inlineError.default({ text: run.error }) : null,
     run.lora ? c.banner.info({ text: `Saved as ${run.lora}. Pick it in a LoRA loader to try it.` }) : null,

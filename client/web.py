@@ -252,6 +252,15 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
 
     @table.get(P + "/api/backend")
     async def _status(_req):
+        session = backend.session
+        if session is not None and session.conn is not None:
+            try:
+                await asyncio.wait_for(off(session.conn.health), 4)
+            except Exception:  # noqa: BLE001  any failure means the same thing here: it stopped answering
+                if backend.session is session:
+                    with backend.lock:
+                        backend._set(None, "", ["The backend stopped answering. Looking again."])
+                    asyncio.get_running_loop().run_in_executor(None, backend.search)
         return web.json_response(backend.public())
 
     @table.post(P + "/api/backend")

@@ -170,7 +170,7 @@ def repair_spacy() -> bool:
     if proc.returncode != 0:
         log.alert("add-ons", f"spaCy needs `pip install \"{PRESHED_PIN}\"` and pip failed: {(proc.stderr or proc.stdout)[-300:]}")
         return False
-    log.info("add-ons", "spaCy could not load its model with preshed 3.0.14; installed an older preshed. Restart ComfyUI once.")
+    log.info("add-ons", "spaCy could not load its model with preshed 3.0.14; installed an older preshed. Restart the backend once.")
     return True
 
 

@@ -27,7 +27,7 @@ export default {
       const fg = all.find((a) => a.id === "nvidia_framegen");
       if (!fg) return void c.toast.warn({ text: `${RTX} needs an NVIDIA RTX card on Windows or Linux, so it is not available here.` });
       const pick = await c.modal.choice({ title: "Nothing to interpolate with yet", items: [fg.state === "pending"
-        ? { id: "modules", label: `${RTX} is switched on`, hint: "Restart ComfyUI to install it." }
+        ? { id: "modules", label: `${RTX} is switched on`, hint: "Restart the backend to install it." }
         : { id: "modules", label: `Install ${RTX}`, hint: "Switch it on in Settings ▸ Modules. It needs nvidia-vfx 0.2 or newer and moves an older one up." }] }).result;
       if (pick) app.openSettings(pick);
     }
@@ -94,7 +94,7 @@ export default {
             c.settingsRow.default({ label: "Quality", hint: "Fast is for a quick look, Best for the final video.", control: c.select.md({ label: "Quality", value: o.mode, onChange: (v) => set("mode", v),
               options: r.rtx.modes.map((m) => ({ value: m, label: modeLabel(m) })) }) }),
             c.toggle.default({ label: "10-bit processing", hint: "More precise colour inside the interpolation. The saved video stays 8-bit.", checked: o.tenbit, onChange: (v) => set("tenbit", v) }),
-          ] : r === null ? [] : [c.banner.warn({ text: !r.rtx_offered ? `${RTX} needs an NVIDIA RTX card on Windows or Linux, so it is not available here.` : `${RTX} is not installed or is switched off: switch it on in Settings ▸ Modules and restart ComfyUI.` })]),
+          ] : r === null ? [] : [c.banner.warn({ text: !r.rtx_offered ? `${RTX} needs an NVIDIA RTX card on Windows or Linux, so it is not available here.` : `${RTX} is not installed or is switched off: switch it on in Settings ▸ Modules and restart the backend.` })]),
         ]);
       };
       paint(null);

@@ -4,7 +4,7 @@ import { composer } from "../../composer/composer.js";
 
 const ICON = { image: "▦", video: "▶", audio: "♪" };
 const PLACES = [{ value: "temp", label: "Generated" }, { value: "output", label: "Output folder" }];
-const EMPTY = { output: "Nothing in the output folder", temp: "Nothing generated since ComfyUI started" };
+const EMPTY = { output: "Nothing in the output folder", temp: "Nothing generated since the backend started" };
 const url = (f, where) => `/view?${new URLSearchParams({ filename: f.filename, subfolder: f.subfolder || "", type: where })}`;
 const size = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 const when = (t) => new Date((Number(t) || 0) * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });

@@ -19,7 +19,7 @@ export default {
     // Two sparse attentions at once: the pipeline's own SLA and a native Model Sparse Attention node. Both run on
     // every block; the native one's dense fall-throughs print their own log lines, and nothing else says it is there.
     const twice = c.button.sm({ label: "⚠ Two sparse attentions", tone: "ghost", disabled: true,
-      title: "SLA and ComfyUI's Model Sparse Attention node are both in this pipeline. Both sparsify attention; remove one." }).node;
+      title: "SLA and another sparse attention feature are both in this pipeline. Both sparsify attention; remove one." }).node;
     twice.hidden = true;
     // A torch build that halves int8 speed on this GPU (cu12x on Blackwell). Asked once: the build cannot change while ComfyUI runs.
     const slow = c.button.sm({ label: "⚠ Slow torch for int8", tone: "ghost", title: "",

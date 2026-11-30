@@ -19,7 +19,7 @@ from . import (addons as addons_mod, backend_log, config, control as control_mod
                sysinfo,
                temp_files,
                torch_swap,
-               readiness, update as update_mod, workflow_import,
+               readiness, update as update_mod,
                registry as registry_mod, serve as static, widgets)
 from .contract import CONTRACT_VERSION
 from .relations import order
@@ -242,13 +242,10 @@ def register(routes, prefix=None):
 
     from . import envelope_http
     envelope_http.register(routes, P)
-    from . import remote
-    remote.register(routes, P)                         # Settings ▸ Remote Instance: connect to another machine over SSH                  # the one address the browser sends its calls to, wrapped (light privacy)
 
     @routes.get(P + "/api/health")
     async def _health(_req):
-        from . import remote
-        return web.json_response({"ok": True, **remote.identity()})
+        return web.json_response({"ok": True})
 
     @routes.get(P + "/api/modules")
     async def _modules(req):
@@ -355,19 +352,6 @@ def register(routes, prefix=None):
                                   # project numbers the pipeline goes with (a picture model: 1 frame at 1 fps)
                                   "project": {k: v for k, v in (preset.get("project") or {}).items() if k in ("num_frames_per_scene", "frame_rate") and isinstance(v, int)}})
         return web.json_response({"presets": found})
-
-    @routes.post(P + "/api/pipeline/import")
-    async def _pipeline_import(req):
-        """A ComfyUI workflow file as pipeline slots (see core/workflow_import.py). Nothing is saved: the
-        caller shows what was bound and loads the slots like any other starting point."""
-        try:
-            body = await req.json()
-        except ValueError:
-            return web.json_response({"why": "the request was not JSON"}, status=400)
-        try:
-            return web.json_response(workflow_import.convert(body.get("workflow") if isinstance(body, dict) else None, graph_mod.from_comfyui()))
-        except (ValueError, TypeError, KeyError, AttributeError, IndexError) as exc:        # an export that is not shaped like one
-            return web.json_response({"why": str(exc)}, status=400)
 
     @routes.get(P + "/api/readiness")
     async def _readiness(_req):
@@ -618,7 +602,7 @@ def register(routes, prefix=None):
                 # unapplied one. Send them to finish the first restart instead.
                 return web.json_response({
                     "detail": "An earlier update is applied and waiting on a restart "
-                              "(Settings ▸ Updates & ComfyUI). Restart before doing anything else here.",
+                              "(Settings ▸ Updates & Backend). Restart before doing anything else here.",
                 }, status=409)
             try:
                 result = await asyncio.to_thread(action, **kwargs)
@@ -1382,8 +1366,6 @@ if web is not None and PromptServer is not None:
     # an unguarded attribute here takes the whole pack down with it.
     try:
         register(PromptServer.instance.routes)
-        from . import remote as _remote
-        _remote.install(PromptServer.instance.app)     # while a remote instance is connected, calls go there (core/remote.py)
     except Exception as exc:  # noqa: BLE001
         log.failed("route registration", exc)
     else:

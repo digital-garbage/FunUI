@@ -539,24 +539,6 @@ def test_a_picture_model_preset_carries_the_project_numbers_it_goes_with(server,
     assert next(p for p in body["presets"] if p["id"] == "minimax_h3_reference_to_video")["project"] == {}      # a video model changes none
 
 
-def test_a_comfyui_workflow_imports_into_slots_that_build_a_real_graph(server, registered):
-    """Over HTTP, against ComfyUI's own nodes: the API export of a plain text-to-image graph."""
-    from core import graph
-    wf = {"1": {"class_type": "CLIPTextEncode", "inputs": {"text": "a fox", "clip": ["9", 0]}},
-          "2": {"class_type": "CLIPTextEncode", "inputs": {"text": "blur", "clip": ["9", 0]}},
-          "3": {"class_type": "EmptyLatentImage", "inputs": {"width": 512, "height": 512, "batch_size": 1}},
-          "4": {"class_type": "KSampler", "inputs": {"model": ["8", 0], "positive": ["1", 0], "negative": ["2", 0], "latent_image": ["3", 0],
-                                                      "seed": 5, "steps": 4, "cfg": 7.0, "sampler_name": "euler", "scheduler": "normal", "denoise": 1.0}}}
-    status, body = _request(server, "POST", "/fun/api/pipeline/import", {"workflow": wf})
-    assert status == 200
-    assert {"prompt", "negative", "seed", "width", "height"} <= set(body["bound"])
-    assert _request(server, "POST", "/fun/api/pipeline/import", [1, 2])[0] == 400
-    prompt, problems = graph.build(body["slots"])
-    assert set(prompt) >= {"w1", "w2", "w3", "w4"}
-    assert not [p for p in problems if "w4" in p and "positive" in p]
-    assert _request(server, "POST", "/fun/api/pipeline/import", {"workflow": {"nope": 1}})[0] == 400
-
-
 def test_the_readiness_check_answers_with_rows_and_says_which_starting_point_lacks_nodes(server, registered):
     status, body = _request(server, "GET", "/fun/api/readiness")
     assert status == 200 and body["rows"]

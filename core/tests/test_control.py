@@ -90,7 +90,7 @@ def test_edited_code_that_this_process_has_not_loaded_stays_off_and_says_restart
     control.quarantine(a, "boom")
     sig["now"] = "v2"                                   # edited, not restarted
     kept, notes = control.partition([a], {})
-    assert kept == [] and "restart ComfyUI" in notes[0]
+    assert kept == [] and "restart the backend" in notes[0]
     control._loaded["a"] = "v2"                         # after a restart the new code is what ran
     assert [s.id for s in control.partition([a], {})[0]] == ["a"]
 

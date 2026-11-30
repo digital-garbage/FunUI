@@ -15,7 +15,7 @@ export const modules = (app) => function mount() {
   const flip = async (a, on) => {
     try {
       addons = await app.api.setAddon(a.id, on); remember(a.id, on);
-      if (on && addons.some((x) => x.id === a.id && x.state === "pending")) c.toast.info({ text: `${a.title} is not installed yet: restart ComfyUI to download and install it.`, duration: 10000 });
+      if (on && addons.some((x) => x.id === a.id && x.state === "pending")) c.toast.info({ text: `${a.title} is not installed yet: restart the backend to download and install it.`, duration: 10000 });
     } catch (err) { c.toast.warn({ text: `Could not change ${a.title}: ${err.message}` }); }
     draw();
   };
@@ -53,7 +53,7 @@ export const modules = (app) => function mount() {
     const installed = mine.filter((m) => !isOff(m));
     const waiting = addons.filter((a) => a.state === "pending");
     page.set([notes.length ? c.banner.warn({ text: notes.join(" ") }) : null,
-      waiting.length ? c.banner.info({ text: `Restart ComfyUI to finish installing ${waiting.map((a) => a.title).join(", ")}.`, action: { label: "Restart ComfyUI", onClick: () => app.maintenance.restart() } }) : null,
+      waiting.length ? c.banner.info({ text: `Restart the backend to finish installing ${waiting.map((a) => a.title).join(", ")}.`, action: { label: "Restart backend", onClick: () => app.maintenance.restart() } }) : null,
       ...section("Available modules", offered.map(addonRow)),
       ...section("Installed modules", [...onAddons.map(addonRow), ...CATEGORIES.flatMap(([key]) => installed.filter((m) => (m.category || "") === key).map(row))]),
       ...section("Disabled modules", [...offAddons.map(addonRow), ...mine.filter(isOff).map(row)]),

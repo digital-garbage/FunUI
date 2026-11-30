@@ -127,7 +127,7 @@ def swap(timeout=3600):
         if undo.returncode == 0 and restored:
             return {"installed": False, "message": f"The CUDA 13 build failed to install or import, so the old one ({torch_v}) is back.\n{err}"}
         return {"installed": False, "broken": True,
-                "message": (f"The CUDA 13 build failed AND putting {torch_v} back failed. ComfyUI will probably not start "
+                "message": (f"The CUDA 13 build failed AND putting {torch_v} back failed. The backend will probably not start "
                             f"after a restart. Fix it in a terminal:\n  {sys.executable} -m pip install --force-reinstall "
                             f"{' '.join(back)} {' '.join(index)}\n{err}\n{_tail(undo)}")}
     except subprocess.TimeoutExpired:

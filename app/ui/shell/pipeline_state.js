@@ -17,7 +17,7 @@ const bounded = (api, ms) => new Proxy(api, {
     if (typeof f !== "function") return f;
     return (...args) => {
       let timer;
-      const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error("ComfyUI did not answer in time")), ms); });
+      const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error("The backend did not answer in time")), ms); });
       return Promise.race([Promise.resolve(f.apply(target, args)), late]).finally(() => clearTimeout(timer));
     };
   },
@@ -511,7 +511,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   }
   async function editNowInner(body) {
     await ensureLoaded();
-    if (slots === null) return { refused: ["The pipeline has not loaded: is ComfyUI reachable?"] };
+    if (slots === null) return { refused: ["The pipeline has not loaded: is a backend connected?"] };
     if (adoptGate) await adoptGate;
     { const why = blocked("shape"); if (why) return { refused: [why] }; }
     for (let waited = 0; saving && waited < 10000; waited += 20) await new Promise((r) => setTimeout(r, 20));

@@ -29,7 +29,7 @@ test("a run that finished before the page reloaded lands on every clip of its un
   assert.ok(doc.scene_renders.b.inSec > 0, "the cut half plays from its cut");
 });
 
-test("a queue ComfyUI refuses is said in the refusal's own words, not thrown", async () => {
+test("a queue the backend refuses is said in the refusal's own words, not thrown", async () => {
   const { host } = rig("idle", { generate: async () => false, run: { state: { phase: "idle", images: [], error: { message: "node 7 refused the graph" } } } });
   host.querySelector("button").click();           // ▶ Generate
   await new Promise((r) => setTimeout(r, 20));
@@ -143,7 +143,7 @@ test("an edit still on its way when Generate is clicked (the Story box splitting
   assert.deepEqual(seen, ["typed last"]);
 });
 
-test("a run that fails while running says which node and ComfyUI's own reason", async () => {
+test("a run that fails while running says which node and the backend's own reason", async () => {
   const { app } = rig("idle", { generate: async () => true, waitForTerminal: () => Object.assign(Promise.resolve("failed"), { cancel() {} }) });
   app.generate.run.state.error = { node: "SaveVideo", message: "Saving image outside the output folder is not allowed." };
   const before = document.body.textContent;
@@ -151,14 +151,14 @@ test("a run that fails while running says which node and ComfyUI's own reason", 
   assert.match(document.body.textContent.replace(before, ""), /failed in SaveVideo: Saving image outside the output folder/);
 });
 
-test("a project that already has a run in ComfyUI's queue (another tab) is not queued again, and the click says why", async () => {
+test("a project that already has a run in the backend's queue (another tab) is not queued again, and the click says why", async () => {
   let queued = 0;
   const { app } = rig("idle", { generate: async () => { queued += 1; return true; } });
   app.api.projectQueued = async (id) => id === "P";
   const before = document.body.textContent;
   await app.runner.units(["a"]);
   assert.equal(queued, 0);
-  assert.match(document.body.textContent.replace(before, ""), /already has a run in ComfyUI's queue/);
+  assert.match(document.body.textContent.replace(before, ""), /already has a run in the backend's queue/);
 });
 
 test("another tab's run that starts between this run's shots stops this run before its next shot", async () => {
@@ -187,7 +187,7 @@ test("a scene removed while it was being made: the result is not dropped in sile
   assert.match(document.body.textContent.replace(before, ""), /was removed while it was being made.*a\.mp4/);
 });
 
-test("a picture no longer in the media bin is dropped from the scene before the run, and said, instead of failing in ComfyUI", async () => {
+test("a picture no longer in the media bin is dropped from the scene before the run, and said, instead of failing in the backend", async () => {
   const { app, doc } = rig("idle", { generate: async () => true });
   doc.scenes[0].references = ["deadbeef0000", "aaaaaaaaaaaa"];
   doc.scenes[0].source_image = "deadbeef0001";
@@ -328,7 +328,7 @@ test("a busy check that errors does not block Generate, and Stop ends the wait",
   assert.equal(queued, 1, "no shot of the stopped run went");
 });
 
-test("a project opened while ComfyUI's queue is being asked about is not run", async () => {
+test("a project opened while the backend's queue is being asked about is not run", async () => {
   let queued = 0;
   const { app, doc } = rig("idle", { generate: async () => { queued += 1; return true; } });
   app.has = new Set();

@@ -55,7 +55,7 @@ export function mount({ dom, poll = EVERY, setFooter = () => {}, close = () => {
       // The server being gone is the most interesting thing a log can say, so it
       // is said -- and the lines already on screen are kept, because they are
       // the ones from just before it went.
-      setFooter({ note: `Cannot reach ComfyUI: ${err.message}`, actions: footer() });
+      setFooter({ note: `Cannot reach the backend: ${err.message}`, actions: footer() });
     }
   }
 
@@ -88,7 +88,7 @@ export function open({ dom, poll = EVERY }) {
     close: () => window_ && window_.close("done"),
   });
   window_ = composer.modal.generic({
-    title: "ComfyUI log",
+    title: "Backend log",
     subtitle: "What the server printed. Newest at the bottom.",
     size: "xl",
     body: content,

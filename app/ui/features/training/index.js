@@ -158,7 +158,7 @@ export default {
       try {
         const plan = await api.trainPlan(session.name, app.pipeline.slots(), settings);
         if (plan.problems && plan.problems.length) throw new Error(plan.problems.join("; "));
-        setRun({ message: resumeId ? "Sent to ComfyUI. It loads the models again, which can take a while." : "Sent to ComfyUI. It loads the models first, which can take a while." });
+        setRun({ message: resumeId ? "Sent to the backend. It loads the models again, which can take a while." : "Sent to the backend. It loads the models first, which can take a while." });
         draw();
         await api.queueGraph(plan.prompt);
       } catch (err) { setRun({ active: false, state: resumeId ? "paused" : "error", error: err.message, message: "" }); draw(); return; }
@@ -177,7 +177,7 @@ export default {
       const tick = async () => {
         if (!ui.run.active || mine !== ui.watching) return;
         if (ui.run.state === "queued" && Date.now() - queuedAt > QUEUE_WAIT && !ui.run.message.includes("log")) {
-          setRun({ message: "ComfyUI has not started the run yet. It may be busy with another job or loading models; if this stays, look at ComfyUI's log." });
+          setRun({ message: "The backend has not started the run yet. It may be busy with another job or loading models; if this stays, look at the backend log." });
           refreshLive();
         }
         let snap = null;

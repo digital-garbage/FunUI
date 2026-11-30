@@ -43,10 +43,10 @@ export async function call(method, path, body) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const payload = await res.json().catch(() => null);
-  if (!res.ok) throw Object.assign(new Error(why(res, payload)), { status: res.status });      // status: a refusal (4xx) is not an outage
+  if (!res.ok) throw Object.assign(new Error(why(res, payload)), { status: res.status, body: payload });      // status: a refusal (4xx) is not an outage
   // A 200 that is not JSON is not FunUI answering (ComfyUI restarting, a proxy's page, a route this server does not have):
   // saying so beats every caller failing on "r is null".
-  if (payload === null && res.status !== 204) throw Object.assign(new Error(`FunUI did not answer ${path} (ComfyUI may be restarting, or this page is older than the server: reload the page).`), { status: 502 });
+  if (payload === null && res.status !== 204) throw Object.assign(new Error(`FunUI did not answer ${path} (it may be restarting, or this page is older than the server: reload the page).`), { status: 502 });
   return payload;
 }
 
@@ -80,7 +80,6 @@ export const api = {
   pipelinePresets: () => call("GET", "/api/pipeline/presets"),
   setMediaSubject: (id, subject) => call("PATCH", `/api/media/${encodeURIComponent(id)}`, { subject }),
   readiness: () => call("GET", "/api/readiness"),
-  importWorkflow: (workflow) => call("POST", "/api/pipeline/import", { workflow }),
   /** The pipeline as a PNG (loaders, typed-in values, host torch/CUDA). -> a Blob. */
   async settingsCard(slots, projectName, theme) {
     const res = await fetch(`${BASE}/api/settings-card`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slots, project_name: projectName || null, theme: theme || "dark" }) });
@@ -195,7 +194,7 @@ export const api = {
     const body = await res.json().catch(() => ({}));
     if (!res.ok || !body.prompt_id) {
       const nodes = Object.values(body.node_errors || {}).flatMap((n) => (n.errors || []).map((x) => x.message));
-      throw new Error([(body.error || {}).message, ...nodes].filter(Boolean).join("; ") || `ComfyUI refused the job (HTTP ${res.status})`);
+      throw new Error([(body.error || {}).message, ...nodes].filter(Boolean).join("; ") || `The backend refused the job (HTTP ${res.status})`);
     }
     return body.prompt_id;
   },
@@ -227,14 +226,12 @@ export const api = {
   carryLog: (pid, body) => call("POST", `/api/m/render/projects/${encodeURIComponent(pid)}/carry-log`, body),
   suggestionStats: () => call("GET", "/api/shortcuts/suggestion_stats"),
   expandPrompt: (body) => call("POST", "/api/prompt/expand", { ...body, seed: 1 }),
-  packs: () => call("GET", "/api/packs"),
-  packProviders: (classes) => call("GET", `/api/packs/providers?classes=${encodeURIComponent(classes.join(","))}`),
-  pack: (action, body) => call("POST", `/api/packs/${action}`, body || {}),
   git: (action, body) => call("POST", `/api/git/${action}`, body || {}),
   health: () => call("GET", "/api/health"),
-  remote: () => call("GET", "/api/remote"),
-  connectRemote: (login) => call("POST", "/api/remote/connect", login),
-  disconnectRemote: () => call("POST", "/api/remote/disconnect"),
+  backend: () => call("GET", "/api/backend"),
+  backendConnect: (target) => call("POST", "/api/backend", target),
+  backendDisconnect: () => call("DELETE", "/api/backend"),
+  backendSearch: () => call("POST", "/api/backend/search"),
   requirements: () => call("POST", "/api/requirements"),
   torchSwap: () => call("POST", "/api/torch/cuda13"),
   torchSwapState: () => call("GET", "/api/torch/cuda13"),
@@ -256,7 +253,7 @@ export const api = {
       try {
         const res = await post(`${BASE}/api/media`, form, (f) => onProgress && onProgress(at, files.length, file.name, f));
         const payload = await res.json().catch(() => null);
-        if (!res.ok) throw Object.assign(new Error(why(res, payload)), { status: res.status });      // status: a refusal (4xx) is not an outage
+        if (!res.ok) throw Object.assign(new Error(why(res, payload)), { status: res.status, body: payload });      // status: a refusal (4xx) is not an outage
         out.media.push(...(payload.media || [])); out.problems.push(...(payload.problems || []));
       } catch (err) { out.problems.push(`${file.name}: ${err.message}`); }
     }

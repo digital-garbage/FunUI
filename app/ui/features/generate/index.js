@@ -66,7 +66,7 @@ export default {
     };
     async function runUnits(units, times = 1, once = {}) {
       if (busy) { tell("A run is already going: wait for it, or Stop it."); return; }
-      if (await upscaling()) { tell("An upscale model is running. It shares ComfyUI's model memory, so Generate when it has finished."); return; }
+      if (await upscaling()) { tell("An upscale model is running. It shares the backend's model memory, so Generate when it has finished."); return; }
       if (busy) { tell("A run is already going: wait for it, or Stop it."); return; }       // a second click that came in while the server was asked
       busy = true; stopped = false; draw();
       const pid = p.project.id;
@@ -78,7 +78,7 @@ export default {
         // A project's pipeline still going in is the one this run uses, not the last one's.
         // a typed value is already live and is never waited on; only a pipeline still going in, or a node change, is
         const ready = app.pipeline.readyToRun || app.pipeline.settled;
-        if (ready && !(await ready())) { tell("Not started: this project's pipeline, or a node change in it, is still on its way. ComfyUI is slow to answer; try again in a moment."); return; }
+        if (ready && !(await ready())) { tell("Not started: this project's pipeline, or a node change in it, is still on its way. The backend is slow to answer; try again in a moment."); return; }
         if (app.pipelineOwned && !app.pipelineOwned()) { tell(`Not started: ${(app.pipelineWhy && app.pipelineWhy()) || "this project's pipeline is not loaded yet."}`); return; }
         // The pipeline as it is NOW, at the click: every shot of this run uses it, whatever is opened or edited meanwhile.
         const frozen = structuredClone(app.pipeline.slots() || []);
@@ -136,7 +136,7 @@ export default {
           if (stopped) break;
           if (!p.project || p.project.id !== pid) { tell("Stopped: another project was opened."); break; }          // the wait can take minutes
           // The page's own guard does not see another tab: ComfyUI's queue does. Asked per shot: between this run's shots it is empty.
-          if (app.api.projectQueued && (await app.api.projectQueued(pid))) { tell("This project already has a run in ComfyUI's queue (another tab or window?). Wait for it, or Stop it there."); break; }
+          if (app.api.projectQueued && (await app.api.projectQueued(pid))) { tell("This project already has a run in the backend's queue (another tab or window?). Wait for it, or Stop it there."); break; }
           if (!p.project || p.project.id !== pid) { tell("Stopped: another project was opened."); break; }          // the queue answer can take seconds
           const done = g.waitForTerminal();             // listening before the run starts, so a fast one is not missed
           said = false;
@@ -147,7 +147,7 @@ export default {
           if (!queued) {
             done.cancel();
             const n = snap.scenes.findIndex((s) => s.id === root.id) + 1;          // which clip: in a run of several, the toast alone does not say
-            if (!said) tell(`Scene ${n} was not started: ${(g.run.state.error && g.run.state.error.message) || "could not queue the run. Is ComfyUI running, and is a run already going?"}`);
+            if (!said) tell(`Scene ${n} was not started: ${(g.run.state.error && g.run.state.error.message) || "could not queue the run. Is a backend connected, and is a run already going?"}`);
             break;
           }
           if (stopped) g.cancel();                      // Stop landed while this one was being queued
@@ -158,12 +158,12 @@ export default {
           const images = g.run.state.images;
           if (end !== g.DONE) {                         // ComfyUI's own words: which node, and why
             const e = g.run.state.error;
-            tell(brief(e && e.message ? `Generation failed${e.node ? ` in ${e.node}` : ""}: ${e.message}` : "Generation failed. The log has ComfyUI's message."));
+            tell(brief(e && e.message ? `Generation failed${e.node ? ` in ${e.node}` : ""}: ${e.message}` : "Generation failed. The log has the backend's message."));
             break;
           }
-          if (!images.length) { tell("ComfyUI finished without a result. Try again."); break; }
+          if (!images.length) { tell("The backend finished without a result. Try again."); break; }
           const kept = await record(pid, unit, images[images.length - 1], frames, g.run.state.promptId, root.text || "");       // the next shot may continue from this one: it must be on the clip first
-          if (kept === false) tell(`Scene ${snap.scenes.findIndex((s) => s.id === root.id) + 1} was removed while it was being made, so its result is not on the timeline. It is in ComfyUI's temp folder as ${images[images.length - 1].filename}.`);
+          if (kept === false) tell(`Scene ${snap.scenes.findIndex((s) => s.id === root.id) + 1} was removed while it was being made, so its result is not on the timeline. It is in the results folder as ${images[images.length - 1].filename}.`);
           snap.scene_renders = structuredClone(p.project.scene_renders || {});                       // ...and in what the next shot reads
         }
         if (!made && !stopped && !said) tell("Nothing to generate: every scene is left out or a video clip.");
@@ -193,7 +193,7 @@ export default {
     /** One run for the Training window: the pipeline as it is, its LoRA loader pointed at `lora`, the picked scene (else the first one) and the project's own settings.
      *  Nothing is put on the timeline; resolves to {image} or {error}. */
     app.runner.preview = async ({ lora, strength = 1 }) => {
-      if (await upscaling()) return { busy: true, error: "An upscale model is running. It shares ComfyUI's model memory, so the preview waits for it." };
+      if (await upscaling()) return { busy: true, error: "An upscale model is running. It shares the backend's model memory, so the preview waits for it." };
       if (busy || held || g.state().phase === QUEUED || g.state().phase === RUNNING) return { busy: true, error: "A run is already going: the preview waits for it." };       // after the wait: a Generate may have started meanwhile
       if (!p.project) return { error: "Open a project first: the preview uses its settings." };
       const frozen = structuredClone(app.pipeline.slots() || []);
@@ -212,10 +212,10 @@ export default {
         await Promise.all((app.beforeRun || []).map((f) => f().catch(() => {})));
         const { inputs, unwired, left } = await buildInputs({ project: snap, scene: root, slots: frozen, expand, nodeInfo: app.api.wireTargets, frames, hooks: app.inputHooks, prefix: (app.promptPrefix || []).flatMap((f) => { try { return f(root, snap); } catch { return []; } }) });
         if (unwired) tell(unwiredText(unwired, left));
-        if (await upscaling()) return { busy: true, error: "An upscale model is running. It shares ComfyUI's model memory, so the preview waits for it." };
+        if (await upscaling()) return { busy: true, error: "An upscale model is running. It shares the backend's model memory, so the preview waits for it." };
         const done = g.waitForTerminal();
         const queued = await g.generate({ sceneId: root.id, projectId: snap.id, inputs, slots: frozen });
-        if (!queued) { done.cancel(); return { error: (g.run.state.error && g.run.state.error.message) || "The preview could not be queued. Is ComfyUI running?" }; }
+        if (!queued) { done.cancel(); return { error: (g.run.state.error && g.run.state.error.message) || "The preview could not be queued. Is a backend connected?" }; }
         const end = await done;
         const images = g.run.state.images;
         if (end === g.DONE && images.length) return { image: images[images.length - 1] };

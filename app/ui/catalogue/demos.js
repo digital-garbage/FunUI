@@ -312,7 +312,7 @@ export const DEMOS = {
     width: 320, height: 200, x: 40, y: 40,
     body: c.textarea.md({ value: "A slow push in on the rooftop.", rows: 3, label: "Prompt" }),
   }),
-  "overlay.blocking": { message: "Restarting ComfyUI…" },
+  "overlay.blocking": { message: "Restarting the backend…" },
   "slideOver.md": (c) => ({ side: "right", title: "Properties",
     body: c.hint.default({ text: "A panel that slides in over the page." }) }),
 

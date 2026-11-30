@@ -23,7 +23,7 @@ export function createMaintenance({ api, flush }) {
     await wait(3500);
     for (;;) {
       try { if ((await api.health()).ok) return location.reload(); } catch { /* still down */ }
-      if (Date.now() - start > 90000) card.setText("Still waiting on ComfyUI… it may need a manual restart.");
+      if (Date.now() - start > 90000) card.setText("Still waiting on the backend… it may need a manual restart.");
       await wait(2000);
     }
   }
@@ -36,12 +36,12 @@ export function createMaintenance({ api, flush }) {
       const res = await action(card);
       if (res && res.restarting === false) {       // nothing restarted: say what is true, and stay on the page
         card.close();
-        return c.modal.dialogue({ title: "Not restarted", message: `${res.blocked || (said ? said(res) : "Nothing changed.")} ${res.blocked ? "Restart ComfyUI yourself when the generation has finished." : ""}`.trim(), confirmLabel: "OK", cancelLabel: "Close" }).result;
+        return c.modal.dialogue({ title: "Not restarted", message: `${res.blocked || (said ? said(res) : "Nothing changed.")} ${res.blocked ? "Restart the backend yourself when the generation has finished." : ""}`.trim(), confirmLabel: "OK", cancelLabel: "Close" }).result;
       }
       const bad = res && res.requirements && res.requirements.ran && !res.requirements.ok;
-      if (bad) { await c.modal.dialogue({ title: "Dependencies failed", message: `${res.requirements.detail || ""}\n\nFunUI was updated, but installing its dependencies failed: it may not load until they are installed by hand. ComfyUI will restart now.`, confirmLabel: "Restart", cancelLabel: "Restart" }).result; }
+      if (bad) { await c.modal.dialogue({ title: "Dependencies failed", message: `${res.requirements.detail || ""}\n\nFunUI was updated, but installing its dependencies failed: it may not load until they are installed by hand. The backend will restart now.`, confirmLabel: "Restart", cancelLabel: "Restart" }).result; }
       const line = said ? said(res) : message;
-      card.setText(/Restarting ComfyUI/.test(line) ? line : `${line}\nRestarting ComfyUI…`);
+      card.setText(/Restarting the backend/.test(line) ? line : `${line}\nRestarting the backend…`);
     } catch (err) {
       if (action.dropsConnection) { /* the server went down as it restarted: expected */ } else { card.close(); return tell(err.message); }
     }
@@ -74,7 +74,7 @@ export function createMaintenance({ api, flush }) {
         if (!(await ask("Check requirements", "FunUI has local changes, so the code cannot be updated. Check this install's requirements and install any that are missing?"))) return;
         return run("Checking requirements…", () => api.requirements(), (r) => deps({ requirements: r }));
       }
-      if (!(await ask("Update", `Pull the latest "${branch}" from origin, check requirements and install any that are missing, then restart ComfyUI. If a generation is running, the restart waits until you press Restart after it finishes.${gs.behind > 0 ? ` ${gs.behind} commit(s) available.` : ""}`))) return;
+      if (!(await ask("Update", `Pull the latest "${branch}" from origin, check requirements and install any that are missing, then restart the backend. If a generation is running, the restart waits until you press Restart after it finishes.${gs.behind > 0 ? ` ${gs.behind} commit(s) available.` : ""}`))) return;
       // Requirements first and on their own, so a failed pull (no network, a refused merge) does not skip them.
       const action = async () => {
         let requirements; try { requirements = await api.requirements(); } catch (err) { requirements = { ran: false, ok: false, detail: err.message }; }
@@ -87,7 +87,7 @@ export function createMaintenance({ api, flush }) {
       if (!(gs.branches || []).length) return tell("No git branches found.");
       const branch = await c.modal.choice({ title: "Switch FunUI branch", items: gs.branches.map((b) => ({ id: b, label: b, hint: [b === gs.branch ? "current" : "", BRANCH_NOTES[b]].filter(Boolean).join(" · ") })) }).result;
       if (!branch || branch === gs.branch) return;
-      if (!(await ask("Switch branch", `Switch to "${branch}", pull from origin, and restart ComfyUI. If a generation is running, the restart waits until you press Restart after it finishes.`))) return;
+      if (!(await ask("Switch branch", `Switch to "${branch}", pull from origin, and restart the backend. If a generation is running, the restart waits until you press Restart after it finishes.`))) return;
       return run(`Switching to ${branch}…`, () => api.git("checkout", { branch }), (r) => `On ${branch}${r.updated ? ` (${r.before} → ${r.after})` : ", already up to date"}.${deps(r)}`);
     },
     async rollback() {
@@ -99,7 +99,7 @@ export function createMaintenance({ api, flush }) {
     },
     /** Switch torch to its CUDA 13 build (same versions), then restart. `why` is the warning that offered it. */
     async cuda13(why) {
-      if (!(await ask("Switch torch to CUDA 13", `${why || ""}\n\nDownload the CUDA 13 build of the same torch, torchvision and torchaudio versions (several GB), install it, check it imports, and restart ComfyUI. If it fails, the old build is put back. This can take 10+ minutes.`.trim()))) return;
+      if (!(await ask("Switch torch to CUDA 13", `${why || ""}\n\nDownload the CUDA 13 build of the same torch, torchvision and torchaudio versions (several GB), install it, check it imports, and restart the backend. If it fails, the old build is put back. This can take 10+ minutes.`.trim()))) return;
       // Started, then polled: the download outlives one request through a rental's proxy. A server that comes back
       // with no job and no result has restarted on its own after a success -- run() then waits for it and reloads.
       const action = async (card) => {
@@ -117,9 +117,9 @@ export function createMaintenance({ api, flush }) {
     async restart() {
       let waiting = []; try { waiting = (await api.addons()).filter((a) => a.state === "pending").map((a) => a.title); } catch { /* not knowing is not a reason to refuse */ }
       const installs = waiting.length ? `\n\nOn the way up it will also download and install: ${waiting.join(", ")}. That can take a few minutes more.` : "";
-      if (!(await ask("Restart ComfyUI", `Restart now? The server is down for 10–40 s and any running generation is lost. This page reloads when it is back.${installs}`))) return;
+      if (!(await ask("Restart backend", `Restart now? The server is down for 10–40 s and any running generation is lost. This page reloads when it is back.${installs}`))) return;
       const action = () => api.git("restart"); action.dropsConnection = true;
-      return run("Restarting ComfyUI…", action);
+      return run("Restarting the backend…", action);
     },
   };
 }

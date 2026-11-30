@@ -1,7 +1,7 @@
 // A project that used a module this machine does not have yet (a new rental) says so, with a way to Settings ▸ Modules.
 import { composer as c } from "../../composer/composer.js";
 
-export const RESTART_HINT = "Enabling this module requires installation of its dependencies, and will be performed on a next ComfyUI restart.";
+export const RESTART_HINT = "Enabling this module requires installation of its dependencies, and will be performed on the next backend restart.";
 
 export default {
   id: "addons",

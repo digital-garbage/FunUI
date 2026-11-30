@@ -107,23 +107,8 @@ export const models = (app) => function mount() {
       } })] }) })] });
   };
 
-  // Which pack gives a missing node (from ComfyUI-Manager's map, when it is installed), and a button to clone it.
-  const providers = {};
-  let managerHere = true;
-  const installRow = (cls) => {
-    const row = c.region.stack({ gap: "sm" });
-    const show = () => {
-      const url = providers[cls];
-      row.set(url === undefined ? [c.hint.default({ text: "Looking for the pack that provides it…" })]
-        : url ? [c.settingsRow.default({ label: url.replace(/^https?:\/\/(www\.)?github\.com\//, ""), hint: "Provides this node. Installs into custom_nodes; restart ComfyUI afterwards.", control: c.button.sm({ label: "Install", tone: "primary", onClick: async () => {
-          try { await api.pack("install", { url }); c.toast.good({ text: "Installed. Restart ComfyUI for the node to appear." }); } catch (err) { c.toast.warn({ text: err.message }); }
-        } }) })]
-        : [c.hint.default({ text: managerHere ? "No known pack provides it. Add one by its git URL in Settings ▸ Custom Nodes." : "ComfyUI-Manager is not installed here, so there is no list to look it up in. Add the pack by its git URL in Settings ▸ Custom Nodes." })]);
-    };
-    show();
-    if (!(cls in providers)) api.packProviders([cls]).then((r) => { managerHere = r.manager !== false; providers[cls] = (r.providers || {})[cls] || null; show(); }).catch(() => { providers[cls] = null; show(); });
-    return row;
-  };
+  // A part the backend does not have: said plainly. FunUI runs only its own modules.
+  const installRow = () => c.hint.default({ text: "The backend does not have this part. Update FunUI on the backend, or pick another." });
 
   // The Veda predictors (method veda): the official files that are not in models/veda yet, none at all once both are. The files are not ours to host (MiniMax H3 Community
   // License), so the one way offered is a fetch from the official Hugging Face address on this click, with the licence beside it.
@@ -138,7 +123,7 @@ export const models = (app) => function mount() {
       painted = key;
       const busy = r.models.some((m) => m.state === "downloading");
       if (!r.models.some((m) => m.state !== "ready")) return row.set([]);          // both are there: nothing to offer
-      row.set([...((r.files || []).length ? [] : [c.banner.info({ text: "Veda needs a predictor file in ComfyUI/models/veda. You can fetch it from Hugging Face; nothing downloads until you click." })]),
+      row.set([...((r.files || []).length ? [] : [c.banner.info({ text: "Veda needs a predictor file in the backend's models/veda folder. You can fetch it from Hugging Face; nothing downloads until you click." })]),
         ...r.models.filter((m) => m.state !== "ready").map((m) => c.settingsRow.default({ label: `${m.title} · ${mb(m.size)}`, hint: m.state === "error" ? `Failed: ${m.error}` : m.state === "downloading" ? `${Math.floor(100 * m.done / m.size)}%` : m.hint,
           control: c.button.sm({ label: m.state === "downloading" ? "Downloading…" : m.state === "error" ? "Try again" : "Download", tone: "primary", disabled: busy,
             onClick: async () => { try { await api.vedaDownload(m.id); fetching = true; } catch (err) { c.toast.warn({ text: err.message }); } show(); } }) })),
@@ -218,7 +203,6 @@ export const models = (app) => function mount() {
   }
 
   const tools = () => c.toolbar.default({ items: [c.button.sm({ label: "Start from…", tone: "ghost", title: "Replace this pipeline with a model's own starting point", onClick: presets }),
-    c.button.sm({ label: "Import workflow…", tone: "ghost", title: "Use a ComfyUI workflow (UI or API export) as this pipeline", onClick: importWorkflow }),
     c.button.sm({ label: "Revert", tone: "ghost", disabled: !opened, title: "Put back what was here when this page was opened", onClick: async () => { const r = await ps.restore(opened); say(r.refused.length ? r.refused[0] : ""); } })],
     trailing: [c.button.sm({ label: "🖼 Export settings…", tone: "ghost", title: "Render this pipeline as a PNG: loaders, typed-in values, torch / CUDA / attention", onClick: card })] });
 
@@ -234,17 +218,6 @@ export const models = (app) => function mount() {
       Object.entries(pick.prefs || {}).forEach(([k, v]) => app.project.setPref(k, v));
       Object.entries(pick.project || {}).forEach(([k, v]) => app.project.setField(k, v));
     }
-    specs = {}; await describe(); say(r.refused.length ? `Not changed: ${r.refused[0]}` : "");
-  }
-  async function importWorkflow() {
-    const file = await app.dom.pickFile(".json,application/json");
-    if (!file) return;
-    let got;
-    try { got = await api.importWorkflow(JSON.parse(await file.text())); } catch (err) { return say(err instanceof SyntaxError ? "That file is not valid JSON." : err.message); }
-    const names = { prompt: "Prompt", negative: "Negative prompt", seed: "Seed", width: "Width", height: "Height", frames: "Length", fps: "FPS", image: "Start picture" };
-    const lines = [`${got.slots.length} nodes.`, ...Object.entries(names).map(([k, label]) => `${label}: ${got.bound[k] ? "→ " + got.bound[k].join(", ") : "not connected (set on the node itself)"}`), ...got.notes];
-    if (!(await confirm("Use this workflow", `${lines.join("\n")}\n\nReplace the whole pipeline with it? Revert puts the old one back until you leave this page.`, "danger"))) return;
-    const r = await ps.restore({ slots: got.slots, removed: [], unwired: {} });
     specs = {}; await describe(); say(r.refused.length ? `Not changed: ${r.refused[0]}` : "");
   }
   async function card() {
@@ -277,7 +250,7 @@ export const models = (app) => function mount() {
       : chosen.map(nodeCard) });
     const rest = slots.length - chosen.length;
     page.set([tools(), note ? c.banner.warn({ text: note }) : null, ...status(),
-      !slots.length ? c.emptyState.default({ icon: "⬡", title: "No pipeline loaded", hint: "Is ComfyUI reachable? Or start from a model's starting point above." }) : null,
+      !slots.length ? c.emptyState.default({ icon: "⬡", title: "No pipeline loaded", hint: "Is a backend connected (Settings ▸ Backend)? Or start from a model's starting point above." }) : null,
       slots.length ? c.toggle.default({ label: "Show all nodes", hint: everything ? "Every node, by group: add, swap, rewire." : `Only what needs a choice: model files, the sampler, anything broken.${rest ? ` ${rest} more only connect features, nothing to pick there.` : ""}`, checked: everything, onChange: show }) : null,
       everything && all.length ? c.tabs.underline({ label: "Group", tabs: all.map((g) => ({ value: g, label: g })), value: group, onChange: (g) => { group = g; draw(); } }) : null,
       grid].filter(Boolean));
