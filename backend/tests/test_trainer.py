@@ -1,0 +1,234 @@
+"""The trainer end to end with a toy family: a request in, a LoRA file out, pause and carry on, stop, the run records and the calls."""
+
+import contextlib
+import io
+import threading
+import time
+import types
+
+import pytest
+import torch
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+from PIL import Image
+
+from backend.assets import Assets
+from backend.memory import Memory
+from backend.model_files import Library
+from backend.runner import ModelCache
+from backend.training import lora as L
+from backend.training import routes as train_routes
+from backend.training import trainer as T
+
+NAME, STEP, ALGORITHMS = "Toy", 32, ("LoRA",)
+
+
+class Net(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.layers = torch.nn.ModuleList([torch.nn.Linear(8, 8, bias=False) for _ in range(2)])
+        torch.manual_seed(0)
+        for layer in self.layers:
+            torch.nn.init.normal_(layer.weight, std=0.3)
+        self.dtype = torch.float32
+
+    def forward(self, x):
+        for layer in self.layers:
+            x = torch.tanh(layer(x))
+        return x
+
+
+class Training:
+    family, title, step, batch_limit, fps = "toy", NAME, STEP, 1, 24
+    loaded = []
+
+    def __init__(self, ctx, files, weights="stored", say=lambda _t: None):
+        self.ctx = ctx
+        self.net = Net()
+        key = ("toy", id(self.net))
+        self.names = ctx.cache.add(key, self.net, {"toy.net": self.net})
+        Training.loaded.append(files)
+
+    def frames(self, n):
+        return max(5, n)
+
+    def fit(self, available):
+        return available
+
+    def encode_text(self, text, precision="fp32"):
+        g = torch.Generator().manual_seed(len(text))
+        return torch.randn(8, generator=g)
+
+    def encode_item(self, path, kind, size, frames, fps, start, media):
+        img = media.picture(path)
+        x = torch.tensor(list(img.resize((8, 1)).getdata()), dtype=torch.float32).mean(-1).reshape(1, 8) / 255.0
+        return x, x * 0
+
+    @contextlib.contextmanager
+    def denoiser(self, shapes=None):
+        with self.ctx.memory.use(self.names["toy.net"]) as module:
+            yield module
+
+    def targets(self, net):
+        return [(f"layers.{i}", layer) for i, layer in enumerate(net.layers)]
+
+    def loss(self, net, item, level, seed, criterion, hooks=None):
+        out = net(item["video"] + item["cond"] * 0.1)
+        return criterion(out, item["video"] * 0.5) / (level ** 2 + 0.5)
+
+
+def png(color):
+    out = io.BytesIO()
+    Image.new("RGB", (64, 64), color).save(out, "PNG")
+    return out.getvalue()
+
+
+@pytest.fixture
+def rig(tmp_path, monkeypatch):
+    assets = Assets(tmp_path / "assets")
+    library = Library(tmp_path / "models", tmp_path / "state", guess_comfy=False)
+    memory = Memory(device="cpu")
+    runner = types.SimpleNamespace(device=torch.device("cpu"), memory=memory, library=library, assets=assets, cache=ModelCache(memory, limit=1),
+                                   extras=ModelCache(memory, limit=2), exclusive=threading.RLock(), families={"toy": (None, "x")})
+    trainer = T.Trainer(runner, assets, library, tmp_path / "state")
+    monkeypatch.setattr(trainer, "families", lambda: {"toy": types.SimpleNamespace(Training=Training, NAME=NAME, STEP=STEP, ALGORITHMS=ALGORITHMS)})
+    trainer.assets_made = [assets.put(png((10 * i, 90, 200 - 20 * i))) for i in range(3)]
+    return trainer
+
+
+def request(trainer, **settings):
+    files = {p: {"name": p, "sha256": "0" * 64} for p in ("denoiser", "text_encoder", "video_vae", "audio_vae")}
+    return {"set": "cats", "model": {"family": "toy", "files": files},
+            "items": [{"asset": sha, "kind": "image", "name": f"{i}.png", "caption": f"cat {i}"} for i, sha in enumerate(trainer.assets_made)],
+            "settings": {"name": "mine", "steps": 6, "rank": 4, "resolution": 64, "learning_rate": 0.02, "frames": 5, "training_dtype": "none", **settings}}
+
+
+def wait_for(trainer, states, seconds=20):
+    end = time.time() + seconds
+    while time.time() < end:
+        if trainer.book.state() in states:
+            return trainer.book.snapshot()
+        time.sleep(0.05)
+    raise AssertionError(f"still {trainer.book.state()}: {trainer.book.snapshot()}")
+
+
+def test_a_run_trains_saves_the_lora_and_leaves_a_record(rig):
+    run = rig.start(request(rig))
+    snap = wait_for(rig, ("done", "error"))
+    assert snap["state"] == "done", snap
+    assert snap["step"] == 6 and len(snap["loss"]) == 6 and snap["lora"] == "mine.safetensors"
+    assert snap["loss"][-1] < snap["loss"][0]
+    assert (rig.loras / "mine.safetensors").is_file()
+    from safetensors.torch import load_file
+    state = load_file(str(rig.loras / "mine.safetensors"))
+    assert set(state) == {f"diffusion_model.layers.{i}.{k}" for i in range(2) for k in ("lora_down.weight", "lora_up.weight", "alpha")}
+    assert state["diffusion_model.layers.0.lora_down.weight"].shape == (4, 8)
+    [record] = rig.book.history()
+    assert record["run"] == run and record["state"] == "done" and record["lora"] == "mine.safetensors"
+    assert rig.book.record(run)["loss"] == snap["loss"] and rig.files_of(rig.book.record(run)) == ["mine.safetensors"]
+    assert any(f.name == "mine.safetensors" for f in rig.library.files.values()), "the finished LoRA is in the server's list of model files"
+    run2 = rig.start(request(rig))
+    assert wait_for(rig, ("done",))["lora"] == "mine_2.safetensors" and run2 != run, "an earlier file is never overwritten"
+
+
+def test_a_second_request_while_one_runs_is_refused_by_name(rig):
+    rig.runner.exclusive.acquire()                           # a generation job holds the card
+    try:
+        rig.start(request(rig, steps=2))
+        with pytest.raises(T.TrainError, match="going on already"):
+            rig.start(request(rig, steps=2))
+    finally:
+        rig.runner.exclusive.release()
+    assert wait_for(rig, ("done",))["state"] == "done"
+
+
+def test_pause_keeps_the_state_and_carrying_on_continues_the_same_run(rig):
+    rig.start(request(rig, steps=40, preview_every=3, save_every=2))
+    snap = wait_for(rig, ("paused",))
+    assert snap["paused"]["reason"] == "preview" and snap["paused"]["step"] == 3 and snap["paused"]["preview"] == "mine_preview.safetensors"
+    run = snap["run"]
+    assert L.has_checkpoint(rig.checkpoints, run) and (rig.loras / "mine_preview.safetensors").is_file() and (rig.loras / "mine_step2.safetensors").is_file()
+    before = snap["loss"]
+    rig.start(request(rig, steps=40, preview_every=3, save_every=2, resume=run))
+    snap = wait_for(rig, ("paused",))
+    assert snap["run"] == run and snap["paused"]["step"] == 6 and snap["loss"][:3] == before and len(snap["loss"]) == 6
+    assert rig.stop() and rig.book.state() == "stopped"
+    assert not L.has_checkpoint(rig.checkpoints, run) and not (rig.loras / "mine_preview.safetensors").exists(), "a stopped run keeps neither its state nor its preview"
+    assert (rig.loras / "mine_step2.safetensors").is_file(), "the copies saved along the way stay"
+
+
+def test_the_person_can_pause_a_running_run_and_stop_ends_it(rig):
+    rig.start(request(rig, steps=100000))
+    wait_for(rig, ("training",))
+    time.sleep(0.2)
+    assert rig.pause()
+    snap = wait_for(rig, ("paused",))
+    assert snap["paused"]["reason"] == "user" and snap["step"] >= 1
+    run = snap["run"]
+    rig.start(request(rig, steps=100000, resume=run))
+    wait_for(rig, ("training",))
+    assert rig.stop()
+    assert wait_for(rig, ("stopped",))["state"] == "stopped"
+
+
+def test_a_resume_of_a_run_that_is_gone_says_so_and_a_bad_request_is_refused_by_name(rig):
+    with pytest.raises(T.TrainError, match="saved state is gone"):
+        rig.start(request(rig, resume="0123456789ab"))
+    for bad, why in [({"steps": 0}, "steps"), ({"rank": 999}, "rank"), ({"optimizer": "Lion"}, "optimizer"), ({"bogus": 1}, "no training setting"),
+                     ({"steps": True}, "steps"), ({"algorithm": "LoKr"}, "LoKr is not available"), ({"swap_blocks": 4}, "system memory"),
+                     ({"resolution": 100}, "multiple of 32")]:
+        with pytest.raises(T.TrainError, match=why):
+            rig.start(request(rig, **bad))
+    r = request(rig)
+    r["items"] = []
+    with pytest.raises(T.TrainError, match="nothing in it"):
+        rig.start(r)
+    r = request(rig)
+    r["items"][0]["asset"] = "f" * 64
+    with pytest.raises(T.TrainError, match="never reached"):
+        rig.start(r)
+    r = request(rig)
+    r["model"]["family"] = "nope"
+    with pytest.raises(T.TrainError, match="cannot train"):
+        rig.start(r)
+
+
+def test_a_failure_is_recorded_with_its_reason(rig, monkeypatch):
+    monkeypatch.setattr(Training, "loss", lambda *a, **k: torch.tensor(float("nan"), requires_grad=True))
+    rig.start(request(rig))
+    snap = wait_for(rig, ("error",))
+    assert "loss became" in snap["error"]
+    assert rig.book.history()[0]["state"] == "error"
+
+
+def test_the_calls(rig, monkeypatch):
+    import asyncio
+
+    async def go():
+        app = web.Application()
+        for method, path, handler in train_routes.routes(rig):
+            app.router.add_route(method, path, handler)
+        async with TestClient(TestServer(app)) as c:
+            assert (await (await c.get("/api/m/training_lora/info")).json())["families"]["toy"]["step"] == 32
+            bad = await c.post("/api/m/training_lora/start", json={"model": {}})
+            assert bad.status == 400 and "family" in (await bad.json())["why"]
+            ok = await c.post("/api/m/training_lora/start", json=request(rig))
+            assert ok.status == 200
+            run = (await ok.json())["run"]
+            for _ in range(200):
+                snap = await (await c.get("/api/m/training_lora/run?since=2")).json()
+                if snap["state"] == "done":
+                    break
+                await asyncio.sleep(0.05)
+            assert snap["state"] == "done" and snap["loss_from"] == 2 and len(snap["loss"]) == 4
+            listing = (await (await c.get("/api/m/training_lora/runs")).json())["runs"]
+            assert listing[0]["run"] == run and listing[0]["resumable"] is False
+            rec = await (await c.get(f"/api/m/training_lora/runs/{run}")).json()
+            assert rec["files"] == ["mine.safetensors"]
+            got = await c.get(f"/api/m/training_lora/runs/{run}/lora")
+            assert got.status == 200 and "mine.safetensors" in got.headers["Content-Disposition"] and (await got.read())[:8]
+            assert (await c.get(f"/api/m/training_lora/runs/{run}/lora?file=../x")).status == 404
+            assert (await (await c.post("/api/m/training_lora/run/pause")).json()) == {"paused": False}
+            assert (await (await c.delete(f"/api/m/training_lora/runs/{run}")).json()) == {"deleted": True}
+            assert (await c.get(f"/api/m/training_lora/runs/{run}")).status == 404
+    asyncio.run(go())

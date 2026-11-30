@@ -11,12 +11,11 @@ from pathlib import Path
 from backend import modules
 
 UI = Path(__file__).resolve().parents[2] / "app" / "ui"
-LOCAL = ("render", "taste", "refsheet", "interpolate")                       # served by the client itself
+LOCAL = ("render", "taste", "refsheet", "interpolate", "training_lora")                       # served by the client itself
 
 NOT_YET = {
     "block_influence": {"clear", "enabled", "export", "groups", "status"},
     "block_map": {"clear", "enabled", "status"},
-    "training_lora": {""},
 }
 
 

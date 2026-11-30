@@ -247,6 +247,10 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
     from . import refsheet, clip_tools
     refsheet.register(table, P)
     clip_tools.register(table, P, backend)
+    from . import training
+    training.register(table, P, runs.file)
+    from .training import run as training_run
+    training_run.register(table, P, backend, _caps)
     from . import code_sync
     code_sync.register(table, P, backend, runs)
 
@@ -559,7 +563,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
     async def _modules(_req):
         """Which feature modules this app has: the ones the connected backend offers (under the names the screens know them by)
         and the preview tools this client serves itself. A screen whose module is absent stays hidden."""
-        return web.json_response(stations.ui_manifest(_caps(backend), local=("render", "refsheet", "interpolate")))
+        return web.json_response(stations.ui_manifest(_caps(backend), local=("render", "refsheet", "interpolate", "training_lora")))
 
     @modcalls.route("*", P + "/api/m/{module}/{tail:.*}")
     async def _module_call(req):

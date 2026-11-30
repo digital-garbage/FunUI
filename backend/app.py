@@ -133,6 +133,8 @@ class Server:
         queue.listeners.append(self._from_worker)
         from .clip_tools import Tools
         self.tools = Tools(assets, library, assets.temp / "tools", runner.device)
+        from .training.trainer import Trainer
+        self.trainer = Trainer(runner, assets, library, state)
 
     # --- access ---------------------------------------------------------------------------------
 
@@ -227,6 +229,7 @@ class Server:
             "providers": {"attention": ["sdpa"], "engine": ["native"], "precision": ["bf16", "fp16", "fp32"],
                           "weights": ["stored"] + (["mxfp8"] if mxfp8_fast(self.runner.device) else [])},
             "models": self.library.listing(),
+            "training": {f: {"title": m["title"], "step": m["step"], "algorithms": m["algorithms"]} for f, m in self.trainer.info()["families"].items()},
         })
 
     # --- add-ons: optional packages a feature needs, installed from the app -------------------------------------
@@ -538,7 +541,8 @@ class Server:
             r.add_route(method, path, handler)
         from .clip_tools import routes as tool_routes
         from .system_routes import routes as system_routes
-        for method, path, handler in tool_routes(self.tools) + system_routes():
+        from .training.routes import routes as train_routes
+        for method, path, handler in tool_routes(self.tools) + system_routes() + train_routes(self.trainer):
             r.add_route(method, path, handler)
         r.add_get("/api/addons", self.addons_get)
         r.add_post("/api/addons", self.addons_set)
