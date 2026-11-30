@@ -7,6 +7,7 @@ a plain sentence, never a crash of the server.
 """
 
 import importlib
+import os
 import logging
 import pkgutil
 from dataclasses import dataclass, field
@@ -113,12 +114,20 @@ class JobContext:
 PRECISIONS = {"bf16": torch.bfloat16, "fp16": torch.float16, "fp32": torch.float32}
 
 
+def _host_ram() -> int:
+    try:
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (ValueError, OSError, AttributeError):
+        return 0
+
+
 class Runner:
     def __init__(self, library, assets, device: str = "auto"):
         if device == "auto":
             device = "cuda" if torch.cuda.is_available() else "cpu"
         self.device = resolve_device(device)
-        self.memory = Memory(device=str(self.device))
+        # streamed blocks copy faster from pinned host memory; a quarter of the RAM may be pinned for that
+        self.memory = Memory(device=str(self.device), pin_budget_bytes=_host_ram() // 4 if self.device.type == "cuda" else 0)
         self.library, self.assets = library, assets
         self.families = model_families()
         self.cache = ModelCache(self.memory, limit=1)
