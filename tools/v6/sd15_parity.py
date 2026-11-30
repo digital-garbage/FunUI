@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import torch  # noqa: E402
 from safetensors.torch import load_file  # noqa: E402
 
-from server.sampling import guidance, schedules, steppers  # noqa: E402
+from backend.sampling import guidance, schedules, steppers  # noqa: E402
 from v6modules.models.sd15.server import SD15  # noqa: E402
 
 

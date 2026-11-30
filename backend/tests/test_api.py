@@ -13,10 +13,10 @@ torch = pytest.importorskip("torch")
 
 from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
 
-from server.app import Server  # noqa: E402
-from server.assets import Assets  # noqa: E402
-from server.jobs import Queue  # noqa: E402
-from server.model_files import Library  # noqa: E402
+from backend.app import Server  # noqa: E402
+from backend.assets import Assets  # noqa: E402
+from backend.jobs import Queue  # noqa: E402
+from backend.model_files import Library  # noqa: E402
 
 from .test_jobs import manifest  # noqa: E402
 
@@ -188,7 +188,7 @@ CKPT = Path(os.environ.get("FUNUI_SD15", "/home/user/v6env/models/sd15.safetenso
 
 @pytest.mark.skipif(not CKPT.exists(), reason="SD 1.5 checkpoint missing")
 def test_real_sd15_job_through_the_api(tmp_path):
-    from server.__main__ import BACKEND_VERSION, build
+    from backend.__main__ import BACKEND_VERSION, build
     comfy = tmp_path / "ComfyUI"
     (comfy / "comfy").mkdir(parents=True)
     (comfy / "models" / "checkpoints").mkdir(parents=True)

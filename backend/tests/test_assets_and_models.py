@@ -5,8 +5,8 @@ import pytest
 
 pytest.importorskip("torch")
 
-from server.assets import AssetError, Assets  # noqa: E402
-from server.model_files import Library, comfy_installs, extra_paths  # noqa: E402
+from backend.assets import AssetError, Assets  # noqa: E402
+from backend.model_files import Library, comfy_installs, extra_paths  # noqa: E402
 
 
 def test_chunked_upload_resumes_and_checks_hash(tmp_path):

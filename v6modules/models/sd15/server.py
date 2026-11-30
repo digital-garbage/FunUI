@@ -5,8 +5,8 @@ from typing import Dict, List, Optional, Tuple
 
 import torch
 
-from server import weights
-from server.sampling.discrete import DiscreteEps
+from backend import weights
+from backend.sampling.discrete import DiscreteEps
 
 from . import clip as clip_mod
 from . import tokenizer as tok_mod
@@ -103,7 +103,7 @@ MAX_SIDE = 2048
 def sampling_settings(manifest) -> dict:
     """The run's sampling values: the manifest's, over the declaration's defaults, checked."""
     from . import BASELINE
-    from server.sampling import schedules, steppers
+    from backend.sampling import schedules, steppers
     values = {k: BASELINE["defaults"][k] for k in SAMPLING_KEYS}
     given = dict(manifest.get("sampling") or {})
     unknown = sorted(set(given) - set(SAMPLING_KEYS))
@@ -130,7 +130,7 @@ def run(manifest, ctx) -> dict:
     `ctx` is the server's job context: `memory`, `model_file(sha256)`, `device`, `dtype`,
     `job_id`, `progress(done, total)`, `check_cancel()`, `save(bytes, kind)` and `cache` (loaded models).
     """
-    from server.sampling import guidance, schedules, steppers
+    from backend.sampling import guidance, schedules, steppers
 
     size = manifest["size"]
     width, height = size["width"], size["height"]

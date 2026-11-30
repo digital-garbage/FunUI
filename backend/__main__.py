@@ -1,6 +1,6 @@
 """Start the FunUI server.
 
-    python -m server --root ~/FunUI-data [--host 127.0.0.1] [--port 8190] [--comfy ~/ComfyUI] [--device auto]
+    python -m backend --root ~/FunUI-data [--host 127.0.0.1] [--port 8190] [--comfy ~/ComfyUI] [--device auto]
 """
 
 import argparse
