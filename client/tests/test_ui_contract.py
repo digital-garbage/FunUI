@@ -16,9 +16,6 @@ LOCAL = ("render", "taste")                       # served by the client itself
 NOT_YET = {
     "block_influence": {"clear", "enabled", "export", "groups", "status"},
     "block_map": {"clear", "enabled", "status"},
-    "conditioning_prompt_enhancer": {"briefing_answer", "chat", "chat_attach", "chat_clear", "chat_stop", "chat_stream",
-                                     "defaults", "edit_decision", "encoders", "engine", "engine/delete", "engine/download",
-                                     "engine/files", "engine/live", "engine/load", "engine/models", "engine/unload", "runs"},
     "interpolate": {"frame_generation", "jobs", "run"},
     "loader_diffusion_model": {"torch", "veda", "veda/download"},
     "refsheet": {"make"},

@@ -258,3 +258,37 @@ def test_a_finished_result_is_fetched_again_after_the_line_comes_back(tmp_path, 
     finally:
         r.close()
     assert done["state"] == "done" and done["outputs"]["images"]
+
+
+def test_a_start_picture_goes_into_the_request_and_up_to_the_backend(tmp_path, monkeypatch):
+    from core import media
+    pic = tmp_path / "start.png"
+    pic.write_bytes(b"not really a picture, only bytes")
+    monkeypatch.setattr(media, "path_for", lambda mid: pic if mid == "m1" else None)
+    caps = {**CAPS, "families": {**CAPS["families"], "h3": {**CAPS["families"]["h3"], "traits": ["video_stream", "audio_stream", "start_picture"]}},
+            "models": CAPS["models"] + [{"name": n, "kind": k, "sha256": c * 64} for n, k, c in
+                                        (("dit", "denoiser", "b"), ("te", "text_encoder", "c"), ("vv", "vae", "d"), ("av", "vae", "e"))]}
+    slots = stations.slots_for("h3", caps)
+    assert [r["at"] for s in slots for r in s["roles"] if r["at"].startswith("assets.")] == ["assets.source_image"]
+    slots, _ = stations.apply_inputs(slots, {"prompt": {"text": "a lamp"}, "source_image": {"media_id": "m1"}})
+    answer = stations.plan(slots, caps)
+    media_roles = answer["prompt"]["inputs"]["media"]
+    assert list(media_roles) == ["source_image"] and media_roles["source_image"][0]["name"] == "start.png"
+    sha = media_roles["source_image"][0]["sha256"]
+
+    sent = []
+
+    class Conn:
+        def has(self, s):
+            return False, 0
+
+        def upload(self, path, s):
+            sent.append((str(path), s))
+    runs_mod.Runs._send_media(Conn(), answer["prompt"])
+    assert sent == [(str(pic), sha)]
+
+
+def test_the_video_and_the_audio_vae_get_their_own_files_by_default():
+    caps = {**CAPS, "models": [{"name": n, "kind": "vae", "sha256": c * 64} for n, c in (("audio_vae_fp32.safetensors", "a"), ("video_vae_fp16.safetensors", "b"))]}
+    assert stations._files_for("video_vae", caps)[0]["name"] == "video_vae_fp16.safetensors"
+    assert stations._files_for("audio_vae", caps)[0]["name"] == "audio_vae_fp32.safetensors"

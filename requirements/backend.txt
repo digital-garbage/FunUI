@@ -8,3 +8,6 @@ aiohttp
 pillow
 pyyaml
 psutil
+transformers
+huggingface_hub
+accelerate

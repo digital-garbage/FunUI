@@ -37,6 +37,7 @@ class Runs:
         from . import learning
         manifest, pending, notes = learning.prepare(manifest, self.titles())
         _log_notes(notes)
+        self._send_media(session.conn, manifest)
         answer = session.conn.submit(manifest)
         job = answer["job"]
         with self.lock:
@@ -44,6 +45,21 @@ class Runs:
                                     "learning": pending}
         self._say(job["id"])
         return job["id"]
+
+    @staticmethod
+    def _send_media(conn, manifest: dict) -> None:
+        """The pictures this run carries go to the backend first, unless it has them already."""
+        from pathlib import Path
+        from . import stations
+        for items in ((manifest.get("inputs") or {}).get("media") or {}).values():
+            for item in items:
+                sha = item["sha256"]
+                have, _size = conn.has(sha)
+                path = stations.MEDIA_FILES.get(sha)
+                if not have:
+                    if not path:
+                        raise ValueError("A picture of this run is no longer on this computer.")
+                    conn.upload(Path(path), sha)
 
     def titles(self) -> Dict[str, str]:
         """Module titles as the connected backend declares them, for the Log."""

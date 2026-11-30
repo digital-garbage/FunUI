@@ -25,7 +25,17 @@ def build(root: Path, comfy=(), guess_comfy=True, device="auto", always_key=Fals
     installed = Path(__file__).resolve().parent.parent / "models"      # the models folder inside the FunUI folder
     library = Library(root / "models", state, comfy, guess_comfy, also=[installed])
     library.scan()
+    from . import datadir
+    os.environ["FUNUI_DATA"] = str(root / "state")
+    os.environ["FUNUI_MODELS"] = str(root / "models")
+    datadir.set_finder(lambda name: next((str(f.path) for f in library.files.values() if f.path.name == name), None))
+    datadir.set_encoder_lister(lambda: sorted(f.path.name for f in library.files.values() if f.kind in ("text_encoder", "clip")))
     runner = Runner(library, assets, device)
+    try:
+        from engine.modules.prompt_enhancer import gguf
+        gguf.FREE_CARD = runner.memory.release_all
+    except ImportError:
+        pass
     queue = Queue(state, runner, BACKEND_VERSION, ready=lambda job: not runner.missing_assets(job.manifest))
     return Server(queue, runner, assets, library, state, BACKEND_VERSION, always_key=always_key)
 
