@@ -71,7 +71,7 @@ def test_run_takes_size_and_length_from_the_manifest(monkeypatch):
         def parts(self):
             return {}
 
-        def encode(self, prompt, precision="fp32"):
+        def encode(self, prompt, precision="fp32", images=()):
             seen["precision"] = precision
             return None
 

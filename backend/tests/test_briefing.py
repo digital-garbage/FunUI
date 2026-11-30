@@ -19,3 +19,23 @@ def test_the_question_is_on_the_job_until_it_is_answered():
     control.briefing(None)
     assert job.to_public()["briefing"] is None
     assert [e["type"] for e in q.events] == ["briefing", "briefing"]
+
+
+def test_progress_and_the_ends_of_a_job_are_in_the_log(caplog):
+    import logging
+    import time
+    job, q = Job(id="abcdef1234567890", manifest={"model": {"family": "h3", "mode": "baseline"}, "size": {"width": 256, "height": 256, "length": 5},
+                                                  "sampling": {"steps": 4}, "plan": [{"module": "shot_camera"}], "inputs": {"prompt": "secret words"}}), Queue()
+    control = RunControl(q, job)
+    with caplog.at_level(logging.INFO):
+        for i in range(1, 5):
+            control.progress(i, 4)
+        control.progress(1, 100)                              # a long run says one line per twentieth, not every step
+        control.progress(2, 100)
+        control.progress(5, 100)
+    lines = [r.getMessage() for r in caplog.records]
+    assert [l for l in lines if "sample 4 of 4 (100%)" in l] and sum("of 4" in l for l in lines) == 4
+    assert [l for l in lines if "5 of 100" in l] and not [l for l in lines if "2 of 100" in l]
+    from backend.jobs import _describe
+    said = _describe(job.manifest)
+    assert said == "h3 baseline, 256x256, 5 frames, 4 steps, with shot_camera" and "secret" not in said

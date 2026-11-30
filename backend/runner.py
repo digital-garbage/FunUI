@@ -108,6 +108,10 @@ class JobContext:
             return obj, self.extras.add(key, obj, parts_of(obj))
         return hit
 
+    def say(self, text: str) -> None:
+        """A line for the backend's own log: where this job is."""
+        log.info("job %s: %s", self.job_id[:8], text)
+
     def note(self, source: str, text: str) -> None:
         """A line for the job's log from the model's own run."""
         if self.stations is not None:
