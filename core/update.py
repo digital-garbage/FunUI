@@ -44,13 +44,11 @@ def _run_git(*args: str, timeout: int = 120) -> subprocess.CompletedProcess[str]
 
 
 def funui_version() -> str:
-    """Custom-node version from pyproject.toml (shown in Settings ▸ About)."""
+    """The app version from the VERSION file at the repo root (shown in Settings ▸ About)."""
     try:
-        text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        return (REPO_ROOT / "VERSION").read_text(encoding="utf-8").strip()
     except OSError:
         return ""
-    m = re.search(r'^version\s*=\s*"([^"]+)"', text, re.MULTILINE)
-    return m.group(1) if m else ""
 
 
 # Adjective + vegetable sharing an initial, advancing alphabetically. Keyed by MAJOR, so
