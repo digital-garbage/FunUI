@@ -16,7 +16,7 @@ import torch
 from shared.contract import read_model, validate_model
 
 from .jobs import Cancelled, Job, JobFailed, RunControl
-from .memory import Memory, OutOfMemory
+from .memory import Memory, OutOfMemory, resolve_device
 
 MODEL_PACKAGE = "v6modules.models"
 
@@ -114,7 +114,7 @@ class Runner:
     def __init__(self, library, assets, device: str = "auto"):
         if device == "auto":
             device = "cuda" if torch.cuda.is_available() else "cpu"
-        self.device = torch.device(device)
+        self.device = resolve_device(device)
         self.memory = Memory(device=str(self.device))
         self.library, self.assets = library, assets
         self.families = model_families()

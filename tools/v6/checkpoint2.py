@@ -180,13 +180,46 @@ def save_clip(path, pixels, sound, rate, tag):
         print(f"no mp4 for {tag}: {exc}", flush=True)
 
 
+class Watch:
+    """Whole-run peaks, polled: what PyTorch reserved (allocated plus its cache) and what the card reports as used.
+    The card's number also holds the CUDA context and any other process on the card."""
+
+    def __init__(self, on: bool):
+        import threading
+        import torch
+        self.on, self.reserved, self.used, self.stop = on, 0, 0, threading.Event()
+        if on:
+            free, total = torch.cuda.mem_get_info()
+            self.base_used = total - free                       # what was in use before this engine started
+            self.thread = threading.Thread(target=self._poll, daemon=True)
+            self.thread.start()
+
+    def _poll(self):
+        import torch
+        while not self.stop.is_set():
+            free, total = torch.cuda.mem_get_info()
+            self.reserved = max(self.reserved, torch.cuda.memory_reserved())
+            self.used = max(self.used, total - free)
+            self.stop.wait(0.2)
+
+    def done(self) -> dict:
+        if not self.on:
+            return {}
+        self.stop.set()
+        self.thread.join()
+        return {"peak_reserved_gb": self.reserved / 2**30, "peak_card_used_gb": self.used / 2**30,
+                "card_used_before_gb": self.base_used / 2**30}
+
+
 def run_one(a):
     import torch
     files = json.loads(a.files)
     out = Path(a.out)
     seed = a.seed
+    watch = Watch(a.device != "cpu" and torch.cuda.is_available())
     if a.engine.startswith("comfy"):
-        video, audio, pixels, sound, times, peak = comfy_engine(a, files, seed, a.engine == "comfy-nudge")
+        with torch.inference_mode():                     # as ComfyUI's own executor runs every node
+            video, audio, pixels, sound, times, peak = comfy_engine(a, files, seed, a.engine == "comfy-nudge")
         rate = times.pop("rate")
         torch.save({"video": video.cpu(), "audio": audio.cpu()}, out / f"{a.engine}-{seed}.pt")
         if a.engine == "comfy":
@@ -197,7 +230,8 @@ def run_one(a):
         torch.save({"video": cap["video"], "audio": cap["audio"]}, out / f"funui-{seed}.pt")
         save_clip(out / f"funui-{seed}.mp4", cap["pixels"], cap["sound"], cap["rate"], "funui")
         extra = {"memory_report": memory}
-    (out / f"{a.engine}-{seed}.json").write_text(json.dumps({"times": times, "peak_sample_gb": peak / 2**30, **extra}, indent=1, default=str))
+    extra.update(watch.done())
+    (out / f"{a.engine}-{seed}.json").write_text(json.dumps({"times": times, "peak_allocated_sampling_gb": peak / 2**30, **extra}, indent=1, default=str))
 
 
 def main():

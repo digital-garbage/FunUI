@@ -86,6 +86,14 @@ def _restore_home(module: torch.nn.Module, home: dict) -> bool:
     return True
 
 
+def resolve_device(device) -> torch.device:
+    """An indexed device: tensors report "cuda:0", so a bare "cuda" never compares equal to them."""
+    device = torch.device(device)
+    if device.type == "cuda" and device.index is None:
+        return torch.device("cuda", torch.cuda.current_device())
+    return device
+
+
 def _move(module: torch.nn.Module, device: torch.device) -> None:
     module.to(device)
     for name, buf in module.named_buffers():          # buffers registered without persistence, and ones a .to() may skip
@@ -141,8 +149,8 @@ class Memory:
         self.force_moves = force_moves
         self.pin_budget = pin_budget_bytes
         self.pinned = 0
-        self.device = torch.device(device)
-        self.home = torch.device(home)
+        self.device = resolve_device(device)
+        self.home = resolve_device(home)
         self.reserve = reserve_bytes
         self.parts: Dict[str, Part] = {}
         self.report = Report()

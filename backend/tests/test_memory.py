@@ -136,3 +136,12 @@ def test_send_home_points_back_at_the_home_tensors_without_copies():
     mem.release("m")
     after = {n: t.data_ptr() for n, t in list(m.named_parameters()) + list(m.named_buffers())}
     assert after == before
+
+
+def test_bare_cuda_becomes_indexed(monkeypatch):
+    """Tensors report cuda:0; a manager holding bare "cuda" failed every move on a real GPU."""
+    from backend.memory import resolve_device
+    monkeypatch.setattr(torch.cuda, "current_device", lambda: 0)
+    assert resolve_device("cuda") == torch.device("cuda", 0)
+    assert resolve_device("cuda:1") == torch.device("cuda", 1)
+    assert resolve_device("cpu") == torch.device("cpu")
