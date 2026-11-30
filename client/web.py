@@ -37,6 +37,7 @@ class Backend:
         self.caps_error = ""
         self.misses = 0                     # checks in a row the backend did not answer
         self.stopped = False                # stopped from the app: not looked for again until asked
+        self.attempt = None                 # the connection being opened now: {"cancelled": bool}
 
     def search(self) -> None:
         self.stopped = False
@@ -68,8 +69,11 @@ class Backend:
                         self._set(session, "running", [f"Found a backend running on this computer (port {port})."])
                 return
 
-    def connect(self, remote: dict, trust=None) -> None:
+    def connect(self, remote: dict, trust=None, attempt=None) -> None:
         session = find.reach(remote, self.state / "known_hosts", trust)
+        if attempt is not None and attempt.get("cancelled"):
+            session.close()                                  # the person pressed Cancel while it was still opening: nothing stays open
+            raise RuntimeError("Connecting was cancelled.")
         self.stopped = False
         with self.lock:
             self._set(session, "remote", [f"Connected to {find.describe(remote)}."])
@@ -491,13 +495,33 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
         try:
             body = await req.json()
             remote = _remote_from(body)
-            await asyncio.get_running_loop().run_in_executor(None, backend.connect, remote, body.get("trust"))
+            attempt = {"cancelled": False}
+            backend.attempt = attempt
+            loop = asyncio.get_running_loop()
+            work = loop.run_in_executor(None, backend.connect, remote, body.get("trust"), attempt)
+            gone = loop.create_future()
+            attempt["gone"] = lambda: loop.call_soon_threadsafe(lambda: gone.done() or gone.set_result(True))
+            await asyncio.wait({work, gone}, return_when=asyncio.FIRST_COMPLETED)
+            if attempt["cancelled"]:
+                work.add_done_callback(lambda f: f.exception())          # a late failure of the abandoned try is nobody's news
+                return web.json_response({"error": "Connecting was cancelled.", "cancelled": True}, status=409)
+            await work
         except find.NewHost as exc:
             return web.json_response({"error": str(exc), "fingerprints": [
                 {"kind": k.kind, "fingerprint": k.fingerprint} for k in exc.keys]}, status=409)
         except (ValueError, RuntimeError, OSError) as exc:
             return web.json_response({"error": str(exc)}, status=400)
         return web.json_response(backend.public())
+
+    @table.post(P + "/api/backend/connect/cancel")
+    async def _connect_cancel(_req):
+        """The Cancel button of a connection that is still opening: the try is let go, and a session it opens late is closed."""
+        attempt = getattr(backend, "attempt", None)
+        if not attempt or attempt.get("cancelled"):
+            return web.json_response({"cancelled": False})
+        attempt["cancelled"] = True
+        attempt["gone"]()
+        return web.json_response({"cancelled": True})
 
     @table.delete(P + "/api/backend")
     async def _disconnect(_req):
