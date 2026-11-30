@@ -28,8 +28,9 @@ def follow(backend, local_branch: str, local_commit: str, moved: bool) -> dict:
         return {"connected": True, "error": str(exc), "say": f"The backend did not answer, so it was not updated: {exc}"}
     from core import update as u
     same_folder = session.mode == "local" and code.get("repo") == str(u.REPO_ROOT)
+    stale = bool(code.get("running")) and code.get("running") != code.get("commit")      # the folder moved, the server did not restart
     if same_folder:
-        if not moved:
+        if not moved and not stale:
             return {"connected": True, "how": "same folder", "say": "The backend runs from this folder: nothing to change."}
         if getattr(session, "child", None) is not None:
             return {"connected": True, "how": "same folder", "restarting": True,
@@ -45,7 +46,15 @@ def follow(backend, local_branch: str, local_commit: str, moved: bool) -> dict:
         return {"connected": True, "how": "elsewhere", "error": "no git",
                 "say": "The backend does not say which code it runs (not a git checkout), so update it by hand."}
     if code.get("branch") == local_branch and code.get("commit") == local_commit:
-        return {"connected": True, "how": "elsewhere", "say": "The backend already runs the same code."}
+        if not stale:
+            return {"connected": True, "how": "elsewhere", "say": "The backend already runs the same code."}
+        try:
+            conn._json("POST", "/api/restart", {"mode": "keep"}, ok=(200, 202))
+            return {"connected": True, "how": "elsewhere", "restarting": True,
+                    "say": "The backend had the new code on disk but was still running the old one: it restarts now."}
+        except ServerError as exc:
+            return {"connected": True, "how": "elsewhere", "error": str(exc),
+                    "say": f"The backend runs old code and could not restart: {exc}"}
     try:
         got = conn._json("POST", "/api/update", {"branch": local_branch, "commit": local_commit}, ok=(200, 202))
     except ServerError as exc:
