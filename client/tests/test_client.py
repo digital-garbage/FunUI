@@ -1,0 +1,151 @@
+"""The client against a real FunUI server (stand-in runner) on a local port."""
+
+import asyncio
+import hashlib
+import os
+import stat
+import sys
+import threading
+import time
+
+import pytest
+
+pytest.importorskip("aiohttp")
+pytest.importorskip("torch")
+
+from aiohttp import web  # noqa: E402
+
+from client.connection import Connection, ServerError  # noqa: E402
+from client.sync import BOTH, LOCAL, SERVER, MediaSync  # noqa: E402
+from client.tunnel import Target, Tunnel, TunnelError, command, free_port  # noqa: E402
+from server.tests.test_api import make  # noqa: E402
+from server.tests.test_jobs import manifest  # noqa: E402
+
+
+@pytest.fixture
+def served(tmp_path):
+    server = make(tmp_path / "srv")
+    port = free_port()
+    ready = threading.Event()
+    holder = {}
+
+    def serve():
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        runner = web.AppRunner(server.app())
+        loop.run_until_complete(runner.setup())
+        loop.run_until_complete(web.TCPSite(runner, "127.0.0.1", port).start())
+        holder["loop"], holder["runner"] = loop, runner
+        ready.set()
+        loop.run_forever()
+        loop.run_until_complete(runner.cleanup())
+
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+    ready.wait(5)
+    server.queue.start()
+    yield server, f"http://127.0.0.1:{port}"
+    server.queue.stop()
+    holder["loop"].call_soon_threadsafe(holder["loop"].stop)
+    t.join(5)
+
+
+def test_upload_resume_download_and_jobs(served, tmp_path):
+    server, url = served
+    conn = Connection(url, chunk=50_000)
+    data = os.urandom(180_000)
+    src = tmp_path / "clip.mp4"
+    src.write_bytes(data)
+    sha = hashlib.sha256(data).hexdigest()
+    calls = []
+    conn.upload(src, progress=lambda d, t: calls.append(d), should_stop=lambda: len(calls) >= 2)
+    assert conn.has(sha) == (False, 100_000)                       # stopped part way
+    assert conn.upload(src) == sha and conn.has(sha) == (True, 0)  # resumed, not restarted
+    out = conn.download(sha, tmp_path / "back.mp4")
+    assert out.read_bytes() == data
+    job = conn.submit(manifest())["job"]
+    end = time.time() + 5
+    while conn.job(job["id"])["state"] != "done" and time.time() < end:
+        time.sleep(0.02)
+    result = conn.job(job["id"])["results"]["picture"][0]
+    assert conn.download(result, tmp_path / "r.png").read_bytes().startswith(b"result")
+    with pytest.raises(ServerError) as err:
+        conn.submit({"nope": 1})
+    assert err.value.status == 422
+
+
+def test_media_sync_job_files_jump_the_line(served, tmp_path):
+    server, url = served
+    folder = tmp_path / "media"
+    folder.mkdir()
+    big = os.urandom(400_000)
+    (folder / "big.mov").write_bytes(big)
+    small = os.urandom(1000)
+    (folder / "ref.png").write_bytes(small)
+    seen = []
+    ref = hashlib.sha256(small).hexdigest()
+    big_sha = hashlib.sha256(big).hexdigest()
+    asked = {}
+
+    def changed(e):
+        seen.append((e.path.name if e.path else "", e.where))
+        if e.sha256 == big_sha and e.sent and not asked:
+            asked["at"] = e.sent
+            sync.first([ref])               # Generate asks for its file while the big one is going up
+
+    sync = MediaSync(folder, tmp_path / "state", Connection(url, chunk=20_000), on_change=changed)
+    sync.scan()
+    sync.check_server()
+    assert {e["name"]: e["where"] for e in sync.listing()} == {"big.mov": LOCAL, "ref.png": LOCAL}
+    sync.line = [big_sha, ref]
+    sync.start()
+    try:
+        assert sync.wait_for([ref, big_sha], 10)
+        names = [n for n, w in seen if w == BOTH]
+        assert names.index("ref.png") < names.index("big.mov")      # the job's file overtook the big one
+        assert asked["at"] < len(big)
+    finally:
+        sync.stop()
+    (folder / "big.mov").unlink()
+    sync.scan()
+    assert {e["name"] or "gone": e["where"] for e in sync.listing()} == {"ref.png": BOTH, "gone": SERVER}
+    with pytest.raises(KeyError):
+        sync.first(["0" * 64])
+
+
+def test_tunnel_command_and_failures(tmp_path):
+    cmd = command(Target("box", user="root", port=2222, server_port=8190), 9000)
+    assert cmd[:3] == ["ssh", "-N", "-T"] and "127.0.0.1:9000:127.0.0.1:8190" in cmd and cmd[-1] == "root@box"
+    assert "BatchMode=yes" in cmd and "ExitOnForwardFailure=yes" in cmd
+    fake = tmp_path / "ssh"
+    fake.write_text("#!/bin/sh\necho 'Permission denied (publickey).' >&2\nexit 255\n")
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    with pytest.raises(TunnelError, match="Permission denied"):
+        Tunnel(Target("box"), ssh=str(fake)).open(wait=5)
+
+
+def test_tunnel_reopens_after_a_drop(tmp_path):
+    """A stand-in ssh that listens on the forwarded port; killing it must bring a new one up."""
+    fake = tmp_path / "ssh"
+    fake.write_text(f"""#!{sys.executable}
+import socket, sys
+spec = sys.argv[sys.argv.index("-L") + 1]
+port = int(spec.split(":")[1])
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", port)); s.listen()
+while True:
+    c, _ = s.accept(); c.close()
+""")
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    t = Tunnel(Target("box"), ssh=str(fake))
+    t.open(wait=10)
+    try:
+        assert t.alive()
+        first = t.proc.pid
+        t.proc.kill()
+        end = time.time() + 15
+        while time.time() < end and not (t.proc.pid != first and t.alive()):
+            time.sleep(0.1)
+        assert t.proc.pid != first and t.alive()
+    finally:
+        t.close()
+    assert not t.alive()
