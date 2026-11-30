@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from server.jobs import JobFailed, Queue  # noqa: E402
+from backend.jobs import JobFailed, Queue  # noqa: E402
 from shared.manifest import ManifestError  # noqa: E402
 
 SHA = "a" * 64

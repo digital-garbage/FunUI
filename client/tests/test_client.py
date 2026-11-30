@@ -18,8 +18,8 @@ from aiohttp import web  # noqa: E402
 from client.connection import Connection, ServerError  # noqa: E402
 from client.sync import BOTH, LOCAL, SERVER, MediaSync  # noqa: E402
 from client.tunnel import Target, Tunnel, TunnelError, command, free_port  # noqa: E402
-from server.tests.test_api import make  # noqa: E402
-from server.tests.test_jobs import manifest  # noqa: E402
+from backend.tests.test_api import make  # noqa: E402
+from backend.tests.test_jobs import manifest  # noqa: E402
 
 
 @pytest.fixture

@@ -61,7 +61,7 @@ def test_single_denoiser_calls(setup):
 @pytest.mark.parametrize("name,sampler,schedule", [("euler_normal_8", "euler", "normal"),
                                                    ("dpmpp2m_karras_8", "dpmpp_2m", "karras")])
 def test_full_runs_within_comfy_noise_floor(setup, name, sampler, schedule):
-    from server.sampling import guidance, schedules, steppers
+    from backend.sampling import guidance, schedules, steppers
     m, g = setup
     cond, uncond = m.encode("a red bicycle leaning on a brick wall, photo")[0], m.encode("")[0]
     sigmas = schedules.SCHEDULES[schedule](m.sampling, 8)

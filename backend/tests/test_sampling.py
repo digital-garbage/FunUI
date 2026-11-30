@@ -4,8 +4,8 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from server.sampling import guidance, schedules, steppers  # noqa: E402
-from server.sampling.discrete import DiscreteEps  # noqa: E402
+from backend.sampling import guidance, schedules, steppers  # noqa: E402
+from backend.sampling.discrete import DiscreteEps  # noqa: E402
 
 
 def test_schedules_known_values():
