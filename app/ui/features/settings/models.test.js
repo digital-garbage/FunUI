@@ -59,7 +59,7 @@ test("a slot that may stay empty offers the blank choice, and picking it clears 
   assert.equal([...(empty.node.querySelector("select") || empty.node).options].filter((o) => o.value === "").length, 1, "one blank choice, not two");
 });
 
-test("the simple view shows only nodes that ask for a choice (files, sampler, broken); “Show all nodes” brings back the rest", async () => {
+test("the simple view shows only nodes that ask for a choice (files, sampler, broken); “Show all stations” brings back the rest", async () => {
   globalThis.localStorage = window.localStorage; localStorage.clear();
   const slots = [{ id: "m", node: "FunUIDiffusionModelLoader", group: "Loaders", inputs: { model_name: "h3.safetensors" } },
     { id: "k", node: "FunUISampler", group: "Sampling", inputs: { steps: 8 } },
@@ -73,8 +73,8 @@ test("the simple view shows only nodes that ask for a choice (files, sampler, br
   await new Promise((r) => setTimeout(r, 0));
   const cards = () => [...page.node.querySelectorAll(".cx-tile-node .cx-tile-title")].map((n) => n.textContent).join("|");
   assert.equal(page.node.querySelectorAll(".cx-tile-node").length, 2, cards());
-  assert.match(page.node.textContent, /1 more only connect features/);
-  [...page.node.querySelectorAll(".cx-toggle-row")].find((r) => /Show all nodes/.test(r.textContent)).querySelector("input").click();
+  assert.match(page.node.textContent, /1 more have nothing to pick/);
+  [...page.node.querySelectorAll(".cx-toggle-row")].find((r) => /Show all stations/.test(r.textContent)).querySelector("input").click();
   await new Promise((r) => setTimeout(r, 0));
   assert.ok(page.node.textContent.includes("Prompt"), "the groups are back");
   page.node.remove(); localStorage.clear(); delete globalThis.localStorage;

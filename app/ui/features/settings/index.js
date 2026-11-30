@@ -24,7 +24,7 @@ export default {
       editor(app), "", "upscale autocomplete shortcuts ideas preferences");
     add("engine", "Engine", "Settings every installed module has volunteered, grouped by what they're for.", "⚡", "warn",
       engine(app), "Generation", "engine module settings");
-    add("models", "Models & Pipeline", "Loaders and nodes wired into the live pipeline.", "⬡", "accent",
+    add("models", "Models & Pipeline", "The model's stations, and the features added on top.", "⬡", "accent",
       models(app), "Generation", "models loaders unet vae clip lora");
     add("modules", "Modules", "Optional modules to install, modules to switch off for this project, and ones that failed.", "☷", "neutral",
       modules(app), "Generation", "modules enable disable quarantine");
@@ -40,7 +40,7 @@ export default {
     };
     app.pipeline.ensureLoaded().then(offerShot);
     app.pipeline.subscribe(offerShot);
-    add("system", "Updates & Backend", "Update FunUI, switch its branch, roll back, or restart the backend.", "⟳", "good",
+    add("system", "Updates", "Update FunUI, switch its branch, roll back, or restart the backend.", "⟳", "good",
       system(app), "System", "update git branch restart rollback");
     add("remote", "Backend", "Where generation runs: this computer, or another machine over SSH or a link.", "⇄", "accent",
       remote(app), "System", "backend remote ssh rental vast gpu server connect tunnel link");
