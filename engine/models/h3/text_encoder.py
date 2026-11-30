@@ -19,8 +19,9 @@ The prompt has no chat template. Raw text and labels are tokenized, and each pic
 video block is spliced between <|vision_start|> and <|vision_end|> as vision embeddings.
 
 Dtype rules follow ComfyUI's manual_cast ops. Parameters are stored in the checkpoint
-dtype and cast to the input dtype at use. Embeddings and all compute are float32.
-The output is float32.
+dtype and cast to the input dtype at use. Embeddings and all compute are float32, as in ComfyUI, unless
+`compute_dtype` asks for bfloat16 or float16 (faster and lighter, a little further from ComfyUI's numbers).
+The vision tower and the text connector stay float32. The output is float32.
 """
 
 import math
@@ -660,6 +661,7 @@ class H3TextEncoder(nn.Module):
         super().__init__()
         self.cfg = cfg
         self.model = TextModel(cfg, device, dtype)
+        self.compute_dtype = torch.float32
         self.visual = VisionModel(cfg.vision, device, dtype)
         if cfg.hidden_taps is not None:
             self.text_connector = TextConnector(len(cfg.hidden_taps) * cfg.hidden_size, cfg.connector_dim, device)
@@ -673,7 +675,8 @@ class H3TextEncoder(nn.Module):
         embed = self.model.embed_tokens
         device = embed.weight.device
         ids = [e for e in entries if not isinstance(e, VisionBlockEntry)]
-        text = embed(torch.tensor([ids], dtype=torch.long, device=device), out_dtype=torch.float32)
+        cd = self.compute_dtype
+        text = embed(torch.tensor([ids], dtype=torch.long, device=device), out_dtype=cd)
         pieces, spans, deep_parts = [], [], []
         pos = 0
         cursor = 0
@@ -686,7 +689,7 @@ class H3TextEncoder(nn.Module):
                     run = 0
                 patches, grid = process_video_block(e.data) if e.video else process_image(e.data)
                 merged, deep = self.visual(patches.to(device, dtype=torch.float32), [grid], attend)
-                merged = merged.view(1, -1, merged.shape[-1]).to(device=device, dtype=torch.float32)
+                merged = merged.view(1, -1, merged.shape[-1]).to(device=device, dtype=cd)
                 spans.append((pos, merged.shape[1], grid))
                 deep_parts.append(deep)
                 pieces.append(merged)
@@ -709,7 +712,7 @@ class H3TextEncoder(nn.Module):
 
         taps = self.cfg.hidden_taps
         last, tapped = self.model(x, position_ids, deepstack, visual_positions, taps, attend)
-        out = self.text_connector(tapped) if taps is not None else last
+        out = self.text_connector(tapped.float()) if taps is not None else last
         return H3Conditioning(out.float(), token_tags(seq, spans))
 
     def encode(self, tokenizer, text, images=(), ref_items=None, picture_label="<Picture %d>: ", attend=None):
