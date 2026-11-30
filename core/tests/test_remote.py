@@ -116,6 +116,7 @@ class FakeRemote:
         self.version, self.commit = version, commit
         self.got = []
         self.media = {}
+        self.busy = False
 
     def app(self):
         r = web.RouteTableDef()
@@ -123,6 +124,10 @@ class FakeRemote:
         @r.get("/system_stats")
         async def stats(_):
             return web.json_response({"system": {"comfyui_version": "1", "argv": ["/srv/comfy/main.py"]}, "devices": []})
+
+        @r.get("/queue")
+        async def queue(_):
+            return web.json_response({"queue_running": [[0, "p"]] if self.busy else [], "queue_pending": []})
 
         @r.get(P + "/api/health")
         async def health(_):
@@ -816,3 +821,49 @@ def test_a_login_file_that_is_not_an_object_is_read_as_empty(tmp_path, monkeypat
     monkeypatch.setattr(remote, "CONFIG_FILE", tmp_path / "remote.json")
     (tmp_path / "remote.json").write_text("[]")
     assert remote.saved_login()["host"] == ""
+
+
+def test_a_remote_that_is_generating_is_not_restarted_to_place_funui_there():
+    fake = FakeRemote(version=None)
+    fake.busy = True
+    state = {}
+
+    def answer(cmd):
+        if "system_stats" in cmd and "for p in" in cmd:
+            return f"{state['port']}\n"
+        if cmd.startswith("ss -ltnp"):
+            return "4242\n"
+        if "readlink /proc/4242/exe" in cmd:
+            return "/venv/bin/python\n/srv/comfy\n"
+        if "command -v" in cmd:
+            return "/venv/bin/python\n"
+        if cmd.startswith("cat /proc/4242/cmdline"):
+            return b"/venv/bin/python\0main.py\0--listen\0"
+        return ""
+
+    async def go():
+        far = TestServer(fake.app())
+        await far.start_server()
+        state["port"] = far.port
+        sshd = SshServer(answer)
+        orig = remote._git_here
+        remote._git_here = lambda *a: "dev" if "--abbrev-ref" in a else "https://example.invalid/FunUI"
+        try:
+            await remote.connect(ssh.Login("127.0.0.1", sshd.port, "root", password="pw"))
+            assert remote.Conn.state != "on" and "generating" in remote.Conn.message
+            joined = "\n".join(sshd.commands)
+            assert "git clone" not in joined and "setsid" not in joined and "kill " not in joined
+        finally:
+            remote._git_here = orig
+            sshd.stop()
+            await far.close()
+
+    run(go())
+
+
+def test_a_copy_goes_under_the_name_the_person_gave_with_the_stored_extension(tmp_path):
+    from pathlib import Path
+    assert remote._copy_name({"name": "Hero shot.png", "filename": "a8f1.png"}, Path("a8f1.png")) == "Hero shot.png"
+    assert remote._copy_name({"name": "Hero shot", "filename": "a8f1.mp4"}, Path("a8f1.mp4")) == "Hero shot.mp4"
+    assert remote._copy_name({"name": "x.JPG", "filename": "a8f1.jpg"}, Path("a8f1.jpg")) == "x.JPG"
+    assert remote._copy_name({"filename": "a8f1.png"}, Path("a8f1.png")) == "a8f1.png"

@@ -351,12 +351,14 @@ export function openHelper(app, origin) {
     settle(turn, r, err);
   }
   // what a request tells the page, for the turn that shows it: the writing so far, and each question that waits for Allow
-  const hear = (turn, presets) => (ev) => {
+  const hear = (turn, presets) => {
+    const pid = p.project && p.project.id, elsewhere = () => !p.project || p.project.id !== pid;          // an Allow clicked after another project was opened must not change that other project
+    return (ev) => {
       if (ev.kind === "edit_request" || ev.kind === "action_request") { turn.asked = turn.asked || new Set(); if (turn.asked.has(ev.id)) return; turn.asked.add(ev.id); }          // a replayed question that is already open is not asked twice
       if (ev.kind === "plan") turn.plan = ev.items; else if (ev.kind === "discard") { turn.live = dropEnd(turn.live, ev.answer); turn.thinking = dropEnd(turn.thinking, ev.thinking); } else if (ev.kind === "doing") { turn.doing = ev.tool || ""; if (p.pref("helper_comments", false) === true && turn.live.trim()) { turn.done.push(turn.live.trim()); turn.live = ""; } } else if (ev.kind === "answer") turn.live += ev.text; else if (ev.kind === "thinking") turn.thinking += ev.text; else if (ev.kind === "status") turn.status = ev.text;
       else if (ev.kind === "edit_request") (async () => {          // a change to one of the enhancer's own system prompts: the same Allow as in the Chat tab
         turn.waiting = true; paint();
-        const answer = turn.stopped ? false : await askEdit(ev, turn.abort.signal), yes = answer === true && !turn.stopped, sl = slot();
+        const answer = turn.stopped ? false : await askEdit(ev, turn.abort.signal), yes = answer === true && !turn.stopped && !elsewhere(), sl = slot();
         turn.waiting = false;
         let saved = yes, why = "";
         try {
@@ -367,29 +369,30 @@ export function openHelper(app, origin) {
             if (bad) { saved = false; why = bad.replace(/^Not changed: /, ""); }
           }
         } catch (err) { saved = false; why = String((err && err.message) || "saving failed"); }       // the answer below must go out either way
-        turn.done.push(answer === null ? `No answer in time: ${ev.field} not changed` : saved ? `Saved the system prompt: ${ev.field}` : (yes ? `Not saved: ${ev.field}` : `Refused: change to ${ev.field}`));
+        turn.done.push(answer === null ? `No answer in time: ${ev.field} not changed` : saved ? `Saved the system prompt: ${ev.field}` : (yes ? `Not saved: ${ev.field}` : turn.stopped ? `Stopped: change to ${ev.field} not made` : answer === true ? `Not saved: ${ev.field} (another project was opened)` : `Refused: change to ${ev.field}`));
         paint();
-        const sent = answer !== null ? await app.api.enhancerEditDecision(ev.id, yes, why).catch(() => null) : null;
+        const sent = answer !== null ? await app.api.enhancerEditDecision(ev.id, yes, why || (answer === true && !yes ? turn.stopped ? "the request was stopped" : "another project was opened, so nothing was changed" : "")).catch(() => null) : null;
         if (answer !== null && !sent) { turn.done.push(yes ? "The answer could not be sent to the Helper, so it does not know whether the change was made." : "The answer could not be sent to the Helper."); paint(); }
         if (sent && sent.unsure) { turn.done.push("The Helper may already have stopped waiting for that answer."); paint(); }
         if (sent && sent.ok === false && saved) { turn.done.push("The Helper had already stopped waiting for that answer, but the change was saved."); paint(); }          // no answer at all: the server says so to the model itself
       })();
       else if (ev.kind === "action_request") (async () => {
         turn.waiting = true; paint();
-        const answer = turn.stopped ? false : await askAction(ev, turn.abort.signal), yes = answer === true && !turn.stopped;
+        const answer = turn.stopped ? false : await askAction(ev, turn.abort.signal), yes = answer === true && !turn.stopped && !elsewhere();
         turn.waiting = false;
         if (ev.tool === "apply_preset") ev.preset = presets.find((x) => x.id === ev.args.preset);
         let result;
-        try { result = answer === null ? `No answer in time: ${ev.summary} not done` : yes ? await applyAction(p, ev, app.pipeline, app.api, app) : `Refused: ${ev.summary}`; }
+        try { result = answer === null ? `No answer in time: ${ev.summary} not done` : yes ? await applyAction(p, ev, app.pipeline, app.api, app) : turn.stopped ? `Stopped: ${ev.summary} not done` : answer === true ? `Not done: ${ev.summary} (another project was opened)` : `Refused: ${ev.summary}`; }
         catch (err) { result = `Not done: ${ev.summary} (${err && err.message ? err.message : "it failed"})`; }       // the answer below must go out, or the request waits ten minutes
         turn.done.push(result);
         paint();
         const failed = yes && actionFailed(result);
-        const sent = answer !== null ? await app.api.enhancerEditDecision(ev.id, yes, failed ? String(result) : "").catch(() => null) : null;
+        const sent = answer !== null ? await app.api.enhancerEditDecision(ev.id, yes, failed || (answer === true && !yes) ? String(result) : "").catch(() => null) : null;
         if (answer !== null && !sent) { turn.done.push(yes ? "The answer could not be sent to the Helper, so it does not know whether the change was made." : "The answer could not be sent to the Helper."); paint(); }
         if (sent && sent.ok === false && yes && !failed) { turn.done.push("The Helper had already stopped waiting for that answer, but the change was made."); paint(); }        // the model is told what really happened (no answer at all: the server says so itself)
       })();
       paint();
+    };
   };
   // the end of a turn: the answer, a stop, or what went wrong
   const settle = (turn, r, err) => {

@@ -27,7 +27,13 @@ def load(runs, convos, keep):
     except FileNotFoundError:
         return
     except OSError as exc:
-        log.warning("FunUI Prompt enhancer", f"the chat history could not be read ({exc}); it starts empty")
+        kept = FILE.with_name(FILE.name + ".unread")
+        try:
+            os.replace(FILE, kept)                     # the next save would write over a file that may be intact: it is set aside
+            where = f"; the file was kept as {kept.name}"
+        except OSError:
+            where = ""
+        log.warning("FunUI Prompt enhancer", f"the chat history could not be read ({exc}){where}; it starts empty")
         return
     except ValueError as exc:
         data, why = None, str(exc)

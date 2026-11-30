@@ -297,6 +297,8 @@ def rate(prompt_id, rating, axis=None):
             return out
 
         if not entry:
+            if frozen and all(k in frozen for k in keys()):      # an older clip no key remembers: with every key frozen, nothing may learn from it anywhere
+                out["frozen"] = sorted(frozen)
             out["reason"] = "forgotten" if prompt_id in state.get("forgot", []) else "nothing"   # a label the app can act on; `why` is for people
             out["why"] = ("a new Generate started before this clip was rated, and unrated clips are forgotten then"
                           if out["reason"] == "forgotten" else

@@ -12,6 +12,7 @@ media ids it names are copied across (once each).
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 import json
 import re
 import threading
@@ -179,6 +180,10 @@ def connect_sync(login: ssh.Login, token: int | None = None) -> None:
                                   "so it cannot copy itself there. Install FunUI there with Git, then connect again.")
         if not comfy.folder:
             raise ssh.RemoteError("ComfyUI answers there, but its folder could not be found, so FunUI cannot be placed in it.")
+        busy = (ssh.http_get_json(fwd.local_port, "/queue") or {}).get("queue_running")
+        if busy:                                                       # putting FunUI there restarts ComfyUI, which ends what it is making
+            raise ssh.RemoteError("ComfyUI on the remote machine is generating right now, and FunUI has to restart it to be placed there. "
+                                  "Connect again when it has finished.")
         funui_dir = ssh.find_funui(client, comfy.folder)
         funui_dir, changed = ssh.bring_funui_here(client, comfy.folder, funui_dir, url, branch, _say)
         if changed or health.get("version") != here["version"]:        # files already in place can still be running as the old version; a requirements install that failed last time is tried again
@@ -274,6 +279,15 @@ def _is_text_call(req) -> bool:
     return req.method == "POST" and (req.path in ("/prompt", "/api/prompt") or req.path == P + "/api/pipeline")
 
 
+def _copy_name(item, path) -> str:
+    """The name the copy is sent under: what the person called it, with the stored file's own extension (the other side checks that)."""
+    ext = path.suffix
+    name = Path(str(item.get("name") or "")).name
+    if not name:
+        return item.get("filename") or path.name
+    return name if Path(name).suffix.lower() == ext.lower() else Path(name).stem + ext
+
+
 async def _mirror_media(body: bytes, session, base: str) -> None:
     attempt = Conn.attempt                                  # the connection these copies are for
     for mid in set(_MEDIA_ID.findall(body.decode("utf-8", "ignore"))):
@@ -285,7 +299,7 @@ async def _mirror_media(body: bytes, session, base: str) -> None:
             continue
         form = aiohttp.FormData()
         form.add_field("id", mid)
-        form.add_field("file", await asyncio.to_thread(path.read_bytes), filename=item.get("filename") or path.name)
+        form.add_field("file", await asyncio.to_thread(path.read_bytes), filename=_copy_name(item, path))
         async with session.post(base + P + "/api/mirror/media", data=form) as r:
             if r.status == 200:
                 if attempt == Conn.attempt:                 # a copy that finished after a disconnect says nothing on the next machine
