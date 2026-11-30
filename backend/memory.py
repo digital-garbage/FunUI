@@ -35,6 +35,22 @@ def size_of(module: torch.nn.Module) -> int:
     return total
 
 
+def _attr(module, path: str):
+    for piece in path.split("."):
+        module = getattr(module, piece)
+    return module
+
+
+def _move_direct_tensors(module: torch.nn.Module, device: torch.device) -> None:
+    """Parameters and buffers that belong to the module itself, not to a child."""
+    for name, p in list(module._parameters.items()):
+        if p is not None and p.device != device:
+            p.data = p.data.to(device)
+    for name, b in list(module._buffers.items()):
+        if b is not None and b.device != device:
+            module._buffers[name] = b.to(device)
+
+
 def _move(module: torch.nn.Module, device: torch.device) -> None:
     module.to(device)
     for name, buf in module.named_buffers():          # buffers registered without persistence, and ones a .to() may skip
@@ -51,6 +67,9 @@ class Part:
     on_device: bool = False
     last_used: float = 0.0
     users: int = 0
+    stream: str = ""                 # attribute path of a list of blocks that may visit in turns ("blocks")
+    working_bytes: int = 0           # room the part needs for its own work (activations), beyond its weights
+    streamer: object = None          # set while the part runs with some blocks streamed
 
 
 @dataclass
@@ -62,10 +81,12 @@ class Report:
     offload_seconds: float = 0.0
     loads: List[str] = field(default_factory=list)
     offloads: List[str] = field(default_factory=list)
+    streamed: List[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {"peak_device_bytes": self.peak_device_bytes, "load_seconds": round(self.load_seconds, 3),
-                "offload_seconds": round(self.offload_seconds, 3), "loads": list(self.loads), "offloads": list(self.offloads)}
+                "offload_seconds": round(self.offload_seconds, 3), "loads": list(self.loads), "offloads": list(self.offloads),
+                "streamed": list(self.streamed)}
 
 
 def _free_bytes(device: torch.device) -> Optional[int]:
@@ -76,7 +97,14 @@ def _free_bytes(device: torch.device) -> Optional[int]:
 
 
 class Memory:
-    def __init__(self, device: str = "cpu", reserve_bytes: int = 1 << 30, home: str = "cpu"):
+    def __init__(self, device: str = "cpu", reserve_bytes: int = 1 << 30, home: str = "cpu",
+                 free_bytes=None, force_moves: bool = False, pin_budget_bytes: int = 0):
+        """`free_bytes(device)` and `force_moves` exist for tests: they let the CPU stand in for a small GPU.
+        `pin_budget_bytes` caps how much host memory may be pinned for streaming (0 = none)."""
+        self.free_bytes = free_bytes or _free_bytes
+        self.force_moves = force_moves
+        self.pin_budget = pin_budget_bytes
+        self.pinned = 0
         self.device = torch.device(device)
         self.home = torch.device(home)
         self.reserve = reserve_bytes
@@ -86,7 +114,7 @@ class Memory:
 
     # --- parts ----------------------------------------------------------------------------------
 
-    def register(self, name: str, module: torch.nn.Module) -> Part:
+    def register(self, name: str, module: torch.nn.Module, stream: str = "", working_bytes: int = 0) -> Part:
         with self._lock:
             if name in self.parts:
                 raise ValueError(f"a part named {name} is already registered")
@@ -94,8 +122,11 @@ class Memory:
             module.eval()
             for p in module.parameters():
                 p.requires_grad_(False)
+            if stream and ("." in stream or not isinstance(getattr(module, stream, None), torch.nn.ModuleList)):
+                raise ValueError(f"{name}.{stream} is not a list of blocks directly on the part")
             part = Part(name=name, module=module, home=self.home, bytes=size_of(module),
-                        on_device=self.device == self.home)
+                        on_device=self.device == self.home and not self.force_moves, stream=stream,
+                        working_bytes=working_bytes)
             self.parts[name] = part
             return part
 
@@ -147,8 +178,18 @@ class Memory:
     def _bring(self, part: Part) -> None:
         if part.on_device:
             return
-        self._make_room(part.bytes, keep=part.name)
         start = time.perf_counter()
+        self._make_room(part.bytes + part.working_bytes, keep=part.name)
+        free = self.free_bytes(self.device)
+        if part.stream and free is not None and free - self.reserve < part.bytes + part.working_bytes:
+            self._bring_partial(part, free)
+        else:
+            self._bring_full(part)
+        part.on_device = True
+        self.report.load_seconds += time.perf_counter() - start
+        self.report.loads.append(part.name)
+
+    def _bring_full(self, part: Part) -> None:
         try:
             _move(part.module, self.device)
         except torch.OutOfMemoryError:
@@ -162,12 +203,38 @@ class Memory:
                 _move(part.module, part.home)
                 raise OutOfMemory(f"The {part.name} needs about {part.bytes / 2**30:.1f} GB on {self.device}, "
                                   f"and there is not that much free even with everything else moved out.") from None
-        part.on_device = True
-        self.report.load_seconds += time.perf_counter() - start
-        self.report.loads.append(part.name)
+
+    def _bring_partial(self, part: Part, free: int) -> None:
+        """Everything but the blocks goes over; then as many blocks as fit stay, and the rest visit in turns."""
+        from .streaming import Streamer, block_bytes, plan_resident
+        blocks = _attr(part.module, part.stream)
+        sizes = [block_bytes(b) for b in blocks]
+        rest = part.bytes - sum(sizes)
+        budget = free - self.reserve - part.working_bytes - rest
+        if budget < 2 * max(sizes, default=0):
+            raise OutOfMemory(f"The {part.name} cannot run on {self.device}: even streaming its blocks one by one "
+                              f"needs about {(rest + 2 * max(sizes) + part.working_bytes) / 2**30:.1f} GB free.")
+        resident = plan_resident(sizes, budget)
+        try:
+            for name, child in part.module.named_children():
+                if name != part.stream:
+                    _move(child, self.device)
+            _move_direct_tensors(part.module, self.device)
+            for i in resident:
+                _move(blocks[i], self.device)
+            pin = self.pin_budget > self.pinned
+            streamer = Streamer(blocks, self.device, resident, pin=pin)
+            if pin:
+                self.pinned += streamer.streamed_bytes
+            streamer.install()
+            part.streamer = streamer
+        except torch.OutOfMemoryError:
+            self._send_home(part, force=True)
+            raise OutOfMemory(f"The {part.name} ran out of room on {self.device} while loading.") from None
+        self.report.streamed.append(f"{part.name}: {len(blocks) - len(resident)} of {len(blocks)} blocks visit in turns")
 
     def _make_room(self, needed: int, keep: str) -> None:
-        free = _free_bytes(self.device)
+        free = self.free_bytes(self.device)
         if free is None:
             return
         for victim in sorted((p for p in self.parts.values() if p.on_device and not p.users and p.name != keep),
@@ -175,13 +242,17 @@ class Memory:
             if free - needed >= self.reserve:
                 break
             self._send_home(victim)
-            torch.cuda.empty_cache()
-            free = _free_bytes(self.device)
+            if self.device.type == "cuda":
+                torch.cuda.empty_cache()
+            free = self.free_bytes(self.device)
 
-    def _send_home(self, part: Part) -> None:
-        if not part.on_device or part.home == self.device:
+    def _send_home(self, part: Part, force: bool = False) -> None:
+        if not force and (not part.on_device or (part.home == self.device and not self.force_moves)):
             return
         start = time.perf_counter()
+        if part.streamer is not None:
+            part.streamer.remove()
+            part.streamer = None
         _move(part.module, part.home)
         part.on_device = False
         self.report.offload_seconds += time.perf_counter() - start

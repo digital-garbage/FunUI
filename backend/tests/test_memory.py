@@ -1,0 +1,116 @@
+"""The memory manager, with the CPU standing in for a small GPU (a fake free-memory reading)."""
+
+import pytest
+
+torch = pytest.importorskip("torch")
+
+from backend.memory import Memory, OutOfMemory  # noqa: E402
+from backend.streaming import plan_resident  # noqa: E402
+
+
+class Net(torch.nn.Module):
+    def __init__(self, n=6, width=32):
+        super().__init__()
+        self.inp = torch.nn.Linear(width, width)
+        self.blocks = torch.nn.ModuleList(torch.nn.Sequential(torch.nn.Linear(width, width), torch.nn.GELU())
+                                          for _ in range(n))
+        self.register_buffer("scale", torch.tensor(0.5))
+        self.out = torch.nn.Linear(width, width)
+
+    def forward(self, x):
+        x = self.inp(x)
+        for b in self.blocks:
+            x = x + b(x)
+        return self.out(x) * self.scale
+
+
+def block_size(net):
+    return sum(p.numel() * p.element_size() for p in net.blocks[0].parameters())
+
+
+def test_plan_resident_keeps_room_for_blocks_in_flight():
+    assert plan_resident([10] * 5, 100) == [0, 1, 2, 3, 4]
+    assert plan_resident([10] * 5, 40) == [0, 1]            # 20 kept for the running and the incoming block
+    assert plan_resident([10] * 5, 20) == []
+
+
+def test_streamed_run_gives_the_same_result_and_restores_weights():
+    torch.manual_seed(0)
+    net = Net()
+    x = torch.randn(3, 32)
+    want = net(x)
+    before = {k: v.clone() for k, v in net.state_dict().items()}
+    size = block_size(net)
+    rest = sum(p.numel() * p.element_size() for n, p in net.named_parameters() if not n.startswith("blocks")) + 4
+    mem = Memory(device="cpu", reserve_bytes=0, force_moves=True,
+                 free_bytes=lambda d: rest + 4 * size)             # room for 2 resident + 2 in flight
+    mem.register("dit", net, stream="blocks")
+    with mem.use("dit") as m:
+        got = m(x)
+        got2 = m(x)
+        streamer = mem.parts["dit"].streamer
+        assert streamer is not None and streamer.streamed == [2, 3, 4, 5]
+    assert torch.allclose(got, want, atol=0) and torch.allclose(got2, want, atol=0)
+    assert "4 of 6 blocks" in mem.report.streamed[0]
+    mem.release("dit")
+    assert mem.parts["dit"].streamer is None
+    for k, v in net.state_dict().items():
+        assert torch.equal(v, before[k])
+    assert not any(h for b in net.blocks for h in b._forward_pre_hooks.values())   # hooks gone
+
+
+def test_streaming_hooks_and_block_wrappers_together():
+    """A chain of block hooks (as a feature module would add) still sees every block, streamed or not."""
+    torch.manual_seed(1)
+    net = Net(n=4)
+    seen = []
+    for i, b in enumerate(net.blocks):
+        b.register_forward_hook(lambda m, a, o, i=i: seen.append((i, next(m.parameters()).data_ptr() != 0)))
+    size = block_size(net)
+    mem = Memory(device="cpu", reserve_bytes=0, force_moves=True, free_bytes=lambda d: 10_000 + 2 * size)
+    mem.register("dit", net, stream="blocks")
+    with mem.use("dit") as m:
+        m(torch.randn(1, 32))
+    assert [i for i, _ in seen] == [0, 1, 2, 3]
+
+
+def test_too_little_room_is_a_sentence_not_a_crash():
+    net = Net()
+    mem = Memory(device="cpu", reserve_bytes=0, force_moves=True, free_bytes=lambda d: 100)
+    mem.register("dit", net, stream="blocks")
+    with pytest.raises(OutOfMemory, match="streaming its blocks"):
+        with mem.use("dit"):
+            pass
+    assert mem.parts["dit"].users == 0
+
+
+def test_stream_must_name_a_block_list():
+    mem = Memory()
+    with pytest.raises(ValueError):
+        mem.register("x", Net(), stream="inp")
+    with pytest.raises(ValueError):
+        mem.register("y", Net(), stream="a.blocks")
+
+
+def test_other_parts_leave_before_streaming_starts():
+    """Room is made by sending unused parts home first; only then is streaming chosen."""
+    torch.manual_seed(2)
+    te, dit = Net(n=2), Net(n=4)
+    size = sum(p.numel() * p.element_size() for p in dit.parameters()) + 4
+    state = {"free": size + 1000}
+    mem = Memory(device="cpu", reserve_bytes=0, force_moves=True, free_bytes=lambda d: state["free"])
+    mem.register("te", te)
+    mem.register("dit", dit, stream="blocks")
+    with mem.use("te"):
+        pass
+    state["free"] = size - 200                            # te is on the device and takes room
+    real_send = mem._send_home
+
+    def send(part, force=False):
+        real_send(part, force)
+        state["free"] = size + 1000
+
+    mem._send_home = send
+    with mem.use("dit"):
+        assert mem.parts["dit"].streamer is None           # it fit once te left
+    assert "te" in mem.report.offloads
