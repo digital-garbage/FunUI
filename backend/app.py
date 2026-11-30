@@ -213,6 +213,11 @@ class Server:
             "models": self.library.listing(),
         })
 
+    async def system(self, request):
+        """The machine this backend runs on: its card, memory and disk (what About shows)."""
+        from core import sysinfo
+        return web.json_response(await asyncio.to_thread(sysinfo.collect))
+
     async def models_rescan(self, request):
         await asyncio.to_thread(self.library.scan)
         # Files added since the start are hashed too, in the background, so they become usable without a restart.
@@ -435,6 +440,7 @@ class Server:
         r = app.router
         r.add_get("/api/health", self.health)
         r.add_get("/api/capabilities", self.capabilities)
+        r.add_get("/api/system", self.system)
         r.add_post("/api/models/rescan", self.models_rescan)
         r.add_route("HEAD", "/api/assets/{sha}", self.asset_head)
         r.add_get("/api/assets/{sha}", self.asset_get, allow_head=False)

@@ -380,3 +380,11 @@ def test_a_busy_port_is_waited_for_with_a_fresh_app_each_try(monkeypatch):
     monkeypatch.setattr(m.time, "sleep", lambda s: None)
     m._serve(lambda: made.append(object()) or made[-1], "127.0.0.1", 1)
     assert len(tries) == 3 and len({id(t) for t in tries}) == 3
+
+
+def test_the_backend_tells_about_its_own_machine(tmp_path):
+    async def body(client):
+        r = await client.get("/api/system")
+        data = await r.json()
+        assert r.status == 200 and "host" in data and "memory" in data
+    run(make(tmp_path), body)
