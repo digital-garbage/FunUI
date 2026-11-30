@@ -508,3 +508,20 @@ def test_same_kernel_as_comfy_cpu_is_nearly_bitwise(env32, env4):
         diff = (mine - cond).abs().max().item()
         RESULTS.append((f"{name}: two pictures, same CPU kernel", diff, cond.abs().max().item()))
         assert diff <= 1e-6  # measured 0.0 here
+
+
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16])
+def test_lower_compute_precision_stays_close(env32, dtype):
+    """bf16 and fp16 compute: faster and lighter, output still float32 and close to ComfyUI's float32 result."""
+    text = "A red fox runs through a snowy forest at dawn."
+    ref_tokens = env32.comfy_tok.tokenize_with_weights(text)
+    cond, _, _ = env32.comfy_te.encode_token_weights(ref_tokens)
+    entries = te.present_prompt(env32.my_tok.encode_text, text)
+    env32.my.compute_dtype = dtype
+    try:
+        mine = env32.my.encode_entries(entries)
+    finally:
+        env32.my.compute_dtype = torch.float32
+    assert mine.embeds.dtype == torch.float32 and torch.isfinite(mine.embeds).all()
+    rel = ((mine.embeds - cond).abs().mean() / cond.abs().mean()).item()
+    assert 0 < rel < 0.05, rel

@@ -103,7 +103,10 @@ class H3:
         return {"h3.text": self.text_encoder, "h3.dit": self.denoiser,
                 "h3.vae": self.video_vae, "h3.audio": self.audio_vae}
 
-    def encode(self, prompt: str):
+    def encode(self, prompt: str, precision: str = "fp32"):
+        """fp32 matches ComfyUI exactly; bf16 and fp16 are faster and lighter, a little less exact.
+        int8 files keep their int8 weights whatever is picked."""
+        self.text_encoder.compute_dtype = TEXT_PRECISIONS[precision]
         with torch.no_grad():
             return self.text_encoder.encode(self.tokenizer, prompt)
 
@@ -158,6 +161,7 @@ def sampling_settings(manifest) -> dict:
     return values
 
 
+TEXT_PRECISIONS = {"fp32": torch.float32, "bf16": torch.bfloat16, "fp16": torch.float16}
 TEXT_WORKING = 1 << 30
 # Measured on a 96 GB card (bf16, 2026-11-30): sampling used about 125 KB a video token beyond the weights at
 # 992x576 and 1280x768 alike. The estimate keeps a margin, so as many blocks stay resident as truly fit.
@@ -188,6 +192,9 @@ def run(manifest, ctx) -> dict:
     if total and need > total // 3:
         raise ValueError(f"A {width}x{height} clip of {frames_out} frames needs about {need / 2**30:.0f} GB of memory to "
                          f"decode and save, more than this server can spare. Make it shorter or smaller.")
+    precision = manifest["model"].get("text_precision", "fp32")
+    if precision not in TEXT_PRECISIONS:
+        raise ValueError(f"The text encoder runs in {', '.join(TEXT_PRECISIONS)}; {precision!r} is not one of them.")
     ffmpeg_path()
     settings = sampling_settings(manifest)
     files = manifest["model"]["files"]
@@ -203,7 +210,7 @@ def run(manifest, ctx) -> dict:
 
     ctx.check_cancel()
     with ctx.memory.use(names["h3.text"], working_bytes=TEXT_WORKING):
-        cond = model.encode(manifest["inputs"]["prompt"])
+        cond = model.encode(manifest["inputs"]["prompt"], precision)
     ctx.check_cancel()
 
     frames, shapes = latent_shapes(width, height, length)

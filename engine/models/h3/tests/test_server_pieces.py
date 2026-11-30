@@ -70,7 +70,8 @@ def test_run_takes_size_and_length_from_the_manifest(monkeypatch):
         def parts(self):
             return {}
 
-        def encode(self, prompt):
+        def encode(self, prompt, precision="fp32"):
+            seen["precision"] = precision
             return None
 
         def denoise(self, cond, shapes, seed, sigmas, stepper, hooks, device):
@@ -97,7 +98,11 @@ def test_run_takes_size_and_length_from_the_manifest(monkeypatch):
          "size": {"width": 96, "height": 64, "length": 20, "fps": 24}}
     out = server.run(m, Ctx())
     assert seen["shapes"][0] == torch.Size([1, 24, 7, 4, 6]) and seen["steps"] == 3 and seen["dtype"] == torch.float32
-    assert out == {"video": ["video/mp4"], "audio": ["audio/wav"]}
+    assert out == {"video": ["video/mp4"], "audio": ["audio/wav"]} and seen["precision"] == "fp32"
+    server.run(dict(m, model={"files": files, "text_precision": "bf16"}), Ctx())
+    assert seen["precision"] == "bf16"
+    with pytest.raises(ValueError, match="text encoder runs in"):
+        server.run(dict(m, model={"files": files, "text_precision": "int4"}), Ctx())
     with pytest.raises(ValueError):
         server.run(dict(m, size={"width": 100, "height": 64, "length": 20, "fps": 24}), Ctx())
     with pytest.raises(ValueError, match="24 frames"):
