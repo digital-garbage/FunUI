@@ -24,14 +24,19 @@ log = logging.getLogger(__name__)
 MODULE_PACKAGE = "engine.modules"
 
 
+UNAVAILABLE: Dict[str, str] = {}        # module id -> why this server cannot run it (an add-on or card it lacks)
+
+
 def feature_modules() -> Dict[str, Any]:
     """module id -> (declaration, package name) for every feature module whose declaration is valid and that
-    joins jobs. A broken module is left out and its reason logged."""
+    joins jobs. A broken module is left out and its reason logged. A module whose server.py has
+    `unavailable() -> str | None` and answers a reason is left out too, and the reason kept in UNAVAILABLE."""
     try:
         pkg = importlib.import_module(MODULE_PACKAGE)
     except ImportError:
         return {}
     out = {}
+    UNAVAILABLE.clear()
     for info in pkgutil.iter_modules(pkg.__path__):
         name = f"{MODULE_PACKAGE}.{info.name}"
         try:
@@ -39,8 +44,18 @@ def feature_modules() -> Dict[str, Any]:
         except Exception as exc:                       # noqa: BLE001 -- a broken module is simply absent
             log.warning("module %s left out: %s", name, exc)
             continue
-        if decl.joins_jobs:
-            out[decl.id] = (decl, name)
+        if not decl.joins_jobs:
+            continue
+        try:
+            check = getattr(importlib.import_module(f"{name}.server"), "unavailable", None)
+            why = check() if check else None
+        except Exception as exc:                       # noqa: BLE001 -- a check that breaks counts as a reason
+            why = f"its server part did not load ({type(exc).__name__}: {exc})"
+        if why:
+            UNAVAILABLE[decl.id] = why
+            log.info("module %s not offered here: %s", decl.id, why)
+            continue
+        out[decl.id] = (decl, name)
     return out
 
 

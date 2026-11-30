@@ -307,11 +307,13 @@ def run(manifest, ctx) -> dict:
     if not (torch.isfinite(pictures).all() and torch.isfinite(sound).all()):
         raise FloatingPointError("The decoders returned NaN or infinity.")
     pictures = pictures[:frames]
-    ctx.join("post", model=model)
+    station = {"pictures": pictures, "fps": FPS}                  # a module may add frames here (and raise the rate)
+    ctx.join("post", model=model, values=station)
+    pictures, fps = station["pictures"], station["fps"]
     ctx.join("save", model=model)
     wav = wav_bytes(sound, model.audio_vae.sample_rate)
     audio_sha = ctx.save(wav, "audio/wav")                        # kept even if the video cannot be written
-    video = mp4_bytes(pictures, wav, FPS, ctx.job_id)
+    video = mp4_bytes(pictures, wav, fps, ctx.job_id)
     return {"video": [ctx.save(video, "video/mp4")], "audio": [audio_sha]}
 
 
