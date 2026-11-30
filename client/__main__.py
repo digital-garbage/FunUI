@@ -1,5 +1,6 @@
 """FunUI client.
 
+    python -m client [ui] [--port 8189]          the app; finds a backend on its own
     python -m client local [--root ~/FunUI-data]
     python -m client ssh root@box [-p 2222] [--server-port 8190]
     python -m client url "https://name.trycloudflare.com/fun/?key=..."
@@ -16,7 +17,12 @@ from .tunnel import Target
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="funui")
-    sub = p.add_subparsers(dest="mode", required=True)
+    sub = p.add_subparsers(dest="mode")
+    ui = sub.add_parser("ui")
+    ui.add_argument("--port", type=int, default=8189)
+    ui.add_argument("--state", default="~/.funui-client")
+    ui.add_argument("--install-file", default="~/.funui/install.json")
+    ui.add_argument("--no-browser", action="store_true")
     lo = sub.add_parser("local")
     lo.add_argument("--root", default="~/FunUI-data")
     lo.add_argument("--port", type=int, default=0)
@@ -29,7 +35,14 @@ def main(argv=None):
     ur = sub.add_parser("url")
     ur.add_argument("address")
     ur.add_argument("--key", default="", help="better: paste the printed link, so the key is not typed on its own")
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if not argv or argv[0].startswith("-") and argv[0] not in ("-h", "--help"):
+        argv = ["ui", *argv]
     a = p.parse_args(argv)
+    if a.mode == "ui":
+        from . import web
+        web.serve(a.port, Path(a.state).expanduser(), Path(a.install_file).expanduser(), not a.no_browser)
+        return 0
     if a.mode == "local":
         root = Path(a.root).expanduser()
         root.mkdir(parents=True, exist_ok=True)
