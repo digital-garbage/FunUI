@@ -70,7 +70,13 @@ def _memory():
         return {"total_gb": _bytes_gb(vm.total), "available_gb": _bytes_gb(vm.available)}
     except Exception:
         pass
-    try:  # stdlib fallback (Linux/macOS)
+    try:  # Linux without psutil: the kernel's own numbers
+        with open("/proc/meminfo") as fh:
+            kb = {line.split(":")[0]: int(line.split()[1]) for line in fh if ":" in line and line.split()[1:2]}
+        return {"total_gb": _bytes_gb(kb["MemTotal"] * 1024), "available_gb": _bytes_gb(kb["MemAvailable"] * 1024)}
+    except Exception:
+        pass
+    try:  # stdlib fallback (macOS)
         total = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
         return {"total_gb": _bytes_gb(total), "available_gb": None}
     except Exception:
