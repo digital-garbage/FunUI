@@ -35,6 +35,9 @@ class RunState:
     stream: str = ""                 # "video", "audio" or "picture" when a call is for one stream
     device: Optional[torch.device] = None
     dtype: Optional[torch.dtype] = None
+    # The model's answer split into its streams: video_of(x) -> (video, rebuild), rebuild(video) giving the whole
+    # answer back with the other streams untouched. A model with one plain latent leaves the default.
+    video_of: Callable = field(default=lambda x: (x, lambda v: v))
 
     def fit(self, tensor: torch.Tensor, like: torch.Tensor) -> torch.Tensor:
         """A hook's own tensor, moved to the device and dtype of the one it meets."""

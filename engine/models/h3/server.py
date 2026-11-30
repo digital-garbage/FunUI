@@ -124,7 +124,7 @@ class H3:
         with torch.no_grad():
             return self.text_encoder.encode(self.tokenizer, prompt)
 
-    def denoise(self, cond, shapes, seed: int, sigmas: torch.Tensor, stepper, hooks, device, wrap=None):
+    def denoise(self, cond, shapes, seed: int, sigmas: torch.Tensor, stepper, hooks, device, wrap=None, state=None):
         """Flow sampling of the packed video+audio latent; returns (video, audio) latents."""
         ms = self.sampling
         scale = ms.audio_scale
@@ -143,6 +143,11 @@ class H3:
 
         if wrap is not None:
             denoise, stepper = wrap("model_call", denoise), wrap("loop", stepper)
+            if state is not None:
+                def video_of(packed):
+                    parts = S.unpack_latents(packed, shapes)
+                    return parts[0], lambda v: S.pack_latents([v, *parts[1:]])[0]
+                state.video_of = video_of
         with torch.no_grad():
             x = stepper(denoise, x, sigmas.to(device), hooks)
         v, a = S.unpack_latents(x.cpu(), shapes)
@@ -250,7 +255,7 @@ def run(manifest, ctx) -> dict:
 
     with ctx.memory.use(names["h3.dit"], working_bytes=denoise_working(shapes)):
         video, audio = model.denoise(cond, shapes, manifest["seed"], sigmas, steppers.STEPPERS[settings["sampler"]],
-                                     hooks.stepper(before, after), ctx.device, wrap=hooks.wrap)
+                                     hooks.stepper(before, after), ctx.device, wrap=hooks.wrap, state=hooks.state)
     ctx.check_cancel()
     ctx.memory.release(names["h3.dit"])
     station = {"video_decoder": None, "video_decoder_part": None}      # a module may pick another decoder here
