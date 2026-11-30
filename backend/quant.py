@@ -110,9 +110,15 @@ class Int8RotLinear(nn.Module):
         xr = self.rotate(x).reshape(-1, shape[-1])
         q, row_scale = quantize_rows(xr)
         acc = int8_matmul(q, self.weight.t().contiguous() if self.weight.device.type != "cpu" else self.weight.t())
-        y = (acc.float() * (row_scale * self.weight_scale.reshape(1, -1).float())).to(x.dtype)
+        m, n = acc.shape
+        wscale = self.weight_scale.reshape(1, -1).float()
+        y = torch.empty(m, n, dtype=x.dtype, device=x.device)
+        step = max(1, min(m, (256 << 20) // max(1, n * 4)))   # rescale in slices, never a full float copy
+        for i in range(0, m, step):
+            y[i:i + step] = (acc[i:i + step].float() * (row_scale[i:i + step] * wscale)).to(x.dtype)
+        del acc
         if self.bias is not None:
-            y = y + self.bias.to(dtype=y.dtype).reshape(1, -1)
+            y += self.bias.to(dtype=y.dtype).reshape(1, -1)
         return y.reshape(*shape[:-1], self.out_features)
 
     def dequantized(self) -> torch.Tensor:
@@ -125,6 +131,19 @@ class Int8RotLinear(nn.Module):
 
 
 E2M1 = (0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, -0.0, -0.5, -1.0, -1.5, -2.0, -3.0, -4.0, -6.0)
+
+
+_PAIRS: Dict[tuple, torch.Tensor] = {}
+
+
+def _pair_table(dtype, device) -> torch.Tensor:
+    """Each byte's two 4-bit values (high nibble first), so unpacking is one lookup per byte."""
+    key = (dtype, str(device))
+    if key not in _PAIRS:
+        lut = torch.tensor(E2M1, dtype=dtype)
+        byte = torch.arange(256)
+        _PAIRS[key] = torch.stack([lut[byte >> 4], lut[byte & 0x0F]], dim=-1).to(device)
+    return _PAIRS[key]
 
 
 def _ceil(a: int, b: int) -> int:
@@ -143,9 +162,7 @@ def dequantize_nvfp4(packed: torch.Tensor, tensor_scale: torch.Tensor, block_sca
                      dtype=torch.float32) -> torch.Tensor:
     rows, half = packed.shape
     cols = half * 2
-    lut = torch.tensor(E2M1, dtype=dtype, device=packed.device)
-    nib = torch.stack([packed >> 4, packed & 0x0F], dim=-1).reshape(rows, cols)
-    vals = lut[nib.long()].reshape(rows, cols // 16, 16)
+    vals = _pair_table(dtype, packed.device)[packed.int()].reshape(rows, cols // 16, 16)
     scale = unblock_scales(block_scales, rows, cols // 16).to(dtype) * tensor_scale.to(dtype)
     return (vals * scale.unsqueeze(-1)).reshape(rows, cols)
 
@@ -207,6 +224,7 @@ def install_quantized(model: nn.Module, state: Dict[str, torch.Tensor], device=N
     for key in [k for k in state if k.endswith(".comfy_quant")]:
         layer = key[: -len(".comfy_quant")]
         tag = read_tag(out.pop(key))
+        tag = {**(tag.get("params") or {}), **tag}           # some files nest the options under "params"
         fmt = tag.get("format")
         parent, name = _parent(model, layer)
         old = getattr(parent, name)
@@ -214,6 +232,9 @@ def install_quantized(model: nn.Module, state: Dict[str, torch.Tensor], device=N
         if isinstance(old, nn.Embedding) and fmt == "int8_tensorwise" and not tag.get("convrot"):
             new = Int8Embedding(old.num_embeddings, old.embedding_dim, device=where)
             _row_scale(out, layer, old.num_embeddings)
+        elif isinstance(old, nn.Embedding):
+            raise ValueError(f"{layer} is an embedding stored as {fmt!r}{' with rotation' if tag.get('convrot') else ''}, "
+                             "which this FunUI does not read yet.")
         elif not isinstance(old, nn.Linear):
             raise ValueError(f"{layer} is quantized but is not a Linear layer in the model.")
         elif fmt == "int8_tensorwise":
@@ -226,6 +247,8 @@ def install_quantized(model: nn.Module, state: Dict[str, torch.Tensor], device=N
                               f"{layer}.pre_quant_scale" in out,
                               bias_dtype=old.bias.dtype if old.bias is not None else torch.float32, device=where)
             out.pop(f"{layer}.input_scale", None)            # only used by 4-bit matrix units
+            if f"{layer}.weight_scale_2" in out:
+                out[f"{layer}.weight_scale_2"] = out[f"{layer}.weight_scale_2"].reshape(())
         else:
             raise ValueError(f"{layer} uses the weight format {fmt!r}, which this FunUI does not run yet.")
         setattr(parent, name, new)

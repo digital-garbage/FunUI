@@ -1193,11 +1193,7 @@ def load_h3_vae(sd, metadata=None, dtype=torch.float32, device="cpu", keep_store
     model, info, sd = create_h3_vae(sd, metadata)
     if keep_stored:
         model.load_state_dict({k: v.to(device=device) for k, v in sd.items()}, strict=True, assign=True)
-        for name, buf in list(model.named_buffers()):
-            if buf.device != torch.device(device):
-                *head, last = name.split(".")
-                owner = model.get_submodule(".".join(head)) if head else model
-                owner._buffers[last] = buf.to(device)
+        model.to(device)                                   # buffers the file does not hold
     else:
         model.load_state_dict(sd, strict=True)
         model = model.to(device=device, dtype=dtype)
