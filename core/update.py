@@ -313,6 +313,23 @@ def _requirements_file():
     return path if path.is_file() else REPO_ROOT / REQUIREMENTS
 
 
+def default_requirements(role: str) -> None:
+    """A process with no recorded install says what it is, so Update installs only its own list: the app alone
+    ("ui") never pulls torch, the backend alone ("backend") never pulls the app's. Installs that recorded a
+    list in install.json (and an explicit FUNUI_REQUIREMENTS) keep theirs."""
+    import json
+    import os
+    lists = {"ui": "requirements/ui.txt", "backend": "requirements/backend.txt"}
+    if os.environ.get("FUNUI_REQUIREMENTS") not in (None, "", *lists.values()):
+        return                                         # chosen by hand; another role's default (inherited) is replaced
+    try:
+        if json.loads((Path.home() / ".funui" / "install.json").read_text()).get("requirements"):
+            return
+    except (OSError, ValueError, AttributeError):
+        pass
+    os.environ["FUNUI_REQUIREMENTS"] = lists[role]
+
+
 def requirement_lines(path, seen=None):
     """Every line of a requirements file, with `-r other.txt` includes followed (once each)."""
     seen = set() if seen is None else seen
