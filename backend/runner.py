@@ -97,6 +97,16 @@ class JobContext:
     cache: Any = None
     hooks: Any = field(default_factory=RunHooks)
     stations: Any = None
+    extras: Any = None                     # loaded extra parts a module brings (a decode-only VAE), apart from the model
+
+    def extra(self, key, load, parts_of):
+        """A part a module loads beside the model, kept between jobs: `load()` makes it, `parts_of(obj)` names its
+        modules for the memory manager. Returns (obj, {part: memory name})."""
+        hit = self.extras.get(key)
+        if hit is None:
+            obj = load()
+            return obj, self.extras.add(key, obj, parts_of(obj))
+        return hit
 
     def join(self, station: str, **values) -> None:
         """The model's run reached `station`: the plan's modules for it run now, in plan order."""
@@ -132,6 +142,7 @@ class Runner:
         self.families = model_families()
         self.modules = feature_modules()
         self.cache = ModelCache(self.memory, limit=1)
+        self.extras = ModelCache(self.memory, limit=2)
 
     def dtype(self, manifest) -> torch.dtype:
         if self.device.type == "cpu":
@@ -165,7 +176,7 @@ class Runner:
         model_server = importlib.import_module(f"{package}.server")
         hooks = RunHooks()
         ctx = JobContext(job.id, self.memory, self.device, self.dtype(manifest), control, self.library, self.assets, self.cache,
-                         hooks=hooks, stations=stations)
+                         hooks=hooks, stations=stations, extras=self.extras)
         hooks.state.device, hooks.state.dtype = self.device, ctx.dtype
         self.memory.new_job()
         try:

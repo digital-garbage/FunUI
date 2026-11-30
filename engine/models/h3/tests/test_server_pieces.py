@@ -78,7 +78,7 @@ def test_run_takes_size_and_length_from_the_manifest(monkeypatch):
             seen["shapes"], seen["steps"] = shapes, len(sigmas) - 1
             return torch.zeros(shapes[0]), torch.zeros(shapes[1])
 
-        def decode(self, video, audio):
+        def decode(self, video, audio, decoder=None):
             return torch.zeros(22, 64, 96, 3), torch.zeros(2, 100)
 
     class Ctx:

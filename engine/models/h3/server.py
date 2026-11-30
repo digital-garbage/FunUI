@@ -109,6 +109,14 @@ class H3:
         """The parts a feature module may aim at, by their role, named as their files name their weights."""
         return {"denoiser": self.denoiser, "text_encoder": self.text_encoder}
 
+    def load_video_decoder(self, path):
+        """Another video VAE file, for the decode only: (vae, info). Works in the main VAE's dtype."""
+        dtype = next(self.video_vae.parameters()).dtype
+        vae, info = load_video_vae(path, dtype)
+        if info.kind not in ("video", "sol_video") or getattr(vae, "decoder", None) is None:
+            raise ValueError(f"{Path(path).name} has no video decoder that fits MiniMax H3.")
+        return vae, info
+
     def encode(self, prompt: str, precision: str = "fp32"):
         """fp32 matches ComfyUI exactly; bf16 and fp16 are faster and lighter, a little less exact.
         int8 files keep their int8 weights whatever is picked."""
@@ -140,10 +148,12 @@ class H3:
         v, a = S.unpack_latents(x.cpu(), shapes)
         return v, S.scale_audio(a, 1.0 / scale)
 
-    def decode(self, video, audio):
+    def decode(self, video, audio, decoder=None):
+        """`decoder`: (vae, info) of a decode-only VAE (Sol-H3-VAE, say) used instead of the main one."""
         from .vae import decode_latents
+        vae, info = decoder or (self.video_vae, self.video_info)
         with torch.no_grad():
-            frames = decode_latents(self.video_vae, self.video_info, video.to(next(self.video_vae.parameters()).device))
+            frames = decode_latents(vae, info, video.to(next(vae.parameters()).device))
             sound = self.audio_vae.decode(audio.float().to(next(self.audio_vae.parameters()).device))[0].clamp(-1, 1)
         return frames.reshape(-1, *frames.shape[-3:]).cpu(), sound.cpu()
 
@@ -243,9 +253,11 @@ def run(manifest, ctx) -> dict:
                                      hooks.stepper(before, after), ctx.device, wrap=hooks.wrap)
     ctx.check_cancel()
     ctx.memory.release(names["h3.dit"])
-    ctx.join("decode", model=model)
-    with ctx.memory.use(names["h3.vae"]), ctx.memory.use(names["h3.audio"]):
-        pictures, sound = model.decode(video, audio)
+    station = {"video_decoder": None, "video_decoder_part": None}      # a module may pick another decoder here
+    ctx.join("decode", model=model, values=station)
+    decoder_part = station["video_decoder_part"] or names["h3.vae"]
+    with ctx.memory.use(decoder_part), ctx.memory.use(names["h3.audio"]):
+        pictures, sound = model.decode(video, audio, decoder=station["video_decoder"])
     if not (torch.isfinite(pictures).all() and torch.isfinite(sound).all()):
         raise FloatingPointError("The decoders returned NaN or infinity.")
     pictures = pictures[:frames]
