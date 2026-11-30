@@ -267,7 +267,9 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
         try:
             return web.json_response(await off(lambda: session.conn._json("GET", "/api/log" + query)))
         except Exception as exc:  # noqa: BLE001  the reason is the answer
-            return web.json_response({"lines": [], "tones": [], "path": None, "detail": f"The backend did not give its log: {exc}"})
+            old = getattr(exc, "status", 0) == 404
+            why = "This backend is older than the app and has no log to give yet: update it (Settings > Updates)." if old else f"The backend did not give its log: {exc}"
+            return web.json_response({"lines": [], "tones": [], "path": None, "detail": why})
 
     @table.get(P + "/api/system")
     async def _system(_req):
