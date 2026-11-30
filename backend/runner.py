@@ -108,6 +108,11 @@ class JobContext:
             return obj, self.extras.add(key, obj, parts_of(obj))
         return hit
 
+    def note(self, source: str, text: str) -> None:
+        """A line for the job's log from the model's own run."""
+        if self.stations is not None:
+            self.stations.notes.append(f"{source}: {text}")
+
     def join(self, station: str, **values) -> None:
         """The model's run reached `station`: the plan's modules for it run now, in plan order."""
         if self.stations is not None:

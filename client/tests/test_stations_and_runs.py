@@ -162,3 +162,13 @@ def test_a_file_the_backend_lacks_is_said():
                                      {"prompt": {"text": "x"}, "module.lora": {"file_1": "gone.safetensors"}})
     answer = stations.plan(slots, caps)
     assert not answer["queueable"] and any("gone.safetensors" in r for r in answer["incomplete"])
+
+
+def test_mxfp8_is_offered_only_where_the_backend_runs_it():
+    files = [{"name": n, "kind": k, "sha256": c * 64} for n, k, c in (("dit", "denoiser", "b"), ("te", "text_encoder", "c"), ("vv", "vae", "d"))]
+    plain = dict(CAPS, models=CAPS["models"] + files)
+    assert "weights" not in stations.slots_for("h3", plain)[0]["inputs"]
+    fast = dict(plain, providers={"weights": ["stored", "mxfp8"]})
+    slots, _ = stations.apply_inputs(stations.slots_for("h3", fast), {"prompt": {"text": "x"}, "model": {"weights": "mxfp8"}})
+    assert stations.plan(slots, fast)["prompt"]["model"]["weights"] == "mxfp8"
+    assert "weights" not in stations.slots_for("sd15", fast)[0]["inputs"]

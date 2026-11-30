@@ -83,16 +83,36 @@ def load_audio_vae(path):
     return load_h3_audio_vae(weights.mapped(path))
 
 
+# MXFP8 recipe, from NVIDIA's Sol-H3 (arXiv 2609.35110) as v5 used it: the attention and MLP projections of the
+# middle blocks only; the first two blocks, the last three, modulation, embeddings, the output layer and the text
+# refiner stay as stored (plain low-precision weights everywhere gave NaN sound).
+MX_KEEP_FIRST, MX_KEEP_LAST = 2, 3
+WEIGHTS = ("stored", "mxfp8")
+
+
+def mxfp8_denoiser(denoiser, device=None) -> str:
+    from backend.quant import to_mxfp8
+    count = len(denoiser.blocks)
+    names = [f"blocks.{i}.{part}" for i in range(MX_KEEP_FIRST, count - MX_KEEP_LAST)
+             for part in ("attn.qkv_proj", "attn.out_proj", "mlp.fc1", "mlp.fc2")]
+    done, left = to_mxfp8(denoiser, names, device=device)
+    if not done:
+        return "mxfp8: nothing to convert (the file is already quantized, or has too few blocks); loaded as stored"
+    return (f"mxfp8: {done} layers in blocks {MX_KEEP_FIRST}-{count - MX_KEEP_LAST - 1} stored as MXFP8"
+            + (f"; {left} left as they were (already quantized, or width not a multiple of 32)" if left else ""))
+
+
 class H3:
     """The four parts, read from their files. Only small pieces are copied into memory (the
     denoiser's few bf16 layers as float32, the audio decoder); everything big stays file-backed,
     so the system can drop and re-read it when memory is short."""
 
-    def __init__(self, files: Dict[str, Path], dtype=torch.float32):
+    def __init__(self, files: Dict[str, Path], dtype=torch.float32, weights: str = "stored", device=None):
         from .tokenizer import H3Tokenizer
         self.text_encoder = load_text_encoder(files["text_encoder"])
         self.tokenizer = H3Tokenizer()
         self.denoiser = load_denoiser(files["denoiser"], dtype)
+        self.weights_note = mxfp8_denoiser(self.denoiser, device) if weights == "mxfp8" else ""
         # the video decoder works in float32 on a CPU and fp16 on a GPU, as ComfyUI picks
         self.video_vae, self.video_info = load_video_vae(
             files["video_vae"], torch.float32 if dtype == torch.float32 else torch.float16)
@@ -221,12 +241,22 @@ def run(manifest, ctx) -> dict:
     ffmpeg_path()
     settings = sampling_settings(manifest)
     files = manifest["model"]["files"]
+    weights = manifest["model"].get("weights", "stored")
+    if weights not in WEIGHTS:
+        raise ValueError(f"MiniMax H3 weights are {' or '.join(WEIGHTS)}; {weights!r} is not one of them.")
+    if weights == "mxfp8":
+        from backend.quant import mxfp8_fast
+        if not mxfp8_fast(ctx.device):
+            raise ValueError(f"MXFP8 needs an NVIDIA card of the Blackwell generation (RTX 50 series, B200); "
+                             f"this backend runs on {ctx.device}. Pick weights as stored.")
     shas = {part: files[part]["sha256"] for part in ("denoiser", "text_encoder", "video_vae", "audio_vae")}
-    key = ("h3", tuple(sorted(shas.items())), str(ctx.dtype))
+    key = ("h3", tuple(sorted(shas.items())), str(ctx.dtype), weights)
     hit = ctx.cache.get(key)
     if hit is None:
         dtype = torch.float32 if ctx.device.type == "cpu" else ctx.dtype
-        model = H3({p: ctx.model_file(s) for p, s in shas.items()}, dtype=dtype)
+        model = H3({p: ctx.model_file(s) for p, s in shas.items()}, dtype=dtype, weights=weights, device=ctx.device)
+        if model.weights_note:
+            ctx.note("MiniMax H3", model.weights_note)
         names = ctx.cache.add(key, model, model.parts(), stream={"h3.dit": "blocks", "h3.text": "model.layers"})
     else:
         model, names = hit

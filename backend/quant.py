@@ -12,6 +12,12 @@ the tensor has one float scale on top. An optional `pre_quant_scale` (AWQ smooth
 multiplies the input first. Without a 4-bit matrix unit the weight is unpacked to
 floats per call ("full precision matrix mult"), which is also what the file asks for.
 
+mxfp8: fp8 (E4M3) weights in blocks of 32 along each row, each block with a power-of-two scale (E8M0),
+stored in the cuBLAS tiled layout. On a Blackwell card (compute 10.0 and up) the input is cut the same way
+and the product runs on the FP8 tensor cores (torch scaled_mm, block-wise 1x32); elsewhere both sides are
+turned back into floats first, which gives the same numbers, slowly. FunUI can also make these weights from
+an ordinary file at load (`to_mxfp8`), as v5 did following NVIDIA's Sol-H3 recipe.
+
 int8 embeddings: rows of int8 with one scale per row; only the looked-up rows are
 turned back into floats.
 
@@ -206,6 +212,126 @@ class Int8Embedding(nn.Module):
         return out.to(out_dtype or torch.float32)
 
 
+# --- mxfp8 ---------------------------------------------------------------------------------------------------------
+
+MX_BLOCK = 32
+F8_MAX = 448.0
+E8M0_BIAS = 127
+
+
+def block_scales(table: torch.Tensor) -> torch.Tensor:
+    """Scales [rows, cols] into the cuBLAS tiled layout (128-row by 4-column tiles), zero padded."""
+    rows, cols = table.shape
+    rb, cb = _ceil(rows, 128), _ceil(cols, 4)
+    padded = table.new_zeros(rb * 128, cb * 4)
+    padded[:rows, :cols] = table
+    tiles = padded.view(rb, 128, cb, 4).permute(0, 2, 1, 3)
+    return tiles.reshape(-1, 4, 32, 4).transpose(1, 2).reshape(rb * 128, cb * 4)
+
+
+def e8m0_to_float(e: torch.Tensor) -> torch.Tensor:
+    biased = e.view(torch.uint8).to(torch.int32)
+    out = (biased << 23).view(torch.float32)
+    return torch.where(biased == 0, torch.zeros_like(out), out)
+
+
+def quantize_mxfp8(x: torch.Tensor):
+    """[M, K] float -> (fp8 data [M', K'], E8M0 scales in the tiled layout), padded to multiples of 32 as
+    comfy-kitchen's quantize_mxfp8 does (same rounding: the scale is rounded up to a power of two)."""
+    rows, cols = x.shape
+    pr, pc = _ceil(rows, 32) * 32, _ceil(cols, 32) * 32
+    if (pr, pc) != (rows, cols):
+        x = F.pad(x, (0, pc - cols, 0, pr - rows))
+    blocks = x.reshape(pr, pc // MX_BLOCK, MX_BLOCK)
+    top = blocks.abs().amax(dim=-1)
+    need = (top.float() / F8_MAX).clamp(min=2.0 ** -127)
+    exp = (torch.ceil(torch.log2(need)).to(torch.int32) + E8M0_BIAS).clamp(0, 254).to(torch.uint8)
+    scale = e8m0_to_float(exp)
+    zero = top == 0
+    scale = torch.where(zero, torch.ones_like(scale), scale)
+    data = (blocks.float() / scale.unsqueeze(-1))
+    data = torch.where(zero.unsqueeze(-1), torch.zeros_like(data), data).clamp(-F8_MAX, F8_MAX)
+    exp = torch.where(zero, torch.zeros_like(exp), exp)
+    return data.reshape(pr, pc).to(torch.float8_e4m3fn), block_scales(exp).view(torch.float8_e8m0fnu)
+
+
+def dequantize_mxfp8(data: torch.Tensor, scales: torch.Tensor, dtype=torch.float32) -> torch.Tensor:
+    rows, cols = data.shape
+    table = e8m0_to_float(unblock_scales(scales.view(torch.uint8), rows, cols // MX_BLOCK))
+    return (data.float().reshape(rows, cols // MX_BLOCK, MX_BLOCK) * table.unsqueeze(-1)).reshape(rows, cols).to(dtype)
+
+
+def mxfp8_fast(device) -> bool:
+    """True where the FP8 tensor cores take block-scaled matmuls: NVIDIA compute 10.0+ and torch with scaled_mm."""
+    device = torch.device(device)
+    return (device.type == "cuda" and hasattr(F, "scaled_mm") and torch.cuda.is_available()
+            and torch.cuda.get_device_properties(device).major >= 10)
+
+
+class MXFP8Linear(nn.Module):
+    """A Linear whose weight is mxfp8 (padded to multiples of 32). The input is cut to mxfp8 too, as ComfyUI does."""
+
+    def __init__(self, in_features: int, out_features: int, bias: bool, bias_dtype=torch.float32,
+                 out_dtype=torch.bfloat16, device=None):
+        super().__init__()
+        self.in_features, self.out_features = in_features, out_features
+        pr, pc = _ceil(out_features, 32) * 32, _ceil(in_features, 32) * 32
+        self.register_buffer("weight", torch.empty(pr, pc, dtype=torch.float8_e4m3fn, device=device))
+        self.register_buffer("weight_scale", torch.empty(_ceil(pr, 128) * 128, _ceil(pc // 32, 4) * 4,
+                                                         dtype=torch.float8_e8m0fnu, device=device))
+        self.bias = nn.Parameter(torch.empty(out_features, dtype=bias_dtype, device=device), requires_grad=False) if bias else None
+        self.out_dtype = out_dtype
+
+    @classmethod
+    def from_linear(cls, old: nn.Linear, device=None) -> "MXFP8Linear":
+        w = old.weight.detach()
+        where = device if device is not None else w.device
+        new = cls(old.in_features, old.out_features, old.bias is not None,
+                  bias_dtype=old.bias.dtype if old.bias is not None else torch.float32,
+                  out_dtype=w.dtype if w.dtype in (torch.bfloat16, torch.float16) else torch.bfloat16, device="meta")
+        data, scales = quantize_mxfp8(w.to(where))
+        new.weight, new.weight_scale = data.to(w.device), scales.to(w.device)
+        if old.bias is not None:
+            new.bias = nn.Parameter(old.bias.detach().clone(), requires_grad=False)
+        return new
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        shape = x.shape
+        h = x.reshape(-1, shape[-1])
+        rows = h.shape[0]
+        qx, sx = quantize_mxfp8(h)
+        bias = None if self.bias is None else self.bias
+        if mxfp8_fast(x.device):
+            y = F.scaled_mm(qx, self.weight.t(), scale_a=sx, scale_recipe_a=F.ScalingType.BlockWise1x32,
+                            scale_b=self.weight_scale, scale_recipe_b=F.ScalingType.BlockWise1x32,
+                            swizzle_a=F.SwizzleType.SWIZZLE_32_4_4, swizzle_b=F.SwizzleType.SWIZZLE_32_4_4,
+                            output_dtype=self.out_dtype)
+            y = y[:rows, : self.out_features]
+            if bias is not None:
+                y = y + bias.to(y.dtype)
+        else:
+            dtype = torch.float32 if x.device.type == "cpu" else self.out_dtype
+            a = dequantize_mxfp8(qx, sx, dtype)[:rows, : self.in_features]
+            w = dequantize_mxfp8(self.weight, self.weight_scale, dtype)[: self.out_features, : self.in_features]
+            y = F.linear(a, w, None if bias is None else bias.to(dtype))
+        return y.reshape(*shape[:-1], self.out_features).to(x.dtype)
+
+
+def to_mxfp8(model: nn.Module, names, device=None):
+    """Swap the named Linear layers for mxfp8 ones made from their weights. -> (converted, left out: width not a
+    multiple of 32 or not float). `device`: where the rounding is done (a GPU is much faster), not where it stays."""
+    done, odd = 0, 0
+    for name in names:
+        parent, attr = _parent(model, name)
+        old = getattr(parent, attr)
+        if not isinstance(old, nn.Linear) or not old.weight.dtype.is_floating_point or old.in_features % MX_BLOCK:
+            odd += 1
+            continue
+        setattr(parent, attr, MXFP8Linear.from_linear(old, device=device))
+        done += 1
+    return done, odd
+
+
 def _parent(model: nn.Module, path: str):
     *head, last = path.split(".")
     for piece in head:
@@ -254,6 +380,9 @@ def install_quantized(model: nn.Module, state: Dict[str, torch.Tensor], device=N
             out.pop(f"{layer}.input_scale", None)            # only used by 4-bit matrix units
             if f"{layer}.weight_scale_2" in out:
                 out[f"{layer}.weight_scale_2"] = out[f"{layer}.weight_scale_2"].reshape(())
+        elif fmt == "mxfp8":
+            new = MXFP8Linear(old.in_features, old.out_features, old.bias is not None,
+                              bias_dtype=old.bias.dtype if old.bias is not None else torch.float32, device=where)
         else:
             raise ValueError(f"{layer} uses the weight format {fmt!r}, which this FunUI does not run yet.")
         setattr(parent, name, new)

@@ -64,7 +64,8 @@ def test_run_takes_size_and_length_from_the_manifest(monkeypatch):
         sampling = S.ModelSamplingAV()
         audio_vae = types.SimpleNamespace(sample_rate=32000)
 
-        def __init__(self, files, dtype):
+        def __init__(self, files, dtype, weights="stored", device=None):
+            self.weights_note = ""
             seen["dtype"] = dtype
 
         def parts(self):
@@ -91,6 +92,7 @@ def test_run_takes_size_and_length_from_the_manifest(monkeypatch):
         progress = staticmethod(lambda d, t: None)
         save = staticmethod(lambda data, kind: kind)
         join = staticmethod(lambda station, **values: None)
+        note = staticmethod(lambda source, text: None)
 
         def __init__(self):
             from backend.hooks import RunHooks
@@ -115,3 +117,40 @@ def test_run_takes_size_and_length_from_the_manifest(monkeypatch):
     monkeypatch.setattr(server, "_host_memory", lambda: 4 << 30)
     with pytest.raises(ValueError, match="shorter or smaller"):
         server.run(dict(m, size={"width": 2048, "height": 2048, "length": 124, "fps": 24}), Ctx())
+
+
+def test_mxfp8_follows_the_recipe_and_matches_comfy_kitchen_rounding():
+    """The middle blocks' projections become MXFP8; their output equals x and W both rounded to MXFP8."""
+    from backend import quant as Q
+    from engine.models.h3.server import mxfp8_denoiser
+
+    class Block(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.attn = torch.nn.Module()
+            self.attn.qkv_proj, self.attn.out_proj = torch.nn.Linear(64, 96, bias=False), torch.nn.Linear(32, 64, bias=False)
+            self.mlp = torch.nn.Module()
+            self.mlp.fc1, self.mlp.fc2 = torch.nn.Linear(64, 128, bias=False), torch.nn.Linear(64, 64, bias=False)
+
+    den = torch.nn.Module()
+    den.blocks = torch.nn.ModuleList([Block() for _ in range(7)])
+    plain = den.blocks[3].mlp.fc1.weight.detach().clone()
+    note = mxfp8_denoiser(den)
+    kinds = [type(b.attn.qkv_proj).__name__ for b in den.blocks]
+    assert kinds == ["Linear", "Linear", "MXFP8Linear", "MXFP8Linear", "Linear", "Linear", "Linear"] and "8 layers in blocks 2-3" in note
+    x = torch.randn(5, 64)
+    qx, sx = Q.quantize_mxfp8(x)
+    qw, sw = Q.quantize_mxfp8(plain)
+    want = x.new_tensor(Q.dequantize_mxfp8(qx, sx)[:5]) @ Q.dequantize_mxfp8(qw, sw).T
+    assert torch.allclose(den.blocks[3].mlp.fc1(x), want, atol=1e-5)
+    assert (den.blocks[3].mlp.fc1(x) - x @ plain.T).abs().max() < 0.1 * (x @ plain.T).abs().max()
+
+
+def test_quantize_mxfp8_is_bit_equal_to_comfy_kitchen():
+    eager = pytest.importorskip("comfy_kitchen.backends.eager.quantization")
+    from backend import quant as Q
+    for shape in ((64, 96), (70, 100)):
+        x = torch.randn(*shape, generator=torch.Generator().manual_seed(1)).to(torch.bfloat16) * 3
+        a, sa = Q.quantize_mxfp8(x)
+        b, sb = eager.quantize_mxfp8(x, pad_32x=True)
+        assert torch.equal(a.view(torch.uint8), b.view(torch.uint8)) and torch.equal(sa.view(torch.uint8), sb.view(torch.uint8))
