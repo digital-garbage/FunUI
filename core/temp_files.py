@@ -123,6 +123,11 @@ def delete(filename, subfolder="", where: str = "output") -> dict:
         inside = False
     if not inside:
         return {"deleted": False, "detail": "That file is not in this folder."}
+    if where != "output" and os.path.basename(filename).startswith(WORKING):
+        return {"deleted": False, "detail": "That is a working file of FunUI, not one of yours."}
+    link = os.path.join(base, subfolder if isinstance(subfolder, str) else "", os.path.basename(filename))
+    if os.path.islink(link) and os.path.commonpath((os.path.realpath(os.path.dirname(link)), base)) == base:
+        full = link                                       # a link in the folder is removed, never what it points at
     try:
         os.remove(full)
     except FileNotFoundError:

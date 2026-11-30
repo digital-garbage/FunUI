@@ -28,7 +28,7 @@ from . import config
 #: itself enforces, and the first `asyncio.to_thread` wrapped around a big
 #: upload (core/routes.py already does this for other slow I/O) turns two
 #: concurrent writers into a lost update or a crash on the shared tmp file.
-_LOCK = threading.Lock()
+_LOCK = threading.RLock()                 # re-entered by the list made again from the files
 
 _ID = re.compile(r"\A[0-9a-f]{12}\Z")
 
@@ -77,13 +77,17 @@ def _index_path() -> Path:
 
 
 def _rebuild_index() -> list[dict]:
-    """The list as the files in the folder say it: what the bin holds when its index cannot be read (names are the files' own, notes are lost)."""
+    """The list as the files in the folder say it: what the bin holds when its index is gone or cannot be read (names are the files' own, notes are lost).
+    A file with nothing in it, or one written in the last few seconds (an upload on its way), is not taken."""
     out = []
     for f in sorted(_dir().iterdir()):
         ext = f.suffix.lower()
         if not f.is_file() or not is_id(f.stem) or ext not in ALLOWED_EXT:
             continue
-        entry = {"id": f.stem, "name": f.name, "filename": f.name, "kind": _kind(ext), "size": f.stat().st_size, "added": f.stat().st_mtime}
+        st = f.stat()
+        if st.st_size == 0 or time.time() - st.st_mtime < 5:
+            continue
+        entry = {"id": f.stem, "name": f.name, "filename": f.name, "kind": _kind(ext), "size": st.st_size, "added": st.st_mtime}
         if entry["kind"] == "video":
             entry["sound"] = _has_sound(f)
         if entry["kind"] in ("image", "video"):
@@ -92,36 +96,53 @@ def _rebuild_index() -> list[dict]:
     return out
 
 
+def _read_index(p):
+    """-> the list, or None when it is not a list. A file that cannot be read raises OSError (twice, so one locked moment does not count)."""
+    for attempt in (0, 1):
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            return data if isinstance(data, list) else None
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return None
+        except OSError:
+            if attempt:
+                raise
+            time.sleep(0.05)
+
+
 def _load_index() -> list[dict]:
     p = _index_path()
-    if not p.exists():
-        return []
-    try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-        if not isinstance(data, list):
-            raise ValueError("the media list is not a list")
-        return data
-    except (json.JSONDecodeError, OSError, UnicodeDecodeError, ValueError):
-        pass
-    kept = ""
-    try:                                               # what is there is kept beside the new list, never overwritten (a second time under a new name)
-        n = 0
-        broken = p.with_name("index.json.broken")
-        while broken.exists():
-            n += 1
-            broken = p.with_name(f"index.json.broken{n}")
-        shutil.copyfile(p, broken)
-        kept = f" A copy of the unreadable file was kept as {broken.name} in the media folder."
-    except OSError:
-        pass
-    from . import log
-    items = _rebuild_index()
-    log.alert("Media bin", f"The media list could not be read, so it was made again from the files in the folder ({len(items)} found); names given in the bin are the files' own now.{kept}")
-    try:
-        _save_index(items)                              # so the same unreadable file is not met, copied and counted again by every call
-    except OSError:
-        pass
-    return items
+    if p.exists():
+        data = _read_index(p)
+        if data is not None:
+            return data
+    with _LOCK:                                        # the same list is not made, copied and counted twice by two calls at once
+        data = _read_index(p) if p.exists() else None
+        if data is not None:
+            return data
+        from . import log
+        kept = ""
+        if p.exists():
+            try:                                       # what is there is kept beside the new list, never overwritten (a second time under a new name)
+                n = 0
+                broken = p.with_name("index.json.broken")
+                while broken.exists():
+                    n += 1
+                    broken = p.with_name(f"index.json.broken{n}")
+                shutil.copyfile(p, broken)
+                kept = f" A copy of the unreadable file was kept as {broken.name} in the media folder."
+            except OSError:
+                kept = " The unreadable file could not be copied, so it was left as it is until the next save."
+        items = _rebuild_index()
+        if not p.exists() and not items:
+            return []
+        log.alert("Media bin", f"The media list was {'unreadable' if p.exists() else 'missing'}, so it was made again from the files in the folder ({len(items)} found); "
+                               f"names and notes given in the bin are the files' own now. Files from the media chain of a running render are not part of it.{kept}")
+        try:
+            _save_index(items)
+        except OSError:
+            pass
+        return items
 
 
 def _save_index(items: list[dict]) -> None:

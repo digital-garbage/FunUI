@@ -285,7 +285,7 @@ async def _mirror_media(body: bytes, session, base: str) -> None:
             continue
         form = aiohttp.FormData()
         form.add_field("id", mid)
-        form.add_field("file", await asyncio.to_thread(path.read_bytes), filename=item.get("name") or path.name)
+        form.add_field("file", await asyncio.to_thread(path.read_bytes), filename=item.get("filename") or path.name)
         async with session.post(base + P + "/api/mirror/media", data=form) as r:
             if r.status == 200:
                 if attempt == Conn.attempt:                 # a copy that finished after a disconnect says nothing on the next machine

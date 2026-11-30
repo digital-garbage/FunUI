@@ -34,3 +34,14 @@ def test_the_generated_list_shows_results_and_not_the_apps_own_working_copies(mo
         (tmp_path / name).write_bytes(b"x")
     monkeypatch.setattr(temp_files, "temp_dir", lambda: str(tmp_path))
     assert sorted(f["filename"] for f in temp_files.listing(where="temp")["files"]) == ["FunUI_00001_3fa94c1e.mp4", "FunUI_00001_3fa94c1e_rtx_high.mp4"]
+
+
+def test_deleting_a_link_in_the_folder_removes_the_link_not_the_file_it_points_at(monkeypatch, tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    real, alias = out / "render.mp4", out / "alias.mp4"
+    real.write_bytes(b"x")
+    alias.symlink_to(real)
+    monkeypatch.setattr(temp_files, "output_dir", lambda: str(out))
+    assert temp_files.delete("alias.mp4", "", "output") == {"deleted": True}
+    assert real.exists() and not alias.is_symlink()

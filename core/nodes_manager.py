@@ -223,6 +223,10 @@ def update(name: str) -> dict:
 def remove(name: str) -> dict:
     """Delete a pack's directory. Irreversible, so `node_dir` is the whole safety story."""
     path = node_dir(name)
+    link = custom_nodes_root() / str(name).strip()
+    if link.is_symlink():                                  # a link to another pack is removed alone, never the pack it points at
+        link.unlink()
+        return {"name": name, "removed": True, "path": str(link)}
     shutil.rmtree(path)
     return {"name": name, "removed": True, "path": str(path)}
 

@@ -412,12 +412,50 @@ def test_a_picture_keeps_its_size_for_the_aspect_ratio_macro(store):
     assert (entry["width"], entry["height"]) == (0, 0)             # unreadable: no size, never an error
 
 
+def _aged(store, name, seconds=60):
+    import os
+    import time
+    t = time.time() - seconds
+    os.utime(store / name, (t, t))
+
+
 def test_an_unreadable_index_is_kept_and_the_list_is_made_again_from_the_files(store):
     first = media.save_upload("a.png", b"\x89PNG one")
+    _aged(store, first["filename"])
     (store / "index.json").write_text('[{"id": "cut off')
     media.save_upload("b.png", b"\x89PNG two")
     assert (store / "index.json.broken").read_text().startswith('[{"id": "cut off')
     names = sorted(m["name"] for m in media.listing())
     assert names == sorted([first["filename"], "b.png"]) and media.path_for(first["id"]) is not None
+    for m in media.listing():
+        _aged(store, m["filename"])
     (store / "index.json").write_text('{"items": []}')                  # valid JSON of the wrong shape is the same
     assert len(media.listing()) == 2 and (store / "index.json.broken1").exists()
+
+
+def test_a_missing_index_is_made_again_and_empty_or_new_files_are_not_taken(store):
+    keep = media.save_upload("a.png", b"\x89PNG one")
+    empty = store / "aaaaaaaaaaaa.png"
+    empty.write_bytes(b"")
+    fresh = store / "bbbbbbbbbbbb.png"
+    fresh.write_bytes(b"\x89PNG on its way")                             # an upload being written
+    for f in (keep["filename"], "aaaaaaaaaaaa.png"):
+        _aged(store, f)
+    (store / "index.json").unlink()
+    assert [m["id"] for m in media.listing()] == [keep["id"]]
+
+
+def test_a_read_that_fails_for_a_moment_does_not_rewrite_the_list(store, monkeypatch):
+    media.save_upload("a.png", b"\x89PNG one")
+    before = (store / "index.json").read_text()
+    real = type(store / "x").read_text
+
+    def locked(self, *a, **k):
+        if self.name == "index.json":
+            raise PermissionError("locked")
+        return real(self, *a, **k)
+    monkeypatch.setattr(type(store / "x"), "read_text", locked)
+    with pytest.raises(OSError):
+        media.listing()
+    monkeypatch.undo()
+    assert (store / "index.json").read_text() == before and not (store / "index.json.broken").exists()

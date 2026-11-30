@@ -29,3 +29,12 @@ def test_manager_folder_case_does_not_matter(tmp_path, monkeypatch):
     (tmp_path / "comfyui-manager" / "extension-node-map.json").write_text(json.dumps({"https://github.com/a/p": [["N"], {}]}))
     monkeypatch.setattr(nodes_manager, "custom_nodes_root", lambda: tmp_path)
     assert nodes_manager.providers(["N"])["providers"]["N"] == "https://github.com/a/p"
+
+
+def test_removing_a_link_to_another_pack_removes_the_link_alone(monkeypatch, tmp_path):
+    (tmp_path / "b_pack").mkdir()
+    (tmp_path / "b_pack" / "x.py").write_text("x")
+    (tmp_path / "a_pack").symlink_to(tmp_path / "b_pack")
+    monkeypatch.setattr(nodes_manager, "custom_nodes_root", lambda: tmp_path)
+    nodes_manager.remove("a_pack")
+    assert (tmp_path / "b_pack" / "x.py").exists() and not (tmp_path / "a_pack").is_symlink()

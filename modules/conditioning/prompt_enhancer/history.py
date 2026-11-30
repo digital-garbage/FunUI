@@ -26,21 +26,33 @@ def load(runs, convos, keep):
         data = json.loads(FILE.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return
-    except (OSError, ValueError) as exc:
+    except OSError as exc:
         log.warning("FunUI Prompt enhancer", f"the chat history could not be read ({exc}); it starts empty")
         return
-    if not isinstance(data, dict) or not isinstance(data.get("runs", []), list) or not isinstance(data.get("convos") or {}, dict):
+    except ValueError as exc:
+        data, why = None, str(exc)
+    else:
+        why = "it is not in the expected form"
+        if not isinstance(data, dict) or not isinstance(data.get("runs", []), list) or not isinstance(data.get("convos") or {}, dict):
+            data = None
+    if data is None:
+        n = 0
+        kept = FILE.with_name(FILE.name + ".broken")
+        while kept.exists():
+            n += 1
+            kept = FILE.with_name(f"{FILE.name}.broken{n}")
         try:
-            os.replace(FILE, FILE.with_name(FILE.name + ".broken"))          # the next save would write over it: it is kept
+            os.replace(FILE, kept)                     # the next save would write over it: it is kept, under a new name each time
+            where = f"; the file was kept as {kept.name}"
         except OSError:
-            pass
-        log.warning("FunUI Prompt enhancer", "the chat history file is not in the expected form; it was kept as a .broken copy and the history starts empty")
+            where = ""
+        log.warning("FunUI Prompt enhancer", f"the chat history could not be used ({why}){where}; it starts empty")
         return
     runs.extend(r for r in data.get("runs", []) if isinstance(r, dict))
     for key, state in (data.get("convos") or {}).items():
         if isinstance(state, dict):
             convos[key] = {"summary": str(state.get("summary") or ""), "turns": collections.deque((t for t in (state.get("turns") if isinstance(state.get("turns"), list) else []) if isinstance(t, dict)), maxlen=keep),
-                           "seen": set(state.get("seen") if isinstance(state.get("seen"), list) else [])}
+                           "seen": {x for x in (state.get("seen") if isinstance(state.get("seen"), list) else []) if isinstance(x, (str, int))}}
 
 
 def save(runs, convos):
