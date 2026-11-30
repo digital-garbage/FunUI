@@ -35,63 +35,39 @@ export function clientId() {
   return fresh;
 }
 
-/** ComfyUI's socket, on whatever origin served this page. */
+/** The app server's run events, on whatever origin served this page. */
 export function connect(id) {
   const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
-  return openSocket(`${scheme}//${window.location.host}/ws?clientId=${encodeURIComponent(id)}`);
+  return openSocket(`${scheme}//${window.location.host}/fun/api/run/events?clientId=${encodeURIComponent(id)}`);
 }
 
 /**
  * What this browser already has in the queue: {promptId, running}, or null.
  *
- * Asked of ComfyUI's own queue rather than remembered locally: a run this page
- * queued may have finished, been cancelled, or been dequeued while the page was
- * gone, and a remembered id would reattach the UI to a run that no longer
- * exists.
+ * Asked of the queue rather than remembered locally: a run this page queued
+ * may have finished, been cancelled, or been dropped while the page was gone,
+ * and a remembered id would reattach the UI to a run that no longer exists.
  *
- * BOTH halves. `/queue` answers with `queue_running` and `queue_pending`, and a
- * job sits in the second one from the moment /prompt returns until the worker
- * picks it up -- always briefly, and for as long as it takes whenever something
- * is running ahead of it. Reading only the running half meant a reload in that
- * window found nothing, handed Generate back, and let the user queue the same
- * job twice: the first copy then ran unnamed, its messages failing the id check,
- * burning time while the UI narrated the second.
- *
- * Items in both are [number, prompt_id, prompt, extra_data, outputs], and
- * extra_data carries the client_id ComfyUI was given when the run was queued.
+ * BOTH halves, running and waiting: a reload while a run waits its turn must
+ * find it too, or Generate comes back and the same job is queued twice.
  */
 export async function queuedFor(id, { fetch: doFetch = globalThis.fetch, base = "" } = {}) {
   let response;
   try {
-    response = await doFetch(`${base}/queue`);
+    response = await doFetch(`${base}/fun/api/run/queue`);
   } catch {
     return null;                                 // no queue reachable: nothing to reattach to
   }
   if (!response.ok) return null;
 
   const body = await response.json().catch(() => ({}));
-  // Running first: if this browser somehow has both, the one under way is the
-  // one worth showing. Which half it came from is returned as well, because a
-  // job waiting its turn is not a job in progress, and telling the user it is
-  // working when nothing is happening yet is a small lie the UI does not need
-  // to tell.
-  for (const [half, running] of [[body.queue_running, true], [body.queue_pending, false]]) {
+  for (const [half, running] of [[body.running, true], [body.pending, false]]) {
     for (const item of half || []) {
-      if (!Array.isArray(item) || item.length < 4) continue;
-      const [, promptId, , extra] = item;
-      if (extra && extra.client_id === id && promptId) {
-        // Where the run belongs, if it said so when queued -- carried through
-        // so a reload mid-generation can still land the result on its scene
-        // instead of just knowing a run is going. `sceneIds` (plural) is
-        // separate: a run covering more than one scene (no chain sampler to
-        // split it into several /prompt calls) still needs the FIRST id for
-        // the single-scalar attribution every existing caller reads, but
-        // reattach needs the whole list or every scene past the first
-        // silently gets no result recorded on reload.
-        return { promptId, running, sceneId: extra.funui_scene_id || null,
-                 sceneIds: Array.isArray(extra.funui_scene_ids) ? extra.funui_scene_ids : [],
-                 projectId: extra.funui_project_id || null };
-      }
+      if (!item || item.client !== id || !item.id) continue;
+      const extra = item.extra || {};
+      return { promptId: item.id, running, sceneId: extra.funui_scene_id || null,
+               sceneIds: Array.isArray(extra.funui_scene_ids) ? extra.funui_scene_ids : [],
+               projectId: extra.funui_project_id || null };
     }
   }
   return null;
@@ -104,30 +80,25 @@ export async function queuedFor(id, { fetch: doFetch = globalThis.fetch, base = 
  * Only ids seen on this page's own socket are ever asked about, so nothing here
  * can resurrect a result from an hour ago: a run that ended while the page was
  * loading is the case this exists for, and it is indistinguishable from a lost
- * result without it. A history entry's `prompt` is
- * [number, prompt_id, prompt, extra_data, outputs].
+ * result without it.
  */
 export async function finishedFor(id, candidates,
     { fetch: doFetch = globalThis.fetch, base = "", onFound } = {}) {
-  for (const promptId of [...(candidates || [])].reverse()) {
+  for (const runId of [...(candidates || [])].reverse()) {
     let response;
     try {
-      response = await doFetch(`${base}/history/${encodeURIComponent(promptId)}`);
+      response = await doFetch(`${base}/fun/api/run/${encodeURIComponent(runId)}`);
     } catch {
-      return null;                               // no history reachable
+      return null;                               // nothing reachable
     }
     if (!response.ok) continue;
 
-    const body = await response.json().catch(() => ({}));
-    const entry = body && body[promptId];
-    const prompt = entry && entry.prompt;
-    if (Array.isArray(prompt) && prompt.length > 3 && prompt[3]
-        && prompt[3].client_id === id) {
-      // `onFound` hands back the extra_data this run was queued with, without
-      // changing what this function returns everywhere else it is called --
-      // where the run belongs is the reattach path's business, not this one's.
-      if (onFound) onFound(prompt[3]);
-      return promptId;
+    const run = await response.json().catch(() => ({}));
+    if (run && run.client === id) {
+      // `onFound` hands back what the run was queued with, without changing
+      // what this function returns everywhere else it is called.
+      if (onFound) onFound({ ...(run.extra || {}), client_id: id });
+      return runId;
     }
   }
   return null;

@@ -1,11 +1,11 @@
 // A generation, from Generate to a picture on screen.
 //
-// ComfyUI's own queue and its own socket, not a second one alongside them.
-// FunUI has no queue of its own and must not grow one: two things tracking
-// what is running is two things that can disagree, and the one the user
-// believes is whichever spoke last. So this speaks to /prompt, /interrupt and
-// /ws exactly as any ComfyUI client does, and holds only what the UI needs to
-// draw -- which is a view of the server's state and never a copy of it.
+// The backend's queue is the one record of what runs, not a second one beside
+// it: two things tracking what is running is two things that can disagree. The
+// app sends a frozen request to /fun/api/run, hears about it on
+// /fun/api/run/events, and holds only what it needs to draw -- a view of the
+// backend's state, never a copy of it. Results arrive already kept on this
+// computer, so showing them never waits on the network.
 //
 // Everything the outside world provides is injected: `fetch`, `connect`, the
 // client id. A run can then be driven end to end in a test without a server,
@@ -26,7 +26,7 @@ export const LOST = "lost";           // dropped, and trying again
 /** How long to wait before the next attempt: 1s, 2s, 4s ... capped at 30. */
 export const backoff = (attempt) => Math.min(30_000, 1000 * 2 ** Math.max(0, attempt));
 
-/** Where ComfyUI serves a produced file from. */
+/** Where a produced file is served from, on this computer. */
 export function viewUrl(image, base = "") {
   const q = new URLSearchParams({
     filename: image.filename || "",
@@ -48,7 +48,7 @@ export function createRun({
     error: null, node: null,
     // A question the prompt enhancer asks before it rewrites ({id, question}), while the run waits for the answer.
     briefing: null,
-    // Whether this page can still hear ComfyUI at all. Part of the run state
+    // Whether this page can still hear the app's server at all. Part of the run state
     // rather than a second thing to subscribe to: one state object is what
     // stops two parts of the UI disagreeing about what is happening.
     connection: OFFLINE,
@@ -63,7 +63,7 @@ export function createRun({
   };
 
   // The socket is the fast path, not the only one: a run whose finish arrived while the socket was down (a tunnel
-  // blip, a reload) would otherwise sit at "Generating" forever. ComfyUI's history is the record; asked on
+  // blip, a reload) would otherwise sit at "Generating" forever. The run's own record is asked on
   // reconnect, on adopt, and every half minute while a run is going.
   let poll = null;
   function watch() {
@@ -75,28 +75,40 @@ export function createRun({
     const id = state.promptId;
     if (!id || !(state.phase === QUEUED || state.phase === RUNNING) || typeof doFetch !== "function") return;
     let entry;
-    try { const res = await doFetch(`${base}/history/${encodeURIComponent(id)}`); entry = res.ok ? (await res.json())[id] : null; } catch { return; }
-    if (!entry || state.promptId !== id || !(state.phase === QUEUED || state.phase === RUNNING)) return;     // still going, or moved on
-    const st = entry.status || {}, outs = Object.values(entry.outputs || {});
-    if (st.status_str === "error") {
-      const m = ((st.messages || []).find((x) => x[0] === "execution_error") || [])[1] || {};
-      emit({ phase: FAILED, progress: null, error: { node: m.node_type || m.node_id || null, message: m.exception_message || "the run failed", traceback: m.traceback || null } });
-    } else if (st.completed) {
-      emit({ images: outs.flatMap((o) => o.images || []), audio: outs.flatMap((o) => o.audio || []), phase: DONE, progress: null, node: null });
+    try { const res = await doFetch(`${base}/fun/api/run/${encodeURIComponent(id)}`); entry = res.ok ? await res.json() : null; } catch { return; }
+    if (!entry || state.promptId !== id || !(state.phase === QUEUED || state.phase === RUNNING)) return;     // moved on
+    apply(entry);
+  }
+
+  /** One run's record, as the backend last told it, onto what the page shows. */
+  function apply(r) {
+    if (r.state === "queued") emit({ phase: QUEUED });
+    else if (r.state === "running") {
+      const p = r.progress || {};
+      emit({ phase: RUNNING, node: p.stage || null, progress: p.total ? { value: p.done || 0, max: p.total } : state.progress });
+    } else if (r.state === "done") {
+      if (!r.outputs) return;                    // finished on the backend, still on its way to this computer
+      const o = r.outputs;
+      emit({ images: [...(o.images || []), ...(o.video || [])], audio: o.audio || [], phase: DONE, progress: null, node: null });
+    } else if (r.state === "failed") {
+      const e = r.error || {};
+      emit({ phase: FAILED, progress: null, node: null,
+             error: { node: e.stage || null, message: e.message || "the run failed", traceback: e.traceback || null } });
+    } else if (r.state === "cancelled") {
+      emit({ phase: CANCELLED, progress: null, node: null });
     }
   }
 
-  // Only messages carrying OUR prompt id are acted on. ComfyUI broadcasts some
-  // of them (an interrupt is broadcast to every client), so a second tab
-  // generating would otherwise drive this one's progress bar and, worse, mark
-  // this run finished when it was somebody else's that ended.
+  // Only messages about OUR run are acted on. Every page hears every run, so a
+  // second tab generating would otherwise drive this one's progress bar and,
+  // worse, mark this run finished when it was somebody else's that ended.
   //
   // Strict about the id being KNOWN, which it is not for the length of the
-  // /prompt round trip. Treating "no id yet" as "everything is mine" adopted a
+  // request's round trip. Treating "no id yet" as "everything is mine" adopted a
   // stranger's result during that window -- this run went to Done, showing
   // somebody else's picture, before it had started.
   const mine = (data) => Boolean(state.promptId) && Boolean(data)
-    && data.prompt_id === state.promptId;
+    && data.id === state.promptId;
 
   // Messages that arrived before the id did. Ours cannot be told apart from
   // anyone else's yet, so they are kept and sorted out once the id is known --
@@ -111,9 +123,8 @@ export function createRun({
     const held = pending;
     pending = [];
     for (const message of held) handle(message);
-    // A cancel asked for while the id was unknown was never sent, because a
-    // null prompt_id is a GLOBAL interrupt at ComfyUI: it stops whatever any
-    // client is running. Now that the run has a name, it can be stopped by it.
+    // A cancel asked for while the id was unknown could not be sent: there was
+    // nothing to name. Now that the run has a name, it can be stopped by it.
     if (cancelWanted) sendCancel();
   }
 
@@ -134,71 +145,7 @@ export function createRun({
       return;
     }
 
-    switch (type) {
-      case "execution_start":
-        if (mine(data)) emit({ phase: RUNNING, progress: null });
-        break;
-
-      case "progress_state": {
-        if (!mine(data)) break;
-        // One entry per active node; the run's progress is the node that is
-        // actually working. Summing them would report a percentage of a total
-        // nobody can know before the graph has run.
-        const nodes = Object.values(data.nodes || {});
-        const active = nodes.find((n) => n.state === "running") || nodes[nodes.length - 1];
-        if (active && active.max) {
-          emit({ phase: RUNNING, node: active.display_node_id ?? active.node_id,
-                 progress: { value: active.value || 0, max: active.max } });
-        }
-        break;
-      }
-
-      case "executed": {
-        if (!mine(data)) break;
-        const output = data.output || {};
-        // Appended, not replaced: a graph may save more than once, and the
-        // second save is not a correction of the first.
-        if (output.images) emit({ images: [...state.images, ...output.images] });
-        if (output.audio) emit({ audio: [...state.audio, ...output.audio] });
-        break;
-      }
-
-      case "execution_success":
-        if (mine(data)) emit({ phase: DONE, progress: null, node: null });
-        break;
-
-      case "execution_error":
-        if (!mine(data)) break;
-        emit({
-          phase: FAILED, progress: null,
-          // ComfyUI's own words. Rewriting them would lose the one thing that
-          // says which node and why.
-          error: {
-            node: data.node_type || data.node_id,
-            message: data.exception_message || "the run failed",
-            traceback: data.traceback || null,
-          },
-        });
-        break;
-
-      case "funui.briefing":
-        if (mine(data) && data.id) emit({ briefing: { id: String(data.id), question: String(data.question || "") } });
-        break;
-
-      case "funui.briefing_done":
-        if (mine(data)) emit({ briefing: null });
-        break;
-
-      case "execution_interrupted":
-        // Broadcast, so the prompt id is the only way to know it was ours.
-        if (data && data.prompt_id === state.promptId) {
-          emit({ phase: CANCELLED, progress: null, node: null });
-        }
-        break;
-
-      default:
-        break;                                   // not ours to interpret
-    }
+    if (type === "run" && mine(data)) apply(data);
   }
 
   // A cancel asked for before the run had a name.
@@ -208,44 +155,27 @@ export function createRun({
     cancelWanted = false;
     const id = state.promptId;
 
-    // ComfyUI's own state-agnostic cancel: it interrupts a job that is running
-    // and dequeues one that is only pending, atomically, and answers
-    // {"cancelled": false} for an id that has already finished.
-    //
-    // /interrupt alone was not enough and looked like it was. It only consults
-    // the RUNNING half of the queue, so cancelling a job waiting behind another
-    // one returned 200, logged "not currently running, skipping interrupt", and
-    // let the job run in full when its turn came -- a cancel that did nothing
-    // and said nothing, which is worse than a cancel that fails.
+    // Cancels a run that is going and drops one still waiting, and answers
+    // {"cancelled": false} for one that has already finished.
     let response;
     try {
-      response = await doFetch(`${base}/api/jobs/${encodeURIComponent(id)}/cancel`, {
+      response = await doFetch(`${base}/fun/api/run/${encodeURIComponent(id)}/cancel`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
       });
     } catch {
-      response = null;
+      return null;
     }
-    if (response && response.ok) {
-      // A job that was only PENDING is dequeued and never runs, so no
-      // execution_interrupted is ever sent -- nothing would arrive to move the
-      // UI off "Queued", and the run would look stuck forever after a cancel
-      // that worked. A RUNNING job is left to the socket, which says when it
+    if (response.ok) {
+      // A run that was only waiting never starts, so nothing else would move the
+      // UI off "Queued". A running one is left to the socket, which says when it
       // actually stopped rather than when it was asked to.
       const body = await response.json().catch(() => ({}));
       if (body && body.cancelled && state.phase === QUEUED) {
         emit({ phase: CANCELLED, progress: null, node: null });
       }
-      return response;
     }
-
-    // An older ComfyUI without that route. Interrupting is all it can do, and
-    // it is right for the case people hit most: a run that is under way.
-    return doFetch(`${base}/interrupt`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt_id: id }),
-    });
+    return response;
   }
 
   let socket = null;
@@ -254,7 +184,7 @@ export function createRun({
 
   // A CLOSED socket is still an object. "Already listening" therefore cannot be
   // "there is a socket": every drop -- a laptop sleeping, a tunnel to a rented
-  // box hiccuping, ComfyUI restarting -- was permanent for that tab, and
+  // box hiccuping, the backend restarting -- was permanent for that tab, and
   // silent. Progress and results simply stopped arriving while the GPU carried
   // on, and only a manual reload brought them back.
   //
@@ -303,8 +233,8 @@ export function createRun({
     get state() { return { ...state }; },
 
     /** Prompt ids seen on the socket while this page had no run of its own.
-     *  Whoever is reattaching can ask ComfyUI which of them belongs here. */
-    seen: () => [...new Set(pending.map((m) => m && m.data && m.data.prompt_id)
+     *  Whoever is reattaching can ask which of them belongs here. */
+    seen: () => [...new Set(pending.map((m) => m && m.data && m.data.id)
       .filter(Boolean))],
     subscribe(fn) {
       listeners.add(fn);
@@ -328,7 +258,7 @@ export function createRun({
      * Queue a prompt. Resolves with the prompt id, or throws with the reason.
      *
      * `extra`, when given, rides in `extra_data` alongside `client_id` --
-     * ComfyUI stores and echoes it back on `/queue` and `/history`, which is
+     * the app's server keeps it with the run and gives it back on its queue, which is
      * the only way a reload can learn what a run in flight belongs to.
      */
     async start(prompt, { extra } = {}) {
@@ -340,43 +270,38 @@ export function createRun({
 
       let response;
       try {
-        response = await doFetch(`${base}/prompt`, {
+        response = await doFetch(`${base}/fun/api/run`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(extra ? { prompt, client_id: clientId, extra_data: extra }
-                                     : { prompt, client_id: clientId }),
+          body: JSON.stringify(extra ? { manifest: prompt, client_id: clientId, extra }
+                                     : { manifest: prompt, client_id: clientId }),
         });
       } catch (err) {
-        // The queue could not be reached at all -- no ComfyUI, or the dev
-        // server, which serves the app and has no queue behind it.
+        // The app's own server could not be reached at all.
         emit({ phase: FAILED, error: { message: `the queue could not be reached: ${err.message}` } });
         throw err;
       }
 
       const body = await response.json().catch(() => ({}));
       if (!response.ok) {
-        // ComfyUI refuses a bad graph here, BEFORE anything loads a model, and
-        // says which node and why. That is the message worth showing.
-        const detail = body.error && (body.error.message || body.error.type);
+        // The backend refuses a bad request here, BEFORE anything loads a
+        // model, and says why. That is the message worth showing.
+        const detail = typeof body.error === "string" ? body.error : body.error && (body.error.message || body.error.type);
         emit({ phase: FAILED, error: {
-          message: detail || `the queue refused this graph (${response.status})`,
-          nodes: body.node_errors || null,
+          message: detail || `the backend refused this run (${response.status})`,
         } });
         throw new Error(detail || `queue refused: ${response.status}`);
       }
 
-      settle(body.prompt_id || null);
-      return body.prompt_id;
+      settle(body.id || null);
+      return body.id;
     },
 
     /** Ask for the run to stop. */
     async cancel() {
       if (state.phase !== QUEUED && state.phase !== RUNNING) return false;
       if (!state.promptId) {
-        // Nothing to name yet. Remembered rather than sent: ComfyUI reads a
-        // missing prompt_id as "interrupt whatever is running", which on a
-        // shared box is someone else's generation, and on this one is not
-        // necessarily the run the user is looking at.
+        // Nothing to name yet. Remembered and sent once the run has its id.
         cancelWanted = true;
         return true;
       }
@@ -389,7 +314,7 @@ export function createRun({
 
     /**
      * Take over a run already in flight -- after a reload, the generation the
-     * previous page load queued. The id comes from ComfyUI's own queue, so this
+     * previous page load queued. The id comes from the backend's own queue, so this
      * adopts a real run rather than assuming one.
      */
     adopt(promptId, { running = true } = {}) {

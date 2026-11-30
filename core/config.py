@@ -54,3 +54,8 @@ LOG_FILE = ROOT / "log.jsonl"
 # ComfyUI's console as it printed, this run and the run before (core/backend_log.py). Per machine.
 CONSOLE_FILE = ROOT / "console.log"
 CONSOLE_PREV_FILE = ROOT / "console.prev.log"
+
+
+# Where results and temporary files live when FunUI runs as its own app (the UI process sets these:
+# results come from the backend and are kept here). Empty inside ComfyUI, which has its own folders.
+LOCAL_DIRS = {}

@@ -38,7 +38,10 @@ def kind_of(name: str) -> str | None:
 
 
 def temp_dir() -> str | None:
-    """ComfyUI's temp directory, or None when ComfyUI is not here to ask."""
+    """The temp directory: the app's own, else ComfyUI's, else None."""
+    from . import config
+    if config.LOCAL_DIRS.get("temp"):
+        return str(config.LOCAL_DIRS["temp"])
     try:
         import folder_paths
         return folder_paths.get_temp_directory()
@@ -47,7 +50,10 @@ def temp_dir() -> str | None:
 
 
 def output_dir() -> str | None:
-    """ComfyUI's output directory, or None when ComfyUI is not here to ask."""
+    """The output directory: the app's own, else ComfyUI's, else None."""
+    from . import config
+    if config.LOCAL_DIRS.get("output"):
+        return str(config.LOCAL_DIRS["output"])
     try:
         import folder_paths
         return folder_paths.get_output_directory()

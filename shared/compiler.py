@@ -282,7 +282,8 @@ def compile_plan(project: dict, modules: Iterable[ModuleDecl], models: Dict[str,
         "backend_version": server.get("backend_version") or "",
         "model": {"family": model.family, "mode": picked.get("mode") or "baseline",
                   "files": {part: {"name": picked["files"][part].get("name", ""), "sha256": picked["files"][part]["sha256"]}
-                            for part in model.components}},
+                            for part in model.components},
+                  **({"text_precision": picked["text_precision"]} if picked.get("text_precision") else {})},
         "inputs": {"prompt": project.get("prompt") or "", "negative": project.get("negative") or "",
                    "media": {role: [{"sha256": m["sha256"], "name": m.get("name", "")} for m in items]
                              for role, items in sorted((project.get("media") or {}).items()) if items}},

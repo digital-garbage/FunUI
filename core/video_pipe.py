@@ -31,7 +31,10 @@ def ffmpeg() -> str:
 
 
 def comfy_dir(kind: str) -> str | None:
-    """ComfyUI's output or temp folder, or None when ComfyUI is not here to ask."""
+    """The output or temp folder: the app's own, else ComfyUI's, else None."""
+    from . import config
+    if config.LOCAL_DIRS.get(kind):
+        return str(config.LOCAL_DIRS[kind])
     try:
         import folder_paths
         return folder_paths.get_output_directory() if kind == "output" else folder_paths.get_temp_directory()
