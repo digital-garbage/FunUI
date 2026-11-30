@@ -144,7 +144,8 @@ class H3:
         with torch.no_grad():
             return self.text_encoder.encode(self.tokenizer, prompt)
 
-    def denoise(self, cond, shapes, seed: int, sigmas: torch.Tensor, stepper, hooks, device, wrap=None, state=None):
+    def denoise(self, cond, shapes, seed: int, sigmas: torch.Tensor, stepper, hooks, device, wrap=None, state=None,
+                run_hooks=None):
         """Flow sampling of the packed video+audio latent; returns (video, audio) latents."""
         ms = self.sampling
         scale = ms.audio_scale
@@ -155,15 +156,24 @@ class H3:
         text = self.denoiser.preprocess_text_embeds(cond.embeds.to(device=device, dtype=self.denoiser.dtype or torch.float32))
         payload = dit.make_payload(text_token_tags=cond.token_tags.to(device), seed=seed, audio_scale=scale)
 
+        extra = {}
+        if run_hooks is not None and run_hooks.has("attention"):
+            sdpa = lambda q, k, v, info: torch.nn.functional.scaled_dot_product_attention(q, k, v)
+            extra["attend"] = run_hooks.wrap("attention", sdpa)
+        if run_hooks is not None and run_hooks.has("block"):
+            extra["block"] = [lambda i, x, inner: run_hooks.wrap_block(i, inner)(x)]
+
         def denoise(xp, sigma):
             xv, xa = S.unpack_latents(xp, shapes)
             out, _ = S.pack_latents(self.denoiser(xv, xa, float(sigma.reshape(-1)[0]), text, payload,
-                                                  sigma_shift_video=ms.shift, sigma_shift_audio=ms.audio_shift))
+                                                  sigma_shift_video=ms.shift, sigma_shift_audio=ms.audio_shift, **extra))
             return ms.calculate_denoised(sigma.reshape(-1)[:1], out, xp)
 
         if wrap is not None:
             denoise, stepper = wrap("model_call", denoise), wrap("loop", stepper)
             if state is not None:
+                state.payload = payload
+
                 def video_of(packed):
                     parts = S.unpack_latents(packed, shapes)
                     return parts[0], lambda v: S.pack_latents([v, *parts[1:]])[0]
@@ -285,7 +295,8 @@ def run(manifest, ctx) -> dict:
 
     with ctx.memory.use(names["h3.dit"], working_bytes=denoise_working(shapes)):
         video, audio = model.denoise(cond, shapes, manifest["seed"], sigmas, steppers.STEPPERS[settings["sampler"]],
-                                     hooks.stepper(before, after), ctx.device, wrap=hooks.wrap, state=hooks.state)
+                                     hooks.stepper(before, after), ctx.device, wrap=hooks.wrap, state=hooks.state,
+                                     run_hooks=hooks)
     ctx.check_cancel()
     ctx.memory.release(names["h3.dit"])
     station = {"video_decoder": None, "video_decoder_part": None}      # a module may pick another decoder here

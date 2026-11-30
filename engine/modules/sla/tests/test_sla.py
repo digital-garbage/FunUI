@@ -1,0 +1,99 @@
+"""SLA's plumbing on the CPU: the settings fallbacks, when it runs dense, and that a sparse answer comes back in the
+layout the model expects. The kernels themselves need an NVIDIA card (rental check)."""
+
+import pytest
+
+torch = pytest.importorskip("torch")
+
+from backend.hooks import RunHooks
+from backend.modules import ModuleRun
+from engine.modules.sla import core, server
+
+
+def have(monkeypatch, triton=True, ck=True):
+    monkeypatch.setattr(core, "triton_available", lambda: triton)
+    monkeypatch.setattr(core, "ck_available", lambda: ck)
+
+
+def test_without_any_kernel_the_job_fails_with_a_clear_reason(monkeypatch):
+    have(monkeypatch, False, False)
+    with pytest.raises(ValueError, match="Switch SLA off"):
+        server.resolve({}, [])
+
+
+def test_engine_and_method_fall_back_like_v5(monkeypatch):
+    have(monkeypatch, triton=True, ck=False)
+    notes = []
+    cfg = server.resolve({"engine": "comfy_kitchen", "method": "sol-attn", "dense_steps": "1, x"}, notes)
+    assert cfg["engine"] == "triton" and cfg["method"] == "sla"
+    assert cfg["dense_steps"] == {0} and any("ignored x" in n for n in notes)
+    have(monkeypatch, triton=False, ck=True)
+    cfg = server.resolve({"engine": "triton", "method": "sol-attn"}, [])
+    assert cfg["engine"] == "comfy_kitchen" and cfg["method"] == "sol-attn" and cfg["sparsity_start"] == 0.0
+
+
+def install(monkeypatch, **settings):
+    have(monkeypatch, triton=False, ck=True)
+    hooks = RunHooks()
+    sink = []
+    run = ModuleRun("sla", {"enabled": True, **settings}, hooks, None, sink=sink.append)
+    server.sample(run)
+    return hooks, sink
+
+
+def qkv(S=64, H=2, D=128, dtype=torch.bfloat16):
+    return [torch.randn(1, H, S, D, dtype=dtype) for _ in range(3)]
+
+
+def step(hooks, i, steps, attend_calls):
+    """One model call that makes the attention calls given, returning what attention answered."""
+    hooks.state.step, hooks.state.steps = i, steps
+    sdpa = lambda q, k, v, info: ("dense", q)
+    attend = hooks.wrap("attention", sdpa)
+    return hooks.wrap("model_call", lambda x, s: [attend(*a, {"layout": None}) for a in attend_calls])(None, None)
+
+
+def test_short_inputs_and_dense_steps_run_full_attention(monkeypatch):
+    seen = []
+    monkeypatch.setattr(core, "_ck_attention", lambda st, cfg, q, k, v, *a: (seen.append(q.shape) or q, 4, 0))
+    monkeypatch.setattr(core, "spans", lambda payload: (None, [], []))
+    hooks, _ = install(monkeypatch, min_seq_len=32, dense_steps="1", dense_last_steps=1)
+    q = qkv()
+    assert step(hooks, 0, 4, [q])[0][0] == "dense"                    # step 1 is a full-attention step
+    out = step(hooks, 1, 4, [q, qkv(S=16), qkv(D=64), qkv(dtype=torch.float32)])
+    assert not isinstance(out[0], tuple) and all(o[0] == "dense" for o in out[1:])
+    assert step(hooks, 3, 4, [q])[0][0] == "dense"                    # the last step too
+    assert seen == [(1, 64, 2, 128)]                                  # the kernel sees [B, S, H, D]
+
+
+def test_the_sparse_answer_comes_back_as_heads_first(monkeypatch):
+    monkeypatch.setattr(core, "_ck_attention", lambda st, cfg, q, k, v, *a: (v * 2, 4, 0))
+    monkeypatch.setattr(core, "spans", lambda payload: (None, [], []))
+    hooks, sink = install(monkeypatch, min_seq_len=32, dense_steps="")
+    q, k, v = qkv()
+    out = step(hooks, 0, 1, [(q, k, v)])[0]
+    assert out.shape == v.shape and torch.equal(out, v * 2)
+    for fn in hooks.points["step_after"]:
+        fn(0, None, None)
+    assert any("1 sparse calls" in n for n in sink)
+
+
+def test_a_failing_kernel_gives_way_to_full_attention_and_says_so(monkeypatch):
+    def boom(*a):
+        raise RuntimeError("no room")
+    monkeypatch.setattr(core, "_ck_attention", boom)
+    monkeypatch.setattr(core, "spans", lambda payload: (None, [], []))
+    hooks, sink = install(monkeypatch, min_seq_len=32, dense_steps="")
+    out = step(hooks, 0, 1, [qkv(), qkv()])
+    assert all(o[0] == "dense" for o in out)
+    for fn in hooks.points["step_after"]:
+        fn(0, None, None)
+    assert any("failed once" in n and "no room" in n for n in sink)
+
+
+def test_h3_passes_attention_and_block_hooks_into_the_model():
+    from engine.models.h3 import dit
+    import inspect
+    params = inspect.signature(dit.MiniMaxH3.forward if hasattr(dit, "MiniMaxH3") else
+                               next(c for c in vars(dit).values() if inspect.isclass(c) and "_run_blocks" in vars(c)).forward).parameters
+    assert "attend" in params and "block" in params

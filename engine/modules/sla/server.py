@@ -1,0 +1,150 @@
+"""SLA on the attention hook. One state per run: which step this is, whether it is dense, what the kernel kept."""
+
+import logging
+
+from . import core
+
+log = logging.getLogger(__name__)
+
+
+def resolve(settings, notes):
+    """The run's settings, with the same fallbacks v5 made (an engine that is not here gives way to the other)."""
+    cfg = {"method": settings.get("method", "sla"), "engine": settings.get("engine", "comfy_kitchen"),
+           "sparsity_ratio": float(settings.get("sparsity", 0.90)), "sparsity_start": float(settings.get("sparsity_start", 0.0)),
+           "tau": float(settings.get("tau", 1.3)), "block_size": int(settings.get("block_size", 64)),
+           "protect_audio": bool(settings.get("protect_audio", True)), "min_seq_len": int(settings.get("min_seq_len", 8192)),
+           "dense_last_steps": int(settings.get("dense_last_steps", 0)), "references": settings.get("references", "off"),
+           "tail": bool(settings.get("tail", False)), "stabilize_motion": bool(settings.get("stabilize_motion", False))}
+    triton_ok, ck_ok = core.triton_available(), core.ck_available()
+    if not (triton_ok or ck_ok):
+        raise ValueError("SLA needs an NVIDIA card with Triton, or comfy-kitchen's sol_attn; this backend has neither. "
+                         "Switch SLA off to run here.")
+    if cfg["method"] != "sla":
+        cfg["sparsity_start"] = 0.0
+    if cfg["engine"] == "comfy_kitchen" and not ck_ok:
+        cfg["engine"] = "triton"
+        notes.append("comfy-kitchen's sol_attn is not on the backend (needs comfy-kitchen 0.2.32+): the Triton kernel runs")
+    elif cfg["engine"] == "triton" and not triton_ok:
+        cfg["engine"] = "comfy_kitchen"
+        notes.append("no Triton on the backend: comfy-kitchen's sol_attn runs")
+    if cfg["method"] == "sol-attn" and cfg["engine"] != "comfy_kitchen":
+        if ck_ok:
+            cfg["engine"] = "comfy_kitchen"
+        else:
+            cfg["method"] = "sla"
+            notes.append("sol-attn needs comfy-kitchen's sol_attn (0.2.32+), not on the backend: sla runs instead")
+    cfg["dense_steps"], bad = core.parse_steps(settings.get("dense_steps", "1"))
+    if bad:
+        notes.append(f"full-attention steps: ignored {', '.join(bad)} (steps count from 1: '1' is the first, '1-2' the first two)")
+    return cfg
+
+
+def new_state():
+    return {"calls": 0, "dense": 0, "seq": 0, "kept": 0, "blocks": 0, "pinned": 0, "failed": None, "layer": 0,
+            "history": {}, "order": None, "sparsity": None, "dense_now": False, "dense_at": set(), "spans": None}
+
+
+def sample(run) -> None:
+    notes = []
+    cfg = resolve(run.settings, notes)
+    for n in notes:
+        run.note(n)
+    hooks, st = run.hooks, new_state()
+    rs = hooks.state
+
+    def model_call(call, x, sigma, *rest):
+        """Each model call: which step (counted from 1), dense or not, how sparse; layers count from 0 again."""
+        step, n = rs.step + 1, max(1, rs.steps)
+        last = cfg["dense_last_steps"]
+        st["dense_now"] = (last > 0 and step > n - last) or (step - 1) in cfg["dense_steps"]
+        if st["dense_now"]:
+            st["dense_at"].add(step)
+        st["sparsity"] = core.step_sparsity(cfg, step, n)
+        st["layer"], st["spans"] = 0, None
+        try:
+            return call(x, sigma, *rest)
+        except Exception:
+            st["history"].clear()                 # an out-of-memory must not leave the next try less room
+            raise
+
+    hooks.add("model_call", model_call)
+    hooks.add("attention", make_attention(st, cfg, rs))
+    hooks.add("step_after", lambda i, x, d: _summary(run, st, cfg, rs) if i + 1 >= rs.steps else None)
+    how = f"tau={cfg['tau']:.2f}" if cfg["method"] == "sol-attn" else f"sparsity={cfg['sparsity_ratio']:.2f}"
+    if cfg["method"] == "sla" and core.step_sparsity(cfg, 1, 2) != cfg["sparsity_ratio"]:
+        how = f"sparsity={cfg['sparsity_start']:.2f} rising to {cfg['sparsity_ratio']:.2f}"
+    run.note(f"on: {cfg['method']} on {cfg['engine']}, {how}, full attention on steps "
+             f"{core._runs(i + 1 for i in cfg['dense_steps']) or 'none'} and the last {cfg['dense_last_steps']}")
+
+
+def _summary(run, st, cfg, rs):
+    if st["calls"] == 0:
+        run.note(f"never sparsified: {st['dense']} attention calls ran dense (inputs shorter than "
+                 f"{cfg['min_seq_len']} tokens, or every step dense)")
+    else:
+        real = 1.0 - st["kept"] / st["blocks"] if st["blocks"] else 0.0
+        run.note(f"{st['calls']} sparse calls, {st['kept']}/{st['blocks']} key blocks kept in the last step "
+                 f"({real:.0%} skipped), {st['dense']} dense calls")
+    if st["failed"]:
+        run.note(f"the {cfg['engine']} kernel failed once and that run went on with full attention: {st['failed']}")
+    st["history"].clear()
+
+
+def make_attention(st, cfg, rs):
+    """attention(call, q, k, v, info): q, k, v [1, H, S, D]; the sparse kernel where it applies, else the rest."""
+    import torch
+    ok = (torch.bfloat16, torch.float16)
+    blkq = cfg["block_size"]
+    blkk = 64 if blkq == 128 else blkq            # 128x128 tiles do not fit sm_120's shared memory; 128x64 does
+    heavy = cfg["references"] == "heavy"
+    ref_keep = core._LIGHT_KEEP if cfg["references"] == "light" else None
+
+    def attention(call, q, k, v, info):
+        def dense():
+            st["dense"] += 1
+            return call(q, k, v, info)
+
+        if (q.ndim != 4 or q.shape[-1] != core.H3_HEAD_DIM or q.dtype not in ok or q.shape[2] < cfg["min_seq_len"]
+                or st["dense_now"]):
+            return dense()
+        try:
+            B, H, S, D = q.shape
+            topk = 1.0 - (cfg["sparsity_ratio"] if st["sparsity"] is None else st["sparsity"])
+            layer = st["layer"]
+            st["layer"] = layer + 1
+            qb, kb, vb = (t if t.is_contiguous() else t.contiguous() for t in (x.transpose(1, 2) for x in (q, k, v)))
+            if st["spans"] is None:
+                tags = (rs.payload or {}).get("text_token_tags") if isinstance(rs.payload, dict) else None
+                video, keep, refs = core.spans({"layout": info.get("layout"), "text_token_tags": tags})
+                st["spans"] = (video, tuple(keep), tuple(refs))
+            video, keep, refs = st["spans"]
+            keep = tuple(keep if cfg["protect_audio"] else ()) + tuple(refs if heavy else ())
+            if cfg["engine"] == "comfy_kitchen":
+                out, blocks, pinned = core._ck_attention(st, cfg, qb, kb, vb, keep, refs, D ** -0.5, topk)
+                kept = max(1, round(topk * blocks)) + pinned
+            else:
+                from .block_map import get_block_map
+                from .kernel import block_sparse_attention
+                stable = cfg["stabilize_motion"]
+                lut, kept, history = get_block_map(qb, kb, topk, blkq, blkk, protect=keep, refs=() if heavy else refs,
+                                                   ref_keep=ref_keep, prev=st["history"].get(layer) if stable else None,
+                                                   sticky_from=video, remember=stable)
+                if stable:
+                    held = st["history"].get(layer)
+                    if held is None or held.shape != history.shape:
+                        held = st["history"][layer] = torch.empty_like(history)
+                    held.copy_(history)
+                out = block_sparse_attention(qb, kb, vb, lut, kept, blkq, blkk)
+                blocks = (S + blkk - 1) // blkk
+                pinned = sum(b - a for a, b in core.block_ranges(keep, blkk, blocks))
+            st["calls"] += 1
+            st.update(seq=S, kept=min(int(kept), blocks), blocks=blocks, pinned=pinned)
+            return out.transpose(1, 2)
+        except Exception as exc:  # noqa: BLE001 -- a bad kernel must not end the run
+            if st["failed"] is None:
+                st["failed"] = f"{type(exc).__name__}: {exc}"
+                log.warning("SLA %s kernel failed, full attention from here this run", cfg["engine"], exc_info=True)
+            st["dense_now"] = True
+            return dense()
+
+    return attention
