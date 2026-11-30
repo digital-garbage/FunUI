@@ -1,0 +1,142 @@
+"""Upscale and Interpolate on a clip: options are refused by name, the work runs as a job, the result is an asset."""
+import shutil
+import subprocess
+import sys
+import time
+import types
+
+import pytest
+import torch
+
+from backend import clip_tools
+from backend.assets import Assets
+
+needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+
+
+class Lib:
+    files = {}
+
+
+def clip(path, size="48x32"):
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", f"testsrc=size={size}:rate=10:duration=1",
+                    "-f", "lavfi", "-i", "sine=duration=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(path)], check=True)
+    return path.read_bytes()
+
+
+def fake_nvvfx(monkeypatch):
+    """A stand-in for NVIDIA's effect: the in-between frame is a blend, so the job's whole path can run without a card."""
+    mode = types.SimpleNamespace(LOW=0, MEDIUM=1, HIGH=2)
+    encoding = types.SimpleNamespace(RGB10A2=1)
+
+    class Effect:
+        Mode, ImageEncoding = mode, encoding
+
+        def __init__(self, mode, **kw):
+            self.frame_multiplier = 2
+
+        def load(self):
+            pass
+
+        def run(self, last, cur, frame_index=1):
+            a = frame_index / self.frame_multiplier
+            return types.SimpleNamespace(image=last * (1 - a) + cur * a)
+    mod = types.ModuleType("nvvfx")
+    mod.VideoFrameGeneration = Effect
+    monkeypatch.setitem(sys.modules, "nvvfx", mod)
+    monkeypatch.setattr(clip_tools, "rtx_gap", lambda what: "")
+    monkeypatch.setattr(clip_tools, "CARD", "cpu")
+
+
+def tools(tmp_path):
+    assets = Assets(tmp_path / "root")
+    return Tools(assets), assets
+
+
+def Tools(assets):
+    return clip_tools.Tools(assets, Lib(), assets.temp / "tools", torch.device("cpu"))
+
+
+def wait(t, job, limit=60):
+    end = time.time() + limit
+    while time.time() < end:
+        got = t.get(job)
+        if got["state"] not in ("queued", "running"):
+            return got
+        time.sleep(0.1)
+    raise AssertionError("the job did not end")
+
+
+def frames_of(path):
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries", "stream=nb_read_frames,r_frame_rate,width,height",
+                          "-of", "csv=p=0", str(path)], capture_output=True, text=True).stdout.strip().split(",")
+    return out
+
+
+def test_options_are_refused_by_name():
+    for bad, why in (({"mode": "FAST"}, "mode"), ({"multiplier": 9}, "multiplier"), ({"multiplier": True}, "multiplier"), ({"tenbit": 1}, "tenbit")):
+        with pytest.raises(ValueError, match=why):
+            clip_tools.frame_options(bad)
+    assert clip_tools.frame_options('{"multiplier": 3}')["multiplier"] == 3
+    with pytest.raises(ValueError, match="quality"):
+        clip_tools.rtx_options({"quality": "BEST"})
+    with pytest.raises(ValueError, match="scale"):
+        clip_tools.rtx_options({"scale": 9})
+    assert clip_tools.rtx_size(100, 50, clip_tools.rtx_options({"scale": 2})) == (200, 96)
+    assert clip_tools.rtx_size(100, 50, clip_tools.rtx_options({"quality": "DENOISE_HIGH"})) == (100, 50)
+
+
+def test_a_clip_the_server_does_not_hold_is_refused(tmp_path):
+    t, _ = tools(tmp_path)
+    with pytest.raises(ValueError, match="upload"):
+        t.start("interpolate", "a" * 64, "x.mp4", {})
+    with pytest.raises(ValueError, match="no clip tool"):
+        t.start("sharpen", "a" * 64, "x.mp4", {})
+
+
+@needs_ffmpeg
+def test_interpolation_adds_frames_keeps_sound_and_is_stoppable(tmp_path, monkeypatch):
+    fake_nvvfx(monkeypatch)
+    t, assets = tools(tmp_path)
+    sha = assets.put(clip(tmp_path / "in.mp4"), "video")
+    job = t.start("interpolate", sha, "in.mp4", {"multiplier": 3})
+    got = wait(t, job)
+    assert got["state"] == "done", got
+    out = assets.path(got["result"]["sha"])
+    w, h, rate, count = frames_of(out)
+    assert int(count) == 30 and rate == "30/1" and (w, h) == ("48", "32")          # 10 frames x3, 3x the rate: the length stays
+    assert "audio" in subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(out)], capture_output=True, text=True).stdout
+    assert not list((assets.temp / "tools").glob("*.mp4"))                        # the in-between file is gone
+
+
+@needs_ffmpeg
+def test_a_stopped_job_ends_stopped_and_leaves_nothing(tmp_path, monkeypatch):
+    fake_nvvfx(monkeypatch)
+    t, assets = tools(tmp_path)
+    sha = assets.put(clip(tmp_path / "in.mp4"), "video")
+    t.turn.acquire()                                                              # another tool is busy: this one waits queued
+    job = t.start("interpolate", sha, "in.mp4", {})
+    assert t.get(job)["state"] == "queued" and t.stop(job) is True
+    t.turn.release()
+    assert wait(t, job)["state"] == "stopped"
+    assert t.stop(job) is False and t.get("nope") is None
+
+
+@needs_ffmpeg
+def test_without_a_card_the_job_says_so(tmp_path, monkeypatch):
+    monkeypatch.setattr(clip_tools, "rtx_gap", lambda what: "This server has no NVIDIA card.")
+    t, assets = tools(tmp_path)
+    sha = assets.put(clip(tmp_path / "in.mp4"), "video")
+    got = wait(t, t.start("interpolate", sha, "in.mp4", {}))
+    assert got == {"state": "error", "error": "This server has no NVIDIA card."}
+    got = wait(t, t.start("upscale", sha, "in.mp4", {}, model="nope.safetensors"))
+    assert got["state"] == "error" and "nope.safetensors" in got["error"]
+
+
+@needs_ffmpeg
+def test_a_damaged_clip_is_said_plainly(tmp_path, monkeypatch):
+    fake_nvvfx(monkeypatch)
+    t, assets = tools(tmp_path)
+    sha = assets.put(b"this is not a video", "video")
+    got = wait(t, t.start("interpolate", sha, "bad.mp4", {}))
+    assert got["state"] == "error" and got["error"]

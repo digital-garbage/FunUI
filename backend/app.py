@@ -131,6 +131,8 @@ class Server:
         self.sockets: Set[web.WebSocketResponse] = set()
         self.loop: Optional[asyncio.AbstractEventLoop] = None
         queue.listeners.append(self._from_worker)
+        from .clip_tools import Tools
+        self.tools = Tools(assets, library, assets.temp / "tools", runner.device)
 
     # --- access ---------------------------------------------------------------------------------
 
@@ -533,6 +535,9 @@ class Server:
         r.add_get("/api/log", self.log)
         from backend import modules as _modules
         for method, path, handler in _modules.module_routes():
+            r.add_route(method, path, handler)
+        from .clip_tools import routes as tool_routes
+        for method, path, handler in tool_routes(self.tools):
             r.add_route(method, path, handler)
         r.add_get("/api/addons", self.addons_get)
         r.add_post("/api/addons", self.addons_set)
