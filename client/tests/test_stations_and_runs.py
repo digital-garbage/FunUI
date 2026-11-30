@@ -126,3 +126,39 @@ def test_no_backend_refuses_a_run(tmp_path):
             r.submit({}, "c1")
     finally:
         r.close()
+
+
+def _with_lora():
+    from shared.contract import read, validate
+    import engine.modules.lora as lora_mod
+    decl = validate(read(lora_mod))
+    return dict(CAPS, modules=["lora"], module_decls={"lora": decl.to_public()},
+                models=CAPS["models"] + [{"name": "style.safetensors", "kind": "lora", "sha256": "e" * 64}])
+
+
+def test_a_module_gets_a_card_and_joins_only_when_a_file_is_picked():
+    caps = _with_lora()
+    slots = stations.slots_for("sd15", caps)
+    assert slots[-1]["id"] == "module.lora" and slots[-1]["inputs"]["file_1"] == "None"
+    slots, _ = stations.apply_inputs(slots, {"prompt": {"text": "x"}})
+    m = stations.plan(slots, caps)["prompt"]
+    assert m["plan"] == [] and "lora" not in m["settings"]
+    slots, _ = stations.apply_inputs(slots, {"module.lora": {"file_1": "style.safetensors", "strength_1": 0.5}})
+    m = stations.plan(slots, caps)["prompt"]
+    assert m["plan"] == [{"station": "load", "module": "lora"}]
+    assert m["settings"]["lora"]["file_1"] == "e" * 64 and m["settings"]["lora"]["strength_1"] == 0.5
+
+
+def test_a_module_form_follows_its_settings():
+    form = stations.describe(stations.MODULE + "lora", _with_lora(), "sd15")
+    by = {w["name"]: w for w in form["widgets"]}
+    assert form["title"] == "LoRA" and by["file_1"]["choices"] == ["None", "style.safetensors"]
+    assert by["file_2"]["shows"] == [{"input": "count", "when": list(range(2, 9))}] and by["strength_1"]["type"] == "FLOAT"
+
+
+def test_a_file_the_backend_lacks_is_said():
+    caps = _with_lora()
+    slots, _ = stations.apply_inputs(stations.slots_for("sd15", caps),
+                                     {"prompt": {"text": "x"}, "module.lora": {"file_1": "gone.safetensors"}})
+    answer = stations.plan(slots, caps)
+    assert not answer["queueable"] and any("gone.safetensors" in r for r in answer["incomplete"])

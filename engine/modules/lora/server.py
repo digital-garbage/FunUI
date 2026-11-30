@@ -1,0 +1,77 @@
+"""LoRA on the server: at the load station, each picked file is matched to the model's layers and rides beside
+them for this run only."""
+
+from pathlib import Path
+
+from backend.hooks import Addition
+
+from . import MAX
+from .keys import match
+
+
+def _read(path):
+    from safetensors.torch import load_file
+    return load_file(str(path), device="cpu")
+
+
+def load(run) -> None:
+    s = run.settings
+    model = run.model
+    components = model.components()
+    family = getattr(model, "family", "")
+    count = int(s.get("count", 1))
+    picked = 0
+    for n in range(1, min(count, MAX) + 1):
+        sha = s.get(f"file_{n}") or ""
+        if not sha:
+            continue
+        picked += 1
+        strengths = {"denoiser": float(s.get(f"strength_{n}", 1.0)), "text_encoder": float(s.get(f"text_strength_{n}", 1.0))}
+        path = Path(run.ctx.model_file(sha))
+        name = path.name
+        if not any(strengths.values()):
+            run.note(f"{name}: both strengths are 0, not applied")
+            continue
+        found = match(_read(path), components, family)
+        if not found.found:
+            why = (f"{found.other} of its modules are an adapter kind FunUI does not apply yet (LoHa, LoKr, DoRA, ...)"
+                   if found.other else "it is for another model, or names its layers in a way not known here")
+            run.note(f"{name} matched NOTHING in this model, so it does nothing: {why}")
+            continue
+        layers = {c: dict(m.named_modules()) for c, m in components.items() if m is not None}
+        applied = {"denoiser": 0, "text_encoder": 0}
+        for component, layer_name, pair in found.found:
+            strength = strengths[component]
+            if strength == 0:
+                continue
+            scale = strength * (pair.alpha / pair.down.shape[0] if pair.alpha is not None else 1.0)
+            run.hooks.additions.add(layers[component][layer_name], _addition(layers[component][layer_name], pair, scale))
+            applied[component] += 1
+        parts = [f"{applied['denoiser']} model weights at {strengths['denoiser']}"]
+        if applied["text_encoder"] or any(c == "text_encoder" for c, _n, _p in found.found):
+            parts.append(f"{applied['text_encoder']} text encoder weights at {strengths['text_encoder']}")
+        if found.how != "as-is":
+            parts.append(f"keys {found.how}")
+        if found.dropped:
+            parts.append(f"{found.dropped} left out: they do not fit this model's shapes (trained on another variant of it)")
+        if found.unplaced:
+            parts.append(f"{found.unplaced} without a place in this model, so it is only partly applied")
+        if found.other:
+            parts.append(f"{found.other} of an adapter kind not applied yet")
+        run.note(f"{name} applied ({'; '.join(parts)})")
+    if not picked:
+        run.note("no LoRA picked")
+
+
+def _addition(layer, pair, scale) -> Addition:
+    import torch
+    down, up = pair.down.float(), pair.up.float()
+    if isinstance(layer, torch.nn.modules.conv._ConvNd):
+        dims = len(layer.kernel_size)
+        if down.dim() == 2:
+            down = down.reshape(down.shape[0], layer.in_channels // layer.groups, *layer.kernel_size)
+        if up.dim() == 2:
+            up = up.reshape(*up.shape, *([1] * dims))
+    else:
+        down, up = down.flatten(1), up.flatten(1)
+    return Addition(down, up, scale, rows=pair.rows)

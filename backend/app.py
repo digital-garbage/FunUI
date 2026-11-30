@@ -169,7 +169,9 @@ class Server:
         return web.json_response({
             "backend_version": self.backend_version,
             "families": {f: d.to_public() for f, (d, _pkg) in self.runner.families.items()},
-            "modules": [], "providers": {"attention": ["sdpa"], "engine": ["native"], "precision": ["bf16", "fp16", "fp32"]},
+            "modules": sorted(self.runner.modules),
+            "module_decls": {m: d.to_public() for m, (d, _pkg) in sorted(self.runner.modules.items())},
+            "providers": {"attention": ["sdpa"], "engine": ["native"], "precision": ["bf16", "fp16", "fp32"]},
             "models": self.library.listing(),
         })
 

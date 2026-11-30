@@ -24,6 +24,7 @@ from .test_jobs import manifest  # noqa: E402
 class FakeRunner:
     device = torch.device("cpu")
     families = {}
+    modules = {}
 
     def __init__(self, assets):
         self.assets = assets

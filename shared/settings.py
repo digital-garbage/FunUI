@@ -10,7 +10,11 @@ from typing import Any, Dict, List, Tuple
 
 # Closed set. A type outside it has no renderer and no validation. A setting is a
 # PREFERENCE; data such as a picture or a mask travels as a job input, not here.
-TYPES = frozenset({"bool", "int", "float", "enum", "text", "multiline", "path", "color"})
+TYPES = frozenset({"bool", "int", "float", "enum", "text", "multiline", "path", "color", "model"})
+
+# A "model" setting picks one model file of a kind the server lists. Its value is the file's sha256, or "" for none,
+# so a frozen job names the exact file whatever it is called on the server.
+MODEL_KINDS = frozenset({"checkpoint", "denoiser", "text_encoder", "vae", "lora", "upscaler"})
 
 NUMERIC = frozenset({"int", "float"})
 
@@ -24,6 +28,7 @@ UI_HINTS: Dict[str, List[str]] = {
     "multiline": ["textarea", "autoTextarea"],
     "path": ["filterList"],
     "color": ["swatch"],
+    "model": ["select", "filterList"],
 }
 
 
@@ -83,6 +88,11 @@ def validate_setting(key: str, spec: Any, siblings: Dict[str, dict]) -> dict:
             raise SchemaError(f"{where} is a bool but its default is {spec['default']!r}.")
     elif kind == "color":
         _validate_colour(spec["default"], where)
+    elif kind == "model":
+        if spec.get("kind") not in MODEL_KINDS:
+            raise SchemaError(f"{where} picks a model file and must say which kind: one of {', '.join(sorted(MODEL_KINDS))}.")
+        if spec["default"] != "":
+            raise SchemaError(f"{where} picks a model file; its default must be \"\" (none), since no file is on every server.")
     else:
         if not isinstance(spec["default"], str):
             raise SchemaError(f"{where} is a {kind} but its default is not a string.")
@@ -259,6 +269,11 @@ def _value_problem(declared: dict, key: str, value: Any, module_id: str):
         allowed = [option["value"] for option in declared["options"]]
         if value not in allowed:
             return f"{where} must be one of {allowed}, got {value!r}."
+        return None
+
+    if kind == "model":
+        if value != "" and not (isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)):
+            return f"{where} must name a model file by its sha256, or be empty; got {value!r}."
         return None
 
     if kind == "color":

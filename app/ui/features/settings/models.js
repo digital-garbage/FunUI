@@ -151,7 +151,7 @@ export const models = (app) => function mount() {
     if (spec === undefined) return [c.hint.default({ text: "Loading…" })];
     const head = c.header.sm({ text: label(slot) });
     if (spec === null && (ps.skipped && ps.skipped() || {})[slot.id]) return [head, c.banner.warn({ text: `${slot.node} is skipped because it is not available, so the run goes without it. The Log says why.` })];
-    if (spec === null) return [head, structure(slot), c.banner.warn({ text: `${slot.node} is not installed — this slot can't be edited or run. Install the pack that provides it, swap it for another node, or remove it.` }), installRow(slot.node)];
+    if (spec === null) return [head, ...(slot.station ? [] : [structure(slot)]), c.banner.warn({ text: `${slot.node} is not installed — this slot can't be edited or run. Install the pack that provides it, swap it for another node, or remove it.` }), installRow(slot.node)];
     const sockets = (spec.sockets || []).filter((w) => showing(w, slot, spec)).map((s) => c.field.default({ label: s.name, hint: s.required ? `${s.type} · needed` : s.type, control: wiring(slot, s.name, s.type, slot.inputs && slot.inputs[s.name], "Not connected") }));
     // A field that belongs to a module (the stage a LoRA works in belongs to Two stages) is not drawn while that module is absent or switched off.
     // A field only some models have (SLA is H3's) is not drawn for a model known to lack the trait, nor are the fields that hang off it.
@@ -160,14 +160,14 @@ export const models = (app) => function mount() {
       const cur = slot.inputs && slot.inputs[w.name];
       if (fed(cur)) return [c.field.default({ label: w.name, hint: "Fed by another node: change it there, or pick “A value” to type one here.", control: wiring(slot, w.name, w.type, cur, "A value (typed here)") })];
       const value = cur !== undefined ? cur : w.default;
-      const row = w.type === "BOOLEAN" ? c.toggle.default({ label: w.name, hint: w.tooltip || "", checked: Boolean(value), onChange: setInput(slot, w.name) })
-        : c.settingsRow.default({ label: w.name, hint: w.tooltip || "", control: widgetControl(w, value, setInput(slot, w.name)) });
+      const row = w.type === "BOOLEAN" ? c.toggle.default({ label: w.label || w.name, hint: w.tooltip || "", checked: Boolean(value), onChange: setInput(slot, w.name) })
+        : c.settingsRow.default({ label: w.label || w.name, hint: w.tooltip || "", control: widgetControl(w, value, setInput(slot, w.name)) });
       const appOwned = (slot.roles || []).some((r) => r.input === w.name && r.at !== "project.video");       // the app writes it: wiring it elsewhere would make every Generate refuse
       const canTake = !appOwned && (w.type !== "COMBO" || (w.choices || []).length) && sourcesFor(slot, w.type, slotsNow(), specs).length;
       const under = w.name === "veda_predictor" ? [vedaRow()] : [];          // the download goes right under the file it fills
       return canTake ? [row, ...under, c.field.default({ label: "↳ or take it from", hint: "Another node's output can drive this value; one Primitive can drive several inputs.", control: wiring(slot, w.name, w.type, null, "A value (typed here)") })] : [row, ...under];
     });
-    return [head, structure(slot), ...sockets, ...rows, ...(!rows.length && !sockets.length ? [c.hint.default({ text: "Nothing to configure on this node." })] : [])];
+    return [head, ...(slot.station ? [] : [structure(slot)]), ...sockets, ...rows, ...(!rows.length && !sockets.length ? [c.hint.default({ text: "Nothing to configure on this node." })] : [])];
   };
 
   // One node as a card: what it is, the one or two values that matter, and whether it needs attention.
@@ -175,8 +175,9 @@ export const models = (app) => function mount() {
     const spec = specs[slot.node];
     if (spec === undefined) return "Loading…";
     if (spec === null) return "Not installed";
-    const first = (spec.widgets || [])[0], shown = (spec.widgets || []).map((w) => (slot.inputs || {})[w.name]).filter((v) => typeof v === "string" && v && v !== "default" && v !== "disabled" && !fed(v)).slice(0, 2);
+    const first = (spec.widgets || [])[0], shown = (spec.widgets || []).map((w) => (slot.inputs || {})[w.name]).filter((v) => typeof v === "string" && v && v !== "default" && v !== "disabled" && v !== "None" && !fed(v)).slice(0, 2);
     if (first && first.type === "COMBO" && !(slot.inputs || {})[first.name]) return `${first.name} not set`;
+    if (slot.module && !shown.length) return "nothing picked: off";          // a feature card with no file is not part of the run
     return shown.length ? shown.join(" · ") : `${(spec.widgets || []).length} setting${(spec.widgets || []).length === 1 ? "" : "s"}`;
   };
   // A server message about this slot: by its id, or refused by the name the person sees. The dot and the banner both use it.

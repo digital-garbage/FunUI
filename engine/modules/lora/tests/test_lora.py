@@ -1,0 +1,158 @@
+"""LoRA matching and the per-run weight additions, on small stand-in models (no checkpoint needed).
+The check against v5 on the real SD 1.5 checkpoint is tools/bench/lora_parity.py."""
+
+import pytest
+
+torch = pytest.importorskip("torch")
+
+from backend.hooks import RunHooks
+from backend.modules import ModuleRun
+from engine.modules.lora import keys
+from engine.modules.lora import server as lora_server
+
+nn = torch.nn
+
+
+class Attn(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.qkv_proj = nn.Linear(8, 24, bias=False)
+        self.out_proj = nn.Linear(8, 8, bias=False)
+
+
+class Mlp(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.fc1 = nn.Linear(8, 32, bias=False)
+        self.fc2 = nn.Linear(16, 8, bias=False)
+
+
+class Block(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.attn, self.mlp = Attn(), Mlp()
+
+
+class TinyDit(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.blocks = nn.ModuleList([Block(), Block()])
+
+
+def pair(out, width, rank=2, seed=0):
+    g = torch.Generator().manual_seed(seed)
+    return torch.randn(out, rank, generator=g), torch.randn(rank, width, generator=g)
+
+
+def test_every_dialect_of_the_two_matrices_is_read():
+    up, down = pair(8, 8)
+    for u, d in keys.PAIRS:
+        got, other = keys.split({f"m{u}": up, f"m{d}": down, "m.alpha": torch.tensor(1.0)})
+        assert list(got) == ["m"] and got["m"].alpha == 1.0 and other == 0
+
+
+def test_locon_mid_and_other_kinds_are_counted_not_half_applied():
+    up, down = pair(8, 8)
+    got, other = keys.split({"a.lora_up.weight": up, "a.lora_down.weight": down, "a.lora_mid.weight": up,
+                             "b.hada_w1_a": up, "c.lora_up.weight": up, "c.lora_down.weight": down})
+    assert list(got) == ["c"] and other == 2
+
+
+def test_comfy_names_and_a_training_wrapper_find_their_layers():
+    dit = TinyDit()
+    up, down = pair(24, 8)
+    plain = keys.match({"diffusion_model.blocks.1.attn.qkv_proj.lora_B.weight": up,
+                        "diffusion_model.blocks.1.attn.qkv_proj.lora_A.weight": down}, {"denoiser": dit}, "h3")
+    assert [(c, n) for c, n, _p in plain.found] == [("denoiser", "blocks.1.attn.qkv_proj")]
+    wrapped = keys.match({"base_model.model.dit.blocks.0.attn.qkv_proj.lora_B.weight": up,
+                          "base_model.model.dit.blocks.0.attn.qkv_proj.lora_A.weight": down}, {"denoiser": dit}, "h3")
+    assert len(wrapped.found) == 1 and wrapped.how != "as-is"
+
+
+def test_a_wrong_shape_is_dropped_and_a_missing_layer_counted():
+    dit = TinyDit()
+    up, down = pair(9, 8)
+    m = keys.match({"blocks.0.attn.out_proj.lora_B.weight": up, "blocks.0.attn.out_proj.lora_A.weight": down,
+                    "blocks.7.attn.out_proj.lora_B.weight": up, "blocks.7.attn.out_proj.lora_A.weight": down},
+                   {"denoiser": dit}, "h3")
+    assert not m.found and m.dropped == 1 and m.unplaced == 1
+
+
+def test_diffusers_h3_q_k_v_land_on_their_rows_and_fc1_halves_swap():
+    dit = TinyDit()
+    lora = {}
+    for i, part in enumerate(("to_q", "to_k", "to_v")):
+        up, down = pair(8, 8, seed=i)
+        lora[f"transformer.transformer_blocks.0.attn.{part}.lora_B.weight"] = up
+        lora[f"transformer.transformer_blocks.0.attn.{part}.lora_A.weight"] = down
+    up, down = pair(32, 8, seed=9)
+    lora["transformer.transformer_blocks.0.ff.net.0.proj.lora_B.weight"] = up
+    lora["transformer.transformer_blocks.0.ff.net.0.proj.lora_A.weight"] = down
+    m = keys.match(lora, {"denoiser": dit}, "h3")
+    rows = sorted(p.rows for c, n, p in m.found if n == "blocks.0.attn.qkv_proj")
+    assert rows == [(0, 8), (8, 8), (16, 8)]
+    fc1 = next(p for c, n, p in m.found if n == "blocks.0.mlp.fc1")
+    assert torch.equal(fc1.up, torch.cat((up[16:], up[:16])))
+
+
+def test_only_k_trained_still_finds_its_offset():
+    up, down = pair(8, 8)
+    m = keys.match({"transformer_blocks.1.attn.to_k.lora_B.weight": up, "transformer_blocks.1.attn.to_k.lora_A.weight": down},
+                   {"denoiser": TinyDit()}, "h3")
+    assert [p.rows for _c, _n, p in m.found] == [(8, 8)]
+
+
+def test_sd15_diffusers_names_reach_ldm_layers():
+    m = keys.sd_unet_diffusers()
+    assert m["down_blocks.0.attentions.0.transformer_blocks.0.attn1.to_q"] == "input_blocks.1.1.transformer_blocks.0.attn1.to_q"
+    assert m["up_blocks.1.resnets.0.conv1"] == "output_blocks.3.0.in_layers.2"
+    assert m["up_blocks.0.upsamplers.0.conv"] == "output_blocks.2.1.conv"
+    assert m["up_blocks.1.upsamplers.0.conv"] == "output_blocks.5.2.conv"
+    assert m["mid_block.resnets.1.time_emb_proj"] == "middle_block.2.emb_layers.1"
+
+
+@pytest.mark.parametrize("conv", [False, True])
+def test_an_addition_equals_a_merged_weight_and_leaves_no_trace(conv):
+    torch.manual_seed(0)
+    layer = nn.Conv2d(4, 6, 3, padding=1) if conv else nn.Linear(4, 6)
+    x = torch.randn(2, 4, 5, 5) if conv else torch.randn(3, 4)
+    before = layer(x)
+    weight = layer.weight.detach().clone()
+    up, down = pair(6, 36 if conv else 4)
+    p = keys.Pair(up, down, alpha=1.0)
+    hooks = RunHooks()
+    hooks.additions.add(layer, lora_server._addition(layer, p, 0.7 * 0.5))
+    got = layer(x)
+    merged = weight + 0.35 * (up @ down).reshape(weight.shape)
+    want = torch.nn.functional.conv2d(x, merged, layer.bias, padding=1) if conv else torch.nn.functional.linear(x, merged, layer.bias)
+    assert torch.allclose(got, want, atol=1e-5)
+    hooks.close()
+    assert torch.equal(layer(x), before) and torch.equal(layer.weight, weight)
+
+
+class FakeModel:
+    family = "h3"
+
+    def __init__(self):
+        self.dit = TinyDit()
+
+    def components(self):
+        return {"denoiser": self.dit, "text_encoder": None}
+
+
+def test_the_module_applies_picked_files_in_order_and_says_so(tmp_path):
+    from safetensors.torch import save_file
+    up, down = pair(8, 8)
+    save_file({"blocks.0.attn.out_proj.lora_B.weight": up.contiguous(), "blocks.0.attn.out_proj.lora_A.weight": down.contiguous()},
+              str(tmp_path / "style.safetensors"))
+    save_file({"nothing.lora_B.weight": up.contiguous(), "nothing.lora_A.weight": down.contiguous()}, str(tmp_path / "other.safetensors"))
+    files = {"a" * 64: tmp_path / "style.safetensors", "b" * 64: tmp_path / "other.safetensors"}
+    ctx = type("C", (), {"model_file": staticmethod(lambda sha: files[sha])})()
+    model, hooks = FakeModel(), RunHooks()
+    run = ModuleRun("lora", {"count": 3, "file_1": "a" * 64, "strength_1": 0.5, "file_2": "b" * 64,
+                             "file_3": "", "file_4": "a" * 64}, hooks, ctx, model=model)
+    lora_server.load(run)
+    assert len(hooks.additions) == 1                       # slot 4 is past the count
+    assert run.notes[0].startswith("style.safetensors applied (1 model weights at 0.5")
+    assert "matched NOTHING" in run.notes[1]
+    hooks.close()

@@ -23,7 +23,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from . import manifest as manifest_mod
 from . import vocab
 from .contract import ModelDecl, ModuleDecl
-from .settings import check_values
+from .settings import _applies, check_values
 
 BASELINE_PROVIDERS = {"attention": "sdpa", "engine": "native", "precision": "bf16"}
 
@@ -127,6 +127,10 @@ def _choose(project: dict, modules: Sequence[ModuleDecl], model: ModelDecl, serv
             continue
         if problems:
             plan.refusals.extend(problems)
+            continue
+        files = [k for k, spec in decl.settings.items() if spec["type"] == "model" and _applies(spec, values)]
+        if files and not any(values.get(k) for k in files):
+            plan.inactive.append((decl.id, "no file picked"))       # a module that applies files has nothing to read
             continue
         if decl.id not in installed:
             plan.inactive.append((decl.id, "not installed on the server"))

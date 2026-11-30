@@ -77,9 +77,12 @@ class Runs:
         with self.lock:
             j = self.jobs[job_id]
             seen = dict(j["seen"])
+            error = seen.get("error")
+            if isinstance(error, dict) and "message" not in error:       # the backend says `reason`; the app reads `message`
+                error = dict(error, message=error.get("reason") or "the run failed")
             return {"id": job_id, "state": seen.get("state"), "progress": seen.get("progress") or {},
-                    "error": seen.get("error"), "client": j["client"], "extra": dict(j["extra"]),
-                    "outputs": j["outputs"]}
+                    "error": error, "client": j["client"], "extra": dict(j["extra"]),
+                    "outputs": j["outputs"], "notes": list(seen.get("notes") or [])}
 
     def _say(self, job_id: str) -> None:
         try:
@@ -95,6 +98,9 @@ class Runs:
             before = (entry["seen"].get("state"), entry["seen"].get("progress"))
             entry["seen"] = job
             changed = before != (job.get("state"), job.get("progress"))
+            ended = changed and before[0] in LIVE and job.get("state") not in LIVE
+        if ended:
+            _log_notes(job.get("notes") or [])
         if job.get("state") == "done" and self.jobs[job_id]["outputs"] is None:
             self._fetch(job_id, job)
             changed = True
@@ -159,3 +165,19 @@ class Runs:
                 return got
             time.sleep(0.1)
         raise TimeoutError(job_id)
+
+
+# Words in a module's note that mean it did less than asked: those are alerts in the Log, the rest is information.
+_LESS = ("NOTHING", "left out", "without a place", "not applied", "not applied yet")
+
+
+def _log_notes(notes) -> None:
+    """What the job's modules said, into the FunUI log, as v5 modules wrote it there themselves."""
+    try:
+        from core import log
+    except Exception:  # noqa: BLE001  the log is a nicety; a run never fails over it
+        return
+    for note in notes:
+        module, _, text = str(note).partition(": ")
+        source = f"FunUI {module}" if text else "FunUI"
+        (log.alert if any(w in note for w in _LESS) else log.info)(source, text or note)

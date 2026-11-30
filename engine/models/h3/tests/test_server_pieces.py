@@ -74,7 +74,7 @@ def test_run_takes_size_and_length_from_the_manifest(monkeypatch):
             seen["precision"] = precision
             return None
 
-        def denoise(self, cond, shapes, seed, sigmas, stepper, hooks, device):
+        def denoise(self, cond, shapes, seed, sigmas, stepper, hooks, device, wrap=None):
             seen["shapes"], seen["steps"] = shapes, len(sigmas) - 1
             return torch.zeros(shapes[0]), torch.zeros(shapes[1])
 
@@ -90,6 +90,11 @@ def test_run_takes_size_and_length_from_the_manifest(monkeypatch):
         check_cancel = staticmethod(lambda: None)
         progress = staticmethod(lambda d, t: None)
         save = staticmethod(lambda data, kind: kind)
+        join = staticmethod(lambda station, **values: None)
+
+        def __init__(self):
+            from backend.hooks import RunHooks
+            self.hooks = RunHooks()
 
     monkeypatch.setattr(server, "H3", Fake)
     monkeypatch.setattr(server, "mp4_bytes", lambda *a: b"")
