@@ -53,6 +53,7 @@ class ModuleRun:
     hooks: Any
     ctx: Any
     model: Any = None
+    values: Dict[str, Any] = field(default_factory=dict)    # the station's job values, which a module may read and set
     notes: List[str] = field(default_factory=list)
 
     def note(self, text: str) -> None:
@@ -88,7 +89,8 @@ class Stations:
         for at, module_id, fn, settings in self.steps:
             if at != station:
                 continue
-            run = ModuleRun(module_id, settings, hooks, ctx, model=values.get("model"))
+            run = ModuleRun(module_id, settings, hooks, ctx, model=values.get("model"),
+                            values=values.get("values") if values.get("values") is not None else {})
             try:
                 fn(run)
             except (ValueError, FileNotFoundError) as exc:
