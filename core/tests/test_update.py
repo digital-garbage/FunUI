@@ -93,6 +93,27 @@ def test_rollback_on_a_clean_tree_says_nothing_was_stashed(repo):
     assert "stashed" not in result
 
 
+def test_rollback_after_a_branch_switch_keeps_the_branch_on_its_own_history(repo):
+    """Roll back undoes this branch's last move. A Switch branch is not one: resetting to where HEAD stood
+    before the switch would drag this branch onto the other branch's commit."""
+    first = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    (repo / "a.txt").write_text("two\n")
+    _git(repo, "commit", "-am", "second")
+    second = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    _git(repo, "checkout", "-q", "-b", "other", first)
+    (repo / "b.txt").write_text("other\n")
+    _git(repo, "add", "b.txt")
+    _git(repo, "commit", "-m", "elsewhere")
+    elsewhere = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    main = _git(repo, "branch", "--format=%(refname:short)").stdout.split()
+    main = next(b for b in main if b != "other")
+    _git(repo, "checkout", "-q", main)
+    assert update.rollback_target()["commit"] == first
+    update.rollback()
+    head = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    assert head == first and head != elsewhere and second != head
+
+
 def test_rollback_still_refuses_when_there_is_nothing_to_roll_back_to(repo):
     """Auto-stash is not a reason to skip the OTHER refusal: a fresh repo with
     no prior HEAD position has nothing for a rollback to mean. The target is

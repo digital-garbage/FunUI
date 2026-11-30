@@ -204,11 +204,15 @@ def _list_branches() -> list[str]:
 
 
 def rollback_target() -> dict | None:
-    """The commit HEAD pointed to before its last move (an Update or Switch branch — pull()
-    and checkout() are the only things in this app that move HEAD), read from git's own
-    reflog rather than a separate state file: git already records exactly this. None if
-    there is no prior entry (a fresh clone) or HEAD hasn't moved since."""
-    proc = _run_git("rev-parse", "--verify", "HEAD@{1}")
+    """The commit the current branch pointed to before its last move (an Update or a Roll back),
+    read from the branch's own reflog rather than a separate state file: git already records
+    exactly this. None if there is no prior entry (a fresh clone or branch) or it hasn't moved."""
+    branch = _current_branch()
+    if not branch or branch == "HEAD":
+        return None
+    # The branch's own reflog, not HEAD's: HEAD's also records Switch branch, and resetting this branch to
+    # where HEAD stood before a switch would drag it onto another branch's commit.
+    proc = _run_git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}@{{1}}")
     if proc.returncode != 0:
         return None
     commit = proc.stdout.strip()
@@ -219,7 +223,7 @@ def rollback_target() -> dict | None:
 
 
 def rollback() -> dict:
-    """Hard-reset to HEAD@{1} -- undoes the most recent Update or Switch branch. A dirty tree
+    """Hard-reset the current branch to where it stood before its last move -- undoes the most recent Update. A dirty tree
     is auto-stashed rather than refused (see _stash_if_dirty) -- local changes sitting around
     right before a deliberate "undo the last update" are almost never the point of doing it,
     and `git stash` is nothing is silently discarded, only moved somewhere it can be found
