@@ -186,7 +186,10 @@ class Trainer:
             if not isinstance(item, dict) or item.get("kind") not in ("image", "video"):
                 raise TrainError(f"Item {i + 1} is not a picture or a clip.")
             sha = item.get("asset")
-            self.assets.check_name(sha)
+            try:
+                self.assets.check_name(sha)
+            except ValueError as exc:
+                raise TrainError(f"Item {i + 1} has no valid asset name") from exc
             if not self.assets.has(sha):
                 raise TrainError(f"Item {i + 1} ({item.get('name') or sha[:8]}) never reached the server.")
             clean.append({"asset": sha, "kind": item["kind"], "name": str(item.get("name") or "")[:200], "caption": str(item.get("caption") or "")[:5000]})
@@ -286,6 +289,7 @@ class Trainer:
                 self._run(module, request, cfg, items, run, resume, set_name)
         except Stopped:
             book.finish("stopped")
+            self.discard(book.snapshot()["run"], cfg["name"])
         except Paused:
             pass                                               # the state is on disk; the record says paused
         except torch.OutOfMemoryError:
