@@ -41,7 +41,7 @@ class FakeRunner:
 
 
 def make(tmp_path, runner=None, **kw):
-    assets = Assets(tmp_path / "temp")
+    assets = Assets(tmp_path / "data")
     runner = runner or FakeRunner(assets)
     queue = Queue(tmp_path / "state", runner, "t", ready=lambda j: not runner.missing_assets(j.manifest))
     lib = Library(tmp_path / "models", tmp_path / "state", guess_comfy=False)
@@ -224,3 +224,52 @@ def test_real_sd15_job_through_the_api(tmp_path):
 
     img = run(server, body)
     img.save(tmp_path / "out.png")
+
+
+def test_restart_refuses_while_busy_and_cleans_temp_only(tmp_path):
+    import threading as th
+    gate = th.Event()
+
+    class Slow(FakeRunner):
+        def __call__(self, job, control):
+            while not gate.is_set():
+                control.check_cancel()
+                time.sleep(0.01)
+            return super().__call__(job, control)
+
+    restarted = []
+    server = make(tmp_path)
+    server.runner = Slow(server.assets)
+    server.queue.runner = server.runner
+    server.restart_fn = lambda: restarted.append(1)
+    kept = server.assets.put(b"a result")
+    (server.assets.temp / "scratch").write_bytes(b"x")
+
+    async def body(c):
+        assert (await c.post("/api/restart", json={"mode": "sideways"})).status == 400
+        job = (await (await c.post("/api/jobs", json=manifest())).json())["job"]
+        await until(c, job["id"], "running")
+        r = await c.post("/api/restart", json={"mode": "clean"})
+        assert r.status == 409 and (await r.json())["running"] == 1
+        assert (server.assets.temp / "scratch").exists()          # refused before touching anything
+        r = await c.post("/api/restart", json={"mode": "clean", "drop_queue": True})
+        assert r.status == 202 and (await r.json())["temp_files_removed"] == 1
+        assert (await c.post("/api/jobs", json=manifest(9))).status == 503
+        await asyncio.sleep(0.5)
+        assert restarted == [1]
+        assert server.assets.has(kept) and not (server.assets.temp / "scratch").exists()
+        assert (await (await c.get(f"/api/jobs/{job['id']}")).json())["state"] == "cancelled"
+
+    run(server, body)
+
+
+def test_restart_unknown_queue_answer_counts_as_busy(tmp_path):
+    server = make(tmp_path)
+    server.restart_fn = lambda: None
+    server.queue.counts = lambda: {"running": None}
+
+    async def body(c):
+        r = await c.post("/api/restart", json={"mode": "keep"})
+        assert r.status == 409 and (await r.json()).get("unknown") is True
+
+    run(server, body)

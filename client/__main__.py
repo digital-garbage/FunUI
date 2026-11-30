@@ -1,0 +1,53 @@
+"""FunUI client.
+
+    python -m client local [--root ~/FunUI-data]
+    python -m client ssh root@box [-p 2222] [--server-port 8190]
+    python -m client url "https://name.trycloudflare.com/fun/?key=..."
+"""
+
+import argparse
+import sys
+import time
+from pathlib import Path
+
+from . import launch
+from .tunnel import Target
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="funui")
+    sub = p.add_subparsers(dest="mode", required=True)
+    lo = sub.add_parser("local")
+    lo.add_argument("--root", default="~/FunUI-data")
+    lo.add_argument("--port", type=int, default=0)
+    sh = sub.add_parser("ssh")
+    sh.add_argument("destination", help="user@host or a Host from ~/.ssh/config")
+    sh.add_argument("-p", "--port", type=int, default=22)
+    sh.add_argument("-i", "--identity", default="")
+    sh.add_argument("--server-port", type=int, default=8190)
+    ur = sub.add_parser("url")
+    ur.add_argument("address")
+    ur.add_argument("--key", default="")
+    a = p.parse_args(argv)
+    if a.mode == "local":
+        root = Path(a.root).expanduser()
+        root.mkdir(parents=True, exist_ok=True)
+        session = launch.local(root, a.port)
+    elif a.mode == "ssh":
+        user, _, host = a.destination.rpartition("@")
+        session = launch.ssh(Target(host, user, a.port, a.server_port, a.identity))
+    else:
+        session = launch.url(a.address, a.key)
+    health = session.conn.health()
+    print(f"Connected ({a.mode}) to FunUI server {health['backend_version']} on {health['device']}.", flush=True)
+    try:
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        session.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

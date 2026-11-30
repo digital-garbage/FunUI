@@ -27,6 +27,10 @@ class Cancelled(Exception):
     """Raised inside a run when its job is cancelled."""
 
 
+class Paused(RuntimeError):
+    """New jobs are refused for now (the server is restarting)."""
+
+
 class JobFailed(Exception):
     """A failure a run reports with its own stage and reason."""
 
@@ -96,6 +100,7 @@ class Queue:
         self._wake = threading.Condition(self._lock)
         self._running: Optional[RunControl] = None
         self._stop = False
+        self.paused = ""                       # a reason while new jobs are refused (a restart is under way)
         self._thread: Optional[threading.Thread] = None
         self._load()
 
@@ -156,6 +161,8 @@ class Queue:
                 f"This job was planned for backend {manifest.get('backend_version')!r}, and this server is "
                 f"{self.backend_version!r}. Plan it again so it matches what this server runs.")
         with self._lock:
+            if self.paused:
+                raise Paused(self.paused)
             job = self.jobs.get(job_id)
             if job is not None and job.state in ("queued", "running", "done"):
                 return job
@@ -207,6 +214,25 @@ class Queue:
         """True while anything runs or waits. A restart or update must not happen then."""
         with self._lock:
             return bool(self.order) or self._running is not None
+
+    def counts(self) -> Dict[str, int]:
+        with self._lock:
+            return {"running": int(self._running is not None), "waiting": len(self.order)}
+
+    def drop_all(self, wait: float = 30.0) -> bool:
+        """Cancel every waiting and running job. True once nothing runs; False if a run would not stop in time."""
+        with self._lock:
+            for job_id in list(self.order):
+                self.cancel(job_id)
+            if self._running is not None:
+                self._running.cancel.set()
+        end = time.monotonic() + wait
+        while time.monotonic() < end:
+            with self._lock:
+                if self._running is None:
+                    return True
+            time.sleep(0.05)
+        return False
 
     def _prune(self) -> None:
         done = sorted((j for j in self.jobs.values() if j.state in FINAL), key=lambda j: j.finished or 0)

@@ -1,0 +1,101 @@
+"""Start or reach a FunUI server in one of the three modes.
+
+* local:  this computer runs the server too. It is started as a child of the
+          client and stops when the client stops.
+* ssh:    the server runs on another machine; the client opens an SSH tunnel to it.
+* url:    the server is reachable at an address (for example a Cloudflare tunnel)
+          and opens with its key.
+"""
+
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import List, Optional
+
+from .connection import Connection, ServerError
+from .tunnel import Target, Tunnel, free_port
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+class Session:
+    """One live connection, whatever the mode. `close()` undoes what opening did."""
+
+    def __init__(self, conn: Connection, mode: str, child: Optional[subprocess.Popen] = None,
+                 tunnel: Optional[Tunnel] = None):
+        self.conn, self.mode, self.child, self.tunnel = conn, mode, child, tunnel
+
+    def close(self) -> None:
+        if self.tunnel is not None:
+            self.tunnel.close()
+        if self.child is not None and self.child.poll() is None:
+            self.child.terminate()
+            try:
+                self.child.wait(10)
+            except subprocess.TimeoutExpired:
+                self.child.kill()
+
+
+def wait_healthy(conn: Connection, seconds: float, child: Optional[subprocess.Popen] = None,
+                 key_file: Optional[Path] = None) -> dict:
+    end = time.monotonic() + seconds
+    last = ""
+    while time.monotonic() < end:
+        if key_file is not None and conn.key is None and key_file.is_file():
+            conn.key = key_file.read_text().strip() or None      # our own server's key, for --always-key
+        if child is not None and child.poll() is not None:
+            raise RuntimeError(f"The FunUI server stopped while starting (code {child.returncode}).")
+        try:
+            return conn.health()
+        except (OSError, ServerError) as exc:
+            last = str(exc)
+        time.sleep(0.2)
+    raise RuntimeError(f"The FunUI server did not answer within {seconds:.0f} seconds ({last}).")
+
+
+def local(root: Path, port: int = 0, extra: List[str] = (), python: str = sys.executable,
+          wait: float = 120.0) -> Session:
+    port = port or free_port()
+    cmd = [python, "-m", "backend", "--root", str(root), "--host", "127.0.0.1", "--port", str(port),
+           "--parent-pid", str(os.getpid()), *extra]
+    env = dict(os.environ, PYTHONPATH=str(REPO) + os.pathsep + os.environ.get("PYTHONPATH", ""))
+    log = open(Path(root).expanduser().joinpath("server.log") if Path(root).expanduser().is_dir() else os.devnull, "ab")
+    child = subprocess.Popen(cmd, cwd=str(REPO), env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+    conn = Connection(f"http://127.0.0.1:{port}")
+    try:
+        wait_healthy(conn, wait, child, key_file=Path(root).expanduser() / "state" / "key")
+    except Exception:
+        Session(conn, "local", child=child).close()
+        raise
+    return Session(conn, "local", child=child)
+
+
+def ssh(target: Target, wait: float = 30.0) -> Session:
+    tunnel = Tunnel(target)
+    url = tunnel.open()
+    conn = Connection(url)
+    try:
+        wait_healthy(conn, wait)
+    except Exception:
+        tunnel.close()
+        raise RuntimeError(f"The tunnel to {target.host} is open, but no FunUI server answers on its port "
+                           f"{target.server_port}. Is the server started there?") from None
+    return Session(conn, "ssh", tunnel=tunnel)
+
+
+def url(address: str, key: str = "", wait: float = 30.0) -> Session:
+    if "?key=" in address:                      # the link the server printed works as it is
+        address, key = address.split("?key=", 1)
+    address = address.rstrip("/")
+    if address.endswith("/fun"):
+        address = address[: -len("/fun")]
+    conn = Connection(address, key or None)
+    try:
+        wait_healthy(conn, wait)
+    except RuntimeError as exc:
+        if "401" in str(exc) or "key" in str(exc):
+            raise RuntimeError("The server answered but refused the key. Use the link it printed.") from None
+        raise
+    return Session(conn, "url")
