@@ -34,12 +34,25 @@ class Runs:
         session = self.session_of()
         if session is None:
             raise RuntimeError("No backend is connected.")
+        from . import learning
+        manifest, pending, notes = learning.prepare(manifest, self.titles())
+        _log_notes(notes)
         answer = session.conn.submit(manifest)
         job = answer["job"]
         with self.lock:
-            self.jobs[job["id"]] = {"client": client_id, "extra": dict(extra or {}), "seen": job, "outputs": None}
+            self.jobs[job["id"]] = {"client": client_id, "extra": dict(extra or {}), "seen": job, "outputs": None,
+                                    "learning": pending}
         self._say(job["id"])
         return job["id"]
+
+    def titles(self) -> Dict[str, str]:
+        """Module titles as the connected backend declares them, for the Log."""
+        session = self.session_of()
+        try:
+            caps = session.conn.capabilities() if session is not None and session.conn is not None else {}
+        except Exception:  # noqa: BLE001
+            caps = {}
+        return {m: (d or {}).get("title", m) for m, d in ((caps or {}).get("module_decls") or {}).items()}
 
     def cancel(self, job_id: str) -> bool:
         session = self.session_of()
@@ -104,6 +117,12 @@ class Runs:
         if job.get("state") == "done" and self.jobs[job_id]["outputs"] is None:
             self._fetch(job_id, job)
             changed = True
+            try:
+                from . import learning
+                learning.finish(job_id, self.jobs[job_id].pop("learning", None), job)
+            except Exception as exc:  # noqa: BLE001  a rating record must never fail a finished run
+                import logging
+                logging.getLogger(__name__).warning("could not keep run %s for ratings: %s", job_id, exc)
         if changed:
             self._say(job_id)
 

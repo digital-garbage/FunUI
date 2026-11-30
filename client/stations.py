@@ -18,6 +18,7 @@ from shared import compiler
 from shared.contract import ModelDecl, ModuleDecl, SchemaError, validate, validate_model
 
 MODEL, PROMPT, SIZE, SAMPLING = "FunUI Model", "FunUI Prompt", "FunUI Size", "FunUI Sampling"
+TASTE = "FunUI Taste"
 MODULE = "FunUI Module "          # + module id: the card of one feature module
 NONE = "None"
 SAMPLERS = ("euler",)
@@ -139,6 +140,10 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
         size_roles.append({"at": "project.video", "input": "length", "label": "Length", "drives": "frames"})
 
     extra = []
+    if any(d.side == "both" and _usable(d, model) for d in modules(caps).values()):
+        extra.append({"id": "taste", "group": "Taste key", "node": TASTE, "station": True,
+                      "inputs": kept("taste", {"key": "", "freeze": False}),
+                      "roles": [{"at": "generation.sampling", "input": "key", "label": "Taste key"}]})
     for module_id, decl in modules(caps).items():
         if not _usable(decl, model):
             continue
@@ -203,6 +208,13 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
             widgets.append(combo("text_precision", TEXT_PRECISIONS, required=False,
                                  tooltip="fp32 matches ComfyUI exactly; bf16 and fp16 use less memory."))
         title = "Sampling"
+    elif node == TASTE:
+        widgets = [{"name": "key", "type": "STRING", "multiline": False, "default": "", "required": False,
+                    "tooltip": "Name what your ratings teach, e.g. a style or a character. Empty = learning features stay off."},
+                   {"name": "freeze", "type": "BOOLEAN", "default": False, "required": False,
+                    "tooltip": "Stops learning and exploring: features use the best values they know, no random tries, "
+                               "and new ratings change nothing. Ratings are still kept."}]
+        title = "Taste key"
     elif node.startswith(MODULE) and node[len(MODULE):] in modules(caps):
         decl = modules(caps)[node[len(MODULE):]]
         widgets = [_widget(key, spec, caps) for key, spec in decl.settings.items()]
@@ -306,6 +318,13 @@ def project_of(slots: List[dict], caps: dict) -> dict:
     }
 
 
+def taste_of(slots: List[dict]) -> Optional[dict]:
+    """The Taste key the run teaches, as {"key", "freeze"}, or None when none is named."""
+    t = _by_id(slots).get("taste") or {}
+    key = str(t.get("key") or "").strip()
+    return {"key": key, "freeze": bool(t.get("freeze"))} if key else None
+
+
 def plan(slots: List[dict], caps: dict) -> dict:
     """The answer the app expects from a pipeline check: queueable, the frozen request, and why not."""
     project = project_of(slots, caps)
@@ -318,6 +337,14 @@ def plan(slots: List[dict], caps: dict) -> dict:
         # The baseline-only sampling keys a model takes; others stay out of the frozen request.
         allowed = {"steps", "sampler", "schedule"} | ({"cfg"} if "cfg" in fams[project["model"]["family"]].traits else set())
         manifest["sampling"] = {k: v for k, v in manifest["sampling"].items() if k in allowed}
+    chosen = taste_of(slots)
+    if manifest is not None and chosen is not None:
+        from . import taste
+        if not taste.valid(chosen["key"]):
+            p.refusals.append(f"Taste key: {chosen['key']!r} can't be a key name: letters, digits, space, _ . - only.")
+            manifest = None
+        else:
+            manifest["taste"] = chosen                      # read and removed on this computer when the run is sent
     by_module = {s.get("module"): s["id"] for s in slots if isinstance(s, dict) and s.get("module")}
     skipped = [{"slot": by_module[m], "why": why} for m, why in p.inactive if m in by_module and why != "no file picked"]
     return {"slots": slots, "refused": [], "incomplete": list(p.refusals), "skipped": skipped, "notes": list(p.notes),

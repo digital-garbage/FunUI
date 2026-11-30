@@ -328,7 +328,7 @@ def run(manifest, ctx) -> dict:
     steps = settings["steps"]
     sigmas = hooks.schedule(schedules.SCHEDULES[settings["schedule"]](model.sampling, steps))
     hooks.state.steps = len(sigmas) - 1
-    sample_values = {"stages": None}                              # Two stages may hand its plan here
+    sample_values = {"stages": None, "prompt": getattr(cond, "embeds", None)}       # Two stages may hand its plan here; the prompt is read-only
     ctx.join("sample", model=model, values=sample_values)
 
     def before(i, sigma, x):

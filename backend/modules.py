@@ -71,6 +71,14 @@ class ModuleRun:
     values: Dict[str, Any] = field(default_factory=dict)    # the station's job values, which a module may read and set
     notes: List[str] = field(default_factory=list)
     sink: Any = None                                         # where notes go for the job, also from hooks later in the run
+    learned: Dict[str, Any] = field(default_factory=dict)    # what the client drew for this run from its ratings
+    captures: Any = None                                     # where `capture` goes for the job
+
+    def capture(self, name: str, tensor) -> None:
+        """Something the client keeps beside this run until it is rated (a learning feature's record of the run).
+        Kept only when the job finishes; small things only (a few KB)."""
+        if self.captures is not None:
+            self.captures.setdefault(self.id, {})[str(name)] = encode_array(tensor)
 
     def note(self, text: str) -> None:
         """A line for the job's log: what the module did, or why it did less than asked. Hooks may note too."""
@@ -78,6 +86,25 @@ class ModuleRun:
         if self.sink is not None:
             self.sink(text)
         log.info("%s: %s", self.id, text)
+
+
+MAX_CAPTURE = 1 << 20          # bytes of one captured array
+
+
+def encode_array(tensor) -> dict:
+    """A tensor as JSON: {"dtype", "shape", "data": base64 of its little-endian bytes}. Float types other than
+    float16/float32 become float32; the client reads it with numpy."""
+    import base64
+    import numpy as np
+    import torch
+    t = tensor.detach().cpu()
+    if t.dtype not in (torch.float16, torch.float32, torch.int64, torch.int32, torch.uint8, torch.bool):
+        t = t.float()
+    a = t.contiguous().numpy()
+    if a.nbytes > MAX_CAPTURE:
+        raise ValueError(f"a capture of {a.nbytes} bytes is more than a run may keep ({MAX_CAPTURE})")
+    a = a.astype(a.dtype.newbyteorder("<"), copy=False)
+    return {"dtype": a.dtype.str, "shape": list(a.shape), "data": base64.b64encode(a.tobytes()).decode("ascii")}
 
 
 class Stations:
@@ -102,6 +129,8 @@ class Stations:
             self.titles[module_id] = decl.title
         self.notes: List[str] = []
         self.done: List[str] = []
+        self.learned: Dict[str, Any] = dict(manifest.get("learned") or {})
+        self.captures: Dict[str, Dict[str, dict]] = {}
 
     def join(self, station: str, ctx, hooks, **values) -> None:
         for at, module_id, fn, settings in self.steps:
@@ -110,7 +139,8 @@ class Stations:
             title = self.titles.get(module_id, module_id)
             run = ModuleRun(module_id, settings, hooks, ctx, model=values.get("model"),
                             values=values.get("values") if values.get("values") is not None else {},
-                            sink=lambda text, title=title: self.notes.append(f"{title}: {text}"))
+                            sink=lambda text, title=title: self.notes.append(f"{title}: {text}"),
+                            learned=dict(self.learned.get(module_id) or {}), captures=self.captures)
             try:
                 fn(run)
             except (ValueError, FileNotFoundError) as exc:
