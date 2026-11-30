@@ -1,0 +1,189 @@
+"""Finding a backend when the UI opens, without asking first.
+
+In order:
+1. a backend already running on this machine (the usual port, then the ports the
+   UI last saw one on);
+2. a backend installed on this machine but stopped: started, and stopped again
+   when the UI closes;
+3. the last remote backend this UI used (SSH or a link), reconnected;
+4. nothing found: the UI opens anyway and asks where the backend is.
+
+Each step that does not find one says why in one plain line, so "nothing found"
+can always explain itself.
+"""
+
+import importlib.util
+import json
+import os
+import shutil
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, List, Optional
+
+from . import launch
+from .connection import Connection, ServerError
+
+DEFAULT_PORT = 8190
+
+
+@dataclass
+class Found:
+    session: Optional["launch.Session"] = None
+    how: str = ""                                   # "running", "started", "remote" or ""
+    tried: List[str] = field(default_factory=list)
+
+
+def _read(path: Path) -> dict:
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def _write(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=1))
+    if os.name != "nt":
+        os.chmod(tmp, 0o600)                     # may hold a link's key: this user only
+    os.replace(tmp, path)
+
+
+class Memory:
+    """What the UI remembers between starts, in its own folder: the last remote and the local ports seen."""
+
+    def __init__(self, folder: Path):
+        self.path = Path(folder).expanduser() / "backend.json"
+
+    def get(self) -> dict:
+        return _read(self.path)
+
+    def remember_remote(self, remote: dict) -> None:
+        data = self.get()
+        data["remote"] = remote
+        _write(self.path, data)
+
+    def forget_remote(self) -> None:
+        data = self.get()
+        data.pop("remote", None)
+        _write(self.path, data)
+
+    def remember_port(self, port: int) -> None:
+        data = self.get()
+        ports = [port] + [p for p in data.get("ports", []) if p != port]
+        data["ports"] = ports[:4]
+        _write(self.path, data)
+
+
+def installed_backend(install_file: Path, python: str = sys.executable) -> Optional[dict]:
+    """How to start the backend on this machine, or None when it is not installed here.
+
+    The install scripts write `install.json` with the python that has the backend's
+    packages. Without one (a source checkout), this same python counts when it can
+    import torch."""
+    data = _read(install_file)
+    if data.get("backend_python") and Path(data["backend_python"]).exists():
+        return {"python": data["backend_python"], "root": data.get("root", "~/FunUI-data")}
+    if importlib.util.find_spec("torch") is not None and importlib.util.find_spec("backend") is not None:
+        return {"python": python, "root": "~/FunUI-data"}
+    return None
+
+
+def _running(port: int, quick: float) -> Optional["launch.Session"]:
+    conn = Connection(f"http://127.0.0.1:{port}")
+    try:
+        health = launch.wait_healthy(conn, quick)
+    except RuntimeError:
+        return None
+    if not isinstance(health, dict) or "backend_version" not in health:
+        return None                              # something else lives on that port
+    return launch.Session(conn, "local")
+
+
+def find(state: Path, install_file: Path, *, quick: float = 0.6, start_wait: float = 120.0,
+         ssh_known_hosts: Optional[Path] = None, python: str = sys.executable,
+         reach_remote: Optional[Callable[[dict], "launch.Session"]] = None,
+         default_port: int = DEFAULT_PORT) -> Found:
+    memory = Memory(state)
+    seen = memory.get()
+    found = Found()
+
+    ports = [default_port] + [p for p in seen.get("ports", []) if p != default_port]
+    for port in ports:
+        session = _running(port, quick)
+        if session is not None:
+            found.session, found.how = session, "running"
+            found.tried.append(f"Found a backend running on this computer (port {port}).")
+            return found
+    found.tried.append("No backend is running on this computer.")
+
+    here = installed_backend(install_file, python)
+    if here is not None:
+        try:
+            session = launch.local(Path(here["root"]).expanduser(), python=here["python"], wait=start_wait)
+        except Exception as exc:  # noqa: BLE001  any failure here is a line for the person, not a crash
+            found.tried.append(f"The backend installed here did not start: {exc}")
+        else:
+            found.session, found.how = session, "started"
+            found.tried.append("Started the backend installed on this computer.")
+            return found
+    else:
+        found.tried.append("No backend is installed on this computer.")
+
+    remote = seen.get("remote")
+    if remote:
+        try:
+            session = (reach_remote or (lambda r: reach(r, ssh_known_hosts)))(remote)
+        except Exception as exc:  # noqa: BLE001
+            found.tried.append(f"The last remote backend ({describe(remote)}) did not answer: {exc}")
+        else:
+            found.session, found.how = session, "remote"
+            found.tried.append(f"Reconnected to {describe(remote)}.")
+            return found
+    return found
+
+
+def describe(remote: dict) -> str:
+    if remote.get("kind") == "ssh":
+        who = f"{remote['user']}@" if remote.get("user") else ""
+        port = f" port {remote['port']}" if remote.get("port") else ""
+        return f"{who}{remote['host']}{port} over SSH"
+    return remote.get("address", "a link")
+
+
+class NewHost(RuntimeError):
+    """An SSH machine never seen before: its fingerprints go to the person, who accepts them or not."""
+
+    def __init__(self, host: str, keys):
+        super().__init__(f"FunUI has not connected to {host} before. Compare its fingerprints with what "
+                         f"your provider shows, then accept them to connect.")
+        self.keys = keys
+
+
+def reach(remote: dict, known_hosts: Optional[Path], trust: Optional[List[str]] = None) -> "launch.Session":
+    """Open a remote. A new SSH host connects only when `trust` lists exactly the fingerprints it shows now;
+    otherwise NewHost carries them back for the person to see. A remembered remote is opened with no trust,
+    so it never accepts a key on its own."""
+    if remote.get("kind") == "ssh":
+        if shutil.which("ssh") is None:
+            raise RuntimeError("this computer has no ssh command")
+        from .tunnel import Target
+        target = Target(host=remote["host"], user=remote.get("user", ""), port=remote.get("port"),
+                        server_port=remote.get("server_port", DEFAULT_PORT), identity=remote.get("identity", ""))
+        seen = []
+
+        def confirm(keys):
+            seen[:] = keys
+            return trust is not None and sorted(k.fingerprint for k in keys) == sorted(trust)
+
+        from .tunnel import TunnelError
+        try:
+            return launch.ssh(target, known_hosts, confirm=confirm, wait=10.0)
+        except TunnelError as exc:
+            if exc.reason == "declined" and seen:
+                raise NewHost(target.host, seen) from None
+            raise
+    if remote.get("kind") == "url":
+        return launch.url(remote["address"], remote.get("key", ""), wait=10.0)
+    raise RuntimeError("it was saved in a form this version does not know")
