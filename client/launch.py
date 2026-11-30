@@ -100,9 +100,23 @@ def local(root: Path, port: int = 0, extra: List[str] = (), python: str = sys.ex
     return Session(conn, "local", child=child, spawn=spawn)
 
 
-def ssh(target: Target, wait: float = 30.0) -> Session:
-    tunnel = Tunnel(target)
-    url = tunnel.open()
+def ssh(target: Target, known_hosts: Path, confirm=None, wait: float = 30.0) -> Session:
+    """Open the tunnel. A host seen for the first time is shown to `confirm(keys)` (fingerprints);
+    its keys are kept only when that returns True. Without `confirm`, an unknown host is refused."""
+    from .hostkeys import accept, scan
+    from .tunnel import TunnelError
+    tunnel = Tunnel(target, known_hosts=str(known_hosts))
+    try:
+        url = tunnel.open()
+    except TunnelError as exc:
+        if exc.reason != "unknown_host" or confirm is None:
+            raise
+        keys = scan(target)
+        if not confirm(keys):
+            raise TunnelError(f"Not connected: the host key of {target.host} was not accepted.", "declined") from None
+        accept(Path(known_hosts), keys)
+        tunnel = Tunnel(target, known_hosts=str(known_hosts))
+        url = tunnel.open()
     conn = Connection(url)
     try:
         wait_healthy(conn, wait)
@@ -113,17 +127,29 @@ def ssh(target: Target, wait: float = 30.0) -> Session:
     return Session(conn, "ssh", tunnel=tunnel)
 
 
-def url(address: str, key: str = "", wait: float = 30.0) -> Session:
+def url(address: str, key: str = "", wait: float = 30.0, allow_plain_http: bool = False) -> Session:
+    from .connection import is_loopback_url
     if "?key=" in address:                      # the link the server printed works as it is
         address, key = address.split("?key=", 1)
     address = address.rstrip("/")
     if address.endswith("/fun"):
         address = address[: -len("/fun")]
+    if key and address.startswith("http://") and not is_loopback_url(address) and not allow_plain_http:
+        raise RuntimeError("This address is plain http, so the key would travel readable by anyone on the way. "
+                           "Use the https address of the tunnel.")
     conn = Connection(address, key or None)
-    try:
-        wait_healthy(conn, wait)
-    except RuntimeError as exc:
-        if "401" in str(exc) or "key" in str(exc):
-            raise RuntimeError("The server answered but refused the key. Use the link it printed.") from None
-        raise
+    end = time.monotonic() + wait
+    while True:
+        try:
+            conn.health()
+            break
+        except ServerError as exc:
+            if exc.status == 401:                # a wrong key does not get better by waiting
+                raise RuntimeError("The server answered but refused the key. Use the link it printed.") from None
+            if time.monotonic() > end:
+                raise RuntimeError(f"The FunUI server did not answer within {wait:.0f} seconds ({exc}).") from None
+        except OSError as exc:
+            if time.monotonic() > end:
+                raise RuntimeError(f"The FunUI server did not answer within {wait:.0f} seconds ({exc}).") from None
+        time.sleep(0.3)
     return Session(conn, "url")

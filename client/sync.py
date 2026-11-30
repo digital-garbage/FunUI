@@ -56,55 +56,102 @@ class MediaSync:
         except (OSError, ValueError):
             return {}
 
+    def _files(self):
+        """Media bin files: hidden files and folders are skipped, and so is a link pointing outside the bin."""
+        root = self.folder.resolve()
+        for dirpath, dirs, names in os.walk(self.folder):
+            dirs[:] = [d for d in dirs if not d.startswith(".")]
+            for name in sorted(names):
+                if name.startswith(".") or name.endswith(".part"):
+                    continue
+                path = Path(dirpath) / name
+                try:
+                    real = path.resolve()
+                    if root not in real.parents:
+                        continue
+                    if path.is_file():
+                        yield path
+                except OSError:
+                    continue
+
     def scan(self) -> List[Entry]:
+        """Look at the folder again. Known files keep their state; new ones join the upload line."""
         cache, fresh = self._hashes(), {}
         found: Dict[str, Entry] = {}
-        for path in sorted(p for p in self.folder.rglob("*") if p.is_file() and not p.name.startswith(".")):
-            st = path.stat()
-            stamp = f"{st.st_size}:{st.st_mtime_ns}"
-            hit = cache.get(str(path))
-            sha = hit["sha256"] if isinstance(hit, dict) and hit.get("stamp") == stamp else file_sha256(path)
+        for path in self._files():
+            try:
+                st = path.stat()
+                stamp = f"{st.st_size}:{st.st_mtime_ns}"
+                hit = cache.get(str(path))
+                sha = hit["sha256"] if isinstance(hit, dict) and hit.get("stamp") == stamp else file_sha256(path)
+            except OSError:
+                continue                                   # vanished or unreadable: left out this time
             fresh[str(path)] = {"stamp": stamp, "sha256": sha}
-            old = self.entries.get(sha)
-            found[sha] = Entry(path, sha, st.st_size, old.where if old and old.path else LOCAL)
-        tmp = self.cache_file.with_name(self.cache_file.name + ".tmp")
-        tmp.write_text(json.dumps(fresh))
-        os.replace(tmp, self.cache_file)
+            if sha in found:
+                continue
+            with self._lock:
+                old = self.entries.get(sha)
+            if old is not None:
+                old.path, old.size = path, st.st_size
+                if old.where == SERVER:
+                    old.where = BOTH                       # it was only there; now it is here too
+                found[sha] = old
+            else:
+                found[sha] = Entry(path, sha, st.st_size, LOCAL)
+        try:
+            tmp = self.cache_file.with_name(self.cache_file.name + ".tmp")
+            tmp.write_text(json.dumps(fresh))
+            os.replace(tmp, self.cache_file)
+        except OSError:
+            pass
         with self._lock:
             for sha, e in self.entries.items():
                 if sha not in found and e.where in (SERVER, BOTH):
-                    found[sha] = Entry(None, sha, e.size, SERVER)      # deleted here, still there
+                    e.path, e.where = None, SERVER         # deleted here, still there
+                    found[sha] = e
             self.entries = found
+            for e in found.values():
+                if e.where == LOCAL and e.path is not None and e.sha256 not in self.line and not e.error:
+                    self.line.append(e.sha256)
+            self.line = [x for x in self.line if x in found and found[x].path is not None]
+            self._lock.notify_all()
         return list(found.values())
 
     # --- the line -------------------------------------------------------------------------------
 
     def check_server(self) -> None:
         """Ask the server, by hash, which files it has (launch and reconnect). Unknown answers change nothing."""
-        for e in list(self.entries.values()):
+        with self._lock:
+            entries = list(self.entries.values())
+        for e in entries:
             if e.path is None:
                 continue
             try:
                 has, sent = self.conn.has(e.sha256)
-            except (OSError, ServerError):
+            except Exception:
                 continue
             e.where, e.sent = (BOTH, e.size) if has else (LOCAL, sent)
+            e.error = ""
             self.on_change(e)
         with self._lock:
             self.line = [s for s in self.line if self.entries.get(s) and self.entries[s].where == LOCAL]
             for e in self.entries.values():
-                if e.where == LOCAL and e.sha256 not in self.line:
+                if e.where == LOCAL and e.path is not None and e.sha256 not in self.line:
                     self.line.append(e.sha256)
             self._lock.notify_all()
 
     def first(self, shas: Iterable[str]) -> List[str]:
-        """Put a job's own files at the front of the line. Returns those still missing on the server."""
+        """Put a job's own files at the front of the line. Returns those still missing on the server.
+
+        A file only on the server is fine (the job can use it); only a file that is in neither place refuses."""
         shas = list(dict.fromkeys(shas))
         with self._lock:
-            missing = [s for s in shas if not (self.entries.get(s) and self.entries[s].where == BOTH)]
+            missing = [s for s in shas if not (self.entries.get(s) and self.entries[s].where in (BOTH, SERVER))]
             unknown = [s for s in missing if s not in self.entries or self.entries[s].path is None]
             if unknown:
                 raise KeyError(f"{len(unknown)} file(s) the job needs are not in the Media bin on this computer.")
+            for s in missing:
+                self.entries[s].error = ""                 # a job asking for it gives it a fresh try
             self.line = missing + [s for s in self.line if s not in missing]
             self._lock.notify_all()
         return missing
@@ -121,6 +168,7 @@ class MediaSync:
             self._thread.join(10)
 
     def _work(self) -> None:
+        failures = 0
         while not self._stop.is_set():
             with self._lock:
                 while not self.line and not self._stop.is_set():
@@ -129,7 +177,7 @@ class MediaSync:
                     return
                 sha = self.line[0]
                 entry = self.entries.get(sha)
-            if entry is None or entry.path is None or entry.where == BOTH:
+            if entry is None or entry.path is None or entry.where != LOCAL:
                 with self._lock:
                     if self.line and self.line[0] == sha:
                         self.line.pop(0)
@@ -138,6 +186,7 @@ class MediaSync:
                 def progress(done, total, e=entry):
                     e.sent = done
                     self.on_change(e)
+
                 def overtaken(s=sha):
                     # a job's file jumped the line: pause this one between chunks, it resumes later
                     return self._stop.is_set() or (bool(self.line) and self.line[0] != s)
@@ -146,9 +195,19 @@ class MediaSync:
                 if not ok:
                     continue
                 entry.where, entry.error = BOTH, ""
-            except (OSError, ServerError) as exc:
-                entry.error = str(exc)
-                self._stop.wait(2.0)                         # the connection is down: wait, then try again
+                failures = 0
+            except Exception as exc:                     # never let one file or one bad answer stop the line
+                entry.error = str(exc) or type(exc).__name__
+                self.on_change(entry)
+                with self._lock:
+                    if sha in self.line:
+                        self.line.remove(sha)
+                    if not isinstance(exc, OSError) or entry.path is not None and entry.path.exists():
+                        self.line.append(sha)            # try again later, behind the others
+                    else:
+                        entry.path = None                # the file is gone from this computer
+                failures += 1
+                self._stop.wait(min(30.0, 0.5 * 2 ** min(failures, 6)))   # back off while the line keeps failing
                 continue
             self.on_change(entry)
             with self._lock:

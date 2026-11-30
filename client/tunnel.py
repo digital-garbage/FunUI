@@ -6,6 +6,7 @@ through the tunnel it looks local, and SSH is what protects it. When the tunnel
 drops, it is opened again; a job on the server keeps running meanwhile.
 """
 
+import collections
 import shlex
 import shutil
 import socket
@@ -34,7 +35,7 @@ def port_open(port: int, timeout: float = 0.5) -> bool:
 class Target:
     host: str                     # an address or a Host name from ~/.ssh/config
     user: str = ""
-    port: int = 22
+    port: Optional[int] = None    # None: whatever ~/.ssh/config says (22 when it says nothing)
     server_port: int = 8190       # the FunUI server's port on that machine
     identity: str = ""
     extra: List[str] = field(default_factory=list)
@@ -49,23 +50,40 @@ class TunnelError(RuntimeError):
 # Host keys are always verified (a firm v6 rule): FunUI never connects to a machine whose key
 # it has not seen and the person has not accepted. The first connection shows the key's
 # fingerprint and asks; a key that later changes is refused, never replaced on its own.
-FORBIDDEN = ("StrictHostKeyChecking=no", "StrictHostKeyChecking=off", "UserKnownHostsFile=/dev/null")
+# Any extra option touching how host keys are checked is refused, however it is spelled.
+FORBIDDEN = ("stricthostkeychecking", "userknownhostsfile", "globalknownhostsfile", "knownhostscommand",
+             "hostkeyalias", "verifyhostkeydns", "checkhostip")
+
+
+def check_target(target: Target) -> None:
+    for name, value in (("host", target.host), ("user", target.user)):
+        if value.startswith("-") or any(c.isspace() or c in "\x00'\"`$;|&<>" for c in value):
+            raise TunnelError(f"The {name} {value!r} is not a valid SSH {name}.", "bad_target")
+    if not target.host:
+        raise TunnelError("No host is given.", "bad_target")
+    for option in target.extra:
+        squashed = "".join(option.split()).replace('"', "").replace("'", "").lower()
+        if any(f in squashed for f in FORBIDDEN):
+            raise TunnelError("FunUI always checks the server's host key; that option is refused.", "forbidden")
+
+
+def _quote(path: str) -> str:
+    return '"' + path.replace('"', "") + '"' if any(c.isspace() for c in path) else path
 
 
 def command(target: Target, local_port: int, ssh: str = "ssh", known_hosts: str = "") -> List[str]:
-    for option in target.extra:
-        if any(f.lower() in option.replace(" ", "").lower() for f in FORBIDDEN):
-            raise TunnelError("FunUI always checks the server's host key; that option is refused.", "forbidden")
-    files = " ".join(x for x in (known_hosts, "~/.ssh/known_hosts") if x)
+    check_target(target)
+    files = " ".join(_quote(x) for x in (known_hosts, "~/.ssh/known_hosts") if x)
     cmd = [ssh, "-N", "-T",
            "-L", f"127.0.0.1:{local_port}:127.0.0.1:{target.server_port}",
            "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
-           "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={files}",
-           "-p", str(target.port)]
+           "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={files}"]
+    if target.port:
+        cmd += ["-p", str(target.port)]
     if target.identity:
         cmd += ["-i", target.identity]
     cmd += list(target.extra)
-    cmd.append(f"{target.user}@{target.host}" if target.user else target.host)
+    cmd += ["--", f"{target.user}@{target.host}" if target.user else target.host]
     return cmd
 
 
@@ -88,10 +106,21 @@ class Tunnel:
     def _spawn(self, wait: float) -> None:
         self.proc = subprocess.Popen(command(self.target, self.local_port, self.ssh, self.known_hosts), stdin=subprocess.DEVNULL,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        lines = collections.deque(maxlen=200)
+        proc = self.proc
+
+        def drain():                       # ssh's messages are read all the time, so a full pipe never stalls it
+            for raw in iter(proc.stderr.readline, b""):
+                lines.append(raw.decode("utf-8", "replace").rstrip())
+
+        reader = threading.Thread(target=drain, daemon=True, name="funui-ssh-log")
+        reader.start()
+        self.log = lines
         end = time.monotonic() + wait
         while time.monotonic() < end:
             if self.proc.poll() is not None:
-                err = (self.proc.stderr.read() or b"").decode("utf-8", "replace").strip()
+                reader.join(2)
+                err = "\n".join(lines).strip()
                 self.last_error = err.splitlines()[-1] if err else f"ssh stopped with code {self.proc.returncode}"
                 if "IDENTIFICATION HAS CHANGED" in err:
                     raise TunnelError(f"The host key of {self.target.host} has changed since you accepted it. FunUI "

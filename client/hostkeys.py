@@ -19,12 +19,32 @@ class HostKey:
     fingerprint: str    # SHA256:...
 
 
-def _host_field(target: Target) -> str:
-    return target.host if target.port == 22 else f"[{target.host}]:{target.port}"
+def resolve(target: Target, ssh: str = "ssh"):
+    """(hostname, port) as ssh itself would use them, ~/.ssh/config included."""
+    from .tunnel import check_target
+    check_target(target)
+    args = [ssh, "-G"] + (["-p", str(target.port)] if target.port else []) + ["--", target.host]
+    try:
+        out = subprocess.run(args, capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        out = ""
+    host, port = target.host, target.port or 22
+    for line in out.splitlines():
+        key, _, value = line.partition(" ")
+        if key == "hostname" and value:
+            host = value.strip()
+        elif key == "port" and value.strip().isdigit():
+            port = int(value)
+    return host, port
+
+
+def _host_field(host: str, port: int) -> str:
+    return host if port == 22 else f"[{host}]:{port}"
 
 
 def scan(target: Target, keyscan: str = "ssh-keyscan", keygen: str = "ssh-keygen", timeout: int = 10) -> List[HostKey]:
-    out = subprocess.run([keyscan, "-p", str(target.port), "-T", str(timeout), target.host],
+    host, port = resolve(target)
+    out = subprocess.run([keyscan, "-p", str(port), "-T", str(timeout), "--", host],
                          capture_output=True, text=True, timeout=timeout + 5)
     keys = []
     for line in out.stdout.splitlines():
@@ -53,8 +73,11 @@ def forget(known_hosts: Path, target: Target) -> int:
     """Remove a host's accepted keys (for example a new rental at the same address). Returns how many."""
     if not known_hosts.exists():
         return 0
-    host = _host_field(target)
+    host = _host_field(*resolve(target))
     lines = known_hosts.read_text().splitlines()
     keep = [l for l in lines if not l.split() or host not in l.split()[0].split(",")]
-    known_hosts.write_text("".join(l + "\n" for l in keep))
+    tmp = known_hosts.with_name(known_hosts.name + ".tmp")
+    tmp.write_text("".join(l + "\n" for l in keep))
+    import os
+    os.replace(tmp, known_hosts)
     return len(lines) - len(keep)

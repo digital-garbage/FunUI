@@ -172,3 +172,148 @@ def test_accept_and_forget_host_keys(tmp_path):
     accept(kh, [HostKey("[box]:2222 ssh-ed25519 AAAA", "ssh-ed25519", "SHA256:x"), HostKey("other ssh-rsa BBBB", "ssh-rsa", "y")])
     assert kh.read_text().count("box") == 1
     assert forget(kh, Target("box", port=2222)) == 1 and kh.read_text() == "other ssh-rsa BBBB\n"
+
+
+def test_odd_hosts_and_host_key_options_are_refused():
+    for host in ("-oProxyCommand=touch /tmp/x", "box; rm", "a b"):
+        with pytest.raises(TunnelError):
+            command(Target(host), 9000)
+    for extra in (["-o", "StrictHostKeyChecking accept-new"], ["-oUserKnownHostsFile=/dev/null"],
+                  ["-o", "KnownHostsCommand=/bin/true"], ["-o", '"HostKeyAlias" x']):
+        with pytest.raises(TunnelError, match="host key"):
+            command(Target("box", extra=extra), 9000)
+    assert "-p" not in command(Target("box"), 9000)              # ~/.ssh/config decides the port
+    assert command(Target("box"), 9000)[-2:] == ["--", "box"]
+
+
+def test_a_chatty_ssh_does_not_stall(tmp_path):
+    fake = tmp_path / "ssh"
+    fake.write_text(f"""#!{sys.executable}
+import socket, sys
+port = int(sys.argv[sys.argv.index("-L") + 1].split(":")[1])
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", port)); s.listen()
+for i in range(20000):
+    sys.stderr.write("channel 3: open failed: connect failed: Connection refused\\n")
+sys.stderr.flush()
+while True:
+    c, _ = s.accept(); c.close()
+""")
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    t = Tunnel(Target("box"), ssh=str(fake))
+    t.open(wait=15)
+    try:
+        time.sleep(1)
+        assert t.alive() and len(t.log) == 200
+    finally:
+        t.close()
+
+
+def test_job_can_use_a_file_only_on_the_server(served, tmp_path):
+    from client.sync import Entry
+    server, url = served
+    sync = MediaSync(tmp_path / "m", tmp_path / "s", Connection(url))
+    (tmp_path / "m").mkdir()
+    sync.entries["a" * 64] = Entry(None, "a" * 64, 5, SERVER)
+    assert sync.first(["a" * 64]) == []
+
+
+def test_one_bad_file_does_not_block_the_others(served, tmp_path):
+    server, url = served
+    folder = tmp_path / "m"
+    folder.mkdir()
+    (folder / "a.bin").write_bytes(b"a" * 1000)
+    (folder / "b.bin").write_bytes(b"b" * 1000)
+    sync = MediaSync(folder, tmp_path / "s", Connection(url))
+    sync.scan()
+    (folder / "a.bin").unlink()
+    sync.start()
+    try:
+        assert sync.wait_for([hashlib.sha256(b"b" * 1000).hexdigest()], 10)
+    finally:
+        sync.stop()
+
+
+def test_a_tunnel_error_page_does_not_stop_sync(tmp_path):
+    """A proxy answering with an HTML 502 page: the file waits, the sync goes on."""
+    import http.server
+    import socketserver
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_HEAD(self):
+            self.send_response(404)
+            self.send_header("Upload-Offset", "0")
+            self.end_headers()
+
+        def do_PUT(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            body = b"<html>502 Bad gateway</html>"
+            self.send_response(502)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    srv = socketserver.TCPServer(("127.0.0.1", 0), H)
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        folder = tmp_path / "m"
+        folder.mkdir()
+        (folder / "a.bin").write_bytes(b"x" * 10)
+        sync = MediaSync(folder, tmp_path / "s", Connection(f"http://127.0.0.1:{srv.server_address[1]}"))
+        sync.scan()
+        sync.start()
+        time.sleep(1.5)
+        assert sync._thread.is_alive()
+        assert "unreadable answer" in list(sync.entries.values())[0].error
+        sync.stop()
+    finally:
+        srv.shutdown()
+
+
+def test_empty_asset_downloads(served, tmp_path):
+    server, url = served
+    conn = Connection(url)
+    sha = server.assets.put(b"")
+    assert conn.download(sha, tmp_path / "empty.bin").read_bytes() == b""
+
+
+def test_loopback_ignores_proxy_settings_and_redirects_keep_the_key_home(served, tmp_path, monkeypatch):
+    server, url = served
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+    assert Connection(url, key="k").health()["backend_version"]
+    from client.connection import is_loopback_url
+    assert is_loopback_url("http://127.0.0.1:5") and not is_loopback_url("http://example.com")
+
+
+def test_plain_http_with_a_key_to_another_machine_is_refused():
+    from client import launch
+    with pytest.raises(RuntimeError, match="plain http"):
+        launch.url("http://203.0.113.5:8190/fun/?key=abc", wait=1)
+
+
+def test_media_bin_skips_hidden_and_links_out(tmp_path):
+    folder = tmp_path / "m"
+    (folder / ".git").mkdir(parents=True)
+    (folder / ".git" / "obj").write_bytes(b"x")
+    secret = tmp_path / "secret.txt"
+    secret.write_bytes(b"s")
+    (folder / "link.txt").symlink_to(secret)
+    (folder / "ok.png").write_bytes(b"p")
+    sync = MediaSync(folder, tmp_path / "s", Connection("http://127.0.0.1:1"))
+    assert [e["name"] for e in (sync.scan() and sync.listing())] == ["ok.png"]
+
+
+def test_a_server_only_file_copied_back_is_on_both(tmp_path):
+    from client.sync import Entry
+    folder = tmp_path / "m"
+    folder.mkdir()
+    sync = MediaSync(folder, tmp_path / "s", Connection("http://127.0.0.1:1"))
+    sha = hashlib.sha256(b"r").hexdigest()
+    sync.entries[sha] = Entry(None, sha, 1, SERVER)
+    (folder / "r.png").write_bytes(b"r")
+    sync.scan()
+    assert sync.entries[sha].where == BOTH and sync.entries[sha].path.name == "r.png"

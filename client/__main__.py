@@ -22,12 +22,13 @@ def main(argv=None):
     lo.add_argument("--port", type=int, default=0)
     sh = sub.add_parser("ssh")
     sh.add_argument("destination", help="user@host or a Host from ~/.ssh/config")
-    sh.add_argument("-p", "--port", type=int, default=22)
+    sh.add_argument("-p", "--port", type=int, default=None)
     sh.add_argument("-i", "--identity", default="")
     sh.add_argument("--server-port", type=int, default=8190)
+    sh.add_argument("--state", default="~/.funui-client", help="where the client keeps accepted host keys")
     ur = sub.add_parser("url")
     ur.add_argument("address")
-    ur.add_argument("--key", default="")
+    ur.add_argument("--key", default="", help="better: paste the printed link, so the key is not typed on its own")
     a = p.parse_args(argv)
     if a.mode == "local":
         root = Path(a.root).expanduser()
@@ -35,11 +36,21 @@ def main(argv=None):
         session = launch.local(root, a.port)
     elif a.mode == "ssh":
         user, _, host = a.destination.rpartition("@")
-        session = launch.ssh(Target(host, user, a.port, a.server_port, a.identity))
+
+        def confirm(keys):
+            print(f"FunUI has not connected to {host} before. Its host key fingerprints:")
+            for k in keys:
+                print(f"  {k.kind}  {k.fingerprint}")
+            print("Compare them with what your provider shows for this machine.")
+            return input("Trust this machine? Type yes to connect: ").strip().lower() == "yes"
+
+        state = Path(a.state).expanduser()
+        session = launch.ssh(Target(host, user, a.port, a.server_port, a.identity), state / "known_hosts", confirm)
     else:
         session = launch.url(a.address, a.key)
-    health = session.conn.health()
-    print(f"Connected ({a.mode}) to FunUI server {health['backend_version']} on {health['device']}.", flush=True)
+    health = session.conn.health() or {}
+    print(f"Connected ({a.mode}) to FunUI server {health.get('backend_version', '?')} on {health.get('device', '?')}.",
+          flush=True)
     try:
         while True:
             time.sleep(3600)
