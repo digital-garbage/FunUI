@@ -145,3 +145,48 @@ def test_bare_cuda_becomes_indexed(monkeypatch):
     assert resolve_device("cuda") == torch.device("cuda", 0)
     assert resolve_device("cuda:1") == torch.device("cuda", 1)
     assert resolve_device("cpu") == torch.device("cpu")
+
+
+def test_nested_block_list_streams_and_working_room_shrinks_residency():
+    """A block list deeper in the part (a text encoder's model.layers) streams, and asking for more working room
+    keeps fewer blocks resident."""
+    from backend.memory import Memory
+
+    class Inner(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.embed = torch.nn.Linear(4, 64)
+            self.layers = torch.nn.ModuleList([torch.nn.Linear(64, 64) for _ in range(8)])
+
+        def forward(self, x):
+            x = self.embed(x)
+            for layer in self.layers:
+                x = layer(x)
+            return x
+
+    class Outer(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.model = Inner()
+
+        def forward(self, x):
+            return self.model(x)
+
+    torch.manual_seed(0)
+    net = Outer()
+    x = torch.randn(3, 4)
+    want = net(x)
+    block = 64 * 64 * 4 + 64 * 4
+    free = {"bytes": 1 + 4 * 64 + 64 * 4 + 5 * block}
+    mem = Memory(device="cpu", reserve_bytes=0, free_bytes=lambda d: free["bytes"], force_moves=True)
+    mem.register("te", net, stream="model.layers")
+    with mem.use("te", working_bytes=0) as m:
+        assert torch.allclose(m(x), want)
+    few = mem.report.streamed[-1]
+    with pytest.raises(Exception):
+        mem.register("bad", Outer(), stream="model.nothing")
+    mem.release("te")
+    with mem.use("te", working_bytes=2 * block) as m:
+        assert torch.allclose(m(x), want)
+    more = mem.report.streamed[-1]
+    assert int(more.split(": ")[1].split()[0]) > int(few.split(": ")[1].split()[0])

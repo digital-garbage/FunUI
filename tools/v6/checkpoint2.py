@@ -257,7 +257,15 @@ def run_one(a):
             save_clip(out / f"comfy-{seed}.mp4", pixels, sound, rate, "comfy")
         extra = {}
     else:
-        cap, times, peak, results, memory = funui_engine(a, files, seed)
+        try:
+            cap, times, peak, results, memory = funui_engine(a, files, seed)
+        except Exception as exc:
+            import traceback
+            cause = exc.__cause__ or exc.__context__
+            (out / f"{a.engine}-{seed}.json").write_text(json.dumps({
+                "failed": str(exc), "cause": str(cause)[:2000] if cause else "", "traceback": traceback.format_exc()[-6000:],
+                **watch.done()}, indent=1, default=str))
+            raise
         torch.save({"video": cap["video"], "audio": cap["audio"]}, out / f"{a.engine}-{seed}.pt")
         save_clip(out / f"{a.engine}-{seed}.mp4", cap["pixels"], cap["sound"], cap["rate"], "funui")
         extra = {"memory_report": memory, **({"text_diff": cap["text_diff"]} if "text_diff" in cap else {})}

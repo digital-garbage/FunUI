@@ -7,6 +7,7 @@ a plain sentence, never a crash of the server.
 """
 
 import importlib
+import logging
 import pkgutil
 from dataclasses import dataclass, field
 from typing import Any, Dict, List
@@ -17,6 +18,8 @@ from shared.contract import read_model, validate_model
 
 from .jobs import Cancelled, Job, JobFailed, RunControl
 from .memory import Memory, OutOfMemory, resolve_device
+
+log = logging.getLogger(__name__)
 
 MODEL_PACKAGE = "v6modules.models"
 
@@ -154,12 +157,13 @@ class Runner:
             raise
         except OutOfMemory as exc:
             raise JobFailed(str(exc), stage="load") from None
-        except torch.OutOfMemoryError:
+        except torch.OutOfMemoryError as exc:
             self.memory.release_all()
             if self.device.type == "cuda":
                 torch.cuda.empty_cache()
+            log.warning("out of memory: %s", str(exc).splitlines()[0] if str(exc) else exc)
             raise JobFailed(f"The {self.device} ran out of memory during the run. Try a smaller size or fewer frames.",
-                            stage="sample") from None
+                            stage=getattr(control, "stage", "") or "sample") from exc
         except FloatingPointError as exc:
             raise JobFailed(str(exc), stage="sample") from None
         except ValueError as exc:
