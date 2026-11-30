@@ -18,7 +18,7 @@ export const remote = (app) => function mount() {
   function draw(s) {
     if (s.state === "on") {
       body.set([
-        c.hint.default({ text: `Connected to ${s.target}. This page now controls ComfyUI and FunUI on that machine: the modules, models and queue you see are theirs. Your projects, media and shortcuts stay on this computer; taste ratings, the enhancer's chat history and add-on choices are kept on that machine.` }),
+        c.hint.default({ text: `Connected to ${s.target}. This page now controls ComfyUI and FunUI on that machine: the modules, models and queue you see are theirs. Your projects, media you add and shortcuts stay on this computer, but clips made while connected are saved on that machine; taste ratings, the enhancer's chat history and add-on choices are kept on that machine.` }),
         c.button.sm({ label: "Disconnect", tone: "primary", onClick: async () => { await api.disconnectRemote(); location.reload(); } }),
       ]);
       return;
