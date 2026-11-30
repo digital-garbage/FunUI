@@ -68,16 +68,20 @@ def _watch_parent(pid: int) -> None:
             os._exit(0)
 
 
-def _serve(app, host: str, port: int) -> None:
-    """Run the app; if the port is still held by the process this one replaced, wait for it a little."""
+def _serve(make_app, host: str, port: int) -> None:
+    """Run the app; if the port is still held by the process this one replaced, wait for it a little.
+    Each try gets a fresh app: one that failed to bind is tied to a dead loop and cannot be run again."""
     from aiohttp import web
     for attempt in range(40):
         try:
-            web.run_app(app, host=host, port=port, print=None)
+            web.run_app(make_app(), host=host, port=port, print=None)
             return
         except OSError as exc:
-            if exc.errno not in (98, 48, 10048) or attempt == 39:   # address in use (Linux, macOS, Windows)
+            if exc.errno not in (98, 48, 10048):                    # address in use (Linux, macOS, Windows)
                 raise
+            if attempt == 39:
+                raise SystemExit(f"Port {port} is in use: a FunUI backend may already be running here "
+                                 f"(the installer starts one). Stop it, or start this one with --port.")
             time.sleep(0.5)
 
 
@@ -124,7 +128,7 @@ def main(argv=None):
         print(f"Using models from the ComfyUI folder {install} (read only).", flush=True)
     print(f"Open from another computer with: {scheme}://{where}/fun/?key={server.key}", flush=True)
     try:
-        _serve(server.app(), a.host, a.port)
+        _serve(server.app, a.host, a.port)
     finally:
         stop.set()
         server.queue.stop()

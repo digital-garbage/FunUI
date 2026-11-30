@@ -364,3 +364,19 @@ def test_stop_is_refused_while_jobs_wait_unless_they_are_dropped(tmp_path, monke
 
     run(server, body)
     assert stopped == [True]
+
+
+def test_a_busy_port_is_waited_for_with_a_fresh_app_each_try(monkeypatch):
+    import errno
+    from aiohttp import web
+    from backend import __main__ as m
+    made, tries = [], []
+
+    def fake_run(app, **kw):
+        tries.append(app)
+        if len(tries) < 3:
+            raise OSError(errno.EADDRINUSE, "in use")
+    monkeypatch.setattr(web, "run_app", fake_run)
+    monkeypatch.setattr(m.time, "sleep", lambda s: None)
+    m._serve(lambda: made.append(object()) or made[-1], "127.0.0.1", 1)
+    assert len(tries) == 3 and len({id(t) for t in tries}) == 3
