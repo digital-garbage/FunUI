@@ -142,6 +142,8 @@ class Runs:
                         session.conn.download(sha, tmp)
                         tmp.replace(path)
                 except (OSError, RuntimeError, ServerError) as exc:
+                    if self._line_down(exc, job_id):
+                        return                         # the result stays on the backend: tried again on the next beat
                     failed = f"The result could not be brought to this computer: {exc}"
                     continue
                 key = "images" if kind == "picture" else kind
@@ -150,6 +152,18 @@ class Runs:
             self.jobs[job_id]["outputs"] = outputs
             if failed:
                 self.jobs[job_id]["seen"] = dict(job, state="failed", error={"message": failed})
+
+    FETCH_TRIES = 300                                   # beats a finished result is waited for while the line is down
+
+    def _line_down(self, exc, job_id: str) -> bool:
+        """Whether a failed copy is only the connection being gone (so it is tried again), for a while."""
+        down = isinstance(exc, OSError) or (isinstance(exc, ServerError) and exc.status == 0) or "went away" in str(exc)
+        if not down:
+            return False
+        with self.lock:
+            entry = self.jobs[job_id]
+            entry["fetch_tries"] = entry.get("fetch_tries", 0) + 1
+            return entry["fetch_tries"] < self.FETCH_TRIES
 
     def _follow(self) -> None:
         while not self.stop.wait(POLL):
