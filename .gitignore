@@ -64,3 +64,4 @@ funui-backend.sh
 /state/
 /store/
 /temp/
+/backend*.log

@@ -213,6 +213,15 @@ class Server:
             "models": self.library.listing(),
         })
 
+    async def log(self, request):
+        """The end of this backend's own log (`?previous=1`: the run before)."""
+        from . import logfile
+        try:
+            limit = int(request.query.get("limit", 600))
+        except ValueError:
+            limit = 600
+        return web.json_response(await asyncio.to_thread(logfile.recent, self.assets.root, limit, request.query.get("previous") == "1"))
+
     async def system(self, request):
         """The machine this backend runs on: its card, memory and disk (what About shows)."""
         from core import sysinfo
@@ -441,6 +450,7 @@ class Server:
         r.add_get("/api/health", self.health)
         r.add_get("/api/capabilities", self.capabilities)
         r.add_get("/api/system", self.system)
+        r.add_get("/api/log", self.log)
         r.add_post("/api/models/rescan", self.models_rescan)
         r.add_route("HEAD", "/api/assets/{sha}", self.asset_head)
         r.add_get("/api/assets/{sha}", self.asset_get, allow_head=False)
