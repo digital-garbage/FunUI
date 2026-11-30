@@ -130,6 +130,9 @@ class JobContext:
     def progress(self, done: int, total: int, stage: str = "sample") -> None:
         self.control.progress(done, total, stage)
 
+    def briefing(self, question) -> None:
+        self.control.briefing(question)
+
     def save(self, data: bytes, kind: str) -> str:
         return self.assets.put(data, kind)
 

@@ -111,7 +111,8 @@ class Runs:
                 error = dict(error, message=error.get("reason") or "the run failed")
             return {"id": job_id, "state": seen.get("state"), "progress": seen.get("progress") or {},
                     "error": error, "client": j["client"], "extra": dict(j["extra"]),
-                    "outputs": j["outputs"], "notes": list(seen.get("notes") or [])}
+                    "outputs": j["outputs"], "notes": list(seen.get("notes") or []),
+                    "briefing": seen.get("briefing")}
 
     def _say(self, job_id: str) -> None:
         try:
@@ -124,9 +125,9 @@ class Runs:
             entry = self.jobs.get(job_id)
             if entry is None:
                 return
-            before = (entry["seen"].get("state"), entry["seen"].get("progress"))
+            before = (entry["seen"].get("state"), entry["seen"].get("progress"), entry["seen"].get("briefing"))
             entry["seen"] = job
-            changed = before != (job.get("state"), job.get("progress"))
+            changed = before != (job.get("state"), job.get("progress"), job.get("briefing"))
             ended = changed and before[0] in LIVE and job.get("state") not in LIVE
         if ended:
             _log_notes(job.get("notes") or [])
