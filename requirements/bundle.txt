@@ -1,0 +1,3 @@
+# The app and the backend together, on one machine, in one environment.
+-r ui.txt
+-r backend.txt

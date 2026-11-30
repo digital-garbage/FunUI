@@ -175,6 +175,9 @@ class Server:
 
     async def models_rescan(self, request):
         await asyncio.to_thread(self.library.scan)
+        # Files added since the start are hashed too, in the background, so they become usable without a restart.
+        import threading
+        threading.Thread(target=self.library.hash_all, daemon=True, name="funui-hash-rescan").start()
         return web.json_response({"models": self.library.listing()})
 
     async def asset_head(self, request):

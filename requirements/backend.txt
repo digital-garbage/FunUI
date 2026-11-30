@@ -1,0 +1,9 @@
+# The backend on its own: generates. torch is installed first by the install script, matched to the
+# machine's GPU; it is named here so a missing one is reported, never upgraded.
+torch
+safetensors
+tokenizers
+numpy
+aiohttp
+pillow
+pyyaml

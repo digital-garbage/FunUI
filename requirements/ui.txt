@@ -1,0 +1,9 @@
+# The app (UI) on its own: no torch, no GPU. Opens projects, media and the timeline, and sends
+# generation to a backend on this computer or another one.
+# Version floors only where FunUI needs one; nothing here is ever upgraded behind you.
+aiohttp
+pillow
+av
+numpy
+psutil
+packaging
