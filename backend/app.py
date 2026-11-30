@@ -73,6 +73,39 @@ def is_local(request: web.Request) -> bool:
     return host.lower() in LOCAL_NAMES
 
 
+def code_state() -> dict:
+    """Where this server's code is: {repo, branch, commit, dirty}, or {} without git."""
+    try:
+        from core import update as u
+        return {"repo": str(u.REPO_ROOT), "branch": u._current_branch(), "commit": u._current_commit(),
+                "dirty": u._is_dirty()}
+    except Exception:  # noqa: BLE001 -- no git, not a checkout: the answer is just shorter
+        return {}
+
+
+def move_code(branch: str, commit: str = "") -> dict:
+    """Checkout and pull `branch`, then take `commit` exactly when it differs and origin has it."""
+    from core import update as u
+    before = u._current_commit()
+    u._run_git("fetch", "--prune", "origin")          # a branch made since the last fetch is known here too
+    if branch != u._current_branch():
+        result = u.checkout(branch, pull_after=True, install_deps=True)
+    else:
+        result = u.pull(branch, install_deps=True)
+    if commit and not u._current_commit().startswith(commit):
+        known = u._run_git("cat-file", "-e", f"{commit}^{{commit}}")
+        if known.returncode != 0:
+            raise u.GitUpdateError(f"The server cannot find commit {commit[:8]} on origin: push it first.")
+        if u._is_dirty():
+            raise u.GitUpdateError("The server's copy has local changes; it was left as it is.")
+        reset = u._run_git("reset", "--hard", commit)
+        if reset.returncode != 0:
+            raise u.GitUpdateError((reset.stderr or "git reset failed").strip())
+    after = u._current_commit()
+    return {"branch": branch, "before": before, "after": after, "moved": before != after,
+            "requirements": result.get("requirements")}
+
+
 class Server:
     def __init__(self, queue: Queue, runner, assets, library, state: Path, backend_version: str,
                  always_key: bool = False, restart_fn=None):
@@ -164,7 +197,8 @@ class Server:
         import torch
         return web.json_response({"backend_version": self.backend_version, "platform": platform.platform(),
                                   "python": platform.python_version(), "torch": torch.__version__,
-                                  "device": str(self.runner.device), "busy": self.queue.busy()})
+                                  "device": str(self.runner.device), "busy": self.queue.busy(),
+                                  "code": await asyncio.to_thread(code_state)})
 
     async def capabilities(self, request):
         from .quant import mxfp8_fast
@@ -320,6 +354,46 @@ class Server:
         asyncio.get_running_loop().call_later(0.3, self._do_restart)
         return web.json_response({"restarting": True, "mode": body["mode"], "temp_files_removed": cleaned}, status=202)
 
+    async def update(self, request):
+        """Move this server's code to the client's: {branch, commit}. The branch is checked out and pulled, then the
+        exact commit is taken when origin has it, requirements are installed, and the server restarts. Refused while
+        anything runs or waits; checked before anything is touched and again right before the restart."""
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        branch = str((body or {}).get("branch") or "").strip() if isinstance(body, dict) else ""
+        commit = str((body or {}).get("commit") or "").strip() if isinstance(body, dict) else ""
+        if not branch:
+            return web.json_response({"error": "Say which branch."}, status=400)
+        if commit and not all(ch in "0123456789abcdef" for ch in commit.lower()):
+            return web.json_response({"error": "That is not a commit."}, status=400)
+        if self.restart_fn is None:
+            return web.json_response({"error": "This server was not started in a way that can restart itself."}, status=409)
+        busy = self._busy_now()
+        if busy["running"] or busy["waiting"]:
+            return web.json_response({"error": "Jobs are running or waiting on the server. Update it when they finish.",
+                                      **busy}, status=409)
+        self.queue.paused = "The server is updating. Send the job again in a moment."
+        going = False
+        try:
+            result = await asyncio.to_thread(move_code, branch, commit)
+            if not result.get("moved"):
+                return web.json_response({"restarting": False, **result})
+            busy = self._busy_now()
+            if busy["running"] or busy["waiting"]:
+                return web.json_response({"error": "A job arrived meanwhile: the code moved, but the server did not "
+                                                   "restart. Restart it when the job finishes.", **result, **busy}, status=409)
+            going = True
+        except Exception as exc:  # noqa: BLE001 -- a refusal from git names what to do
+            return web.json_response({"error": str(exc) or type(exc).__name__}, status=400)
+        finally:
+            if not going:
+                self.queue.paused = ""
+        self._broadcast({"type": "restarting", "mode": "update"})
+        asyncio.get_running_loop().call_later(0.3, self._do_restart)
+        return web.json_response({"restarting": True, **result}, status=202)
+
     async def stop(self, request):
         """Stop the backend. Refused while anything runs or waits, unless the person chose to drop the queue."""
         try:
@@ -372,6 +446,7 @@ class Server:
         r.add_patch("/api/queue", self.queue_patch)
         r.add_get("/api/events", self.events)
         r.add_post("/api/restart", self.restart)
+        r.add_post("/api/update", self.update)
         r.add_post("/api/stop", self.stop)
         r.add_get("/fun/", self.page)
         async def to_page(request):

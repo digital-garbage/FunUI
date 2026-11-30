@@ -55,6 +55,8 @@ export function createMaintenance({ api, flush }) {
     return q.ok ? " Requirements installed." : ` Requirement install FAILED: ${String(q.detail || "").split("\n").slice(0, 2).join(" ")}`;
   };
 
+  const far = (r) => (r && r.backend && r.backend.say ? ` ${r.backend.say}` : "");
+
   return {
     /** What each action would do right now: {update, branch, rollback, ok} for the cards' hints. */
     async hints() {
@@ -80,7 +82,7 @@ export function createMaintenance({ api, flush }) {
         let requirements; try { requirements = await api.requirements(); } catch (err) { requirements = { ran: false, ok: false, detail: err.message }; }
         return { ...(await api.git("update", { branch })), requirements };
       };
-      return run(`Pulling origin/${branch}…`, action, (r) => `${r.updated ? `Updated ${r.before} → ${r.after}.` : "Already up to date."}${deps(r)}`);
+      return run(`Pulling origin/${branch}…`, action, (r) => `${r.updated ? `Updated ${r.before} → ${r.after}.` : "Already up to date."}${deps(r)}${far(r)}`);
     },
     async switchBranch() {
       const gs = await status(true); if (!gs) return;
@@ -88,14 +90,14 @@ export function createMaintenance({ api, flush }) {
       const branch = await c.modal.choice({ title: "Switch FunUI branch", items: gs.branches.map((b) => ({ id: b, label: b, hint: [b === gs.branch ? "current" : "", BRANCH_NOTES[b]].filter(Boolean).join(" · ") })) }).result;
       if (!branch || branch === gs.branch) return;
       if (!(await ask("Switch branch", `Switch to "${branch}", pull from origin, and restart the backend. If a generation is running, the restart waits until you press Restart after it finishes.`))) return;
-      return run(`Switching to ${branch}…`, () => api.git("checkout", { branch }), (r) => `On ${branch}${r.updated ? ` (${r.before} → ${r.after})` : ", already up to date"}.${deps(r)}`);
+      return run(`Switching to ${branch}…`, () => api.git("checkout", { branch }), (r) => `On ${branch}${r.updated ? ` (${r.before} → ${r.after})` : ", already up to date"}.${deps(r)}${far(r)}`);
     },
     async rollback() {
       const gs = await status(true); if (!gs) return;
       const target = gs.rollback_target;
       if (!target) return tell("Nothing to roll back to — no update or branch switch on record.");
       if (!(await ask("Roll back", `Roll back to ${String(target.commit).slice(0, 8)}${target.subject ? ` ("${target.subject}")` : ""}? If that update changed requirements.txt, dependencies are not reinstalled: run pip by hand afterwards if things do not load.`))) return;
-      return run(`Rolling back to ${String(target.commit).slice(0, 8)}…`, () => api.git("rollback"), (r) => `Rolled back ${r.before} → ${r.after}.`);
+      return run(`Rolling back to ${String(target.commit).slice(0, 8)}…`, () => api.git("rollback"), (r) => `Rolled back ${r.before} → ${r.after}.${far(r)}`);
     },
     /** Switch torch to its CUDA 13 build (same versions), then restart. `why` is the warning that offered it. */
     async cuda13(why) {

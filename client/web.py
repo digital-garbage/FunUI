@@ -156,6 +156,8 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
     from . import taste, taste_routes
     taste.ROOT = backend.state / "taste"
     taste_routes.register(table, P)
+    from . import code_sync
+    code_sync.register(table, P, backend, runs)
 
     @table.get("/view")
     async def _view(req):
