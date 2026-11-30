@@ -1,0 +1,20 @@
+"""MiniMax H3: text to video with sound, natively (ported from ComfyUI's support for it).
+
+The declaration below is all the client and the plan compiler read; the weights and
+the run itself live in `server.py`, imported only on the server.
+"""
+
+CONTRACT = 2
+FAMILY = "h3"
+TITLE = "MiniMax H3"
+TRAITS = ("video_stream", "audio_stream")
+COMPONENTS = ("denoiser", "text_encoder", "video_vae", "audio_vae")
+OUTPUTS = ("video", "audio")
+# The floor as the model's own card gives it: 50 euler steps on the simple schedule,
+# no CFG, 24 fps, a length on the 17k+5 frame grid (124 frames is about five seconds).
+BASELINE = {
+    "needs": ["prompt", "size", "length"],
+    "defaults": {"width": 1280, "height": 768, "length": 124, "fps": 24,
+                 "steps": 50, "sampler": "euler", "schedule": "simple"},
+}
+MODES = {}

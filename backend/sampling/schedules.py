@@ -27,3 +27,14 @@ def karras(ms, steps: int, rho: float = 7.0) -> torch.Tensor:
 
 
 SCHEDULES: Dict[str, Callable] = {"normal": normal, "karras": karras}
+
+
+def simple(ms, steps: int) -> torch.Tensor:
+    """Evenly spaced picks from the model's own table of noise levels (ComfyUI's "simple")."""
+    table = ms.sigmas
+    stride = len(table) / steps
+    sigmas = [float(table[-(1 + int(x * stride))]) for x in range(steps)]
+    return torch.FloatTensor(sigmas + [0.0])
+
+
+SCHEDULES["simple"] = simple
