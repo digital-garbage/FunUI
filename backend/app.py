@@ -73,12 +73,24 @@ def is_local(request: web.Request) -> bool:
     return host.lower() in LOCAL_NAMES
 
 
+def _started_commit() -> str:
+    try:
+        from core import update as u
+        return u._current_commit()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+STARTED_COMMIT = _started_commit()          # the commit this process was loaded from (the folder may have moved since)
+
+
 def code_state() -> dict:
-    """Where this server's code is: {repo, branch, commit, dirty}, or {} without git."""
+    """Where this server's code is: {repo, branch, commit, running, dirty}, or {} without git. `running` is the commit
+    this process started on: it differs from `commit` when the folder was updated but the server not restarted."""
     try:
         from core import update as u
         return {"repo": str(u.REPO_ROOT), "branch": u._current_branch(), "commit": u._current_commit(),
-                "dirty": u._is_dirty()}
+                "running": STARTED_COMMIT, "dirty": u._is_dirty(untracked=False)}
     except Exception:  # noqa: BLE001 -- no git, not a checkout: the answer is just shorter
         return {}
 
