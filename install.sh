@@ -8,7 +8,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/digital-garbage/FunUI/main/install.sh | bash -s -- bundle
 #
 # Settings, all optional: FUNUI_DIR (where FunUI goes, default ~/FunUI), FUNUI_DATA (models, results,
-# default ~/FunUI-data), FUNUI_BRANCH (default main), FUNUI_REPO, FUNUI_TORCH_INDEX (a PyTorch wheel
+# default: the FunUI folder itself), FUNUI_BRANCH (default main), FUNUI_REPO, FUNUI_TORCH_INDEX (a PyTorch wheel
 # index, to pick the build by hand), FUNUI_NO_START=1 (backend: do not start it at the end),
 # FUNUI_YES=1 (install missing git, Python, ffmpeg or ssh without asking).
 # Running it again updates the same install. Nothing outside these folders is changed, apart from
@@ -19,7 +19,7 @@ ROLE="${1:-bundle}"
 case "$ROLE" in bundle|ui|backend) ;; *) echo "Say which install: bundle, ui or backend." >&2; exit 2 ;; esac
 
 DIR="${FUNUI_DIR:-$HOME/FunUI}"
-DATA="${FUNUI_DATA:-$HOME/FunUI-data}"
+DATA="${FUNUI_DATA:-$DIR}"
 BRANCH="${FUNUI_BRANCH:-main}"
 REPO="${FUNUI_REPO:-https://github.com/digital-garbage/FunUI.git}"
 BIN="$HOME/.local/bin"
@@ -179,12 +179,12 @@ echo
 case "$ROLE" in
   bundle)
     say "FunUI is installed. To start it, type in a terminal: funui   (or run $BIN/funui)"
-    echo "It opens in your browser and starts its backend on its own. Models go in $DIR/models or $DATA/models (ComfyUI's model folders are found too)." ;;
+    echo "It opens in your browser and starts its backend on its own. Models go in $DIR/models (ComfyUI's model folders are found too)." ;;
   ui)
     say "FunUI is installed. To start it, type in a terminal: funui   (or run $BIN/funui)"
     echo "It opens in your browser and finds a backend on its own; for one on another machine, use Settings > Backend." ;;
   backend)
-    say "The FunUI backend is installed. Models go in $DIR/models or $DATA/models (ComfyUI's model folders are found too)."
+    say "The FunUI backend is installed. Models go in $DIR/models (ComfyUI's model folders are found too)."
     if [ -z "${FUNUI_NO_START:-}" ]; then
       if curl -fsS -o /dev/null "http://127.0.0.1:8190/api/health" 2>/dev/null; then
         echo "A backend is already running on port 8190; restart it from the app (Settings > Updates) to use this version."

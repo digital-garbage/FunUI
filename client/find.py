@@ -84,9 +84,9 @@ def installed_backend(install_file: Path, python: str = sys.executable) -> Optio
     import torch."""
     data = _read(install_file)
     if data.get("backend_python") and Path(data["backend_python"]).exists():
-        return {"python": data["backend_python"], "root": data.get("root", "~/FunUI-data")}
+        return {"python": data["backend_python"], "root": data.get("root", str(Path(__file__).resolve().parent.parent))}
     if importlib.util.find_spec("torch") is not None and importlib.util.find_spec("backend") is not None:
-        return {"python": python, "root": "~/FunUI-data"}
+        return {"python": python, "root": str(Path(__file__).resolve().parent.parent)}
     return None
 
 

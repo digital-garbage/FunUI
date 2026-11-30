@@ -195,3 +195,37 @@ def test_a_connected_backend_that_will_not_answer_says_why_not_no_backend():
     out = cw._pipeline_answer([], {}, B())
     assert "500" in out["incomplete"][0] and "No backend is connected" not in out["incomplete"][0]
     assert cw._pipeline_answer([], {}, None)["incomplete"] == [cw.NO_BACKEND]
+
+
+def test_ready_to_generate_asks_the_backend_not_comfyui():
+    import asyncio
+    from aiohttp.test_utils import TestClient, TestServer
+    from client import web as cw
+
+    class Conn:
+        base = "http://x"
+        def capabilities(self):
+            return dict(CAPS, modules_unavailable={"framegen": "nvidia-vfx is not installed"})
+        def _json(self, method, path, *a, **k):
+            return {"gpus": [{"name": "RTX 6000"}], "disk": {"free_gb": 100}}
+    class S:
+        conn = Conn(); mode = "remote"
+        def close(self): pass
+
+    async def go(tmp):
+        backend = cw.Backend(tmp / "s", tmp / "i.json", finder=lambda *a, **k: type('F', (), {'session': None, 'how': '', 'tried': []})())
+        c = None
+        backend.where = "http://x"
+        c = TestClient(TestServer(cw.build_app(backend)))
+        await c.start_server()
+        await asyncio.sleep(0.3)                  # the start-up search ends
+        backend.session = S()
+        try:
+            r = await (await c.get("/fun/api/readiness")).json()
+            return r["rows"]
+        finally:
+            await c.close()
+    import tempfile, pathlib
+    rows = asyncio.run(go(pathlib.Path(tempfile.mkdtemp())))
+    text = " | ".join(r["text"] for r in rows)
+    assert "RTX 6000" in text and "framegen" in text and "model files found" in text

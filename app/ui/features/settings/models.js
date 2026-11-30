@@ -247,7 +247,7 @@ export const models = (app) => function mount() {
     const loose = unclaimed();
     const chosen = slots.filter((x) => needsChoice(x, specs[x.node], specs[x.node] === null || ps.incomplete().some((t) => mine(t, x.id)) || namedIn(x.id, loose)));
     const grid = c.grid.cards({ children: everything
-      ? [...slots.filter((x) => (x.group || "Other") === group).map(nodeCard), group ? addCard() : null].filter(Boolean)
+      ? [...slots.filter((x) => (x.group || "Other") === group).map(nodeCard), group && !slots.every((x) => x.station) ? addCard() : null].filter(Boolean)
       : chosen.map(nodeCard) });
     const rest = slots.length - chosen.length;
     page.set([tools(), note ? c.banner.warn({ text: note }) : null, ...status(),

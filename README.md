@@ -44,7 +44,7 @@ Paste the line into a terminal (Terminal on macOS, any terminal on Linux) and pr
 - **Full bundle or UI only:** open a new terminal, type `funui` and press Enter. FunUI opens in your browser. (`~/FunUI/funui.sh` does the same.)
 - **Backend only:** it is already running when the installer ends. After a reboot, type `funui-backend` in a terminal. Then, on your own computer, open FunUI and connect in **Settings > Backend** with that machine's ssh address.
 
-Running the same install line again updates FunUI. It works on Linux and macOS. If git, Python 3.10+, ffmpeg or ssh is missing, the installer offers to install it with the system's package manager (on macOS, with Homebrew). Models go in `~/FunUI-data/models`; models already in a ComfyUI install are found and used where they are.
+Running the same install line again updates FunUI. It works on Linux and macOS. If git, Python 3.10+, ffmpeg or ssh is missing, the installer offers to install it with the system's package manager (on macOS, with Homebrew). Models go in `~/FunUI/models`; models already in a ComfyUI install are found and used where they are.
 
 Check Settings > About FunUI after installing to see which version you have.
 
