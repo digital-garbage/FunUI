@@ -98,6 +98,48 @@ def load(path, prefix: str = "", keys: Optional[Iterable[str]] = None, dtype: Op
     return out
 
 
+_DTYPES = {"F64": torch.float64, "F32": torch.float32, "F16": torch.float16, "BF16": torch.bfloat16,
+           "I64": torch.int64, "I32": torch.int32, "I16": torch.int16, "I8": torch.int8, "U8": torch.uint8,
+           "BOOL": torch.bool, "F8_E4M3": torch.float8_e4m3fn, "F8_E5M2": torch.float8_e5m2}
+
+
+def mapped(path, prefix: str = "") -> Dict[str, torch.Tensor]:
+    """Tensors under `prefix` that read straight from the file (memory-mapped), never copied in.
+
+    A model bigger than the machine's memory can still run: the system keeps the parts in use
+    and drops the rest, reading them again from disk when needed. The map is private, so
+    nothing is ever written back to the file.
+    """
+    import mmap
+    tensors, _ = header(path)
+    with open(path, "rb") as f:
+        start = 8 + int.from_bytes(f.read(8), "little")
+        size = os.fstat(f.fileno()).st_size
+        if not size:
+            raise WeightsError(f"{path} is empty.")
+        mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_COPY)
+    out = {}
+    for key, info in tensors.items():
+        if not key.startswith(prefix):
+            continue
+        dtype = _DTYPES.get(info["dtype"])
+        if dtype is None:
+            raise WeightsError(f"{path}: {key} has the type {info['dtype']}, which FunUI cannot read.")
+        a, b = info["data_offsets"]
+        shape = info["shape"]
+        count = 1
+        for n in shape:
+            count *= n
+        if b - a != count * dtype.itemsize or a < 0 or start + b > size:
+            raise WeightsError(f"{path}: {key} does not fit its place in the file (a damaged file?).")
+        if a == b:
+            out[key[len(prefix):]] = torch.empty(shape, dtype=dtype)
+            continue
+        flat = torch.frombuffer(mm, dtype=torch.uint8, count=b - a, offset=start + a)
+        out[key[len(prefix):]] = flat.view(dtype).reshape(shape)
+    return out
+
+
 _hash_lock = threading.Lock()
 
 

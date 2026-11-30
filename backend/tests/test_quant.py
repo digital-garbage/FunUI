@@ -55,3 +55,64 @@ def test_install_swaps_tagged_layers_and_refuses_unknown_formats():
     bad = dict(state, **{"0.comfy_quant": torch.tensor(list(b'{"format": "mystery"}'), dtype=torch.uint8)})
     with pytest.raises(ValueError, match="mystery"):
         install_quantized(torch.nn.Sequential(torch.nn.Linear(512, 48), torch.nn.Linear(48, 4)), bad)
+
+
+def test_nvfp4_matches_comfy_kitchen_including_awq_smoothing():
+    from backend.quant import NVFP4Linear, dequantize_nvfp4
+    torch.manual_seed(1)
+    w = torch.randn(200, 96)                                   # 200 rows: not a multiple of the 128-row tiles
+    tensor_scale = (w.abs().max() / (6.0 * 448.0)).float()
+    q, blocks = ck.quantize_nvfp4(w, tensor_scale, pad_16x=False)
+    ref = ck.dequantize_nvfp4(q, tensor_scale, blocks, torch.float32)
+    assert torch.equal(dequantize_nvfp4(q, tensor_scale, blocks), ref)
+    assert (ref - w).abs().mean() < 0.15                      # 4-bit, so only roughly the original
+    model = torch.nn.Sequential(torch.nn.Linear(96, 200))
+    smooth = (torch.rand(96) + 0.5).bfloat16()
+    tag = torch.tensor(list(b'{"format": "nvfp4", "full_precision_matrix_mult": true}'), dtype=torch.uint8)
+    state = install_quantized(model, {"0.weight": q, "0.weight_scale": blocks, "0.weight_scale_2": tensor_scale,
+                                      "0.pre_quant_scale": smooth, "0.bias": torch.zeros(200), "0.comfy_quant": tag})
+    model.load_state_dict(state, strict=True)
+    assert isinstance(model[0], NVFP4Linear)
+    x = torch.randn(3, 96)
+    want = torch.nn.functional.linear(x * smooth.float(), ref)
+    assert (model[0](x) - want).abs().max() < 1e-4
+
+
+def test_int8_embedding_and_building_on_meta():
+    from backend.quant import Int8Embedding
+    torch.manual_seed(2)
+    table = torch.randn(50, 32)
+    scale = table.abs().amax(dim=1, keepdim=True) / 127
+    q = torch.round(table / scale).clamp(-127, 127).to(torch.int8)
+    with torch.device("meta"):
+        model = torch.nn.Sequential(torch.nn.Embedding(50, 32))
+    tag = torch.tensor(list(b'{"format": "int8_tensorwise"}'), dtype=torch.uint8)
+    state = install_quantized(model, {"0.weight": q, "0.weight_scale": scale, "0.comfy_quant": tag})
+    assert model[0].weight.is_meta                             # nothing allocated before the load
+    model.load_state_dict(state, strict=True, assign=True)
+    assert isinstance(model[0], Int8Embedding)
+    ids = torch.tensor([[0, 7, 49]])
+    ref = ck.dequantize_int8_simple(q, scale)[ids]
+    assert torch.allclose(model[0](ids), ref, atol=1e-6)
+    assert (model[0](ids) - table[ids]).abs().max() < scale.max()
+
+
+def test_mapped_weights_read_from_the_file_and_refuse_damage(tmp_path):
+    from safetensors.torch import save_file
+    from backend.weights import WeightsError, mapped
+    tensors = {"a.weight": torch.randn(3, 4).bfloat16(), "a.q": torch.randint(-100, 100, (5,), dtype=torch.int8),
+               "b.scale": torch.tensor(2.5), "b.fp8": torch.randn(4).to(torch.float8_e4m3fn)}
+    path = tmp_path / "w.safetensors"
+    save_file(tensors, str(path))
+    got = mapped(path)
+    for k, v in tensors.items():
+        assert got[k].dtype == v.dtype and torch.equal(got[k].float(), v.float())
+    assert set(mapped(path, "a.")) == {"weight", "q"}
+    got["a.weight"].mul_(0)                                   # a private map: the file stays as it was
+    assert torch.equal(mapped(path)["a.weight"], tensors["a.weight"])
+    raw = path.read_bytes()
+    n = int.from_bytes(raw[:8], "little")
+    head = raw[8:8 + n].replace(b'"shape":[3,4]', b'"shape":[3,5]')
+    (tmp_path / "bad.safetensors").write_bytes(raw[:8] + head + raw[8 + n:])
+    with pytest.raises(WeightsError):
+        mapped(tmp_path / "bad.safetensors")
