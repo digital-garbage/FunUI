@@ -147,3 +147,27 @@ class Stations:
                 from .jobs import JobFailed
                 raise JobFailed(str(exc), stage=station, module=module_id) from None
             self.done.append(f"{station}:{module_id}")
+
+
+def module_routes() -> list:
+    """The web routes feature modules answer for the app's own screens: (method, "/api/m/<id>/<sub>", handler).
+    A module's server.py has `routes() -> (id, [(method, "/sub", async handler(request)), ...])`; the id is the one the
+    screen calls it by. A module that cannot run here (`unavailable()`) answers nothing."""
+    try:
+        pkg = importlib.import_module(MODULE_PACKAGE)
+    except ImportError:
+        return []
+    out = []
+    for info in pkgutil.iter_modules(pkg.__path__):
+        name = f"{MODULE_PACKAGE}.{info.name}"
+        try:
+            server = importlib.import_module(f"{name}.server")
+            made = getattr(server, "routes", None)
+            if made is None or (getattr(server, "unavailable", None) and server.unavailable()):
+                continue
+            mount, rows = made()
+        except Exception as exc:                       # noqa: BLE001 -- a module without routes just has none
+            log.warning("module %s routes left out: %s", name, exc)
+            continue
+        out.extend((m, f"/api/m/{mount}{sub}", h) for m, sub, h in rows)
+    return out

@@ -531,6 +531,9 @@ class Server:
         r.add_get("/api/capabilities", self.capabilities)
         r.add_get("/api/system", self.system)
         r.add_get("/api/log", self.log)
+        from backend import modules as _modules
+        for method, path, handler in _modules.module_routes():
+            r.add_route(method, path, handler)
         r.add_get("/api/addons", self.addons_get)
         r.add_post("/api/addons", self.addons_set)
         r.add_post("/api/models/rescan", self.models_rescan)
