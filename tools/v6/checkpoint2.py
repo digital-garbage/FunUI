@@ -5,7 +5,8 @@ same seed, on one GPU. Each engine runs in its own process so memory numbers are
 
 Writes, for every seed: the final latents of each engine, an mp4 from each, and a summary.json with
 times (load, text, sampling, decode), peak GPU memory, and the latent differences: FunUI against
-ComfyUI, and ComfyUI against itself with the prompt embedding nudged by 1e-7 (its own noise floor).
+ComfyUI, ComfyUI against an identical second ComfyUI run (GPU kernels are not bit-repeatable), and
+ComfyUI against itself with the prompt embedding nudged by 1e-7 (lost when the embedding is bf16).
 """
 
 import argparse
@@ -95,7 +96,7 @@ def comfy_engine(a, files, seed, nudge):
     times["rate"] = getattr(avae, "audio_sample_rate_output", None) or avae.audio_sample_rate
     times["decode"] = time.time() - t
     pixels = pixels.reshape(-1, *pixels.shape[-3:])[:frames].float().cpu()
-    sound = sound.reshape(-1, sound.shape[-1]).float().cpu() if sound.ndim > 2 else sound.float().cpu()
+    sound = sound[0].movedim(-1, 0).float().cpu()          # ComfyUI gives (batch, samples, channels)
     return video, audio, pixels, sound, times, peak_sample
 
 
@@ -259,7 +260,7 @@ def main():
         raise SystemExit("Not all four H3 files were found; see the list above.")
     summary = {"files": files, "settings": vars(a), "runs": {}}
     for seed in [int(s) for s in a.seeds.split(",")]:
-        for engine in ("comfy", "funui", "comfy-nudge"):
+        for engine in ("comfy", "funui", "comfy-nudge", "comfy-again"):
             print(f"seed {seed}: {engine} ...", flush=True)
             cmd = [sys.executable, __file__, "--comfy", a.comfy, "--out", a.out, "--steps", str(a.steps),
                    "--width", str(a.width), "--height", str(a.height), "--length", str(a.length), "--device", a.device,
@@ -271,10 +272,10 @@ def main():
             summary["runs"][f"{engine}-{seed}"] = json.loads((out / f"{engine}-{seed}.json").read_text())
         import torch
         try:
-            c, f, n = (torch.load(out / f"{e}-{seed}.pt") for e in ("comfy", "funui", "comfy-nudge"))
+            c, f, n, r = (torch.load(out / f"{e}-{seed}.pt") for e in ("comfy", "funui", "comfy-nudge", "comfy-again"))
             diff = lambda x, y, k: {"mean": (x[k].float() - y[k].float()).abs().mean().item(),
                                     "max": (x[k].float() - y[k].float()).abs().max().item()}
-            summary["runs"][f"compare-{seed}"] = {k: {"funui_vs_comfy": diff(c, f, k), "comfy_vs_nudged_comfy": diff(c, n, k),
+            summary["runs"][f"compare-{seed}"] = {k: {"funui_vs_comfy": diff(c, f, k), "comfy_vs_nudged_comfy": diff(c, n, k), "comfy_vs_comfy_again": diff(c, r, k),
                                                       "scale": c[k].float().abs().mean().item()} for k in ("video", "audio")}
         except Exception as exc:
             summary["runs"][f"compare-{seed}"] = {"error": str(exc)}

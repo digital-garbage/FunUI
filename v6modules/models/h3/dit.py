@@ -686,7 +686,7 @@ class MiniMaxH3Model(nn.Module):
         t_vals = torch.tensor(unique_t, dtype=torch.float32, device=device)
         if self.use_adaln_curves:
             # adaln projections consume interpolated coordinates of the time-embedding curve
-            table = self.adaln_t_table.to(device)
+            table = self.adaln_t_table.to(device, torch.float32)   # float32, as ComfyUI keeps it
             pos = t_vals.clamp(0.0, 1.0) * (table.shape[0] - 1)     # t in [0,1] -> fractional grid index
             i0 = pos.floor().long().clamp(max=table.shape[0] - 2)   # keeps t=1.0 on the last interval
             return torch.lerp(table[i0], table[i0 + 1], (pos - i0).unsqueeze(1))
