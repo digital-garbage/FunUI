@@ -50,8 +50,15 @@ def header(path) -> Tuple[Dict[str, dict], Dict[str, str]]:
         parsed = json.loads(body)
     except ValueError:
         raise WeightsError(f"{path.name} does not have a readable safetensors header.") from None
+    if not isinstance(parsed, dict):
+        raise WeightsError(f"{path.name} does not have a readable safetensors header.")
     meta = parsed.pop("__metadata__", None) or {}
-    end = 8 + size + max((t["data_offsets"][1] for t in parsed.values()), default=0)
+    try:
+        end = 8 + size + max((int(t["data_offsets"][1]) for t in parsed.values()), default=0)
+        for t in parsed.values():
+            list(t["shape"]), str(t["dtype"])
+    except (TypeError, KeyError, IndexError, ValueError):
+        raise WeightsError(f"{path.name} has a damaged safetensors header.") from None
     if os.path.getsize(path) < end:
         raise WeightsError(f"{path.name} is cut short (an unfinished download?).")
     return parsed, meta

@@ -20,14 +20,35 @@ from .tunnel import Target, Tunnel, free_port
 REPO = Path(__file__).resolve().parents[1]
 
 
+RESTART_CODE = 75
+
+
 class Session:
-    """One live connection, whatever the mode. `close()` undoes what opening did."""
+    """One live connection, whatever the mode. `close()` undoes what opening did.
+
+    In local mode the client owns the server: when the server exits asking for a restart
+    ("Restart and clean" / "Restart and keep"), the client starts a fresh one on the same port."""
 
     def __init__(self, conn: Connection, mode: str, child: Optional[subprocess.Popen] = None,
-                 tunnel: Optional[Tunnel] = None):
+                 tunnel: Optional[Tunnel] = None, spawn=None):
         self.conn, self.mode, self.child, self.tunnel = conn, mode, child, tunnel
+        self.spawn = spawn
+        self.closing = False
+        self.restarts = 0
+        if child is not None and spawn is not None:
+            import threading
+            threading.Thread(target=self._keep, daemon=True, name="funui-server-watch").start()
+
+    def _keep(self) -> None:
+        while not self.closing:
+            code = self.child.wait()
+            if self.closing or code != RESTART_CODE:
+                return
+            self.restarts += 1
+            self.child = self.spawn()
 
     def close(self) -> None:
+        self.closing = True
         if self.tunnel is not None:
             self.tunnel.close()
         if self.child is not None and self.child.poll() is None:
@@ -61,15 +82,22 @@ def local(root: Path, port: int = 0, extra: List[str] = (), python: str = sys.ex
     cmd = [python, "-m", "backend", "--root", str(root), "--host", "127.0.0.1", "--port", str(port),
            "--parent-pid", str(os.getpid()), *extra]
     env = dict(os.environ, PYTHONPATH=str(REPO) + os.pathsep + os.environ.get("PYTHONPATH", ""))
-    log = open(Path(root).expanduser().joinpath("server.log") if Path(root).expanduser().is_dir() else os.devnull, "ab")
-    child = subprocess.Popen(cmd, cwd=str(REPO), env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+    folder = Path(root).expanduser()
+
+    def spawn():
+        log_path = folder / "server.log" if folder.is_dir() else Path(os.devnull)
+        with open(log_path, "ab") as log:                  # the child keeps its own copy of the handle
+            return subprocess.Popen(cmd, cwd=str(REPO), env=env, stdin=subprocess.DEVNULL, stdout=log,
+                                    stderr=subprocess.STDOUT)
+
+    child = spawn()
     conn = Connection(f"http://127.0.0.1:{port}")
     try:
-        wait_healthy(conn, wait, child, key_file=Path(root).expanduser() / "state" / "key")
+        wait_healthy(conn, wait, child, key_file=folder / "state" / "key")
     except Exception:
         Session(conn, "local", child=child).close()
         raise
-    return Session(conn, "local", child=child)
+    return Session(conn, "local", child=child, spawn=spawn)
 
 
 def ssh(target: Target, wait: float = 30.0) -> Session:
