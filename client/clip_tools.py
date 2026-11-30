@@ -1,0 +1,178 @@
+"""Upscale and Interpolate on a clip this computer holds: the clip goes to the backend, which does the work, and the new file comes back.
+
+The screens call the paths v5 served (`/api/m/render/upscale...`, `/api/m/interpolate/...`); this answers them here, as jobs of
+its own that the page polls, one at a time. The new file lands in this app's temp folder, where the page finds it by name.
+"""
+
+import asyncio
+import os
+import shutil
+import threading
+import time
+from pathlib import Path
+
+from aiohttp import web
+
+from core import jobs, video_pipe
+
+from .connection import ServerError, file_sha256
+
+SUBFOLDERS = {"upscale": "funui_upscaled", "interpolate": "funui_interpolated"}
+RTX_UPSCALE = "NVIDIA RTX Super Resolution"
+BUSY_MODELS = [0]            # upscale-model jobs queued or running here (a reloaded page asks)
+
+
+class ToolFailed(Exception):
+    """Said to the person as it is."""
+
+
+def _session(backend):
+    session = backend.session
+    if session is None or session.conn is None:
+        raise ToolFailed("No backend is connected: connect one, then try again.")
+    return session
+
+
+def run_tool(backend, tool, media, model, options, interrupted=lambda: None) -> dict:
+    """Blocking. Send the clip, wait for the backend's job, fetch the result. -> {"media": {filename, subfolder, type}}."""
+    conn = _session(backend).conn
+    src = video_pipe.comfy_path(media.get("filename"), media.get("subfolder") or "", media.get("type") or "output")
+    if not src or not os.path.isfile(src):
+        raise ToolFailed(f"{media.get('filename')} is not in the {media.get('type') or 'output'} folder (anymore).")
+    interrupted()
+    sha = file_sha256(Path(src))
+    try:
+        conn.upload(Path(src), sha, should_stop=lambda: _stopped(interrupted))
+        interrupted()
+        started = conn._json("POST", "/api/tools/run", {"tool": tool, "sha": sha, "name": os.path.basename(src),
+                                                         "model": model or "", "options": options or {}})
+    except ServerError as exc:
+        raise ToolFailed(str(exc)) from None
+    remote = started["job_id"]
+    lost = 0
+    while True:
+        try:
+            interrupted()
+        except BaseException:
+            try:
+                conn._json("POST", f"/api/tools/jobs/{remote}/stop", {})
+            except ServerError:
+                pass
+            raise
+        time.sleep(1.0)
+        try:
+            got = conn._json("GET", f"/api/tools/jobs/{remote}")
+            lost = 0
+        except ServerError as exc:
+            if exc.status == 404:
+                raise ToolFailed("The backend restarted while it was working.") from None
+            lost += 1
+            if lost > 30:
+                raise ToolFailed("Lost contact with the backend.") from None
+            continue
+        if got["state"] == "error":
+            raise ToolFailed(got.get("error") or "failed inside the backend")
+        if got["state"] == "stopped":
+            raise jobs.Stopped()
+        if got["state"] == "done":
+            break
+    result = got["result"]
+    folder = Path(video_pipe.comfy_dir("temp") or "") / SUBFOLDERS[tool]
+    folder.mkdir(parents=True, exist_ok=True)
+    name = video_pipe.free_name(str(folder), media["filename"], "x" if tool == "interpolate" else (model or "up"))
+    try:
+        conn.download(result["sha"], folder / name)
+    except ServerError as exc:
+        raise ToolFailed(f"The result could not be brought to this computer: {exc}") from None
+    video_pipe.inherit_last_frame(media["filename"], name)
+    video_pipe.inherit_raw(media, name)             # the next shot continues from the picture before this step, not after it
+    return {"media": {"filename": name, "subfolder": SUBFOLDERS[tool], "type": "temp"}}
+
+
+def _stopped(interrupted) -> bool:
+    try:
+        interrupted()
+    except BaseException:
+        return True
+    return False
+
+
+def register(table, base: str, backend) -> None:
+    def bad(detail, status=400):
+        return web.json_response({"detail": detail}, status=status)
+
+    async def body_of(req):
+        try:
+            body = await req.json()
+        except Exception:                          # noqa: BLE001
+            return {}
+        return body if isinstance(body, dict) else {}
+
+    def info():
+        session = backend.session
+        if session is None or session.conn is None:
+            return {}
+        try:
+            return session.conn._json("GET", "/api/tools")
+        except ServerError:
+            return {}
+
+    def start(tool, media, model, options, models: bool):
+        job = jobs.new(stoppable=True)
+        task = asyncio.create_task(jobs.run(job, run_tool, backend, tool, media, model, options, error=(ToolFailed, ValueError), stoppable=True, exclusive=True))
+        if models:
+            BUSY_MODELS[0] += 1
+            task.add_done_callback(lambda _t: BUSY_MODELS.__setitem__(0, max(0, BUSY_MODELS[0] - 1)))
+        return web.json_response({"job_id": job})
+
+    def media_of(body):
+        media = body.get("media")
+        if not isinstance(media, dict) or not isinstance(media.get("filename"), str) or not media["filename"]:
+            return None
+        return {"filename": media["filename"], "subfolder": media.get("subfolder") or "", "type": "temp" if media.get("type") == "temp" else "output"}
+
+    @table.get(base + "/api/m/render/upscale_models")
+    async def _models(_req):
+        got = await asyncio.to_thread(info)
+        up = got.get("upscale") or {}
+        return web.json_response({"models": up.get("models") or [], "rtx": up.get("rtx"), "rtx_offered": bool(got) and (up.get("rtx") is not None or bool(up.get("rtx_why")))})
+
+    @table.post(base + "/api/m/render/upscale")
+    async def _upscale(req):
+        body = await body_of(req)
+        media, model = media_of(body), body.get("model")
+        if media is None or not isinstance(model, str) or not model:
+            return bad("Send {media: {filename, subfolder, type}, model, rtx_options}.")
+        options = body.get("rtx_options") or "{}"
+        return start("upscale", media, model, options, model != RTX_UPSCALE)
+
+    @table.get(base + "/api/m/render/upscale_busy")
+    async def _busy(_req):
+        return web.json_response({"busy": BUSY_MODELS[0] > 0})
+
+    async def stop(req):
+        return web.json_response({"stopped": jobs.stop(req.match_info["job"])})
+
+    async def job(req):
+        got = jobs.get(req.match_info["job"])
+        return web.json_response(got) if got else bad("That job is not known (the app restarted?).", 404)
+
+    table.post(base + "/api/m/render/jobs/{job}/stop")(stop)
+    table.get(base + "/api/m/render/upscale/{job}")(job)
+
+    @table.get(base + "/api/m/interpolate/frame_generation")
+    async def _frames(_req):
+        got = await asyncio.to_thread(info)
+        fg = got.get("interpolate") or {}
+        return web.json_response({"rtx": fg.get("rtx"), "rtx_offered": bool(got) and (fg.get("rtx") is not None or bool(fg.get("rtx_why")))})
+
+    @table.post(base + "/api/m/interpolate/run")
+    async def _run(req):
+        body = await body_of(req)
+        media = media_of(body)
+        if media is None:
+            return bad("Send {media: {filename, subfolder, type}, options}.")
+        return start("interpolate", media, "", body.get("options") or {}, False)
+
+    table.post(base + "/api/m/interpolate/jobs/{job}/stop")(stop)
+    table.get(base + "/api/m/interpolate/jobs/{job}")(job)
