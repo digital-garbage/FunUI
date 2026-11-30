@@ -51,6 +51,41 @@ def _move_direct_tensors(module: torch.nn.Module, device: torch.device) -> None:
             module._buffers[name] = b.to(device)
 
 
+def _home_copies(module: torch.nn.Module) -> dict:
+    """Every parameter and buffer as it sits at home, keyed by (module path, kind, name)."""
+    out = {}
+    for path, mod in module.named_modules():
+        for name, p in mod._parameters.items():
+            if p is not None:
+                out[(path, "p", name)] = p.data
+        for name, b in mod._buffers.items():
+            if b is not None:
+                out[(path, "b", name)] = b
+    return out
+
+
+def _restore_home(module: torch.nn.Module, home: dict) -> bool:
+    """Point every tensor back at its home copy instead of copying it back from the device.
+
+    Weights are never changed by a run, so this is lossless; and a weight read straight from its
+    file stays file-backed (a copy back would put all of it in ordinary memory). False when the
+    module's tensors no longer line up with what was kept (then a plain move is used)."""
+    mods = dict(module.named_modules())
+    plan = []
+    for (path, kind, name), tensor in home.items():
+        mod = mods.get(path)
+        table = None if mod is None else (mod._parameters if kind == "p" else mod._buffers)
+        if table is None or table.get(name) is None or table[name].shape != tensor.shape:
+            return False
+        plan.append((table, kind, name, tensor))
+    for table, kind, name, tensor in plan:
+        if kind == "p":
+            table[name].data = tensor
+        else:
+            table[name] = tensor
+    return True
+
+
 def _move(module: torch.nn.Module, device: torch.device) -> None:
     module.to(device)
     for name, buf in module.named_buffers():          # buffers registered without persistence, and ones a .to() may skip
@@ -70,6 +105,7 @@ class Part:
     stream: str = ""                 # attribute path of a list of blocks that may visit in turns ("blocks")
     working_bytes: int = 0           # room the part needs for its own work (activations), beyond its weights
     streamer: object = None          # set while the part runs with some blocks streamed
+    home_tensors: dict = None        # the tensors as they sit at home, pointed back to on the way out
 
 
 @dataclass
@@ -120,6 +156,7 @@ class Memory:
                 raise ValueError(f"a part named {name} is already registered")
             module.to(self.home)
             module.eval()
+            home_copies = _home_copies(module)
             for p in module.parameters():
                 p.requires_grad_(False)
             if stream and ("." in stream or not isinstance(getattr(module, stream, None), torch.nn.ModuleList)):
@@ -127,6 +164,7 @@ class Memory:
             part = Part(name=name, module=module, home=self.home, bytes=size_of(module),
                         on_device=self.device == self.home and not self.force_moves, stream=stream,
                         working_bytes=working_bytes)
+            part.home_tensors = home_copies
             self.parts[name] = part
             return part
 
@@ -253,7 +291,8 @@ class Memory:
         if part.streamer is not None:
             part.streamer.remove()
             part.streamer = None
-        _move(part.module, part.home)
+        if not (part.home_tensors and _restore_home(part.module, part.home_tensors)):
+            _move(part.module, part.home)
         part.on_device = False
         self.report.offload_seconds += time.perf_counter() - start
         self.report.offloads.append(part.name)

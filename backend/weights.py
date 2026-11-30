@@ -118,12 +118,16 @@ def mapped(path, prefix: str = "") -> Dict[str, torch.Tensor]:
         size = os.fstat(f.fileno()).st_size
         if not size:
             raise WeightsError(f"{path} is empty.")
+        mm = None
         if hasattr(mmap, "MAP_NORESERVE"):
             # private and writable, without reserving memory for copies that never happen: a
             # file bigger than the machine's memory maps fine, and a stray write stays private
-            mm = mmap.mmap(f.fileno(), 0, flags=mmap.MAP_PRIVATE | mmap.MAP_NORESERVE,
-                           prot=mmap.PROT_READ | mmap.PROT_WRITE)
-        else:
+            try:
+                mm = mmap.mmap(f.fileno(), 0, flags=mmap.MAP_PRIVATE | mmap.MAP_NORESERVE,
+                               prot=mmap.PROT_READ | mmap.PROT_WRITE)
+            except OSError:
+                mm = None                     # strict memory accounting refuses it: read only then
+        if mm is None:
             # Windows reserves page-file room for a whole copy-on-write view, so a big model
             # would not map at all; read-only it is, and nothing in FunUI writes into weights
             mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)

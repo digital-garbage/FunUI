@@ -5,6 +5,7 @@ the system keeps the parts in use and reads the rest again from disk.
 """
 
 import io
+import os
 import json
 import subprocess
 import tempfile
@@ -165,6 +166,15 @@ def run(manifest, ctx) -> dict:
     length = size["length"]
     if not 5 <= length <= 3600:
         raise ValueError("The length must be between 5 and 3600 frames.")
+    if size.get("fps", FPS) != FPS:
+        raise ValueError(f"MiniMax H3 makes {FPS} frames a second; the request asks for {size.get('fps')}.")
+    frames_out = frame_count(length)
+    need = frames_out * width * height * 3 * 4                # the decoded clip, in float
+    total = _host_memory()
+    if total and need > total // 3:
+        raise ValueError(f"A {width}x{height} clip of {frames_out} frames needs about {need / 2**30:.0f} GB of memory to "
+                         f"decode and save, more than this server can spare. Make it shorter or smaller.")
+    ffmpeg_path()
     settings = sampling_settings(manifest)
     files = manifest["model"]["files"]
     shas = {part: files[part]["sha256"] for part in ("denoiser", "text_encoder", "video_vae", "audio_vae")}
@@ -205,8 +215,24 @@ def run(manifest, ctx) -> dict:
         raise FloatingPointError("The decoders returned NaN or infinity.")
     pictures = pictures[:frames]
     wav = wav_bytes(sound, model.audio_vae.sample_rate)
-    return {"video": [ctx.save(mp4_bytes(pictures, wav, FPS, ctx.job_id), "video/mp4")],
-            "audio": [ctx.save(wav, "audio/wav")]}
+    audio_sha = ctx.save(wav, "audio/wav")                        # kept even if the video cannot be written
+    video = mp4_bytes(pictures, wav, FPS, ctx.job_id)
+    return {"video": [ctx.save(video, "video/mp4")], "audio": [audio_sha]}
+
+
+def _host_memory() -> int:
+    try:
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (ValueError, OSError, AttributeError):
+        return 0                                                   # Windows: no check here
+
+
+def ffmpeg_path() -> str:
+    import shutil
+    path = shutil.which("ffmpeg")
+    if not path:
+        raise ValueError("Saving a video needs ffmpeg, which this server does not have. Install ffmpeg and try again.")
+    return path
 
 
 def wav_bytes(sound: torch.Tensor, rate: int) -> bytes:
@@ -221,13 +247,10 @@ def wav_bytes(sound: torch.Tensor, rate: int) -> bytes:
 
 
 def mp4_bytes(pictures: torch.Tensor, wav: bytes, fps: int, job: str) -> bytes:
-    """H.264 video with AAC sound through the system's ffmpeg; the job id goes in the comment tag."""
-    import shutil
-    ffmpeg = shutil.which("ffmpeg")
-    if not ffmpeg:
-        raise RuntimeError("Saving a video needs ffmpeg, which this server does not have.")
-    frames = (pictures.clamp(0, 1) * 255.0).round().to(torch.uint8).cpu().numpy()
-    n, h, w, _ = frames.shape
+    """H.264 video with AAC sound through the system's ffmpeg; the job id goes in the comment tag.
+    Frames go to ffmpeg a few at a time, so no second copy of the whole clip is made."""
+    ffmpeg = ffmpeg_path()
+    n, h, w, _ = pictures.shape
     with tempfile.TemporaryDirectory(prefix="funui-mp4-") as tmp:
         sound = Path(tmp) / "sound.wav"
         sound.write_bytes(wav)
@@ -236,7 +259,22 @@ def mp4_bytes(pictures: torch.Tensor, wav: bytes, fps: int, job: str) -> bytes:
                "-r", str(fps), "-i", "-", "-i", str(sound), "-map", "0:v", "-map", "1:a",
                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16", "-c:a", "aac", "-b:a", "192k",
                "-metadata", f"comment=funui_job={job}", "-movflags", "+faststart", str(target)]
-        proc = subprocess.run(cmd, input=frames.tobytes(), capture_output=True)
-        if proc.returncode != 0:
-            raise RuntimeError("ffmpeg could not write the video: " + proc.stderr.decode("utf-8", "replace")[-300:])
+        errors = Path(tmp) / "ffmpeg.log"
+        with open(errors, "wb") as log:
+            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log)
+            try:
+                for i in range(0, n, 8):
+                    chunk = (pictures[i:i + 8].clamp(0, 1) * 255.0).round_().to(torch.uint8).cpu().contiguous()
+                    proc.stdin.write(memoryview(chunk.numpy()).cast("B"))
+            except BrokenPipeError:
+                pass                                         # ffmpeg stopped early; its log says why
+            finally:
+                try:
+                    proc.stdin.close()
+                except BrokenPipeError:
+                    pass
+                proc.wait()
+        if proc.returncode != 0 or not target.exists():
+            raise ValueError("ffmpeg could not write the video: "
+                             + errors.read_text("utf-8", "replace").strip()[-300:])
         return target.read_bytes()

@@ -114,3 +114,25 @@ def test_other_parts_leave_before_streaming_starts():
     with mem.use("dit"):
         assert mem.parts["dit"].streamer is None           # it fit once te left
     assert "te" in mem.report.offloads
+
+
+def test_send_home_points_back_at_the_home_tensors_without_copies():
+    import torch
+    from backend.memory import Memory
+    m = torch.nn.Sequential(torch.nn.Linear(8, 8), torch.nn.LayerNorm(8))
+    m.register_buffer("table", torch.arange(4.0))
+    before = {n: t.data_ptr() for n, t in list(m.named_parameters()) + list(m.named_buffers())}
+    mem = Memory(device="cpu", force_moves=True, free_bytes=lambda d: 1 << 40)
+    mem.register("m", m)
+    # stand-in for a trip to the GPU: every tensor replaced by a fresh copy
+    for mod in m.modules():
+        for k, p in mod._parameters.items():
+            if p is not None:
+                p.data = p.data.clone()
+        for k, b in mod._buffers.items():
+            if b is not None:
+                mod._buffers[k] = b.clone()
+    mem.parts["m"].on_device = True
+    mem.release("m")
+    after = {n: t.data_ptr() for n, t in list(m.named_parameters()) + list(m.named_buffers())}
+    assert after == before

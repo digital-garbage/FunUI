@@ -100,3 +100,8 @@ def test_run_takes_size_and_length_from_the_manifest(monkeypatch):
     assert out == {"video": ["video/mp4"], "audio": ["audio/wav"]}
     with pytest.raises(ValueError):
         server.run(dict(m, size={"width": 100, "height": 64, "length": 20, "fps": 24}), Ctx())
+    with pytest.raises(ValueError, match="24 frames"):
+        server.run(dict(m, size={"width": 96, "height": 64, "length": 20, "fps": 30}), Ctx())
+    monkeypatch.setattr(server, "_host_memory", lambda: 4 << 30)
+    with pytest.raises(ValueError, match="shorter or smaller"):
+        server.run(dict(m, size={"width": 2048, "height": 2048, "length": 124, "fps": 24}), Ctx())
