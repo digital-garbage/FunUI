@@ -1,6 +1,8 @@
 # FunUI (formerly FunPack)
 
-**Welcome to FunUI repository - an open-source video generation and editing studio with its own backend.**
+<p align="center"><img src="docs/images/studio.jpg" alt="FunUI studio: preview, scene settings and a six-clip timeline" width="900"></p>
+
+**Welcome to FunUI repository - an open-source video generation and editing studio.**
 
 <p align="left">
   <a href="https://ko-fi.com/M4M61MBGIT"><img src="https://img.shields.io/badge/Support%20me%20on%20Ko--fi-FF5E5B?style=for-the-badge&amp;logo=kofi&amp;logoColor=white" alt="Ko-fi" height="36"></a>&nbsp;
@@ -15,15 +17,45 @@
 > [!WARNING]
 > Helper (LLM-based project control) is still a work in progress. Result is not guaranteed. Model can loop, misunderstand the intent or misuse a tool - by enabling Helper, you acknowledge all risks of LLM having control over your project files. Please review each change before accepting it.
 
+## Installation
 
-<p align="center"><img src="docs/images/studio.jpg" alt="FunUI studio: preview, scene settings and a six-clip timeline" width="900"></p>
+Quickly install FunUI based on your desired workflow:
+
+Full bundle (UI+backend), both run on the same machine:
+
+```
+curl -fsSL https://raw.githubusercontent.com/digital-garbage/FunUI/main/install.sh | bash -s -- bundle
+```
+
+UI only (e.g. for thin clients) - access the backend via SSH:
+
+```
+curl -fsSL https://raw.githubusercontent.com/digital-garbage/FunUI/main/install.sh | bash -s -- ui
+```
+
+Backend only (e.g. for rental instances/remote machines) - accessed via SSH:
+
+```
+curl -fsSL https://raw.githubusercontent.com/digital-garbage/FunUI/main/install.sh | bash -s -- backend
+```
+
+Paste the line into a terminal (Terminal on macOS, any terminal on Linux) and press Enter. When it finishes:
+
+- **Full bundle or UI only:** open a new terminal, type `funui` and press Enter. FunUI opens in your browser. (`~/FunUI/funui.sh` does the same.)
+- **Backend only:** it is already running when the installer ends. After a reboot, type `funui-backend` in a terminal. Then, on your own computer, open FunUI and connect in **Settings > Backend** with that machine's ssh address.
+
+Running the same install line again updates FunUI. It works on Linux and macOS. If git, Python 3.10+, ffmpeg or ssh is missing, the installer offers to install it with the system's package manager (on macOS, with Homebrew). Models go in `~/FunUI-data/models`; models already in a ComfyUI install are found and used where they are.
+
+Check Settings > About FunUI after installing to see which version you have.
 
 ## What's FunUI?
 
 The main idea behind FunUI is gathering as many useful features as possible inside one app, while offering a thought-out interface designed for maximum speed of daily operation.
+Since version v6, FunUI swapped the ComfyUI backend for its own backend to achieve certain degree of freedom and feature-independence, while able to compete in terms of speed and precision directly and performing as good as ComfyUI does.
 
 How does it do it?
 
+- **Own backend:** no complicated node graphs and connections, multiple built-in optimizations and a structure that remains simple while being advanced.
 - **Timeline:** add videos, audio, pictures, effects and text. Crop, split, move and render.
 - **Media bin:** upload media, select and clear aspect ratio sources and references/starting images in one click.
 - **Prompt management:** build your shortcuts (keywords that expand into full sentences and act like wildcards), use variables (type $variable_name in the prompt and it's replaced with its value), prepend and append text to each scene's prompt with Prefix and Postfix, and split scenes on timeline automatically with Cut words in your prompt.
@@ -89,37 +121,6 @@ Teach the model your style from your own media and results you rated. Pick the d
 ### Dark or light
 
 <p align="center"><img src="docs/images/studio-light.jpg" alt="Light theme" width="900"></p>
-
-## Installation
-
-Quickly install FunUI based on your desired workflow:
-
-Full bundle (UI+backend), both run on the same machine:
-
-```
-curl -fsSL https://raw.githubusercontent.com/digital-garbage/FunUI/main/install.sh | bash -s -- bundle
-```
-
-UI only (e.g. for thin clients) - access the backend via SSH:
-
-```
-curl -fsSL https://raw.githubusercontent.com/digital-garbage/FunUI/main/install.sh | bash -s -- ui
-```
-
-Backend only (e.g. for rental instances/remote machines) - accessed via SSH:
-
-```
-curl -fsSL https://raw.githubusercontent.com/digital-garbage/FunUI/main/install.sh | bash -s -- backend
-```
-
-Paste the line into a terminal (Terminal on macOS, any terminal on Linux) and press Enter. When it finishes:
-
-- **Full bundle or UI only:** open a new terminal, type `funui` and press Enter. FunUI opens in your browser. (`~/FunUI/funui.sh` does the same.)
-- **Backend only:** it is already running when the installer ends. After a reboot, type `funui-backend` in a terminal. Then, on your own computer, open FunUI and connect in **Settings > Backend** with that machine's ssh address.
-
-Running the same install line again updates FunUI. It works on Linux and macOS. If git, Python 3.10+, ffmpeg or ssh is missing, the installer offers to install it with the system's package manager (on macOS, with Homebrew). Models go in `~/FunUI-data/models`; models already in a ComfyUI install are found and used where they are.
-
-Check Settings > About FunUI after installing to see which version you have.
 
 ## Models
 
