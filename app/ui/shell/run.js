@@ -82,6 +82,9 @@ export function createRun({
 
   /** One run's record, as the backend last told it, onto what the page shows. */
   function apply(r) {
+    // A question a module asks while the run waits ({id, question}); gone once answered or when the run ends.
+    const asked = r.state === "running" && r.briefing ? r.briefing : null;
+    if (((state.briefing && state.briefing.id) || "") !== ((asked && asked.id) || "")) emit({ briefing: asked });
     if (r.state === "queued") emit({ phase: QUEUED });
     else if (r.state === "running") {
       const p = r.progress || {};

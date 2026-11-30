@@ -29,6 +29,13 @@ def prepare(run) -> None:
     settings = {k: v for k, v in run.settings.items() if k != "text"}
     nodes.CANCEL = run.ctx.check_cancel
     nodes.JOB = lambda: getattr(run.ctx, "job_id", "")
+
+    def send(event, data):                                       # the question reaches the page on the job's own record
+        if event == "funui.briefing":
+            run.ctx.briefing({"id": data["id"], "question": data["question"]})
+        elif event == "funui.briefing_done":
+            run.ctx.briefing(None)
+    nodes.SEND = send
     run.values["_pictures"] = None
     try:
         out, status = enhance_prompt(text, **settings, **_pictures(run))

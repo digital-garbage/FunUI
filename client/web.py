@@ -228,6 +228,8 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
     from . import taste, taste_routes
     taste.ROOT = backend.state / "taste"
     taste_routes.register(table, P)
+    from . import refsheet
+    refsheet.register(table, P)
     from . import code_sync
     code_sync.register(table, P, backend, runs)
 
@@ -519,7 +521,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
     async def _modules(_req):
         """Which feature modules this app has: the ones the connected backend offers (under the names the screens know them by)
         and the preview tools this client serves itself. A screen whose module is absent stays hidden."""
-        return web.json_response(stations.ui_manifest(_caps(backend), local=("render",)))
+        return web.json_response(stations.ui_manifest(_caps(backend), local=("render", "refsheet")))
 
     @modcalls.route("*", P + "/api/m/{module}/{tail:.*}")
     async def _module_call(req):

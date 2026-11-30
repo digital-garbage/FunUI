@@ -57,12 +57,13 @@ class Job:
     memory: Dict[str, Any] = field(default_factory=dict)
     notes: List[str] = field(default_factory=list)       # what the job's modules did, or why they did less
     captures: Dict[str, Dict[str, dict]] = field(default_factory=dict)    # module id -> what it kept of the run, for ratings
+    briefing: Optional[Dict[str, str]] = None            # a question a module asks the person while the run waits: {id, question}
 
     def to_public(self, with_manifest: bool = False) -> dict:
         out = {"id": self.id, "state": self.state, "created": self.created, "started": self.started,
                "finished": self.finished, "progress": dict(self.progress), "results": dict(self.results),
                "error": self.error, "memory": dict(self.memory), "notes": list(self.notes),
-               "captures": self.captures}
+               "captures": self.captures, "briefing": self.briefing}
         if with_manifest:
             out["manifest"] = self.manifest
         return out
@@ -85,6 +86,11 @@ class RunControl:
     def check_cancel(self) -> None:
         if self.cancel.is_set():
             raise Cancelled()
+
+    def briefing(self, question) -> None:
+        """Show the person a question the run waits on ({id, question}), or None once it is answered or gone."""
+        self._job.briefing = question
+        self._queue._emit({"type": "briefing", "job": self._job.id})
 
     def progress(self, done: int, total: int, stage: str = "sample") -> None:
         self._job.progress = {"done": int(done), "total": int(total), "stage": stage}
