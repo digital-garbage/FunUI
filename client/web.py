@@ -33,6 +33,7 @@ class Backend:
         self.tried = []
         self.memory = find.Memory(self.state)
         self.caps_error = ""
+        self.misses = 0                     # checks in a row the backend did not answer
         self.stopped = False                # stopped from the app: not looked for again until asked
 
     def search(self) -> None:
@@ -111,6 +112,7 @@ def _remote_from(body: dict) -> dict:
     raise ValueError("Pick SSH or a link.")
 
 
+MISSES = 3                                  # missed checks in a row before the link is given up
 NO_BACKEND = "No backend is connected. FunUI looked on this computer and for the last remote one; connect one in Settings."
 
 
@@ -384,9 +386,12 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
         session = backend.session
         if session is not None and session.conn is not None:
             try:
-                await asyncio.wait_for(off(session.conn.health), 4)
-            except Exception:  # noqa: BLE001  any failure means the same thing here: it stopped answering
-                if backend.session is session:
+                await asyncio.wait_for(off(session.conn.health), 10)
+                backend.misses = 0
+            except Exception:  # noqa: BLE001  any failure means the same thing here: it did not answer
+                backend.misses += 1                      # a busy backend or a slow line misses a check now and then
+                if backend.session is session and backend.misses >= MISSES:
+                    backend.misses = 0
                     with backend.lock:
                         backend._set(None, "", ["The backend stopped answering. Looking again."])
                     asyncio.get_running_loop().run_in_executor(None, backend.search)

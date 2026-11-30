@@ -236,3 +236,25 @@ def test_old_saved_groups_never_win_over_the_four_groups():
     old = [dict(s, group="Model" if s["id"] == "model" else "Sampling Old") for s in slots]
     out = stations.regroup(old, CAPS)
     assert [s["group"] for s in out] == ["Loaders", "Preparation", "Preparation", "Sampling"]
+
+
+def test_a_finished_result_is_fetched_again_after_the_line_comes_back(tmp_path, monkeypatch):
+    from client.connection import ServerError
+    monkeypatch.setattr(runs_mod, "POLL", 0.02)
+    session = FakeSession()
+    left = {"n": 3}
+    real = session.conn.download
+
+    def flaky(sha, dest):
+        if left["n"]:
+            left["n"] -= 1
+            raise ServerError(0, "The server cannot be reached: Connection refused.")
+        return real(sha, dest)
+    session.conn.download = flaky
+    r = runs_mod.Runs(tmp_path, lambda: session, lambda e: None)
+    try:
+        jid = r.submit({"x": 1}, "c1", {"funui_scene_id": "s"})
+        done = r.wait(jid, 5)
+    finally:
+        r.close()
+    assert done["state"] == "done" and done["outputs"]["images"]
