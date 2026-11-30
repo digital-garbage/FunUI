@@ -211,11 +211,11 @@ export const api = {
   /** Interpolation is a background job of FunUI, not a ComfyUI prompt (that would make ComfyUI drop the workflow's loaded models). -> {job_id}. */
   interpolate: (media, options) => call("POST", "/api/m/interpolate/run", { media: { filename: media.filename, subfolder: media.subfolder || "", type: media.type === "temp" ? "temp" : "output" }, options }),
   interpolateJob: (id) => call("GET", `/api/m/interpolate/jobs/${encodeURIComponent(id)}`),
-  /** Whether ComfyUI's queue holds a run of this project (queued from any tab). Unreadable: false, the queue decides. */
+  /** Whether the app's queue holds a run of this project (queued from any tab). Unreadable: false, the queue decides. */
   async projectQueued(projectId) {
     try {
-      const q = await (await fetch("/queue", { signal: AbortSignal.timeout(5000) })).json();      // a stalled server: not a hang
-      return [...(q.queue_running || []), ...(q.queue_pending || [])].some((r) => (r[3] || {}).funui_project_id === projectId);
+      const q = await (await fetch(`${BASE}/api/run/queue`, { signal: AbortSignal.timeout(5000) })).json();      // a stalled server: not a hang
+      return [...(q.running || []), ...(q.pending || [])].some((r) => ((r || {}).extra || {}).funui_project_id === projectId);
     } catch { return false; }
   },
   renderLibrary: () => call("GET", "/api/m/render/library"),
