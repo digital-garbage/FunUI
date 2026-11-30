@@ -16,7 +16,6 @@ LOCAL = ("render", "taste", "refsheet", "interpolate")                       # s
 NOT_YET = {
     "block_influence": {"clear", "enabled", "export", "groups", "status"},
     "block_map": {"clear", "enabled", "status"},
-    "loader_diffusion_model": {"torch", "veda", "veda/download"},
     "training_lora": {""},
 }
 
@@ -33,7 +32,8 @@ def ui_calls():
 
 def served():
     out = {}
-    for _method, path, _h in modules.module_routes():
+    from backend import system_routes
+    for _method, path, _h in [*modules.module_routes(), *system_routes.routes()]:
         _, _, _, mid, *rest = path.split("/")
         out.setdefault(mid, set()).add("/".join(rest))
     return out

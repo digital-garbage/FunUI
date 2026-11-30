@@ -1,0 +1,56 @@
+"""The settings screens' small server calls: the torch chip and the Veda predictor files."""
+import time
+
+import pytest
+
+from backend import system_routes as sr
+
+
+@pytest.fixture
+def models(tmp_path, monkeypatch):
+    monkeypatch.setenv("FUNUI_MODELS", str(tmp_path))
+    sr._state.clear()
+    return tmp_path
+
+
+def test_the_listing_says_what_is_there_and_what_is_not(models):
+    got = sr.listing()
+    assert got["files"] == [] and [m["state"] for m in got["models"]] == ["absent", "absent"]
+    assert got["license"]["name"] == "MiniMax H3 Community License"
+    (models / "veda").mkdir()
+    (models / "veda" / sr.MODELS[0]["file"]).write_bytes(b"x")
+    (models / "veda" / "half.safetensors.part").write_bytes(b"x")
+    got = sr.listing()
+    assert got["files"] == [sr.MODELS[0]["file"]] and [m["state"] for m in got["models"]] == ["ready", "absent"]
+
+
+def test_a_download_starts_once_and_ends_ready_or_with_its_reason(models):
+    seen = []
+
+    def good(url, dest, progress, size=None, sha256=None):
+        seen.append((url, size, sha256))
+        dest.write_bytes(b"data")
+        progress(4, 4)
+    assert sr.download("nope", good) is False
+    assert sr.download("t2va", good) is True
+    for _ in range(50):
+        if sr.listing()["models"][0]["state"] != "downloading":
+            break
+        time.sleep(0.05)
+    row = sr.listing()["models"][0]
+    assert row["state"] == "ready" and seen[0][0].startswith("https://huggingface.co/Veda-Sparse/") and seen[0][2] == sr.MODELS[0]["sha256"]
+    assert sr.download("t2va", good) is False                      # there already
+
+    def bad(url, dest, progress, size=None, sha256=None):
+        raise OSError("the file does not match its published checksum: it was not kept")
+    assert sr.download("r2va", bad) is True
+    for _ in range(50):
+        if sr.listing()["models"][1]["state"] != "downloading":
+            break
+        time.sleep(0.05)
+    row = sr.listing()["models"][1]
+    assert row["state"] == "error" and "checksum" in row["error"]
+
+
+def test_no_card_means_no_slow_int8_warning():
+    assert sr.slow_int8_build() is None
