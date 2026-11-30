@@ -32,6 +32,7 @@ class Backend:
         self.where = ""
         self.tried = []
         self.memory = find.Memory(self.state)
+        self.caps_error = ""
         self.stopped = False                # stopped from the app: not looked for again until asked
 
     def search(self) -> None:
@@ -115,17 +116,20 @@ NO_BACKEND = "No backend is connected. FunUI looked on this computer and for the
 
 def _caps(backend: Backend) -> dict:
     session = backend.session
+    backend.caps_error = ""
     if session is None or session.conn is None:
         return {}
     try:
         return session.conn.capabilities()
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError) as exc:
+        backend.caps_error = str(exc)           # a connected backend that will not say what it can do: the reason is shown
         return {}
 
 
-def _pipeline_answer(slots, caps) -> dict:
+def _pipeline_answer(slots, caps, backend=None) -> dict:
     if not caps:
-        return {"slots": slots, "refused": [], "incomplete": [NO_BACKEND], "skipped": [], "notes": [],
+        why = backend.caps_error if backend is not None and backend.session is not None and backend.caps_error else ""
+        return {"slots": slots, "refused": [], "incomplete": [f"The backend is connected but did not answer what it can do: {why}" if why else NO_BACKEND], "skipped": [], "notes": [],
                 "queueable": False, "prompt": None}
     return stations.plan(slots, caps)
 
@@ -176,7 +180,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
         caps = await off(_caps, backend)
         family = stations.default_family(caps) if caps else None
         slots = stations.slots_for(family, caps) if family else []
-        return web.json_response(_pipeline_answer(slots, caps))
+        return web.json_response(_pipeline_answer(slots, caps, backend))
 
     @table.post(P + "/api/pipeline")
     async def _pipeline_post(req):
@@ -203,7 +207,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
             if [s["node"] for s in fresh] != current or any(
                     set(a.get("inputs", {})) != set(b.get("inputs", {})) for a, b in zip(fresh, slots)):
                 slots = fresh                         # another model: its own stations, values carried where they fit
-        answer = _pipeline_answer(slots, caps)
+        answer = _pipeline_answer(slots, caps, backend)
         answer["refused"] = refused + answer["refused"]
         answer["queueable"] = answer["queueable"] and not refused
         return web.json_response(answer)
@@ -248,6 +252,17 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
         except Exception as exc:  # noqa: BLE001  the backend's own sentence is the answer
             return web.json_response({"detail": str(exc)}, status=409)
         return web.json_response({"restarting": True, "restarted": True})
+
+    @table.get(P + "/api/system")
+    async def _system(_req):
+        """About: the machine the BACKEND runs on, asked of it (this computer only when the backend is here)."""
+        session = backend.session
+        if session is None:
+            return web.json_response({"error": NO_BACKEND}, status=409)
+        try:
+            return web.json_response(await off(lambda: session.conn._json("GET", "/api/system")))
+        except Exception as exc:  # noqa: BLE001  the reason is the answer
+            return web.json_response({"error": str(exc)}, status=502)
 
     @table.get(P + "/api/pipeline/presets")
     async def _presets(_req):

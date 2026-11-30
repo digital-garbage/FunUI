@@ -187,3 +187,11 @@ def test_the_prompt_enhancer_joins_at_prepare_only_when_switched_on():
     m = stations.plan(slots, caps)["prompt"]
     assert m["plan"] == [{"station": "prepare", "module": "prompt_enhancer"}]
     assert m["settings"]["prompt_enhancer"]["model"] == "google/gemma-3-4b-it"
+
+
+def test_a_connected_backend_that_will_not_answer_says_why_not_no_backend():
+    from client import web as cw
+    class B: session = object(); caps_error = "The server answered 500."
+    out = cw._pipeline_answer([], {}, B())
+    assert "500" in out["incomplete"][0] and "No backend is connected" not in out["incomplete"][0]
+    assert cw._pipeline_answer([], {}, None)["incomplete"] == [cw.NO_BACKEND]
