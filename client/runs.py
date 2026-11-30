@@ -147,7 +147,7 @@ class Runs:
                     failed = f"The result could not be brought to this computer: {exc}"
                     continue
                 key = "images" if kind == "picture" else kind
-                outputs[key].append({"filename": name, "subfolder": "", "type": "output", "kind": kind})
+                outputs[key].append({"filename": name, "subfolder": "", "type": "temp", "kind": kind})
         with self.lock:
             self.jobs[job_id]["outputs"] = outputs
             if failed:
