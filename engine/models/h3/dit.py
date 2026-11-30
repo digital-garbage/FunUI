@@ -42,6 +42,7 @@ Returns [video_velocity, audio_velocity] (negated, as ComfyUI returns them; the 
 x0 = x - out * sigma). The image model has no audio input and returns the video velocity only.
 """
 
+import contextlib
 import functools
 import json
 import math
@@ -195,6 +196,20 @@ def rope_rotation(angles, dtype):
     return c.reshape(1, -1, 1, c.shape[-1]).to(dtype), s.reshape(1, -1, 1, s.shape[-1]).to(dtype)
 
 
+DIFFERENTIABLE = False      # set by `differentiable()` for a training step: the same numbers, but no tensor autograd keeps is written into
+
+
+@contextlib.contextmanager
+def differentiable():
+    """Inside it the forward writes into nothing it has produced, so a backward pass can run through it (training)."""
+    global DIFFERENTIABLE
+    before, DIFFERENTIABLE = DIFFERENTIABLE, True
+    try:
+        yield
+    finally:
+        DIFFERENTIABLE = before
+
+
 def _rms_rope(x, weight, eps, rope):
     # per-head RMSNorm over the full head dim, then split-half rope on the first 2*half dims:
     # (x1, x2) -> (x1 c - x2 s, x2 c + x1 s). x: [1, S, heads, head_dim]
@@ -203,8 +218,11 @@ def _rms_rope(x, weight, eps, rope):
     half = c.shape[-1]
     rot = x[..., :2 * half]
     x1, x2 = rot[..., :half], rot[..., half:]
-    out1 = (x1 * c).addcmul_(x2, -s)
-    out2 = (x2 * c).addcmul_(x1, s)
+    if DIFFERENTIABLE:
+        out1, out2 = x1 * c - x2 * s, x2 * c + x1 * s
+    else:
+        out1 = (x1 * c).addcmul_(x2, -s)
+        out2 = (x2 * c).addcmul_(x1, s)
     return torch.cat((out1, out2, x[..., 2 * half:]), dim=-1)
 
 
@@ -257,7 +275,7 @@ class MLP(nn.Module):
 
     def forward(self, x):
         gate, up = self.fc1(x).chunk(2, dim=-1)
-        return self.fc2(F.silu(gate).mul_(up))
+        return self.fc2(F.silu(gate) * up if DIFFERENTIABLE else F.silu(gate).mul_(up))
 
 
 class AdalnProj(nn.Module):
@@ -299,6 +317,9 @@ def _mod_row(vecs, row, dtype):
 
 def _mod_scale_shift(h, shift, scale, segments):
     # segments: [(start, stop, mod_row)] covering h contiguously
+    if DIFFERENTIABLE:
+        parts = [h[a:b] * (1.0 + _mod_row(scale, row, h.dtype)) + _mod_row(shift, row, h.dtype) for a, b, row in segments]
+        return parts[0] if len(parts) == 1 else torch.cat(parts)
     for a, b, row in segments:
         h[a:b].mul_(1.0 + _mod_row(scale, row, h.dtype)).add_(_mod_row(shift, row, h.dtype))
     return h
@@ -306,6 +327,9 @@ def _mod_scale_shift(h, shift, scale, segments):
 
 def _mod_gate(x, gate, other, segments):
     # accumulate the gated residual into the stream in place
+    if DIFFERENTIABLE:
+        parts = [x[a:b] + other[a:b] * _mod_row(gate, row, x.dtype) for a, b, row in segments]
+        return parts[0] if len(parts) == 1 else torch.cat(parts)
     for a, b, row in segments:
         x[a:b].addcmul_(other[a:b], _mod_row(gate, row, x.dtype))
     return x
@@ -320,6 +344,9 @@ class RefinerBlock(nn.Module):
         self.mlp = MLP(hidden, ffn, dtype=dtype, device=device)
 
     def forward(self, x):
+        if DIFFERENTIABLE:
+            x = self.attn(self.norm1(x)) + x
+            return self.mlp(self.norm2(x)) + x
         x = self.attn(self.norm1(x)).add_(x)
         return self.mlp(self.norm2(x)).add_(x)
 

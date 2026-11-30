@@ -160,7 +160,7 @@ export default {
         if (plan.problems && plan.problems.length) throw new Error(plan.problems.join("; "));
         setRun({ message: resumeId ? "Sent to the backend. It loads the models again, which can take a while." : "Sent to the backend. It loads the models first, which can take a while." });
         draw();
-        await api.queueGraph(plan.prompt);
+        await api.trainStart(plan.request);
       } catch (err) { setRun({ active: false, state: resumeId ? "paused" : "error", error: err.message, message: "" }); draw(); return; }
       ui.before = before;
       ui.awaitStart = Boolean(resumeId);              // until the new run begins, the record still shows the pause it is carrying on from
@@ -238,7 +238,6 @@ export default {
       refreshLive();
       if (ui.run.state === "previewing") { ui.stopAfterPreview = true; try { app.generate.cancel(); } catch { /* it was over */ } }
       try { await api.trainStop(); } catch { /* it ends anyway */ }
-      if (!waiting) { try { await fetch("/interrupt", { method: "POST" }); } catch { /* the training step check ends it */ } }
       if (ui.run.state === "queued" || waiting) { setRun({ active: false, state: "stopped", message: "" }); draw(); }
     }
     async function pause() {

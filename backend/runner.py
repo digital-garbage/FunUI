@@ -9,6 +9,7 @@ a plain sentence, never a crash of the server.
 import importlib
 import logging
 import pkgutil
+import threading
 from dataclasses import dataclass, field
 from typing import Any, Dict, List
 
@@ -155,6 +156,7 @@ class Runner:
         self.modules = feature_modules()
         self.cache = ModelCache(self.memory, limit=1)
         self.extras = ModelCache(self.memory, limit=2)
+        self.exclusive = threading.RLock()             # a generation job and a training run never share the card: each holds this while it works
 
     def dtype(self, manifest) -> torch.dtype:
         if self.device.type == "cpu":
@@ -192,7 +194,7 @@ class Runner:
         hooks.state.device, hooks.state.dtype = self.device, ctx.dtype
         self.memory.new_job()
         try:
-            with torch.inference_mode():
+            with self.exclusive, torch.inference_mode():
                 results = model_server.run(manifest, ctx)
             skipped = [f"{s}:{m}" for s, m, _fn, _v in stations.steps if f"{s}:{m}" not in stations.done]
             if skipped:

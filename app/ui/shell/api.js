@@ -181,6 +181,7 @@ export const api = {
   trainAutotagState: () => call("GET", `${TRAIN}/autotag`),
   trainAutotagCancel: () => call("POST", `${TRAIN}/autotag/cancel`, {}),
   trainPlan: (set, slots, settings) => call("POST", `${TRAIN}/plan`, { set, slots, settings }),
+  trainStart: (request) => call("POST", `${TRAIN}/start`, { request }),
   trainRun: (since) => call("GET", `${TRAIN}/run?since=${since || 0}`),
   trainPause: () => call("POST", `${TRAIN}/run/pause`, {}),
   trainStop: () => call("POST", `${TRAIN}/run/stop`, {}),

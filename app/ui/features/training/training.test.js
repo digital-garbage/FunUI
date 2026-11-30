@@ -28,8 +28,8 @@ function fake({ enabled = true } = {}) {
     trainAutotagState: async () => ({ state: "idle" }),
     trainRun: async () => ({ ...run }),
     trainRuns: async () => [],
-    trainPlan: async (set, slots, settings) => { calls.push(["plan", set, settings]); return { prompt: { 1: { class_type: "FunUITrainLora", inputs: {} } }, problems: [] }; },
-    queueGraph: async (g) => { calls.push(["queue", g]); return "pid"; },
+    trainPlan: async (set, slots, settings) => { calls.push(["plan", set, settings]); return { request: { set: "x" }, problems: [] }; },
+    trainStart: async (g) => { calls.push(["queue", g]); return "pid"; },
     trainStop: async () => { calls.push(["stop"]); return { stopped: true }; },
     media: async () => ({ media: [{ id: "bbbbbbbbbbbb", name: "a.png", kind: "image" }, { id: "dddddddddddd", name: "s.wav", kind: "audio" }] }),
     uploadMedia: async () => ({ media: [], problems: [] }),
@@ -173,7 +173,7 @@ test("Tags step: the prefix and postfix are the set's own, saved with it and sen
 
 test("a refused plan shows the reason and starts nothing", async () => {
   const f = fake();
-  f.api.trainPlan = async () => ({ prompt: {}, problems: ["the pipeline has no clip loader"] });
+  f.api.trainPlan = async () => ({ request: {}, problems: ["the pipeline has no clip loader"] });
   const { button, off } = await open(f);
   button.click();
   await wait(60);
@@ -302,7 +302,7 @@ test("a preview step pauses the run, the pipeline makes a preview with the LoRA 
   const previews = [];
   f.app.runner = { preview: async (o) => { previews.push(o); return { image: { filename: "pv.mp4", subfolder: "", type: "output" } }; } };
   let queued = 0, polls = 0;
-  f.api.queueGraph = async (g) => { queued += 1; f.calls.push(["queue", g]); return "pid"; };
+  f.api.trainStart = async (g) => { queued += 1; f.calls.push(["queue", g]); return "pid"; };
   f.api.trainRun = async () => {
     polls += 1;
     if (queued === 0) return { run: "", state: "idle", loss: [], loss_from: 0 };
@@ -337,7 +337,7 @@ test("a preview asked while ComfyUI is still closing the training run is retried
   let asks = 0;
   f.app.runner = { preview: async () => { asks += 1; return asks < 3 ? { busy: true, error: "A run is already going: the preview waits for it." } : { image: { filename: "pv.png", subfolder: "", type: "output" } }; } };
   let queued = 0;
-  f.api.queueGraph = async () => { queued += 1; return "pid"; };
+  f.api.trainStart = async () => { queued += 1; return "pid"; };
   const pause = { reason: "preview", step: 150, preview: "p.safetensors", checkpoint: true };
   f.api.trainRun = async () => (queued === 0 ? { run: "", state: "idle", loss: [], loss_from: 0 } : queued === 1 ? { run: "r1", started: 1, state: "paused", step: 150, total: 600, loss: [], loss_from: 0, paused: pause }
     : { run: "r1", started: 2, state: "training", step: 160, total: 600, loss: [], loss_from: 0 });
@@ -359,7 +359,7 @@ test("a pause that the window never saw training towards is still shown at the s
   const f = fake();
   f.app.runner = { preview: async () => ({ image: { filename: "pv.png", subfolder: "", type: "output" } }) };
   let queued = 0;
-  f.api.queueGraph = async () => { queued += 1; return "pid"; };
+  f.api.trainStart = async () => { queued += 1; return "pid"; };
   const pause = (step, started) => ({ run: "r1", state: "paused", step, total: 6, started, elapsed: 3, message: "", loss: [0.9, 0.8], loss_from: 0, paused: { reason: "user", step, preview: "p.safetensors", checkpoint: true } });
   f.api.trainRun = async () => (queued === 0 ? { run: "", state: "idle", loss: [], loss_from: 0 } : queued === 1 ? pause(2, 100) : pause(4, 200));
   const { button, off } = await open(f);
@@ -381,7 +381,7 @@ test("Pause asks the server, a paused run offers Resume, Preview now and Stop, a
   f.app.runner = { preview: async () => ({ error: "x" }) };
   let phase = 0;
   f.api.trainPause = async () => { f.calls.push(["pause"]); phase = 2; return { paused: true }; };
-  f.api.queueGraph = async () => { phase = 1; return "pid"; };
+  f.api.trainStart = async () => { phase = 1; return "pid"; };
   f.api.trainRun = async () => phase === 0 ? { run: "", state: "idle", loss: [], loss_from: 0 }
     : phase === 1 ? { run: "r2", state: "training", step: 1, total: 6, elapsed: 1, message: "", loss: [0.9], loss_from: 0 }
     : { run: "r2", state: "paused", step: 2, total: 6, message: "", loss: [0.8], loss_from: 1, paused: { reason: "user", step: 2, preview: "cats_preview.safetensors", checkpoint: true } };
@@ -416,7 +416,7 @@ test("Restore and continue is offered for a failed run, goes away while it carri
   const rec = () => ({ run: "r9", state: "error", steps: 51, total: 6, set: "cats", loss: [0.5], error: "boom", resumable: failed, settings: {} });
   f.api.trainRuns = async () => (phase === 1 ? [] : [{ run: "r9", name: "cats", set: "cats", state: "error", steps: 51, total: 6 }]);
   f.api.trainRunRecord = async () => rec();
-  f.api.queueGraph = async () => { phase = 1; return "pid"; };
+  f.api.trainStart = async () => { phase = 1; return "pid"; };
   f.api.trainRun = async () => phase === 0 ? { run: "r9", started: 5, state: "error", step: 51, total: 6, loss: [], loss_from: 0 }
     : phase === 1 ? { run: "r9", started: 9, state: "training", step: 52, total: 6, elapsed: 1, loss: [], loss_from: 0 }
     : { run: "r9", started: 9, state: "error", step: 53, total: 6, error: "again", loss: [], loss_from: 0 };
