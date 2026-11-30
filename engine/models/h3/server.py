@@ -362,7 +362,7 @@ def run(manifest, ctx) -> dict:
     wav = wav_bytes(sound, model.audio_vae.sample_rate)
     audio_sha = ctx.save(wav, "audio/wav")                        # kept even if the video cannot be written
     video = mp4_bytes(pictures, wav, fps, ctx.job_id)
-    return {"video": [ctx.save(video, "video/mp4")], "audio": [audio_sha]}
+    return {"video": [ctx.save(video, "video/mp4")]}                 # the sound is inside the video; the separate file stays in the store only
 
 
 def _host_memory() -> int:
