@@ -46,36 +46,60 @@ LATENTS_STD = [
 ]
 
 
-# Layers that skip weight init. The weights always come from a state dict.
+# Layers that skip weight init (the weights always come from a state dict) and cast their
+# weights to the input's dtype at use, so the weights can stay as the file stores them
+# (fp16, read straight from the file) while the work runs in float32.
+
+def _w(t, x):
+    return None if t is None else t.to(dtype=x.dtype, device=x.device)
+
 
 class Conv2d(nn.Conv2d):
     def reset_parameters(self):
         return None
+
+    def forward(self, x):
+        return self._conv_forward(x, _w(self.weight, x), _w(self.bias, x))
 
 
 class Conv3d(nn.Conv3d):
     def reset_parameters(self):
         return None
 
+    def forward(self, x):
+        return self._conv_forward(x, _w(self.weight, x), _w(self.bias, x))
+
 
 class Linear(nn.Linear):
     def reset_parameters(self):
         return None
+
+    def forward(self, x):
+        return F.linear(x, _w(self.weight, x), _w(self.bias, x))
 
 
 class LayerNorm(nn.LayerNorm):
     def reset_parameters(self):
         return None
 
+    def forward(self, x):
+        return F.layer_norm(x, self.normalized_shape, _w(self.weight, x), _w(self.bias, x), self.eps)
+
 
 class GroupNorm(nn.GroupNorm):
     def reset_parameters(self):
         return None
 
+    def forward(self, x):
+        return F.group_norm(x, self.num_groups, _w(self.weight, x), _w(self.bias, x), self.eps)
+
 
 class RMSNorm(nn.RMSNorm):
     def reset_parameters(self):
         return None
+
+    def forward(self, x):
+        return F.rms_norm(x, self.normalized_shape, _w(self.weight, x), self.eps)
 
 
 # 3D causal CNN encoder
@@ -102,7 +126,7 @@ class CausalConv3d(Conv3d):
 
         if x.shape[2] == 1 and pad_t:
             # single frame: the causal front padding is all zeros, so use only the last temporal tap
-            out = F.conv3d(x, self.weight[:, :, -1:], self.bias, self.stride, self.padding, self.dilation, self.groups)
+            out = F.conv3d(x, _w(self.weight[:, :, -1:], x), _w(self.bias, x), self.stride, self.padding, self.dilation, self.groups)
         else:
             out = super().forward(x)
         if residual is not None:
@@ -1158,11 +1182,31 @@ def create_h3_vae(sd, metadata=None):
     return model, info, sd
 
 
-def load_h3_vae(sd, metadata=None, dtype=torch.float32, device="cpu"):
-    """Build the right H3 VAE for a state dict and load it strictly. Returns (model, info)."""
+def load_h3_vae(sd, metadata=None, dtype=torch.float32, device="cpu", keep_stored=False):
+    """Build the right H3 VAE for a state dict and load it strictly. Returns (model, info).
+
+    `dtype` is what the work runs in. With `keep_stored` the weights stay as given (for
+    example fp16 tensors read straight from the file) and are cast layer by layer at use,
+    so no full working copy is made; the layers' fresh weights are never written, so
+    building the model first costs no memory either.
+    """
     model, info, sd = create_h3_vae(sd, metadata)
-    model.load_state_dict(sd, strict=True)
-    return model.to(device=device, dtype=dtype).eval(), info
+    if keep_stored:
+        model.load_state_dict({k: v.to(device=device) for k, v in sd.items()}, strict=True, assign=True)
+        for name, buf in list(model.named_buffers()):
+            if buf.device != torch.device(device):
+                *head, last = name.split(".")
+                owner = model.get_submodule(".".join(head)) if head else model
+                owner._buffers[last] = buf.to(device)
+    else:
+        model.load_state_dict(sd, strict=True)
+        model = model.to(device=device, dtype=dtype)
+    model.compute_dtype = dtype
+    return model.eval(), info
+
+
+def _compute_dtype(model):
+    return getattr(model, "compute_dtype", None) or next(model.parameters()).dtype
 
 
 # Image I/O around the model, as in comfy/sd.py (VAE.encode / VAE.decode)
@@ -1177,13 +1221,13 @@ def encode_images(model, info, images, device=None):
     images = images[..., :3]
     x = images.movedim(-1, 1)
     x = x.unsqueeze(2) if info.not_video else x.movedim(1, 0).unsqueeze(0)
-    dtype = next(model.parameters()).dtype
+    dtype = _compute_dtype(model)
     return model.encode((x * 2.0 - 1.0).to(dtype), device=device)
 
 
 def decode_latents(model, info, z, output_buffer=None):
     """z: [B, 24, T, h, w] normalized latents -> float32 images [B*, H, W, 3] in [0, 1] (channels last)."""
-    dtype = next(model.parameters()).dtype
+    dtype = _compute_dtype(model)
     z = z.to(dtype=dtype)
     if output_buffer is None:
         output_buffer = torch.empty(model.decode_output_shape(z.shape), dtype=torch.float32)

@@ -57,9 +57,20 @@ __all__ = ["MiniMaxH3Model", "MiniMaxH3ImageModel", "PackedLayout", "config_from
 
 
 class Linear(nn.Linear):
-    # weights come from the checkpoint, so skip the random init
+    # weights come from the checkpoint, so skip the random init; they are cast to the input's
+    # dtype at use, so they may stay as the file stores them (bf16 read straight from the file)
     def reset_parameters(self):
         return None
+
+    def forward(self, x):
+        bias = None if self.bias is None else self.bias.to(dtype=x.dtype)
+        return F.linear(x, self.weight.to(dtype=x.dtype), bias)
+
+
+class RMSNorm(nn.RMSNorm):
+    def forward(self, x):
+        weight = None if self.weight is None else self.weight.to(dtype=x.dtype)
+        return F.rms_norm(x, self.normalized_shape, weight, self.eps)
 
 
 def pad_to_patch_size(img, patch_size):
@@ -187,7 +198,7 @@ def rope_rotation(angles, dtype):
 def _rms_rope(x, weight, eps, rope):
     # per-head RMSNorm over the full head dim, then split-half rope on the first 2*half dims:
     # (x1, x2) -> (x1 c - x2 s, x2 c + x1 s). x: [1, S, heads, head_dim]
-    x = F.rms_norm(x, (x.shape[-1],), weight, eps)
+    x = F.rms_norm(x, (x.shape[-1],), None if weight is None else weight.to(dtype=x.dtype), eps)
     c, s = rope
     half = c.shape[-1]
     rot = x[..., :2 * half]
@@ -204,8 +215,8 @@ class Attention(nn.Module):
         self.head_dim = head_dim
         inner = heads * head_dim
         self.qkv_proj = Linear(hidden, inner * 3, bias=False, dtype=dtype, device=device)
-        self.q_norm = nn.RMSNorm(head_dim, eps=eps, dtype=dtype, device=device)
-        self.k_norm = nn.RMSNorm(head_dim, eps=eps, dtype=dtype, device=device)
+        self.q_norm = RMSNorm(head_dim, eps=eps, dtype=dtype, device=device)
+        self.k_norm = RMSNorm(head_dim, eps=eps, dtype=dtype, device=device)
         self.out_proj = Linear(inner, hidden, bias=False, dtype=dtype, device=device)
         self.to_gate_compress = None
         if gate_compress:
@@ -303,8 +314,8 @@ def _mod_gate(x, gate, other, segments):
 class RefinerBlock(nn.Module):
     def __init__(self, hidden, heads, head_dim, ffn, eps, qk_eps, dtype=None, device=None):
         super().__init__()
-        self.norm1 = nn.RMSNorm(hidden, eps=eps, dtype=dtype, device=device)
-        self.norm2 = nn.RMSNorm(hidden, eps=eps, dtype=dtype, device=device)
+        self.norm1 = RMSNorm(hidden, eps=eps, dtype=dtype, device=device)
+        self.norm2 = RMSNorm(hidden, eps=eps, dtype=dtype, device=device)
         self.attn = RefinerAttention(hidden, heads, head_dim, qk_eps, dtype=dtype, device=device)
         self.mlp = MLP(hidden, ffn, dtype=dtype, device=device)
 
@@ -319,7 +330,7 @@ class TokenRefiner(nn.Module):
         self.blocks = nn.ModuleList([
             RefinerBlock(hidden, heads, head_dim, ffn, eps, qk_eps, dtype=dtype, device=device)
             for _ in range(num_layers)])
-        self.final_norm = nn.RMSNorm(hidden, eps=final_eps, dtype=dtype, device=device)
+        self.final_norm = RMSNorm(hidden, eps=final_eps, dtype=dtype, device=device)
 
     def forward(self, x):
         for block in self.blocks:
@@ -331,8 +342,8 @@ class DiTBlock(nn.Module):
     def __init__(self, hidden, heads, head_dim, ffn, t_dim, eps, qk_eps,
                  apply_silu=True, adaln_dtype=None, gate_compress=False, dtype=None, device=None):
         super().__init__()
-        self.norm1 = nn.RMSNorm(hidden, eps=eps, dtype=dtype, device=device)
-        self.norm2 = nn.RMSNorm(hidden, eps=eps, dtype=dtype, device=device)
+        self.norm1 = RMSNorm(hidden, eps=eps, dtype=dtype, device=device)
+        self.norm2 = RMSNorm(hidden, eps=eps, dtype=dtype, device=device)
         self.attn = Attention(hidden, heads, head_dim, qk_eps, gate_compress=gate_compress, dtype=dtype, device=device)
         self.mlp = MLP(hidden, ffn, dtype=dtype, device=device)
         self.adaln_proj = AdalnProj(t_dim, hidden, 6, 3, apply_silu=apply_silu,
@@ -352,7 +363,7 @@ class FinalLayer(nn.Module):
                  dtype=None, device=None):
         super().__init__()
         self.video_dim = video_dim
-        self.norm = nn.RMSNorm(hidden, eps=eps, dtype=dtype, device=device)
+        self.norm = RMSNorm(hidden, eps=eps, dtype=dtype, device=device)
         self.adaln_proj = AdalnProj(t_dim, hidden, 2, 1, apply_silu=apply_silu,
                                     dtype=adaln_dtype if adaln_dtype is not None else dtype, device=device)
         # output heads are the checkpoint's fp32 island; norm/adaln are stored at model dtype.
