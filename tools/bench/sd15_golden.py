@@ -5,7 +5,7 @@ ComfyUI version and on the CPU in float32: the text encoder's output for two
 prompts, single denoiser calls, two full sampler runs, and a VAE decode and
 encode. The v6 backend must reproduce each one (checkpoint 1).
 
-    python tools/v6/sd15_golden.py <comfyui dir> <sd15 .safetensors> <out .safetensors>
+    python tools/bench/sd15_golden.py <comfyui dir> <sd15 .safetensors> <out .safetensors>
 """
 
 import json

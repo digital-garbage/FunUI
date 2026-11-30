@@ -28,8 +28,8 @@ import comfy.text_encoders.qwen3vl as c_q3  # noqa: E402
 import comfy.text_encoders.qwen_vl as c_vl  # noqa: E402
 from comfy.text_encoders.llama import Qwen3VL_32BConfig, Qwen3VL_4BConfig  # noqa: E402
 
-from v6modules.models.h3 import text_encoder as te  # noqa: E402
-from v6modules.models.h3.tokenizer import H3Tokenizer, MINIMAX_EXTRA_TOKENS  # noqa: E402
+from engine.models.h3 import text_encoder as te  # noqa: E402
+from engine.models.h3.tokenizer import H3Tokenizer, MINIMAX_EXTRA_TOKENS  # noqa: E402
 
 TOL = 1e-5
 RESULTS = []

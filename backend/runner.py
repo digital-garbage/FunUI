@@ -21,7 +21,7 @@ from .memory import Memory, OutOfMemory, resolve_device
 
 log = logging.getLogger(__name__)
 
-MODEL_PACKAGE = "v6modules.models"
+MODEL_PACKAGE = "engine.models"
 
 
 def model_families() -> Dict[str, Any]:

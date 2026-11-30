@@ -23,7 +23,7 @@ except Exception:  # ComfyUI missing or not importable
 
 pytestmark = pytest.mark.skipif(CA is None, reason="ComfyUI not available")
 
-from v6modules.models.h3 import audio_vae as PA  # noqa: E402
+from engine.models.h3 import audio_vae as PA  # noqa: E402
 
 # tiny widths; strides, latent channels and the BigVGAN upsample chain keep their real values
 CFG = dict(encoder_dim=8, latent_dim=256, decoder_dim=256)

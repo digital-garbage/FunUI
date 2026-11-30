@@ -24,7 +24,7 @@ except Exception as e:  # ComfyUI missing or not importable
 
 pytestmark = pytest.mark.skipif(CV is None, reason="ComfyUI not available")
 
-from v6modules.models.h3 import vae as PV  # noqa: E402
+from engine.models.h3 import vae as PV  # noqa: E402
 
 # tiny encoder; the real structure (6 levels, 16x space, 4x time, shortcut convs) is kept
 ENC = dict(ch=32, ch_mult=(1, 1, 2, 2, 2, 2), num_res_blocks=2, tile_size=64, tile_overlap_min=32)
