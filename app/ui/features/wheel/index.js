@@ -43,7 +43,7 @@ export default {
         run: async () => { const on = !pipe().cameraOff(); await pipe().setCameraOff(on); say(on ? "Camera move enhancements disabled" : "Camera move enhancements enabled again"); } }),
       offer(app, { id: "freeze-learning", optIn: true, icon: "❄", get label() { return frozen() ? "Resume learning" : "Freeze learning"; },
         when: () => Boolean(pipe() && pipe().setModuleValue && pipe().modulesById?.().taste),
-        run: async () => { const now = !frozen(); await pipe().setModuleValue("taste", "freeze", now); say(now ? "Learning frozen: no new ratings taken, no exploring" : "Learning resumed"); } }),
+        run: async () => { const now = !frozen(); await pipe().setModuleValue("taste", "freeze", now); say(now ? "Learning frozen: ratings are kept but teach nothing, no exploring" : "Learning resumed"); } }),
       offer(app, { id: "quick-ab", optIn: true, label: "Quick A/B", icon: "⇄",
         when: () => Boolean(app.runner && app.runner.quickAB && pipe() && pipe().setAllOff),
         run: () => app.runner.quickAB() }),

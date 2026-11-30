@@ -8,7 +8,7 @@ With git, inside `ComfyUI/custom_nodes`:
 
 `git clone https://github.com/digital-garbage/FunUI`
 
-For the classic 4.x add `-b v4-classic`. `comfy node install FunUI` and ComfyUI-Manager install what is published on Comfy Registry, which is the current version (5.2) only once it is published there; check Settings ▸ About FunUI after installing.
+`comfy node install FunUI` and ComfyUI-Manager install what is published on Comfy Registry, which is the current version (5.2) only once it is published there; check Settings ▸ About FunUI after installing.
 
 Then `pip install -r requirements.txt` in the same Python environment ComfyUI uses, and restart ComfyUI. FunUI uses your existing ComfyUI and PyTorch. If pip wants to upgrade a package ComfyUI compiles against (torch, numpy, transformers, comfy-kitchen), read what it will change first: FunUI's own updater only installs what is missing and reports the rest.
 

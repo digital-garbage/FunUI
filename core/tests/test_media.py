@@ -410,3 +410,11 @@ def test_a_picture_keeps_its_size_for_the_aspect_ratio_macro(store):
     assert (listed[0]["width"], listed[0]["height"]) == (48, 32)      # found once and kept
     entry = media.save_upload("b.txt.png", b"not a picture")
     assert (entry["width"], entry["height"]) == (0, 0)             # unreadable: no size, never an error
+
+
+def test_an_unreadable_index_is_kept_beside_the_new_one_not_lost(store):
+    first = media.save_upload("a.png", b"\x89PNG one")
+    (store / "index.json").write_text('[{"id": "cut off')
+    media.save_upload("b.png", b"\x89PNG two")
+    assert (store / "index.json.broken").read_text().startswith('[{"id": "cut off')
+    assert [m["name"] for m in media.listing()] == ["b.png"] and media.path_for(first["id"]) is not None

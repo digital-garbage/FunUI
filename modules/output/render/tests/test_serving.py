@@ -350,3 +350,22 @@ def test_renders_whose_files_are_gone_are_named_and_nothing_is_concluded_without
     assert _post(server, f"{BASE}/gone", {"media": "junk"})[1] == {"known": True, "gone": []}
     monkeypatch.setattr(files, "comfy_dir", lambda kind: None)
     assert _post(server, f"{BASE}/gone", {"media": asked})[1] == {"known": False, "gone": []}, "no ComfyUI to ask: nothing is called gone"
+
+
+def test_a_picture_that_cannot_be_turned_into_a_clip_leaves_nothing_behind_and_never_hangs(tmp_path, monkeypatch):
+    from .. import files
+    pic = tmp_path / "bad.png"
+    pic.write_bytes(b"not a picture")
+    calls = []
+
+    def fake_run(cmd, timeout=600):
+        calls.append(timeout)
+        open(cmd[-1], "wb").write(b"half")
+        raise files.ClipError("ffmpeg failed")
+    monkeypatch.setattr(files, "run", fake_run)
+    monkeypatch.setattr(files, "temp_file", lambda name: str(tmp_path / name))
+    for _ in range(2):
+        with pytest.raises(files.ClipError):
+            files.still_clip(str(pic), 1.0)
+    assert len(calls) == 2 and max(calls) <= 60, "each try runs again, with a time limit"
+    assert not [f for f in tmp_path.iterdir() if f.name.startswith("funui_still_")]

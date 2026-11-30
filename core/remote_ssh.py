@@ -371,7 +371,10 @@ def restart_comfy(client, comfy: Comfy, say, wait: float = 120):
               f"kill -0 {comfy.pid} 2>/dev/null && kill -9 {comfy.pid}; "
               f"cd {q(comfy.cwd)} && . ./{envfile} > funui_restart.log 2>&1 < /dev/null")
     try:
-        run(client, f"setsid nohup sh -c {q(script)} > /dev/null 2>&1 < /dev/null &", timeout=20)          # the script removes the environment file itself once it has read it
+        launched = run(client, f"command -v setsid > /dev/null 2>&1 && {{ setsid nohup sh -c {q(script)} > /dev/null 2>&1 < /dev/null & }}", timeout=20)[0]          # the script removes the environment file itself once it has read it
+        if launched:
+            run(client, f"rm -f {q(comfy.cwd)}/{envfile}", timeout=20)
+            raise RemoteError("The restart could not be started on the remote machine (setsid is missing there): ComfyUI there is still running as it was. Restart it there, then connect again.")
         end = time.time() + wait
         while time.time() < end:                    # the old one must be gone first: while it shuts down it still answers on the port
             if "alive" not in run(client, f"kill -0 {comfy.pid} 2>/dev/null && ! grep -q '^State:[[:space:]]*Z' /proc/{comfy.pid}/status 2>/dev/null && echo alive", timeout=20)[1]:

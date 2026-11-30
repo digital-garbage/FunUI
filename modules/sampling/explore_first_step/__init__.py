@@ -107,7 +107,7 @@ def install(patcher, values, key):
         seed = int(extra_args.get("seed") or 0)
         sigma = sigmas[0] * noise.new_ones([noise.shape[0]])
         scored = []
-        for k in range(count):
+        for k in range(1 if taste.frozen else count):          # frozen: no random tries, the seed you asked for
             if k == 0:
                 candidate = noise                                    # the seed you asked for
             else:

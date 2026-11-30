@@ -255,7 +255,7 @@ def routes(table, base, web):
         taught = []
         for spec in _core.registry.current().specs.values():
             hear = spec.provides.get("on_rating")
-            if hear:
+            if hear and not out.get("frozen"):          # a frozen key's rating teaches nothing, in any module
                 try:
                     if hear(body.get("prompt_id"), body.get("rating"), body.get("axis")):
                         taught.append(spec.id)

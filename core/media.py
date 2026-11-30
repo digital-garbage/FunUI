@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import mimetypes
 import re
+import shutil
 import threading
 import time
 import uuid
@@ -82,7 +83,15 @@ def _load_index() -> list[dict]:
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError, UnicodeDecodeError):
-        return []  # an unreadable index is not a reason to have no list
+        try:                                           # the next save writes a new index: what is there now is kept beside it, not lost
+            broken = p.with_name("index.json.broken")
+            if not broken.exists():
+                shutil.copyfile(p, broken)
+            from . import log
+            log.alert("Media bin", "The media list could not be read. A copy of the unreadable file was kept as index.json.broken in the media folder.")
+        except OSError:
+            pass
+        return []
     return data if isinstance(data, list) else []
 
 

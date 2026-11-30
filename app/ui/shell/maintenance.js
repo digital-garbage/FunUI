@@ -2,7 +2,7 @@
 // reload, so edits are saved first and a card holds the screen until the server answers again.
 import { composer as c } from "../composer/composer.js";
 
-const BRANCH_NOTES = { main: "Most stable available version of FunUI", dev: "Test new experimental features before they appear on main", "v4-classic": "Old version of FunUI with non-modular backend" };
+const BRANCH_NOTES = { main: "Most stable available version of FunUI", dev: "Test new experimental features before they appear on main" };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function createMaintenance({ api, flush }) {

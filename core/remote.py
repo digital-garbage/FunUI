@@ -88,6 +88,8 @@ class Conn:
 def saved_login() -> dict:
     try:
         d = json.loads(CONFIG_FILE.read_text("utf-8"))
+        if not isinstance(d, dict):
+            raise ValueError("not a login")
         return {k: d.get(k, v) for k, v in {"host": "", "port": 22, "user": "root", "key": ""}.items()}
     except (OSError, ValueError):
         return {"host": "", "port": 22, "user": "root", "key": ""}

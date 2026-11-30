@@ -796,3 +796,23 @@ def test_what_belongs_to_this_computers_files_stays_here_while_connected():
     base = remote.P
     assert remote.is_local(base + "/api/m/refsheet/make") and not remote.is_local(base + "/api/m/render/gone")
     assert not remote.is_local(base + "/api/m/render/projects/x")
+
+
+def test_a_restart_that_cannot_be_launched_says_so_and_removes_the_environment_file():
+    class NoSetsid(_Client):
+        def exec_command(self, cmd, timeout=None):
+            self.seen.append(cmd)
+            if "command -v setsid" in cmd:
+                return None, _Pipe(b"", 1), _Pipe(b"")
+            return super().exec_command(cmd, timeout)
+    comfy = ssh.Comfy(port=8188, pid=4242, argv=("/venv/bin/python", "main.py"), cwd="/srv/comfy", env=("PATH=/usr/bin",))
+    client = NoSetsid("/venv/bin/python")
+    with pytest.raises(ssh.RemoteError, match="still running as it was"):
+        ssh.restart_comfy(client, comfy, lambda _m: None, wait=1)
+    assert any(c.startswith("rm -f /srv/comfy/funui_restart.sh") for c in client.seen)
+
+
+def test_a_login_file_that_is_not_an_object_is_read_as_empty(tmp_path, monkeypatch):
+    monkeypatch.setattr(remote, "CONFIG_FILE", tmp_path / "remote.json")
+    (tmp_path / "remote.json").write_text("[]")
+    assert remote.saved_login()["host"] == ""
