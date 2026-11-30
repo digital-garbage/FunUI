@@ -105,7 +105,7 @@ def test_run_takes_size_and_length_from_the_manifest(monkeypatch):
          "size": {"width": 96, "height": 64, "length": 20, "fps": 24}}
     out = server.run(m, Ctx())
     assert seen["shapes"][0] == torch.Size([1, 24, 7, 4, 6]) and seen["steps"] == 3 and seen["dtype"] == torch.float32
-    assert out == {"video": ["video/mp4"], "audio": ["audio/wav"]} and seen["precision"] == "fp32"
+    assert out == {"video": ["video/mp4"]} and seen["precision"] == "fp32"
     server.run(dict(m, model={"files": files, "text_precision": "bf16"}), Ctx())
     assert seen["precision"] == "bf16"
     with pytest.raises(ValueError, match="text encoder runs in"):
