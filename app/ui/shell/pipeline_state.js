@@ -739,7 +739,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
       const cut = (unwiredMap || {})[def.id];
       Object.keys(inputs).forEach((k) => { if (Array.isArray(cut) && cut.includes(k) && !(k in mine.inputs)) delete inputs[k]; });
       const out = { ...def, inputs: { ...inputs, ...mine.inputs } };
-      if (typeof mine.group === "string" && mine.group) out.group = mine.group;
+      if (typeof mine.group === "string" && mine.group && !def.station) out.group = mine.group;      // a model's own stations are grouped by the app: an older saved group does not stick
       if (typeof mine.bypassed === "boolean") out.bypassed = mine.bypassed;
       return out;
     }).concat(extras ? [...saved.filter((s) => sound(s) && !have.has(s.id)), ...grown.filter((s) => !have.has(s.id))] : []);
