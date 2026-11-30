@@ -235,7 +235,7 @@ def mp4_bytes(pictures: torch.Tensor, wav: bytes, fps: int, job: str) -> bytes:
         cmd = [ffmpeg, "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
                "-r", str(fps), "-i", "-", "-i", str(sound), "-map", "0:v", "-map", "1:a",
                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16", "-c:a", "aac", "-b:a", "192k",
-               "-shortest", "-metadata", f"comment=funui_job={job}", "-movflags", "+faststart", str(target)]
+               "-metadata", f"comment=funui_job={job}", "-movflags", "+faststart", str(target)]
         proc = subprocess.run(cmd, input=frames.tobytes(), capture_output=True)
         if proc.returncode != 0:
             raise RuntimeError("ffmpeg could not write the video: " + proc.stderr.decode("utf-8", "replace")[-300:])
