@@ -45,13 +45,14 @@ def test_video_and_sound_files(tmp_path):
         assert (w.getnchannels(), w.getframerate(), w.getnframes()) == (2, 32000, 8000)
     if not shutil.which("ffmpeg"):
         pytest.skip("no ffmpeg")
-    data = server.mp4_bytes(torch.rand(6, 64, 96, 3), wav, 24, "job-1")
+    data = server.mp4_bytes(torch.rand(6, 64, 96, 3), server.wav_bytes(sound[:, :6000], 32000), 24, "job-1")
     assert data[4:8] == b"ftyp"
     path = tmp_path / "v.mp4"
     path.write_bytes(data)
     import subprocess
-    probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type:format_tags=comment",
+    probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,nb_frames:format_tags=comment",
                             "-of", "default=nw=1", str(path)], capture_output=True, text=True).stdout
+    assert "codec_type=video\nnb_frames=6" in probe     # every frame kept, even when the sound ends a little early
     assert "codec_type=video" in probe and "codec_type=audio" in probe and "funui_job=job-1" in probe
 
 
