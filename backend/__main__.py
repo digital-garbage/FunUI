@@ -81,6 +81,8 @@ def _serve(app, host: str, port: int) -> None:
 
 
 def main(argv=None):
+    from core.update import default_requirements
+    default_requirements("backend")                  # Update installs this process's own list, never the other's
     p = argparse.ArgumentParser(prog="funui-server")
     p.add_argument("--root", default="~/FunUI-data")
     p.add_argument("--host", default="127.0.0.1")

@@ -16,6 +16,8 @@ from .tunnel import Target
 
 
 def main(argv=None):
+    from core.update import default_requirements
+    default_requirements("ui")                  # Update installs this process's own list, never the other's
     p = argparse.ArgumentParser(prog="funui")
     sub = p.add_subparsers(dest="mode")
     ui = sub.add_parser("ui")
