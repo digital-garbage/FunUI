@@ -32,8 +32,10 @@ class Backend:
         self.where = ""
         self.tried = []
         self.memory = find.Memory(self.state)
+        self.stopped = False                # stopped from the app: not looked for again until asked
 
     def search(self) -> None:
+        self.stopped = False
         got = self.finder(self.state, self.install_file, ssh_known_hosts=self.state / "known_hosts")
         with self.lock:
             self._set(got.session, got.how, got.tried)
@@ -64,6 +66,7 @@ class Backend:
 
     def connect(self, remote: dict, trust=None) -> None:
         session = find.reach(remote, self.state / "known_hosts", trust)
+        self.stopped = False
         with self.lock:
             self._set(session, "remote", [f"Connected to {find.describe(remote)}."])
         self.memory.remember_remote(remote)
@@ -200,6 +203,35 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
         answer["queueable"] = answer["queueable"] and not refused
         return web.json_response(answer)
 
+    @table.post(P + "/api/backend/stop")
+    async def _stop_backend(req):
+        """Stop backend: the backend shuts down; the app stays open and says no backend is connected."""
+        session = backend.session
+        if session is None:
+            return web.json_response({"error": NO_BACKEND}, status=409)
+        try:
+            body = await req.json()
+        except ValueError:
+            body = {}
+        drop = bool(isinstance(body, dict) and body.get("drop_queue"))
+        try:
+            await off(lambda: session.conn._json("POST", "/api/stop", {"drop_queue": drop}, ok=(200, 202)))
+        except Exception as exc:  # noqa: BLE001  the backend's own sentence is the answer
+            return web.json_response({"error": str(exc), "busy": getattr(exc, "status", 0) == 409}, status=409)
+        with backend.lock:
+            backend.stopped = True
+            backend._set(None, "", ["The backend was stopped from the app. Start it again with funui-backend, or Look again."])
+        return web.json_response(backend.public())
+
+    @table.post(P + "/api/quit")
+    async def _quit(_req):
+        """Quit FunUI: the app closes, and a backend it started itself stops with it. A backend found running stays."""
+        import os
+        import signal
+        # As Ctrl+C in its terminal would: the server closes cleanly, and closing stops a backend it started.
+        asyncio.get_running_loop().call_later(0.5, os.kill, os.getpid(), signal.SIGINT)
+        return web.json_response({"quitting": True, "backend_stays": backend.session is not None and backend.how != "started"})
+
     @table.post(P + "/api/git/restart")
     async def _restart_backend(_req):
         """Restart backend: the backend restarts itself; this app stays up and finds it again."""
@@ -318,7 +350,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
         # While none is connected, keep looking on this computer, so a backend started later is picked up on its own.
         while True:
             await asyncio.sleep(5)
-            if backend.session is None and backend.phase != "searching":
+            if backend.session is None and backend.phase != "searching" and not backend.stopped:
                 await off(backend.look_here)
 
     async def _start(_app):

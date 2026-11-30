@@ -39,7 +39,9 @@ export const remote = (app) => function mount() {
       ...trust,
       c.button.sm({ label: "Connect", tone: "primary", onClick: () => connect() }),
       c.button.sm({ label: "Look again on this computer", tone: "ghost", onClick: async () => { body.set([c.hint.default({ text: "Looking for a backend…" })]); draw(await api.backendSearch()); } }),
-      ...(s.phase === "connected" ? [c.button.sm({ label: "Disconnect", tone: "ghost", onClick: async () => draw(await api.backendDisconnect()) })] : []),
+      ...(s.phase === "connected" ? [
+        c.button.sm({ label: "Disconnect", tone: "ghost", onClick: async () => draw(await api.backendDisconnect()) }),
+      ] : []),
     ]);
   }
 

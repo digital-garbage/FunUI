@@ -45,6 +45,29 @@ export default {
         await remove(open.id);
         if (next) await p.open(next.id); else await p.newProject("Untitled");
       },
+      stopBackend: async () => {
+        const ok = await c.modal.dialogue({ title: "Stop backend", tone: "danger", confirmLabel: "Stop",
+          message: "Shut the backend down? Generating stops until it is started again (funui-backend, or open FunUI again). Projects and media stay." }).result;
+        if (!ok) return;
+        const done = () => c.toast.info({ text: "The backend is stopped. Settings ▸ Backend connects one again." });
+        try { await app.api.backendStop(false); return done(); }
+        catch (err) {
+          if (!(err.body && err.body.busy)) return c.toast.warn({ text: err.message });
+          const drop = await c.modal.dialogue({ title: "Jobs are still going", tone: "danger", confirmLabel: "Drop them and stop",
+            message: `${err.message} Dropping them loses those runs.` }).result;
+          if (!drop) return;
+          try { await app.api.backendStop(true); done(); } catch (again) { c.toast.warn({ text: again.message }); }
+        }
+      },
+      quit: async () => {
+        if (!(await c.modal.dialogue({ title: "Quit FunUI", confirmLabel: "Quit",
+          message: "Close FunUI? Your project is saved first. A backend FunUI started itself stops with it; one that was already running keeps running." }).result)) return;
+        await p.flush();
+        const r = await app.api.quit();
+        c.overlay.blocking({ message: r && r.backend_stays
+          ? "FunUI is closed. The backend keeps running. You can close this tab; type funui in a terminal to open it again."
+          : "FunUI is closed. You can close this tab; type funui in a terminal to open it again." });
+      },
       undo: () => p.undo(), redo: () => p.redo(),
       add: () => { const sc = p.edit((pr) => edits.addScene(pr)); if (sc) p.select(sc.id); },
       del: () => sel.ids.forEach((id) => p.edit((pr) => edits.removeScene(pr, id))),
@@ -59,10 +82,12 @@ export default {
     const menus = {
       File: async () => {
         const recent = await list().catch(() => []);
+        const live = await app.api.backend().then((b) => b.phase === "connected").catch(() => false);
         return [{ id: "new", label: "New Project" }, ...(app.has.has("wizard") ? [{ id: "wizard", label: "Project Setup Wizard…" }] : []), { separator: true },
           { heading: "Open recent" }, ...(recent.length ? recent.slice(0, 8).map((r) => ({ id: `open:${r.id}`, label: r.name })) : [{ id: "-", label: "No projects", disabled: true }]),
           { separator: true }, { id: "save", label: "Save Project File…", hint: "⬇", disabled: !p.project }, { id: "load", label: "Load Project File…" }, { separator: true }, { id: "import", label: "Import Media…" },
-          { id: "delete", label: "Delete Current Project", danger: true, disabled: !p.project }];
+          { id: "delete", label: "Delete Current Project", danger: true, disabled: !p.project },
+          { separator: true }, { id: "stopBackend", label: "Stop Backend", disabled: !live }, { id: "quit", label: "Quit FunUI" }];
       },
       Edit: () => [{ id: "undo", label: "Undo", hint: "⌘Z", disabled: !p.canUndo }, { id: "redo", label: "Redo", hint: "⇧⌘Z", disabled: !p.canRedo }, { separator: true },
         { id: "add", label: "Add Scene", disabled: !p.project }, { id: "del", label: sel.ids.length > 1 ? `Delete ${sel.ids.length} Scenes` : "Delete Scene", disabled: !sel.ids.length }, { separator: true },
