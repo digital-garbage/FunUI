@@ -20,4 +20,4 @@ Icon = "https://raw.githubusercontent.com/digital-garbage/FunUI/main/docs/images
 # imports because ComfyUI loads the pack by file location, and importing it
 # outside that context fails by design.
 addopts = "--import-mode=importlib"
-testpaths = ["core/tests", "modules", "shared/tests"]
+testpaths = ["core/tests", "modules", "shared/tests", "server/tests", "client/tests"]
