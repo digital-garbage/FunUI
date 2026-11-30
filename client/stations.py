@@ -425,9 +425,13 @@ def regroup(slots: List[dict], caps: dict) -> List[dict]:
     return out
 
 
-def plan(slots: List[dict], caps: dict) -> dict:
-    """The answer the app expects from a pipeline check: queueable, the frozen request, and why not."""
+def plan(slots: List[dict], caps: dict, scene_prompt: bool = False) -> dict:
+    """The answer the app expects from a pipeline check: queueable, the frozen request, and why not.
+    `scene_prompt`: a check of the stations alone. The prompt is the scene's and goes in when a run is made, so an empty one is not
+    reported as missing here (the frozen request then carries a stand-in word, never sent: the run builds its own)."""
     project = project_of(slots, caps)
+    if scene_prompt and not str(project.get("prompt") or "").strip():
+        project["prompt"] = "scene"
     project["settings"], missing = module_settings(slots, caps)
     fams = families(caps)
     p = compiler.compile_plan(project, list(modules(caps).values()), fams, caps)
