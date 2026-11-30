@@ -179,6 +179,9 @@ I express my deepest gratitude to everyone who inspired FunUI, helped with its d
 - MiniMax and the MiniMax-H3-Image model ([MiniMax-AI/MiniMax-H3-Image](https://github.com/MiniMax-AI/MiniMax-H3-Image)) — the MiniMax H3-Image pipeline is built on ComfyUI's native support for it (its loading, image conditioning and VAE). The model files are not part of FunUI: they stay under the MiniMax-H3-Image Community License (Copyright © 2026 MiniMax. All Rights Reserved.), which excludes use in the European Union, the United Kingdom, the Republic of Korea and the United States, and are downloaded by you;
 - Sulphur AI ([SulphurAI/Sulphur-3](https://huggingface.co/SulphurAI/Sulphur-3)) - the H3 corrector setting: its trained corrector files and its ComfyUI nodes (network, residual cap) are the model for FunUI's own version, which reads the same files;
 - The Turbo sampler (stochastic flow step, polish step) rests on consistency models (Song, Dhariwal, Chen, Sutskever; arXiv 2303.01469), latent consistency models (Luo, Tan, Huang, Li, Zhao; arXiv 2310.04378) and the ancestral noise injection of k-diffusion by Katherine Crowson; its second-order late steps reuse Distilled Flow;
+- ComfyUI (GPL-3.0) by comfyanonymous and contributors - the native v6 backend's MiniMax H3 denoiser, video and audio autoencoders, Qwen3-VL text encoder and sampling math are ported from ComfyUI's code and checked against it;
+- [comfy-kitchen](https://github.com/Comfy-Org/comfy-kitchen) (Apache-2.0) - the int8 rotated weight format (Hadamard rotation per group of 256) that the native backend reads;
+- Qwen team (Alibaba, Apache-2.0) - the Qwen tokenizer vocabulary and merge files used by the H3 text encoder;
 
 Without all of you, this project would've been impossible.
 
