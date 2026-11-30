@@ -1,0 +1,286 @@
+"""The job queue: frozen requests run one at a time, in an order the person can change.
+
+A job is its manifest (frozen when it arrives) plus a state: queued, running,
+done, failed or cancelled. The queue lives on disk, so a restart keeps every
+waiting job; a job that was running when the server stopped is marked failed,
+never silently rerun. The same manifest is the same job: sending it again
+returns the job that already exists, and a finished one keeps its results.
+"""
+
+import json
+import os
+import threading
+import time
+import traceback
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+
+from shared import manifest as manifest_mod
+
+STATES = ("queued", "running", "done", "failed", "cancelled")
+FINAL = ("done", "failed", "cancelled")
+KEEP_FINISHED = 200
+
+
+class Cancelled(Exception):
+    """Raised inside a run when its job is cancelled."""
+
+
+class JobFailed(Exception):
+    """A failure a run reports with its own stage and reason."""
+
+    def __init__(self, reason: str, stage: str = "", module: str = ""):
+        super().__init__(reason)
+        self.reason, self.stage, self.module = reason, stage, module
+
+
+@dataclass
+class Job:
+    id: str
+    manifest: Dict[str, Any]
+    state: str = "queued"
+    created: float = field(default_factory=time.time)
+    started: Optional[float] = None
+    finished: Optional[float] = None
+    progress: Dict[str, int] = field(default_factory=dict)
+    results: Dict[str, List[str]] = field(default_factory=dict)
+    error: Optional[Dict[str, str]] = None
+    memory: Dict[str, Any] = field(default_factory=dict)
+
+    def to_public(self, with_manifest: bool = False) -> dict:
+        out = {"id": self.id, "state": self.state, "created": self.created, "started": self.started,
+               "finished": self.finished, "progress": dict(self.progress), "results": dict(self.results),
+               "error": self.error, "memory": dict(self.memory)}
+        if with_manifest:
+            out["manifest"] = self.manifest
+        return out
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Job":
+        return cls(**{k: d[k] for k in cls.__dataclass_fields__ if k in d})
+
+
+Runner = Callable[["Job", "RunControl"], Dict[str, List[str]]]
+
+
+class RunControl:
+    """What a run may do with its own job: say how far it got, and learn it was cancelled."""
+
+    def __init__(self, queue: "Queue", job: Job):
+        self._queue, self._job = queue, job
+        self.cancel = threading.Event()
+
+    def check_cancel(self) -> None:
+        if self.cancel.is_set():
+            raise Cancelled()
+
+    def progress(self, done: int, total: int, stage: str = "sample") -> None:
+        self._job.progress = {"done": int(done), "total": int(total), "stage": stage}
+        self._queue._emit({"type": "progress", "job": self._job.id, **self._job.progress})
+
+
+class Queue:
+    def __init__(self, state: Path, runner: Runner, backend_version: str,
+                 ready: Optional[Callable[[Job], bool]] = None):
+        self.dir = Path(state) / "jobs"
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.order_file = Path(state) / "queue.json"
+        self.runner = runner
+        self.ready = ready or (lambda job: True)       # a job waits, without holding up the others, until it is ready
+        self.backend_version = backend_version
+        self.jobs: Dict[str, Job] = {}
+        self.order: List[str] = []
+        self.listeners: List[Callable[[dict], None]] = []
+        self._lock = threading.RLock()
+        self._wake = threading.Condition(self._lock)
+        self._running: Optional[RunControl] = None
+        self._stop = False
+        self._thread: Optional[threading.Thread] = None
+        self._load()
+
+    # --- storage --------------------------------------------------------------------------------
+
+    def _load(self) -> None:
+        for path in sorted(self.dir.glob("*.json")):
+            try:
+                job = Job.from_dict(json.loads(path.read_text(encoding="utf-8")))
+            except (OSError, ValueError, TypeError):
+                aside = path.with_name(path.name + f".unreadable-{int(time.time())}")
+                os.replace(path, aside)          # kept for a look, never silently dropped
+                continue
+            if job.state == "running":
+                job.state, job.finished = "failed", time.time()
+                job.error = {"stage": "", "module": "", "reason": "The server stopped while this job was running."}
+                self._save(job)
+            self.jobs[job.id] = job
+        try:
+            order = json.loads(self.order_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            order = []
+        queued = [j for j in self.jobs.values() if j.state == "queued"]
+        listed = [i for i in order if isinstance(i, str) and i in self.jobs and self.jobs[i].state == "queued"]
+        rest = sorted((j for j in queued if j.id not in listed), key=lambda j: j.created)
+        self.order = listed + [j.id for j in rest]
+        self._save_order()
+
+    def _write(self, path: Path, data) -> None:
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(data), encoding="utf-8")
+        os.replace(tmp, path)
+
+    def _save(self, job: Job) -> None:
+        self._write(self.dir / f"{job.id}.json", job.to_public(with_manifest=True) | {"manifest": job.manifest})
+
+    def _save_order(self) -> None:
+        self._write(self.order_file, self.order)
+
+    def _emit(self, event: dict) -> None:
+        for listener in list(self.listeners):
+            try:
+                listener(event)
+            except Exception:
+                pass
+
+    def _changed(self, job: Job) -> None:
+        self._save(job)
+        self._emit({"type": "job", "job": job.to_public()})
+
+    # --- the API side ---------------------------------------------------------------------------
+
+    def submit(self, manifest: Dict[str, Any]) -> Job:
+        """Queue a manifest. Refuses one whose shape is wrong or that was made for another backend."""
+        job_id, _frozen = manifest_mod.freeze(manifest)          # raises ManifestError with every problem
+        if manifest.get("backend_version") != self.backend_version:
+            raise manifest_mod.ManifestError(
+                f"This job was planned for backend {manifest.get('backend_version')!r}, and this server is "
+                f"{self.backend_version!r}. Plan it again so it matches what this server runs.")
+        with self._lock:
+            job = self.jobs.get(job_id)
+            if job is not None and job.state in ("queued", "running", "done"):
+                return job
+            job = Job(id=job_id, manifest=manifest_mod.thaw(_frozen))
+            self.jobs[job_id] = job
+            self.order.append(job_id)
+            self._changed(job)
+            self._save_order()
+            self._prune()
+            self._wake.notify_all()
+            return job
+
+    def get(self, job_id: str) -> Optional[Job]:
+        with self._lock:
+            return self.jobs.get(job_id)
+
+    def listing(self) -> dict:
+        with self._lock:
+            running = [j.to_public() for j in self.jobs.values() if j.state == "running"]
+            queued = [self.jobs[i].to_public() for i in self.order]
+            recent = sorted((j for j in self.jobs.values() if j.state in FINAL), key=lambda j: -(j.finished or 0))
+            return {"running": running, "queued": queued, "recent": [j.to_public() for j in recent[:50]]}
+
+    def cancel(self, job_id: str) -> Job:
+        with self._lock:
+            job = self.jobs.get(job_id)
+            if job is None:
+                raise KeyError(job_id)
+            if job.state == "queued":
+                self.order.remove(job_id)
+                job.state, job.finished = "cancelled", time.time()
+                self._changed(job)
+                self._save_order()
+            elif job.state == "running" and self._running is not None:
+                self._running.cancel.set()           # the run stops at its next step; the worker marks it
+            return job
+
+    def reorder(self, ids: List[str]) -> List[str]:
+        """Set the waiting order. Must name exactly the jobs that are waiting now, each once."""
+        with self._lock:
+            if not isinstance(ids, list) or sorted(ids) != sorted(self.order) or len(set(ids)) != len(ids):
+                raise ValueError("The new order must list every waiting job exactly once.")
+            self.order = list(ids)
+            self._save_order()
+            self._emit({"type": "queue", "order": list(self.order)})
+            return list(self.order)
+
+    def busy(self) -> bool:
+        """True while anything runs or waits. A restart or update must not happen then."""
+        with self._lock:
+            return bool(self.order) or self._running is not None
+
+    def _prune(self) -> None:
+        done = sorted((j for j in self.jobs.values() if j.state in FINAL), key=lambda j: j.finished or 0)
+        for job in done[:-KEEP_FINISHED] if len(done) > KEEP_FINISHED else []:
+            self.jobs.pop(job.id, None)
+            try:
+                (self.dir / f"{job.id}.json").unlink()
+            except OSError:
+                pass
+
+    # --- the worker -----------------------------------------------------------------------------
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._work, name="funui-jobs", daemon=True)
+        self._thread.start()
+
+    def stop(self, timeout: float = 10.0) -> None:
+        with self._lock:
+            self._stop = True
+            if self._running is not None:
+                self._running.cancel.set()
+            self._wake.notify_all()
+        if self._thread is not None:
+            self._thread.join(timeout)
+
+    def poke(self) -> None:
+        """Something a waiting job needs may have arrived (an upload finished)."""
+        with self._lock:
+            self._wake.notify_all()
+
+    def _first_ready(self) -> Optional[str]:
+        for job_id in self.order:
+            if self.ready(self.jobs[job_id]):
+                return job_id
+        return None
+
+    def _next(self) -> Optional[Job]:
+        with self._lock:
+            pick = None
+            while not self._stop:
+                pick = self._first_ready()
+                if pick is not None:
+                    break
+                self._wake.wait(1.0)
+            if self._stop:
+                return None
+            self.order.remove(pick)
+            job = self.jobs[pick]
+            self._save_order()
+            job.state, job.started, job.progress = "running", time.time(), {}
+            self._running = RunControl(self, job)
+            self._changed(job)
+            return job
+
+    def _work(self) -> None:
+        while True:
+            job = self._next()
+            if job is None:
+                return
+            control = self._running
+            try:
+                results = self.runner(job, control)
+                state, error = "done", None
+            except Cancelled:
+                results, state, error = {}, "cancelled", None
+            except JobFailed as exc:
+                results, state = {}, "failed"
+                error = {"stage": exc.stage, "module": exc.module, "reason": exc.reason}
+            except Exception as exc:               # a bug or an unexpected failure: the job fails, the server lives
+                results, state = {}, "failed"
+                error = {"stage": "", "module": "", "reason": f"{type(exc).__name__}: {exc}",
+                         "trace": traceback.format_exc(limit=8)}
+            with self._lock:
+                job.results = results or {}
+                job.state, job.error, job.finished = state, error, time.time()
+                self._running = None
+                self._changed(job)

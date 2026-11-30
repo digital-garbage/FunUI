@@ -1,0 +1,284 @@
+"""The server's HTTP API. All JSON except media; progress travels on one websocket.
+
+Built to pass a tunnel unchanged (SSH, or a Cloudflare tunnel on a rented box):
+plain HTTP(S), standard headers, uploads in chunks well under 100 MB that resume,
+and no request held open while a job runs.
+
+Access: a request from this machine needs no key (FunUI on the same computer, or
+through an SSH tunnel, which is protected by SSH). Anything else needs the
+server's key: a request that arrives through a proxy counts as "anything else"
+even when the proxy runs on this machine, so a Cloudflare tunnel never opens the
+server without the key. The key reaches a browser once, through the printed link,
+and then lives in a cookie.
+"""
+
+import asyncio
+import hmac
+import ipaddress
+import json
+import secrets
+from pathlib import Path
+from typing import Optional, Set
+
+from aiohttp import WSMsgType, web
+
+from shared import manifest as manifest_mod
+
+from .assets import MAX_CHUNK, AssetError
+from .jobs import Queue
+
+COOKIE = "funui_key"
+PROXY_HEADERS = ("cf-connecting-ip", "x-forwarded-for", "x-forwarded-host", "forwarded", "x-real-ip", "cf-ray")
+LOCAL_NAMES = {"localhost", "127.0.0.1", "[::1]", "::1"}
+
+
+def load_key(state: Path) -> str:
+    path = Path(state) / "key"
+    try:
+        key = path.read_text().strip()
+        if len(key) >= 32:
+            return key
+    except OSError:
+        pass
+    key = secrets.token_urlsafe(32)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(key)
+    try:
+        path.chmod(0o600)
+    except OSError:
+        pass
+    return key
+
+
+def _loopback(addr: Optional[str]) -> bool:
+    try:
+        return ipaddress.ip_address((addr or "").split("%")[0]).is_loopback
+    except ValueError:
+        return False
+
+
+def is_local(request: web.Request) -> bool:
+    """Came from this machine, straight, not through a proxy."""
+    if not _loopback(request.remote):
+        return False
+    if any(h in request.headers for h in PROXY_HEADERS):
+        return False
+    host = (request.host or "").rsplit(":", 1)[0] if not (request.host or "").startswith("[") else request.host.split("]")[0] + "]"
+    return host.lower() in LOCAL_NAMES
+
+
+class Server:
+    def __init__(self, queue: Queue, runner, assets, library, state: Path, backend_version: str,
+                 always_key: bool = False):
+        self.queue, self.runner, self.assets, self.library = queue, runner, assets, library
+        self.key = load_key(state)
+        self.backend_version = backend_version
+        self.always_key = always_key
+        self.sockets: Set[web.WebSocketResponse] = set()
+        self.loop: Optional[asyncio.AbstractEventLoop] = None
+        queue.listeners.append(self._from_worker)
+
+    # --- access ---------------------------------------------------------------------------------
+
+    def _key_ok(self, request: web.Request) -> bool:
+        given = request.cookies.get(COOKIE) or ""
+        auth = request.headers.get("Authorization", "")
+        if auth.startswith("Bearer "):
+            given = auth[7:].strip()
+        return bool(given) and hmac.compare_digest(given.encode(), self.key.encode())
+
+    def allowed(self, request: web.Request) -> bool:
+        if not self.always_key and is_local(request):
+            return True
+        return self._key_ok(request)
+
+    @web.middleware
+    async def guard(self, request: web.Request, handler):
+        origin = request.headers.get("Origin")
+        if origin:
+            # a page from another site may not drive or watch this server, even on this computer
+            # (browsers do not apply their cross-site rules to websockets, so every method is checked)
+            if origin.split("://", 1)[-1].lower() != (request.host or "").lower():
+                return web.json_response({"error": "Requests from other sites are refused."}, status=403)
+        if request.path.startswith("/fun"):
+            key = request.query.get("key")
+            if key is not None:
+                if hmac.compare_digest(key.encode(), self.key.encode()):
+                    resp = web.HTTPFound("/fun/")
+                    resp.set_cookie(COOKIE, self.key, max_age=400 * 24 * 3600, httponly=True, samesite="Strict",
+                                    secure=request.secure or request.headers.get("X-Forwarded-Proto") == "https")
+                    raise resp
+                return web.Response(text=NEED_LINK, content_type="text/html", status=403)
+            if not self.allowed(request):
+                return web.Response(text=NEED_LINK, content_type="text/html", status=403)
+            return await handler(request)
+        if not self.allowed(request):
+            return web.json_response({"error": "This server needs its key. Open the link the server printed."}, status=401)
+        return await handler(request)
+
+    # --- events ---------------------------------------------------------------------------------
+
+    def _from_worker(self, event: dict) -> None:
+        if self.loop is not None:
+            self.loop.call_soon_threadsafe(self._broadcast, event)
+
+    def _broadcast(self, event: dict) -> None:
+        text = json.dumps(event)
+        for ws in list(self.sockets):
+            if ws.closed:
+                self.sockets.discard(ws)
+                continue
+            asyncio.ensure_future(ws.send_str(text))
+
+    async def events(self, request: web.Request):
+        ws = web.WebSocketResponse(heartbeat=25.0)     # well inside the idle cut of common tunnels
+        await ws.prepare(request)
+        self.sockets.add(ws)
+        await ws.send_str(json.dumps({"type": "hello", "queue": self.queue.listing()}))
+        try:
+            async for msg in ws:
+                if msg.type == WSMsgType.ERROR:
+                    break
+        finally:
+            self.sockets.discard(ws)
+        return ws
+
+    # --- endpoints ------------------------------------------------------------------------------
+
+    async def health(self, request):
+        import platform
+        import torch
+        return web.json_response({"backend_version": self.backend_version, "platform": platform.platform(),
+                                  "python": platform.python_version(), "torch": torch.__version__,
+                                  "device": str(self.runner.device), "busy": self.queue.busy()})
+
+    async def capabilities(self, request):
+        return web.json_response({
+            "backend_version": self.backend_version,
+            "families": {f: d.to_public() for f, (d, _pkg) in self.runner.families.items()},
+            "modules": [], "providers": {"attention": ["sdpa"], "engine": ["native"], "precision": ["bf16", "fp16", "fp32"]},
+            "models": self.library.listing(),
+        })
+
+    async def models_rescan(self, request):
+        await asyncio.to_thread(self.library.scan)
+        return web.json_response({"models": self.library.listing()})
+
+    async def asset_head(self, request):
+        sha = request.match_info["sha"]
+        try:
+            size = self.assets.size(sha)
+            if size is not None:
+                return web.Response(status=200, headers={"Content-Length": str(size)})
+            return web.Response(status=404, headers={"Upload-Offset": str(self.assets.received(sha))})
+        except AssetError:
+            return web.Response(status=400)
+
+    async def asset_get(self, request):
+        sha = request.match_info["sha"]
+        try:
+            path = self.assets.path(sha)
+        except AssetError as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+        if not path.is_file():
+            return web.json_response({"error": "No such asset."}, status=404)
+        return web.FileResponse(path, headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+    async def asset_put(self, request):
+        sha = request.match_info["sha"]
+        try:
+            offset, total = int(request.query.get("offset", "0")), int(request.query["size"])
+        except (KeyError, ValueError):
+            return web.json_response({"error": "An upload names its offset and its full size."}, status=400)
+        if request.content_length is not None and request.content_length > MAX_CHUNK:
+            return web.json_response({"error": f"A chunk may hold at most {MAX_CHUNK // 2**20} MB."}, status=413)
+        chunk = bytearray()
+        async for block in request.content.iter_chunked(1 << 20):     # read() of a stream may stop early
+            chunk += block
+            if len(chunk) > MAX_CHUNK:
+                return web.json_response({"error": f"A chunk may hold at most {MAX_CHUNK // 2**20} MB."}, status=413)
+        chunk = bytes(chunk)
+        try:
+            have = await asyncio.to_thread(self.assets.write_chunk, sha, offset, chunk, total)
+        except AssetError as exc:
+            return web.json_response({"error": str(exc), "offset": self.assets.received(sha)}, status=409)
+        done = have >= total
+        if done:
+            self.queue.poke()
+            self._broadcast({"type": "asset", "sha256": sha})
+        return web.json_response({"offset": have, "done": done})
+
+    async def jobs_post(self, request):
+        try:
+            manifest = await request.json()
+        except ValueError:
+            return web.json_response({"error": "The job is not valid JSON."}, status=400)
+        try:
+            job = self.queue.submit(manifest)
+        except manifest_mod.ManifestError as exc:
+            return web.json_response({"error": str(exc)}, status=422)
+        return web.json_response({"job": job.to_public(), "waiting_for": self.runner.missing_assets(manifest)},
+                                 status=201)
+
+    async def jobs_list(self, request):
+        return web.json_response(self.queue.listing())
+
+    async def job_get(self, request):
+        job = self.queue.get(request.match_info["id"])
+        if job is None:
+            return web.json_response({"error": "No such job."}, status=404)
+        return web.json_response(job.to_public(with_manifest=request.query.get("manifest") == "1"))
+
+    async def job_delete(self, request):
+        try:
+            job = self.queue.cancel(request.match_info["id"])
+        except KeyError:
+            return web.json_response({"error": "No such job."}, status=404)
+        return web.json_response(job.to_public())
+
+    async def queue_patch(self, request):
+        try:
+            order = self.queue.reorder((await request.json()).get("order"))
+        except (ValueError, AttributeError) as exc:
+            return web.json_response({"error": str(exc)}, status=409)
+        return web.json_response({"order": order})
+
+    async def page(self, request):
+        return web.Response(text=PAGE, content_type="text/html")
+
+    def app(self) -> web.Application:
+        app = web.Application(middlewares=[self.guard], client_max_size=MAX_CHUNK + 1024)
+        r = app.router
+        r.add_get("/api/health", self.health)
+        r.add_get("/api/capabilities", self.capabilities)
+        r.add_post("/api/models/rescan", self.models_rescan)
+        r.add_route("HEAD", "/api/assets/{sha}", self.asset_head)
+        r.add_get("/api/assets/{sha}", self.asset_get, allow_head=False)
+        r.add_put("/api/assets/{sha}", self.asset_put)
+        r.add_post("/api/jobs", self.jobs_post)
+        r.add_get("/api/jobs", self.jobs_list)
+        r.add_get("/api/jobs/{id}", self.job_get)
+        r.add_delete("/api/jobs/{id}", self.job_delete)
+        r.add_patch("/api/queue", self.queue_patch)
+        r.add_get("/api/events", self.events)
+        r.add_get("/fun/", self.page)
+        async def to_page(request):
+            raise web.HTTPFound("/fun/")
+
+        r.add_get("/fun", to_page)
+
+        async def started(app):
+            self.loop = asyncio.get_running_loop()
+
+        app.on_startup.append(started)
+        return app
+
+
+NEED_LINK = """<!doctype html><meta charset="utf-8"><title>FunUI</title>
+<body style="font-family:sans-serif;max-width:32em;margin:4em auto;line-height:1.5">
+<h1>FunUI needs its link</h1><p>This server only opens with the link it printed when it started.
+Open that link once on this browser, and after that this address just works.</p></body>"""
+
+PAGE = """<!doctype html><meta charset="utf-8"><title>FunUI</title>
+<body style="font-family:sans-serif;max-width:32em;margin:4em auto;line-height:1.5">
+<h1>FunUI server</h1><p>The server is running. The studio page arrives with the v6 client.</p></body>"""
