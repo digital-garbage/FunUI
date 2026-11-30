@@ -981,7 +981,10 @@ class Engine:
                 if snap is not None and len(snap[0]) <= ids.shape[1] - 1 and torch.equal(ids[0, :len(snap[0])].cpu(), snap[0]):
                     cache_obj, start = copy.deepcopy(snap[1]), len(snap[0])
                 if ids.shape[1] - 1 > start:
-                    model(input_ids=ids[:, start:-1], past_key_values=cache_obj, use_cache=True)
+                    try:                                             # only the cache is wanted: logits for every prompt token would cost gigabytes
+                        model(input_ids=ids[:, start:-1], past_key_values=cache_obj, use_cache=True, logits_to_keep=1)
+                    except TypeError:                                # a model that does not take it
+                        model(input_ids=ids[:, start:-1], past_key_values=cache_obj, use_cache=True)
                 self._snap = (ids[0, :-1].detach().cpu().clone(), copy.deepcopy(cache_obj))
                 extra["past_key_values"] = cache_obj
             if fast and lookup and not (compiled and not self.compile_off):
