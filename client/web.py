@@ -8,6 +8,7 @@ the app still opens and works, and says where it looked.
 """
 
 import asyncio
+import shutil
 import threading
 from pathlib import Path
 from typing import Optional
@@ -162,7 +163,12 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
     for folder in (results, temp):
         folder.mkdir(parents=True, exist_ok=True)
     core_config.LOCAL_DIRS.update({"output": results, "temp": temp})
-    runs = Runs(results, lambda: backend.session, broadcast)
+    for old in temp.iterdir() if temp.is_dir() else ():            # everything generated lives in temp and is gone at the next start
+        try:
+            old.unlink() if old.is_file() else shutil.rmtree(old, ignore_errors=True)
+        except OSError:
+            pass
+    runs = Runs(temp, lambda: backend.session, broadcast)
     from . import taste, taste_routes
     taste.ROOT = backend.state / "taste"
     taste_routes.register(table, P)
@@ -173,6 +179,9 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
     async def _view(req):
         from core.video_pipe import comfy_path
         q = req.query
+        kept = runs.file(q.get("filename", "")) if not q.get("subfolder") else None       # a result copied here from the backend
+        if kept is not None:
+            return web.FileResponse(kept, headers={"Cache-Control": "private, max-age=31536000, immutable"})
         path = comfy_path(q.get("filename", ""), q.get("subfolder", ""), q.get("type", "output"))
         if not path or not Path(path).is_file():
             return web.json_response({"error": "No such file on this computer."}, status=404)
@@ -420,7 +429,15 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
         await asyncio.get_running_loop().run_in_executor(None, backend.search)
         return web.json_response(backend.public())
 
+    # Render (preview segment, poster, last frame, export) is the one v5 module the app still serves: it needs no ComfyUI.
+    render = web.RouteTableDef()
+    try:
+        from modules.output.render import routes as render_routes
+        render_routes(render, P + "/api/m/render", web)
+    except Exception as exc:  # noqa: BLE001  the rest of the app works without it
+        print(f"[Log] Warning: the preview and clip tools did not load -- {type(exc).__name__}: {exc}", flush=True)
     app.add_routes(table)                   # first, so these win over any v5 route of the same name
+    app.add_routes(render)
     v5 = web.RouteTableDef()
     core_routes.register(v5)
     app.add_routes(v5)
