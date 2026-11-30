@@ -82,12 +82,15 @@ def register(table, base: str, backend, runs) -> None:
             if live["running"] or live["pending"]:
                 return web.json_response({"detail": "A generation is running or waiting. Update when it has finished."},
                                          status=409)
+            head = await off(u._current_commit)
             try:
                 result = await off(action, **kw) or {}
             except u.GitUpdateError as exc:
                 return web.json_response({"detail": str(exc)}, status=400)
-            moved = result.get("before") != result.get("after") or bool(result.get("updated"))
             branch, commit = await off(u._current_branch), await off(u._current_commit)
+            moved = commit != head                      # a switch pulls after the checkout, so its own "before" is not HEAD's
+            if moved:
+                result.update(before=head, after=commit, updated=True)
             result["backend"] = await off(follow, backend, branch, commit, moved)
             if moved:
                 restart_soon()
