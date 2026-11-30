@@ -27,7 +27,10 @@ def load(runs, convos, keep):
     except FileNotFoundError:
         return
     except OSError as exc:
-        kept = FILE.with_name(FILE.name + ".unread")
+        n, kept = 0, FILE.with_name(FILE.name + ".unread")
+        while kept.exists():
+            n += 1
+            kept = FILE.with_name(f"{FILE.name}.unread{n}")
         try:
             os.replace(FILE, kept)                     # the next save would write over a file that may be intact: it is set aside
             where = f"; the file was kept as {kept.name}"

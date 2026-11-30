@@ -304,6 +304,8 @@ def rate(prompt_id, rating, axis=None):
                           if out["reason"] == "forgotten" else
                           "this run captured nothing: no learning feature acted on it, or ComfyUI reused an "
                           "earlier result instead of sampling again")
+            if out.get("frozen"):
+                out["why"] = "learning is frozen: the rating is kept, but nothing learns from it"
             return out
         if rating is None:
             held = [k for k in entry if k in frozen]

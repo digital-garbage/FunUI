@@ -180,14 +180,16 @@ def connect_sync(login: ssh.Login, token: int | None = None) -> None:
                                   "so it cannot copy itself there. Install FunUI there with Git, then connect again.")
         if not comfy.folder:
             raise ssh.RemoteError("ComfyUI answers there, but its folder could not be found, so FunUI cannot be placed in it.")
-        busy = (ssh.http_get_json(fwd.local_port, "/queue") or {}).get("queue_running")
-        if busy:                                                       # putting FunUI there restarts ComfyUI, which ends what it is making
-            raise ssh.RemoteError("ComfyUI on the remote machine is generating right now, and FunUI has to restart it to be placed there. "
-                                  "Connect again when it has finished.")
         funui_dir = ssh.find_funui(client, comfy.folder)
         funui_dir, changed = ssh.bring_funui_here(client, comfy.folder, funui_dir, url, branch, _say)
         if changed or health.get("version") != here["version"]:        # files already in place can still be running as the old version; a requirements install that failed last time is tried again
             ssh.install_requirements(client, funui_dir, comfy.exe, _say)
+            queue = ssh.http_get_json(fwd.local_port, "/queue")        # asked again now, just before the restart: the copying above takes minutes
+            if queue is None:
+                queue = ssh.http_get_json(fwd.local_port, "/queue")
+            if queue is None or queue.get("queue_running"):            # a restart ends what it is making; not knowing is not "idle"
+                raise ssh.RemoteError("ComfyUI on the remote machine is " + ("generating right now" if queue else "not telling whether it is generating")
+                                      + ", and FunUI has to restart it to finish placing itself there. Connect again when it is idle.")
             ssh.restart_comfy(client, comfy, _say)
             _say("Checking FunUI on the remote machine")
             deadline = time.time() + 90
@@ -285,7 +287,7 @@ def _copy_name(item, path) -> str:
     name = Path(str(item.get("name") or "")).name
     if not name:
         return item.get("filename") or path.name
-    return name if Path(name).suffix.lower() == ext.lower() else Path(name).stem + ext
+    return name if name.lower().endswith(ext.lower()) else name + ext          # a dot inside the name is part of the name
 
 
 async def _mirror_media(body: bytes, session, base: str) -> None:

@@ -203,7 +203,8 @@ def listing() -> list[dict]:
                     for k in ("sound", "width", "height"):
                         if k in it:
                             cur[k] = it[k]
-            _save_index(list(now.values()) if now else items)
+            if now:                                                        # nothing stored any more: nothing to fill in, and a deleted row must not come back
+                _save_index(list(now.values()))
     forget_cleared_scratch()
     out = [it for it in items if not it.get("scratch") and (config.MEDIA_DIR / it.get("filename", "")).is_file()]      # scratch files are not the user's: never listed
     out.sort(key=lambda i: i.get("added", 0), reverse=True)

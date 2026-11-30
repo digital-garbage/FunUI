@@ -127,6 +127,8 @@ class FakeRemote:
 
         @r.get("/queue")
         async def queue(_):
+            if getattr(self, "queue_status", 200) != 200:
+                return web.json_response({}, status=self.queue_status)
             return web.json_response({"queue_running": [[0, "p"]] if self.busy else [], "queue_pending": []})
 
         @r.get(P + "/api/health")
@@ -852,7 +854,7 @@ def test_a_remote_that_is_generating_is_not_restarted_to_place_funui_there():
             await remote.connect(ssh.Login("127.0.0.1", sshd.port, "root", password="pw"))
             assert remote.Conn.state != "on" and "generating" in remote.Conn.message
             joined = "\n".join(sshd.commands)
-            assert "git clone" not in joined and "setsid" not in joined and "kill " not in joined
+            assert "setsid" not in joined and "kill " not in joined          # whatever was copied, ComfyUI itself was left alone
         finally:
             remote._git_here = orig
             sshd.stop()
@@ -867,3 +869,41 @@ def test_a_copy_goes_under_the_name_the_person_gave_with_the_stored_extension(tm
     assert remote._copy_name({"name": "Hero shot", "filename": "a8f1.mp4"}, Path("a8f1.mp4")) == "Hero shot.mp4"
     assert remote._copy_name({"name": "x.JPG", "filename": "a8f1.jpg"}, Path("a8f1.jpg")) == "x.JPG"
     assert remote._copy_name({"filename": "a8f1.png"}, Path("a8f1.png")) == "a8f1.png"
+    assert remote._copy_name({"name": "Scene 2.5x", "filename": "a8f1.png"}, Path("a8f1.png")) == "Scene 2.5x.png"      # a dot inside the name is part of it
+
+
+def test_a_remote_that_will_not_say_whether_it_is_generating_is_not_restarted():
+    fake = FakeRemote(version=None)
+    fake.queue_status = 500
+    state = {}
+
+    def answer(cmd):
+        if "system_stats" in cmd and "for p in" in cmd:
+            return f"{state['port']}\n"
+        if cmd.startswith("ss -ltnp"):
+            return "4242\n"
+        if "readlink /proc/4242/exe" in cmd:
+            return "/venv/bin/python\n/srv/comfy\n"
+        if "command -v" in cmd:
+            return "/venv/bin/python\n"
+        if cmd.startswith("cat /proc/4242/cmdline"):
+            return b"/venv/bin/python\0main.py\0--listen\0"
+        return ""
+
+    async def go():
+        far = TestServer(fake.app())
+        await far.start_server()
+        state["port"] = far.port
+        sshd = SshServer(answer)
+        orig = remote._git_here
+        remote._git_here = lambda *a: "dev" if "--abbrev-ref" in a else "https://example.invalid/FunUI"
+        try:
+            await remote.connect(ssh.Login("127.0.0.1", sshd.port, "root", password="pw"))
+            assert remote.Conn.state != "on" and "not telling" in remote.Conn.message
+            assert "setsid" not in "\n".join(sshd.commands)
+        finally:
+            remote._git_here = orig
+            sshd.stop()
+            await far.close()
+
+    run(go())

@@ -92,7 +92,9 @@ def connect(login: Login, known=None):
         try:
             if known.exists():
                 client.load_host_keys(str(known))                      # ...and a different key later is refused (BadHostKeyException)
-        except Exception:                                              # noqa: BLE001 -- a pin file nobody can read is the same as none: start clean, it is written again below
+        except Exception as exc:                                       # noqa: BLE001 -- a pin file nobody can read is the same as none: start clean, it is written again below
+            from . import log
+            log.alert("Remote Instance", f"The file that remembers the keys of remote machines could not be read ({exc}), so every machine is trusted afresh the next time it is connected.")
             known.unlink(missing_ok=True)
             client = paramiko.SSHClient()
             client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
