@@ -286,6 +286,11 @@ def denoise_working(shapes) -> int:
     return WORKING_BASE + t * (h // 2) * (w // 2) * WORKING_PER_TOKEN
 
 
+def _say(ctx, text: str) -> None:
+    """A line for the backend's log (a context that has no log line is fine: tests)."""
+    getattr(ctx, "say", lambda _t: None)(text)
+
+
 def run(manifest, ctx) -> dict:
     """The floor: prompt plus an empty video+audio latent, sampled, decoded, saved."""
     from backend.sampling import schedules, steppers
@@ -322,13 +327,16 @@ def run(manifest, ctx) -> dict:
     key = ("h3", tuple(sorted(shas.items())), str(ctx.dtype), weights)
     hit = ctx.cache.get(key)
     if hit is None:
+        _say(ctx, f"loading MiniMax H3 ({weights} weights) to {ctx.device}")
         dtype = torch.float32 if ctx.device.type == "cpu" else ctx.dtype
         model = H3({p: ctx.model_file(s) for p, s in shas.items()}, dtype=dtype, weights=weights, device=ctx.device)
         if model.weights_note:
             ctx.note("MiniMax H3", model.weights_note)
         names = ctx.cache.add(key, model, model.parts(), stream={"h3.dit": "blocks", "h3.text": "model.layers"})
+        _say(ctx, "model loaded")
     else:
         model, names = hit
+        _say(ctx, "the model is already loaded")
     hooks = ctx.hooks
     ctx.join("load", model=model)
 
@@ -337,6 +345,7 @@ def run(manifest, ctx) -> dict:
     prepared = {"prompt": manifest["inputs"]["prompt"], "seconds": frames_out / FPS,
                 "media": (manifest.get("inputs") or {}).get("media") or {}}                 # the prompt enhancer may rewrite it here
     ctx.join("prepare", model=model, values=prepared)
+    _say(ctx, "encoding the prompt" + (f" with {len(pictures_in)} picture(s)" if pictures_in else ""))
     with ctx.memory.use(names["h3.text"], working_bytes=TEXT_WORKING):
         cond = model.encode(prepared["prompt"], precision, images=[p["image"] for p in pictures_in])
     ctx.check_cancel()
@@ -361,6 +370,7 @@ def run(manifest, ctx) -> dict:
             raise FloatingPointError(f"The denoiser returned NaN or infinity at step {i + 1}.")
         ctx.progress(i + 1, hooks.state.steps or steps)
 
+    _say(ctx, f"sampling {hooks.state.steps} steps at {width}x{height}, {length} frames")
     with ctx.memory.use(names["h3.dit"], working_bytes=denoise_working(shapes)):
         video, audio = model.denoise(cond, shapes, manifest["seed"], sigmas, steppers.STEPPERS[settings["sampler"]],
                                      hooks.stepper(before, after), ctx.device, wrap=hooks.wrap, state=hooks.state,
@@ -371,6 +381,7 @@ def run(manifest, ctx) -> dict:
     station = {"video_decoder": None, "video_decoder_part": None}      # a module may pick another decoder here
     ctx.join("decode", model=model, values=station)
     decoder_part = station["video_decoder_part"] or names["h3.vae"]
+    _say(ctx, "decoding picture and sound")
     with ctx.memory.use(decoder_part), ctx.memory.use(names["h3.audio"]):
         pictures, sound = model.decode(video, audio, decoder=station["video_decoder"])
     if not (torch.isfinite(pictures).all() and torch.isfinite(sound).all()):
@@ -380,6 +391,7 @@ def run(manifest, ctx) -> dict:
     ctx.join("post", model=model, values=station)
     pictures, fps = station["pictures"], station["fps"]
     ctx.join("save", model=model)
+    _say(ctx, f"saving {pictures.shape[0]} frames at {fps} fps")
     wav = wav_bytes(sound, model.audio_vae.sample_rate)
     audio_sha = ctx.save(wav, "audio/wav")                        # kept even if the video cannot be written
     video = mp4_bytes(pictures, wav, fps, ctx.job_id)

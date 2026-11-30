@@ -8,6 +8,7 @@ returns the job that already exists, and a finished one keeps its results.
 """
 
 import json
+import logging
 import os
 import threading
 import time
@@ -17,6 +18,8 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from shared import manifest as manifest_mod
+
+log = logging.getLogger(__name__)
 
 STATES = ("queued", "running", "done", "failed", "cancelled")
 FINAL = ("done", "failed", "cancelled")
@@ -41,6 +44,17 @@ class JobFailed(Exception):
     def __init__(self, reason: str, stage: str = "", module: str = ""):
         super().__init__(reason)
         self.reason, self.stage, self.module = reason, stage, module
+
+
+def _describe(manifest) -> str:
+    """What a job is, in one line for the log: the model, the size and the steps (never the prompt)."""
+    try:
+        model, size, steps = manifest.get("model") or {}, manifest.get("size") or {}, (manifest.get("sampling") or {}).get("steps")
+        mods = [m.get("module") for m in manifest.get("plan") or [] if isinstance(m, dict) and m.get("module")]
+        return (f"{model.get('family', '?')} {model.get('mode', 'baseline')}, {size.get('width')}x{size.get('height')}, {size.get('length')} frames"
+                + (f", {steps} steps" if steps else "") + (f", with {', '.join(dict.fromkeys(mods))}" if mods else ""))
+    except Exception:                                 # noqa: BLE001 -- a line for the log must never stop a job
+        return "a job"
 
 
 @dataclass
@@ -87,6 +101,22 @@ class RunControl:
         if self.cancel.is_set():
             raise Cancelled()
 
+    def _say_progress(self, done: int, total: int, stage: str) -> None:
+        """One log line per step (a long run: per twentieth), so the backend's own log shows where a run is."""
+        if total <= 0 or not 0 <= done <= total:
+            return
+        every = 1 if total <= 40 else max(1, total // 20)
+        if done % every and done != total:
+            return
+        now = time.time()
+        started = getattr(self, "_stage_at", None)
+        if started is None or started[0] != stage or done <= started[1]:
+            self._stage_at = (stage, done, now, now)
+            started = self._stage_at
+        elapsed = now - started[3]
+        left = f", about {max(0, (total - done) * elapsed / max(1, done - 0)):.0f}s left" if done and elapsed > 2 else ""
+        log.info("job %s: %s %d of %d (%d%%), %.0fs in this stage%s", self._job.id[:8], stage, done, total, 100 * done // total, elapsed, left)
+
     def briefing(self, question) -> None:
         """Show the person a question the run waits on ({id, question}), or None once it is answered or gone."""
         self._job.briefing = question
@@ -94,6 +124,7 @@ class RunControl:
 
     def progress(self, done: int, total: int, stage: str = "sample") -> None:
         self._job.progress = {"done": int(done), "total": int(total), "stage": stage}
+        self._say_progress(int(done), int(total), stage)
         self._queue._emit({"type": "progress", "job": self._job.id, **self._job.progress})
 
 
@@ -333,6 +364,7 @@ class Queue:
             job = self.jobs[pick]
             self._save_order()
             job.state, job.started, job.progress = "running", time.time(), {}
+            log.info("job %s started: %s", job.id[:8], _describe(job.manifest))
             self._running = RunControl(self, job)
             self._changed(job)
             return job
@@ -377,3 +409,10 @@ class Queue:
                 job.state, job.error, job.finished = state, error, time.time()
                 self._running = None
                 self._changed(job)
+            took = job.finished - (job.started or job.finished)
+            if state == "done":
+                log.info("job %s done in %.0fs: %s", job.id[:8], took, ", ".join(f"{k} x{len(v)}" for k, v in (job.results or {}).items()) or "no results")
+            elif state == "cancelled":
+                log.info("job %s cancelled after %.0fs", job.id[:8], took)
+            else:
+                log.warning("job %s failed after %.0fs%s: %s", job.id[:8], took, f" at {error['stage']}" if error and error.get("stage") else "", (error or {}).get("reason", ""))
