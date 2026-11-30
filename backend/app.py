@@ -27,6 +27,7 @@ from shared import manifest as manifest_mod
 
 from .assets import MAX_CHUNK, AssetError
 from .jobs import Paused, Queue
+from .modules import UNAVAILABLE
 
 COOKIE = "funui_key"
 PROXY_HEADERS = ("cf-connecting-ip", "x-forwarded-for", "x-forwarded-host", "forwarded", "x-real-ip", "cf-ray")
@@ -172,6 +173,7 @@ class Server:
             "families": {f: d.to_public() for f, (d, _pkg) in self.runner.families.items()},
             "modules": sorted(self.runner.modules),
             "module_decls": {m: d.to_public() for m, (d, _pkg) in sorted(self.runner.modules.items())},
+            "modules_unavailable": dict(sorted(UNAVAILABLE.items())),
             "providers": {"attention": ["sdpa"], "engine": ["native"], "precision": ["bf16", "fp16", "fp32"],
                           "weights": ["stored"] + (["mxfp8"] if mxfp8_fast(self.runner.device) else [])},
             "models": self.library.listing(),
