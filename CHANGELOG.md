@@ -2,7 +2,7 @@
 
 What is new in each version, in plain words. Newest first.
 
-## [Unreleased]
+## [5.3.0] "Classy Chopper" - 2026-11-30
 
 - Enhancer engine: a Helper or Chat answer that got stuck in a loop and is asked again no longer leaves the thrown-away text on screen (only that attempt's text goes, what earlier steps wrote stays). Loops of up to 1200 characters are caught. The status now says when an answer hit its length limit, a thought was closed (thinking budget or going in circles), or the model kept repeating itself.
 - Helper: when a long Helper conversation is summarised, the summary is about project control (what was asked, what was changed or refused, what is still open), not about prompt writing.

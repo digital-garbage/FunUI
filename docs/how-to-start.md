@@ -8,7 +8,7 @@ With git, inside `ComfyUI/custom_nodes`:
 
 `git clone https://github.com/digital-garbage/FunUI`
 
-`comfy node install FunUI` and ComfyUI-Manager install what is published on Comfy Registry, which is the current version (5.2) only once it is published there; check Settings ▸ About FunUI after installing.
+`comfy node install FunUI` and ComfyUI-Manager install what is published on Comfy Registry, which is the current version (5.3) only once it is published there; check Settings ▸ About FunUI after installing.
 
 Then `pip install -r requirements.txt` in the same Python environment ComfyUI uses, and restart ComfyUI. FunUI uses your existing ComfyUI and PyTorch. If pip wants to upgrade a package ComfyUI compiles against (torch, numpy, transformers, comfy-kitchen), read what it will change first: FunUI's own updater only installs what is missing and reports the rest.
 
@@ -73,7 +73,7 @@ Rate a result with **Rate scene...** in the timeline header, next to **Takes ×N
 - Wrong look: Settings ▸ Appearance. Lost a layout: View ▸ Reset Layout. Lost a project: File ▸ Open recent.
 - A bug or a missing feature: please open an [issue](https://github.com/digital-garbage/FunUI/issues).
 
-## Known limits in 5.2
+## Known limits in 5.3
 
 - LTX is tested with the two presets above (LTX 2.3, and LTX 2.5 by hand); most other enhancements have not been tried on LTX yet and are hidden there until they have.
 - In the H3 preset the scene picture sets the video's shape only; it is not a start frame.
