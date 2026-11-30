@@ -697,7 +697,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
     // load succeeds, so the default is never what the next edit is built on.
     const hadSomething = (Array.isArray(saved) && saved.length) || (Array.isArray(removedIds) && removedIds.length);
     if (slots === null) { if (hadSomething) deferred = [saved, removedIds, unwiredMap, wholeSaved]; return (adoptedOk = !hadSomething); }
-    if (!hadSomething && inherit) { saveNotes = []; refused = []; baseRefused = []; writeRefusals = []; return (adoptedOk = true); }      // a new project: no note about the last one's load
+    if (!hadSomething && inherit) { epoch += 1; saveNotes = []; refused = []; baseRefused = []; writeRefusals = []; return (adoptedOk = true); }      // a new project: no note about the last one's load
     if (!Array.isArray(saved)) saved = [];
     // A saved slot is only what the server would accept: a project file outlives the code that
     // wrote it (v4 files name the node differently), and one bad slot refuses every later edit.

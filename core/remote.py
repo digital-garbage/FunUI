@@ -31,7 +31,7 @@ HOSTS_FILE = config.ROOT / "remote_hosts"          # the host keys seen at first
 
 # What stays on this machine while connected (everything else under the server goes to the remote one).
 _LOCAL = re.compile(
-    "^(" + re.escape(P) + r"(/app/.*|/?|/api/(projects|media|shortcuts|story|files|remote|health|mirror|prompt/expand|m/render/gone|m/refsheet).*)"
+    "^(" + re.escape(P) + r"(/app/.*|/?|/api/(projects|media|shortcuts|story|files|remote|health|mirror|prompt/expand|m/refsheet).*)"
     + "|" + re.escape(config.LEGACY_PREFIX) + "/?.*" + ")$")
 _MEDIA_ID = re.compile(r'\\?"([0-9a-f]{12})\\?"')       # also inside a JSON text that is itself a string (guide frames)
 _HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding",
@@ -364,6 +364,8 @@ if web is not None:
     async def middleware(request, handler):
         if Conn.state != "on" or is_local(request.path) or not active():
             return await handler(request)
+        if request.path == P + "/api/m/render/gone":          # renders can sit on either machine: neither one's answer says a file is gone
+            return web.json_response({"known": False, "gone": []})
         if _PROJECT_ROUTES.match(request.path):
             return web.json_response({"why": "Rendering and exporting a project, and carrying a last frame, are not available in Remote Mode yet "
                                              "(the project is on this computer, the generated files on the other). Disconnect to use them."}, status=409)

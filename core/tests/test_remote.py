@@ -517,6 +517,8 @@ def test_render_routes_of_a_project_say_they_are_not_available_while_connected()
             await remote.connect(ssh.Login("127.0.0.1", sshd.port, "root", password="pw"))
             status, body = await get_json(base + P + "/api/m/render/projects/abc/render", method="POST", data=b"{}")
             assert status == 409 and "not available in Remote Mode" in body["why"] and "Disconnect" in body["why"]
+            status, body = await get_json(base + P + "/api/m/render/gone", method="POST", data=b'{"files":[]}')
+            assert status == 200 and body == {"known": False, "gone": []}, "no machine's answer says a render is gone while connected"
         finally:
             sshd.stop()
             await near.close()
@@ -792,5 +794,5 @@ def test_a_restart_that_was_told_to_stop_but_had_not_stopped_says_it_goes_on_the
 
 def test_what_belongs_to_this_computers_files_stays_here_while_connected():
     base = remote.P
-    assert remote.is_local(base + "/api/m/render/gone") and remote.is_local(base + "/api/m/refsheet/make")
+    assert remote.is_local(base + "/api/m/refsheet/make") and not remote.is_local(base + "/api/m/render/gone")
     assert not remote.is_local(base + "/api/m/render/projects/x")
