@@ -120,8 +120,6 @@ def config_from_state_dict(sd, prefix="", deepstack_visual_indexes=None, hidden_
     The DeepStack tap layers and the PH3 tap layers are not stored in checkpoints. The
     released depths are known, anything else needs deepstack_visual_indexes.
     """
-    if any(k.endswith(".comfy_quant") for k in sd):
-        raise NotImplementedError("quantized (comfy_quant) checkpoints are not supported")
     g = lambda k: sd[prefix + k]
     ph3 = prefix + "text_connector.proj.weight" in sd
     hidden = g("model.embed_tokens.weight").shape[1]
@@ -746,5 +744,8 @@ def build_text_encoder(sd, device=None, dtype=None, deepstack_visual_indexes=Non
     dtype = dtype or detect_dtype(sd)
     with torch.device("meta"):
         model = H3TextEncoder(cfg, dtype=dtype)
+    if any(k.endswith(".comfy_quant") for k in sd):
+        from backend.quant import install_quantized
+        sd = install_quantized(model, sd, device="meta")
     load_h3_state_dict(model, {k: v.to(device) if device is not None else v for k, v in sd.items()})
     return model.eval()
