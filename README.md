@@ -12,12 +12,6 @@
 > Despite extensive multi-round testing and reviewing the code with AI agents and personally, some issues and/or undiscovered bugs still may remain in stable releases.
 > If you discover a bug or wish to suggest a new feature, please open a new issue in this repo's Issues.
 
-> [!NOTE]
-> "ComfyUI-FunPack" on Comfy Registry and FunUI on GitHub is the same app.
-
-> [!NOTE]
-> The SSH connection to a remote machine (Settings > Remote Instance) has not been tested yet.
-
 > [!WARNING]
 > Helper (LLM-based project control) is still a work in progress. Result is not guaranteed. Model can loop, misunderstand the intent or misuse a tool - by enabling Helper, you acknowledge all risks of LLM having control over your project files. Please review each change before accepting it.
 
@@ -102,11 +96,11 @@ With git, inside your `ComfyUI/custom_nodes` directory:
 
 `git clone https://github.com/digital-garbage/FunUI && cd FunUI && pip install -r requirements.txt`
 
-`comfy-cli` (`comfy node install ComfyUI-FunPack`) and ComfyUI-Manager install ComfyUI-FunPack from Comfy Registry. Check Settings > About FunUI after installing to see which version you have.
+Check Settings > About FunUI after installing to see which version you have.
 
 ## Dependencies
 
-FunUI uses your existing ComfyUI/PyTorch install. Optional dependencies install automatically when you install it from ComfyUI-Manager or comfy-cli, or can be manually installed from terminal: `pip install -r requirements.txt` inside FunUI folder.
+FunUI uses your existing ComfyUI/PyTorch install. Optional dependencies install from terminal: `pip install -r requirements.txt` inside FunUI folder.
 
 ## Models
 
