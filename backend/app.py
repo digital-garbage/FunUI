@@ -537,7 +537,8 @@ class Server:
         for method, path, handler in _modules.module_routes():
             r.add_route(method, path, handler)
         from .clip_tools import routes as tool_routes
-        for method, path, handler in tool_routes(self.tools):
+        from .system_routes import routes as system_routes
+        for method, path, handler in tool_routes(self.tools) + system_routes():
             r.add_route(method, path, handler)
         r.add_get("/api/addons", self.addons_get)
         r.add_post("/api/addons", self.addons_set)
