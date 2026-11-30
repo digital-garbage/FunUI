@@ -115,7 +115,11 @@ def check(manifest: Any) -> List[str]:
     else:
         if not isinstance(inputs.get("prompt"), str):
             problems.append("inputs.prompt must be text (it may be empty only if the model says so)")
-        for role, media in (inputs.get("media") or {}).items():
+        media_all = inputs.get("media") or {}
+        if not isinstance(media_all, dict):
+            problems.append("inputs.media must map roles to lists of files")
+            media_all = {}
+        for role, media in media_all.items():
             for i, item in enumerate(media if isinstance(media, list) else [None]):
                 if not isinstance(item, dict) or not _hash_ok(item.get("sha256")):
                     problems.append(f"inputs.media.{role}[{i}] needs a sha256")
@@ -133,8 +137,8 @@ def check(manifest: Any) -> List[str]:
             problems.append("size.fps must be above 0")
 
     seed = manifest.get("seed")
-    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
-        problems.append("seed must be a whole number, 0 or more")
+    if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed < 2 ** 63:
+        problems.append("seed must be a whole number from 0 to 2^63 - 1")
 
     plan = manifest.get("plan")
     if not isinstance(plan, list):

@@ -14,6 +14,7 @@ and then lives in a cookie.
 
 import asyncio
 import hmac
+import os
 import ipaddress
 import json
 import secrets
@@ -42,11 +43,15 @@ def load_key(state: Path) -> str:
         pass
     key = secrets.token_urlsafe(32)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(key)
+    tmp = path.with_name("key.tmp")
     try:
-        path.chmod(0o600)
+        tmp.unlink()
     except OSError:
         pass
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)     # never readable by others, not even briefly
+    with os.fdopen(fd, "w") as f:
+        f.write(key)
+    os.replace(tmp, path)
     return key
 
 
@@ -103,6 +108,8 @@ class Server:
                 return web.json_response({"error": "Requests from other sites are refused."}, status=403)
         if request.path.startswith("/fun"):
             key = request.query.get("key")
+            if key is not None and not self.always_key and is_local(request):
+                raise web.HTTPFound("/fun/")                 # an old link on this machine: no key needed here
             if key is not None:
                 if hmac.compare_digest(key.encode(), self.key.encode()):
                     resp = web.HTTPFound("/fun/")
@@ -129,7 +136,12 @@ class Server:
             if ws.closed:
                 self.sockets.discard(ws)
                 continue
-            asyncio.ensure_future(ws.send_str(text))
+            if ws._writer is not None and getattr(ws._writer.transport, "get_write_buffer_size", lambda: 0)() > (8 << 20):
+                asyncio.ensure_future(ws.close())            # a client that stopped reading is dropped, not fed forever
+                self.sockets.discard(ws)
+                continue
+            task = asyncio.ensure_future(ws.send_str(text))
+            task.add_done_callback(lambda t, w=ws: (t.exception() is not None and self.sockets.discard(w)))
 
     async def events(self, request: web.Request):
         ws = web.WebSocketResponse(heartbeat=25.0)     # well inside the idle cut of common tunnels
@@ -202,7 +214,11 @@ class Server:
         try:
             have = await asyncio.to_thread(self.assets.write_chunk, sha, offset, chunk, total)
         except AssetError as exc:
-            return web.json_response({"error": str(exc), "offset": self.assets.received(sha)}, status=409)
+            try:
+                offset = self.assets.received(sha)
+            except AssetError:
+                return web.json_response({"error": str(exc)}, status=400)
+            return web.json_response({"error": str(exc), "offset": offset}, status=409)
         done = have >= total
         if done:
             self.queue.poke()
@@ -212,7 +228,7 @@ class Server:
     async def jobs_post(self, request):
         try:
             manifest = await request.json()
-        except ValueError:
+        except (ValueError, RecursionError):
             return web.json_response({"error": "The job is not valid JSON."}, status=400)
         try:
             job = self.queue.submit(manifest)
@@ -242,8 +258,8 @@ class Server:
     async def queue_patch(self, request):
         try:
             order = self.queue.reorder((await request.json()).get("order"))
-        except (ValueError, AttributeError) as exc:
-            return web.json_response({"error": str(exc)}, status=409)
+        except (ValueError, AttributeError, TypeError) as exc:
+            return web.json_response({"error": "The new order must list every waiting job exactly once."}, status=409)
         return web.json_response({"order": order})
 
     def _busy_now(self) -> dict:
@@ -273,17 +289,24 @@ class Server:
             return web.json_response({"error": "Jobs are running or waiting. Let them finish, or choose to drop them.",
                                       **busy}, status=409)
         self.queue.paused = "The server is restarting. Send the job again in a moment."
-        if drop:
-            stopped = await asyncio.to_thread(self.queue.drop_all)
-            if not stopped:
-                self.queue.paused = ""
-                return web.json_response({"error": "A running job did not stop, so the server did not restart."}, status=409)
-        busy = self._busy_now()                                   # again, right before the restart
-        if busy["running"] or busy["waiting"]:
-            self.queue.paused = ""
-            return web.json_response({"error": "A job arrived meanwhile, so the server did not restart.", **busy},
-                                     status=409)
-        cleaned = await asyncio.to_thread(self.assets.clean_temp) if body["mode"] == "clean" else 0
+        going = False
+        try:
+            if drop:
+                stopped = await asyncio.to_thread(self.queue.drop_all)
+                if not stopped:
+                    return web.json_response({"error": "A running job did not stop, so the server did not restart."},
+                                             status=409)
+            busy = self._busy_now()                                   # again, right before the restart
+            if busy["running"] or busy["waiting"]:
+                return web.json_response({"error": "A job arrived meanwhile, so the server did not restart.", **busy},
+                                         status=409)
+            cleaned = await asyncio.to_thread(self.assets.clean_temp) if body["mode"] == "clean" else 0
+            going = True
+        except Exception as exc:
+            return web.json_response({"error": f"The restart stopped: {type(exc).__name__}: {exc}"}, status=500)
+        finally:
+            if not going:
+                self.queue.paused = ""                                # never left refusing jobs after a failed restart
         self._broadcast({"type": "restarting", "mode": body["mode"]})
         asyncio.get_running_loop().call_later(0.3, self._do_restart)
         return web.json_response({"restarting": True, "mode": body["mode"], "temp_files_removed": cleaned}, status=202)

@@ -23,6 +23,10 @@ FINAL = ("done", "failed", "cancelled")
 KEEP_FINISHED = 200
 
 
+class _Stop(Exception):
+    pass
+
+
 class Cancelled(Exception):
     """Raised inside a run when its job is cancelled."""
 
@@ -92,6 +96,7 @@ class Queue:
         self.order_file = Path(state) / "queue.json"
         self.runner = runner
         self.ready = ready or (lambda job: True)       # a job waits, without holding up the others, until it is ready
+        self.save_error = ""
         self.backend_version = backend_version
         self.jobs: Dict[str, Job] = {}
         self.order: List[str] = []
@@ -118,6 +123,12 @@ class Queue:
                 job.state, job.finished = "failed", time.time()
                 job.error = {"stage": "", "module": "", "reason": "The server stopped while this job was running."}
                 self._save(job)
+            elif job.state == "queued":
+                why = self._refusal(job.manifest)
+                if why:
+                    job.state, job.finished = "failed", time.time()
+                    job.error = {"stage": "", "module": "", "reason": why}
+                    self._save(job)
             self.jobs[job.id] = job
         try:
             order = json.loads(self.order_file.read_text(encoding="utf-8"))
@@ -135,10 +146,16 @@ class Queue:
         os.replace(tmp, path)
 
     def _save(self, job: Job) -> None:
-        self._write(self.dir / f"{job.id}.json", job.to_public(with_manifest=True) | {"manifest": job.manifest})
+        try:
+            self._write(self.dir / f"{job.id}.json", job.to_public(with_manifest=True))
+        except OSError as exc:                     # a full disk must not stop the queue; the state stays in memory
+            self.save_error = f"Could not save job {job.id[:12]}: {exc}"
 
     def _save_order(self) -> None:
-        self._write(self.order_file, self.order)
+        try:
+            self._write(self.order_file, self.order)
+        except OSError as exc:
+            self.save_error = f"Could not save the queue order: {exc}"
 
     def _emit(self, event: dict) -> None:
         for listener in list(self.listeners):
@@ -152,6 +169,21 @@ class Queue:
         self._emit({"type": "job", "job": job.to_public()})
 
     # --- the API side ---------------------------------------------------------------------------
+
+    def _refusal(self, manifest) -> str:
+        """Why a waiting job may not run on this server, or "" (checked on arrival and again after a restart)."""
+        problems = manifest_mod.check(manifest)
+        if problems:
+            return "This job's request is damaged: " + "; ".join(problems)
+        if manifest.get("backend_version") != self.backend_version:
+            return (f"This job was planned for backend {manifest.get('backend_version')!r}, and this server is "
+                    f"{self.backend_version!r}. Plan it again so it matches what this server runs.")
+        try:
+            if manifest_mod.job_id(manifest) is None:
+                return "This job has no id."
+        except manifest_mod.ManifestError as exc:
+            return str(exc)
+        return ""
 
     def submit(self, manifest: Dict[str, Any]) -> Job:
         """Queue a manifest. Refuses one whose shape is wrong or that was made for another backend."""
@@ -203,7 +235,8 @@ class Queue:
     def reorder(self, ids: List[str]) -> List[str]:
         """Set the waiting order. Must name exactly the jobs that are waiting now, each once."""
         with self._lock:
-            if not isinstance(ids, list) or sorted(ids) != sorted(self.order) or len(set(ids)) != len(ids):
+            if (not isinstance(ids, list) or not all(isinstance(i, str) for i in ids)
+                    or sorted(ids) != sorted(self.order) or len(set(ids)) != len(ids)):
                 raise ValueError("The new order must list every waiting job exactly once.")
             self.order = list(ids)
             self._save_order()
@@ -264,9 +297,17 @@ class Queue:
             self._wake.notify_all()
 
     def _first_ready(self) -> Optional[str]:
-        for job_id in self.order:
-            if self.ready(self.jobs[job_id]):
-                return job_id
+        for job_id in list(self.order):
+            job = self.jobs[job_id]
+            try:
+                if self.ready(job):
+                    return job_id
+            except Exception as exc:              # a job that cannot even be checked fails; the others go on
+                self.order.remove(job_id)
+                job.state, job.finished = "failed", time.time()
+                job.error = {"stage": "", "module": "", "reason": f"This job could not be checked: {type(exc).__name__}: {exc}"}
+                self._save_order()
+                self._changed(job)
         return None
 
     def _next(self) -> Optional[Job]:
@@ -289,9 +330,26 @@ class Queue:
 
     def _work(self) -> None:
         while True:
+            try:
+                self._work_one()
+            except _Stop:
+                return
+            except Exception:                     # the worker never dies: anything unexpected is logged and it goes on
+                self.save_error = traceback.format_exc(limit=5)
+                with self._lock:
+                    if self._running is not None:
+                        job = self._running._job
+                        job.state, job.finished = "failed", time.time()
+                        job.error = {"stage": "", "module": "", "reason": "The server hit an internal error around this job."}
+                        self._running = None
+                        self._changed(job)
+                time.sleep(0.5)
+
+    def _work_one(self) -> None:
+        for _once in (1,):
             job = self._next()
             if job is None:
-                return
+                raise _Stop()
             control = self._running
             try:
                 results = self.runner(job, control)

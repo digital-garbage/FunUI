@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-pytest.importorskip("torch")
+torch = pytest.importorskip("torch")
 
 from backend.assets import AssetError, Assets  # noqa: E402
 from backend.model_files import Library, comfy_installs, extra_paths  # noqa: E402
@@ -88,3 +88,82 @@ def test_clean_empties_temp_only(tmp_path):
     (a.temp / "job-scratch.bin").write_bytes(b"x")
     assert a.clean_temp() == 2
     assert a.has(kept) and a.received(sha) == 0 and a.parts.is_dir()
+
+
+def test_a_file_replaced_with_the_same_size_is_hashed_again(tmp_path):
+    import os
+    folder = tmp_path / "models" / "checkpoints"
+    path = folder / "m.safetensors"
+    a = _safetensors(path)
+    lib = Library(tmp_path / "models", tmp_path / "state", guess_comfy=False)
+    lib.scan()
+    assert lib.find(a) == path.resolve()
+    data = bytearray(path.read_bytes())
+    data[-1] = 7
+    path.write_bytes(bytes(data))
+    st = path.stat()
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
+    b = hashlib.sha256(path.read_bytes()).hexdigest()
+    with pytest.raises(FileNotFoundError):
+        lib.find(a)                                   # the old content is gone: never handed out
+    assert lib.find(b) == path.resolve()
+
+
+def test_one_vanished_file_does_not_stop_the_search(tmp_path):
+    folder = tmp_path / "models" / "checkpoints"
+    _safetensors(folder / "a.safetensors")
+    b = _safetensors(folder / "b.safetensors", 8)
+    lib = Library(tmp_path / "models", tmp_path / "state", guess_comfy=False)
+    lib.scan()
+    (folder / "a.safetensors").unlink()
+    assert lib.find(b).name == "b.safetensors"
+
+
+def test_damaged_headers_are_named(tmp_path):
+    from backend.weights import WeightsError, header
+    for body in (b"[1,2]", b'{"w": {"dtype": "F32"}}'):
+        p = tmp_path / "x.safetensors"
+        p.write_bytes(len(body).to_bytes(8, "little") + body)
+        with pytest.raises(WeightsError):
+            header(p)
+
+
+def test_key_file_is_private_from_the_start(tmp_path):
+    import os
+    import stat as st
+    from backend.app import load_key
+    old = os.umask(0o022)
+    try:
+        key = load_key(tmp_path)
+    finally:
+        os.umask(old)
+    mode = st.S_IMODE((tmp_path / "key").stat().st_mode)
+    assert mode == 0o600 and len(key) >= 32 and load_key(tmp_path) == key
+
+
+def test_model_cache_drops_the_oldest(tmp_path):
+    from backend.memory import Memory
+    from backend.runner import ModelCache
+    mem = Memory()
+    cache = ModelCache(mem, limit=1)
+    a = cache.add("a", "A", {"unet": torch.nn.Linear(2, 2)})
+    assert cache.get("a")[0] == "A" and a["unet"] in mem.parts
+    cache.add("b", "B", {"unet": torch.nn.Linear(2, 2)})
+    assert cache.get("a") is None and a["unet"] not in mem.parts and len(mem.parts) == 1
+
+
+def test_model_cache_registers_all_parts_or_none():
+    from backend.memory import Memory
+    from backend.runner import ModelCache
+
+    class Bad(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.x = torch.nn.Linear(1, 1)
+
+    mem = Memory()
+    cache = ModelCache(mem)
+    with pytest.raises(ValueError):
+        cache.add("k", "M", {"ok": torch.nn.Linear(1, 1), "bad": Bad()}, stream={"bad": "x"})
+    assert mem.parts == {}
+    cache.add("k", "M", {"ok": torch.nn.Linear(1, 1)})

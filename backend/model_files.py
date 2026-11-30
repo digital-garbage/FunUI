@@ -21,6 +21,7 @@ COMFY_FOLDERS = {
     "upscale_models": "upscaler", "latent_upscale_models": "upscaler",
 }
 SUFFIXES = (".safetensors", ".sft")
+MAX_FILES = 20000            # a folder list pointing at a whole disk must not make every scan endless
 GUESSES = ("~/ComfyUI", "~/comfy/ComfyUI", "~/Documents/ComfyUI", "/workspace/ComfyUI", "/opt/ComfyUI", "/ComfyUI")
 
 
@@ -31,10 +32,13 @@ class ModelFile:
     source: str          # "funui" or "comfyui: <install>"
     size: int
     sha256: Optional[str] = None
+    mtime_ns: int = 0
+    name: str = ""
 
     def to_public(self) -> dict:
-        return {"name": self.path.name, "kind": self.kind, "source": self.source, "size": self.size,
-                "sha256": self.sha256}
+        return {"name": self.name or self.path.name, "kind": self.kind,
+                "source": "comfyui" if self.source.startswith("comfyui") else self.source,
+                "size": self.size, "sha256": self.sha256}
 
 
 def comfy_installs(explicit: Iterable[str] = (), guess: bool = True) -> List[Path]:
@@ -85,6 +89,18 @@ def extra_paths(install: Path) -> List[Tuple[Path, str]]:
     return out
 
 
+def _unchanged(f: ModelFile) -> bool:
+    """The file is still the one that was hashed (same size and modification time)."""
+    try:
+        st = f.path.stat()
+    except OSError:
+        return False
+    if st.st_size == f.size and st.st_mtime_ns == f.mtime_ns:
+        return True
+    f.sha256 = None
+    return False
+
+
 class Library:
     def __init__(self, own: Path, state: Path, comfy: Iterable[str] = (), guess_comfy: bool = True):
         self.own = Path(own)
@@ -108,26 +124,45 @@ class Library:
         for folder, kind, source in self.folders():
             if not folder.is_dir():
                 continue
-            for root, _dirs, names in os.walk(folder, followlinks=True):
+            seen_dirs = set()
+            for root, dirs, names in os.walk(folder, followlinks=True):
+                try:
+                    real_root = os.path.realpath(root)
+                except OSError:
+                    dirs[:] = []
+                    continue
+                if real_root in seen_dirs:              # a link loop, or a folder reached twice
+                    dirs[:] = []
+                    continue
+                seen_dirs.add(real_root)
+                dirs[:] = [d for d in dirs if not d.startswith(".")]
+                if len(found) >= MAX_FILES:
+                    break
                 for name in sorted(names):
                     if not name.lower().endswith(SUFFIXES):
                         continue
                     path = Path(root) / name
                     try:
                         real = path.resolve()
-                        size = real.stat().st_size
+                        st = real.stat()
                     except OSError:
                         continue
                     if real in found:
                         continue
                     old = self.files.get(real)
-                    found[real] = ModelFile(real, kind, source, size, old.sha256 if old and old.size == size else None)
+                    same = old is not None and old.size == st.st_size and old.mtime_ns == st.st_mtime_ns
+                    # shown under the name it has in the folder (a link keeps its own name)
+                    found[real] = ModelFile(real, kind, source, st.st_size, old.sha256 if same else None,
+                                            st.st_mtime_ns, name=path.name)
         with self._lock:
             self.files = found
         return list(found.values())
 
     def hash(self, f: ModelFile) -> str:
         if f.sha256 is None:
+            st = f.path.stat()
+            if st.st_size != f.size or st.st_mtime_ns != f.mtime_ns:
+                raise OSError(f"{f.path.name} changed since the folder was read")
             f.sha256 = weights.sha256(f.path, self.hash_cache)
         return f.sha256
 
@@ -137,11 +172,14 @@ class Library:
             with self._lock:
                 files = list(self.files.values())
             for f in files:
-                if f.sha256 == sha:
+                if f.sha256 == sha and _unchanged(f):
                     return f.path
             for f in files:
-                if f.sha256 is None and self.hash(f) == sha:
-                    return f.path
+                try:
+                    if f.sha256 is None and self.hash(f) == sha:
+                        return f.path
+                except OSError:
+                    continue                        # an unreadable or vanished file is skipped, not fatal
             if attempt == 0:
                 self.scan()
         raise FileNotFoundError(f"The server has no model file with hash {sha[:12]}.")

@@ -35,6 +35,51 @@ def model_families() -> Dict[str, Any]:
     return out
 
 
+class ModelCache:
+    """Loaded models, newest last. Past `limit`, the oldest is dropped and its parts leave the memory manager,
+    so switching between many checkpoints never grows host memory without end."""
+
+    def __init__(self, memory: Memory, limit: int = 1):
+        self.memory, self.limit = memory, max(1, limit)
+        self.items: Dict[Any, Any] = {}
+        self.parts: Dict[Any, List[str]] = {}
+
+    def get(self, key):
+        if key in self.items:
+            self.items[key] = self.items.pop(key)       # most recently used goes last
+            return self.items[key]
+        return None
+
+    def add(self, key, model, parts: Dict[str, torch.nn.Module], stream: Dict[str, str] = None) -> Dict[str, str]:
+        """Register the model's parts (all or none) and keep it. Returns part name -> memory name."""
+        while len(self.items) >= self.limit:
+            self._drop(next(iter(self.items)))
+        names, done = {}, []
+        try:
+            for name, module in parts.items():
+                full = f"{name}:{abs(hash(key)) % 10**12}"
+                self.memory.register(full, module, stream=(stream or {}).get(name, ""))
+                done.append(full)
+                names[name] = full
+        except Exception:
+            for full in done:
+                self.memory.forget(full)
+            raise
+        self.items[key], self.parts[key] = (model, names), done
+        return names
+
+    def _drop(self, key) -> None:
+        self.items.pop(key, None)
+        for full in self.parts.pop(key, []):
+            try:
+                self.memory.release(full)
+            except Exception:
+                pass
+            self.memory.forget(full)
+        import gc
+        gc.collect()
+
+
 @dataclass
 class JobContext:
     job_id: str
@@ -44,7 +89,7 @@ class JobContext:
     control: RunControl
     library: Any
     assets: Any
-    cache: Dict[Any, Any] = field(default_factory=dict)
+    cache: Any = None
 
     def model_file(self, sha: str):
         try:
@@ -73,7 +118,7 @@ class Runner:
         self.memory = Memory(device=str(self.device))
         self.library, self.assets = library, assets
         self.families = model_families()
-        self.cache: Dict[Any, Any] = {}
+        self.cache = ModelCache(self.memory, limit=1)
 
     def dtype(self, manifest) -> torch.dtype:
         if self.device.type == "cpu":

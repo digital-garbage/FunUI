@@ -295,3 +295,35 @@ def test_failed_restart_leaves_the_server_working(tmp_path):
         await ws.close()
 
     run(server, body)
+
+
+def test_a_restart_that_breaks_midway_unpauses(tmp_path):
+    server = make(tmp_path)
+    server.restart_fn = lambda: None
+
+    def boom():
+        raise PermissionError("read only")
+
+    server.assets.clean_temp = boom
+
+    async def body(c):
+        r = await c.post("/api/restart", json={"mode": "clean"})
+        assert r.status == 500
+        assert (await c.post("/api/jobs", json=manifest(3))).status == 201
+
+    run(server, body)
+
+
+def test_odd_requests_get_4xx(tmp_path):
+    server = make(tmp_path)
+
+    async def body(c):
+        m = manifest()
+        m["inputs"]["media"] = ["x"]
+        assert (await c.post("/api/jobs", json=m)).status == 422
+        assert (await c.patch("/api/queue", json={"order": [1, "a"]})).status == 409
+        assert (await c.put("/api/assets/XYZ?size=3&offset=0", data=b"abc")).status == 400
+        r = await c.get("/fun/?key=stale", allow_redirects=False)
+        assert r.status == 302                         # an old link on this machine just opens
+
+    run(server, body)

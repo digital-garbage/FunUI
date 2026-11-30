@@ -133,3 +133,58 @@ def test_unreadable_job_file_is_set_aside(tmp_path):
     (tmp_path / "jobs" / "x.json").write_text("{nope")
     Queue(tmp_path, lambda j, c: {}, "t")
     assert list((tmp_path / "jobs").glob("x.json.unreadable-*"))
+
+
+def test_worker_survives_a_job_that_cannot_be_checked(tmp_path):
+    def ready(job):
+        if job.manifest["seed"] == 1:
+            raise RuntimeError("broken")
+        return True
+
+    q = Queue(tmp_path, lambda j, c: {}, "t", ready=ready)
+    a, b = q.submit(manifest(1)), q.submit(manifest(2))
+    q.start()
+    try:
+        assert wait(lambda: q.get(b.id).state == "done")
+        assert q.get(a.id).state == "failed" and "could not be checked" in q.get(a.id).error["reason"]
+        assert q._thread.is_alive() and not q.busy()
+    finally:
+        q.stop()
+
+
+def test_worker_survives_a_full_disk(tmp_path, monkeypatch):
+    q = Queue(tmp_path, lambda j, c: {}, "t")
+    q.start()
+    try:
+        def full(*a, **k):
+            raise OSError(28, "No space left on device")
+        monkeypatch.setattr(q, "_write", full)
+        a = q.submit(manifest(1))
+        assert wait(lambda: q.get(a.id).state == "done")
+        b = q.submit(manifest(2))
+        assert wait(lambda: q.get(b.id).state == "done")
+        assert "No space" in q.save_error
+    finally:
+        q.stop()
+
+
+def test_waiting_job_from_an_older_backend_is_not_run_after_an_update(tmp_path):
+    q = Queue(tmp_path, lambda j, c: {}, "old")
+    job = q.submit(manifest(version="old"))
+    q2 = Queue(tmp_path, lambda j, c: {}, "new")
+    assert q2.get(job.id).state == "failed" and "Plan it again" in q2.get(job.id).error["reason"]
+    assert q2.order == []
+
+
+def test_odd_types_in_a_manifest_are_refused_not_crashed(tmp_path):
+    q = Queue(tmp_path, lambda j, c: {}, "t")
+    for bad in ({"media": ["x"]}, {"media": "x"}):
+        m = manifest()
+        m["inputs"].update(bad)
+        with pytest.raises(ManifestError, match="media"):
+            q.submit(m)
+    m = manifest(seed=2 ** 64)
+    with pytest.raises(ManifestError, match="seed"):
+        q.submit(m)
+    with pytest.raises(ValueError):
+        q.reorder([1, "a"])

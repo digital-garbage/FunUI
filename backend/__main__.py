@@ -29,19 +29,55 @@ def build(root: Path, comfy=(), guess_comfy=True, device="auto", always_key=Fals
     return Server(queue, runner, assets, library, state, BACKEND_VERSION, always_key=always_key)
 
 
+RESTART_CODE = 75          # a server started by the client exits with this to ask the client for a fresh start
+
+
+def parent_alive(pid: int) -> bool:
+    """Whether the process `pid` still runs. Never sends it a signal (on Windows os.kill would end it)."""
+    if os.name == "nt":
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, pid)        # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True                                         # cannot tell: assume alive, never kill on a guess
+            return code.value == 259                                # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    if os.getppid() != pid:
+        return False                                                # re-parented: our client is gone
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
 def _watch_parent(pid: int) -> None:
     """A child dies with its parent: when the client that started this server is gone, the server goes too."""
     while True:
         time.sleep(1.0)
-        try:
-            os.kill(pid, 0)
-            if os.getppid() != pid:
-                raise ProcessLookupError
-        except ProcessLookupError:
+        if not parent_alive(pid):
             logging.info("The FunUI client that started this server is gone; stopping.")
             os._exit(0)
-        except PermissionError:
-            pass
+
+
+def _serve(app, host: str, port: int) -> None:
+    """Run the app; if the port is still held by the process this one replaced, wait for it a little."""
+    from aiohttp import web
+    for attempt in range(40):
+        try:
+            web.run_app(app, host=host, port=port, print=None)
+            return
+        except OSError as exc:
+            if exc.errno not in (98, 48, 10048) or attempt == 39:   # address in use (Linux, macOS, Windows)
+                raise
+            time.sleep(0.5)
 
 
 def main(argv=None):
@@ -64,6 +100,12 @@ def main(argv=None):
 
     def restart():
         logging.info("Restarting.")
+        if a.parent_pid:
+            os._exit(RESTART_CODE)                 # the client that started us starts a fresh server
+        if os.name == "nt":                        # Windows has no exec: start the new one, then leave
+            import subprocess
+            subprocess.Popen([sys.executable, "-m", "backend", *original], cwd=os.getcwd())
+            os._exit(0)
         os.execv(sys.executable, [sys.executable, "-m", "backend", *original])
 
     server.restart_fn = restart
@@ -79,7 +121,7 @@ def main(argv=None):
         print(f"Using models from the ComfyUI folder {install} (read only).", flush=True)
     print(f"Open from another computer with: {scheme}://{where}/fun/?key={server.key}", flush=True)
     try:
-        web.run_app(server.app(), host=a.host, port=a.port, print=None)
+        _serve(server.app(), a.host, a.port)
     finally:
         stop.set()
         server.queue.stop()

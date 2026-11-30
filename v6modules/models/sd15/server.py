@@ -138,13 +138,13 @@ def run(manifest, ctx) -> dict:
         raise ValueError(f"SD 1.5 sizes are multiples of 8 from 64 to {MAX_SIDE}; {width}x{height} is not.")
     settings = sampling_settings(manifest)
     sha = manifest["model"]["files"]["denoiser"]["sha256"]
-    model = ctx.cache.get(("sd15", sha, str(ctx.dtype)))
-    if model is None:
+    key = ("sd15", sha, str(ctx.dtype))
+    hit = ctx.cache.get(key)
+    if hit is None:
         model = SD15(ctx.model_file(sha), dtype=ctx.dtype)
-        for name, part in model.parts().items():
-            ctx.memory.register(f"{name}:{sha[:12]}", part)
-        ctx.cache[("sd15", sha, str(ctx.dtype))] = model
-    names = {k: f"{k}:{sha[:12]}" for k in model.parts()}
+        names = ctx.cache.add(key, model, model.parts())
+    else:
+        model, names = hit
 
     ctx.check_cancel()
     with ctx.memory.use(names["sd15.clip"]):
