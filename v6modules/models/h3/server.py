@@ -44,8 +44,10 @@ def _cast_and_load(model, sd, keep_stored=()):
     """Load with assign. Tensors are cast to the model's dtypes, except floating ones stored as one of
     `keep_stored` (the layers cast those at use, so no copy is made)."""
     params = {**dict(model.named_parameters()), **dict(model.named_buffers())}
+    buffers = set(dict(model.named_buffers()))                  # small tables the model reads raw: always its dtype
     sd = {k: (v.to(params[k].dtype) if k in params and v.dtype != params[k].dtype
-              and not (v.is_floating_point() and v.dtype in keep_stored) else v) for k, v in sd.items()}
+              and (k in buffers or not (v.is_floating_point() and v.dtype in keep_stored)) else v)
+          for k, v in sd.items()}
     model.load_state_dict(sd, strict=True, assign=True)
     return model.eval()
 

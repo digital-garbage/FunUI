@@ -395,3 +395,22 @@ def test_zz_report():
     for name, d in sorted(RESULTS.items()):
         print(f"{name}: {d:.3g}")
     assert all(d <= TOL for d in RESULTS.values())
+
+
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float32])
+def test_bf16_file_loads_and_runs(dtype):
+    """A bf16 checkpoint (as shipped) loaded the server's way: big weights stay bf16 and are cast at use,
+    small buffers (curve table, rope) take the model's own dtypes. On a GPU the model runs in bf16."""
+    from ..server import _cast_and_load
+    ref, _mine, cfg = build_pair(adaln_curve_grid=7, seed=6)
+    sd = {k: v.to(torch.bfloat16) if v.is_floating_point() else v for k, v in ref.state_dict().items()}
+    with torch.device("meta"):
+        model = dit.MiniMaxH3Model(**cfg, dtype=dtype)
+    model = _cast_and_load(model, sd, keep_stored=(torch.bfloat16, torch.float16))
+    assert model.adaln_t_table.dtype == torch.float32
+    v, a, txt = inputs()
+    out = model(v.to(dtype), a.to(dtype), 0.6, txt.to(dtype), {"audio_scale": 4.0})
+    ro = call_ref(ref, v, a, 0.6, txt, {"audio_scale": 4.0})
+    for o, r in zip(out, ro):
+        assert o.dtype == dtype and torch.isfinite(o).all()
+        assert (o.float() - r).abs().max() < 0.1 * r.abs().max() + 0.05
