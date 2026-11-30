@@ -302,7 +302,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
         incomplete = (res && res.incomplete) || [];
         skipped = skipMap(res);
         refused = (res && res.refused) || [];
-        if (!refused.length) baseRefused = [];                  // a write that went through: whatever stood refused before is settled
+        baseRefused = baseRefused.filter((r) => refused.includes(r));          // what stopped being refused is settled: if it comes back it is news
         writeRefusals = refused.filter((r) => !baseRefused.includes(r));          // what this write was refused for, not what stood refused when the pipeline went in
         queueable = !!(res && res.queueable);
         saveNotes = (res && res.notes) || [];

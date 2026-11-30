@@ -963,3 +963,19 @@ test("a refusal that comes back after a write cleared it is told again", async (
   await PS.save({ inputs: { gen: { steps: 6 } } });
   assert.deepStrictEqual(PS.writeRefusals(), ["there is no such slot"]);
 });
+
+test("a refusal that cleared while another stayed is told when it comes back", async () => {
+  const PS = load([], {});
+  const pipe = lastApi.pipeline;
+  lastApi.pipeline = async () => ({ ...(await pipe()), refused: ["A", "B"] });          // both stood refused when the pipeline went in
+  await PS.ensureLoaded();
+  const orig = lastApi.editPipeline;
+  let list = ["A", "B"];
+  lastApi.editPipeline = async (body) => ({ ...(await orig(body)), refused: list });
+  await PS.save({ inputs: { gen: { steps: 4 } } });
+  list = ["A"];
+  await PS.save({ inputs: { gen: { steps: 5 } } });
+  list = ["A", "B"];
+  await PS.save({ inputs: { gen: { steps: 6 } } });
+  assert.deepStrictEqual(PS.writeRefusals(), ["B"], "A was refused all along, B is news");
+});

@@ -61,7 +61,7 @@ SETTINGS = {
     "budget": {
         "type": "float", "default": 0.5, "min": 0.05, "max": 1.0, "step": 0.05,
         "label": "Largest fix", "ui": "slider",
-        "hint": "The fix is never bigger than this share of the prediction. The Sulphur corrector was trained at 0.5.",
+        "hint": "The fix is cut to this share of the prediction, before Strength. Sulphur was trained at 0.5.",
         "when": {"enabled": True},
     },
 }
