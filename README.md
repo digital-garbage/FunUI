@@ -1,6 +1,6 @@
 # FunUI (formerly FunPack)
 
-**Welcome to FunUI repository - an open-source video generation and editing studio based on ComfyUI backend.**
+**Welcome to FunUI repository - an open-source video generation and editing studio with its own backend.**
 
 <p align="left">
   <a href="https://ko-fi.com/M4M61MBGIT"><img src="https://img.shields.io/badge/Support%20me%20on%20Ko--fi-FF5E5B?style=for-the-badge&amp;logo=kofi&amp;logoColor=white" alt="Ko-fi" height="36"></a>&nbsp;
@@ -29,12 +29,12 @@ How does it do it?
 - **Prompt management:** build your shortcuts (keywords that expand into full sentences and act like wildcards), use variables (type $variable_name in the prompt and it's replaced with its value), prepend and append text to each scene's prompt with Prefix and Postfix, and split scenes on timeline automatically with Cut words in your prompt.
 - **Advanced prompt enhancement:** a language model rewrites each prompt, can look at the scene's picture or the last frame of the previous scene, and keeps one running conversation across your scenes, with long ones summarised automatically. Chat with it, leave comments on its rewrites, pass it your ratings, and keep Notes it can edit itself. Every instruction it is given is editable, with macros such as `[[PREVIOUS_MODEL_OUTPUT]]` and `[[LAST_USER_COMMENT]]` that fill in from your conversation. For the Enhancer and the Helper, the recommended models are Ternary-Bonsai (currently by far the best for both) and Gemma 4.
 - **Projects:** switch between different pipelines in one click.
-- **Presets:** you don't have to wire all nodes manually - built-in presets save you time on generic tasks.
+- **Presets:** built-in starting points save you time on generic tasks.
 - **Controls:** fast access to sampler settings, project settings and customizable picker wheel - what's most used is most accessible.
 - **Features:** lots of operations such as upscaling, interpolation, inference speedup techniques, mixed precision - already built-in or can be activated and installed within 3 clicks.
 - **Designed to tend to your taste:** rate resulting videos and compatible features will react according to your ratings, gradually changing outputs according to your preferences.
 
-FunUI opens at `ComfyUI's host:port/fun/` in your browser after you start ComfyUI, e.g. `127.0.0.1:8888/fun` (the port depends on how you start ComfyUI).
+FunUI opens in your browser at `127.0.0.1:8189/fun/`. It finds its backend on its own: on the same machine, or on another one over SSH.
 
 ## A look around
 
@@ -55,7 +55,7 @@ The Project Setup Wizard picks your look, names the project and loads the pipeli
 
 ### Pipeline as cards, not a graph
 
-Pick a file in each card, swap or add nodes, import a ComfyUI workflow. FunUI says when every slot is filled and names the first thing missing when it is not.
+Each model comes as a few fixed stations: model, prompt, size, sampling. Pick a file in each card and add features on top. FunUI says when everything is filled and names the first thing missing when it is not.
 
 <p align="center"><img src="docs/images/pipeline.jpg" alt="Models and Pipeline" width="900"></p>
 
@@ -92,15 +92,29 @@ Teach the model your style from your own media and results you rated. Pick the d
 
 ## Installation
 
-With git, inside your `ComfyUI/custom_nodes` directory:
+Quickly install FunUI based on your desired workflow:
 
-`git clone https://github.com/digital-garbage/FunUI && cd FunUI && pip install -r requirements.txt`
+Full bundle (UI+backend), both run on the same machine:
+
+```
+curl -fsSL https://raw.githubusercontent.com/digital-garbage/FunUI/main/install.sh | bash -s -- bundle
+```
+
+UI only (e.g. for thin clients) - access the backend via SSH:
+
+```
+curl -fsSL https://raw.githubusercontent.com/digital-garbage/FunUI/main/install.sh | bash -s -- ui
+```
+
+Backend only (e.g. for rental instances/remote machines) - accessed via SSH:
+
+```
+curl -fsSL https://raw.githubusercontent.com/digital-garbage/FunUI/main/install.sh | bash -s -- backend
+```
+
+Then start the app with `funui`. Running the same line again updates FunUI. Linux and macOS; it needs Python 3.10 or newer, git, and ffmpeg for videos. Models go in `~/FunUI-data/models`, and models already in a ComfyUI install are found and used where they are.
 
 Check Settings > About FunUI after installing to see which version you have.
-
-## Dependencies
-
-FunUI uses your existing ComfyUI/PyTorch install. Optional dependencies install from terminal: `pip install -r requirements.txt` inside FunUI folder.
 
 ## Models
 
