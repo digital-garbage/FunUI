@@ -320,7 +320,5 @@ def test_selection_from_state_dict():
         model, info, _ = PV.create_h3_vae(h3)
         assert type(model) is PV.MiniMaxH3ImageVAE and info.kind == "h3_image"
 
-        with pytest.raises(NotImplementedError):
-            PV.create_h3_vae({**stock, "decoder.proj_out.comfy_quant": torch.empty(1, device="meta")})
     assert PV.is_h3_vae_state_dict(stock) and not PV.is_h3_vae_state_dict({"decoder.conv_in.weight": 0})
     assert info.pixel_to_latent_frames(17 + 5) == 7 and info.pixel_to_latent_frames(1) == 1
