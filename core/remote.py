@@ -180,16 +180,12 @@ def connect_sync(login: ssh.Login, token: int | None = None) -> None:
                                   "so it cannot copy itself there. Install FunUI there with Git, then connect again.")
         if not comfy.folder:
             raise ssh.RemoteError("ComfyUI answers there, but its folder could not be found, so FunUI cannot be placed in it.")
+        _require_idle(fwd.local_port)                                  # before anything there is touched: placing FunUI there can end with a restart
         funui_dir = ssh.find_funui(client, comfy.folder)
         funui_dir, changed = ssh.bring_funui_here(client, comfy.folder, funui_dir, url, branch, _say)
         if changed or health.get("version") != here["version"]:        # files already in place can still be running as the old version; a requirements install that failed last time is tried again
             ssh.install_requirements(client, funui_dir, comfy.exe, _say)
-            queue = ssh.http_get_json(fwd.local_port, "/queue")        # asked again now, just before the restart: the copying above takes minutes
-            if queue is None:
-                queue = ssh.http_get_json(fwd.local_port, "/queue")
-            if queue is None or queue.get("queue_running"):            # a restart ends what it is making; not knowing is not "idle"
-                raise ssh.RemoteError("ComfyUI on the remote machine is " + ("generating right now" if queue else "not telling whether it is generating")
-                                      + ", and FunUI has to restart it to finish placing itself there. Connect again when it is idle.")
+            _require_idle(fwd.local_port)                             # asked again now, just before the restart: the copying above takes minutes
             ssh.restart_comfy(client, comfy, _say)
             _say("Checking FunUI on the remote machine")
             deadline = time.time() + 90
@@ -212,6 +208,20 @@ def connect_sync(login: ssh.Login, token: int | None = None) -> None:
     Conn.mirrored = {m.get("id") for m in held.get("media", []) if isinstance(m, dict)}
     Conn.comfy, Conn.login = comfy, login
     _save_login(login)
+
+
+def _require_idle(port: int) -> None:
+    """Refuse while ComfyUI there makes or holds work: a restart ends the running job and empties the queue, which lives in memory.
+    An answer that cannot be read is not "idle"."""
+    queue = ssh.http_get_json(port, "/queue")
+    if not isinstance(queue, dict):
+        queue = ssh.http_get_json(port, "/queue")
+    if not isinstance(queue, dict) or "queue_running" not in queue:
+        raise ssh.RemoteError("ComfyUI on the remote machine is not telling whether it is generating, and FunUI may have to restart it to be placed there. "
+                              "Connect again when it is idle.")
+    if queue.get("queue_running") or queue.get("queue_pending"):
+        raise ssh.RemoteError("ComfyUI on the remote machine is generating or has prompts waiting, and FunUI may have to restart it to be placed there, "
+                              "which ends them. Connect again when it is idle.")
 
 
 async def connect(login: ssh.Login) -> None:

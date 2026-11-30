@@ -129,7 +129,9 @@ class FakeRemote:
         async def queue(_):
             if getattr(self, "queue_status", 200) != 200:
                 return web.json_response({}, status=self.queue_status)
-            return web.json_response({"queue_running": [[0, "p"]] if self.busy else [], "queue_pending": []})
+            if getattr(self, "queue_body", None) is not None:
+                return web.json_response(self.queue_body)
+            return web.json_response({"queue_running": [[0, "p"]] if self.busy else [], "queue_pending": [[1, "q"]] if getattr(self, "waiting", False) else []})
 
         @r.get(P + "/api/health")
         async def health(_):
@@ -854,7 +856,7 @@ def test_a_remote_that_is_generating_is_not_restarted_to_place_funui_there():
             await remote.connect(ssh.Login("127.0.0.1", sshd.port, "root", password="pw"))
             assert remote.Conn.state != "on" and "generating" in remote.Conn.message
             joined = "\n".join(sshd.commands)
-            assert "setsid" not in joined and "kill " not in joined          # whatever was copied, ComfyUI itself was left alone
+            assert not any(w in joined for w in ("setsid", "kill ", "git clone", "git -C", "pip install"))          # nothing there was touched
         finally:
             remote._git_here = orig
             sshd.stop()
@@ -907,3 +909,38 @@ def test_a_remote_that_will_not_say_whether_it_is_generating_is_not_restarted():
             await far.close()
 
     run(go())
+
+
+def test_prompts_waiting_or_an_answer_without_a_queue_also_keep_a_remote_from_being_touched():
+    for attr, value in (("waiting", True), ("queue_body", {})):
+        fake = FakeRemote(version=None)
+        setattr(fake, attr, value)
+        state = {}
+
+        def answer(cmd, state=state):
+            if "system_stats" in cmd and "for p in" in cmd:
+                return f"{state['port']}\n"
+            if cmd.startswith("ss -ltnp"):
+                return "4242\n"
+            if "readlink /proc/4242/exe" in cmd:
+                return "/venv/bin/python\n/srv/comfy\n"
+            if "command -v" in cmd:
+                return "/venv/bin/python\n"
+            if cmd.startswith("cat /proc/4242/cmdline"):
+                return b"/venv/bin/python\0main.py\0--listen\0"
+            return ""
+
+        async def go(fake=fake, state=state, answer=answer):
+            far = TestServer(fake.app())
+            await far.start_server()
+            state["port"] = far.port
+            sshd = SshServer(answer)
+            try:
+                await remote.connect(ssh.Login("127.0.0.1", sshd.port, "root", password="pw"))
+                assert remote.Conn.state != "on"
+                assert not any(w in "\n".join(sshd.commands) for w in ("setsid", "kill ", "git clone", "pip install"))
+            finally:
+                sshd.stop()
+                await far.close()
+
+        run(go())

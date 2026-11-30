@@ -990,3 +990,18 @@ test("an edit that is in flight when another project opens says it was not made"
   assert.ok(PS.saveNotes().some((n) => /another project was opened/.test(n)), "the dropped edit is told as not made");
   await adopting;
 });
+
+test("an edit still queued when another project opens is dropped and says so, whether the new project is saved or fresh", async () => {
+  for (const fresh of [false, true]) {
+    const posts = [];
+    const PS = load(posts, { delay: 40 });
+    await PS.ensureLoaded();
+    const first = PS.save({ inputs: { gen: { steps: 4 } } });
+    await new Promise((r) => setTimeout(r, 5));
+    const queued = PS.save({ inputs: { gen: { steps: 7 } } });
+    const adopting = fresh ? PS.adopt([], [], {}, false, true) : PS.adopt([{ id: "model", node: "Loader", inputs: { file: "x" } }]);
+    await Promise.all([first, queued, adopting]);
+    assert.ok(!posts.some((b) => b.inputs && b.inputs.gen && b.inputs.gen.steps === 7), "the queued edit was not written into the new project");
+    assert.ok(PS.saveNotes().some((n) => /another project was opened/.test(n)), `the drop is told (fresh: ${fresh})`);
+  }
+});
