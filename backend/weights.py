@@ -11,6 +11,7 @@ import json
 import os
 import struct
 import threading
+import warnings
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
@@ -117,7 +118,15 @@ def mapped(path, prefix: str = "") -> Dict[str, torch.Tensor]:
         size = os.fstat(f.fileno()).st_size
         if not size:
             raise WeightsError(f"{path} is empty.")
-        mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_COPY)
+        if hasattr(mmap, "MAP_NORESERVE"):
+            # private and writable, without reserving memory for copies that never happen: a
+            # file bigger than the machine's memory maps fine, and a stray write stays private
+            mm = mmap.mmap(f.fileno(), 0, flags=mmap.MAP_PRIVATE | mmap.MAP_NORESERVE,
+                           prot=mmap.PROT_READ | mmap.PROT_WRITE)
+        else:
+            # Windows reserves page-file room for a whole copy-on-write view, so a big model
+            # would not map at all; read-only it is, and nothing in FunUI writes into weights
+            mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
     out = {}
     for key, info in tensors.items():
         if not key.startswith(prefix):
@@ -135,7 +144,9 @@ def mapped(path, prefix: str = "") -> Dict[str, torch.Tensor]:
         if a == b:
             out[key[len(prefix):]] = torch.empty(shape, dtype=dtype)
             continue
-        flat = torch.frombuffer(mm, dtype=torch.uint8, count=b - a, offset=start + a)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")          # torch warns about a read-only buffer (Windows)
+            flat = torch.frombuffer(mm, dtype=torch.uint8, count=b - a, offset=start + a)
         out[key[len(prefix):]] = flat.view(dtype).reshape(shape)
     return out
 
