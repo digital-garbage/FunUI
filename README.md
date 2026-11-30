@@ -1,5 +1,7 @@
 # FunUI (formerly FunPack)
 
+<p align="center"><img src="docs/images/studio.jpg" alt="FunUI studio: preview, scene settings and a six-clip timeline" width="900"></p>
+
 **Welcome to FunUI repository - an open-source video generation and editing studio.**
 
 <p align="left">
@@ -45,8 +47,6 @@ Paste the line into a terminal (Terminal on macOS, any terminal on Linux) and pr
 Running the same install line again updates FunUI. It works on Linux and macOS. If git, Python 3.10+, ffmpeg or ssh is missing, the installer offers to install it with the system's package manager (on macOS, with Homebrew). Models go in `~/FunUI-data/models`; models already in a ComfyUI install are found and used where they are.
 
 Check Settings > About FunUI after installing to see which version you have.
-
-<p align="center"><img src="docs/images/studio.jpg" alt="FunUI studio: preview, scene settings and a six-clip timeline" width="900"></p>
 
 ## What's FunUI?
 
