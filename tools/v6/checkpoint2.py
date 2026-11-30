@@ -61,6 +61,8 @@ def comfy_engine(a, files, seed, nudge):
     clip = comfy.sd.load_text_encoder_state_dicts([mapped(files["text_encoder"])], clip_type=comfy.sd.CLIPType.MINIMAX)
     tokens = clip.tokenize(PROMPT)
     cond = clip.encode_from_tokens_scheduled(tokens)
+    if not nudge:
+        torch.save({"embeds": cond[0][0].cpu(), "tags": cond[0][1].get("minimax_token_tags")}, Path(a.out) / "comfy-cond.pt")
     times["text"] = time.time() - t
     if nudge:
         cond = [[c[0] * (1 + 1e-7), c[1]] for c in cond]
@@ -149,7 +151,23 @@ def funui_engine(a, files, seed):
         return pixels, sound
 
     h3.H3.denoise, h3.H3.decode = denoise, decode
-    h3.H3.encode = lambda self, p: timed("text", real_encode)(self, p)
+    if a.engine == "funui-comfycond":
+        # ComfyUI's own text embedding into FunUI's denoiser: separates text encoder from denoiser differences
+        saved = torch.load(Path(a.out) / "comfy-cond.pt")
+
+        def encode(self, p):
+            own = timed("text", real_encode)(self, p)
+            tags = saved["tags"] if saved["tags"] is not None else own.token_tags
+            captured["text_diff"] = {"shape_own": list(own.embeds.shape), "shape_comfy": list(saved["embeds"].shape),
+                                     "tags_equal": bool(torch.equal(own.token_tags.cpu().reshape(-1), tags.cpu().reshape(-1)))}
+            if own.embeds.shape[-2:] == saved["embeds"].shape[-2:]:
+                d = (own.embeds.float().cpu().reshape(saved["embeds"].shape) - saved["embeds"].float()).abs()
+                captured["text_diff"].update(mean=d.mean().item(), max=d.max().item(), scale=saved["embeds"].float().abs().mean().item())
+            return type(own)(saved["embeds"].float().reshape(-1, *own.embeds.shape[-1:]).reshape(*own.embeds.shape[:-2], -1, own.embeds.shape[-1]),
+                             tags.reshape(-1).to(own.token_tags.device))
+        h3.H3.encode = encode
+    else:
+        h3.H3.encode = lambda self, p: timed("text", real_encode)(self, p)
     h3.H3.__init__ = lambda self, *x, **k: timed("load", real_init)(self, *x, **k)
     manifest = {"manifest_version": 1, "backend_version": "6.0.0-dev",
                 "model": {"family": "h3", "mode": "baseline",
@@ -228,9 +246,9 @@ def run_one(a):
         extra = {}
     else:
         cap, times, peak, results, memory = funui_engine(a, files, seed)
-        torch.save({"video": cap["video"], "audio": cap["audio"]}, out / f"funui-{seed}.pt")
-        save_clip(out / f"funui-{seed}.mp4", cap["pixels"], cap["sound"], cap["rate"], "funui")
-        extra = {"memory_report": memory}
+        torch.save({"video": cap["video"], "audio": cap["audio"]}, out / f"{a.engine}-{seed}.pt")
+        save_clip(out / f"{a.engine}-{seed}.mp4", cap["pixels"], cap["sound"], cap["rate"], "funui")
+        extra = {"memory_report": memory, **({"text_diff": cap["text_diff"]} if "text_diff" in cap else {})}
     extra.update(watch.done())
     (out / f"{a.engine}-{seed}.json").write_text(json.dumps({"times": times, "peak_allocated_sampling_gb": peak / 2**30, **extra}, indent=1, default=str))
 
@@ -245,6 +263,8 @@ def main():
     p.add_argument("--length", type=int, default=124)
     p.add_argument("--seeds", default="1,2")
     p.add_argument("--device", default="cuda")
+    p.add_argument("--engines", default="comfy,funui,comfy-nudge,comfy-again",
+                   help="also: funui-comfycond (FunUI's denoiser on ComfyUI's text embedding; needs comfy first)")
     p.add_argument("--engine", default="")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--files", default="")
@@ -260,7 +280,7 @@ def main():
         raise SystemExit("Not all four H3 files were found; see the list above.")
     summary = {"files": files, "settings": vars(a), "runs": {}}
     for seed in [int(s) for s in a.seeds.split(",")]:
-        for engine in ("comfy", "funui", "comfy-nudge", "comfy-again"):
+        for engine in a.engines.split(","):
             print(f"seed {seed}: {engine} ...", flush=True)
             cmd = [sys.executable, __file__, "--comfy", a.comfy, "--out", a.out, "--steps", str(a.steps),
                    "--width", str(a.width), "--height", str(a.height), "--length", str(a.length), "--device", a.device,
@@ -272,10 +292,11 @@ def main():
             summary["runs"][f"{engine}-{seed}"] = json.loads((out / f"{engine}-{seed}.json").read_text())
         import torch
         try:
-            c, f, n, r = (torch.load(out / f"{e}-{seed}.pt") for e in ("comfy", "funui", "comfy-nudge", "comfy-again"))
+            got = {e: torch.load(out / f"{e}-{seed}.pt") for e in a.engines.split(",") if (out / f"{e}-{seed}.pt").exists()}
+            c = got["comfy"]
             diff = lambda x, y, k: {"mean": (x[k].float() - y[k].float()).abs().mean().item(),
                                     "max": (x[k].float() - y[k].float()).abs().max().item()}
-            summary["runs"][f"compare-{seed}"] = {k: {"funui_vs_comfy": diff(c, f, k), "comfy_vs_nudged_comfy": diff(c, n, k), "comfy_vs_comfy_again": diff(c, r, k),
+            summary["runs"][f"compare-{seed}"] = {k: {**{f"{e}_vs_comfy": diff(c, x, k) for e, x in got.items() if e != "comfy"},
                                                       "scale": c[k].float().abs().mean().item()} for k in ("video", "audio")}
         except Exception as exc:
             summary["runs"][f"compare-{seed}"] = {"error": str(exc)}
