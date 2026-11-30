@@ -314,6 +314,29 @@ class Server:
         asyncio.get_running_loop().call_later(0.3, self._do_restart)
         return web.json_response({"restarting": True, "mode": body["mode"], "temp_files_removed": cleaned}, status=202)
 
+    async def stop(self, request):
+        """Stop the backend. Refused while anything runs or waits, unless the person chose to drop the queue."""
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        drop = isinstance(body, dict) and body.get("drop_queue") is True
+        busy = self._busy_now()
+        if (busy["running"] or busy["waiting"]) and not drop:
+            return web.json_response({"error": "Jobs are running or waiting. Let them finish, or choose to drop them.",
+                                      **busy}, status=409)
+        self.queue.paused = "The backend is stopping."
+        if drop and not await asyncio.to_thread(self.queue.drop_all):
+            self.queue.paused = ""
+            return web.json_response({"error": "A running job did not stop, so the backend did not stop."}, status=409)
+        self._broadcast({"type": "stopping"})
+        asyncio.get_running_loop().call_later(0.3, self._do_stop)
+        return web.json_response({"stopping": True}, status=202)
+
+    def _do_stop(self) -> None:
+        self.queue.stop()
+        os._exit(0)                               # 0, not the restart code: a client that started us lets us go
+
     def _do_restart(self) -> None:
         self.queue.stop()
         try:
@@ -343,6 +366,7 @@ class Server:
         r.add_patch("/api/queue", self.queue_patch)
         r.add_get("/api/events", self.events)
         r.add_post("/api/restart", self.restart)
+        r.add_post("/api/stop", self.stop)
         r.add_get("/fun/", self.page)
         async def to_page(request):
             raise web.HTTPFound("/fun/")

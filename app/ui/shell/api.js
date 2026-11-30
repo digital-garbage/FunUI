@@ -232,6 +232,8 @@ export const api = {
   backendConnect: (target) => call("POST", "/api/backend", target),
   backendDisconnect: () => call("DELETE", "/api/backend"),
   backendSearch: () => call("POST", "/api/backend/search"),
+  backendStop: (dropQueue = false) => call("POST", "/api/backend/stop", { drop_queue: dropQueue }),
+  quit: () => call("POST", "/api/quit"),
   requirements: () => call("POST", "/api/requirements"),
   torchSwap: () => call("POST", "/api/torch/cuda13"),
   torchSwapState: () => call("GET", "/api/torch/cuda13"),

@@ -345,3 +345,21 @@ def test_a_model_added_after_start_is_hashed_on_rescan(tmp_path):
         return None
 
     assert run(server, body)
+
+
+def test_stop_is_refused_while_jobs_wait_unless_they_are_dropped(tmp_path, monkeypatch):
+    server = make(tmp_path)
+    stopped = []
+    monkeypatch.setattr(server, "_do_stop", lambda: stopped.append(True))
+    monkeypatch.setattr(server, "_busy_now", lambda: {"running": ["j"], "waiting": []})
+
+    async def body(client):
+        refused = await client.post("/api/stop", json={})
+        assert refused.status == 409 and "running" in (await refused.json())["error"]
+        monkeypatch.setattr(server, "_busy_now", lambda: {"running": [], "waiting": []})
+        ok = await client.post("/api/stop", json={})
+        assert ok.status == 202
+        await asyncio.sleep(0.5)
+
+    run(server, body)
+    assert stopped == [True]
