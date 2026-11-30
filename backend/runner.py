@@ -192,9 +192,9 @@ class Runner:
         ctx = JobContext(job.id, self.memory, self.device, self.dtype(manifest), control, self.library, self.assets, self.cache,
                          hooks=hooks, stations=stations, extras=self.extras)
         hooks.state.device, hooks.state.dtype = self.device, ctx.dtype
-        self.memory.new_job()
         try:
             with self.exclusive, torch.inference_mode():
+                self.memory.new_job()                  # inside the lock: a queued job must not reset the report of a training run that holds the card
                 results = model_server.run(manifest, ctx)
             skipped = [f"{s}:{m}" for s, m, _fn, _v in stations.steps if f"{s}:{m}" not in stations.done]
             if skipped:
