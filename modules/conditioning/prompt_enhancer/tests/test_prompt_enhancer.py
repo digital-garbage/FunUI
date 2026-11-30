@@ -1218,3 +1218,22 @@ def test_a_chat_reply_keeps_a_closing_note_paragraph():
     from .. import enhance as en
     text = "Done, scene 2 is 8 seconds now.\n\nNote: scene 3 still has the fox."
     assert en.clean(text, notes=False) == text and en.clean(text) == "Done, scene 2 is 8 seconds now."
+
+
+def test_a_history_file_that_cannot_be_read_is_set_aside_not_written_over(monkeypatch):
+    import collections
+    from .. import history
+    history.FILE.write_text('{"runs": []}')
+    real = type(history.FILE).read_text
+    calls = {"n": 0}
+
+    def flaky(self, *a, **k):
+        if self == history.FILE and calls["n"] == 0:
+            calls["n"] += 1
+            raise OSError("input/output error")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(type(history.FILE), "read_text", flaky)
+    history.load(collections.deque(), collections.OrderedDict(), 4)
+    assert not history.FILE.exists() and history.FILE.with_name(history.FILE.name + ".unread").exists()
+    history.FILE.with_name(history.FILE.name + ".unread").unlink()
