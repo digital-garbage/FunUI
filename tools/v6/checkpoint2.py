@@ -48,6 +48,11 @@ def find_files(comfy: Path) -> dict:
 def comfy_engine(a, files, seed, nudge):
     import torch
     sys.argv = [sys.argv[0]] + (["--cpu"] if a.device == "cpu" else [])
+    if a.vram_limit:
+        # a smaller card: ComfyUI keeps the rest of this one free, and PyTorch refuses to go past the limit
+        total = torch.cuda.get_device_properties(0).total_memory / 2**30
+        sys.argv += ["--reserve-vram", f"{total - a.vram_limit:.2f}"]
+        torch.cuda.set_per_process_memory_fraction(a.vram_limit / total)
     sys.path.insert(0, a.comfy)
     sys.path.insert(1, str(REPO))
     from backend.weights import mapped, header
@@ -120,6 +125,13 @@ def funui_engine(a, files, seed):
         shas[part] = lib.hash(f)
     assets = Assets(root)
     runner = Runner(lib, assets, a.device)
+    if a.vram_limit:
+        total = torch.cuda.get_device_properties(0).total_memory
+        limit = int(a.vram_limit * 2**30)
+        torch.cuda.set_per_process_memory_fraction(limit / total)
+        # what the memory manager sees as free on the smaller card: the limit less what PyTorch holds, and never
+        # more than the real card has free
+        runner.memory.free_bytes = lambda d: min(torch.cuda.mem_get_info(d)[0], limit - torch.cuda.memory_reserved(d))
     gpu = a.device != "cpu" 
     captured, times, marks = {}, {}, {}
     real_denoise, real_encode, real_decode, real_init = h3.H3.denoise, h3.H3.encode, h3.H3.decode, h3.H3.__init__
@@ -263,6 +275,7 @@ def main():
     p.add_argument("--length", type=int, default=124)
     p.add_argument("--seeds", default="1,2")
     p.add_argument("--device", default="cuda")
+    p.add_argument("--vram-limit", type=float, default=0, help="act as a card with this many GiB")
     p.add_argument("--engines", default="comfy,funui,comfy-nudge,comfy-again",
                    help="also: funui-comfycond (FunUI's denoiser on ComfyUI's text embedding; needs comfy first)")
     p.add_argument("--engine", default="")
@@ -283,7 +296,7 @@ def main():
         for engine in a.engines.split(","):
             print(f"seed {seed}: {engine} ...", flush=True)
             cmd = [sys.executable, __file__, "--comfy", a.comfy, "--out", a.out, "--steps", str(a.steps),
-                   "--width", str(a.width), "--height", str(a.height), "--length", str(a.length), "--device", a.device,
+                   "--width", str(a.width), "--height", str(a.height), "--length", str(a.length), "--device", a.device, "--vram-limit", str(a.vram_limit),
                    "--engine", engine, "--seed", str(seed), "--files", json.dumps(files)]
             r = subprocess.run(cmd, cwd=str(REPO), env=dict(os.environ, PYTHONPATH=str(REPO)))
             if r.returncode != 0:
