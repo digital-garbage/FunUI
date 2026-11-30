@@ -55,10 +55,13 @@ class ModuleRun:
     model: Any = None
     values: Dict[str, Any] = field(default_factory=dict)    # the station's job values, which a module may read and set
     notes: List[str] = field(default_factory=list)
+    sink: Any = None                                         # where notes go for the job, also from hooks later in the run
 
     def note(self, text: str) -> None:
-        """A line for the job's log: what the module did, or why it did less than asked."""
+        """A line for the job's log: what the module did, or why it did less than asked. Hooks may note too."""
         self.notes.append(text)
+        if self.sink is not None:
+            self.sink(text)
         log.info("%s: %s", self.id, text)
 
 
@@ -89,12 +92,13 @@ class Stations:
         for at, module_id, fn, settings in self.steps:
             if at != station:
                 continue
+            title = self.titles.get(module_id, module_id)
             run = ModuleRun(module_id, settings, hooks, ctx, model=values.get("model"),
-                            values=values.get("values") if values.get("values") is not None else {})
+                            values=values.get("values") if values.get("values") is not None else {},
+                            sink=lambda text, title=title: self.notes.append(f"{title}: {text}"))
             try:
                 fn(run)
             except (ValueError, FileNotFoundError) as exc:
                 from .jobs import JobFailed
                 raise JobFailed(str(exc), stage=station, module=module_id) from None
-            self.notes.extend(f"{self.titles.get(module_id, module_id)}: {n}" for n in run.notes)
             self.done.append(f"{station}:{module_id}")
