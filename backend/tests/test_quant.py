@@ -124,3 +124,18 @@ def test_mapped_weights_read_from_the_file_and_refuse_damage(tmp_path):
     (tmp_path / "bad.safetensors").write_bytes(raw[:8] + head + raw[8 + n:])
     with pytest.raises(WeightsError):
         mapped(tmp_path / "bad.safetensors")
+
+
+def test_full_precision_keeps_int8_layer_inputs_in_float():
+    """A text encoder (ComfyUI loads those with full-precision matmuls) reads int8 weights but keeps float inputs."""
+    w, q, scale = make()
+    state = {"0.weight": q, "0.weight_scale": scale, "0.bias": torch.zeros(48),
+             "0.comfy_quant": torch.tensor(list(b'{"format": "int8_tensorwise", "convrot": true, "convrot_groupsize": 256}'), dtype=torch.uint8)}
+    for full in (False, True):
+        model = torch.nn.Sequential(torch.nn.Linear(512, 48))
+        rest = install_quantized(model, dict(state), full_precision=full)
+        model.load_state_dict(rest, strict=True)
+        assert model[0].exact_input is full
+    x = torch.randn(3, 512) * 3
+    ref = torch.nn.functional.linear(model[0].rotate(x), model[0].weight.float()) * model[0].weight_scale.reshape(-1)
+    assert torch.allclose(model[0](x), ref, atol=1e-5)

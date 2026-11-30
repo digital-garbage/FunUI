@@ -746,6 +746,6 @@ def build_text_encoder(sd, device=None, dtype=None, deepstack_visual_indexes=Non
         model = H3TextEncoder(cfg, dtype=dtype)
     if any(k.endswith(".comfy_quant") for k in sd):
         from backend.quant import install_quantized
-        sd = install_quantized(model, sd, device="meta")
+        sd = install_quantized(model, sd, device="meta", full_precision=True)   # as ComfyUI runs text encoders
     load_h3_state_dict(model, {k: v.to(device) if device is not None else v for k, v in sd.items()})
     return model.eval()

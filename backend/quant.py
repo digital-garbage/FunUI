@@ -213,8 +213,12 @@ def _parent(model: nn.Module, path: str):
     return model, last
 
 
-def install_quantized(model: nn.Module, state: Dict[str, torch.Tensor], device=None) -> Dict[str, torch.Tensor]:
+def install_quantized(model: nn.Module, state: Dict[str, torch.Tensor], device=None,
+                      full_precision: bool = False) -> Dict[str, torch.Tensor]:
     """Swap every Linear the state dict says is quantized for its quantized twin.
+
+    `full_precision` keeps the inputs of int8 layers in float (the weights are still read as int8), as ComfyUI
+    runs its text encoders; the default cuts inputs to int8 too, as it runs a denoiser.
 
     Returns the state dict to load strictly: the `comfy_quant` tags are read and dropped.
     A format FunUI does not know is refused by name, never run as plain weights. New layers are made on
@@ -241,6 +245,7 @@ def install_quantized(model: nn.Module, state: Dict[str, torch.Tensor], device=N
             group = int(tag.get("convrot_groupsize", 256)) if tag.get("convrot") else 0
             new = Int8RotLinear(old.in_features, old.out_features, old.bias is not None, group,
                                 bias_dtype=old.bias.dtype if old.bias is not None else torch.float32, device=where)
+            new.exact_input = full_precision
             _row_scale(out, layer, old.out_features)
         elif fmt == "nvfp4":
             new = NVFP4Linear(old.in_features, old.out_features, old.bias is not None,
