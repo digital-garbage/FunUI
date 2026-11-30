@@ -74,7 +74,7 @@ def _serve(make_app, host: str, port: int) -> None:
     from aiohttp import web
     for attempt in range(40):
         try:
-            web.run_app(make_app(), host=host, port=port, print=None)
+            web.run_app(make_app(), host=host, port=port, print=None, access_log=None)
             return
         except OSError as exc:
             if exc.errno not in (98, 48, 10048):                    # address in use (Linux, macOS, Windows)

@@ -125,6 +125,8 @@ class Server:
         self.key = load_key(state)
         self.backend_version = backend_version
         self.always_key = always_key
+        self.installing = set()               # add-ons being installed now
+        self.addon_restart = False            # an add-on changed: a restart makes it count
         self.restart_fn = restart_fn          # replaces this process with a fresh one; set by __main__
         self.sockets: Set[web.WebSocketResponse] = set()
         self.loop: Optional[asyncio.AbstractEventLoop] = None
@@ -224,6 +226,72 @@ class Server:
                           "weights": ["stored"] + (["mxfp8"] if mxfp8_fast(self.runner.device) else [])},
             "models": self.library.listing(),
         })
+
+    # --- add-ons: optional packages a feature needs, installed from the app -------------------------------------
+
+    def addons_view(self) -> list:
+        from core import addons
+        out = addons.listing()
+        for a in out:
+            if a["id"] in self.installing:
+                a["state"], a["installing"] = "pending", True
+        return out
+
+    async def addons_get(self, request):
+        return web.json_response({"addons": await asyncio.to_thread(self.addons_view), "restart_needed": self.addon_restart})
+
+    async def addons_set(self, request):
+        """{"id", "enabled"}: switching one on installs it now, in the background, and the server restarts once it is in
+        (when nothing runs); the page watches the listing."""
+        from core import addons
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        aid = body.get("id") if isinstance(body, dict) else None
+        on = body.get("enabled") if isinstance(body, dict) else None
+        if not isinstance(aid, str) or not isinstance(on, bool):
+            return web.json_response({"detail": "Say which add-on, and true or false."}, status=400)
+        if not await asyncio.to_thread(addons.set_wanted, aid, on):
+            return web.json_response({"detail": f"This backend does not offer {aid} (the NVIDIA add-ons need an RTX card)."}, status=400)
+        if on:
+            self._install_addon(aid)
+        else:
+            self.addon_restart = True                 # a feature switched off leaves the next start
+        return web.json_response({"addons": await asyncio.to_thread(self.addons_view), "restart_needed": self.addon_restart})
+
+    def _install_addon(self, aid: str) -> None:
+        import importlib
+        import threading
+        from core import addons, update
+        a = addons._BY_ID[aid]
+        if aid in self.installing or addons._present(a):
+            self.addon_restart = True
+            return
+        self.installing.add(aid)
+
+        def work():
+            try:
+                result = update.install_lines(a["requires"], upgrade=tuple(a.get("floors") or ()))
+                importlib.invalidate_caches()
+                if not addons._present(a):
+                    with addons._lock:
+                        data = addons._read() or {}
+                        failed = dict(data.get("failed") or {})
+                        failed[aid] = (result.get("detail") or "the install did not finish")[-400:]
+                        addons._write({"wanted": data.get("wanted", []), "failed": failed})
+                else:
+                    self.addon_restart = True
+                    busy = self._busy_now()
+                    if self.restart_fn is not None and not (busy["running"] or busy["waiting"]):
+                        self.queue.paused = "The server is restarting to use a new add-on. Send the job again in a moment."
+                        self._do_restart()
+            except Exception as exc:  # noqa: BLE001 -- the reason is shown with the add-on
+                import logging
+                logging.getLogger(__name__).warning("add-on %s: %s", aid, exc)
+            finally:
+                self.installing.discard(aid)
+        threading.Thread(target=work, daemon=True, name=f"funui-addon-{aid}").start()
 
     async def log(self, request):
         """The end of this backend's own log (`?previous=1`: the run before)."""
@@ -463,6 +531,8 @@ class Server:
         r.add_get("/api/capabilities", self.capabilities)
         r.add_get("/api/system", self.system)
         r.add_get("/api/log", self.log)
+        r.add_get("/api/addons", self.addons_get)
+        r.add_post("/api/addons", self.addons_set)
         r.add_post("/api/models/rescan", self.models_rescan)
         r.add_route("HEAD", "/api/assets/{sha}", self.asset_head)
         r.add_get("/api/assets/{sha}", self.asset_get, allow_head=False)

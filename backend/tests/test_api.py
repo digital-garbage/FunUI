@@ -409,3 +409,18 @@ def test_the_backend_log_is_written_and_served(tmp_path, monkeypatch):
         assert prev["lines"] == ["old run"]
     run(srv, body)
     assert path.exists()
+
+
+def test_addons_are_listed_and_a_wrong_request_is_refused(tmp_path, monkeypatch):
+    from core import addons
+    monkeypatch.setattr(addons, "ADDONS_FILE" if hasattr(addons, "ADDONS_FILE") else "config", getattr(addons, "config"), raising=False)
+    srv = make(tmp_path)
+
+    async def body(client):
+        got = await (await client.get("/api/addons")).json()
+        assert "addons" in got and "restart_needed" in got
+        bad = await client.post("/api/addons", json={"id": "nope", "enabled": True})
+        assert bad.status == 400
+        worse = await client.post("/api/addons", json={"id": 3})
+        assert worse.status == 400
+    run(srv, body)

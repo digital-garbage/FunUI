@@ -40,4 +40,6 @@ def restart() -> None:
     else:
         cmds = [sys.executable] + sys_argv
     print("\n[FunUI] Restarting...\n", flush=True)
+    if "client" in " ".join(cmds[:3]) and "--no-browser" not in cmds:
+        cmds.append("--no-browser")      # the open page reloads itself; no second tab
     os.execv(sys.executable, cmds)

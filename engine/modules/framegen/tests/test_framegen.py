@@ -87,5 +87,5 @@ def test_the_server_leaves_out_a_module_it_cannot_run(monkeypatch):
     monkeypatch.setitem(sys.modules, "nvvfx", None)
     from backend import modules
     found = modules.feature_modules()
-    assert "framegen" not in found and "nvidia-vfx" in modules.UNAVAILABLE["framegen"]
+    assert "framegen" not in found and "add-on" in modules.UNAVAILABLE["framegen"]
     assert "sharpness" in found
