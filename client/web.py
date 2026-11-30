@@ -51,6 +51,17 @@ class Backend:
             except ValueError:
                 pass
 
+    def look_here(self) -> None:
+        """A quick look for a backend already running on this computer; starts nothing, reaches nothing remote."""
+        ports = [find.DEFAULT_PORT] + [p for p in self.memory.get().get("ports", []) if p != find.DEFAULT_PORT]
+        for port in ports:
+            session = find._running(port, 0.5)
+            if session is not None:
+                with self.lock:
+                    if self.session is None:
+                        self._set(session, "running", [f"Found a backend running on this computer (port {port})."])
+                return
+
     def connect(self, remote: dict, trust=None) -> None:
         session = find.reach(remote, self.state / "known_hosts", trust)
         with self.lock:
@@ -189,6 +200,18 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
         answer["queueable"] = answer["queueable"] and not refused
         return web.json_response(answer)
 
+    @table.post(P + "/api/git/restart")
+    async def _restart_backend(_req):
+        """Restart backend: the backend restarts itself; this app stays up and finds it again."""
+        session = backend.session
+        if session is None:
+            return web.json_response({"detail": NO_BACKEND}, status=409)
+        try:
+            await off(lambda: session.conn._json("POST", "/api/restart", {"mode": "keep"}, ok=(200, 202)))
+        except Exception as exc:  # noqa: BLE001  the backend's own sentence is the answer
+            return web.json_response({"detail": str(exc)}, status=409)
+        return web.json_response({"restarting": True, "restarted": True})
+
     @table.get(P + "/api/pipeline/presets")
     async def _presets(_req):
         return web.json_response({"presets": []})
@@ -291,11 +314,21 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
     core_routes.register(v5)
     app.add_routes(v5)
 
+    async def _watch():
+        # While none is connected, keep looking on this computer, so a backend started later is picked up on its own.
+        while True:
+            await asyncio.sleep(5)
+            if backend.session is None and backend.phase != "searching":
+                await off(backend.look_here)
+
     async def _start(_app):
         loop_box["loop"] = asyncio.get_running_loop()
         asyncio.get_running_loop().run_in_executor(None, backend.search)
+        loop_box["watch"] = asyncio.ensure_future(_watch())
 
     async def _stop(_app):
+        if loop_box.get("watch"):
+            loop_box["watch"].cancel()
         runs.close()
         backend.close()
 
