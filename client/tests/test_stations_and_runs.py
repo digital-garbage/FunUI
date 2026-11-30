@@ -307,3 +307,11 @@ def test_the_enhancer_is_the_station_the_screens_look_for_and_the_module_list_na
     listed = stations.ui_manifest(caps, local=("render",))
     assert [m["id"] for m in listed["modules"]] == ["conditioning_prompt_enhancer", "render"]
     assert stations.ui_manifest({})["modules"] == []
+
+
+def test_a_check_of_the_stations_alone_does_not_call_the_prompt_empty():
+    """The prompt is the scene's and goes in when a run is made: the editor's banner must not say it is missing."""
+    slots = stations.slots_for("h3", CAPS)
+    alone = stations.plan(slots, CAPS, scene_prompt=True)
+    assert "The prompt is empty." not in alone["incomplete"]
+    assert "The prompt is empty." in stations.plan(slots, CAPS)["incomplete"]

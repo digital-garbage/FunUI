@@ -138,12 +138,12 @@ def session_json(backend, path):
     return backend.session.conn._json("GET", path)
 
 
-def _pipeline_answer(slots, caps, backend=None) -> dict:
+def _pipeline_answer(slots, caps, backend=None, scene_prompt=False) -> dict:
     if not caps:
         why = backend.caps_error if backend is not None and backend.session is not None and backend.caps_error else ""
         return {"slots": slots, "refused": [], "incomplete": [f"The backend is connected but did not answer what it can do: {why}" if why else NO_BACKEND], "skipped": [], "notes": [],
                 "queueable": False, "prompt": None}
-    return stations.plan(stations.regroup(slots, caps), caps)
+    return stations.plan(stations.regroup(slots, caps), caps, scene_prompt)
 
 
 STREAMED = ("chat_stream", "chat_attach")          # module answers that are sent as they form (server-sent events)
@@ -258,7 +258,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
         caps = await off(_caps, backend)
         family = stations.default_family(caps) if caps else None
         slots = stations.slots_for(family, caps) if family else []
-        return web.json_response(_pipeline_answer(slots, caps, backend))
+        return web.json_response(_pipeline_answer(slots, caps, backend, scene_prompt=True))
 
     @table.post(P + "/api/pipeline")
     async def _pipeline_post(req):
@@ -285,7 +285,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
             if [s["node"] for s in fresh] != current or any(
                     set(a.get("inputs", {})) != set(b.get("inputs", {})) for a, b in zip(fresh, slots)):
                 slots = fresh                         # another model: its own stations, values carried where they fit
-        answer = _pipeline_answer(slots, caps, backend)
+        answer = _pipeline_answer(slots, caps, backend, scene_prompt="prompt" not in (body.get("inputs") or {}))
         answer["refused"] = refused + answer["refused"]
         answer["queueable"] = answer["queueable"] and not refused
         return web.json_response(answer)
