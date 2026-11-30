@@ -16,6 +16,8 @@ from .tunnel import Target
 
 
 def main(argv=None):
+    import os
+    os.environ.setdefault("FUNUI_NO_V5_MODULES", "1")
     from core.update import default_requirements
     default_requirements("ui")                  # Update installs this process's own list, never the other's
     p = argparse.ArgumentParser(prog="funui")

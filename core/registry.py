@@ -7,6 +7,7 @@ is absent and logged rather than taking the app down with it.
 
 import importlib
 import importlib.util
+import os
 import pkgutil
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -115,6 +116,8 @@ def scan(root: Optional[Path] = None, package: Optional[str] = None) -> Registry
         package = f"{prefix}.modules" if prefix else "modules"
     root = Path(root or config.MODULES_DIR)
     registry = Registry()
+    if os.environ.get("FUNUI_NO_V5_MODULES"):          # the v6 app runs no ComfyUI: v5's nodes cannot load and are not tried
+        return registry
 
     for feature in _feature_dirs(root):
         rel = feature.relative_to(root)
