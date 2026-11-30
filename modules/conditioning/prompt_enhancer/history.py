@@ -35,7 +35,7 @@ def load(runs, convos, keep):
             os.replace(FILE, kept)                     # the next save would write over a file that may be intact: it is set aside
             where = f"; the file was kept as {kept.name}"
         except OSError:
-            where = ""
+            where = "; the file could not be set aside either, so the next save replaces it"
         log.warning("FunUI Prompt enhancer", f"the chat history could not be read ({exc}){where}; it starts empty")
         return
     except ValueError as exc:
