@@ -457,8 +457,29 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
         render_routes(render, P + "/api/m/render", web)
     except Exception as exc:  # noqa: BLE001  the rest of the app works without it
         print(f"[Log] Warning: the preview and clip tools did not load -- {type(exc).__name__}: {exc}", flush=True)
+    modcalls = web.RouteTableDef()
+
+    @modcalls.route("*", P + "/api/m/{module}/{tail:.*}")
+    async def _module_call(req):
+        """A feature module's own screen calls (block map, enhancer chat, ...) are answered by the module on the backend."""
+        session = backend.session
+        if session is None or session.conn is None:
+            return web.json_response({"error": NO_BACKEND}, status=409)
+        path = f"/api/m/{req.match_info['module']}/{req.match_info['tail']}"
+        if req.query_string:
+            path += "?" + req.query_string
+        body = await req.read() if req.can_read_body else None
+        head = {"Content-Type": req.content_type} if body else None
+        try:
+            status, headers, data = await off(lambda: session.conn._request(req.method, path, body or None, head, timeout=300))
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"error": str(exc)}, status=502)
+        keep = {k: v for k, v in headers.items() if k.lower() in ("content-type", "content-disposition")}
+        return web.Response(status=status, body=data, headers=keep)
+
     app.add_routes(table)                   # first, so these win over any v5 route of the same name
     app.add_routes(render)
+    app.add_routes(modcalls)
     v5 = web.RouteTableDef()
     core_routes.register(v5)
     app.add_routes(v5)
