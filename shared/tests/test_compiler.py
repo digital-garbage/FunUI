@@ -1,0 +1,239 @@
+"""The plan compiler, on fixture projects and fixture modules: no model, no torch."""
+
+import copy
+
+import pytest
+
+from shared import manifest, vocab
+from shared.compiler import compile_plan
+from shared.contract import validate, validate_model
+
+H = "a" * 64
+
+
+def model(**over):
+    decl = {
+        "contract": vocab.CONTRACT_VERSION, "family": "sd15", "title": "SD 1.5",
+        "traits": ["unet"], "components": ["denoiser", "text_encoder", "vae"], "outputs": ["picture"],
+        "baseline": {"needs": ["prompt", "size"], "defaults": {"fps": 24}},
+        "modes": {"i2i": {"title": "Picture to picture", "adds": ["source_image"]}},
+    }
+    decl.update(over)
+    return validate_model(decl)
+
+
+def module(mid, station="sample", **over):
+    decl = {"contract": vocab.CONTRACT_VERSION, "id": mid, "title": mid.title(), "side": "server", "station": station}
+    decl.update(over)
+    return validate(decl)
+
+
+def switched(mid, station="sample", default=True, **over):
+    return module(mid, station, mount="generation.sampling", switch="enabled",
+                  settings={"enabled": {"type": "bool", "default": default, "label": "On"}}, **over)
+
+
+def project(**over):
+    p = {
+        "model": {"family": "sd15", "mode": "baseline",
+                  "files": {"denoiser": {"name": "m.safetensors", "sha256": H},
+                            "text_encoder": {"name": "m.safetensors", "sha256": H},
+                            "vae": {"name": "m.safetensors", "sha256": H}}},
+        "prompt": "a red bicycle", "size": {"width": 512, "height": 512, "length": 1, "fps": 24},
+        "seed": 7, "sampling": {"steps": 20, "sampler": "euler", "scheduler": "normal"},
+    }
+    p.update(over)
+    return p
+
+
+def server(modules=(), **over):
+    s = {"backend_version": "6.0.0-dev", "families": ["sd15"], "modules": list(modules), "providers": {}}
+    s.update(over)
+    return s
+
+
+MODELS = {"sd15": model()}
+
+
+def test_floor_alone_makes_a_valid_manifest():
+    plan = compile_plan(project(), [], MODELS, server())
+    assert plan.ok, plan.refusals
+    assert plan.steps == []
+    assert manifest.check(plan.manifest) == []
+    assert plan.manifest["outputs"] == ["picture"]
+
+
+def test_same_input_same_manifest_and_id():
+    a = compile_plan(project(), [switched("x")], MODELS, server(["x"]))
+    b = compile_plan(copy.deepcopy(project()), [switched("x")], MODELS, server(["x"]))
+    assert manifest.job_id(a.manifest) == manifest.job_id(b.manifest)
+
+
+@pytest.mark.parametrize("change, said", [
+    ({"model": {}}, "No model is picked"),
+    ({"prompt": "   "}, "prompt is empty"),
+    ({"size": {"width": 0, "height": 512, "length": 1}}, "width"),
+    ({"model": {"family": "nope"}}, "does not know"),
+])
+def test_missing_floor_input_refuses_and_names_it(change, said):
+    plan = compile_plan(project(**change), [], MODELS, server())
+    assert not plan.ok
+    assert any(said in r for r in plan.refusals), plan.refusals
+
+
+def test_missing_component_file_is_named():
+    p = project()
+    del p["model"]["files"]["vae"]
+    plan = compile_plan(p, [], MODELS, server())
+    assert any("vae file" in r for r in plan.refusals)
+
+
+def test_server_without_the_family_refuses():
+    plan = compile_plan(project(), [], MODELS, server(families=[]))
+    assert any("does not have that model family" in r for r in plan.refusals)
+
+
+def test_mode_needs_its_input():
+    p = project()
+    p["model"]["mode"] = "i2i"
+    plan = compile_plan(p, [], MODELS, server())
+    assert any("source image" in r for r in plan.refusals)
+    p["media"] = {"source_image": [{"sha256": H, "name": "a.png"}]}
+    assert compile_plan(p, [], MODELS, server()).ok
+
+
+def test_switched_off_module_is_inactive_not_an_error():
+    plan = compile_plan(project(), [switched("x", default=False)], MODELS, server(["x"]))
+    assert plan.ok
+    assert ("x", "switched off") in plan.inactive
+    assert "x" not in plan.manifest["settings"]
+
+
+def test_bad_value_in_a_switched_off_module_stops_nothing():
+    m = module("x", mount="m", switch="enabled", settings={
+        "enabled": {"type": "bool", "default": False, "label": "On"},
+        "amount": {"type": "float", "default": 0.5, "min": 0.0, "max": 1.0, "label": "Amount"}})
+    plan = compile_plan(project(settings={"x": {"amount": 9.0}}), [m], MODELS, server(["x"]))
+    assert plan.ok, plan.refusals
+
+
+def test_bad_value_in_a_module_that_is_on_refuses():
+    m = module("x", mount="m", settings={"amount": {"type": "float", "default": 0.5, "min": 0.0, "max": 1.0, "label": "A"}})
+    plan = compile_plan(project(settings={"x": {"amount": 9.0}}), [m], MODELS, server(["x"]))
+    assert not plan.ok and any("above its maximum" in r for r in plan.refusals)
+
+
+def test_module_not_on_the_server_is_inactive():
+    plan = compile_plan(project(), [switched("x")], MODELS, server([]))
+    assert plan.ok and ("x", "not installed on the server") in plan.inactive
+
+
+def test_module_for_another_model_is_hidden():
+    plan = compile_plan(project(), [switched("x", requires=["audio_stream"])], MODELS, server(["x"]))
+    assert plan.ok and plan.hidden and plan.hidden[0][0] == "x"
+
+
+def test_client_module_never_joins_the_plan():
+    m = validate({"contract": 2, "id": "ui", "title": "Ui", "side": "client"})
+    plan = compile_plan(project(), [m], MODELS, server(["ui"]))
+    assert plan.steps == [] and not plan.inactive
+
+
+def test_reader_without_a_writer_is_inactive_and_strands_its_dependants():
+    a = switched("a", station="prepare", reads=["a_src.thing"], writes=["a.out"])
+    b = switched("b", station="sample", reads=["a.out"])
+    plan = compile_plan(project(), [a, b], MODELS, server(["a", "b"]))
+    assert plan.ok
+    assert {m for m, _ in plan.inactive} == {"a", "b"}
+
+
+def test_reading_a_value_made_only_later_is_inactive():
+    m = switched("x", station="prepare", reads=["samples"])
+    plan = compile_plan(project(), [m], MODELS, server(["x"]))
+    assert plan.ok and plan.inactive[0][0] == "x"
+
+
+def test_picture_model_has_no_video_to_read():
+    m = switched("x", station="post", reads=["video"])
+    plan = compile_plan(project(), [m], MODELS, server(["x"]))
+    assert plan.inactive and plan.inactive[0][0] == "x"
+
+
+def test_writer_runs_before_reader_whatever_the_names():
+    w = switched("zz", station="prepare", writes=["cond"])
+    r = switched("aa", station="prepare", reads=["cond"])
+    plan = compile_plan(project(), [r, w], MODELS, server(["aa", "zz"]))
+    assert plan.steps == [("prepare", "zz"), ("prepare", "aa")]
+
+
+def test_two_writers_without_order_are_refused_with_both_names():
+    a = switched("a", station="prepare", writes=["cond"])
+    b = switched("b", station="prepare", writes=["cond"])
+    plan = compile_plan(project(), [a, b], MODELS, server(["a", "b"]))
+    assert not plan.ok
+    assert any("A and B both change cond" in r for r in plan.refusals)
+
+
+def test_two_writers_with_order_are_fine():
+    a = switched("a", station="prepare", writes=["cond"])
+    b = switched("b", station="prepare", writes=["cond"], after=["a"])
+    plan = compile_plan(project(), [b, a], MODELS, server(["a", "b"]))
+    assert plan.ok and plan.steps == [("prepare", "a"), ("prepare", "b")]
+
+
+def test_a_circle_is_refused():
+    a = switched("a", after=["b"])
+    b = switched("b", after=["a"])
+    plan = compile_plan(project(), [a, b], MODELS, server(["a", "b"]))
+    assert any("circle" in r for r in plan.refusals)
+
+
+def test_after_a_module_at_a_later_station_is_refused():
+    a = switched("a", station="prepare", after=["b"])
+    b = switched("b", station="sample")
+    plan = compile_plan(project(), [a, b], MODELS, server(["a", "b"]))
+    assert any("later station" in r for r in plan.refusals)
+
+
+def test_stations_keep_their_order():
+    late = switched("a", station="decode")
+    early = switched("z", station="prepare")
+    plan = compile_plan(project(), [late, early], MODELS, server(["a", "z"]))
+    assert [s for s, _ in plan.steps] == ["prepare", "decode"]
+
+
+def test_hook_chain_follows_run_order():
+    a = switched("a", hooks=["model_call"], after=["b"])
+    b = switched("b", hooks=["model_call", "schedule"])
+    plan = compile_plan(project(), [a, b], MODELS, server(["a", "b"]))
+    assert plan.hooks == {"model_call": ["b", "a"], "schedule": ["b"]}
+
+
+def test_uses_needs_a_provider_that_takes_part():
+    user = switched("user", uses=["thing"])
+    giver = switched("giver", provides=["thing"], default=False)
+    plan = compile_plan(project(), [user, giver], MODELS, server(["user", "giver"]))
+    assert ("user", "needs thing, which no taking-part module offers") in plan.inactive
+    plan = compile_plan(project(settings={"giver": {"enabled": True}}), [user, giver], MODELS, server(["user", "giver"]))
+    assert ("sample", "user") in plan.steps
+
+
+def test_unknown_saved_setting_is_skipped_and_said():
+    plan = compile_plan(project(settings={"x": {"gone": 1}}), [switched("x")], MODELS, server(["x"]))
+    assert plan.ok and any("gone" in n for n in plan.notes)
+
+
+def test_missing_provider_falls_back_and_says_so():
+    plan = compile_plan(project(providers={"attention": "sage"}), [], MODELS, server())
+    assert plan.providers["attention"] == "sdpa"
+    assert any("sage" in n for n in plan.notes)
+    plan = compile_plan(project(providers={"attention": "sage"}), [], MODELS, server(providers={"attention": ["sage"]}))
+    assert plan.providers["attention"] == "sage"
+
+
+def test_settings_are_fully_resolved_in_the_manifest():
+    m = module("x", mount="m", settings={"amount": {"type": "float", "default": 0.5, "label": "A"},
+                                         "mode": {"type": "enum", "default": "a", "label": "M",
+                                                  "options": [{"value": "a", "label": "A"}, {"value": "b", "label": "B"}]}})
+    plan = compile_plan(project(settings={"x": {"mode": "b"}}), [m], MODELS, server(["x"]))
+    assert plan.manifest["settings"]["x"] == {"amount": 0.5, "mode": "b"}
