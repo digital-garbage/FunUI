@@ -321,3 +321,16 @@ test("a run still going stays as it is", async () => {
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(run.state.phase, "running");
 });
+
+test("a question a module asks while the run waits is shown, and goes when it is answered or the run ends", async () => {
+  const { run } = runner(ok({ id: "p-1" }));
+  await run.start({ manifest_version: 1 });
+  run.handle(run_("p-1", "running", { briefing: { id: "7", question: "Which room?" } }));
+  assert.deepEqual(run.state.briefing, { id: "7", question: "Which room?" });
+  run.handle(run_("p-1", "running", { briefing: { id: "7", question: "Which room?" } }));      // the same question again: nothing new
+  run.handle(run_("p-1", "running", { briefing: null }));
+  assert.equal(run.state.briefing, null);
+  run.handle(run_("p-1", "running", { briefing: { id: "8", question: "And the hour?" } }));
+  run.handle(run_("p-1", "failed", { error: { message: "stopped" }, briefing: { id: "8", question: "And the hour?" } }));
+  assert.equal(run.state.briefing, null, "a run that ended asks nothing");
+});
