@@ -375,7 +375,60 @@ def part_upscaler(a):
     return res
 
 
-PARTS = {"env": part_env, "files": part_files, "kernels": part_kernels, "upscaler": part_upscaler, "lora": part_lora, "mxfp8": part_mxfp8,
+def part_te(a):
+    """Text encoder, layer by layer: ComfyUI's and FunUI's hidden states for the same prompt on this GPU, plus the
+    dtype ComfyUI computes each layer in. Compared off the box."""
+    import torch
+    comfy_import(a)
+    import comfy.sd
+    import comfy.model_management as mm
+    from backend.weights import mapped
+    te_path = files_of(a, "text_encoder")[0]
+    res, saved = {}, {}
+
+    def hooks(layers, tag):
+        hs = []
+        for i, layer in enumerate(layers):
+            def fn(mod, args, out, i=i):
+                x = out[0] if isinstance(out, (tuple, list)) else out
+                saved[f"{tag}.{i}"] = x.detach().float().cpu()
+                res.setdefault(f"{tag}_dtypes", {})[i] = [str(args[0].dtype) if args and torch.is_tensor(args[0]) else "?", str(x.dtype)]
+            hs.append(layer.register_forward_hook(fn))
+        return hs
+
+    with torch.inference_mode():
+        clip = comfy.sd.load_text_encoder_state_dicts([mapped(te_path)], clip_type=comfy.sd.CLIPType.MINIMAX)
+        layers = next(m for n, m in clip.cond_stage_model.named_modules() if n.endswith("layers") and isinstance(m, torch.nn.ModuleList))
+        hs = hooks(layers, "comfy")
+        cond = clip.encode_from_tokens_scheduled(clip.tokenize(PROMPT))
+        for h in hs:
+            h.remove()
+        saved["comfy.out"] = cond[0][0].float().cpu()
+        res["comfy_model_dtype"] = str(getattr(clip.cond_stage_model, "dtype", "?"))
+        res["comfy_te_device_dtype"] = str(mm.text_encoder_dtype(mm.get_torch_device()))
+        del clip
+        mm.cleanup_models()
+        mm.soft_empty_cache()
+        from v6modules.models.h3.server import load_text_encoder
+        from v6modules.models.h3.tokenizer import H3Tokenizer
+        te = load_text_encoder(te_path).to("cuda")
+        hs = hooks(te.model.layers if hasattr(te, "model") else next(m for n, m in te.named_modules() if n.endswith("layers")), "funui")
+        c = te.encode(H3Tokenizer(), PROMPT)
+        for h in hs:
+            h.remove()
+        saved["funui.out"] = c.embeds.float().cpu()
+    torch.save(saved, Path(a.out) / "te-layers.pt")
+    n = len([k for k in saved if k.startswith("comfy.") and k != "comfy.out"])
+    res["per_layer_mean_rel_diff"] = {}
+    for i in range(n):
+        x, y = saved[f"comfy.{i}"], saved.get(f"funui.{i}")
+        if y is not None and x.numel() == y.numel():
+            y = y.reshape(x.shape)
+            res["per_layer_mean_rel_diff"][i] = ((x - y).abs().mean() / x.abs().mean()).item()
+    return res
+
+
+PARTS = {"te": part_te, "env": part_env, "files": part_files, "kernels": part_kernels, "upscaler": part_upscaler, "lora": part_lora, "mxfp8": part_mxfp8,
          "sla": part_sla, "int8": part_int8}
 
 
