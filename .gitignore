@@ -65,3 +65,6 @@ funui-backend.sh
 /store/
 /temp/
 /backend*.log
+/funui.sh
+/funui-backend.sh
+/.venv/
