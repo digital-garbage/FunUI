@@ -1,0 +1,210 @@
+"""The pipeline the app shows, made of the picked model's stations instead of ComfyUI nodes.
+
+A model's floor is a short fixed list: the model and its files, the prompt, the
+size, the sampling. Stations cannot be removed; features are added on top
+(when modules are ported). Each station is drawn by the app like any other
+slot: an id, a group, a form, and roles that tell the main window which of its
+fields are the prompt, the size, the seed.
+
+`plan()` turns what the stations hold into one frozen job request (a manifest)
+with the shared compiler, or into the reasons it cannot be one. Pure Python,
+no torch, nothing read from disk: the backend's capabilities come in as a dict.
+"""
+
+from typing import Any, Dict, List, Optional, Tuple
+
+from shared import compiler
+from shared.contract import ModelDecl, SchemaError, validate_model
+
+MODEL, PROMPT, SIZE, SAMPLING = "FunUI Model", "FunUI Prompt", "FunUI Size", "FunUI Sampling"
+SAMPLERS = ("euler",)
+SCHEDULES = {"h3": ("simple",), "sd15": ("normal", "simple")}
+TEXT_PRECISIONS = ("fp32", "bf16", "fp16")
+
+# Which files may fill a part. A model whose one part is the denoiser ships as one checkpoint file.
+PART_KINDS = {"denoiser": ("denoiser",), "text_encoder": ("text_encoder",),
+              "video_vae": ("vae",), "audio_vae": ("vae",), "vae": ("vae",)}
+
+
+def families(caps: dict) -> Dict[str, ModelDecl]:
+    out = {}
+    for family, public in sorted((caps.get("families") or {}).items()):
+        try:
+            out[family] = validate_model({"contract": 2, **public}, source=f"backend:{family}")
+        except SchemaError:
+            continue                                   # a family this client cannot read is left out, not fatal
+    return out
+
+
+def _files_for(part: str, caps: dict, model: Optional[ModelDecl] = None) -> List[dict]:
+    kinds = ("checkpoint",) if model is not None and tuple(model.components) == ("denoiser",) else PART_KINDS.get(part, (part,))
+    return [f for f in caps.get("models") or [] if f.get("kind") in kinds]
+
+
+def _ready(model: ModelDecl, caps: dict) -> bool:
+    return all(_files_for(part, caps, model) for part in model.components)
+
+
+def default_family(caps: dict) -> Optional[str]:
+    """The first model the backend has every file for, the newest kind first; else the first it knows."""
+    fams = families(caps)
+    order = [f for f in ("h3", "sd15") if f in fams] + [f for f in fams if f not in ("h3", "sd15")]
+    return next((f for f in order if _ready(fams[f], caps)), order[0] if order else None)
+
+
+def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -> List[dict]:
+    """The stations of one model, filled with its defaults; `keep` carries values over from a previous pick."""
+    model = families(caps)[family]
+    d = model.baseline["defaults"]
+    keep = keep or {}
+
+    def kept(slot_id, values):
+        old = keep.get(slot_id) or {}
+        return {k: old.get(k, v) for k, v in values.items()}
+
+    files = {}
+    for part in model.components:
+        choices = _files_for(part, caps, model)
+        files[part] = choices[0]["name"] if choices else ""
+    model_inputs = {"family": family, **files}
+    old_model = keep.get("model") or {}
+    if old_model.get("family") == family:
+        model_inputs.update({k: old_model.get(k, v) for k, v in files.items()})
+
+    prompt_inputs = {"text": ""}
+    roles_prompt = [{"at": "generation.prompt", "input": "text", "label": "Prompt"}]
+    if "negative_prompt" in model.traits:
+        prompt_inputs["negative"] = ""
+        roles_prompt.append({"at": "project.negative", "input": "negative", "label": "Negative prompt"})
+
+    sampling = {"seed": 0, "steps": d.get("steps", 20), "sampler": d.get("sampler", "euler"),
+                "schedule": d.get("schedule", "simple")}
+    roles_sampling = [{"at": "generation.sampling", "input": "steps", "label": "Steps"},
+                      {"at": "generation.sampling", "input": "sampler", "label": "Sampler"},
+                      {"at": "generation.sampling", "input": "schedule", "label": "Schedule"},
+                      {"at": "generation.seed", "input": "seed", "label": "Seed"}]
+    if "cfg" in model.traits:
+        sampling["cfg"] = d.get("cfg", 7.0)
+        roles_sampling.append({"at": "generation.sampling", "input": "cfg", "label": "CFG"})
+    if "text_encoder" in model.components:
+        sampling["text_precision"] = "fp32"
+
+    size_roles = [{"at": "project.video", "input": "width", "label": "Width"},
+                  {"at": "project.video", "input": "height", "label": "Height"}]
+    size = {"width": d.get("width", 512), "height": d.get("height", 512)}
+    if d.get("length", 1) > 1:
+        size["length"] = d["length"]
+        size_roles.append({"at": "project.video", "input": "length", "label": "Length", "drives": "frames"})
+
+    return [
+        {"id": "model", "group": "Model", "node": MODEL, "station": True, "inputs": model_inputs,
+         "roles": [{"at": "generation.model", "input": "family", "label": "Model"}]},
+        {"id": "prompt", "group": "Prompt", "node": PROMPT, "station": True,
+         "inputs": kept("prompt", prompt_inputs), "roles": roles_prompt},
+        {"id": "size", "group": "Size", "node": SIZE, "station": True, "inputs": kept("size", size),
+         "roles": size_roles},
+        {"id": "sampling", "group": "Sampling", "node": SAMPLING, "station": True,
+         "inputs": kept("sampling", sampling), "roles": roles_sampling},
+    ]
+
+
+def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[dict]:
+    """A station's form, in the shape the app draws any node's form in."""
+    fams = families(caps)
+    model = fams.get(family) if family else None
+
+    def combo(name, choices, required=True, **extra):
+        return {"name": name, "type": "COMBO", "choices": list(choices), "required": required, **extra}
+
+    def number(name, kind, default, lo, hi, step=None, **extra):
+        out = {"name": name, "type": kind, "default": default, "min": lo, "max": hi, "required": True, **extra}
+        if step is not None:
+            out["step"] = step
+        return out
+
+    if node == MODEL:
+        widgets = [combo("family", list(fams), tooltip="Which model makes the video or picture.")]
+        parts = model.components if model else sorted({p for m in fams.values() for p in m.components})
+        for part in parts:
+            widgets.append(combo(part, [f["name"] for f in _files_for(part, caps, model)],
+                                 tooltip=f"The {part.replace('_', ' ')} file, from the backend's model folders."))
+        title = "Model"
+    elif node == PROMPT:
+        widgets = [{"name": "text", "type": "STRING", "multiline": True, "default": "", "required": True}]
+        if model is None or "negative_prompt" in model.traits:
+            widgets.append({"name": "negative", "type": "STRING", "multiline": True, "default": "", "required": False})
+        title = "Prompt"
+    elif node == SIZE:
+        widgets = [number("width", "INT", 512, 64, 4096, 32), number("height", "INT", 512, 64, 4096, 32)]
+        if model is None or model.baseline["defaults"].get("length", 1) > 1:
+            widgets.append(number("length", "INT", 124, 5, 3600, 1, tooltip="Frames."))
+        title = "Size"
+    elif node == SAMPLING:
+        schedules = SCHEDULES.get(family or "", ("simple", "normal"))
+        widgets = [number("seed", "INT", 0, 0, 2 ** 53 - 1), number("steps", "INT", 20, 1, 200),
+                   combo("sampler", SAMPLERS), combo("schedule", schedules)]
+        if model is None or "cfg" in model.traits:
+            widgets.append(number("cfg", "FLOAT", 7.0, 0.0, 30.0, 0.1))
+        if model is None or "text_encoder" in model.components:
+            widgets.append(combo("text_precision", TEXT_PRECISIONS, required=False,
+                                 tooltip="fp32 matches ComfyUI exactly; bf16 and fp16 use less memory."))
+        title = "Sampling"
+    else:
+        return None
+    return {"node": node, "title": title, "description": "", "category": "FunUI", "widgets": widgets,
+            "sockets": [], "outputs": [], "output_names": []}
+
+
+def _by_id(slots: List[dict]) -> Dict[str, dict]:
+    return {s.get("id"): (s.get("inputs") or {}) for s in slots if isinstance(s, dict)}
+
+
+def apply_inputs(slots: List[dict], edits: Dict[str, Dict[str, Any]]) -> Tuple[List[dict], List[str]]:
+    """Values from the main window's controls, addressed {slot id: {input: value}}."""
+    refused = []
+    out = [dict(s, inputs=dict(s.get("inputs") or {})) for s in slots]
+    index = {s["id"]: s for s in out}
+    for slot_id, values in (edits or {}).items():
+        slot = index.get(slot_id)
+        if slot is None or not isinstance(values, dict):
+            refused.append(f"There is no station {slot_id!r} to set.")
+            continue
+        slot["inputs"].update(values)
+    return out, refused
+
+
+def project_of(slots: List[dict], caps: dict) -> dict:
+    """What the stations hold, as the compiler's project snapshot."""
+    by = _by_id(slots)
+    m, p, s, g = by.get("model", {}), by.get("prompt", {}), by.get("size", {}), by.get("sampling", {})
+    family = m.get("family")
+    model = families(caps).get(family)
+    files = {}
+    if model is not None:
+        for part in model.components:
+            name = m.get(part) or ""
+            hit = next((f for f in _files_for(part, caps, model) if f.get("name") == name), None)
+            if hit and hit.get("sha256"):
+                files[part] = {"name": name, "sha256": hit["sha256"]}
+    sampling = {k: g[k] for k in ("steps", "sampler", "schedule", "cfg") if k in g}
+    return {
+        "model": {"family": family, "mode": "baseline", "files": files,
+                  **({"text_precision": g["text_precision"]} if g.get("text_precision") else {})},
+        "prompt": p.get("text") or "", "negative": p.get("negative") or "",
+        "size": {"width": s.get("width"), "height": s.get("height"), "length": s.get("length", 1)},
+        "seed": g.get("seed", 0), "sampling": sampling,
+    }
+
+
+def plan(slots: List[dict], caps: dict) -> dict:
+    """The answer the app expects from a pipeline check: queueable, the frozen request, and why not."""
+    project = project_of(slots, caps)
+    fams = families(caps)
+    p = compiler.compile_plan(project, [], fams, caps)
+    manifest = p.manifest if p.ok else None
+    if manifest is not None:
+        # The baseline-only sampling keys a model takes; others stay out of the frozen request.
+        allowed = {"steps", "sampler", "schedule"} | ({"cfg"} if "cfg" in fams[project["model"]["family"]].traits else set())
+        manifest["sampling"] = {k: v for k, v in manifest["sampling"].items() if k in allowed}
+    return {"slots": slots, "refused": [], "incomplete": list(p.refusals), "skipped": [], "notes": list(p.notes),
+            "queueable": manifest is not None, "prompt": manifest}

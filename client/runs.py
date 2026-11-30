@@ -1,0 +1,161 @@
+"""Runs as the app sees them: sent to the backend, followed, and their results kept on this computer.
+
+The backend's queue is the one record of what runs; this keeps only what the
+app needs beside it: which page and scenes a run belongs to (so a reload finds
+it again) and where its finished files are cached here. Results are downloaded
+once and then served from this computer, so viewing never waits on the network.
+"""
+
+import threading
+import time
+from pathlib import Path
+from typing import Callable, Dict, List, Optional
+
+from .connection import ServerError
+
+EXT = {"picture": ".png", "video": ".mp4", "audio": ".wav"}
+LIVE = ("queued", "running")
+POLL = 1.0
+
+
+class Runs:
+    def __init__(self, cache: Path, session_of: Callable[[], Optional[object]], on_event: Callable[[dict], None]):
+        self.cache = Path(cache).expanduser()
+        self.cache.mkdir(parents=True, exist_ok=True)
+        self.session_of, self.on_event = session_of, on_event
+        self.lock = threading.Lock()
+        self.jobs: Dict[str, dict] = {}            # id -> {"extra": ..., "client": ..., "seen": public job, "outputs": ...}
+        self.stop = threading.Event()
+        threading.Thread(target=self._follow, daemon=True, name="funui-runs").start()
+
+    # --- asked by the app -------------------------------------------------------------------
+
+    def submit(self, manifest: dict, client_id: str = "", extra: Optional[dict] = None) -> str:
+        session = self.session_of()
+        if session is None:
+            raise RuntimeError("No backend is connected.")
+        answer = session.conn.submit(manifest)
+        job = answer["job"]
+        with self.lock:
+            self.jobs[job["id"]] = {"client": client_id, "extra": dict(extra or {}), "seen": job, "outputs": None}
+        self._say(job["id"])
+        return job["id"]
+
+    def cancel(self, job_id: str) -> bool:
+        session = self.session_of()
+        if session is None:
+            return False
+        try:
+            job = session.conn.cancel(job_id)
+        except ServerError:
+            return False
+        self._update(job_id, job)
+        return job.get("state") == "cancelled"
+
+    def queue(self) -> dict:
+        """What is still going, oldest first, with what each belongs to."""
+        with self.lock:
+            items = [(jid, j) for jid, j in self.jobs.items() if j["seen"].get("state") in LIVE]
+        return {"running": [self._public(jid) for jid, j in items if j["seen"]["state"] == "running"],
+                "pending": [self._public(jid) for jid, j in items if j["seen"]["state"] == "queued"]}
+
+    def get(self, job_id: str) -> Optional[dict]:
+        with self.lock:
+            if job_id not in self.jobs:
+                return None
+        return self._public(job_id)
+
+    def file(self, name: str) -> Optional[Path]:
+        if "/" in name or "\\" in name or name.startswith("."):
+            return None
+        path = self.cache / name
+        return path if path.is_file() else None
+
+    # --- following ----------------------------------------------------------------------------
+
+    def _public(self, job_id: str) -> dict:
+        with self.lock:
+            j = self.jobs[job_id]
+            seen = dict(j["seen"])
+            return {"id": job_id, "state": seen.get("state"), "progress": seen.get("progress") or {},
+                    "error": seen.get("error"), "client": j["client"], "extra": dict(j["extra"]),
+                    "outputs": j["outputs"]}
+
+    def _say(self, job_id: str) -> None:
+        try:
+            self.on_event({"type": "run", "data": self._public(job_id)})
+        except Exception:  # noqa: BLE001  a closed page must not stop the follower
+            pass
+
+    def _update(self, job_id: str, job: dict) -> None:
+        with self.lock:
+            entry = self.jobs.get(job_id)
+            if entry is None:
+                return
+            before = (entry["seen"].get("state"), entry["seen"].get("progress"))
+            entry["seen"] = job
+            changed = before != (job.get("state"), job.get("progress"))
+        if job.get("state") == "done" and self.jobs[job_id]["outputs"] is None:
+            self._fetch(job_id, job)
+            changed = True
+        if changed:
+            self._say(job_id)
+
+    def _fetch(self, job_id: str, job: dict) -> None:
+        session = self.session_of()
+        outputs = {"images": [], "video": [], "audio": []}
+        failed = None
+        for kind, shas in (job.get("results") or {}).items():
+            for sha in shas:
+                name = sha + EXT.get(kind, "")
+                path = self.cache / name
+                try:
+                    if not path.is_file():
+                        if session is None:
+                            raise RuntimeError("the backend went away before the result came back")
+                        tmp = path.with_suffix(path.suffix + ".part")
+                        session.conn.download(sha, tmp)
+                        tmp.replace(path)
+                except (OSError, RuntimeError, ServerError) as exc:
+                    failed = f"The result could not be brought to this computer: {exc}"
+                    continue
+                key = "images" if kind == "picture" else kind
+                outputs[key].append({"filename": name, "subfolder": "", "type": "output", "kind": kind})
+        with self.lock:
+            self.jobs[job_id]["outputs"] = outputs
+            if failed:
+                self.jobs[job_id]["seen"] = dict(job, state="failed", error={"message": failed})
+
+    def _follow(self) -> None:
+        while not self.stop.wait(POLL):
+            with self.lock:
+                live = [jid for jid, j in self.jobs.items() if j["seen"].get("state") in LIVE
+                        or (j["seen"].get("state") == "done" and j["outputs"] is None)]
+            if not live:
+                continue
+            session = self.session_of()
+            if session is None:
+                continue
+            for jid in live:
+                try:
+                    job = session.conn.job(jid)
+                except ServerError as exc:
+                    if exc.status == 404:
+                        self._update(jid, {"state": "failed", "error": {"message": "The backend no longer knows this run."}})
+                    continue
+                except OSError:
+                    break                              # the line is down; try again on the next beat
+                self._update(jid, job)
+
+    def close(self) -> None:
+        self.stop.set()
+
+    def wait(self, job_id: str, seconds: float) -> dict:
+        """For tests and scripts: block until the run ends."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            got = self.get(job_id)
+            if got and got["state"] not in LIVE and (got["state"] != "done" or got["outputs"] is not None):
+                return got
+            time.sleep(0.1)
+        raise TimeoutError(job_id)

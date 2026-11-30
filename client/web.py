@@ -14,7 +14,8 @@ from typing import Optional
 
 from aiohttp import web
 
-from . import find, launch
+from . import find, launch, stations
+from .runs import Runs
 
 P = "/fun"
 
@@ -95,10 +96,159 @@ def _remote_from(body: dict) -> dict:
     raise ValueError("Pick SSH or a link.")
 
 
-def build_app(backend: Backend) -> web.Application:
+NO_BACKEND = "No backend is connected. FunUI looked on this computer and for the last remote one; connect one in Settings."
+
+
+def _caps(backend: Backend) -> dict:
+    session = backend.session
+    if session is None or session.conn is None:
+        return {}
+    try:
+        return session.conn.capabilities()
+    except (OSError, RuntimeError):
+        return {}
+
+
+def _pipeline_answer(slots, caps) -> dict:
+    if not caps:
+        return {"slots": slots, "refused": [], "incomplete": [NO_BACKEND], "skipped": [], "notes": [],
+                "queueable": False, "prompt": None}
+    return stations.plan(slots, caps)
+
+
+def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application:
     from core import routes as core_routes
     app = web.Application(client_max_size=1 << 30)
     table = web.RouteTableDef()
+    sockets = set()
+    loop_box = {}
+
+    def broadcast(event: dict) -> None:
+        loop = loop_box.get("loop")
+        if loop is None:
+            return
+        import json as _json
+        text = _json.dumps(event)
+        for ws in list(sockets):
+            loop.call_soon_threadsafe(asyncio.ensure_future, ws.send_str(text))
+
+    from core import config as core_config
+    results = Path(cache or backend.state / "results")
+    temp = backend.state / "temp"
+    for folder in (results, temp):
+        folder.mkdir(parents=True, exist_ok=True)
+    core_config.LOCAL_DIRS.update({"output": results, "temp": temp})
+    runs = Runs(results, lambda: backend.session, broadcast)
+
+    @table.get("/view")
+    async def _view(req):
+        from core.video_pipe import comfy_path
+        q = req.query
+        path = comfy_path(q.get("filename", ""), q.get("subfolder", ""), q.get("type", "output"))
+        if not path or not Path(path).is_file():
+            return web.json_response({"error": "No such file on this computer."}, status=404)
+        return web.FileResponse(path)
+
+    async def off(fn, *args):
+        return await asyncio.get_running_loop().run_in_executor(None, fn, *args)
+
+    @table.get(P + "/api/pipeline")
+    async def _pipeline_get(_req):
+        caps = await off(_caps, backend)
+        family = stations.default_family(caps) if caps else None
+        slots = stations.slots_for(family, caps) if family else []
+        return web.json_response(_pipeline_answer(slots, caps))
+
+    @table.post(P + "/api/pipeline")
+    async def _pipeline_post(req):
+        try:
+            body = await req.json()
+        except ValueError:
+            return web.json_response({"problems": ["The pipeline is not valid JSON."], "queueable": False}, status=400)
+        action = body.get("action") or "check"
+        if action != "check":
+            return web.json_response({"problems": ["A model's stations stay in place; features are added on top."],
+                                      "refused": ["A model's stations stay in place; features are added on top."],
+                                      "queueable": False}, status=400)
+        caps = await off(_caps, backend)
+        slots = body.get("slots") if isinstance(body.get("slots"), list) else None
+        if caps and not slots:
+            family = stations.default_family(caps)
+            slots = stations.slots_for(family, caps) if family else []
+        slots, refused = stations.apply_inputs(slots or [], body.get("inputs") or {})
+        picked = next((s["inputs"].get("family") for s in slots if s.get("id") == "model"), None)
+        if caps and picked and picked in stations.families(caps):
+            current = [s.get("node") for s in slots]
+            keep = {s["id"]: s.get("inputs") or {} for s in slots}
+            fresh = stations.slots_for(picked, caps, keep)
+            if [s["node"] for s in fresh] != current or any(
+                    set(a.get("inputs", {})) != set(b.get("inputs", {})) for a, b in zip(fresh, slots)):
+                slots = fresh                         # another model: its own stations, values carried where they fit
+        answer = _pipeline_answer(slots, caps)
+        answer["refused"] = refused + answer["refused"]
+        answer["queueable"] = answer["queueable"] and not refused
+        return web.json_response(answer)
+
+    @table.get(P + "/api/pipeline/presets")
+    async def _presets(_req):
+        return web.json_response({"presets": []})
+
+    @table.get(P + "/api/nodes")
+    async def _nodes(req):
+        caps = await off(_caps, backend)
+        family = req.query.get("family") or (stations.default_family(caps) if caps else None)
+        wanted = [n.strip() for n in (req.query.get("classes") or "").split(",") if n.strip()][:200]
+        return web.json_response({"nodes": {n: stations.describe(n, caps, family) for n in wanted}})
+
+    @table.post(P + "/api/run")
+    async def _run(req):
+        try:
+            body = await req.json()
+            manifest = body["manifest"]
+        except (ValueError, KeyError, TypeError):
+            return web.json_response({"error": "A run sends its frozen request as `manifest`."}, status=400)
+        try:
+            job_id = await off(lambda: runs.submit(manifest, str(body.get("client_id") or ""), body.get("extra")))
+        except RuntimeError as exc:
+            return web.json_response({"error": str(exc)}, status=503)
+        except OSError as exc:
+            return web.json_response({"error": f"The backend could not be reached: {exc}"}, status=503)
+        return web.json_response({"id": job_id})
+
+    @table.get(P + "/api/run/queue")
+    async def _run_queue(_req):
+        return web.json_response(runs.queue())
+
+    @table.get(P + "/api/run/events")
+    async def _run_events(req):
+        ws = web.WebSocketResponse(heartbeat=25.0)
+        await ws.prepare(req)
+        loop_box["loop"] = asyncio.get_running_loop()
+        sockets.add(ws)
+        try:
+            async for _msg in ws:
+                pass
+        finally:
+            sockets.discard(ws)
+        return ws
+
+    @table.get(P + "/api/run/file/{name}")
+    async def _run_file(req):
+        path = runs.file(req.match_info["name"])
+        if path is None:
+            return web.json_response({"error": "No such result on this computer."}, status=404)
+        return web.FileResponse(path, headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+    @table.get(P + "/api/run/{id}")
+    async def _run_get(req):
+        got = runs.get(req.match_info["id"])
+        if got is None:
+            return web.json_response({"error": "No such run."}, status=404)
+        return web.json_response(got)
+
+    @table.post(P + "/api/run/{id}/cancel")
+    async def _run_cancel(req):
+        return web.json_response({"cancelled": await off(runs.cancel, req.match_info["id"])})
 
     @table.get(P + "/api/backend")
     async def _status(_req):
@@ -133,9 +283,11 @@ def build_app(backend: Backend) -> web.Application:
     app.add_routes(v5)
 
     async def _start(_app):
+        loop_box["loop"] = asyncio.get_running_loop()
         asyncio.get_running_loop().run_in_executor(None, backend.search)
 
     async def _stop(_app):
+        runs.close()
         backend.close()
 
     app.on_startup.append(_start)
