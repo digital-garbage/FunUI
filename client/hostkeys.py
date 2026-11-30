@@ -55,6 +55,6 @@ def forget(known_hosts: Path, target: Target) -> int:
         return 0
     host = _host_field(target)
     lines = known_hosts.read_text().splitlines()
-    keep = [l for l in lines if host not in l.split()[0].split(",")]
+    keep = [l for l in lines if not l.split() or host not in l.split()[0].split(",")]
     known_hosts.write_text("".join(l + "\n" for l in keep))
     return len(lines) - len(keep)

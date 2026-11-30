@@ -290,7 +290,13 @@ class Server:
 
     def _do_restart(self) -> None:
         self.queue.stop()
-        self.restart_fn()
+        try:
+            self.restart_fn()
+        except Exception as exc:                  # could not replace the process: carry on as before, and say so
+            self.queue._stop = False
+            self.queue.paused = ""
+            self.queue.start()
+            self._broadcast({"type": "restart_failed", "reason": f"{type(exc).__name__}: {exc}"})
 
     async def page(self, request):
         return web.Response(text=PAGE, content_type="text/html")

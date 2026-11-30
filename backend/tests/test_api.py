@@ -273,3 +273,25 @@ def test_restart_unknown_queue_answer_counts_as_busy(tmp_path):
         assert r.status == 409 and (await r.json()).get("unknown") is True
 
     run(server, body)
+
+
+def test_failed_restart_leaves_the_server_working(tmp_path):
+    server = make(tmp_path)
+
+    def broken():
+        raise OSError("no python here")
+
+    server.restart_fn = broken
+
+    async def body(c):
+        ws = await c.ws_connect("/api/events")
+        await ws.receive_json()
+        assert (await c.post("/api/restart", json={"mode": "keep"})).status == 202
+        kinds = set()
+        while "restart_failed" not in kinds:
+            kinds.add((await asyncio.wait_for(ws.receive_json(), 5))["type"])
+        job = (await (await c.post("/api/jobs", json=manifest(7))).json())["job"]
+        await until(c, job["id"], "done")
+        await ws.close()
+
+    run(server, body)
