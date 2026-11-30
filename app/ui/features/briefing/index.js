@@ -15,7 +15,7 @@ export default {
       if (b.id === shown) return;
       shown = b.id;
       win = c.modal.prompt({ title: "A question before it writes", label: b.question, placeholder: "Your answer", confirmLabel: "Send", cancelLabel: "Cancel",
-        onResult: (text) => { win = null; app.api.enhancerBriefingAnswer(b.id, text || "").catch(() => {}); } });
+        onResult: (text) => { win = null; app.api.enhancerBriefingAnswer(b.id, text || "").catch(() => c.toast.warn({ text: "The answer could not be sent, so the Helper writes without it." })); } });
     });
     return () => { off(); if (win) win.close("cancelled"); };
   },

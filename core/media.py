@@ -76,23 +76,52 @@ def _index_path() -> Path:
     return _dir() / "index.json"
 
 
+def _rebuild_index() -> list[dict]:
+    """The list as the files in the folder say it: what the bin holds when its index cannot be read (names are the files' own, notes are lost)."""
+    out = []
+    for f in sorted(_dir().iterdir()):
+        ext = f.suffix.lower()
+        if not f.is_file() or not is_id(f.stem) or ext not in ALLOWED_EXT:
+            continue
+        entry = {"id": f.stem, "name": f.name, "filename": f.name, "kind": _kind(ext), "size": f.stat().st_size, "added": f.stat().st_mtime}
+        if entry["kind"] == "video":
+            entry["sound"] = _has_sound(f)
+        if entry["kind"] in ("image", "video"):
+            entry["width"], entry["height"] = _dims(f, entry["kind"]) or (0, 0)
+        out.append(entry)
+    return out
+
+
 def _load_index() -> list[dict]:
     p = _index_path()
     if not p.exists():
         return []
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError, UnicodeDecodeError):
-        try:                                           # the next save writes a new index: what is there now is kept beside it, not lost
-            broken = p.with_name("index.json.broken")
-            if not broken.exists():
-                shutil.copyfile(p, broken)
-            from . import log
-            log.alert("Media bin", "The media list could not be read. A copy of the unreadable file was kept as index.json.broken in the media folder.")
-        except OSError:
-            pass
-        return []
-    return data if isinstance(data, list) else []
+        if not isinstance(data, list):
+            raise ValueError("the media list is not a list")
+        return data
+    except (json.JSONDecodeError, OSError, UnicodeDecodeError, ValueError):
+        pass
+    kept = ""
+    try:                                               # what is there is kept beside the new list, never overwritten (a second time under a new name)
+        n = 0
+        broken = p.with_name("index.json.broken")
+        while broken.exists():
+            n += 1
+            broken = p.with_name(f"index.json.broken{n}")
+        shutil.copyfile(p, broken)
+        kept = f" A copy of the unreadable file was kept as {broken.name} in the media folder."
+    except OSError:
+        pass
+    from . import log
+    items = _rebuild_index()
+    log.alert("Media bin", f"The media list could not be read, so it was made again from the files in the folder ({len(items)} found); names given in the bin are the files' own now.{kept}")
+    try:
+        _save_index(items)                              # so the same unreadable file is not met, copied and counted again by every call
+    except OSError:
+        pass
+    return items
 
 
 def _save_index(items: list[dict]) -> None:
@@ -196,6 +225,7 @@ def save_upload(orig_name: str, data: bytes, limit=..., mid: str | None = None) 
     # read here that raced another upload's write would silently drop it.
     with _LOCK:
         items = _load_index()
+        items = [it for it in items if it.get("id") != entry["id"]]          # a list made again from the files may already hold this file
         items.append(entry)
         _save_index(items)
     return entry
@@ -221,6 +251,7 @@ def save_scratch(orig_name: str, data: bytes, folder) -> dict:
         entry["sound"] = _has_sound(target)
     with _LOCK:
         items = [it for it in _load_index() if not (it.get("scratch") and not Path(it.get("filename", "")).is_file())]
+        items = [it for it in items if it.get("id") != entry["id"]]          # a list made again from the files may already hold this file
         items.append(entry)
         _save_index(items)
     return entry

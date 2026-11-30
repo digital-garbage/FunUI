@@ -302,6 +302,13 @@ def test_taking_a_rating_back_from_a_frozen_key_says_it_changes_nothing():
     assert store.counts("fox", "reins") == (1, 0)
 
 
+def test_a_rating_of_an_older_clip_is_also_marked_frozen_so_no_module_learns_from_it():
+    store.capture("fox", "reins", {25: _v(1)}, prompt_id="p1")
+    store.set_frozen("fox", True)
+    out = store.rate("never-seen", "liked")
+    assert out.get("frozen") == ["fox"]
+
+
 def test_the_setting_freezes_and_thaws_the_key_it_names():
     p = _Patcher()
     assert "frozen" in taste.install(p, {"key": "fox", "freeze": True}, "k")

@@ -367,5 +367,5 @@ def test_a_picture_that_cannot_be_turned_into_a_clip_leaves_nothing_behind_and_n
     for _ in range(2):
         with pytest.raises(files.ClipError):
             files.still_clip(str(pic), 1.0)
-    assert len(calls) == 2 and max(calls) <= 60, "each try runs again, with a time limit"
+    assert len(calls) == 2 and max(calls) <= 130, "each try runs again, with a time limit"
     assert not [f for f in tmp_path.iterdir() if f.name.startswith("funui_still_")]

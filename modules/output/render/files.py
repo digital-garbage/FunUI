@@ -19,6 +19,7 @@ import hashlib
 import os
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 
 from ..._core import media, video_pipe
@@ -56,11 +57,11 @@ def still_clip(path: str, seconds: float) -> str:
     sig = signature(path)
     out = temp_file("funui_still_" + hashlib.md5(f"{path}|{sig[0]}|{sig[1]}|{seconds}".encode()).hexdigest()[:16] + ".mp4")
     if not os.path.isfile(out):
-        part = out + ".part.mp4"                         # written aside: a failed encode is never served
+        part = f"{out}.{os.getpid()}.{threading.get_ident()}.part.mp4"       # written aside, under a name of its own: a failed or a second encode is never served
         try:
             run([ffmpeg(), "-y", "-loop", "1", "-framerate", str(STILL_FPS), "-i", path, "-t", f"{seconds:.2f}",
                  "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-crf", REENCODE_CRF, "-pix_fmt", "yuv420p",
-                 "-movflags", "+faststart", part], timeout=60)
+                 "-movflags", "+faststart", part], timeout=120 + 4 * seconds)
             os.replace(part, out)
         finally:
             if os.path.exists(part):
@@ -130,7 +131,7 @@ def signature(path: str) -> tuple:
     return (st.st_mtime_ns, st.st_size)
 
 
-def run(cmd: list[str], timeout: float = 600) -> None:
+def run(cmd: list[str], timeout: float = 3600) -> None:
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:

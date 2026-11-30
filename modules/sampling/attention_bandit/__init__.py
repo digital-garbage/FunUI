@@ -560,7 +560,7 @@ def install(patcher, values, key):
                     region_wanted=any(f != 1.0 for f in rfac), text_wanted=any(t != 1.0 for t in tfac),
                     factors={b: (1.0 + spread * ARMS[a], tf)
                              for g, a, tf in zip(groups, arms, tfac) for b in g})
-        mode = draw(counts(rows, signature, 1, "larm", weighted, MODES + 1), head=LAYOUT_HEAD_START, stay=0)[0] if layout else 0
+        mode = draw(counts(rows, signature, 1, "larm", weighted, MODES + 1), rated_dial.rng_for(taste), head=LAYOUT_HEAD_START, stay=0)[0] if layout else 0
         live.update(mode=mode, layout_hits=0)
         if layout:
             captured["larm"] = torch.tensor([mode])

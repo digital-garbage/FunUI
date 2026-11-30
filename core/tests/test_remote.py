@@ -350,7 +350,7 @@ def test_older_remote_is_updated_restarted_then_connected():
             return "4242\n"
         if "readlink /proc/4242/exe" in cmd:
             return "/venv/bin/python\n/srv/comfy\n"
-        if "command -v" in cmd:
+        if "command -v" in cmd and "setsid" not in cmd:
             return "/venv/bin/python\n"
         if cmd.startswith("cat /proc/4242/cmdline"):
             return b"/venv/bin/python\0main.py\0--listen\0"
@@ -631,7 +631,7 @@ def _stale_remote(fake, state, head):
             return "4242\n"
         if "readlink /proc/4242/exe" in cmd:
             return "/venv/bin/python\n/srv/comfy\n"
-        if "command -v" in cmd:
+        if "command -v" in cmd and "setsid" not in cmd:
             return "/venv/bin/python\n"
         if cmd.startswith("cat /proc/4242/cmdline"):
             return b"/venv/bin/python\0main.py\0"

@@ -479,3 +479,20 @@ def test_layout_modes_are_off_by_default_and_store_nothing(tiny_h3, monkeypatch)
     _run(_outer(patched), lambda: tiny_h3.run(patched))
     store.rate("run-1", "liked")
     assert "larm" not in store.load("fox", "attention_bandit")["rows"][0]["rows"]
+
+
+def test_a_frozen_key_does_not_explore_layout_modes(tiny_h3, monkeypatch):
+    from modules.sampling import attention_bandit as m
+    from modules.system.taste import store
+    patched, _ = _load(tiny_h3, mode="manual", layout=True, layout_blocks="0-1", blocks="2-3")
+    seen = []
+    real = m.draw
+
+    def spy(table, rng=random, **kw):
+        if len(table[0]) == m.MODES + 1:
+            seen.append(rng)
+        return real(table, rng, **kw)
+    monkeypatch.setattr(m, "draw", spy)
+    store.set_frozen("fox", True)
+    _run(_outer(patched), lambda: tiny_h3.run(patched, sigma=1.0))
+    assert seen and all(r is not random for r in seen), "the layout draw got the plain random: a frozen key explores"

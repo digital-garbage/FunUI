@@ -916,7 +916,7 @@ def test_the_chat_history_and_the_models_memory_survive_a_restart(tmp_path):
     empty = collections.deque()
     history.load(empty, collections.OrderedDict(), 4)                                  # a broken file starts empty, no error
     assert not empty
-    for odd in ("[]", '"hello"', '{"runs": 5}', '{"convos": [1]}', '{"convos": {"a": {"turns": 7}}}'):
+    for odd in ("[]", '"hello"', '{"runs": 5}', '{"convos": [1]}', '{"convos": {"a": {"turns": 7}}}', '{"convos": {"a": {"seen": 5}}}'):
         history.FILE.write_text(odd)                                                    # valid JSON in the wrong shape costs the history, never the import
         history.load(empty, collections.OrderedDict(), 4)
         assert not empty
