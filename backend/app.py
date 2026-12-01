@@ -459,11 +459,10 @@ class Server:
         try:
             if drop:
                 stopped = await asyncio.to_thread(self.queue.drop_all)
-                if not stopped:
-                    return web.json_response({"error": "A running job did not stop, so the server did not restart."},
-                                             status=409)
+                if not stopped:                                       # a stuck run ignores Stop: leaving the process ends it
+                    __import__("logging").getLogger(__name__).warning("A running job did not stop when asked: the server restarts anyway.")
             busy = self._busy_now()                                   # again, right before the restart
-            if busy["running"] or busy["waiting"]:
+            if (busy["running"] or busy["waiting"]) and not drop:
                 return web.json_response({"error": "A job arrived meanwhile, so the server did not restart.", **busy},
                                          status=409)
             cleaned = await asyncio.to_thread(self.assets.clean_temp) if body["mode"] == "clean" else 0
@@ -502,12 +501,12 @@ class Server:
         going = False
         try:
             if drop and not await asyncio.to_thread(self.queue.drop_all):
-                return web.json_response({"error": "A running job did not stop, so the server was not updated."}, status=409)
+                __import__("logging").getLogger(__name__).warning("A running job did not stop when asked: the server updates and restarts anyway.")
             result = await asyncio.to_thread(move_code, branch, commit)
             if not result.get("moved"):
                 return web.json_response({"restarting": False, **result})
             busy = self._busy_now()
-            if busy["running"] or busy["waiting"]:
+            if (busy["running"] or busy["waiting"]) and not drop:
                 return web.json_response({"error": "A job arrived meanwhile: the code moved, but the server did not "
                                                    "restart. Restart it when the job finishes.", **result, **busy}, status=409)
             going = True

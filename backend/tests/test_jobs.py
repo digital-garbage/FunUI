@@ -188,3 +188,26 @@ def test_odd_types_in_a_manifest_are_refused_not_crashed(tmp_path):
         q.submit(m)
     with pytest.raises(ValueError):
         q.reorder([1, "a"])
+
+
+def test_a_run_that_ignores_stop_ends_the_server_process(tmp_path):
+    started, ended = threading.Event(), threading.Event()
+    release = threading.Event()
+
+    def runner(job, control):
+        started.set()
+        release.wait(20)                       # a hung run: never looks at the cancel flag
+        return {}
+
+    q = Queue(tmp_path, runner, "t")
+    q.WATCH_EVERY, q.CANCEL_GRACE = 0.05, 0.2
+    q.on_stuck = ended.set
+    a = q.submit(manifest(1))
+    q.start()
+    try:
+        assert started.wait(5)
+        q.cancel(a.id)
+        assert ended.wait(5), "a Stop ignored for the grace time must end the process"
+    finally:
+        release.set()
+        q.stop()

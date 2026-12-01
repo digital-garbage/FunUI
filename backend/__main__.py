@@ -128,6 +128,7 @@ def main(argv=None):
         os.execv(sys.executable, [sys.executable, "-m", "backend", *original])
 
     server.restart_fn = restart
+    server.queue.on_stuck = server._do_restart       # a run that ignores Stop is ended by restarting the process
     if a.parent_pid:
         threading.Thread(target=_watch_parent, args=(a.parent_pid,), daemon=True, name="funui-parent").start()
     stop = threading.Event()
