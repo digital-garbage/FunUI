@@ -102,7 +102,7 @@ def prepare(manifest: dict, titles: Optional[Dict[str, str]] = None) -> tuple:
         notes.extend(f"{title}: {n}" for n in run.notes)
         learned[module_id] = got
         if handle is not None:
-            pending["kinds"][module_id] = (part.KIND, dict(capture or {}))
+            pending["kinds"][module_id] = (part.KIND, dict(capture or {}), {"keep": getattr(part, "KEEP", taste.MAX_ROWS), "mixed": bool(getattr(part, "MIXED", False))})
     if learned:
         out["learned"] = learned
     return out, pending, notes
@@ -122,7 +122,7 @@ def finish(job_id: str, pending: Optional[dict], job: dict) -> None:
                     log.warning("could not keep the pooled prompt: %s", exc)
         if not pending.get("key"):
             return
-        for module_id, (kind, rows) in pending["kinds"].items():
+        for module_id, (kind, rows, how) in pending["kinds"].items():
             rows = dict(rows)
             for name, entry in ((job.get("captures") or {}).get(module_id) or {}).items():
                 try:
@@ -131,4 +131,4 @@ def finish(job_id: str, pending: Optional[dict], job: dict) -> None:
                     log.warning("capture %s of %s unreadable: %s", name, module_id, exc)
             if not rows:
                 continue                                    # a module that recorded nothing this run leaves nothing to rate
-            taste.capture(pending["key"], kind, rows, prompt_id=job_id)
+            taste.capture(pending["key"], kind, rows, prompt_id=job_id, **how)

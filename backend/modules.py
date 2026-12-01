@@ -88,7 +88,7 @@ class ModuleRun:
         log.info("%s: %s", self.id, text)
 
 
-MAX_CAPTURE = 1 << 20          # bytes of one captured array
+MAX_CAPTURE = 16 << 20         # bytes of one captured array (a banked clip latent is the large one)
 
 
 def encode_array(tensor) -> dict:
