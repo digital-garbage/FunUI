@@ -20,7 +20,7 @@ COMFY_FOLDERS = {
     "text_encoders": "text_encoder", "clip": "text_encoder", "vae": "vae", "loras": "lora",
     "upscale_models": "upscaler", "latent_upscale_models": "upscaler", "h3_correctors": "corrector", "pi_h3": "pi_adapter", "ptd": "ptd_adapter",
 }
-SUFFIXES = (".safetensors", ".sft")
+SUFFIXES = (".safetensors", ".sft", ".gguf")
 MAX_FILES = 20000            # a folder list pointing at a whole disk must not make every scan endless
 GUESSES = ("~/ComfyUI", "~/comfy/ComfyUI", "~/Documents/ComfyUI", "/workspace/ComfyUI", "/opt/ComfyUI", "/ComfyUI")
 
@@ -140,8 +140,8 @@ class Library:
                 if len(found) >= MAX_FILES:
                     break
                 for name in sorted(names):
-                    if not name.lower().endswith(SUFFIXES):
-                        continue
+                    if not name.lower().endswith(SUFFIXES) or (name.lower().endswith(".gguf") and kind != "denoiser"):
+                        continue                         # a .gguf is read for the denoiser only
                     path = Path(root) / name
                     try:
                         real = path.resolve()

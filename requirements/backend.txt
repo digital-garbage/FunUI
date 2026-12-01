@@ -11,3 +11,4 @@ psutil
 transformers
 huggingface_hub
 accelerate
+gguf

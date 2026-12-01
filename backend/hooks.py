@@ -43,6 +43,8 @@ class RunState:
     later_pass: bool = False         # a Second pass is sampling the finished clip again: what a rating teaches from is the first pass, unless a module asks for the finished clip
     probing: bool = False            # an extra model call a measuring feature makes on its own: other measurements and nudges stand aside
     sigmas: Any = None               # the run's final noise levels, after every schedule hook
+    dwd: bool = False                # a module makes the picture itself: the VAE decode must find `pixels`
+    pixels: Any = None               # [F, H, W, 3] in 0..1 a module made from the last step in place of the VAE decode (DWD pi-H3)
     block_map: Any = None            # the saved block map of this model (Block map), for features that act block by block
 
     def fit(self, tensor: torch.Tensor, like: torch.Tensor) -> torch.Tensor:

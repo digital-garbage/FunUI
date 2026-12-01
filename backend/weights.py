@@ -36,6 +36,12 @@ class WeightsError(ValueError):
 def header(path) -> Tuple[Dict[str, dict], Dict[str, str]]:
     """(tensors, metadata) from a .safetensors header. Reads only the header."""
     path = Path(path)
+    from . import gguf_weights
+    if gguf_weights.is_gguf(path):
+        try:
+            return gguf_weights.header(path)
+        except gguf_weights.GGUFError as exc:
+            raise WeightsError(str(exc)) from None
     try:
         with open(path, "rb") as f:
             raw = f.read(8)
@@ -85,6 +91,10 @@ def require(path, tensors: Dict[str, dict], prefix: str, expected: Dict[str, Ite
 def load(path, prefix: str = "", keys: Optional[Iterable[str]] = None, dtype: Optional[torch.dtype] = None,
          device: str = "cpu") -> Dict[str, torch.Tensor]:
     """Tensors under `prefix`, with the prefix removed. Only the named keys when `keys` is given."""
+    from . import gguf_weights
+    if gguf_weights.is_gguf(path):
+        out = gguf_weights.load(path, prefix, keys)
+        return {k: v.to(dtype) if dtype is not None and v.is_floating_point() else v for k, v in out.items()}
     from safetensors import safe_open
     out = {}
     wanted = None if keys is None else {prefix + k for k in keys}
@@ -112,6 +122,9 @@ def mapped(path, prefix: str = "") -> Dict[str, torch.Tensor]:
     nothing is ever written back to the file.
     """
     import mmap
+    from . import gguf_weights
+    if gguf_weights.is_gguf(path):
+        return gguf_weights.load(path, prefix)
     tensors, _ = header(path)
     with open(path, "rb") as f:
         start = 8 + int.from_bytes(f.read(8), "little")

@@ -317,12 +317,13 @@ class H3:
         v, a = S.unpack_latents(x.cpu(), shapes)
         return v, S.scale_audio(a, 1.0 / scale)
 
-    def decode(self, video, audio, decoder=None):
-        """`decoder`: (vae, info) of a decode-only VAE (Sol-H3-VAE, say) used instead of the main one."""
+    def decode(self, video, audio, decoder=None, pixels=None):
+        """`decoder`: (vae, info) of a decode-only VAE (Sol-H3-VAE, say) used instead of the main one. `pixels`: [F, H, W, 3] a module made
+        itself (DWD): the video VAE is skipped."""
         from .vae import decode_latents
         vae, info = decoder or (self.video_vae, self.video_info)
         with torch.no_grad():
-            frames = decode_latents(vae, info, video.to(next(vae.parameters()).device))
+            frames = pixels if pixels is not None else decode_latents(vae, info, video.to(next(vae.parameters()).device))
             sound = self.audio_vae.decode(audio.float().to(next(self.audio_vae.parameters()).device))[0].clamp(-1, 1)
         return frames.reshape(-1, *frames.shape[-3:]).cpu(), sound.cpu()
 
@@ -549,9 +550,12 @@ def run(manifest, ctx) -> dict:
     station = {"video_decoder": None, "video_decoder_part": None}      # a module may pick another decoder here
     ctx.join("decode", model=model, values=station)
     decoder_part = station["video_decoder_part"] or names["h3.vae"]
-    _say(ctx, "decoding picture and sound")
-    with ctx.memory.use(decoder_part), ctx.memory.use(names["h3.audio"]):
-        pictures, sound = model.decode(video, audio, decoder=station["video_decoder"])
+    made = hooks.state.pixels
+    if hooks.state.dwd and made is None:
+        raise ValueError("The picture comes from the pi-H3 DWD adapter's last step, which was never reached.")
+    _say(ctx, "decoding sound" if made is not None else "decoding picture and sound")
+    with (contextlib.nullcontext() if made is not None else ctx.memory.use(decoder_part)), ctx.memory.use(names["h3.audio"]):
+        pictures, sound = model.decode(video, audio, decoder=station["video_decoder"], pixels=made)
     if not (torch.isfinite(pictures).all() and torch.isfinite(sound).all()):
         raise FloatingPointError("The decoders returned NaN or infinity.")
     pictures = pictures[:frames]

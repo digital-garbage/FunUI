@@ -17,6 +17,21 @@ from engine.modules.pi_h3 import server
 POLICY = json.dumps({"image": {"type": "DX", "mode": "grid"}, "audio": {"type": "DX", "mode": "grid"}})
 
 
+def dwd_tensors():
+    """A one-layer pixel head for the tiny denoiser (hidden 64, time embedding 40)."""
+    from engine.modules.pi_h3.dwd import SolHead, NormOut
+    g = torch.Generator().manual_seed(9)
+    out = {}
+    norm = NormOut(64, 40, 1e-5)
+    head = SolHead(64, (32, 32), 1)
+    for prefix, module in (("dwd_norm_out.", norm), ("dwd_pixel_refiner.", head)):
+        for k, v in module.state_dict().items():
+            val = 1.0 + 0.1 * torch.randn(v.shape, generator=g) if "norm" in k and k.endswith("weight") and v.dim() == 1 else (
+                v.clone() if k.endswith("inv_freq") else 0.02 * torch.randn(v.shape, generator=g))
+            out[prefix + k] = val.contiguous()
+    return out
+
+
 def make_file(tmp_path, model, name="pi_4step.safetensors", dwd=False, scale_full=1.5, lora=True):
     sd = model.denoiser.state_dict()
     g = torch.Generator().manual_seed(5)
@@ -29,7 +44,7 @@ def make_file(tmp_path, model, name="pi_4step.safetensors", dwd=False, scale_ful
     t["norm_out.norm.weight"] = sd["final_layer.norm.weight"] * 1.2
     t["proj_out.weight"], t["proj_out.bias"] = sd["final_layer.video_out.weight"] * 0.9, sd["final_layer.video_out.bias"]
     if dwd:
-        t["dwd_norm_out.linear.weight"] = torch.zeros(4, 4)
+        t.update(dwd_tensors())
     path = tmp_path / name
     save_file({k: v.contiguous() for k, v in t.items()}, str(path), metadata={"policy_config": POLICY})
     return path
@@ -98,10 +113,24 @@ def test_strength_zero_is_the_plain_model_and_full_tensors_alone_do_move_it(tmp_
     assert not torch.allclose(forward(model, hooks), plain)
 
 
-def test_a_dwd_file_is_refused_in_plain_words(tmp_path):
+def test_a_dwd_file_makes_the_pictures_from_the_last_step_and_leaves_the_video_decode_out(tmp_path):
     model = tiny_h3(blocks=2)
-    with pytest.raises(ValueError, match="DWD"):
-        start(tmp_path, model, dwd=True)
+    hooks, _ = start(tmp_path, model, dwd=True)
+    assert hooks.state.dwd and hooks.state.pixels is None
+    forward(model, hooks)
+    pixels = hooks.state.pixels
+    assert pixels is not None and pixels.shape == (9, 96, 96, 3)           # 3 latent frames: 3 + 2 * 4 frames, 16 px a latent cell
+    assert torch.isfinite(pixels).all() and pixels.min() >= 0 and pixels.max() <= 1
+    assert all(not p.requires_grad for p in model.denoiser.parameters())
+    hooks.close()
+
+
+def test_a_run_that_stops_before_the_last_step_leaves_no_pixels(tmp_path):
+    model = tiny_h3(blocks=2)
+    hooks, _ = start(tmp_path, model, dwd=True)
+    hooks.state.probing = True
+    forward(model, hooks)
+    assert hooks.state.pixels is None
 
 
 def test_a_file_that_is_not_pi_h3_or_has_no_step_count_is_refused(tmp_path):

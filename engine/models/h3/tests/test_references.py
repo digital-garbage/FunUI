@@ -125,7 +125,7 @@ def test_a_run_with_reference_roles_encodes_them_and_hands_them_to_the_model(mon
             seen["refs"] = refs
             return torch.zeros(shapes[0]), torch.zeros(shapes[1])
 
-        def decode(self, video, audio, decoder=None):
+        def decode(self, video, audio, decoder=None, pixels=None):
             return torch.zeros(22, 64, 96, 3), torch.zeros(2, 100)
 
     class Ctx:
