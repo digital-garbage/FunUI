@@ -71,6 +71,24 @@ def pack_judge_rows(rows, names, newest=100):
     return out
 
 
+def pack_directions(handle, kind, names, strength):
+    """The learned direction of each name that has enough ratings (2+ liked and 2+ disliked): ({name: packed fp16 array}, one-line summary)."""
+    found, steering, waiting = {}, [], []
+    for name in names:
+        d, liked, disliked = taste.direction(handle.key, kind, name)
+        if d is None:
+            waiting.append(f"{name} ({liked}/{disliked})")
+        else:
+            found[str(name)] = pack_array(d.astype(np.float16))
+            steering.append(f"{name} ({liked}/{disliked})")
+    parts = []
+    if steering:
+        parts.append(f"steering {', '.join(steering)} at {strength:g}" if strength > 0 else f"strength 0: learning only at {', '.join(steering)}")
+    if waiting:
+        parts.append(f"learning, needs 2 liked + 2 disliked at {', '.join(waiting)}")
+    return found, f"key {handle.key!r}: " + "; ".join(parts or ["learning"])
+
+
 def _prompt_file(text: str):
     return taste.ROOT.parent / "taste-prompts" / (hashlib.sha256(text.encode("utf-8")).hexdigest() + ".npy")
 
