@@ -127,6 +127,7 @@ class Server:
         self.backend_version = backend_version
         self.always_key = always_key
         self.installing = set()               # add-ons being installed now
+        self.boot = __import__("uuid").uuid4().hex     # names this run of the process: a page that sees it change knows the server restarted
         self.addon_restart = False            # an add-on changed: a restart makes it count
         self.restart_fn = restart_fn          # replaces this process with a fresh one; set by __main__
         self.sockets: Set[web.WebSocketResponse] = set()
@@ -214,7 +215,7 @@ class Server:
     async def health(self, request):
         import platform
         import torch
-        return web.json_response({"backend_version": self.backend_version, "platform": platform.platform(),
+        return web.json_response({"boot": self.boot, "backend_version": self.backend_version, "platform": platform.platform(),
                                   "python": platform.python_version(), "torch": torch.__version__,
                                   "device": str(self.runner.device), "busy": self.queue.busy(),
                                   "code": await asyncio.to_thread(code_state)})
