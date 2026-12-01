@@ -62,4 +62,28 @@ def test_search_probes_each_candidate_once_and_keeps_a_valid_run():
     assert torch.isfinite(out).all()
     got["frozen"] = True
     _, _, calls, _ = generate(got, count=3)
-    assert calls.count(True) == 1                      # frozen: only the seed you asked for
+    assert calls.count(True) == 0                      # frozen: only the seed you asked for, and no probe to pay for
+
+
+def test_every_candidate_gets_the_noise_edit_and_the_kept_noise_is_edited_last():
+    rated()
+    got, _ = part.prepare(learning.PrepareRun("explore_first_step", {}, taste.Handle("fox")))
+    values, seen = {}, []
+    run = ModuleRun("explore_first_step", {"candidates": 3}, RunHooks(), None, learned=got, values=values, captures={})
+    server.sample(run)
+    run.hooks.state.payload = {"seed": 5}
+    raw = [torch.randn(1, 4, 2, 3, 3), torch.randn(1, 2, 2)]
+    edit = lambda n: (seen.append(n[0].clone()), [n[0] + 100.0, n[1]])[1]
+    kept = values["seed_search"](raw, edit, lambda cand: torch.randn(1, 4, 2, 3, 3))
+    assert len(seen) == 4 and float(kept[0].min()) > 50 and torch.allclose(seen[-1], kept[0] - 100.0, atol=1e-4)      # 3 probes + the kept one, edited last
+
+
+def test_a_second_pass_does_not_replace_what_the_first_pass_recorded():
+    caps = {}
+    hooks = RunHooks()
+    run = ModuleRun("x", {}, hooks, None, captures=caps)
+    run.capture("a", torch.ones(2))
+    hooks.state.later_pass = True
+    run.capture("a", torch.zeros(2))
+    run.capture("done", torch.zeros(2), finished=True)
+    assert set(caps["x"]) == {"a", "done"} and learning.decode_array(caps["x"]["a"]).tolist() == [1.0, 1.0]

@@ -144,6 +144,8 @@ def sample(run) -> None:
         return live["neg"]
 
     def hook(inner, i, x):
+        if i == 0:
+            live["stream"] = None                           # a new model call: the shadow stream starts again at the first block, whatever happens to block 0
         if state.probing:
             return inner(x)
         progress = state.step / max(1, state.steps - 1)
@@ -157,8 +159,6 @@ def sample(run) -> None:
         bs = getattr(dit, "block_state", None)
         if bs is None:
             return inner(x)
-        if i == 0:
-            live["stream"] = None                           # a new model call: the shadow stream starts again at the first block
         neg_h = live["stream"] if live["stream"] is not None else prepared(x)
         blk, made = dit.blocks[i], {}
 

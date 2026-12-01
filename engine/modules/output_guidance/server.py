@@ -26,7 +26,7 @@ def sample(run) -> None:
             live["batched"] = True                           # batched predictions (CFG above 1) cannot be steered honestly
             return out
         if state.step >= state.steps - 1:
-            run.capture(NAME, J.describe(video.detach()))
+            run.capture(NAME, J.describe(video.detach()), finished=True)
         amount = strength * late_half(state.step, state.steps)
         if judge is None or amount <= 0.0:
             return out

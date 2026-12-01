@@ -74,10 +74,13 @@ class ModuleRun:
     learned: Dict[str, Any] = field(default_factory=dict)    # what the client drew for this run from its ratings
     captures: Any = None                                     # where `capture` goes for the job
 
-    def capture(self, name: str, tensor) -> None:
+    def capture(self, name: str, tensor, finished: bool = False) -> None:
         """Something the client keeps beside this run until it is rated (a learning feature's record of the run).
         Kept only when the job finishes. Small things (a few KB), or a clip latent of a few MB; one over MAX_CAPTURE is
-        left out with a note, so a large clip never costs the run."""
+        left out with a note, so a large clip never costs the run. During a Second pass nothing is kept again (the record is of the
+        first pass, the one the schedule-shaped records describe), unless `finished`: a record of the finished clip itself."""
+        if getattr(getattr(self.hooks, "state", None), "later_pass", False) and not finished:
+            return
         if self.captures is not None:
             try:
                 self.captures.setdefault(self.id, {})[str(name)] = encode_array(tensor)

@@ -20,24 +20,28 @@ def sample(run) -> None:
     judge = judge_from(got["rows"]) if got.get("rows") else None
     state = run.hooks.state
 
-    def search(noise, probe):
+    def search(raw, edit, probe):
+        """`raw` is the seeded noise before any module's edit; each candidate gets the same edit, so a switched seed keeps (say) Step merging's
+        noise mix. The edit runs last on the noise that is kept, so what it records beside the rating is the kept noise's."""
         if judge is None:
             run.note("learning: not enough rated first steps with both kinds yet, your seed is used")
-            return noise
-        if noise[0].shape[0] != 1:
+            return edit(raw)
+        if raw[0].shape[0] != 1:
             run.note("inactive: batched noise is not searched")
-            return noise
+            return edit(raw)
+        tries = 1 if got.get("frozen") else count
+        if tries == 1:
+            return edit(raw)                                   # frozen: the seed you asked for, no probe to pay for
         payload = state.payload if isinstance(state.payload, dict) else {}
         base = int(payload.get("seed") or 0)
-        tries = 1 if got.get("frozen") else count
         scored = []
         for k in range(tries):
-            cand = noise if k == 0 else candidate(noise, base + k, k)
-            scored.append((judge.score(probe(cand)), k, cand))
+            cand = raw if k == 0 else candidate(raw, base + k, k)
+            scored.append((judge.score(probe(edit(cand))), k, cand))
         score, k, best = max(scored, key=lambda s: s[0])
         run.note(("kept your seed" if k == 0 else f"switched to candidate {k + 1}")
                  + f" of {tries} (scores {', '.join(f'{s:.3f}' for s, _k, _c in scored)})")
-        return best
+        return edit(best)
 
     run.values["seed_search"] = search
 

@@ -153,7 +153,7 @@ def sample(run) -> None:
         return mixed_with(outs[0], outs[1], strength)
 
     def model_call(call, x, sigma, *rest):
-        if (options_of is not None and strength >= 0.0 and not state.probing and state.step in wanted and not state.pinned):
+        if (options_of is not None and strength > 0.0 and not state.probing and state.step in wanted and not state.pinned):
             got = simultaneous(call, x, sigma, rest)
             if got is not None:
                 return got
