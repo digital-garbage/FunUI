@@ -40,6 +40,20 @@ def _settings_tree(slots: List[dict]) -> dict:
     return {}
 
 
+_NODE_TO_MODULE = {"FunUIEnhancePrompt": "prompt_enhancer"}
+
+
+def _module_of(node, known: dict) -> str:
+    """The module a v5 node belonged to: FunUIShotCamera -> shot_camera."""
+    if not isinstance(node, str) or not node.startswith("FunUI"):
+        return ""
+    if node in _NODE_TO_MODULE:
+        return _NODE_TO_MODULE[node]
+    import re
+    guess = re.sub(r"(?<!^)(?=[A-Z])", "_", node[5:]).lower()
+    return guess if guess in known else ""
+
+
 def _file(caps: dict, kinds, name) -> str:
     """The name when the backend has such a file (as the kind), else ''."""
     if not isinstance(name, str) or not name or name == "None":
@@ -111,6 +125,11 @@ def from_v5(slots: List[dict], caps: dict) -> Tuple[List[dict], List[str]]:
                 card["inputs"].update({k: v for k, v in values.items() if k in card["inputs"]})
         else:
             notes.append(f"The settings of {module_id!r} are not part of this version and were left out.")
+    for slot in slots:                                   # v5 kept a module's own switch on its node, not in the settings text
+        module_id = _module_of(slot.get("node"), known)
+        switch = _input(slot, "enabled")
+        if module_id and isinstance(switch, bool) and isinstance(ours.get(module_id, {}), dict):
+            ours.setdefault(module_id, {})["enabled"] = switch
     holder = next((s for s in out if s.get("node") == stations.SETTINGS), None)
     if holder is not None:
         holder["inputs"]["settings"] = json.dumps(ours)

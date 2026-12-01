@@ -46,3 +46,11 @@ def test_a_file_the_backend_lacks_is_said():
     caps = dict(CAPS_H3, models=CAPS["models"])
     slots, notes = v5.from_v5(FIXTURE, caps)
     assert any("h3-dit.safetensors" in n for n in notes)
+
+
+def test_a_modules_own_switch_on_its_v5_node_comes_across():
+    import copy
+    slots = copy.deepcopy(FIXTURE)
+    next(s for s in slots if s.get("node") == "FunUIEnhancePrompt")["inputs"]["enabled"] = True
+    converted, _ = v5.from_v5(slots, CAPS_H3)
+    assert stations.tree_of(converted)["prompt_enhancer"]["enabled"] is True
