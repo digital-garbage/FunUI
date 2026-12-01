@@ -374,15 +374,22 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
         return web.json_response({"quitting": True, "backend_stays": backend.session is not None and backend.how != "started"})
 
     @table.post(P + "/api/git/restart")
-    async def _restart_backend(_req):
-        """Restart backend: the backend restarts itself; this app stays up and finds it again."""
+    async def _restart_backend(req):
+        """Restart backend: the backend restarts itself; this app stays up and finds it again.
+        `drop_queue: true` stops the running and waiting jobs first; without it a busy backend refuses and says `busy`."""
         session = backend.session
         if session is None:
             return web.json_response({"detail": NO_BACKEND}, status=409)
         try:
-            await off(lambda: session.conn._json("POST", "/api/restart", {"mode": "keep"}, ok=(200, 202)))
+            body = await req.json()
+        except ValueError:
+            body = {}
+        drop = isinstance(body, dict) and body.get("drop_queue") is True
+        try:
+            await off(lambda: session.conn._json("POST", "/api/restart", {"mode": "keep", "drop_queue": drop}, ok=(200, 202)))
         except Exception as exc:  # noqa: BLE001  the backend's own sentence is the answer
-            return web.json_response({"detail": str(exc)}, status=409)
+            busy = "Jobs are running or waiting" in str(exc)
+            return web.json_response({"detail": str(exc), "busy": busy}, status=409)
         return web.json_response({"restarting": True, "restarted": True})
 
     @table.get(P + "/api/addons")
