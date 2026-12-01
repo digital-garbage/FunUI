@@ -94,3 +94,10 @@ def test_install_file_names_the_backend_python(tmp_path):
 def test_memory_file_is_private(tmp_path):
     find.Memory(tmp_path).remember_remote({"kind": "url", "address": "https://x", "key": "k"})
     assert (Path(tmp_path) / "backend.json").stat().st_mode & 0o077 == 0
+
+
+def test_reconnect_to_a_remote_does_not_list_the_local_misses(tmp_path, nothing_installed):
+    find.Memory(tmp_path).remember_remote({"kind": "ssh", "user": "root", "host": "box", "port": 2222})
+    got = find.find(tmp_path, tmp_path / "install.json", default_port=free_port(), reach_remote=lambda r: launch.Session(None, "ssh"))
+    assert got.how == "remote"
+    assert [line.split(":")[0] for line in got.tried] == ["Reconnected to root@box port 2222 over SSH"]

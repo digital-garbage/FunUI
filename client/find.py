@@ -139,7 +139,7 @@ def find(state: Path, install_file: Path, *, quick: float = 0.6, start_wait: flo
             found.tried.append(f"The last remote backend ({describe(remote)}) did not answer: {exc}")
         else:
             found.session, found.how = session, "remote"
-            found.tried.append(f"Reconnected to {describe(remote)}.")
+            found.tried = [f"Reconnected to {describe(remote)}."]      # the local misses were only how it got here, not news
             return found
     return found
 
