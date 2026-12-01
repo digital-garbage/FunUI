@@ -230,9 +230,17 @@ class Server:
             "modules_unavailable": dict(sorted(UNAVAILABLE.items())),
             "providers": {"attention": attention.available(self.runner.device), "engine": ["native"], "precision": ["bf16", "fp16", "fp32"],
                           "weights": ["stored", "int8", "fp8"] + (["mxfp8"] if mxfp8_fast(self.runner.device) else [])},
-            "models": self.library.listing(),
+            "models": self._models_now(),
             "training": {f: {"title": m["title"], "step": m["step"], "algorithms": m["algorithms"]} for f, m in self.trainer.info()["families"].items()},
         })
+
+    def _models_now(self) -> list:
+        """The model files as the folders hold them now (a file put there after the start is listed, and hashed in the background)."""
+        if self.library.refresh():
+            import threading
+            if not any(t.name == "funui-hash-refresh" for t in threading.enumerate()):
+                threading.Thread(target=self.library.hash_all, daemon=True, name="funui-hash-refresh").start()
+        return self.library.listing()
 
     # --- add-ons: optional packages a feature needs, installed from the app -------------------------------------
 
