@@ -493,13 +493,16 @@ class Server:
             return web.json_response({"error": "That is not a commit."}, status=400)
         if self.restart_fn is None:
             return web.json_response({"error": "This server was not started in a way that can restart itself."}, status=409)
+        drop = isinstance(body, dict) and body.get("drop_queue") is True      # an update restarts like ComfyUI's: a running job is lost
         busy = self._busy_now()
-        if busy["running"] or busy["waiting"]:
+        if (busy["running"] or busy["waiting"]) and not drop:
             return web.json_response({"error": "Jobs are running or waiting on the server. Update it when they finish.",
                                       **busy}, status=409)
         self.queue.paused = "The server is updating. Send the job again in a moment."
         going = False
         try:
+            if drop and not await asyncio.to_thread(self.queue.drop_all):
+                return web.json_response({"error": "A running job did not stop, so the server was not updated."}, status=409)
             result = await asyncio.to_thread(move_code, branch, commit)
             if not result.get("moved"):
                 return web.json_response({"restarting": False, **result})

@@ -88,7 +88,7 @@ export function createMaintenance({ api, flush }) {
     return q.ok ? " Requirements installed." : ` Requirement install FAILED: ${String(q.detail || "").split("\n").slice(0, 2).join(" ")}`;
   };
 
-  const far = (r) => (r && r.backend && r.backend.say ? ` ${r.backend.say}` : "");
+  const far = (r) => `${r && r.stopped_runs ? ` ${r.stopped_runs} running or waiting job(s) were stopped.` : ""}${r && r.backend && r.backend.say ? ` ${r.backend.say}` : ""}`;
 
   return {
     /** What each action would do right now: {update, branch, rollback, ok} for the cards' hints. */
@@ -109,20 +109,20 @@ export function createMaintenance({ api, flush }) {
         if (!(await ask("Check requirements", "FunUI has local changes, so the code cannot be updated. Check this install's requirements and install any that are missing?"))) return;
         return run("Checking requirements…", () => api.requirements(), (r) => deps({ requirements: r }));
       }
-      if (!(await ask("Update", `Pull the latest "${branch}" from origin, check requirements and install any that are missing, then restart the backend. If a generation is running, the restart waits until you press Restart after it finishes.${gs.behind > 0 ? ` ${gs.behind} commit(s) available.` : ""}`))) return;
+      if (!(await ask("Update", `Pull the latest "${branch}" from origin, check requirements and install any that are missing, then restart FunUI and the backend, always, as ComfyUI does. A generation still running is stopped.${gs.behind > 0 ? ` ${gs.behind} commit(s) available.` : ""}`))) return;
       // Requirements first and on their own, so a failed pull (no network, a refused merge) does not skip them.
       const action = async () => {
         let requirements; try { requirements = await api.requirements(); } catch (err) { requirements = { ran: false, ok: false, detail: err.message }; }
         return { ...(await api.git("update", { branch })), requirements };
       };
-      return run(`Pulling origin/${branch}…`, action, (r) => `${r.updated ? `Updated ${r.before} → ${r.after}.` : "Already up to date."}${deps(r)}${far(r)}`);
+      return run(`Pulling origin/${branch}…`, action, (r) => `${r.updated ? `Updated ${r.before} → ${r.after}.` : "Already up to date, restarting anyway."}${deps(r)}${far(r)}`);
     },
     async switchBranch() {
       const gs = await status(true); if (!gs) return;
       if (!(gs.branches || []).length) return tell("No git branches found.");
       const branch = await c.modal.choice({ title: "Switch FunUI branch", items: gs.branches.map((b) => ({ id: b, label: b, hint: [b === gs.branch ? "current" : "", BRANCH_NOTES[b]].filter(Boolean).join(" · ") })) }).result;
       if (!branch || branch === gs.branch) return;
-      if (!(await ask("Switch branch", `Switch to "${branch}", pull from origin, and restart the backend. If a generation is running, the restart waits until you press Restart after it finishes.`))) return;
+      if (!(await ask("Switch branch", `Switch to "${branch}", pull from origin, and restart FunUI and the backend, always. A generation still running is stopped.`))) return;
       return run(`Switching to ${branch}…`, () => api.git("checkout", { branch }), (r) => `On ${branch}${r.updated ? ` (${r.before} → ${r.after})` : ", already up to date"}.${deps(r)}${far(r)}`);
     },
     async rollback() {
