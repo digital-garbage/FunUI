@@ -663,6 +663,9 @@ def video_codec_args(codec: str, gpu: bool, quality: str) -> list:
     return ["-c:v", "libx265" if codec == "h265" else "libx264", "-pix_fmt", "yuv420p", "-crf", number] + (["-tag:v", "hvc1"] if codec == "h265" else [])
 
 
+_GPU_ENCODER_REFUSED: list = []          # non-empty once this process saw the GPU encoder refuse to start (a container without the encoder)
+
+
 def mp4_bytes(pictures: torch.Tensor, wav: bytes, fps: int, job: str, encode=None, note=None) -> bytes:
     """A video with AAC sound through the system's ffmpeg; the job id goes in the comment tag. `encode` ({"encoder", "codec", "quality"},
     default CPU H.264 at high quality): the GPU encoder when asked for and it works, else the CPU (the video is kept either way, `note` says why).
@@ -670,7 +673,7 @@ def mp4_bytes(pictures: torch.Tensor, wav: bytes, fps: int, job: str, encode=Non
     encode = {"encoder": "cpu", "codec": "h264", "quality": "high", **(encode or {})}
     if encode["encoder"] not in ENCODERS or encode["codec"] not in CODECS or encode["quality"] not in QUALITIES:
         raise ValueError("The save options are an encoder (auto, gpu, cpu), a codec (h264, h265) and a quality (standard, high, maximum).")
-    attempts = ([True] if encode["encoder"] != "cpu" else []) + [False]
+    attempts = ([True] if encode["encoder"] != "cpu" and not _GPU_ENCODER_REFUSED else []) + [False]      # a card that refused once keeps refusing: later videos go straight to the CPU
     why = None
     for gpu in attempts:
         try:
@@ -678,7 +681,8 @@ def mp4_bytes(pictures: torch.Tensor, wav: bytes, fps: int, job: str, encode=Non
         except ValueError as exc:
             if not gpu:
                 raise
-            why = str(exc).split(": ", 1)[-1].strip()[-200:]
+            _GPU_ENCODER_REFUSED.append(1)
+            why = " | ".join(l.strip() for l in str(exc).split(": ", 1)[-1].splitlines() if l.strip())[-700:]            # all of ffmpeg's own lines, so the cause is readable
             continue
         if why and note:
             note(f"the GPU encoder could not write the video ({why}); saved on the CPU instead")
@@ -714,5 +718,5 @@ def _encode_mp4(pictures, wav, fps, job, video_args) -> bytes:
                 proc.wait()
         if proc.returncode != 0 or not target.exists():
             raise ValueError("ffmpeg could not write the video: "
-                             + errors.read_text("utf-8", "replace").strip()[-300:])
+                             + errors.read_text("utf-8", "replace").strip()[-900:])
         return target.read_bytes()
