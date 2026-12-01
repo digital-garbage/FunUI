@@ -50,6 +50,7 @@ def audio_scale_for(shift_video, shift_audio):
 class _Const:
     # rectified flow: x_t = sigma * noise + (1 - sigma) * clean, the model predicts the velocity
     noise_scale = 1.0
+    flow = True
 
     @staticmethod
     def _bc(sigma, ndim):

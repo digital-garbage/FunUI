@@ -38,3 +38,82 @@ def simple(ms, steps: int) -> torch.Tensor:
 
 
 SCHEDULES["simple"] = simple
+
+
+# The rest of ComfyUI's list (comfy/samplers.py, GPL-3.0, ComfyUI authors; the credits of each are in its comment).
+
+def sgm_uniform(ms, steps: int) -> torch.Tensor:
+    """`normal` without the last point: evenly spaced steps that stop one short of the end, as SGM does."""
+    start, end = ms.timestep(ms.sigma_max), ms.timestep(ms.sigma_min)
+    timesteps = torch.linspace(start, end, steps + 1)[:-1]
+    return torch.FloatTensor([float(ms.sigma(t)) for t in timesteps] + [0.0])
+
+
+def exponential(ms, steps: int) -> torch.Tensor:
+    """Evenly spaced in log sigma."""
+    sigmas = torch.linspace(math.log(float(ms.sigma_max)), math.log(float(ms.sigma_min)), steps).exp()
+    return torch.cat([sigmas, sigmas.new_zeros([1])])
+
+
+def ddim_uniform(ms, steps: int) -> torch.Tensor:
+    """Evenly spaced picks from the model's table, counted up from the low end as DDIM does (ends one late-noise step above zero)."""
+    table = ms.sigmas
+    x = 1
+    if math.isclose(float(table[x]), 0, abs_tol=0.00001):
+        steps += 1
+        sigs = []
+    else:
+        sigs = [0.0]
+    stride = max(len(table) // steps, 1)
+    while x < len(table):
+        sigs += [float(table[x])]
+        x += stride
+    return torch.FloatTensor(sigs[::-1])
+
+
+def beta(ms, steps: int, alpha: float = 0.6, beta_: float = 0.6) -> torch.Tensor:
+    """Steps spread by a Beta(0.6, 0.6) curve over the model's table (Lee et al. 2024, arXiv 2407.12173): denser at both ends."""
+    import numpy
+    from scipy.stats import beta as beta_dist
+    total = len(ms.sigmas) - 1
+    ts = 1 - numpy.linspace(0, 1, steps, endpoint=False)
+    ts = numpy.rint(beta_dist.ppf(ts, alpha, beta_) * total)
+    sigs, last = [], -1
+    for t in ts:
+        if t != last:
+            sigs += [float(ms.sigmas[int(t)])]
+        last = t
+    return torch.FloatTensor(sigs + [0.0])
+
+
+def linear_quadratic(ms, steps: int, threshold_noise: float = 0.025, linear_steps=None) -> torch.Tensor:
+    """Linear at first, then quadratic (Mochi, genmoai/models)."""
+    if steps == 1:
+        schedule = [1.0, 0.0]
+    else:
+        if linear_steps is None:
+            linear_steps = steps // 2
+        linear = [i * threshold_noise / linear_steps for i in range(linear_steps)]
+        diff = linear_steps - threshold_noise * steps
+        quad_steps = steps - linear_steps
+        quad_coef = diff / (linear_steps * quad_steps ** 2)
+        linear_coef = threshold_noise / linear_steps - 2 * diff / (quad_steps ** 2)
+        const = quad_coef * (linear_steps ** 2)
+        quadratic = [quad_coef * (i ** 2) + linear_coef * i + const for i in range(linear_steps, steps)]
+        schedule = [1.0 - x for x in linear + quadratic + [1.0]]
+    return torch.FloatTensor(schedule) * float(ms.sigma_max)
+
+
+def kl_optimal(ms, steps: int) -> torch.Tensor:
+    """Evenly spaced in arctan sigma (AUTOMATIC1111 PR 15608)."""
+    lo, hi = float(ms.sigma_min), float(ms.sigma_max)
+    if steps == 1:
+        return torch.FloatTensor([hi, 0.0])
+    idx = torch.arange(steps, dtype=torch.float).div_(steps - 1)
+    sigmas = idx.new_zeros(steps + 1)
+    sigmas[:-1] = (idx * math.atan(lo) + (1 - idx) * math.atan(hi)).tan_()
+    return sigmas
+
+
+SCHEDULES.update({"sgm_uniform": sgm_uniform, "exponential": exponential, "ddim_uniform": ddim_uniform, "beta": beta,
+                  "linear_quadratic": linear_quadratic, "kl_optimal": kl_optimal})

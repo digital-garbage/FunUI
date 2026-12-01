@@ -56,9 +56,10 @@ def module_of(node, mods) -> Optional[str]:
             return module_id
     return node[len(MODULE):] if node.startswith(MODULE) and node[len(MODULE):] in mods else None
 NONE = "None"
-SAMPLERS = {"h3": ("euler", "dflow_ord1", "dflow_ord2", "dflow_ord2_ab2"), "h3_image": ("euler",)}          # the steppers a family offers; the rest have "euler" only
-DEFAULT_SAMPLERS = ("euler",)
-SCHEDULES = {"h3": ("simple",), "h3_image": ("simple",), "sd15": ("normal", "simple")}
+from shared import samplers as _names
+SAMPLERS = {"h3": _names.SAMPLERS + _names.H3_EXTRA}          # the steppers a family offers; the others get the common list
+DEFAULT_SAMPLERS = _names.SAMPLERS
+SCHEDULES = {}                                                 # every family offers all the schedulers
 # The four groups the pipeline is shown in (tabs), as in v5. A feature sits in the group of the station it joins.
 GROUPS = {"load": "Loaders", "prepare": "Preparation", "sample": "Sampling", "decode": "Render", "post": "Render", "save": "Render"}
 TEXT_PRECISIONS = ("fp32", "bf16", "fp16")
@@ -266,7 +267,7 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
             widgets.append(number("length", "INT", 124, 5, 3600, 1, tooltip="Frames."))
         title = "Size"
     elif node == SAMPLING:
-        schedules = SCHEDULES.get(family or "", ("simple", "normal"))
+        schedules = SCHEDULES.get(family or "", _names.SCHEDULERS)
         widgets = [number("seed", "INT", 0, 0, 2 ** 53 - 1), number("steps", "INT", 20, 1, 200),
                    combo("sampler", SAMPLERS.get(family or "", DEFAULT_SAMPLERS)), combo("schedule", schedules)]
         if model is None or "cfg" in model.traits:

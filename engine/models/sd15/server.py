@@ -186,7 +186,7 @@ def run(manifest, ctx) -> dict:
 
         with torch.no_grad():
             loop = hooks.wrap("loop", steppers.STEPPERS[settings["sampler"]])
-            samples = loop(denoise, x, sig, hooks.stepper(before, after))
+            samples = loop(denoise, x, sig, hooks.stepper(before, after, sampling=model.sampling, seed=manifest["seed"]))
         samples = model.latent_out(samples).cpu()
     ctx.check_cancel()
     ctx.join("decode", model=model)
