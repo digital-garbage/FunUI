@@ -34,6 +34,7 @@ class RunState:
     stage: str = ""                  # "", or the name of a stage when a run splits into several
     stream: str = ""                 # "video", "audio" or "picture" when a call is for one stream
     device: Optional[torch.device] = None
+    attention: str = "sdpa"             # the attention provider the job asked for (backend/attention.py)
     dtype: Optional[torch.dtype] = None
     # The model's answer split into its streams: video_of(x) -> (video, rebuild), rebuild(video) giving the whole
     # answer back with the other streams untouched. A model with one plain latent leaves the default.

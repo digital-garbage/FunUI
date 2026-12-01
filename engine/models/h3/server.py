@@ -88,7 +88,7 @@ def load_audio_vae(path):
 # middle blocks only; the first two blocks, the last three, modulation, embeddings, the output layer and the text
 # refiner stay as stored (plain low-precision weights everywhere gave NaN sound).
 MX_KEEP_FIRST, MX_KEEP_LAST = 2, 3
-WEIGHTS = ("stored", "mxfp8", "int8")
+WEIGHTS = ("stored", "mxfp8", "int8", "fp8")
 
 
 def mxfp8_denoiser(denoiser, device=None) -> str:
@@ -101,6 +101,22 @@ def mxfp8_denoiser(denoiser, device=None) -> str:
         return "mxfp8: nothing to convert (the file is already quantized, or has too few blocks); loaded as stored"
     return (f"mxfp8: {done} layers in blocks {MX_KEEP_FIRST}-{count - MX_KEEP_LAST - 1} stored as MXFP8"
             + (f"; {left} left as they were (already quantized, or width not a multiple of 32)" if left else ""))
+
+
+def fp8_denoiser(denoiser) -> str:
+    """The projections of the middle blocks kept as float8 (e4m3), half the memory of bf16, widened to the input's type at every use. The first
+    and last blocks stay as stored (as for MXFP8, low-precision weights there spoil the sound), and a value past float8's range is held at its edge."""
+    count = len(denoiser.blocks)
+    done = 0
+    for i in range(MX_KEEP_FIRST, count - MX_KEEP_LAST):
+        for part in ("attn.qkv_proj", "attn.out_proj", "mlp.fc1", "mlp.fc2"):
+            layer = denoiser.get_submodule(f"blocks.{i}.{part}")
+            if layer.weight.dtype in (torch.bfloat16, torch.float16, torch.float32):
+                limit = torch.finfo(torch.float8_e4m3fn).max
+                layer.weight = torch.nn.Parameter(layer.weight.detach().float().clamp(-limit, limit).to(torch.float8_e4m3fn), requires_grad=False)
+                done += 1
+    return (f"fp8: {done} layers in blocks {MX_KEEP_FIRST}-{count - MX_KEEP_LAST - 1} stored as float8 (e4m3)" if done
+            else "fp8: nothing to convert (the file is already quantized, or has too few blocks); loaded as stored")
 
 
 def int8_denoiser(denoiser, device=None) -> str:
@@ -125,7 +141,8 @@ class H3:
         self.tokenizer = H3Tokenizer()
         self.denoiser = load_denoiser(files["denoiser"], dtype)
         self.weights_note = (mxfp8_denoiser(self.denoiser, device) if weights == "mxfp8"
-                             else int8_denoiser(self.denoiser, device) if weights == "int8" else "")
+                             else int8_denoiser(self.denoiser, device) if weights == "int8"
+                             else fp8_denoiser(self.denoiser) if weights == "fp8" else "")
         # the video decoder works in float32 on a CPU and fp16 on a GPU, as ComfyUI picks
         self.video_vae, self.video_info = load_video_vae(
             files["video_vae"], torch.float32 if dtype == torch.float32 else torch.float16)
@@ -194,9 +211,10 @@ class H3:
         payload = dit.make_payload(keyframes=pins or None, refs=held_refs or None, text_token_tags=cond.token_tags.to(device), seed=seed, audio_scale=scale)
 
         extra = {}
-        if run_hooks is not None and run_hooks.has("attention"):
-            sdpa = lambda q, k, v, info: torch.nn.functional.scaled_dot_product_attention(q, k, v)
-            extra["attend"] = run_hooks.wrap("attention", sdpa)
+        provider = getattr(state, "attention", "sdpa")
+        if run_hooks is not None and (run_hooks.has("attention") or provider != "sdpa"):
+            from backend import attention as attention_providers
+            extra["attend"] = run_hooks.wrap("attention", attention_providers.function(provider))
         if run_hooks is not None and run_hooks.has("block"):
             extra["block"] = [lambda i, x, inner: run_hooks.wrap_block(i, inner)(x)]
         if state is not None:

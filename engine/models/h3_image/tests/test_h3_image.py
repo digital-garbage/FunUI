@@ -60,13 +60,15 @@ def test_a_tiny_image_denoiser_samples_a_latent_with_and_without_references():
     assert not torch.allclose(go(ref), plain)
 
 
-def test_a_whole_run_reads_pictures_in_order_and_saves_a_png(monkeypatch, tmp_path):
+@pytest.mark.parametrize("kind", ["h3_image", "ph3_image"])
+def test_a_whole_run_reads_pictures_in_order_and_saves_a_png(monkeypatch, tmp_path, kind):
     Image.new("RGB", (64, 48), (200, 10, 10)).save(tmp_path / "a", format="PNG")
     Image.new("RGB", (32, 32), (10, 200, 10)).save(tmp_path / "b", format="PNG")
     seen = {}
 
     class Fake:
         sampling = S.ModelSamplingImage([1.0, 0.0])
+        vae_info = types.SimpleNamespace(kind=kind)
 
         def __init__(self, files, dtype, weights="stored", device=None):
             self.weights_note = ""
@@ -75,6 +77,7 @@ def test_a_whole_run_reads_pictures_in_order_and_saves_a_png(monkeypatch, tmp_pa
             return {}
 
         def encode(self, prompt, precision="fp32", images=()):
+            seen["prompt"] = prompt
             seen["images"] = [tuple(i.shape) for i in images]
             return H3Conditioning(torch.randn(1, 4, 48), torch.tensor([1, 1, 1, 1]))
 
@@ -109,6 +112,11 @@ def test_a_whole_run_reads_pictures_in_order_and_saves_a_png(monkeypatch, tmp_pa
          "inputs": {"prompt": "p", "media": {"reference_1": [{"sha256": "b" * 64, "name": "b.png"}], "source_image": [{"sha256": "a" * 64, "name": "a.png"}]}}}
     out = server.run(m, Ctx())
     assert out["picture"][0][1] == "image/png" and out["picture"][0][0][:4] == b"\x89PNG"
-    assert seen["images"] == [(1, 1024, 1376, 3), (1, 1024, 1024, 3)]                 # the start picture first, each at a 1024 short edge
+    if kind == "ph3_image":
+        assert seen["prompt"] == "Edit <Picture 1>. p"                          # a short instruction becomes an edit of the first picture
+        assert seen["images"] == [(1, 64, 64, 3), (1, 32, 32, 3)]               # small pictures keep their size (to the 32 grid) under the 1M-pixel area
+    else:
+        assert seen["prompt"] == "p"
+        assert seen["images"] == [(1, 1024, 1376, 3), (1, 1024, 1024, 3)]       # the start picture first, each at a 1024 short edge
     assert [r["kind"] for r in seen["refs"]] == ["image", "image"] and seen["shape"] == torch.Size([1, 24, 1, 4, 6])
     assert len(seen["sigmas"]) == 3

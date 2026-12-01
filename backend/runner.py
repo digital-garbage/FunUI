@@ -17,6 +17,7 @@ import torch
 
 from shared.contract import read_model, validate_model
 
+from . import attention
 from .hooks import RunHooks
 from .jobs import Cancelled, Job, JobFailed, RunControl
 from .memory import Memory, OutOfMemory, resolve_device
@@ -192,6 +193,8 @@ class Runner:
         ctx = JobContext(job.id, self.memory, self.device, self.dtype(manifest), control, self.library, self.assets, self.cache,
                          hooks=hooks, stations=stations, extras=self.extras)
         hooks.state.device, hooks.state.dtype = self.device, ctx.dtype
+        asked = (manifest.get("providers") or {}).get("attention") or "sdpa"
+        hooks.state.attention = asked if asked in attention.available(self.device) else "sdpa"
         try:
             with self.exclusive, torch.inference_mode():
                 self.memory.new_job()                  # inside the lock: a queued job must not reset the report of a training run that holds the card

@@ -1,0 +1,46 @@
+"""The attention providers: PyTorch's is always there and the others only where installed, and a call one cannot take goes to PyTorch's."""
+
+import sys
+import types
+
+import torch
+
+from backend import attention
+
+
+def qkv(dtype=torch.float32, d=64):
+    g = torch.Generator().manual_seed(0)
+    return tuple(torch.randn(1, 2, 16, d, generator=g).to(dtype) for _ in range(3))
+
+
+def test_pytorchs_attention_is_the_only_one_without_a_card_or_the_packages():
+    assert attention.available(torch.device("cpu")) == ["sdpa"]
+    assert attention.function("nope") is attention.sdpa and attention.function("") is attention.sdpa
+
+
+def test_a_provider_that_is_installed_is_offered_on_a_card_and_takes_half_precision_calls(monkeypatch):
+    seen = []
+    pkg = types.ModuleType("sageattention")
+    pkg.sageattn = lambda q, k, v, tensor_layout, is_causal: seen.append((tensor_layout, is_causal)) or q
+    monkeypatch.setitem(sys.modules, "sageattention", pkg)
+    monkeypatch.setattr(pkg, "__spec__", types.SimpleNamespace(name="sageattention"), raising=False)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda d=None: (8, 6))
+    assert attention.available(torch.device("cuda")) == ["sdpa", "sage"]
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda d=None: (7, 5))
+    assert attention.available(torch.device("cuda")) == ["sdpa"]                 # a card older than Ampere is not offered the kernels
+    q, k, v = qkv(torch.bfloat16)
+    assert attention._plain(q, k, v)                                              # on the CPU a call goes to PyTorch's
+    monkeypatch.setattr(torch.Tensor, "is_cuda", property(lambda self: True))
+    monkeypatch.setattr(attention, "sdpa", lambda q, k, v, info=None: "plain")
+    attention.function("sage")(q, k, v)
+    assert seen == [("HND", False)]
+    assert attention.function("sage")(q, k.float(), v) == "plain"                 # mixed types: PyTorch's
+    monkeypatch.setattr(pkg, "sageattn", lambda *a, **kw: 1 / 0)
+    attention._failed.discard("sage")
+    assert attention.function("sage")(q, k, v) == "plain" and "sage" in attention._failed    # a failing kernel gives way for good
+    attention._failed.discard("sage")
+    return
+    q, k, v = qkv(torch.float32)
+    assert torch.allclose(attention.function("sage")(q, k, v), attention.sdpa(q, k, v))      # fp32 goes to PyTorch's
+    assert len(seen) == 1

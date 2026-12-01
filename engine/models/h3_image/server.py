@@ -6,6 +6,7 @@ levels from the grid its checkpoint was distilled on. Sizes and wording follow C
 
 import contextlib
 import math
+import re
 from pathlib import Path
 from typing import Dict
 
@@ -16,14 +17,14 @@ from backend.quant import install_quantized
 from engine.models.h3 import dit
 from engine.models.h3 import sampling as S
 from engine.models.h3.server import (TEXT_PRECISIONS, TEXT_WORKING, WORKING_BASE, _cast_and_load, _say, int8_denoiser, load_text_encoder,
-                                     load_video_vae, mxfp8_denoiser)
+                                     load_video_vae, mxfp8_denoiser, fp8_denoiser)
 
 CANVAS_MULTIPLE = 32
 IMAGE_SIZE = 2048
 IMAGE_REF_SHORT_EDGE = 1024                    # Qwen sees each picture at a 1024 short edge
 IMAGE_REF_VAE_MAX_SHORT_EDGE = 2048            # the VAE at a short edge within 1024 to 2048
 MAX_REFERENCES = 16
-WEIGHTS = ("stored", "mxfp8", "int8")
+WEIGHTS = ("stored", "mxfp8", "int8", "fp8")
 SAMPLING_KEYS = {"steps": int, "sampler": str, "schedule": str}
 WORKING_PER_TOKEN = 192 << 10
 
@@ -54,7 +55,8 @@ class H3Image:
         self.tokenizer = H3Tokenizer()
         self.denoiser = load_image_denoiser(files["denoiser"], dtype)
         self.weights_note = (mxfp8_denoiser(self.denoiser, device) if weights == "mxfp8"
-                             else int8_denoiser(self.denoiser, device) if weights == "int8" else "")
+                             else int8_denoiser(self.denoiser, device) if weights == "int8"
+                             else fp8_denoiser(self.denoiser) if weights == "fp8" else "")
         self.vae, self.vae_info = load_video_vae(files["video_vae"], torch.float32 if dtype == torch.float32 else torch.float16)
         if self.vae_info.kind not in ("h3_image", "ph3_image"):
             raise ValueError(f"{Path(files['video_vae']).name} is not an H3-Image VAE (it decodes video).")
@@ -95,9 +97,10 @@ class H3Image:
         held = [{k: (v.to(device, dtype=torch.float32) if torch.is_tensor(v) else v) for k, v in r.items()} for r in (refs or [])]
         payload = dit.make_payload(refs=held or None, text_token_tags=cond.token_tags.to(device), seed=seed)
         extra = {}
-        if run_hooks is not None and run_hooks.has("attention"):
-            sdpa = lambda q, k, v, info: torch.nn.functional.scaled_dot_product_attention(q, k, v)
-            extra["attend"] = run_hooks.wrap("attention", sdpa)
+        provider = getattr(state, "attention", "sdpa")
+        if run_hooks is not None and (run_hooks.has("attention") or provider != "sdpa"):
+            from backend import attention as attention_providers
+            extra["attend"] = run_hooks.wrap("attention", attention_providers.function(provider))
         if run_hooks is not None and run_hooks.has("block"):
             extra["block"] = [lambda i, x, inner: run_hooks.wrap_block(i, inner)(x)]
         if state is not None:
@@ -157,6 +160,18 @@ def pictures_of(manifest, ctx):
     return [pictures.load(ctx.assets.path(item["sha256"])) for item in found]
 
 
+PH3_VISION_PIXELS = 1_000_000
+PH3_EDIT = "Edit <Picture 1>. {}"
+# an edit brief from the prompt upsampler, or an instruction that already names the picture to edit, is encoded as it is
+PH3_EDIT_VERBATIM = re.compile(r"\s*(Edit <Picture \d+>|subject_definitions:)")
+
+
+def size_within_area(width, height, pixels):
+    """Aspect-preserving scale (down only) to `pixels`, rounded to the canvas grid."""
+    scale = min(1.0, math.sqrt(pixels / (width * height)))
+    return tuple(max(CANVAS_MULTIPLE, round(side * scale / CANVAS_MULTIPLE) * CANVAS_MULTIPLE) for side in (width, height))
+
+
 def resize(image, width, height):
     from engine.models.h3.references import resize as lanczos
     return image[..., :3] if (image.shape[2], image.shape[1]) == (width, height) else lanczos(image, width, height)
@@ -197,7 +212,13 @@ def run(manifest, ctx) -> dict:
     originals = pictures_of(manifest, ctx)
     prepared = {"prompt": manifest["inputs"]["prompt"], "media": (manifest.get("inputs") or {}).get("media") or {}}
     ctx.join("prepare", model=model, values=prepared)
-    vision = [resize(p, *size_short_edge(p.shape[2], p.shape[1], IMAGE_REF_SHORT_EDGE, IMAGE_REF_SHORT_EDGE)) for p in originals]
+    ph3 = model.vae_info.kind == "ph3_image"
+    if ph3 and originals:                     # p-h3-image: a short instruction becomes an edit of Picture 1; pictures keep to a pixel area
+        text = prepared["prompt"]
+        prepared["prompt"] = text.strip() if PH3_EDIT_VERBATIM.match(text) else PH3_EDIT.format(text)
+        vision = [resize(p, *size_within_area(p.shape[2], p.shape[1], PH3_VISION_PIXELS)) for p in originals]
+    else:
+        vision = [resize(p, *size_short_edge(p.shape[2], p.shape[1], IMAGE_REF_SHORT_EDGE, IMAGE_REF_SHORT_EDGE)) for p in originals]
     _say(ctx, "encoding the prompt" + (f" with {len(vision)} picture(s)" if vision else ""))
     with ctx.memory.use(names["h3i.text"], working_bytes=TEXT_WORKING):
         cond = model.encode(prepared["prompt"], precision, images=vision)
@@ -206,7 +227,8 @@ def run(manifest, ctx) -> dict:
     if originals:
         with ctx.memory.use(names["h3i.vae"]):
             for p in originals:
-                z = model.encode_picture(resize(p, *size_short_edge(p.shape[2], p.shape[1], IMAGE_REF_SHORT_EDGE, IMAGE_REF_VAE_MAX_SHORT_EDGE)), ctx.device)
+                fitted = size_within_area(p.shape[2], p.shape[1], width * height) if ph3 else size_short_edge(p.shape[2], p.shape[1], IMAGE_REF_SHORT_EDGE, IMAGE_REF_VAE_MAX_SHORT_EDGE)
+                z = model.encode_picture(resize(p, *fitted), ctx.device)
                 refs.append({"kind": "image", "latent_h": z.shape[-2], "latent_w": z.shape[-1], "latent": z})
     if width % 16 or height % 16 or width < 16 or height < 16:
         raise ValueError(f"A picture's size is a multiple of 16; {width}x{height} is not.")
