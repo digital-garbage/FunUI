@@ -585,6 +585,7 @@ KIND_INFO = {
     "shot_memory": ("Shot memory", "The coarse layout of the starting noise of liked and disliked shots"),
     "prompt_taste": ("Taste slider and prompt nudge", "The pooled words of liked and disliked prompts"),
     "velocity": ("Velocity bias", "The motion of liked clips at the step where the structure forms"),
+    "reins": ("Taste steering (REINS)", "The average picture row at every block, for liked and disliked runs"),
     "echoshift": ("EchoShift", "Clips you liked and disliked, so a run can steer away from the disliked ones"),
     "block_influence": ("Block influence", "How hard each model block pushes the picture, for liked and disliked clips"),
 }

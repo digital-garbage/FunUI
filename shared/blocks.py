@@ -38,6 +38,15 @@ def ranges(blocks) -> str:
     return ",".join(out)
 
 
+def video_rows(payload):
+    """(first row, end row) of the target picture in the model's packed sequence, or None when the model does not say."""
+    layout = (payload or {}).get("layout") if isinstance(payload, dict) else None
+    try:
+        return next((int(a), int(b)) for a, b, kind in layout.segments if kind == "video")
+    except (AttributeError, StopIteration, TypeError, ValueError):
+        return None
+
+
 def block_count(model) -> int:
     for part in ("denoiser", "transformer", "dit"):
         blocks = getattr(getattr(model, part, None), "blocks", None)
