@@ -251,7 +251,7 @@ class Attention(nn.Module):
         if attend is None:
             out = F.scaled_dot_product_attention(q, k, v)
         else:
-            out = attend(q, k, v, dict(info or {}, attn=self))
+            out = attend(q, k, v, dict(info or {}, attn=self, x=x))
         return self.out_proj(out.transpose(1, 2).reshape(s, self.heads * self.head_dim))
 
 

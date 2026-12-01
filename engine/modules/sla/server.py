@@ -3,7 +3,7 @@
 import logging
 from pathlib import Path
 
-from . import core, veda
+from . import core, veda, vsa
 
 log = logging.getLogger(__name__)
 
@@ -27,12 +27,16 @@ def resolve(settings, notes):
         if not triton_ok and veda.STAND_IN is None:
             raise ValueError("Veda needs an NVIDIA card with Triton, as its attention kernel is Triton's; this backend has none. Switch SLA off or pick another method.")
         cfg.update(engine="veda", sparsity_start=0.0, references="off")
+    elif cfg["method"] == "vsa":
+        if vsa.ck_module() is None:
+            raise ValueError("VSA needs comfy-kitchen's sol_attn (comfy-kitchen 0.2.32 or newer), which this backend does not have. Pick another method or switch SLA off.")
+        cfg.update(engine="comfy_kitchen", sparsity_start=0.0, references="off")
     elif not (triton_ok or ck_ok):
         raise ValueError("SLA needs an NVIDIA card with Triton, or comfy-kitchen's sol_attn; this backend has neither. "
                          "Switch SLA off to run here.")
     if cfg["method"] != "sla":
         cfg["sparsity_start"] = 0.0
-    if cfg["method"] == "veda":
+    if cfg["method"] in ("veda", "vsa"):
         pass
     elif cfg["engine"] == "comfy_kitchen" and not ck_ok:
         cfg["engine"] = "triton"
@@ -90,6 +94,11 @@ def sample(run) -> None:
         run.note(f"on: veda, {veda.core.describe_bundle(bundle)}, trained budget {veda.core.describe_budget(bundle.generated)}, full attention on steps "
                  f"{core._runs(i + 1 for i in cfg['dense_steps']) or 'none'} and the last {cfg['dense_last_steps']}")
         return
+    if cfg["method"] == "vsa":
+        hooks.add("attention", vsa.make_attention(st, cfg, rs, vsa.ck_module()))
+        hooks.add("step_after", lambda i, x, d: _vsa_summary(run, st, cfg, rs) if i + 1 >= rs.steps else None)
+        run.note(f"on: vsa, keeps {1 - cfg['sparsity_ratio']:.0%} of the video cubes, the first {vsa.DENSE_SHARE:.0%} of the steps with normal attention")
+        return
     hooks.add("attention", make_attention(st, cfg, rs))
     hooks.add("step_after", lambda i, x, d: _summary(run, st, cfg, rs) if i + 1 >= rs.steps else None)
     how = f"tau={cfg['tau']:.2f}" if cfg["method"] == "sol-attn" else f"sparsity={cfg['sparsity_ratio']:.2f}"
@@ -112,6 +121,16 @@ def _veda_bundle(run):
         return veda.core.load_bundle(str(path))
     except (veda.core.VedaError, OSError) as exc:
         raise ValueError(f"Veda: {exc}") from None
+
+
+def _vsa_summary(run, st, cfg, rs):
+    why = ", ".join(f"{n} {w}" for w, n in sorted((st.get("why") or {}).items()))
+    if st["calls"] == 0:
+        run.note(f"VSA never sparsified: {st['dense']} attention calls ran normally" + (f" ({why})" if why else ""))
+    else:
+        run.note(f"VSA: {st['calls']} sparse calls, {st['dense']} normal calls" + (f" ({why})" if why else ""))
+    if st["failed"]:
+        run.note(f"the VSA kernel failed once and that run went on with normal attention: {st['failed']}")
 
 
 def _summary(run, st, cfg, rs):
