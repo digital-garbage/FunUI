@@ -191,7 +191,8 @@ def test_an_engine_source_may_name_a_file_and_a_base():
     assert eng.local_dir("a/b::f.safetensors@c/d") == eng.local_dir("a/b")
 
 
-def test_the_speed_ups_write_the_same_words_as_the_plain_way_and_the_cache_is_reused(tiny):
+def test_the_speed_ups_write_the_same_words_as_the_plain_way_and_the_cache_is_reused(tiny, monkeypatch):
+    monkeypatch.setattr(eng, "close_thinking", lambda text, dialect, thinking: text)       # the closed thought a think-tag model gets at the end is not part of what is being measured here
     prompt = [{"role": "user", "content": "a b c d e f a b c d e f a b c"}]
     plain = lambda **k: "".join(e.get("text", "") for e in tiny.stream(prompt, max_new_tokens=14, greedy=True, **k))     # noqa: E731
     base = plain(cache=False, lookup=0)
@@ -200,7 +201,7 @@ def test_the_speed_ups_write_the_same_words_as_the_plain_way_and_the_cache_is_re
     again = list(tiny.stream(prompt + [{"role": "user", "content": "g h"}], max_new_tokens=14, greedy=True, lookup=0))
     assert again[-1]["cached"] > 0                                  # the shared start of the two requests was not read twice
     other = list(tiny.stream([{"role": "user", "content": "p o n"}], max_new_tokens=6, greedy=True))
-    assert other[-1]["cached"] <= 1                                 # a request that begins differently starts fresh (only the start-of-text token is shared)
+    assert other[-1]["cached"] == 0                                 # a request that begins differently starts fresh
     assert plain(cache=True, lookup=4) == base
 
 

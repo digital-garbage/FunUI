@@ -985,18 +985,8 @@ class Engine:
                 from transformers import DynamicCache
                 cache_obj = DynamicCache()
                 snap = self._snap
-                if snap is not None:
-                    n = min(len(snap[0]), ids.shape[1] - 1)
-                    same = (ids[0, :n].cpu() == snap[0][:n]).int().cumprod(0).sum().item() if n else 0      # how much of the start both requests share
-                    if same == len(snap[0]):
-                        cache_obj, start = copy.deepcopy(snap[1]), same
-                    elif same > 0:                                  # they part ways (a closed thought was added, a turn changed): keep the shared start, read the rest
-                        try:
-                            cache_obj = copy.deepcopy(snap[1])
-                            cache_obj.crop(same - len(snap[0]))          # a negative number: how many tokens to drop from the end
-                            start = same
-                        except Exception:                           # noqa: BLE001 -- a cache that cannot be cut is read again from the start
-                            cache_obj, start = DynamicCache(), 0
+                if snap is not None and len(snap[0]) <= ids.shape[1] - 1 and torch.equal(ids[0, :len(snap[0])].cpu(), snap[0]):
+                    cache_obj, start = copy.deepcopy(snap[1]), len(snap[0])
                 if ids.shape[1] - 1 > start:
                     try:                                             # only the cache is wanted: logits for every prompt token would cost gigabytes
                         model(input_ids=ids[:, start:-1], past_key_values=cache_obj, use_cache=True, logits_to_keep=1)
