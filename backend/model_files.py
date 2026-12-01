@@ -18,7 +18,7 @@ from . import weights
 COMFY_FOLDERS = {
     "checkpoints": "checkpoint", "diffusion_models": "denoiser", "unet": "denoiser",
     "text_encoders": "text_encoder", "clip": "text_encoder", "vae": "vae", "loras": "lora",
-    "upscale_models": "upscaler", "latent_upscale_models": "upscaler", "h3_correctors": "corrector", "pi_h3": "pi_adapter", "ptd": "ptd_adapter",
+    "upscale_models": "upscaler", "latent_upscale_models": "upscaler", "h3_correctors": "corrector", "pi_h3": "pi_adapter", "ptd": "ptd_adapter", "veda": "veda_predictor",
 }
 SUFFIXES = (".safetensors", ".sft", ".gguf")
 MAX_FILES = 20000            # a folder list pointing at a whole disk must not make every scan endless

@@ -1,8 +1,9 @@
 """SLA on the attention hook. One state per run: which step this is, whether it is dense, what the kernel kept."""
 
 import logging
+from pathlib import Path
 
-from . import core
+from . import core, veda
 
 log = logging.getLogger(__name__)
 
@@ -22,12 +23,18 @@ def resolve(settings, notes):
            "dense_last_steps": int(settings.get("dense_last_steps", 0)), "references": settings.get("references", "off"),
            "tail": bool(settings.get("tail", False)), "stabilize_motion": bool(settings.get("stabilize_motion", False))}
     triton_ok, ck_ok = core.triton_available(), core.ck_available()
-    if not (triton_ok or ck_ok):
+    if cfg["method"] == "veda":
+        if not triton_ok and veda.STAND_IN is None:
+            raise ValueError("Veda needs an NVIDIA card with Triton, as its attention kernel is Triton's; this backend has none. Switch SLA off or pick another method.")
+        cfg.update(engine="veda", sparsity_start=0.0, references="off")
+    elif not (triton_ok or ck_ok):
         raise ValueError("SLA needs an NVIDIA card with Triton, or comfy-kitchen's sol_attn; this backend has neither. "
                          "Switch SLA off to run here.")
     if cfg["method"] != "sla":
         cfg["sparsity_start"] = 0.0
-    if cfg["engine"] == "comfy_kitchen" and not ck_ok:
+    if cfg["method"] == "veda":
+        pass
+    elif cfg["engine"] == "comfy_kitchen" and not ck_ok:
         cfg["engine"] = "triton"
         notes.append("comfy-kitchen's sol_attn is not on the backend (needs comfy-kitchen 0.2.32+): the Triton kernel runs")
     elif cfg["engine"] == "triton" and not triton_ok:
@@ -74,6 +81,15 @@ def sample(run) -> None:
             raise
 
     hooks.add("model_call", model_call)
+    if cfg["method"] == "veda":
+        bundle = _veda_bundle(run)
+        st["veda"] = veda.new_veda()
+        st["veda"]["kernel"] = "triton-int8" if veda.STAND_IN is None else "stand-in kernel"
+        hooks.add("attention", veda.make_attention(st, rs, bundle, cfg["min_seq_len"], attend=getattr(veda.STAND_IN, "attend", None)))
+        hooks.add("step_after", lambda i, x, d: veda.summary(run, st, cfg, bundle) if i + 1 >= rs.steps else None)
+        run.note(f"on: veda, {veda.core.describe_bundle(bundle)}, trained budget {veda.core.describe_budget(bundle.generated)}, full attention on steps "
+                 f"{core._runs(i + 1 for i in cfg['dense_steps']) or 'none'} and the last {cfg['dense_last_steps']}")
+        return
     hooks.add("attention", make_attention(st, cfg, rs))
     hooks.add("step_after", lambda i, x, d: _summary(run, st, cfg, rs) if i + 1 >= rs.steps else None)
     how = f"tau={cfg['tau']:.2f}" if cfg["method"] == "sol-attn" else f"sparsity={cfg['sparsity_ratio']:.2f}"
@@ -81,6 +97,21 @@ def sample(run) -> None:
         how = f"sparsity={cfg['sparsity_start']:.2f} rising to {cfg['sparsity_ratio']:.2f}"
     run.note(f"on: {cfg['method']} on {cfg['engine']}, {how}, full attention on steps "
              f"{core._runs(i + 1 for i in cfg['dense_steps']) or 'none'} and the last {cfg['dense_last_steps']}")
+
+
+def _veda_bundle(run):
+    """The predictor file this run uses, read strictly."""
+    sha = run.settings.get("veda_predictor") or ""
+    if sha:
+        path = Path(run.ctx.model_file(sha))
+    else:
+        path, why = veda.pick("")
+        if path is None:
+            raise ValueError(f"Veda: {why}.")
+    try:
+        return veda.core.load_bundle(str(path))
+    except (veda.core.VedaError, OSError) as exc:
+        raise ValueError(f"Veda: {exc}") from None
 
 
 def _summary(run, st, cfg, rs):
