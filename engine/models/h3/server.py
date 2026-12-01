@@ -395,8 +395,37 @@ def run(manifest, ctx) -> dict:
                 "media": (manifest.get("inputs") or {}).get("media") or {}}                 # the prompt enhancer may rewrite it here
     ctx.join("prepare", model=model, values=prepared)
     _say(ctx, "encoding the prompt" + (f" with {len(pictures_in)} picture(s)" if pictures_in else ""))
+    markup, spoken = None, prepared["prompt"]
+    if prepared.get("markup"):                                        # Prompt markup: (word:1.5) and [a|b] come out before the encoder reads the text
+        from shared import markup as mk
+        alt = prepared.get("alternatives") or {}
+        markup = mk.parse(prepared["prompt"], main=alt.get("main", "while"))
+        spoken = markup["clean"]
+    images_in = [p["image"] for p in pictures_in]
     with ctx.memory.use(names["h3.text"], working_bytes=TEXT_WORKING):
-        cond = model.encode(prepared["prompt"], precision, images=[p["image"] for p in pictures_in])
+        cond = model.encode(spoken, precision, images=images_in)
+    if markup is not None:
+        from . import placing
+        found = placing.spans_of(model.tokenizer, spoken, markup["weighted"], cond.embeds.shape[1]) if (markup["weighted"] or markup["variants"]) else None
+        if (markup["weighted"] or markup["variants"]) and found is None:
+            ctx.note("Prompt markup", "NOT applied: the prompt's words could not be placed in the encoded text. The prompt still went in, without the markup.")
+        prepared["placed"] = found if markup["weighted"] else None
+        if markup["extra"]:
+            ctx.note("Prompt markup", f"[a|b] takes 2 options; the {markup['extra']} after them are ignored")
+        held_options = {}
+
+        def options():
+            """One whole conditioning per [a|b] option (the prompt's rows swapped), or None."""
+            if not (markup["variants"] and (prepared.get("alternatives") or {}).get("separate") and found is not None):
+                return None
+            if "got" not in held_options:
+                with ctx.memory.use(names["h3.text"], working_bytes=TEXT_WORKING):
+                    held_options["got"] = placing.option_embeds(lambda t: model.encode(t, precision, images=images_in), model.tokenizer,
+                                                                cond.embeds, found["base"], markup["variants"])
+                if held_options["got"] is None:
+                    ctx.note("Prompt markup", "a [a|b] option's prompt could not be placed; the options are off")
+            return held_options["got"]
+        prepared["options"] = options
     ctx.check_cancel()
     keyframes = []
     if pictures_in:
@@ -422,7 +451,7 @@ def run(manifest, ctx) -> dict:
             held["got"] = (neg.embeds, neg.token_tags)
         return held["got"]
 
-    sample_values = {"stages": None, "noise_edit": None, "seed_search": None, "stepper_wrap": None, "negative": negative,
+    sample_values = {"stages": None, "noise_edit": None, "seed_search": None, "stepper_wrap": None, "negative": negative, "options": prepared.get("options"),
                      "text_tags": getattr(cond, "token_tags", None), "prompt": getattr(cond, "embeds", None)}       # Two stages may hand its plan here; the prompt is read-only
     ctx.join("sample", model=model, values=sample_values)
 
