@@ -246,6 +246,7 @@ export const DEMOS = {
   "chip.info": { label: "flow-match", dot: true },
   "dot.default": { tone: "good", label: "Ready" },
   "banner.info": { text: "This project was made with an older engine." },
+  "banner.good": { text: "Nothing in the way." },
   "banner.warn": { text: "No audio stream: the audio clock will not run." },
   "banner.danger": { text: "The diffusion model could not be loaded." },
   "inlineError.default": { text: "Steps must be between 1 and 40." },

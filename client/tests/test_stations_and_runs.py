@@ -436,3 +436,18 @@ def test_sla_runs_after_every_module_that_changes_what_attention_sees():
     order = [p["module"] for p in answer["prompt"]["plan"]]
     assert "sla" in order and "attention_bandit" in order
     assert all(order.index(m) < order.index("sla") for m in attention if m in order), order
+
+
+def test_a_file_the_backend_knows_belongs_to_another_model_is_not_this_models():
+    files = [{"name": "a.safetensors", "kind": "checkpoint", "sha256": "1" * 64, "fits": ["sd15:denoiser"]},
+             {"name": "video.safetensors", "kind": "denoiser", "sha256": "2" * 64, "fits": ["h3:denoiser"]},
+             {"name": "te.safetensors", "kind": "text_encoder", "sha256": "3" * 64, "fits": ["h3:text_encoder", "h3_image:text_encoder"]},
+             {"name": "vv.safetensors", "kind": "vae", "sha256": "4" * 64, "fits": ["h3:video_vae", "h3_image:video_vae"]},
+             {"name": "old.safetensors", "kind": "vae", "sha256": "5" * 64}]                      # an older backend says nothing: by kind, as before
+    fams = {**CAPS["families"], "h3_image": {"family": "h3_image", "title": "MiniMax H3-Image", "traits": ["picture_stream"], "components": ["denoiser", "text_encoder", "video_vae"],
+                                             "outputs": ["picture"], "baseline": {"needs": ["prompt", "size"], "defaults": {"width": 1024, "height": 1024, "length": 1, "fps": 1, "steps": 6, "sampler": "euler", "schedule": "simple"}}, "modes": {}}}
+    caps = dict(CAPS, families=fams, models=files)
+    by = stations.families(caps)
+    assert stations._ready(by["sd15"], caps)
+    assert not stations._ready(by["h3_image"], caps)                         # the video denoiser is not an image denoiser
+    assert stations._ready(by["h3"], dict(caps, models=files + [{"name": "av.safetensors", "kind": "vae", "sha256": "6" * 64, "fits": ["h3:audio_vae"]}]))

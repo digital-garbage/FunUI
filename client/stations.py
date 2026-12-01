@@ -147,6 +147,8 @@ def _form_value(spec: dict):
 def _files_for(part: str, caps: dict, model: Optional[ModelDecl] = None) -> List[dict]:
     kinds = ("checkpoint",) if model is not None and tuple(model.components) == ("denoiser",) else PART_KINDS.get(part, (part,))
     found = [f for f in caps.get("models") or [] if f.get("kind") in kinds]
+    if model is not None:        # the backend read each file's header: a file it knows belongs to another model is not this model's
+        found = [f for f in found if "fits" not in f or f"{model.family}:{part}" in f["fits"]]
     # Two parts can take the same kind of file (the video and the audio VAE): the file whose name says its part comes first.
     mine, other = part.split("_")[0], {"video": "audio", "audio": "video"}.get(part.split("_")[0])
     if part in ("video_vae", "audio_vae"):

@@ -331,6 +331,11 @@ class Server:
         from core import sysinfo
         return web.json_response(await asyncio.to_thread(sysinfo.collect))
 
+    async def readiness(self, request):
+        """Real checks of this machine (ffmpeg and its encoders, torch and the GPU, packages, add-ons), run now."""
+        from . import readiness
+        return web.json_response({"rows": await asyncio.to_thread(readiness.collect)})
+
     async def models_rescan(self, request):
         await asyncio.to_thread(self.library.scan)
         # Files added since the start are hashed too, in the background, so they become usable without a restart.
@@ -554,6 +559,7 @@ class Server:
         r.add_get("/api/health", self.health)
         r.add_get("/api/capabilities", self.capabilities)
         r.add_get("/api/system", self.system)
+        r.add_get("/api/readiness", self.readiness)
         r.add_get("/api/log", self.log)
         from backend import modules as _modules
         for method, path, handler in _modules.module_routes():

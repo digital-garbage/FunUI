@@ -146,6 +146,8 @@
   --danger: #e8607a;
   --warn:   #e8a040;
   --good:   #79c479;
+  --bin-here: #e8b730;   /* the Media bin: a file only on this computer */
+  --bin-server: #4a90e2; /* ... only on the backend */
   --pink:   rgb(255, 120, 180);
 
   --void: #060606;     /* media letterbox */
@@ -201,6 +203,8 @@
   --danger: #c62a48;
   --warn:   #8f5400;
   --good:   #23743b;
+  --bin-here: #e8b730;   /* the Media bin: a file only on this computer */
+  --bin-server: #4a90e2; /* ... only on the backend */
   --pink:   rgb(197, 45, 116);
 
   --void: #0a0c0f;

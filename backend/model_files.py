@@ -34,11 +34,21 @@ class ModelFile:
     sha256: Optional[str] = None
     mtime_ns: int = 0
     name: str = ""
+    _fits: Optional[list] = None
+    _fits_key: Optional[tuple] = None
 
     def to_public(self) -> dict:
-        return {"name": self.name or self.path.name, "kind": self.kind,
-                "source": "comfyui" if self.source.startswith("comfyui") else self.source,
-                "size": self.size, "sha256": self.sha256}
+        out = {"name": self.name or self.path.name, "kind": self.kind,
+               "source": "comfyui" if self.source.startswith("comfyui") else self.source,
+               "size": self.size, "sha256": self.sha256}
+        if self.kind in ("checkpoint", "denoiser", "text_encoder", "vae"):
+            key = (self.size, self.mtime_ns)
+            if self._fits_key != key:                 # the header is read once per file version
+                from . import identify
+                self._fits, self._fits_key = identify.fits(self.path, self.kind), key
+            if self._fits is not None:
+                out["fits"] = self._fits
+        return out
 
 
 def comfy_installs(explicit: Iterable[str] = (), guess: bool = True) -> List[Path]:

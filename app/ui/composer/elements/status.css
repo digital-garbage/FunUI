@@ -24,6 +24,8 @@
 }
 .cx-banner-info   { border-color: color-mix(in srgb, var(--accent) 30%, var(--line)); }
 .cx-banner-info .cx-dot { background: var(--accent); }
+.cx-banner-good   { border-color: color-mix(in srgb, var(--good) 30%, var(--line)); }
+.cx-banner-good .cx-dot { background: var(--good); }
 .cx-banner-warn   { border-color: color-mix(in srgb, var(--warn) 30%, var(--line)); }
 .cx-banner-warn .cx-dot { background: var(--warn); }
 .cx-banner-danger { border-color: color-mix(in srgb, var(--danger) 30%, var(--line)); }

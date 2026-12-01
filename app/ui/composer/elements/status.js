@@ -26,7 +26,7 @@ define("dot", "default", ({ tone = "neutral", label } = {}) =>
       attrs: { role: label ? "img" : undefined, "aria-label": label, title: label } }),
      destroy() { this.node.remove(); } }));
 
-for (const tone of ["info", "warn", "danger"]) {
+for (const tone of ["info", "good", "warn", "danger"]) {
   define("banner", tone, ({ text, action } = {}) => {
     const words = el("span", { cls: "cx-banner-text", text });
     const node = el("div", { cls: ["cx-banner", `cx-banner-${tone}`],
