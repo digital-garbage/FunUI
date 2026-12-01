@@ -8,7 +8,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/digital-garbage/FunUI/main/install.sh | bash -s -- bundle
 #
 # Settings, all optional: FUNUI_DIR (where FunUI goes, default ~/FunUI), FUNUI_DATA (models, results,
-# default: the FunUI folder itself), FUNUI_BRANCH (default main), FUNUI_REPO, FUNUI_TORCH_INDEX (a PyTorch wheel
+# default: the FunUI folder itself), FUNUI_BRANCH (default milestone in this copy), FUNUI_REPO, FUNUI_TORCH_INDEX (a PyTorch wheel
 # index, to pick the build by hand), FUNUI_NO_START=1 (backend: do not start it at the end),
 # FUNUI_YES=1 (install missing git, Python, ffmpeg or ssh without asking).
 # Running it again updates the same install. Nothing outside these folders is changed, apart from
@@ -20,7 +20,7 @@ case "$ROLE" in bundle|ui|backend) ;; *) echo "Say which install: bundle, ui or 
 
 DIR="${FUNUI_DIR:-$HOME/FunUI}"
 DATA="${FUNUI_DATA:-$DIR}"
-BRANCH="${FUNUI_BRANCH:-main}"
+BRANCH="${FUNUI_BRANCH:-milestone}"          # this copy of the script belongs to the milestone branch; main has its own default
 REPO="${FUNUI_REPO:-https://github.com/digital-garbage/FunUI.git}"
 BIN="$HOME/.local/bin"
 STATE="$HOME/.funui"
@@ -126,6 +126,7 @@ if [ "$ROLE" != ui ] && ! "$VPY" -c 'import torch' 2>/dev/null; then
   if [ -n "$INDEX" ]; then "$VPY" -m pip install --quiet torch --index-url "$INDEX"; else "$VPY" -m pip install --quiet torch; fi
 fi
 
+[ -f "$DIR/requirements/$ROLE.txt" ] || fail "branch $BRANCH has no requirements/$ROLE.txt, so it is not a version with a $ROLE install. Set FUNUI_BRANCH to another branch (for the v6 test: FUNUI_BRANCH=milestone), or remove $DIR and run again."
 say "Installing what FunUI needs"
 "$VPY" -m pip install --quiet -r "$DIR/requirements/$ROLE.txt"
 
