@@ -4,8 +4,9 @@ Their weight formats (PQ2_0, PTQ1_0, Q2_0) need the ternary kernels and Hadamard
 llama-cpp-python wheels do not carry. So for these files FunUI builds the fork's `llama-server` once (git, cmake, and the CUDA toolkit
 for a graphics card), starts it itself on a free local port, and talks to it over HTTP. Any other GGUF keeps the in-process path.
 
-The server is a child of ComfyUI: it ends when ComfyUI exits or is stopped normally (Ctrl+C), and when the model is unloaded.
-A ComfyUI that is killed outright (SIGKILL, a crash) leaves it running; stop it by hand then, it holds the card's memory.
+The server is a child of the backend: it ends when the backend exits, restarts or is stopped (`stop_all`, called before every
+restart), and when the model is unloaded. A backend that is killed outright (SIGKILL, a crash) cannot stop it, so every server
+is written to a small list (`PIDFILE`) and the next start of the backend ends the ones whose owner is gone (`reap`).
 """
 
 import atexit
@@ -18,6 +19,7 @@ import re
 import shutil
 import socket
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
@@ -35,6 +37,122 @@ ORDINARY = re.compile(r"(?<![a-z0-9])(i?q[1-8]_[a-z0-9_]+|f16|f32|bf16)(?![a-z0-
 MARKER = "<__media__>"             # what llama-server's multimodal prompts mark a picture with
 
 _RUNNING = []                      # the servers this process started
+PIDFILE = os.path.join(tempfile.gettempdir(), "funui-llama-servers.json")   # [{"pid", "owner"}]: every server some backend started and has not ended
+_LOCK = threading.Lock()
+
+
+def _owners():
+    try:
+        with open(PIDFILE, "r", encoding="utf-8") as f:
+            rows = json.load(f)
+        return [r for r in rows if isinstance(r, dict) and isinstance(r.get("pid"), int) and isinstance(r.get("owner"), int)]
+    except (OSError, ValueError):
+        return []
+
+
+def _save(rows):
+    try:
+        with open(PIDFILE, "w", encoding="utf-8") as f:
+            json.dump(rows, f)
+    except OSError:
+        pass                       # the list is a safety net: a server still runs without it
+
+
+def _remember(pid):
+    with _LOCK:
+        _save([r for r in _owners() if r["pid"] != pid] + [{"pid": pid, "owner": os.getpid()}])
+
+
+def _forget(pid):
+    with _LOCK:
+        _save([r for r in _owners() if r["pid"] != pid])
+
+
+def _alive(pid) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def _is_server(pid) -> bool:
+    """The process under this pid is a llama-server (a recycled pid belongs to something else, and is left alone)."""
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            return b"llama-server" in f.read()
+    except OSError:
+        pass
+    try:
+        import psutil
+        return "llama-server" in " ".join(psutil.Process(pid).cmdline())
+    except Exception:              # noqa: BLE001 -- no way to check: do not kill what cannot be named
+        return False
+
+
+def _end(pid, wait=5.0):
+    try:
+        os.kill(pid, 15)
+    except OSError:
+        return
+    end = time.time() + wait
+    while time.time() < end and _alive(pid):
+        time.sleep(0.1)
+    if _alive(pid):
+        try:
+            os.kill(pid, 9)
+        except OSError:
+            pass
+
+
+def _strays():
+    """Pids of llama-servers started the way FunUI starts them whose parent is gone (re-parented to init). Linux only."""
+    found = []
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return found
+    for name in names:
+        if not name.isdigit() or int(name) == os.getpid():
+            continue
+        try:
+            with open(f"/proc/{name}/cmdline", "rb") as f:
+                argv = f.read().split(b"\0")
+            with open(f"/proc/{name}/stat", "r", encoding="utf-8", errors="replace") as f:
+                ppid = int(f.read().rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            continue
+        if argv and b"llama-server" in argv[0] and b"--no-webui" in argv and b"--jinja" in argv and b"-np" in argv and ppid == 1:
+            found.append(int(name))
+    return found
+
+
+def reap(say=lambda text: None) -> int:
+    """End the servers an earlier backend left behind (killed, crashed, or replaced in place by a restart). -> how many.
+    A backend that is replaced in place keeps its pid, so a listed server this process does not hold is a leftover too."""
+    mine = {p.pid for p in _RUNNING}
+    gone = 0
+    for row in _owners():
+        pid, owner = row["pid"], row["owner"]
+        if pid in mine:
+            continue
+        if owner != os.getpid() and _alive(owner):
+            continue                                       # another backend on this machine still owns it
+        if _alive(pid) and _is_server(pid):
+            _end(pid)
+            gone += 1
+        _forget(pid)
+    for pid in _strays():                                  # ones that were never listed (started before the list existed)
+        if pid not in mine:
+            _end(pid)
+            gone += 1
+    if gone:
+        say(f"ended {gone} enhancer server{'s' if gone != 1 else ''} left behind by an earlier backend")
+    return gone
 
 
 def wants_prism(path) -> bool:
@@ -126,8 +244,10 @@ def start(exe, path, projector, cuda, context, say):
             "--jinja", "--no-webui", "-np", "1", "-ngl", "99" if cuda else "0"]
     if projector:
         args += ["--mmproj", projector]
+    reap(say)                                              # a server an earlier backend left behind holds the card: end it before this one loads
     say(f"loading {os.path.basename(str(path))} in PrismML's llama.cpp")
     proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    _remember(proc.pid)
     tail = []
 
     def drain():
@@ -155,14 +275,28 @@ def start(exe, path, projector, cuda, context, say):
                 proc.wait(10)
             except subprocess.TimeoutExpired:
                 proc.kill()
+        _forget(proc.pid)
         raise
 
 
-@atexit.register
-def _stop_all():
-    for proc in _RUNNING:
+def stop_all():
+    """End every server this process started and wait for the card's memory to come back. Called before a restart, which replaces the
+    process without running atexit, and before any exit that skips it."""
+    procs = list(_RUNNING)
+    for proc in procs:
         if proc.poll() is None:
             proc.terminate()
+    for proc in procs:
+        try:
+            proc.wait(8)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        _forget(proc.pid)
+        if proc in _RUNNING:
+            _RUNNING.remove(proc)
+
+
+atexit.register(stop_all)
 
 
 class ServerBackend(Backend):
@@ -205,6 +339,7 @@ class ServerBackend(Backend):
                 self.proc.kill()
         if self.proc in _RUNNING:
             _RUNNING.remove(self.proc)
+        _forget(self.proc.pid)
 
     def __del__(self):
         try:
@@ -295,6 +430,7 @@ def load(path, *, cuda, context=0, say=lambda text: None):
         backend = ServerBackend(proc, port, path, projector)
     except Exception:
         proc.terminate()
+        _forget(proc.pid)
         raise
     say(f"engine: PrismML's llama.cpp loaded {os.path.basename(str(path))}" + (f" with {os.path.basename(projector)}" if projector else ""))
     return backend
