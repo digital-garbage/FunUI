@@ -82,6 +82,12 @@ class Judge(nn.Module):
         judge.requires_grad_(False)
         return judge
 
+    def score(self, video):
+        """How much this judge likes `video` (higher = liked): the members' mean."""
+        with torch.no_grad():
+            d = describe(video.detach()).to(next(self.parameters()).device).unsqueeze(0)
+            return float(torch.stack([net(d).reshape(()) for net in self.nets]).mean())
+
     def gradient(self, video):
         """d(score)/d(video), same shape, scaled by the members' agreement."""
         device = video.device

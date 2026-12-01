@@ -151,7 +151,7 @@ class H3:
             return self.video_vae.encode(x.to(device), device).cpu()
 
     def denoise(self, cond, shapes, seed: int, sigmas: torch.Tensor, stepper, hooks, device, wrap=None, state=None,
-                run_hooks=None, stages=None, note=None, keyframes=None, noise_edit=None):
+                run_hooks=None, stages=None, note=None, keyframes=None, noise_edit=None, seed_search=None):
         """Flow sampling of the packed video+audio latent; returns (video, audio) latents.
 
         `stages` (from the Two stages module): the first steps on a smaller grid, the clean guess enlarged, the rest at
@@ -205,6 +205,42 @@ class H3:
                 if note:
                     note(f"Two stages not used this time: {plan}")
                 plan = None
+
+        if seed_search is not None:
+            # A module may try other seeds for ONE step each and keep the noise it likes (First-step seed search): `probe` gives
+            # the first step's clean picture guess for a candidate noise, as the model call of the stage that starts the run.
+            grid = (plan["grid"] if plan else None)
+            start = plan["first"][:1] if plan else sigmas[:1]
+            shp0 = [torch.Size([*shapes[0][:3], *grid]), shapes[1]] if plan else shapes
+
+            def probe(candidate):
+                cand = [c[..., :grid[0], :grid[1]].contiguous() if (plan and i == 0) else c for i, c in enumerate(candidate)]
+                packed, _ = S.pack_latents(cand)
+                xs = ms.noise_scaling(start, packed, torch.zeros_like(packed)).to(device)
+                was = state.probing if state is not None else False
+                if state is not None:
+                    state.probing = True
+                    step_was, state.step = state.step, 0
+                try:
+                    with torch.no_grad():
+                        xv, xa = S.unpack_latents(xs, shp0)
+                        words = self.denoiser.preprocess_text_embeds(cond.embeds.to(device=device, dtype=self.denoiser.dtype or torch.float32))
+                        call = lambda xp, sigma: ms.calculate_denoised(
+                            sigma.reshape(-1)[:1], S.pack_latents(self.denoiser(
+                                *S.unpack_latents(xp, shp0), float(sigma.reshape(-1)[0]), words, payload,
+                                sigma_shift_video=ms.shift, sigma_shift_audio=ms.audio_shift, **extra))[0], xp)
+                        if wrap is not None:
+                            call = wrap("model_call", call)
+                            if state is not None:
+                                state.video_of = lambda packed_x: (S.unpack_latents(packed_x, shp0)[0],
+                                                                   lambda v: S.pack_latents([v, *S.unpack_latents(packed_x, shp0)[1:]])[0])
+                        out = call(xs, start.to(device))
+                finally:
+                    if state is not None:
+                        state.probing, state.step = was, step_was
+                return S.unpack_latents(out, shp0)[0].detach().cpu()
+
+            noise = seed_search(noise, probe)
         if plan is None:
             noise_p, _ = S.pack_latents(noise)
             x = ms.noise_scaling(sigmas[:1], noise_p, torch.zeros_like(noise_p)).to(device)
@@ -369,7 +405,7 @@ def run(manifest, ctx) -> dict:
     steps = settings["steps"]
     sigmas = hooks.schedule(schedules.SCHEDULES[settings["schedule"]](model.sampling, steps))
     hooks.state.steps = len(sigmas) - 1
-    sample_values = {"stages": None, "noise_edit": None, "prompt": getattr(cond, "embeds", None)}       # Two stages may hand its plan here; the prompt is read-only
+    sample_values = {"stages": None, "noise_edit": None, "seed_search": None, "prompt": getattr(cond, "embeds", None)}       # Two stages may hand its plan here; the prompt is read-only
     ctx.join("sample", model=model, values=sample_values)
 
     def before(i, sigma, x):
@@ -386,7 +422,7 @@ def run(manifest, ctx) -> dict:
                                      hooks.stepper(before, after), ctx.device, wrap=hooks.wrap, state=hooks.state,
                                      run_hooks=hooks, stages=sample_values["stages"],
                                      note=lambda text: ctx.note("Two stages", text), keyframes=keyframes,
-                                     noise_edit=sample_values["noise_edit"])
+                                     noise_edit=sample_values["noise_edit"], seed_search=sample_values["seed_search"])
     ctx.check_cancel()
     ctx.memory.release(names["h3.dit"])
     station = {"video_decoder": None, "video_decoder_part": None}      # a module may pick another decoder here

@@ -1,0 +1,65 @@
+"""Seed search on a tiny H3: probes cost one model call each and change nothing in the run's own learning; the judge picks."""
+
+import numpy as np
+import pytest
+import torch
+
+from backend.hooks import RunHooks
+from backend.modules import ModuleRun
+from backend.sampling import steppers
+from client import learning, taste
+from engine.models.h3.text_encoder import H3Conditioning
+from engine.modules.block_map.tests.test_block_map import tiny_h3
+from engine.modules.explore_first_step import client as part, server
+
+
+@pytest.fixture(autouse=True)
+def home(tmp_path, monkeypatch):
+    monkeypatch.setattr(taste, "ROOT", tmp_path / "taste")
+
+
+def rated(n=12):
+    rng = np.random.default_rng(0)
+    for i in range(n):
+        liked = i % 2 == 0
+        v = rng.standard_normal(512).astype(np.float32) * 0.1 + (1.0 if liked else -1.0)
+        taste.capture("fox", "first_step", {"first": v.astype(np.float16)}, prompt_id=f"p{i}")
+        taste.rate(f"p{i}", "liked" if liked else "disliked")
+
+
+def generate(learned, count=3, steps=4):
+    model = tiny_h3(blocks=2)
+    cond = H3Conditioning(torch.randn(1, 4, 48, generator=torch.Generator().manual_seed(1)), torch.tensor([1, 1, 1, 1]))
+    shapes = [torch.Size([1, 8, 3, 6, 6]), torch.Size([1, 6, 2, 5])]
+    hooks, caps, calls, probes, values = RunHooks(), {}, [], [], {}
+    run = ModuleRun("explore_first_step", {"candidates": count}, hooks, None, model=model, learned=learned, captures=caps, values=values)
+    server.sample(run)
+    hooks.add("model_call", lambda call, x, s, *r: (calls.append(hooks.state.probing), call(x, s, *r))[1])
+    hooks.state.steps = steps
+    out = model.denoise(cond, shapes, 3, torch.linspace(1.0, 0.0, steps + 1), steppers.STEPPERS["euler"], hooks.stepper(),
+                        torch.device("cpu"), wrap=hooks.wrap, state=hooks.state, run_hooks=hooks, seed_search=values["seed_search"])
+    return out[0], caps, calls, run
+
+
+def test_client_needs_a_key_and_sends_rated_rows():
+    with pytest.raises(LookupError):
+        part.prepare(learning.PrepareRun("explore_first_step", {}, None))
+    rated()
+    got, cap = part.prepare(learning.PrepareRun("explore_first_step", {}, taste.Handle("fox")))
+    assert cap == {} and got["rows"]["d"]["shape"] == [12, 512] and got["frozen"] is False
+
+
+def test_without_a_judge_nothing_is_probed_and_the_first_step_is_captured():
+    out, caps, calls, run = generate({"rows": None, "frozen": False})
+    assert calls == [False] * 4 and "first" in caps["explore_first_step"]
+
+
+def test_search_probes_each_candidate_once_and_keeps_a_valid_run():
+    rated()
+    got, _ = part.prepare(learning.PrepareRun("explore_first_step", {}, taste.Handle("fox")))
+    out, caps, calls, run = generate(got, count=3)
+    assert calls.count(True) == 3 and calls.count(False) == 4
+    assert torch.isfinite(out).all()
+    got["frozen"] = True
+    _, _, calls, _ = generate(got, count=3)
+    assert calls.count(True) == 1                      # frozen: only the seed you asked for

@@ -587,6 +587,7 @@ KIND_INFO = {
     "velocity": ("Velocity bias", "The motion of liked clips at the step where the structure forms"),
     "reins": ("Taste steering (REINS)", "The average picture row at every block, for liked and disliked runs"),
     "echoshift": ("EchoShift", "Clips you liked and disliked, so a run can steer away from the disliked ones"),
+    "first_step": ("First-step seed search", "What the first denoising step looked like in liked and disliked runs"),
     "block_influence": ("Block influence", "How hard each model block pushes the picture, for liked and disliked clips"),
 }
 _KIND = re.compile(r"\A[a-z][a-z0-9_]{0,63}\Z")
