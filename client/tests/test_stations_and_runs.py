@@ -418,3 +418,21 @@ def test_a_feature_switched_on_here_but_missing_on_the_backend_stops_the_run_and
         assert "Two stages" in text and words in text, text
         next(x for x in slots if x.get("hidden"))["inputs"]["settings"] = json.dumps({"two_stage": {"enabled": False}})
         assert stations.plan(slots, caps)["queueable"]                  # switched off: nothing is missing
+
+
+def test_sla_runs_after_every_module_that_changes_what_attention_sees():
+    """SLA's sparse kernel answers by itself, so a module placed after it would never be called (the explorer logged 'applied to 0')."""
+    import json
+    h3 = [{"name": n, "kind": k, "sha256": c * 64} for n, k, c in (("dit", "denoiser", "b"), ("te", "text_encoder", "c"), ("vv", "vae", "d"), ("av", "vae", "e"))]
+    fams = {**CAPS["families"], "h3": {**CAPS["families"]["h3"], "traits": ["video_stream", "audio_stream", "stages", "shot_prompts", "block_rows", "negative_prompt", "references"]}}
+    caps = dict(CAPS, families=fams, models=CAPS["models"] + h3)
+    slots = stations.slots_for("h3", caps)
+    attention = [m for m, d in catalog.module_decls().items() if "attention" in d["hooks"] and m != "sla"]
+    tree = {m: {"enabled": True} for m in attention if "enabled" in catalog.module_decls()[m]["settings"]}
+    next(s for s in slots if s.get("hidden"))["inputs"]["settings"] = json.dumps(tree)
+    slots, _ = stations.apply_inputs(slots, {"prompt": {"text": "a"}, "module.sla": {"enabled": True}})
+    answer = stations.plan(slots, caps)
+    assert answer["queueable"], answer["incomplete"]
+    order = [p["module"] for p in answer["prompt"]["plan"]]
+    assert "sla" in order and "attention_bandit" in order
+    assert all(order.index(m) < order.index("sla") for m in attention if m in order), order

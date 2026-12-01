@@ -14,3 +14,5 @@ accelerate
 gguf
 torchsde
 scipy
+# SLA's sol-attn engine needs comfy-kitchen's compiled sol_attn kernel, first in 0.2.32. Without it SLA runs FunUI's Triton kernel.
+comfy-kitchen>=0.2.32

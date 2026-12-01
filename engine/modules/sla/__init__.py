@@ -18,6 +18,9 @@ CATEGORY = "sampling"
 STATUS = "proven"
 REQUIRES = ["video_stream"]
 HOOKS = ["attention", "step_before"]
+# SLA's attention hook answers by itself when it runs a sparse kernel, so it must be the innermost one: everything that changes
+# what attention sees (the queries, keys or bias) runs first and SLA computes on the result. A hook after it would never be called.
+AFTER = ["attention_bandit", "attention_temperature", "block_map", "phrase_probe", "prompt_markup", "q_steer"]
 SWITCH = "enabled"
 
 _ON = {"enabled": True}
