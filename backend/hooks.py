@@ -78,7 +78,8 @@ class RunHooks:
 
         def track(i, sigma, x):
             state.step, state.sigma = i, sigma
-        return {"step_before": [track] + ([before] if before else []) + list(self.points.get("step_before", ())),
+        return {"video_of": lambda x: state.video_of(x),
+                "step_before": [track] + ([before] if before else []) + list(self.points.get("step_before", ())),
                 "step_after": ([after] if after else []) + list(self.points.get("step_after", ()))}
 
     def guidance(self) -> Dict[str, List[Callable]]:

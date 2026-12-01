@@ -53,4 +53,45 @@ def dpmpp_2m(denoise: Denoise, x: torch.Tensor, sigmas: torch.Tensor, hooks: Opt
     return x
 
 
-STEPPERS: Dict[str, Callable] = {"euler": euler, "dpmpp_2m": dpmpp_2m}
+def _picture_only(new, old, hooks):
+    """`new` for the picture, `old` for the sound, when the latent carries both (`video_of` of the run state says where the picture is)."""
+    split = (hooks or {}).get("video_of")
+    if split is None:
+        return new
+    return split(old)[1](split(new)[0])
+
+
+def _dflow(order: int, ramp: bool) -> Callable:
+    """Samplers for few-step distilled flow models. Order 1 is Euler. Order 2 is Adams-Bashforth 2: it reuses the last prediction for a
+    second-order step with no extra model calls; `ramp` fades the second order in across the run (early noisy steps stay first order,
+    late detail steps get the full second order), gentler on short schedules. Deterministic. A sound riding in the latent is stepped
+    first order, because second order corrupts it. Ported from v5 (distilled_flow)."""
+    def sample(denoise: Denoise, x: torch.Tensor, sigmas: torch.Tensor, hooks: Optional[Dict] = None) -> torch.Tensor:
+        s_in = x.new_ones([x.shape[0]])
+        steps = len(sigmas) - 1
+        before = before_h = None
+        for i in range(steps):
+            for hook in _hooks(hooks, "step_before"):
+                changed = hook(i, sigmas[i], x)
+                x = changed if changed is not None else x
+            sigma, to = sigmas[i], sigmas[i + 1]
+            denoised = denoise(x, sigma * s_in)
+            for hook in _hooks(hooks, "step_after"):
+                hook(i, x, denoised)
+            h = float((sigma - to).abs())
+            used = denoised
+            if order >= 2 and before is not None and before_h > 1e-7 and h > 1e-7:
+                r = min(5.0, max(0.1, h / before_h))
+                used = _picture_only(denoised * (1 + r / 2) - before * (r / 2), denoised, hooks)
+                if ramp and steps > 1:
+                    used = denoised + (used - denoised) * (i / (steps - 1))
+            before, before_h = denoised, h
+            if float(to) == 0:
+                return used
+            x = x + (x - used) / sigma * (to - sigma)
+        return x
+    return sample
+
+
+STEPPERS: Dict[str, Callable] = {"euler": euler, "dpmpp_2m": dpmpp_2m,
+                                 "dflow_ord1": _dflow(1, False), "dflow_ord2": _dflow(2, False), "dflow_ord2_ab2": _dflow(2, True)}

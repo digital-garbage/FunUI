@@ -55,7 +55,8 @@ def module_of(node, mods) -> Optional[str]:
             return module_id
     return node[len(MODULE):] if node.startswith(MODULE) and node[len(MODULE):] in mods else None
 NONE = "None"
-SAMPLERS = ("euler",)
+SAMPLERS = {"h3": ("euler", "dflow_ord1", "dflow_ord2", "dflow_ord2_ab2")}          # the steppers a family offers; the rest have "euler" only
+DEFAULT_SAMPLERS = ("euler",)
 SCHEDULES = {"h3": ("simple",), "sd15": ("normal", "simple")}
 # The four groups the pipeline is shown in (tabs), as in v5. A feature sits in the group of the station it joins.
 GROUPS = {"load": "Loaders", "prepare": "Preparation", "sample": "Sampling", "decode": "Render", "post": "Render", "save": "Render"}
@@ -246,7 +247,7 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
     elif node == SAMPLING:
         schedules = SCHEDULES.get(family or "", ("simple", "normal"))
         widgets = [number("seed", "INT", 0, 0, 2 ** 53 - 1), number("steps", "INT", 20, 1, 200),
-                   combo("sampler", SAMPLERS), combo("schedule", schedules)]
+                   combo("sampler", SAMPLERS.get(family or "", DEFAULT_SAMPLERS)), combo("schedule", schedules)]
         if model is None or "cfg" in model.traits:
             widgets.append(number("cfg", "FLOAT", 7.0, 0.0, 30.0, 0.1))
         if model is None or "text_encoder" in model.components:
