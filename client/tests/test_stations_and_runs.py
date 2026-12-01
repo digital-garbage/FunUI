@@ -451,3 +451,22 @@ def test_a_file_the_backend_knows_belongs_to_another_model_is_not_this_models():
     assert stations._ready(by["sd15"], caps)
     assert not stations._ready(by["h3_image"], caps)                         # the video denoiser is not an image denoiser
     assert stations._ready(by["h3"], dict(caps, models=files + [{"name": "av.safetensors", "kind": "vae", "sha256": "6" * 64, "fits": ["h3:audio_vae"]}]))
+
+
+def test_a_first_and_a_last_frame_reach_the_model_as_its_start_and_end_pictures(tmp_path, monkeypatch):
+    from core import media
+    first, last = tmp_path / "first.png", tmp_path / "last.png"
+    first.write_bytes(b"first picture bytes")
+    last.write_bytes(b"last picture bytes")
+    monkeypatch.setattr(media, "path_for", lambda mid: {"f": first, "l": last}.get(mid))
+    caps = {**CAPS, "families": {**CAPS["families"], "h3": {**CAPS["families"]["h3"], "traits": ["video_stream", "audio_stream", "start_picture", "references"]}},
+            "models": CAPS["models"] + [{"name": n, "kind": k, "sha256": c * 64} for n, k, c in
+                                        (("dit", "denoiser", "b"), ("te", "text_encoder", "c"), ("vv", "vae", "d"), ("av", "vae", "e"))]}
+    slots = stations.slots_for("h3", caps)
+    roles = [r["at"] for s in slots for r in s["roles"]]
+    assert "assets.first_frame" in roles and "assets.last_frame" in roles and "assets.source_image" in roles
+    slots, _ = stations.apply_inputs(slots, {"prompt": {"text": "a lamp"}, "first_frame": {"media_id": "f"}, "last_frame": {"media_id": "l"}})
+    media_roles = stations.plan(slots, caps)["prompt"]["inputs"]["media"]
+    assert media_roles["source_image"][0]["name"] == "first.png" and media_roles["last_image"][0]["name"] == "last.png"
+    plain = stations.slots_for("sd15", CAPS)                         # a model with no start picture has neither slot
+    assert not [s for s in plain if s["id"] in ("first_frame", "last_frame")]

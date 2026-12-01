@@ -454,3 +454,13 @@ test("Pass the rating sends nothing while Send everything into chat is off", asy
   const r = await buildInputs({ project: { scenes, editor_settings: { rating_comment: "slow" } }, scene: scenes[1], slots: [{ id: "e", node: "FunUIEnhancePrompt", inputs: { pass_rating: true, to_chat: false } }], expand: async ({ text }) => ({ text }) });
   assert.equal(r.inputs.e.rating_line, undefined);
 });
+
+test("a first and a last frame go to their own slots, apart from the aspect source", async () => {
+  const withFrames = [...slots, { id: "ff", roles: [{ at: "assets.first_frame", input: "media_id" }] }, { id: "lf", roles: [{ at: "assets.last_frame", input: "media_id" }] }];
+  const { inputs } = await buildInputs({ project: {}, scene: { text: "a cat", source_image: "shape", first_frame: "m1", last_frame: "m2" }, slots: withFrames, expand: async ({ text }) => ({ text }) });
+  assert.equal(inputs.ff.media_id, "m1");
+  assert.equal(inputs.lf.media_id, "m2");
+  assert.equal(inputs.s.media_id, "shape");
+  const none = await buildInputs({ project: {}, scene: { text: "a cat" }, slots: withFrames, expand: async ({ text }) => ({ text }) });
+  assert.equal(none.inputs.ff.media_id, "");
+});

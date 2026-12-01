@@ -61,7 +61,11 @@ export async function buildInputs({ project, scene, slots, expand, nodeInfo, fra
     ? firstByNumber((id) => kinds.get(id) === "video") || (videoOnly ? null : firstByNumber(wanted)) : null;
   const leave = new Set(fromRefs && kinds.get(fromRefs) === "video" ? [fromRefs] : []);       // the start video is not also a reference, but it keeps its number: the others do not move up
   const startId = takesVideo ? fromRefs || "" : scene.source_image;      // nothing picked: text to video follows by itself
-  if (source) put(source.slot, "media_id", startId || "");    // "from a prompt" starts every shot without a picture
+  if (source) put(source.slot, "media_id", startId || "");
+  for (const key of ["first_frame", "last_frame"]) {      // the pictures the clip starts with and ends on (image to video): their own slots, apart from the aspect source
+    const frame = rolesAt(slots, `assets.${key}`)[0];
+    if (frame) put(frame.slot, "media_id", scene[key] || "");
+  }    // "from a prompt" starts every shot without a picture
   // A pipeline that can take a whole video where it takes a picture (LTX) says so on the role: a picked VIDEO then
   // supplies its frames (prepared as Video input says); the preset wires the frames output where the picture goes (a
   // wired input cannot be overridden per run), and that output is the first frame alone until `full` is set.

@@ -22,6 +22,8 @@ from shared.contract import ModelDecl, ModuleDecl, SchemaError, validate, valida
 MODEL, PROMPT, SIZE, SAMPLING = "FunUI Model", "FunUI Prompt", "FunUI Size", "FunUI Sampling"
 TASTE = "FunUI Taste"
 REFERENCE = "FunUI Reference"      # one numbered reference (picture, clip or sound) a shot reads (the roles assets.reference_1 ... 9)
+FIRST = "FunUI First Frame"          # the picture a clip starts with (role assets.first_frame; the model reads it as its start picture)
+LAST = "FunUI Last Frame"            # the picture a clip ends on (role assets.last_frame)
 START = "FunUI Start Picture"       # where a shot's own start picture goes (the role assets.source_image)
 MODULE = "FunUI Module "          # + module id: the card of one feature module
 SETTINGS = "FunUI Settings"        # holds the settings of every feature that lives in the Engine and Sampler menus, as one JSON tree
@@ -238,6 +240,11 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
         extra.insert(0, {"id": "source_image", "group": "Preparation", "node": START, "station": True,
                          "inputs": kept("source_image", {"media_id": ""}), "roles": [{"at": "assets.source_image", "input": "media_id", "label": "Start picture"}]})
 
+    if "start_picture" in model.traits:
+        for place, (sid, node, role, label) in enumerate((("first_frame", FIRST, "assets.first_frame", "First frame"), ("last_frame", LAST, "assets.last_frame", "Last frame")), 1):
+            extra.insert(place, {"id": sid, "group": "Preparation", "node": node, "station": True,
+                             "inputs": kept(sid, {"media_id": ""}), "roles": [{"at": role, "input": "media_id", "label": label}]})
+
     if "references" in model.traits:
         extra.extend([
             {"id": f"reference_{n}", "group": "Preparation", "node": REFERENCE, "station": True, "inputs": kept(f"reference_{n}", {"media_id": ""}),
@@ -310,6 +317,12 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
         widgets = [{"name": "media_id", "type": "STRING", "multiline": False, "default": "", "required": False,
                     "tooltip": "The picture the shot starts from. Empty: the shot is made from the prompt alone."}]
         title = "Start picture"
+    elif node in (FIRST, LAST):
+        first = node == FIRST
+        widgets = [{"name": "media_id", "type": "STRING", "multiline": False, "default": "", "required": False,
+                    "tooltip": "The picture the clip starts with: the model begins from it (image to video). Empty: made from the prompt alone." if first else
+                               "The picture the clip ends on. Empty: the end is free."}]
+        title = "First frame" if first else "Last frame"
     elif node == REFERENCE:
         widgets = [{"name": "media_id", "type": "STRING", "multiline": False, "default": "", "required": False,
                     "tooltip": "A picture the shot refers to as <Picture 1>, <Picture 2> ... in the prompt. Empty: not used."}]
@@ -530,6 +543,7 @@ def _media_of(slots: List[dict]) -> Dict[str, list]:
             mid = (slot.get("inputs") or {}).get(role.get("input")) if at.startswith("assets.") else None
             if not mid or at == "assets.source_image":
                 continue                                   # the scene's aspect ratio source only gives the shape, the app reads it; the model is not given it
+            at = {"assets.first_frame": "assets.source_image", "assets.last_frame": "assets.last_image"}.get(at, at)       # the model's own names for its first and last picture
             path = media.path_for(str(mid))
             if path is None or not path.is_file():
                 continue

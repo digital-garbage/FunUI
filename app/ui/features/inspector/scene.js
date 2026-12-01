@@ -5,6 +5,8 @@ import { effFrames, effFps, genUnitId, isSubclip, seconds, snapFrames } from "..
 import { gridOf, offersLength } from "../../shell/frame_grid.js";
 import { restoreToPlan } from "../../shell/edits.js";
 
+const hasRole = (slots, at) => (slots || []).some((s) => (s.roles || []).some((r) => r.at === at));
+
 const MODES = [{ value: "project", label: "Project default" }, { value: "timeline", label: "Timeline trim" }, { value: "custom", label: "Custom" }];
 
 /** A field that holds media from the bin: what is chosen, Browse to change it, ✕ to clear it. */
@@ -50,6 +52,10 @@ export function sceneRows(p, app) {
     c.label.section({ text: "Pictures" }),
     card(mediaField(app, p, sc, { label: "Aspect ratio source", hint: "The scene's picture. Its shape sets the aspect ratio; the project's Width and Height set the size.",
       key: "source_image", multiple: false, kinds: ["image", "video"], empty: "— choose aspect ratio source —" }),
+    ...(hasRole(slots, "assets.first_frame") ? [mediaField(app, p, sc, { label: "First frame", hint: "The clip starts with this picture (image to video). Empty: made from the prompt alone.",
+      key: "first_frame", multiple: false, kinds: ["image"], empty: "— choose first frame —" })] : []),
+    ...(hasRole(slots, "assets.last_frame") ? [mediaField(app, p, sc, { label: "Last frame", hint: "The clip ends on this picture. Empty: the end is free.",
+      key: "last_frame", multiple: false, kinds: ["image"], empty: "— choose last frame —" })] : []),
     mediaField(app, p, sc, { label: "References", key: "references", multiple: true, kinds: ["image", "video", "audio"], empty: "+ Add reference" })),
     ...(offersLength(slots) ? [c.label.section({ text: "Length" }),
       card(c.field.row({ fields: [
