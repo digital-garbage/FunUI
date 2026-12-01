@@ -88,7 +88,7 @@ def load_audio_vae(path):
 # middle blocks only; the first two blocks, the last three, modulation, embeddings, the output layer and the text
 # refiner stay as stored (plain low-precision weights everywhere gave NaN sound).
 MX_KEEP_FIRST, MX_KEEP_LAST = 2, 3
-WEIGHTS = ("stored", "mxfp8")
+WEIGHTS = ("stored", "mxfp8", "int8")
 
 
 def mxfp8_denoiser(denoiser, device=None) -> str:
@@ -103,6 +103,17 @@ def mxfp8_denoiser(denoiser, device=None) -> str:
             + (f"; {left} left as they were (already quantized, or width not a multiple of 32)" if left else ""))
 
 
+def int8_denoiser(denoiser, device=None) -> str:
+    """The attention and MLP projections of every block as int8 with rotation (the layout Comfy-Org ships H3 in); the timestep
+    modulation, embeddings, output layers and the text refiner stay as they are."""
+    from backend.quant import to_int8_rot
+    names = [f"blocks.{i}.{part}" for i in range(len(denoiser.blocks)) for part in ("attn.qkv_proj", "attn.out_proj", "mlp.fc1", "mlp.fc2")]
+    done, left = to_int8_rot(denoiser, names, 256, device=device)
+    if not done:
+        return "int8: nothing to convert (the file is already quantized); loaded as stored"
+    return f"int8: {done} layers stored as int8 with rotation" + (f"; {left} left as they were (already quantized, or width not a multiple of 256)" if left else "")
+
+
 class H3:
     """The four parts, read from their files. Only small pieces are copied into memory (the
     denoiser's few bf16 layers as float32, the audio decoder); everything big stays file-backed,
@@ -113,7 +124,8 @@ class H3:
         self.text_encoder = load_text_encoder(files["text_encoder"])
         self.tokenizer = H3Tokenizer()
         self.denoiser = load_denoiser(files["denoiser"], dtype)
-        self.weights_note = mxfp8_denoiser(self.denoiser, device) if weights == "mxfp8" else ""
+        self.weights_note = (mxfp8_denoiser(self.denoiser, device) if weights == "mxfp8"
+                             else int8_denoiser(self.denoiser, device) if weights == "int8" else "")
         # the video decoder works in float32 on a CPU and fp16 on a GPU, as ComfyUI picks
         self.video_vae, self.video_info = load_video_vae(
             files["video_vae"], torch.float32 if dtype == torch.float32 else torch.float16)
@@ -163,12 +175,12 @@ class H3:
             return self.video_vae.encode(x.to(device), device).cpu()
 
     def denoise(self, cond, shapes, seed: int, sigmas: torch.Tensor, stepper, hooks, device, wrap=None, state=None,
-                run_hooks=None, stages=None, note=None, keyframes=None, noise_edit=None, seed_search=None, stepper_wrap=None, start=None, refs=None):
+                run_hooks=None, stages=None, note=None, keyframes=None, noise_edit=None, seed_search=None, stepper_wrap=None, start=None, refs=None, sampling=None):
         """Flow sampling of the packed video+audio latent; returns (video, audio) latents.
 
         `stages` (from the Two stages module): the first steps on a smaller grid, the clean guess enlarged, the rest at
         the full size. The step hooks and the run state count the steps of both stages as one run."""
-        ms = self.sampling
+        ms = sampling or self.sampling                         # a module may bring its own flow shifts (pi-H3)
         wrap_stepper = stepper_wrap or (lambda fn: fn)         # a module may replace or wrap the step loop (Turbo sampler)
         scale = ms.audio_scale
         gen = torch.manual_seed(seed)
@@ -323,7 +335,7 @@ def fit_pins(pins, h, w):
              .reshape(k["latent"].shape[0], k["latent"].shape[2], k["latent"].shape[1], h, w).movedim(1, 2)} for k in pins]
 
 
-def sampling_settings(manifest) -> dict:
+def sampling_settings(manifest, free=False) -> dict:
     from . import BASELINE
     from backend.sampling import schedules, steppers
     values = {k: BASELINE["defaults"][k] for k in SAMPLING_KEYS}
@@ -335,7 +347,7 @@ def sampling_settings(manifest) -> dict:
     for key, kind in SAMPLING_KEYS.items():
         if isinstance(values[key], bool) or not isinstance(values[key], kind):
             raise ValueError(f"The sampling setting {key} has the wrong type.")
-    if not 1 <= values["steps"] <= 200:
+    if not (1 <= values["steps"] <= (10000 if free else 200)):
         raise ValueError("Steps must be between 1 and 200.")
     if values["sampler"] not in steppers.STEPPERS:
         raise ValueError(f"MiniMax H3 has no sampler {values['sampler']!r}.")
@@ -367,24 +379,28 @@ def run(manifest, ctx) -> dict:
     from backend.sampling import schedules, steppers
     size = manifest["size"]
     width, height = size["width"], size["height"]
-    if width % 32 or height % 32 or not (64 <= width <= MAX_SIDE and 64 <= height <= MAX_SIDE):
+    free = bool(((manifest.get("settings") or {}).get("full_control") or {}).get("enabled"))      # Full control: the refusals below step aside
+    if free:
+        if width % 16 or height % 16 or width < 16 or height < 16:
+            raise ValueError(f"Even with full control a size is a multiple of 16 (the picture is 16 times its latent); {width}x{height} is not.")
+    elif width % 32 or height % 32 or not (64 <= width <= MAX_SIDE and 64 <= height <= MAX_SIDE):
         raise ValueError(f"MiniMax H3 sizes are multiples of 32 from 64 to {MAX_SIDE}; {width}x{height} is not.")
     length = size["length"]
-    if not 5 <= length <= 3600:
+    if not free and not 5 <= length <= 3600:
         raise ValueError("The length must be between 5 and 3600 frames.")
-    if size.get("fps", FPS) != FPS:
+    if not free and size.get("fps", FPS) != FPS:
         raise ValueError(f"MiniMax H3 makes {FPS} frames a second; the request asks for {size.get('fps')}.")
     frames_out = frame_count(length)
     need = frames_out * width * height * 3 * 4                # the decoded clip, in float
     total = _host_memory()
-    if total and need > total // 3:
+    if total and need > total // 3 and not free:
         raise ValueError(f"A {width}x{height} clip of {frames_out} frames needs about {need / 2**30:.0f} GB of memory to "
                          f"decode and save, more than this server can spare. Make it shorter or smaller.")
     precision = manifest["model"].get("text_precision", "fp32")
     if precision not in TEXT_PRECISIONS:
         raise ValueError(f"The text encoder runs in {', '.join(TEXT_PRECISIONS)}; {precision!r} is not one of them.")
     ffmpeg_path()
-    settings = sampling_settings(manifest)
+    settings = sampling_settings(manifest, free)
     files = manifest["model"]["files"]
     weights = manifest["model"].get("weights", "stored")
     if weights not in WEIGHTS:
@@ -472,8 +488,8 @@ def run(manifest, ctx) -> dict:
         _say(ctx, f"{len(refs)} reference(s) encoded")
     frames, shapes = latent_shapes(width, height, length)
     steps = settings["steps"]
-    sigmas = hooks.schedule(schedules.SCHEDULES[settings["schedule"]](model.sampling, steps))
-    hooks.state.steps = len(sigmas) - 1
+    base_sigmas = schedules.SCHEDULES[settings["schedule"]](model.sampling, steps)
+    hooks.state.steps = len(base_sigmas) - 1
     negative_text = str((manifest.get("inputs") or {}).get("negative") or "").strip()
     held = {}
 
@@ -488,9 +504,11 @@ def run(manifest, ctx) -> dict:
             held["got"] = (neg.embeds, neg.token_tags)
         return held["got"]
 
-    sample_values = {"stages": None, "noise_edit": None, "seed_search": None, "stepper_wrap": None, "second_pass": None, "negative": negative, "options": prepared.get("options"), "placed": prepared.get("placed"),
+    sample_values = {"stages": None, "noise_edit": None, "seed_search": None, "stepper_wrap": None, "sampling": None, "second_pass": None, "negative": negative, "options": prepared.get("options"), "placed": prepared.get("placed"),
                      "text_tags": getattr(cond, "token_tags", None), "prompt": getattr(cond, "embeds", None)}       # Two stages may hand its plan here; the prompt is read-only
     ctx.join("sample", model=model, values=sample_values)
+    sigmas = hooks.schedule(base_sigmas)                              # the modules that bend the schedule have registered by now
+    hooks.state.steps = len(sigmas) - 1
 
     second = sample_values["second_pass"]
     first_steps = hooks.state.steps
@@ -515,7 +533,7 @@ def run(manifest, ctx) -> dict:
                                      run_hooks=hooks, stages=sample_values["stages"],
                                      note=lambda text: ctx.note("Two stages", text), keyframes=keyframes,
                                      noise_edit=sample_values["noise_edit"], seed_search=sample_values["seed_search"],
-                                     stepper_wrap=sample_values["stepper_wrap"], **({"refs": refs} if refs else {}))
+                                     stepper_wrap=sample_values["stepper_wrap"], sampling=sample_values["sampling"], **({"refs": refs} if refs else {}))
         if second is not None:                                          # Second pass: resample the finished clip, noise it back, sample again
             ctx.check_cancel()
             video, audio = second["resample"](video, audio)
@@ -537,14 +555,14 @@ def run(manifest, ctx) -> dict:
     if not (torch.isfinite(pictures).all() and torch.isfinite(sound).all()):
         raise FloatingPointError("The decoders returned NaN or infinity.")
     pictures = pictures[:frames]
-    station = {"pictures": pictures, "fps": FPS, "sound": sound, "sample_rate": model.audio_vae.sample_rate}       # a module may add or cut frames here (and raise the rate), or finish the look
+    station = {"pictures": pictures, "fps": FPS, "sound": sound, "sample_rate": model.audio_vae.sample_rate, "encode": None}       # a module may add or cut frames here (and raise the rate), or finish the look
     ctx.join("post", model=model, values=station)
     pictures, fps, sound = station["pictures"], station["fps"], station["sound"]
     ctx.join("save", model=model)
     _say(ctx, f"saving {pictures.shape[0]} frames at {fps} fps")
     wav = wav_bytes(sound, model.audio_vae.sample_rate)
     audio_sha = ctx.save(wav, "audio/wav")                        # kept even if the video cannot be written
-    video = mp4_bytes(pictures, wav, fps, ctx.job_id)
+    video = mp4_bytes(pictures, wav, fps, ctx.job_id, **({"encode": station["encode"], "note": lambda t: ctx.note("Save", t)} if station.get("encode") else {}))
     return {"video": [ctx.save(video, "video/mp4")]}                 # the sound is inside the video; the separate file stays in the store only
 
 
@@ -604,9 +622,46 @@ def wav_bytes(sound: torch.Tensor, rate: int) -> bytes:
     return out.getvalue()
 
 
-def mp4_bytes(pictures: torch.Tensor, wav: bytes, fps: int, job: str) -> bytes:
-    """H.264 video with AAC sound through the system's ffmpeg; the job id goes in the comment tag.
+ENCODERS = ("auto", "gpu", "cpu")
+CODECS = ("h264", "h265")
+QUALITIES = ("standard", "high", "maximum")
+# constant-quality numbers: the GPU encoder needs a lower number than x264/x265 for the same look; 23 smears fine texture on a diffusion picture
+QUALITY = {"gpu": {"standard": "23", "high": "16", "maximum": "10"}, "cpu": {"standard": "23", "high": "16", "maximum": "9"}}
+
+
+def video_codec_args(codec: str, gpu: bool, quality: str) -> list:
+    """ffmpeg's video encoder arguments for a codec on the GPU (NVENC) or the CPU, at a quality."""
+    number = QUALITY["gpu" if gpu else "cpu"].get(quality, QUALITY["gpu" if gpu else "cpu"]["high"])
+    if gpu:
+        return ["-c:v", "hevc_nvenc" if codec == "h265" else "h264_nvenc", "-preset", "p6", "-rc", "vbr", "-cq", number, "-b:v", "0",
+                "-pix_fmt", "yuv420p"] + (["-tag:v", "hvc1"] if codec == "h265" else [])
+    return ["-c:v", "libx265" if codec == "h265" else "libx264", "-pix_fmt", "yuv420p", "-crf", number] + (["-tag:v", "hvc1"] if codec == "h265" else [])
+
+
+def mp4_bytes(pictures: torch.Tensor, wav: bytes, fps: int, job: str, encode=None, note=None) -> bytes:
+    """A video with AAC sound through the system's ffmpeg; the job id goes in the comment tag. `encode` ({"encoder", "codec", "quality"},
+    default CPU H.264 at high quality): the GPU encoder when asked for and it works, else the CPU (the video is kept either way, `note` says why).
     Frames go to ffmpeg a few at a time, so no second copy of the whole clip is made."""
+    encode = {"encoder": "cpu", "codec": "h264", "quality": "high", **(encode or {})}
+    if encode["encoder"] not in ENCODERS or encode["codec"] not in CODECS or encode["quality"] not in QUALITIES:
+        raise ValueError("The save options are an encoder (auto, gpu, cpu), a codec (h264, h265) and a quality (standard, high, maximum).")
+    attempts = ([True] if encode["encoder"] != "cpu" else []) + [False]
+    why = None
+    for gpu in attempts:
+        try:
+            data = _encode_mp4(pictures, wav, fps, job, video_codec_args(encode["codec"], gpu, encode["quality"]))
+        except ValueError as exc:
+            if not gpu:
+                raise
+            why = str(exc)
+            continue
+        if why and note:
+            note(f"the GPU encoder could not write the video ({why[:160]}); saved on the CPU instead")
+        return data
+    raise ValueError("no encoder could write the video")
+
+
+def _encode_mp4(pictures, wav, fps, job, video_args) -> bytes:
     ffmpeg = ffmpeg_path()
     n, h, w, _ = pictures.shape
     with tempfile.TemporaryDirectory(prefix="funui-mp4-") as tmp:
@@ -615,7 +670,7 @@ def mp4_bytes(pictures: torch.Tensor, wav: bytes, fps: int, job: str) -> bytes:
         target = Path(tmp) / "out.mp4"
         cmd = [ffmpeg, "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
                "-r", str(fps), "-i", "-", "-i", str(sound), "-map", "0:v", "-map", "1:a",
-               "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16", "-c:a", "aac", "-b:a", "192k",
+               *video_args, "-c:a", "aac", "-b:a", "192k",
                "-metadata", f"comment=funui_job={job}", "-movflags", "+faststart", str(target)]
         errors = Path(tmp) / "ffmpeg.log"
         with open(errors, "wb") as log:

@@ -237,8 +237,8 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
                                  tooltip=f"The {part.replace('_', ' ')} file, from the backend's model folders."))
         if model is not None and len(weight_choices(family, caps)) > 1:
             widgets.append(combo("weights", weight_choices(family, caps), required=False,
-                                 tooltip="mxfp8: the middle blocks run in FP8 on the tensor cores of a Blackwell card "
-                                         "(about twice as fast there). An approximation of the file; stored keeps it exact."))
+                                 tooltip="int8: the big layers are stored as int8 with rotation, about half the memory. mxfp8: the middle blocks run in FP8 on the "
+                                         "tensor cores of a Blackwell card (about twice as fast there). Both approximate the file; stored keeps it exact."))
         title = "Model"
     elif node == PROMPT:
         widgets = [{"name": "text", "type": "STRING", "multiline": True, "default": "", "required": True}]

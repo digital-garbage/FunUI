@@ -99,6 +99,7 @@ def sample(run) -> None:
         picture = learning.decode_array(packed)
     elif values.get("watermark") == "picture":
         raise ValueError("Watermark is set to Picture but the request carries no picture (it is read from your computer when the run is sent).")
+    run.values["encode"] = {k: values[k] for k in ("encoder", "codec", "quality") if values.get(k)}
     if neutral(values):
         return
     run.values["pictures"] = apply(run.values["pictures"], values, picture)

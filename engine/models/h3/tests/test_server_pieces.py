@@ -211,3 +211,122 @@ def test_quantize_mxfp8_is_bit_equal_to_comfy_kitchen():
         a, sa = Q.quantize_mxfp8(x)
         b, sb = eager.quantize_mxfp8(x, pad_32x=True)
         assert torch.equal(a.view(torch.uint8), b.view(torch.uint8)) and torch.equal(sa.view(torch.uint8), sb.view(torch.uint8))
+
+
+def test_a_schedule_hook_a_module_adds_at_the_sample_station_bends_the_run(monkeypatch):
+    import types
+    seen = {}
+
+    class Fake:
+        sampling = S.ModelSamplingAV()
+        audio_vae = types.SimpleNamespace(sample_rate=32000)
+
+        def __init__(self, files, dtype, weights="stored", device=None):
+            self.weights_note = ""
+
+        def parts(self):
+            return {}
+
+        def encode(self, prompt, precision="fp32", images=()):
+            return None
+
+        def denoise(self, cond, shapes, seed, sigmas, stepper, hooks, device, **kw):
+            seen["sigmas"] = sigmas
+            return torch.zeros(shapes[0]), torch.zeros(shapes[1])
+
+        def decode(self, video, audio, decoder=None):
+            return torch.zeros(22, 64, 96, 3), torch.zeros(2, 100)
+
+    class Ctx:
+        device, dtype, job_id = torch.device("cpu"), torch.float32, "j"
+        cache = types.SimpleNamespace(get=lambda k: None, add=lambda k, m, p, stream=None: {"h3.text": "t", "h3.dit": "d", "h3.vae": "v", "h3.audio": "a"})
+        memory = types.SimpleNamespace(use=lambda n, working_bytes=None: __import__("contextlib").nullcontext(), release=lambda n: None)
+        model_file = staticmethod(lambda sha: sha)
+        check_cancel = staticmethod(lambda: None)
+        progress = staticmethod(lambda d, t: None)
+        save = staticmethod(lambda data, kind: kind)
+        note = staticmethod(lambda source, text: None)
+
+        def __init__(self):
+            from backend.hooks import RunHooks
+            self.hooks = RunHooks()
+
+        def join(self, station, values=None, **kw):
+            if station == "sample":
+                self.hooks.add("schedule", lambda sig: torch.tensor([1.0, 0.4, 0.0]))
+
+    monkeypatch.setattr(server, "H3", Fake)
+    monkeypatch.setattr(server, "mp4_bytes", lambda *a: b"")
+    files = {p: {"name": p, "sha256": "0" * 64} for p in ("denoiser", "text_encoder", "video_vae", "audio_vae")}
+    m = {"model": {"files": files}, "inputs": {"prompt": "p"}, "seed": 1, "sampling": {"steps": 9},
+         "size": {"width": 96, "height": 64, "length": 20, "fps": 24}}
+    ctx = Ctx()
+    server.run(m, ctx)
+    assert seen["sigmas"].tolist() == [1.0, pytest.approx(0.4), 0.0] and ctx.hooks.state.steps == 2
+
+
+def test_full_control_lets_a_run_past_the_guards_it_would_otherwise_refuse(monkeypatch):
+    import types
+
+    class Fake:
+        sampling = S.ModelSamplingAV()
+        audio_vae = types.SimpleNamespace(sample_rate=32000)
+
+        def __init__(self, files, dtype, weights="stored", device=None):
+            self.weights_note = ""
+
+        def parts(self):
+            return {}
+
+        def encode(self, prompt, precision="fp32", images=()):
+            return None
+
+        def denoise(self, cond, shapes, seed, sigmas, stepper, hooks, device, **kw):
+            return torch.zeros(shapes[0]), torch.zeros(shapes[1])
+
+        def decode(self, video, audio, decoder=None):
+            return torch.zeros(22, 64, 96, 3), torch.zeros(2, 100)
+
+    class Ctx:
+        device, dtype, job_id = torch.device("cpu"), torch.float32, "j"
+        cache = types.SimpleNamespace(get=lambda k: None, add=lambda k, m, p, stream=None: {"h3.text": "t", "h3.dit": "d", "h3.vae": "v", "h3.audio": "a"})
+        memory = types.SimpleNamespace(use=lambda n, working_bytes=None: __import__("contextlib").nullcontext(), release=lambda n: None)
+        model_file = staticmethod(lambda sha: sha)
+        check_cancel = staticmethod(lambda: None)
+        progress = staticmethod(lambda d, t: None)
+        save = staticmethod(lambda data, kind: kind)
+        join = staticmethod(lambda station, **values: None)
+        note = staticmethod(lambda source, text: None)
+
+        def __init__(self):
+            from backend.hooks import RunHooks
+            self.hooks = RunHooks()
+
+    monkeypatch.setattr(server, "H3", Fake)
+    monkeypatch.setattr(server, "mp4_bytes", lambda *a: b"")
+    files = {p: {"name": p, "sha256": "0" * 64} for p in ("denoiser", "text_encoder", "video_vae", "audio_vae")}
+    m = {"model": {"files": files}, "inputs": {"prompt": "p"}, "seed": 1, "sampling": {"steps": 300},
+         "size": {"width": 80, "height": 64, "length": 20, "fps": 30}}
+    with pytest.raises(ValueError):
+        server.run(m, Ctx())
+    assert server.run(dict(m, settings={"full_control": {"enabled": True}}), Ctx()) == {"video": ["video/mp4"]}
+    with pytest.raises(ValueError, match="multiple of 16"):
+        server.run(dict(m, size={"width": 90, "height": 64, "length": 20}, settings={"full_control": {"enabled": True}}), Ctx())
+
+
+def test_save_options_pick_the_encoder_and_fall_back_to_the_cpu():
+    import shutil
+    assert server.video_codec_args("h265", False, "maximum")[:2] == ["-c:v", "libx265"] and "9" in server.video_codec_args("h265", False, "maximum")
+    gpu = server.video_codec_args("h264", True, "standard")
+    assert gpu[:2] == ["-c:v", "h264_nvenc"] and "23" in gpu and "-rc" in gpu
+    with pytest.raises(ValueError, match="save options"):
+        server.mp4_bytes(torch.zeros(5, 32, 32, 3), b"", 24, "j", encode={"codec": "vp9"})
+    if not shutil.which("ffmpeg"):
+        pytest.skip("no ffmpeg")
+    sound = torch.zeros(2, 4000)
+    notes = []
+    for codec in ("h264", "h265"):
+        data = server.mp4_bytes(torch.rand(6, 64, 96, 3), server.wav_bytes(sound, 32000), 24, "j",
+                                encode={"encoder": "auto", "codec": codec, "quality": "standard"}, note=notes.append)
+        assert data[4:8] == b"ftyp"
+    assert any("CPU" in n or "cpu" in n for n in notes)               # no NVENC in this box: it fell back and said so

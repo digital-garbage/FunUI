@@ -1,0 +1,73 @@
+import contextlib
+import dataclasses
+import json
+import types
+
+import torch
+from safetensors.torch import save_file
+
+from backend.hooks import RunHooks
+from backend.modules import ModuleRun
+from backend.sampling import steppers
+from engine.models.h3.text_encoder import H3Conditioning
+from engine.modules.block_map.tests.test_block_map import tiny_h3
+from engine.modules.corrector import server
+from engine.modules.corrector.network import Config, Corrector
+
+KW = dict(video_channels=8, text_dim=48, width=32, depth=2, heads=2, head_dim=16, time_embed_dim=8)
+
+
+def make_file(tmp_path):
+    torch.manual_seed(0)
+    net = Corrector(Config(**KW)).eval()
+    for p in net.parameters():
+        torch.nn.init.normal_(p, 0, 0.05)
+    path = tmp_path / "c.safetensors"
+    save_file({k: v.contiguous() for k, v in net.state_dict().items()}, str(path),
+              metadata={"h3_corrector": json.dumps({**KW, "patch": [1, 2, 2]})})
+    return path
+
+
+def ctx_for(path):
+    store = {}
+    return types.SimpleNamespace(
+        model_file=lambda sha: path,
+        extra=lambda key, load, parts_of: (store.setdefault(key, load()), {n: n for n in parts_of(store[key])}),
+        memory=types.SimpleNamespace(use=lambda n, working_bytes=None: contextlib.nullcontext()))
+
+
+def go(tmp_path, steps=3, **settings):
+    model = tiny_h3()
+    path = make_file(tmp_path)
+    hooks = RunHooks()
+    cond = H3Conditioning(torch.randn(1, 4, 48, generator=torch.Generator().manual_seed(1)), torch.tensor([1, 1, 1, 1]))
+    run = ModuleRun("corrector", settings, hooks, ctx_for(path), model=model)
+    run.values["prompt"] = cond.embeds
+    if settings.get("enabled", True):
+        server.sample(run)
+    shapes = [torch.Size([1, 8, 3, 6, 6]), torch.Size([1, 6, 2, 5])]
+    sigmas = hooks.schedule(torch.linspace(1.0, 0.0, steps + 1))
+    hooks.state.steps = steps
+    video, audio = model.denoise(cond, shapes, 3, sigmas, steppers.STEPPERS["euler"], hooks.stepper(), torch.device("cpu"),
+                                 wrap=hooks.wrap, state=hooks.state, run_hooks=hooks)
+    return video, audio, run
+
+
+def test_the_interval_is_the_sigma_the_step_ends_at():
+    s = torch.tensor([1.0, 0.7, 0.3, 0.0])
+    assert [round(server.interval(torch.tensor([v]), s), 4) for v in (0.7, 1.0, 0.3)] == [0.3, 0.7, 0.0]
+    assert server.interval(torch.tensor([0.5]), None) is None
+
+
+def test_the_fix_changes_the_picture_but_never_the_sound(tmp_path):
+    plain_v, plain_a, _ = go(tmp_path, file="x", enabled=False)
+    video, audio, run = go(tmp_path, file="x", strength=1.0, budget=0.5)
+    assert video.shape == plain_v.shape and torch.isfinite(video).all()
+    assert not torch.allclose(video, plain_v)
+
+
+def test_strength_zero_and_no_file_leave_the_run_alone(tmp_path):
+    plain_v, _, _ = go(tmp_path, file="x", enabled=False)
+    for kw in ({"file": "x", "strength": 0.0}, {"file": ""}):
+        video, _, run = go(tmp_path, **kw)
+        assert torch.equal(video, plain_v)

@@ -1,0 +1,105 @@
+"""pi-H3 on the run: the file's tensors ride beside their layers, its own shifts and noise levels replace the chosen ones."""
+
+import copy
+import os
+from pathlib import Path
+
+import torch
+import torch.nn.functional as F
+
+from backend.hooks import Addition
+from . import adapter as ad
+
+_kept = {}           # the parsed file, so a new seed or prompt does not read it again (CPU tensors)
+
+
+def parsed(path, label):
+    stamp = (str(path), os.path.getmtime(path), os.path.getsize(path))
+    if _kept.get("stamp") != stamp:
+        _kept.clear()
+        _kept.update(stamp=stamp, adapter=ad.parse(path, label=label))
+    return _kept["adapter"]
+
+
+def layer_of(root, key):
+    """(module, leaf) of a weight key `blocks.3.attn.out_proj.weight`."""
+    name, _, leaf = key.rpartition(".")
+    return root.get_submodule(name), leaf
+
+
+class Replace:
+    """A layer whose weight (and bias) the file replaces. The layer still runs; its answer moves `strength` of the way to what the
+    file's tensors give, which for a linear layer or a norm scale is the same as blending the weights."""
+
+    def __init__(self, layer):
+        self.layer = layer
+        self.tensors = {}                       # leaf -> tensor
+        self.strength = 1.0
+        self.cache = {}
+
+    def fit(self, leaf, like):
+        key = (leaf, like.device, like.dtype)
+        if key not in self.cache:
+            self.cache[key] = self.tensors[leaf].to(device=like.device, dtype=like.dtype)
+        return self.cache[key]
+
+    def hook(self, module, args, out):
+        x = args[0]
+        if isinstance(module, torch.nn.Linear):
+            w = self.fit("weight", x) if "weight" in self.tensors else module.weight.to(x.dtype)
+            b = self.fit("bias", x) if "bias" in self.tensors else (None if module.bias is None else module.bias.to(x.dtype))
+            new = F.linear(x, w, b)
+        elif isinstance(module, torch.nn.RMSNorm):
+            new = F.rms_norm(x, module.normalized_shape, self.fit("weight", x), module.eps)
+        else:
+            raise ValueError(f"pi-H3 cannot replace the weights of a {type(module).__name__}")
+        new = new.to(out.dtype)
+        return new if self.strength >= 1.0 else out + self.strength * (new - out)
+
+
+def install(run, adapter, denoiser, strength, sound):
+    """Put the file beside the layers for this run. -> (layers replaced, layers with a pair)."""
+    replaced = {}
+    for key, tensor in adapter.full.items():
+        layer, leaf = layer_of(denoiser, key)
+        r = replaced.get(layer)
+        if r is None:
+            r = replaced[layer] = Replace(layer)
+            r.strength = min(strength, sound) if "audio_out" in key else strength
+            run.hooks.additions.handles.append(layer.register_forward_hook(r.hook))
+        r.tensors[leaf] = tensor
+    for key, (a, b) in adapter.lora.items():
+        layer, _ = layer_of(denoiser, key)
+        run.hooks.additions.add(layer, Addition(down=a, up=b, scale=strength))
+    return len(replaced), len(adapter.lora)
+
+
+def sample(run) -> None:
+    s = run.settings
+    sha = s.get("adapter") or ""
+    if not sha:
+        raise ValueError("pi-H3: no adapter file is picked. Put one in the pi_h3 folder and pick it.")
+    path = Path(run.ctx.model_file(sha))
+    adapter = parsed(path, path.name)
+    if adapter.dwd:
+        raise ValueError(f"{path.name} is a DWD adapter: its last step writes the pixels itself, which needs a pixel head this version does not have. "
+                         "Pick a pi-H3 file that is not DWD.")
+    steps = int(s["steps"]) if str(s.get("steps", "auto")) in ("2", "4") else adapter.steps
+    if steps not in ad.MAX_RAW_T:
+        raise ValueError(f"{path.name}: the steps cannot be told from the file name; choose 2 or 4.")
+    denoiser = run.model.denoiser
+    ad.verify(adapter, denoiser)
+    strength = min(max(float(s.get("strength", 1.0)), 0.0), 1.0)
+    sound = min(max(float(s.get("sound_strength", 1.0)), 0.0), 1.0)
+    full, pairs = install(run, adapter, denoiser, strength, sound)
+
+    own = copy.copy(run.model.sampling)
+    own.shift, own.audio_shift = ad.SHIFT_VIDEO, ad.SHIFT_AUDIO
+    run.values["sampling"] = own
+    grid = ad.schedule(ad.SHIFT_VIDEO, steps)
+    run.hooks.add("schedule", lambda sigmas: grid.to(device=sigmas.device, dtype=sigmas.dtype))
+    from backend.sampling import steppers
+    run.values["stepper_wrap"] = lambda fn: steppers.STEPPERS["euler"]
+    run.note(f"{adapter.label}, {steps} steps, {full} layers replaced and {pairs} with a pair"
+             + (f", strength {strength:g}" if strength < 1.0 else "") + (f", sound {sound:g}" if sound < 1.0 else "")
+             + f", {adapter.size / 2**30:.2f} GB; the chosen sampler and steps are not used")

@@ -90,4 +90,22 @@ SETTINGS = {
         "type": "float", "default": 1.0, "min": 0.05, "max": 1.0, "step": 0.05, "ui": "slider", "label": "Outline opacity", "when": {"watermark": ["text", "picture"]},
         "hint": "1 is solid, lower lets the video show through the outline. Only used when the outline size is above 0.",
     },
+    "encoder": {
+        "type": "enum", "default": "auto",
+        "options": [{"value": "auto", "label": "Automatic"}, {"value": "gpu", "label": "GPU encoder"}, {"value": "cpu", "label": "CPU"}],
+        "label": "Video encoder",
+        "hint": "Automatic and GPU use the graphics card's encoder (NVENC) when it works, else the CPU, so the video is always saved. CPU uses every core.",
+    },
+    "codec": {
+        "type": "enum", "default": "h264",
+        "options": [{"value": "h264", "label": "H.264"}, {"value": "h265", "label": "H.265"}],
+        "label": "Codec",
+        "hint": "H.264 plays in every browser. H.265 makes smaller files, but Firefox may not play it.",
+    },
+    "quality": {
+        "type": "enum", "default": "high",
+        "options": [{"value": "standard", "label": "Standard"}, {"value": "high", "label": "High"}, {"value": "maximum", "label": "Maximum"}],
+        "label": "Video quality",
+        "hint": "How closely the file keeps the picture. Standard: small files, but fine texture can smear. High: clean, bigger file. Maximum: near lossless, large.",
+    },
 }
