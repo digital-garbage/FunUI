@@ -4,7 +4,7 @@ import threading
 import time
 
 from client import runs as runs_mod
-from client import stations
+from client import catalog, stations
 
 CAPS = {
     "backend_version": "6.0.0",
@@ -21,6 +21,7 @@ CAPS = {
                "modes": {}},
     },
     "models": [{"name": "sd15.safetensors", "kind": "checkpoint", "sha256": "a" * 64}],
+    "modules": sorted(catalog.module_decls()),                  # a backend that runs every module this app knows
 }
 
 
@@ -34,7 +35,7 @@ def test_the_model_with_every_file_is_picked_first():
 
 def test_stations_make_a_frozen_request():
     slots = stations.slots_for("sd15", CAPS)
-    assert [s["id"] for s in slots if not s.get("hidden")] == ["model", "prompt", "size", "sampling"]
+    assert [s["id"] for s in slots if not s.get("hidden") and not s["id"].startswith("module.")] == ["model", "prompt", "size", "sampling"]
     slots, refused = stations.apply_inputs(slots, {"prompt": {"text": "an apple"}, "sampling": {"seed": 5, "steps": 4}})
     answer = stations.plan(slots, CAPS)
     assert not refused and answer["queueable"], answer["incomplete"]
@@ -139,7 +140,7 @@ def _with_lora():
 def test_a_module_gets_a_card_and_joins_only_when_a_file_is_picked():
     caps = _with_lora()
     slots = stations.slots_for("sd15", caps)
-    assert slots[-1]["id"] == "module.lora" and slots[-1]["inputs"]["file_1"] == "None"
+    assert next(s for s in slots if s["id"] == "module.lora")["inputs"]["file_1"] == "None"
     slots, _ = stations.apply_inputs(slots, {"prompt": {"text": "x"}})
     m = stations.plan(slots, caps)["prompt"]
     assert m["plan"] == [] and "lora" not in m["settings"]
@@ -247,7 +248,7 @@ def test_old_saved_groups_never_win_over_the_four_groups():
     slots = stations.slots_for("sd15", CAPS)
     old = [dict(s, group="Model" if s["id"] == "model" else "Sampling Old") for s in slots]
     out = stations.regroup(old, CAPS)
-    assert [s["group"] for s in out if not s.get("hidden")] == ["Loaders", "Preparation", "Preparation", "Sampling"]
+    assert [s["group"] for s in out if not s.get("hidden") and not s["id"].startswith("module.")] == ["Loaders", "Preparation", "Preparation", "Sampling"]
 
 
 def test_a_finished_result_is_fetched_again_after_the_line_comes_back(tmp_path, monkeypatch):
@@ -318,8 +319,9 @@ def test_the_enhancer_is_the_station_the_screens_look_for_and_the_module_list_na
     form = stations.describe("FunUIEnhancePrompt", caps, "sd15")
     assert {"enabled", "engine_model", "scope", "head", "tail", "to_chat"} <= {w["name"] for w in form["widgets"]}
     listed = stations.ui_manifest(caps, local=("render",))
-    assert [m["id"] for m in listed["modules"]] == ["conditioning_prompt_enhancer", "render"]
-    assert stations.ui_manifest({})["modules"] == []
+    ids = [m["id"] for m in listed["modules"]]
+    assert "conditioning_prompt_enhancer" in ids and ids[-1] == "render"
+    assert {"two_stage", "full_control"} <= {m["id"] for m in stations.ui_manifest({})["modules"]}      # every module is listed with no backend at all
 
 
 def test_a_check_of_the_stations_alone_does_not_call_the_prompt_empty():
@@ -397,3 +399,22 @@ def test_a_screens_extra_enhancer_inputs_do_not_rebuild_the_pipeline_and_picture
     again = stations.slots_for("sd15", caps, {s["id"]: s.get("inputs") or {} for s in slots})
     got = {s["id"]: s["inputs"].get("media_id") for s in again if s["id"] in ("reference_1", "source_image")}
     assert got == {"reference_1": "m7", "source_image": "m8"}
+
+
+def test_a_feature_switched_on_here_but_missing_on_the_backend_stops_the_run_and_is_named():
+    import json
+    others = [m for m in sorted(catalog.module_decls()) if m != "two_stage"]
+    h3 = [{"name": n, "kind": k, "sha256": c * 64} for n, k, c in (("dit", "denoiser", "b"), ("te", "text_encoder", "c"), ("vv", "vae", "d"), ("av", "vae", "e"))]
+    fams = {**CAPS["families"], "h3": {**CAPS["families"]["h3"], "traits": ["video_stream", "audio_stream", "stages"]}}
+    base = dict(CAPS, families=fams, modules=others, models=CAPS["models"] + h3)
+    for caps, words in ((base, "update the backend"), (dict(base, modules_unavailable={"two_stage": "nvidia-vfx is not installed"}), "nvidia-vfx is not installed")):
+        slots = stations.slots_for("h3", caps)
+        holder = next(s for s in slots if s.get("hidden"))
+        holder["inputs"]["settings"] = json.dumps({"two_stage": {"enabled": True}})
+        slots, _ = stations.apply_inputs(slots, {"prompt": {"text": "a"}})
+        answer = stations.plan(slots, caps)
+        assert not answer["queueable"]
+        text = " ".join(answer["incomplete"])
+        assert "Two stages" in text and words in text, text
+        next(x for x in slots if x.get("hidden"))["inputs"]["settings"] = json.dumps({"two_stage": {"enabled": False}})
+        assert stations.plan(slots, caps)["queueable"]                  # switched off: nothing is missing

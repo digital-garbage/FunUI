@@ -68,7 +68,8 @@ class Runs:
             caps = session.conn.capabilities() if session is not None and session.conn is not None else {}
         except Exception:  # noqa: BLE001
             caps = {}
-        return {m: (d or {}).get("title", m) for m, d in ((caps or {}).get("module_decls") or {}).items()}
+        from . import catalog
+        return {m: (d or {}).get("title", m) for m, d in {**catalog.module_decls(), **((caps or {}).get("module_decls") or {})}.items()}
 
     def cancel(self, job_id: str) -> bool:
         session = self.session_of()
