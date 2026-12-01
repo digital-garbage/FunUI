@@ -90,7 +90,7 @@ def apply(images, values, picture=None):
     return out
 
 
-def sample(run) -> None:
+def post(run) -> None:
     values = dict(run.settings)
     picture = None
     packed = (run.learned or {}).get("picture")

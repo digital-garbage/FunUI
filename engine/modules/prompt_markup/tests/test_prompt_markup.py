@@ -69,11 +69,11 @@ def run_model(values, hooks, steps=4):
 
 def test_a_weighted_phrase_changes_the_picture_and_no_weight_changes_nothing():
     values, hooks = {}, RunHooks()
-    markup_server.sample(ModuleRun("prompt_markup", {}, hooks, None, values=values))
+    markup_server.prepare(ModuleRun("prompt_markup", {}, hooks, None, values=values))
     plain, cond = run_model(values, hooks)                                     # nothing placed yet: the hook stands aside
     values["placed"] = {"base": 1, "length": 4, "spans": [(0, 2, 3.0)]}
     hooks2 = RunHooks()
-    markup_server.sample(ModuleRun("prompt_markup", {}, hooks2, None, values=values))
+    markup_server.prepare(ModuleRun("prompt_markup", {}, hooks2, None, values=values))
     weighted, _ = run_model(values, hooks2)
     assert values["markup"] is True and not torch.allclose(plain, weighted) and torch.isfinite(weighted).all()
 
@@ -84,7 +84,7 @@ def test_alternating_steps_read_one_option_and_step_merging_answers_both():
     base_hooks = RunHooks()
     plain, _ = run_model(values, base_hooks)
     hooks, calls = RunHooks(), []
-    alternatives.sample(ModuleRun("prompt_alternatives", {"separate": True, "a_steps": "1", "b_steps": "2-3"}, hooks, None, values=values))
+    alternatives.prepare(ModuleRun("prompt_alternatives", {"separate": True, "a_steps": "1", "b_steps": "2-3"}, hooks, None, values=values))
     alt, _ = run_model(values, hooks)
     assert not torch.allclose(plain, alt) and values["alternatives"]["separate"] is True
     hooks2 = RunHooks()
