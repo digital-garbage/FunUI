@@ -211,13 +211,13 @@ class H3:
             # A module may try other seeds for ONE step each and keep the noise it likes (First-step seed search): `probe` gives
             # the first step's clean picture guess for a candidate noise, as the model call of the stage that starts the run.
             grid = (plan["grid"] if plan else None)
-            start = plan["first"][:1] if plan else sigmas[:1]
+            sigma0 = plan["first"][:1] if plan else sigmas[:1]
             shp0 = [torch.Size([*shapes[0][:3], *grid]), shapes[1]] if plan else shapes
 
             def probe(candidate):
                 cand = [c[..., :grid[0], :grid[1]].contiguous() if (plan and i == 0) else c for i, c in enumerate(candidate)]
                 packed, _ = S.pack_latents(cand)
-                xs = ms.noise_scaling(start, packed, torch.zeros_like(packed)).to(device)
+                xs = ms.noise_scaling(sigma0, packed, torch.zeros_like(packed)).to(device)
                 was = state.probing if state is not None else False
                 if state is not None:
                     state.probing = True
@@ -235,7 +235,7 @@ class H3:
                             if state is not None:
                                 state.video_of = lambda packed_x: (S.unpack_latents(packed_x, shp0)[0],
                                                                    lambda v: S.pack_latents([v, *S.unpack_latents(packed_x, shp0)[1:]])[0])
-                        out = call(xs, start.to(device))
+                        out = call(xs, sigma0.to(device))
                 finally:
                     if state is not None:
                         state.probing, state.step = was, step_was
