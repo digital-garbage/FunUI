@@ -176,3 +176,15 @@ def test_the_models_folder_inside_the_install_is_looked_in_too(tmp_path):
     lib = Library(tmp_path / "data" / "models", tmp_path / "state", guess_comfy=False, also=[installed])
     found = lib.scan()
     assert [(f.name, f.kind) for f in found] == [("style.safetensors", "lora")]
+
+
+def test_a_file_put_in_a_model_folder_after_the_start_is_listed_on_the_next_look(tmp_path):
+    folder = tmp_path / "models" / "diffusion_models"
+    lib = Library(tmp_path / "models", tmp_path / "state", guess_comfy=False)
+    lib.scan()
+    assert lib.listing() == []
+    folder.mkdir(parents=True)
+    (folder / "h3-q4.gguf").write_bytes(b"GGUF" + b"\0" * 64)
+    assert lib.refresh(max_age=0) is True
+    assert [f["name"] for f in lib.listing()] == ["h3-q4.gguf"] and lib.listing()[0]["kind"] == "denoiser"
+    assert lib.refresh(max_age=3600) is False             # a look a moment ago is not repeated for every request

@@ -8,6 +8,7 @@ computed once and remembered by size and modification time in FunUI's own folder
 
 import os
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
@@ -168,6 +169,17 @@ class Library:
         with self._lock:
             self.files = found
         return list(found.values())
+
+    def refresh(self, max_age: float = 3.0) -> bool:
+        """Look again unless the folders were read a moment ago: a file put in a model folder after the start shows up the next
+        time a screen asks, with no rescan to press. True when it looked."""
+        now = time.monotonic()
+        with self._lock:
+            if now - getattr(self, "_scanned", -1e9) < max_age:
+                return False
+            self._scanned = now
+        self.scan()
+        return True
 
     def hash(self, f: ModelFile) -> str:
         if f.sha256 is None:
