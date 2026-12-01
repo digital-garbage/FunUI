@@ -49,6 +49,24 @@ def decode_array(entry: dict) -> np.ndarray:
     return a.reshape(entry["shape"]).copy()
 
 
+def pack_array(a) -> dict:
+    """An array as JSON, the way the server sends one: {"dtype", "shape", "data": base64}."""
+    a = np.ascontiguousarray(a)
+    return {"dtype": a.dtype.str, "shape": list(a.shape), "data": base64.b64encode(a.tobytes()).decode("ascii")}
+
+
+def pack_judge_rows(rows, names, newest=100):
+    """The rated rows' descriptors for each name, for the server to train its small judge on: {name: {"d", "r"}}.
+    Only rows that hold the name, and only the latest `newest` (the judge uses no more)."""
+    out = {}
+    for name in names:
+        held = [r for r in rows if str(name) in r["rows"] and r["reward"] != 0][-newest:]
+        if held:
+            out[name] = {"d": pack_array(np.stack([np.asarray(r["rows"][str(name)], dtype=np.float32).reshape(-1) for r in held])),
+                         "r": pack_array(np.array([float(r["reward"]) for r in held], dtype=np.float32))}
+    return out
+
+
 def _prompt_file(text: str):
     return taste.ROOT.parent / "taste-prompts" / (hashlib.sha256(text.encode("utf-8")).hexdigest() + ".npy")
 

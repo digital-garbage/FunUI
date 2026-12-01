@@ -577,6 +577,8 @@ class Handle:
 # What each kind of learning is for, for the Files panel. Kinds are written by modules; an unknown kind shows its name.
 KIND_INFO = {
     "attention_bandit": ("Attention explorer", "Which attention changes per depth group were liked or disliked"),
+    "output_guidance": ("Taste guidance", "What the finished clips of liked and disliked runs looked like"),
+    "trajectory_guidance": ("Early taste guidance", "What each quarter of liked and disliked runs looked like"),
     "echoshift": ("EchoShift", "Clips you liked and disliked, so a run can steer away from the disliked ones"),
     "block_influence": ("Block influence", "How hard each model block pushes the picture, for liked and disliked clips"),
 }
