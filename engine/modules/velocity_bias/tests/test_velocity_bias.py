@@ -51,3 +51,15 @@ def test_a_run_banks_its_motion_and_a_liked_one_biases_the_next_of_the_same_size
     assert not torch.allclose(plain, biased) and "applied: the average of 1" in run2.notes[-1]
     with pytest.raises(ValueError):
         server.sample(ModuleRun("velocity_bias", {}, RunHooks(), None))
+
+
+def test_an_oversize_capture_is_left_out_with_a_note_and_only_liked_clips_are_banked():
+    import numpy as np
+    caps = {}
+    run = ModuleRun("x", {}, RunHooks(), None, captures=caps)
+    run.capture("big", torch.zeros(20 << 20, dtype=torch.uint8))
+    run.capture("small", torch.zeros(4))
+    assert "big" not in caps.get("x", {}) and "small" in caps["x"] and "big not kept" in run.notes[-1]
+    pending = {"key": "fox", "kinds": {"velocity_bias": (part.KIND, {}, {"keep": part.KEEP, "mixed": part.MIXED, "only": part.ONLY})}, "prompt": ""}
+    learning.finish("job1", pending, {"captures": {"velocity_bias": {"v": {"dtype": "<f2", "shape": [2], "data": "AAAAAA=="}}}})
+    assert taste.rate("job1", "disliked")["recorded"] == [] and taste.counts("fox", part.KIND) == (0, 0)

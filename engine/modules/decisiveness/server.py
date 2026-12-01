@@ -82,14 +82,11 @@ def sample(run) -> None:
             run.capture("logk", torch.tensor(math.log(k)))
             run.capture("steps", torch.tensor(live["steps"]))
 
-    def schedule(sigmas):
-        live["sigmas"] = sigmas.detach().float().cpu()
-        decide(live["sigmas"])
-
-    run.hooks.add("schedule", schedule)
-
     def model_call(call, x, sigma, *rest):
         out = call(x, sigma, *rest)
+        if live["acts"] is None and state.sigmas is not None:             # the final schedule, after every module's own change to it
+            live["sigmas"] = state.sigmas.detach().float().cpu()
+            decide(live["sigmas"])
         if state.probing or not live["acts"] or state.step >= state.steps - 1:
             return out
         video, rebuild = state.video_of(out)

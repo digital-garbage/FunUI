@@ -6,6 +6,7 @@ from client import learning
 
 KIND = "velocity"
 KEEP = 16                       # a banked direction is a whole latent: keep few
+ONLY = "liked"                   # a disliked clip would only push the liked ones out under KEEP
 MIXED = True                    # clips of different sizes coexist in one key
 MAX_SEND = 32 << 20
 

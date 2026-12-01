@@ -17,7 +17,7 @@ MOUNT = "generation.sampling"
 CATEGORY = "guidance"
 STATUS = "experimental"
 REQUIRES = ["video_stream"]
-HOOKS = ["model_call", "schedule"]
+HOOKS = ["model_call"]
 SWITCH = "enabled"
 
 SETTINGS = {

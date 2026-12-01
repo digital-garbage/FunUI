@@ -74,7 +74,10 @@ class Taste:
             self.words = words_of(self.state, int(embeds.shape[1])).to(embeds.device)
             pooled = pooled_words(embeds, self.words)
             self.run.capture(NAME, pooled.half())
-            if self.pooled is None:
+            if self.pooled is not None and self.pooled.shape[-1] != pooled.shape[-1]:
+                self.pooled = self.rewards = None
+                self.d, self.how = None, "the rated prompts were taught on another model's text width; rate a few clips on this model"
+            elif self.pooled is None:
                 self.d, self.how = None, f"needs {MIN_LIKED} liked clips (0 so far)"
             else:
                 self.d, self.how = direction(self.pooled, self.rewards, pooled, self.similar)

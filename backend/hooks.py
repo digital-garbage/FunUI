@@ -40,6 +40,7 @@ class RunState:
     video_of: Callable = field(default=lambda x: (x, lambda v: v))
     payload: Any = None              # the model's own per-run inputs (H3: text token tags, and `layout`, the rows of each part of the stream), for hooks that need them
     probing: bool = False            # an extra model call a measuring feature makes on its own: other measurements and nudges stand aside
+    sigmas: Any = None               # the run's final noise levels, after every schedule hook
     block_map: Any = None            # the saved block map of this model (Block map), for features that act block by block
 
     def fit(self, tensor: torch.Tensor, like: torch.Tensor) -> torch.Tensor:
@@ -87,6 +88,7 @@ class RunHooks:
         for hook in self.points.get("schedule", ()):
             changed = hook(sigmas)
             sigmas = changed if changed is not None else sigmas
+        self.state.sigmas = sigmas
         return sigmas
 
     def wrap(self, point: str, inner: Callable) -> Callable:
