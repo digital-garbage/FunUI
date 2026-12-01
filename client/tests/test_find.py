@@ -100,4 +100,4 @@ def test_reconnect_to_a_remote_does_not_list_the_local_misses(tmp_path, nothing_
     find.Memory(tmp_path).remember_remote({"kind": "ssh", "user": "root", "host": "box", "port": 2222})
     got = find.find(tmp_path, tmp_path / "install.json", default_port=free_port(), reach_remote=lambda r: launch.Session(None, "ssh"))
     assert got.how == "remote"
-    assert [line.split(":")[0] for line in got.tried] == ["Reconnected to root@box port 2222 over SSH"]
+    assert got.tried == ["Reconnected to root@box port 2222 over SSH."]
