@@ -161,11 +161,12 @@ def vocab(text) -> set[str]:
 
 # --- reference ---------------------------------------------------------------
 
-def sources(shortcut_names=None, paths=None, say=None) -> list[list[dict]]:
+def sources(shortcut_names=None, paths=None, say=None, library=None, loaded=None) -> list[list[dict]]:
     """Reference groups: the picked shortcuts as one group, then one per file (a
     SillyTavern lorebook with `entries`, or a FunUI shortcuts file). Entry:
     {block, words|keys, vocab, whole, constant}. A missing shortcut or an unreadable
-    file is skipped and said so -- through `say` when given."""
+    file is skipped and said so -- through `say` when given. `library` (shortcut dicts) and `loaded` ({path: parsed file}) are what
+    the person's own computer sent with the run: a backend elsewhere has neither their shortcuts nor their files."""
     say = say or (lambda m: log.warning("FunUI Prompt enhancer", m))
 
     def sc_entry(sc):
@@ -177,7 +178,7 @@ def sources(shortcut_names=None, paths=None, say=None) -> list[list[dict]]:
                 "vocab": vocab(" ".join([sc.name, *reps]))}
 
     groups = []
-    library = {s.name.lower(): s for s in shortcuts_mod.listing()}
+    library = {s.name.lower(): s for s in ([shortcuts_mod.Shortcut.from_dict(d) for d in library] if library is not None else shortcuts_mod.listing())}
     picked = []
     for name in (n.strip() for n in (shortcut_names or [])):
         if not name:
@@ -192,8 +193,11 @@ def sources(shortcut_names=None, paths=None, say=None) -> list[list[dict]]:
         if not path:
             continue
         try:
-            with open(path, "r", encoding="utf-8") as fh:
-                data = json.load(fh)
+            if loaded is not None and path in loaded:
+                data = loaded[path]
+            else:
+                with open(path, "r", encoding="utf-8") as fh:
+                    data = json.load(fh)
             if isinstance(data, list):                  # FunUI's own shortcuts.json is a plain list of shortcuts
                 data = {"shortcuts": data}
             if not isinstance(data, dict):

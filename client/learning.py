@@ -1,6 +1,6 @@
 """Learning features on this computer: their draw when a run is sent, and their record of it when it finishes.
 
-A feature module with SIDE "both" may have a torch-free `client.py` with `KIND` and `prepare(run)`. When a run
+A feature module (SIDE "both" opens the Taste key; a "server" one may also have one) may have a torch-free `client.py` with `KIND` and `prepare(run)`. When a run
 is sent, `prepare` reads the Taste key's ratings and returns (learned, capture): `learned` goes into the job
 request under `learned.<module>` (the server applies exactly that), `capture` waits here. When the job
 finishes, the server's own captures for that module are added and the whole record waits for a rating

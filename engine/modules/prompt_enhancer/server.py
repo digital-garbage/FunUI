@@ -30,6 +30,7 @@ def prepare(run) -> None:
         return
     settings = {k: v for k, v in run.settings.items() if k != "text"}
     nodes.CANCEL = run.ctx.check_cancel
+    nodes.LOCAL = dict(run.learned or {})
     nodes.JOB = lambda: getattr(run.ctx, "job_id", "")
 
     def send(event, data):                                       # the question reaches the page on the job's own record
@@ -48,7 +49,7 @@ def prepare(run) -> None:
         run.note(f"could not rewrite: {exc}; the prompt was used as typed")
         return
     finally:
-        nodes.CANCEL, nodes.SEND, nodes.JOB = _NO_CANCEL, None, _NO_JOB       # this job is over: a later chat or Helper request is not its business
+        nodes.CANCEL, nodes.SEND, nodes.JOB, nodes.LOCAL = _NO_CANCEL, None, _NO_JOB, None       # this job is over: a later chat or Helper request is not its business
     run.values["prompt"] = out
     run.note(status if out == text else f"rewrote the prompt ({status})")
 

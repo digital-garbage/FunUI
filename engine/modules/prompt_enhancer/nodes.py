@@ -44,6 +44,7 @@ def unmask_markup(text, marks):
 
 #: What the server around the enhancer gives it. `CANCEL()` raises when the job being served was stopped; `SEND(event, data)` reaches
 #: the pages (the briefing question); `JOB()` is the id of the job being served.
+LOCAL = None                           # what this job's client sent: {sent, shortcuts, files}; None for a chat or Helper request
 CANCEL = lambda: None            # noqa: E731
 SEND = None
 JOB = lambda: ""                 # noqa: E731
@@ -464,7 +465,8 @@ def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_le
         _log({"prompt_id": _prompt_id(), "status": "no model is picked", "before": text, "after": text, "thinking": "", "sent": "", "ok": False})
         return (text, "no model")
     lines = lambda s: [x for x in str(s or "").splitlines() if x.strip()]    # noqa: E731
-    groups = en.sources(lines(shortcuts), lines(lorebooks))
+    sent = LOCAL if isinstance(LOCAL, dict) and LOCAL.get("sent") else {}       # the person's computer sent its own shortcuts and files with the run
+    groups = en.sources(lines(shortcuts), lines(lorebooks), library=sent.get("shortcuts"), loaded=sent.get("files"))
     try:
         rounds = json.loads(chat) if str(chat or "").strip() else []
     except ValueError:
