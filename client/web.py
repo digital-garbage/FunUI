@@ -38,6 +38,7 @@ class Backend:
         self.misses = 0                     # checks in a row the backend did not answer
         self.stopped = False                # stopped from the app: not looked for again until asked
         self.attempt = None                 # the connection being opened now: {"cancelled": bool}
+        self.sync = None                    # the Media bin's line to the connected backend (client.sync.MediaSync)
 
     def search(self) -> None:
         self.stopped = False
@@ -49,6 +50,7 @@ class Backend:
         old, self.session = self.session, session
         if old is not None and old is not session:
             old.close()
+        self._sync_to(session)
         self.how, self.tried = how, list(tried)
         self.phase = "connected" if session is not None else "none"
         self.where = session.conn.base if session is not None and session.conn is not None else ""
@@ -57,6 +59,33 @@ class Backend:
                 self.memory.remember_port(int(self.where.rsplit(":", 1)[1]))
             except ValueError:
                 pass
+
+    def _sync_to(self, session) -> None:
+        """The Media bin follows the connected backend: its files go up in the background (a job needing one moves it to the front)."""
+        if self.sync is not None:
+            old, self.sync = self.sync, None
+            threading.Thread(target=old.stop, daemon=True).start()
+        if session is None or session.conn is None:
+            return
+        try:
+            from core import config, media
+            from .sync import MediaSync
+            sync = MediaSync(config.MEDIA_DIR, self.state, session.conn,
+                             keep=lambda p: p.parent == config.MEDIA_DIR and media.is_id(p.stem))
+            sync.start()
+            self.sync = sync
+        except Exception:                                    # no bin to send is no reason to refuse a connection
+            self.sync = None
+
+    def media_where(self) -> dict:
+        """{file name: {where, sent, size}} for the bin's files, as the line to the backend sees them now (rescanned, asked again)."""
+        sync = self.sync
+        if sync is None:
+            return {"connected": False, "files": {}}
+        sync.scan()
+        sync.check_server()
+        return {"connected": True, "files": {e["name"]: {"where": e["where"], "sent": e["sent"], "size": e["size"], "error": e["error"]}
+                                              for e in sync.listing() if e["name"]}}
 
     def look_here(self) -> None:
         """A quick look for a backend already running on this computer; starts nothing, reaches nothing remote."""
@@ -91,6 +120,7 @@ class Backend:
             if self.session is not None:
                 self.session.close()
             self.session = None
+        self._sync_to(None)
 
     def public(self) -> dict:
         with self.lock:
@@ -548,6 +578,10 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
     async def _disconnect(_req):
         await asyncio.get_running_loop().run_in_executor(None, backend.disconnect)
         return web.json_response(backend.public())
+
+    @table.get(P + "/api/media/sync")
+    async def _media_sync(_req):
+        return web.json_response(await off(backend.media_where))
 
     @table.post(P + "/api/backend/search")
     async def _search(_req):

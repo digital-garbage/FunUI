@@ -17,6 +17,8 @@ import { wireDragReorder } from "../internals/dragReorder.js";
 const EMPTY = "Nothing here yet";
 
 /** One item's picture: a real thumbnail, or the glyph that stands in for one. */
+const STRIP_TITLES = { local: "Only on this computer", both: "On this computer and the backend", server: "Only on the backend" };
+
 function thumbOf(item, cls = "cx-cell-thumb", marks = true) {
   const thumb = el("div", { cls });
   const glyph = () => el("span", { cls: "cx-cell-glyph", text: item.icon || "▦", attrs: { "aria-hidden": "true" } });
@@ -34,6 +36,8 @@ function thumbOf(item, cls = "cx-cell-thumb", marks = true) {
   }
   if (marks && item.badge) thumb.append(el("span", { cls: "cx-cell-badge", text: item.badge }));
   if (marks && item.duration) thumb.append(el("span", { cls: "cx-cell-duration", text: item.duration }));
+  // `strip`: "local" | "both" | "server" -- where the file is (a colored edge: yellow here only, yellow to blue on both, blue on the backend only).
+  if (item.strip) thumb.append(el("span", { cls: ["cx-cell-strip", `cx-strip-${item.strip}`], attrs: { title: STRIP_TITLES[item.strip] || "", "aria-hidden": "true" } }));
   // `flags` [{text, title}]: what this item IS to the work (a reference, say): small and solid, in every view, readable at a glance.
   if ((item.flags || []).length) thumb.append(el("span", { cls: "cx-cell-flags", children: item.flags.map((f) => el("span", { cls: "cx-cell-flag", text: f.text, attrs: { title: f.title || f.text } })) }));
   return thumb;

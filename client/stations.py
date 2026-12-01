@@ -485,8 +485,8 @@ def _media_of(slots: List[dict]) -> Dict[str, list]:
         for role in slot.get("roles") or []:
             at = role.get("at") or ""
             mid = (slot.get("inputs") or {}).get(role.get("input")) if at.startswith("assets.") else None
-            if not mid:
-                continue
+            if not mid or at == "assets.source_image":
+                continue                                   # the scene's aspect ratio source only gives the shape, the app reads it; the model is not given it
             path = media.path_for(str(mid))
             if path is None or not path.is_file():
                 continue

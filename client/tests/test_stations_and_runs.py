@@ -272,21 +272,22 @@ def test_a_finished_result_is_fetched_again_after_the_line_comes_back(tmp_path, 
     assert done["state"] == "done" and done["outputs"]["images"]
 
 
-def test_a_start_picture_goes_into_the_request_and_up_to_the_backend(tmp_path, monkeypatch):
+def test_a_reference_goes_into_the_request_and_up_to_the_backend_but_the_aspect_source_stays_here(tmp_path, monkeypatch):
     from core import media
-    pic = tmp_path / "start.png"
+    pic, shape = tmp_path / "ref.png", tmp_path / "shape.png"
     pic.write_bytes(b"not really a picture, only bytes")
-    monkeypatch.setattr(media, "path_for", lambda mid: pic if mid == "m1" else None)
-    caps = {**CAPS, "families": {**CAPS["families"], "h3": {**CAPS["families"]["h3"], "traits": ["video_stream", "audio_stream", "start_picture"]}},
+    shape.write_bytes(b"the shape picture, other bytes")
+    monkeypatch.setattr(media, "path_for", lambda mid: {"m1": pic, "m2": shape}.get(mid))
+    caps = {**CAPS, "families": {**CAPS["families"], "h3": {**CAPS["families"]["h3"], "traits": ["video_stream", "audio_stream", "start_picture", "references"]}},
             "models": CAPS["models"] + [{"name": n, "kind": k, "sha256": c * 64} for n, k, c in
                                         (("dit", "denoiser", "b"), ("te", "text_encoder", "c"), ("vv", "vae", "d"), ("av", "vae", "e"))]}
     slots = stations.slots_for("h3", caps)
-    assert [r["at"] for s in slots for r in s["roles"] if r["at"].startswith("assets.")] == ["assets.source_image"]
-    slots, _ = stations.apply_inputs(slots, {"prompt": {"text": "a lamp"}, "source_image": {"media_id": "m1"}})
+    assert "assets.source_image" in [r["at"] for s in slots for r in s["roles"]]        # the screens still find the aspect source slot
+    slots, _ = stations.apply_inputs(slots, {"prompt": {"text": "a lamp"}, "source_image": {"media_id": "m2"}, "reference_1": {"media_id": "m1"}})
     answer = stations.plan(slots, caps)
     media_roles = answer["prompt"]["inputs"]["media"]
-    assert list(media_roles) == ["source_image"] and media_roles["source_image"][0]["name"] == "start.png"
-    sha = media_roles["source_image"][0]["sha256"]
+    assert list(media_roles) == ["reference_1"] and media_roles["reference_1"][0]["name"] == "ref.png"      # the shape picture is not the first frame
+    sha = media_roles["reference_1"][0]["sha256"]
 
     sent = []
 
