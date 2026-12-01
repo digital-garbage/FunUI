@@ -34,7 +34,7 @@ def test_the_model_with_every_file_is_picked_first():
 
 def test_stations_make_a_frozen_request():
     slots = stations.slots_for("sd15", CAPS)
-    assert [s["id"] for s in slots] == ["model", "prompt", "size", "sampling"]
+    assert [s["id"] for s in slots if not s.get("hidden")] == ["model", "prompt", "size", "sampling"]
     slots, refused = stations.apply_inputs(slots, {"prompt": {"text": "an apple"}, "sampling": {"seed": 5, "steps": 4}})
     answer = stations.plan(slots, CAPS)
     assert not refused and answer["queueable"], answer["incomplete"]
@@ -247,7 +247,7 @@ def test_old_saved_groups_never_win_over_the_four_groups():
     slots = stations.slots_for("sd15", CAPS)
     old = [dict(s, group="Model" if s["id"] == "model" else "Sampling Old") for s in slots]
     out = stations.regroup(old, CAPS)
-    assert [s["group"] for s in out] == ["Loaders", "Preparation", "Preparation", "Sampling"]
+    assert [s["group"] for s in out if not s.get("hidden")] == ["Loaders", "Preparation", "Preparation", "Sampling"]
 
 
 def test_a_finished_result_is_fetched_again_after_the_line_comes_back(tmp_path, monkeypatch):
@@ -327,3 +327,38 @@ def test_a_check_of_the_stations_alone_does_not_call_the_prompt_empty():
     alone = stations.plan(slots, CAPS, scene_prompt=True)
     assert "The prompt is empty." not in alone["incomplete"]
     assert "The prompt is empty." in stations.plan(slots, CAPS)["incomplete"]
+
+
+def _every_module():
+    import importlib
+    from pathlib import Path
+    from shared.contract import read, validate
+    decls = {}
+    for d in sorted(Path("engine/modules").iterdir()):
+        if (d / "__init__.py").exists():
+            decl = validate(read(importlib.import_module(f"engine.modules.{d.name}")))
+            decls[decl.id] = decl.to_public()
+    return dict(CAPS, modules=sorted(decls), module_decls=decls)
+
+
+def test_the_menus_get_every_features_settings_and_only_stations_get_cards():
+    import json
+    caps = _every_module()
+    man = stations.ui_manifest(caps)
+    by = {m["id"]: m for m in man["modules"]}
+    assert by["two_stage"]["settings"] and by["two_stage"]["category"] == "sampling"
+    assert by["full_control"]["settings"] and man["control"]["full_control"]["controllable"]
+    assert man["control"]["two_stage"]["controllable"] and man["sinks"] == [{"node": stations.SETTINGS, "input": "settings"}]
+    assert by["lora"]["nodes"] and not by["lora"]["settings"]            # a real station: its own card
+    assert not by["full_control"]["nodes"] and not by["two_stage"]["nodes"]
+    slots = stations.slots_for("sd15", caps)
+    cards = {s["module"] for s in slots if s.get("module")}
+    assert "full_control" not in cards and "two_stage" not in cards and "lora" in cards
+    assert [s for s in slots if s.get("hidden")][0]["node"] == stations.SETTINGS
+    # menu values reach the job
+    holder = next(s for s in slots if s.get("hidden"))
+    holder["inputs"]["settings"] = json.dumps({"_off": {"modules": ["two_stage"], "all": False}})
+    assert "two_stage" in stations.switched_off(stations.tree_of(slots), caps)
+    holder["inputs"]["settings"] = json.dumps({"_off": {"all": True}})
+    off = stations.switched_off(stations.tree_of(slots), caps)
+    assert "two_stage" in off and "lora" not in off

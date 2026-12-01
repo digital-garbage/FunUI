@@ -22,6 +22,7 @@ TASTE = "FunUI Taste"
 REFERENCE = "FunUI Reference"      # one numbered reference (picture, clip or sound) a shot reads (the roles assets.reference_1 ... 9)
 START = "FunUI Start Picture"       # where a shot's own start picture goes (the role assets.source_image)
 MODULE = "FunUI Module "          # + module id: the card of one feature module
+SETTINGS = "FunUI Settings"        # holds the settings of every feature that lives in the Engine and Sampler menus, as one JSON tree
 # Modules the screens already know by a node name of their own (the Enhance panel, the Chat tab and the Helper look for it).
 NODE_NAMES = {"prompt_enhancer": "FunUIEnhancePrompt", "shot_camera": "FunUIShotCamera"}
 
@@ -30,21 +31,48 @@ NODE_NAMES = {"prompt_enhancer": "FunUIEnhancePrompt", "shot_camera": "FunUIShot
 UI_IDS = {"prompt_enhancer": "conditioning_prompt_enhancer", "shot_camera": "conditioning_shot_camera"}
 
 
+def is_station(decl) -> bool:
+    """A module that is a real station (a loader or a screen's own node) gets a card; every other feature lives in the menus."""
+    return decl.mount.startswith("station.") or decl.id in NODE_NAMES
+
+
+def _spec_for_screens(spec: dict, caps: dict) -> dict:
+    """One declared setting in the shape the menus draw. A model-file setting is a pick over the backend's files; its value is the file's sha256."""
+    out = dict(spec)
+    if spec["type"] == "model":
+        files = [f for f in _model_files(spec["kind"], caps) if f.get("sha256")]
+        out = {k: v for k, v in spec.items() if k not in ("kind",)}
+        out.update(type="enum", default="", options=[{"value": "", "label": NONE}] + [{"value": f["sha256"], "label": f["name"]} for f in files])
+    return out
+
+
 def ui_manifest(caps: dict, local=()) -> dict:
-    """The module list the screens ask for. Each entry only says the module is there; its settings live in its station card."""
+    """The module list the screens ask for. A feature that lives in the Engine and Sampler menus brings its settings and is switched
+    on and off there; a station (a loader, the Enhance node) brings its own card and no menu entry."""
     decls = (caps.get("module_decls") or {}) if caps else {}
     installed = set((caps or {}).get("modules") or ())
-    out = []
+    out, control = [], {}
     for module_id, public in sorted(decls.items()):
         if module_id not in installed:
             continue
-        out.append({"id": UI_IDS.get(module_id, module_id), "title": public.get("title", module_id), "mount": public.get("mount", ""),
-                    "settings": {}, "requires": [], "uses": [], "uses_when": {}, "roles": list(public.get("roles") or ()),
+        try:
+            decl = validate({"contract": 2, **public}, source=f"backend:{module_id}")
+        except SchemaError:
+            decl = None
+        station = decl is not None and is_station(decl)
+        ui_id = UI_IDS.get(module_id, module_id)
+        settings = {} if station or decl is None else {k: _spec_for_screens(v, caps) for k, v in decl.settings.items()}
+        out.append({"id": ui_id, "title": public.get("title", module_id), "mount": public.get("mount", ""),
+                    "settings": settings, "requires": list(public.get("requires") or ()), "uses": list(public.get("uses") or ()),
+                    "uses_when": dict(public.get("uses_when") or {}), "roles": list(public.get("roles") or ()),
                     "after": [], "before": [], "stage": "", "category": public.get("category", ""), "status": public.get("status", "experimental"),
-                    "nodes": [NODE_NAMES.get(module_id, MODULE + module_id)]})
+                    "nodes": [NODE_NAMES.get(module_id, MODULE + module_id)] if station else []})
+        if decl is not None and not station and decl.joins_jobs and decl.settings:
+            control[ui_id] = {"controllable": True}
     out += [{"id": m, "title": m.capitalize(), "mount": "", "settings": {}, "requires": [], "uses": [], "uses_when": {}, "roles": [],
              "after": [], "before": [], "stage": "", "category": "", "status": "experimental", "nodes": []} for m in local]
-    return {"contract": 1, "installed": [m["id"] for m in out], "modules": out, "failed": [], "incompatible": [], "control": {}, "sinks": []}
+    return {"contract": 1, "installed": [m["id"] for m in out], "modules": out, "failed": [], "incompatible": [],
+            "control": control, "sinks": [{"node": SETTINGS, "input": "settings"}]}
 
 
 def module_of(node, mods) -> Optional[str]:
@@ -199,8 +227,10 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
         extra.append({"id": "taste", "group": "Sampling", "node": TASTE, "station": True,
                       "inputs": kept("taste", {"key": "", "freeze": False}),
                       "roles": [{"at": "generation.sampling", "input": "key", "label": "Taste key"}]})
+    extra.append({"id": "settings", "group": "Sampling", "node": SETTINGS, "station": True, "hidden": True,
+                  "inputs": kept("settings", {"settings": "{}"}), "roles": []})
     for module_id, decl in modules(caps).items():
-        if not _usable(decl, model):
+        if not _usable(decl, model) or not is_station(decl):
             continue
         slot_id = f"module.{module_id}"
         extra.append({"id": slot_id, "group": GROUPS.get(decl.station, "Sampling"), "node": NODE_NAMES.get(module_id, MODULE + module_id), "station": True, "module": module_id,
@@ -291,6 +321,10 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
                     "tooltip": "Stops learning and exploring: features use the best values they know, no random tries, "
                                "and new ratings change nothing. Ratings are still kept."}]
         title = "Taste key"
+    elif node == SETTINGS:
+        widgets = [{"name": "settings", "type": "STRING", "multiline": True, "default": "{}", "required": False,
+                    "tooltip": "The settings of the features in the Engine and Sampler menus. Change them there."}]
+        title = "Settings"
     elif module_of(node, modules(caps)):
         decl = modules(caps)[module_of(node, modules(caps))]
         widgets = [_widget(key, spec, caps) for key, spec in decl.settings.items()]
@@ -322,8 +356,48 @@ def _widget(key: str, spec: dict, caps: dict) -> dict:
     return out
 
 
+def _file_value(value, spec, caps, where, decl, problems):
+    """A model-file setting's value as the file's sha256 ('' for none). A file name is read as the file it names."""
+    if value in (None, "", NONE):
+        return ""
+    files = _model_files(spec["kind"], caps)
+    hit = next((f for f in files if f.get("sha256") == value or f.get("name") == value), None)
+    if hit is None or not hit.get("sha256"):
+        problems.append(f"{where}: {decl.title}: {value} is not among the backend's files" + ("" if hit is None else " yet (it is still being read)") + ".")
+        return ""
+    return hit["sha256"]
+
+
+def tree_of(slots: List[dict]) -> dict:
+    """The settings tree the menus keep, {module id: {setting: value}, "_off": {...}}; {} when there is none or it is not readable."""
+    import json
+    for slot in slots:
+        if isinstance(slot, dict) and slot.get("node") == SETTINGS:
+            raw = (slot.get("inputs") or {}).get("settings")
+            try:
+                tree = json.loads(raw) if isinstance(raw, str) else raw
+            except ValueError:
+                return {}
+            return tree if isinstance(tree, dict) else {}
+    return {}
+
+
+def switched_off(tree: dict, caps: dict) -> set:
+    """The features this project turned off (one by one, all, the guidance ones, the camera one)."""
+    off = tree.get("_off") if isinstance(tree.get("_off"), dict) else {}
+    ids = {i for i in (off.get("modules") or []) if isinstance(i, str)}
+    decls = modules(caps)
+    if off.get("all") is True:
+        ids |= {i for i, d in decls.items() if not is_station(d)}
+    elif off.get("guidance") is True:
+        ids |= {i for i, d in decls.items() if d.category == "guidance"}
+    if off.get("camera") is True:
+        ids.add("shot_camera")
+    return ids
+
+
 def module_settings(slots: List[dict], caps: dict) -> Tuple[Dict[str, dict], List[str]]:
-    """What the module cards hold, as the compiler's settings: file names become the files' sha256."""
+    """What the stations and the menus hold, as the compiler's settings: file names become the files' sha256."""
     out, problems = {}, []
     decls = modules(caps)
     for slot in slots:
@@ -336,18 +410,19 @@ def module_settings(slots: List[dict], caps: dict) -> Tuple[Dict[str, dict], Lis
             spec = decl.settings.get(key)
             if spec is None:
                 continue
-            if spec["type"] == "model":
-                if value in (None, "", NONE):
-                    value = ""
-                else:
-                    hit = next((f for f in _model_files(spec["kind"], caps) if f.get("name") == value), None)
-                    if hit is None or not hit.get("sha256"):
-                        problems.append(f"{slot['id']}: {decl.title}: {value} is not among the backend's files"
-                                        + ("" if hit is None else " yet (it is still being read)") + ".")
-                        value = ""
-                    else:
-                        value = hit["sha256"]
-            values[key] = value
+            values[key] = _file_value(value, spec, caps, slot["id"], decl, problems) if spec["type"] == "model" else value
+        out[module_id] = values
+    tree = tree_of(slots)
+    for module_id, own in tree.items():
+        decl = decls.get(module_id)
+        if decl is None or is_station(decl) or not isinstance(own, dict):
+            continue
+        values = {}
+        for key, value in own.items():
+            spec = decl.settings.get(key)
+            if spec is None:
+                continue
+            values[key] = _file_value(value, spec, caps, "settings", decl, problems) if spec["type"] == "model" else value
         out[module_id] = values
     return out, problems
 
@@ -441,16 +516,21 @@ def regroup(slots: List[dict], caps: dict) -> List[dict]:
     out = []
     for slot in slots:
         node = slot.get("node") if isinstance(slot, dict) else None
+        stale = module_of(node, mods)
+        if stale and not is_station(mods[stale]):
+            continue                                   # an older layout kept a card for a feature that now lives in the menus
         group = None
         if node == MODEL:
             group = "Loaders"
         elif node in (PROMPT, SIZE):
             group = "Preparation"
-        elif node in (SAMPLING, TASTE):
+        elif node in (SAMPLING, TASTE, SETTINGS):
             group = "Sampling"
         elif module_of(node, mods):
             group = GROUPS.get(mods[module_of(node, mods)].station, "Sampling")
         out.append(dict(slot, group=group) if group else slot)
+    if not any(isinstance(s, dict) and s.get("node") == SETTINGS for s in out):
+        out.append({"id": "settings", "group": "Sampling", "node": SETTINGS, "station": True, "hidden": True, "inputs": {"settings": "{}"}, "roles": []})
     return out
 
 
@@ -463,7 +543,8 @@ def plan(slots: List[dict], caps: dict, scene_prompt: bool = False) -> dict:
         project["prompt"] = "scene"
     project["settings"], missing = module_settings(slots, caps)
     fams = families(caps)
-    p = compiler.compile_plan(project, list(modules(caps).values()), fams, caps)
+    off = switched_off(tree_of(slots), caps)
+    p = compiler.compile_plan(project, [d for i, d in modules(caps).items() if i not in off], fams, caps)
     p.refusals.extend(missing)
     manifest = p.manifest if p.ok and not missing else None
     if manifest is not None:

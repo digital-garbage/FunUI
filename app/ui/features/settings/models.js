@@ -87,7 +87,8 @@ export const models = (app) => function mount() {
     } });
   };
 
-  const groups = () => [...new Set(slotsNow().map((s) => s.group || "Other"))];
+  const visible = () => slotsNow().filter((s) => !s.hidden);          // the settings holder is a slot the menus use, not a station to show
+  const groups = () => [...new Set(visible().map((s) => s.group || "Other"))];
   const structure = (slot) => {
     const here = slot.group || "Other";
     const bypass = c.toggle.default({ label: "Bypass", hint: "Skip this node for the run: what it feeds reads what fed it. Its settings stay, switch it back on any time.", checked: Boolean(slot.bypassed), onChange: async (v) => { await ps.setBypass(slot.id, v); draw(); } });
@@ -232,7 +233,7 @@ export const models = (app) => function mount() {
     if (gone) return;
     if (ps.loading()) return page.set([c.hint.default({ text: "Loading…" })]);
     if (ps.loadError()) return page.set([c.banner.warn({ text: `Could not load models & pipeline: ${ps.loadError()}` })]);
-    const all = groups(), slots = slotsNow();
+    const all = groups(), slots = visible();
     if (!all.includes(group)) group = all[0] || "";
     const open = openId && slots.find((x) => x.id === openId);
     if (openId && !open) openId = null;                       // removed or swapped away
