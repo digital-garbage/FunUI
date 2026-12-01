@@ -597,7 +597,7 @@ class MiniMaxH3Model(nn.Module):
                  timestep_input_dim=256, time_embed_hidden_size=5376, time_embed_dim=2688,
                  rope_inv_freq_len=16, norm_eps=1e-5, qk_norm_eps=1e-5, final_norm_eps=1e-5,
                  sigma_shift_video=SHIFT_VIDEO, sigma_shift_audio=SHIFT_AUDIO,
-                 adaln_curve_grid=None, gate_compress=False, pdd_steps=1,
+                 adaln_curve_grid=None, adaln_affine_dim=None, gate_compress=False, pdd_steps=1,
                  image_model=None, dtype=None, device=None, **kwargs):
         super().__init__()
         self.dtype = dtype
@@ -619,6 +619,11 @@ class MiniMaxH3Model(nn.Module):
         self.condition_proj = Linear(text_dim, hidden_size, bias=True, dtype=dtype, device=device)
         if self.use_adaln_curves:
             self.register_buffer("adaln_t_table", torch.empty(adaln_curve_grid, time_embed_dim, dtype=torch.float32, device=device))
+            if adaln_affine_dim:
+                # the curve's affine map back to the full time embedding (coordinates c -> mean + c @ basis). The forward pass does not use it: it is
+                # what a LoRA written for the full-width adaln layers is projected through. Some files carry it inside the model file.
+                self.register_buffer("adaln_basis", torch.empty(time_embed_dim, adaln_affine_dim, dtype=torch.float32, device=device))
+                self.register_buffer("adaln_mean", torch.empty(adaln_affine_dim, dtype=torch.float32, device=device))
         else:
             self.time_embedder = TimeEmbedder(timestep_input_dim, time_embed_hidden_size, time_embed_dim,
                                               dtype=torch.float32, device=device)
@@ -967,6 +972,8 @@ def config_from_state_dict(state_dict, metadata=None, key_prefix=""):
         grid, k = shape("adaln_t_table")
         cfg["adaln_curve_grid"] = grid
         cfg["time_embed_dim"] = k
+        if key_prefix + "adaln_basis" in keys and key_prefix + "adaln_mean" in keys:
+            cfg["adaln_affine_dim"] = shape("adaln_basis")[1]
     else:
         cfg["timestep_input_dim"] = shape("time_embedder.proj_in.weight")[1]
         cfg["time_embed_hidden_size"] = shape("time_embedder.proj_in.weight")[0]
