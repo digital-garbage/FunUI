@@ -317,3 +317,31 @@ def test_a_server_only_file_copied_back_is_on_both(tmp_path):
     (folder / "r.png").write_bytes(b"r")
     sync.scan()
     assert sync.entries[sha].where == BOTH and sync.entries[sha].path.name == "r.png"
+
+
+def test_the_media_bin_goes_up_when_a_backend_is_connected(served, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from core import config
+    from client.web import Backend
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    data = os.urandom(3000)
+    (folder / "0123456789ab.png").write_bytes(data)
+    (folder / "index.json").write_text("{}")                      # the bin's own bookkeeping is not media
+    monkeypatch.setattr(config, "MEDIA_DIR", folder)
+    server, url = served
+    backend = Backend(tmp_path / "state", tmp_path / "install")
+    assert backend.media_where() == {"connected": False, "files": {}}
+    backend._sync_to(SimpleNamespace(conn=Connection(url, chunk=20_000)))
+    try:
+        end = time.time() + 20
+        while time.time() < end:
+            said = backend.media_where()
+            if said["files"].get("0123456789ab.png", {}).get("where") == BOTH:
+                break
+            time.sleep(0.2)
+        assert said["connected"] and list(said["files"]) == ["0123456789ab.png"]
+        assert said["files"]["0123456789ab.png"]["where"] == BOTH
+        assert server.assets.path(hashlib.sha256(data).hexdigest()).exists()
+    finally:
+        backend._sync_to(None)

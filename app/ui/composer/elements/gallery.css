@@ -166,3 +166,9 @@
 .cx-viewer-cover-media { max-inline-size: 100%; max-block-size: 100%; object-fit: contain; }
 .cx-viewer-cover-audio { inline-size: 80%; }
 .cx-viewer-cover > button { position: absolute; inset-block-start: var(--sp-3); inset-inline-end: var(--sp-3); }
+
+/* Where a file is: the bottom edge of its tile. Yellow = only here, yellow to blue = on both, blue = only on the backend. */
+.cx-cell-strip { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; pointer-events: none; }
+.cx-strip-local { background: #e8b730; }
+.cx-strip-both { background: linear-gradient(90deg, #e8b730, #4a90e2); }
+.cx-strip-server { background: #4a90e2; }

@@ -242,6 +242,7 @@ export const api = {
   gitFull: () => call("GET", "/api/git/status"),
   gitStatus: () => call("GET", "/api/git/status?remote=0"),
   media: () => call("GET", "/api/media"),
+  mediaSync: () => call("GET", "/api/media/sync"),          // where each bin file is: only here, on both, only on the backend
   renameMedia: (id, name) => call("PATCH", `/api/media/${encodeURIComponent(id)}`, { name }),
   deleteMedia: (id) => call("DELETE", `/api/media/${encodeURIComponent(id)}`),
   /** Upload files as media, one request each so one refusal (too big, wrong type) does not sink the rest.

@@ -35,8 +35,9 @@ class Entry:
 
 class MediaSync:
     def __init__(self, folder: Path, state: Path, conn: Connection,
-                 on_change: Optional[Callable[[Entry], None]] = None):
+                 on_change: Optional[Callable[[Entry], None]] = None, keep: Optional[Callable[[Path], bool]] = None):
         self.folder = Path(folder)
+        self.keep = keep or (lambda path: True)           # which files of the folder are the bin's (not its index or thumbnails)
         self.cache_file = Path(state) / "media-hashes.json"
         self.cache_file.parent.mkdir(parents=True, exist_ok=True)
         self.conn = conn
@@ -69,7 +70,7 @@ class MediaSync:
                     real = path.resolve()
                     if root not in real.parents:
                         continue
-                    if path.is_file():
+                    if path.is_file() and self.keep(path):
                         yield path
                 except OSError:
                     continue

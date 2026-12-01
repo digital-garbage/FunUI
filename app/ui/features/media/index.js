@@ -186,7 +186,7 @@ export default {
       // what the selected scene uses is marked on its tile, so a reference can be told from the rest
       const flags = (m) => [sc && sc.source_image === m.id ? { text: "◐", title: "The selected scene's aspect ratio source" } : null,
         refs.includes(m.id) ? { text: `${plan.pins[m.id] ? "📌" : ""}R${ordinal(m.id)}`, title: `${m.kind === "image" ? "Reference" : m.kind[0].toUpperCase() + m.kind.slice(1) + " reference"} ${ordinal(m.id)} for the selected scene${plan.pins[m.id] ? ", pinned to every scene" : ""}` } : null].filter(Boolean);
-      g.setItems(shown.map((m) => ({ id: m.id, label: m.name, thumb: m.kind === "audio" ? undefined : `${base(m.id)}/thumb`, badge: m.kind, flags: flags(m) })));
+      g.setItems(shown.map((m) => ({ id: m.id, label: m.name, thumb: m.kind === "audio" ? undefined : `${base(m.id)}/thumb`, badge: m.kind, flags: flags(m), strip: strips[m.filename] })));
       g.setValue(selecting ? [...chosen] : sc ? [sc.source_image, ...refs].filter(Boolean) : []);
       selectBtn.setLabel(selecting ? "Done" : "Select");
       bulk.node.hidden = !selecting;
@@ -196,10 +196,23 @@ export default {
       clearRefs.node.hidden = !inUse;
       clearRefs.setLabel(`Clear references (${inUse})`);
     }
+    let strips = {}, poll = null;                       // file name -> "local" | "both" | "server", as the line to the backend says (nothing when none is connected)
+    async function where() {
+      try {
+        const a = api.mediaSync ? await api.mediaSync() : null, files = (a && a.files) || {};
+        const next = a && a.connected ? Object.fromEntries(Object.entries(files).map(([n, f]) => [n, f.where])) : {};
+        const changed = JSON.stringify(next) !== JSON.stringify(strips);
+        strips = next;
+        clearTimeout(poll);
+        if (a && a.connected && Object.values(next).some((w) => w === "local")) poll = setTimeout(async () => { await where(); draw(true); }, 3000);       // files still going up
+        return changed;
+      } catch { strips = {}; return false; }
+    }
     async function refresh() {
       try {
         items = (await api.media()).media || []; learn(items); app.say("bin");
       } catch (err) { tell(err.message); }
+      await where();
       draw(true);
     }
     refresh();
