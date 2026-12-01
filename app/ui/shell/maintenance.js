@@ -68,6 +68,7 @@ export function createMaintenance({ api, flush }) {
       const res = await action(card);
       if (res && res.restarting === false) {       // nothing restarted: say what is true, and stay on the page
         card.close();
+        if (res.quiet) return;
         return c.modal.dialogue({ title: "Not restarted", message: `${res.blocked || (said ? said(res) : "Nothing changed.")} ${res.blocked ? "Restart the backend yourself when the generation has finished." : ""}`.trim(), confirmLabel: "OK", cancelLabel: "Close" }).result;
       }
       const bad = res && res.requirements && res.requirements.ran && !res.requirements.ok;
@@ -75,7 +76,7 @@ export function createMaintenance({ api, flush }) {
       const line = said ? said(res) : message;
       card.setText(/Restarting the backend/.test(line) ? line : `${line}\nRestarting the backend…`);
     } catch (err) {
-      if (action.dropsConnection) { /* the server went down as it restarted: expected */ } else { card.close(); return tell(err.message); }
+      if (action.dropsConnection && !(err && err.status && err.status < 500)) { /* the server went down as it restarted: expected */ } else { card.close(); return tell(err.message); }
     }
     return reloadWhenBack(card);
   }
@@ -151,8 +152,20 @@ export function createMaintenance({ api, flush }) {
     async restart() {
       let waiting = []; try { waiting = (await api.addons()).filter((a) => a.state === "pending").map((a) => a.title); } catch { /* not knowing is not a reason to refuse */ }
       const installs = waiting.length ? `\n\nOn the way up it will also download and install: ${waiting.join(", ")}. That can take a few minutes more.` : "";
-      if (!(await ask("Restart backend", `Restart now? The server is down for 10–40 s and any running generation is lost. This page reloads when it is back.${installs}`))) return;
-      const action = () => api.git("restart"); action.dropsConnection = true;
+      if (!(await ask("Restart backend", `Restart now? The server is down for 10–40 s. This page reloads when it is back.${installs}`))) return;
+      const action = async () => {
+        let drop = false;
+        for (;;) {
+          try { return await api.git("restart", drop ? { drop_queue: true } : undefined); }
+          catch (err) {
+            if (drop || !(err && err.status === 409 && err.body && err.body.busy)) throw err;      // only "busy" is asked about
+            const stop = await c.modal.dialogue({ title: "A generation is running", message: "The backend did not restart because it is busy. Stopping the run loses it. Or wait, and restart when it has finished.", confirmLabel: "Stop the run and restart", cancelLabel: "Wait" }).result;
+            if (!stop) return { restarting: false, quiet: true };
+            drop = true;
+          }
+        }
+      };
+      action.dropsConnection = true;
       return run("Restarting the backend…", action);
     },
   };
