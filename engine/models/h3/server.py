@@ -151,7 +151,7 @@ class H3:
             return self.video_vae.encode(x.to(device), device).cpu()
 
     def denoise(self, cond, shapes, seed: int, sigmas: torch.Tensor, stepper, hooks, device, wrap=None, state=None,
-                run_hooks=None, stages=None, note=None, keyframes=None, noise_edit=None, seed_search=None, stepper_wrap=None):
+                run_hooks=None, stages=None, note=None, keyframes=None, noise_edit=None, seed_search=None, stepper_wrap=None, start=None):
         """Flow sampling of the packed video+audio latent; returns (video, audio) latents.
 
         `stages` (from the Two stages module): the first steps on a smaller grid, the clean guess enlarged, the rest at
@@ -244,7 +244,11 @@ class H3:
             noise = seed_search(noise, probe)
         if plan is None:
             noise_p, _ = S.pack_latents(noise)
-            x = ms.noise_scaling(sigmas[:1], noise_p, torch.zeros_like(noise_p)).to(device)
+            if start is None:
+                origin = torch.zeros_like(noise_p)
+            else:                                                       # a second pass: the finished clip, noised back to where this schedule starts
+                origin, _ = S.pack_latents([start[0].to(torch.float32), S.scale_audio(start[1].to(torch.float32), scale)])
+            x = ms.noise_scaling(sigmas[:1], noise_p, origin).to(device)
             x = run_stage(shapes, x, sigmas, wrap_stepper(stepper), {**(hooks or {}), "stage": (0, len(sigmas) - 1, True)})
             v, a = S.unpack_latents(x.cpu(), shapes)
             return v, S.scale_audio(a, 1.0 / scale)
@@ -270,11 +274,7 @@ class H3:
                  f"then {len(second) - 1} at the full size")
         small_payload = payload
         if pins:                                   # a pin is packed as rows of its own grid: it follows the stage's grid
-            import torch.nn.functional as F
-            fit = [{**k, "latent": F.interpolate(k["latent"].movedim(2, 1).reshape(-1, *k["latent"].shape[1:2], *k["latent"].shape[-2:]),
-                                                 size=(h1, w1), mode="bicubic", align_corners=False)
-                    .reshape(k["latent"].shape[0], k["latent"].shape[2], k["latent"].shape[1], h1, w1).movedim(1, 2)} for k in pins]
-            small_payload = dit.make_payload(keyframes=fit, text_token_tags=cond.token_tags.to(device), seed=seed, audio_scale=scale)
+            small_payload = dit.make_payload(keyframes=fit_pins(pins, h1, w1), text_token_tags=cond.token_tags.to(device), seed=seed, audio_scale=scale)
         run_stage(small, x, first, wrap_stepper(stepper), hooks1, small_payload)
         if "x0" not in seen:
             raise RuntimeError("The first stage gave no clean guess to hand over.")
@@ -299,6 +299,14 @@ class H3:
             frames = decode_latents(vae, info, video.to(next(vae.parameters()).device))
             sound = self.audio_vae.decode(audio.float().to(next(self.audio_vae.parameters()).device))[0].clamp(-1, 1)
         return frames.reshape(-1, *frames.shape[-3:]).cpu(), sound.cpu()
+
+
+def fit_pins(pins, h, w):
+    """The pinned frames' latents [1, C, 1, h0, w0] brought to the grid (h, w): a pin is packed as rows of its own grid."""
+    import torch.nn.functional as F
+    return [{**k, "latent": F.interpolate(k["latent"].movedim(2, 1).reshape(-1, *k["latent"].shape[1:2], *k["latent"].shape[-2:]),
+                                          size=(h, w), mode="bicubic", align_corners=False)
+             .reshape(k["latent"].shape[0], k["latent"].shape[2], k["latent"].shape[1], h, w).movedim(1, 2)} for k in pins]
 
 
 def sampling_settings(manifest) -> dict:
@@ -451,18 +459,26 @@ def run(manifest, ctx) -> dict:
             held["got"] = (neg.embeds, neg.token_tags)
         return held["got"]
 
-    sample_values = {"stages": None, "noise_edit": None, "seed_search": None, "stepper_wrap": None, "negative": negative, "options": prepared.get("options"), "placed": prepared.get("placed"),
+    sample_values = {"stages": None, "noise_edit": None, "seed_search": None, "stepper_wrap": None, "second_pass": None, "negative": negative, "options": prepared.get("options"), "placed": prepared.get("placed"),
                      "text_tags": getattr(cond, "token_tags", None), "prompt": getattr(cond, "embeds", None)}       # Two stages may hand its plan here; the prompt is read-only
     ctx.join("sample", model=model, values=sample_values)
+
+    second = sample_values["second_pass"]
+    first_steps = hooks.state.steps
+    offset, total_steps = [0], [0]
 
     def before(i, sigma, x):
         ctx.check_cancel()
 
     def after(i, x, denoised):
         if not torch.isfinite(denoised).all():
-            raise FloatingPointError(f"The denoiser returned NaN or infinity at step {i + 1}.")
-        ctx.progress(i + 1, hooks.state.steps or steps)
+            raise FloatingPointError(f"The denoiser returned NaN or infinity at step {offset[0] + i + 1}.")
+        ctx.progress(offset[0] + i + 1, total_steps[0] or hooks.state.steps or steps)
 
+    sigmas2 = None
+    if second is not None:
+        sigmas2 = schedules.SCHEDULES[second["schedule"]](model.sampling, max(second["steps"], int(round(second["steps"] / second["denoise"]))))[-(second["steps"] + 1):]
+        total_steps[0] = first_steps + len(sigmas2) - 1
     _say(ctx, f"sampling {hooks.state.steps} steps at {width}x{height}, {length} frames")
     with ctx.memory.use(names["h3.dit"], working_bytes=denoise_working(shapes)):
         video, audio = model.denoise(cond, shapes, manifest["seed"], sigmas, steppers.STEPPERS[settings["sampler"]],
@@ -471,6 +487,16 @@ def run(manifest, ctx) -> dict:
                                      note=lambda text: ctx.note("Two stages", text), keyframes=keyframes,
                                      noise_edit=sample_values["noise_edit"], seed_search=sample_values["seed_search"],
                                      stepper_wrap=sample_values["stepper_wrap"])
+        if second is not None:                                          # Second pass: resample the finished clip, noise it back, sample again
+            ctx.check_cancel()
+            video, audio = second["resample"](video, audio)
+            offset[0] = first_steps
+            hooks.state.steps, hooks.state.step = len(sigmas2) - 1, 0
+            _say(ctx, f"second pass: {len(sigmas2) - 1} steps at latent {video.shape[-2]}x{video.shape[-1]}")
+            pins = fit_pins(keyframes, int(video.shape[-2]), int(video.shape[-1])) if keyframes else None
+            video, audio = model.denoise(cond, [torch.Size(video.shape), shapes[1]], manifest["seed"] + 1, sigmas2, steppers.STEPPERS[second["sampler"]],
+                                         hooks.stepper(before, after), ctx.device, wrap=hooks.wrap, state=hooks.state, run_hooks=hooks,
+                                         keyframes=pins, start=(video, audio))
     ctx.check_cancel()
     ctx.memory.release(names["h3.dit"])
     station = {"video_decoder": None, "video_decoder_part": None}      # a module may pick another decoder here
