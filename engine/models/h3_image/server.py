@@ -211,7 +211,7 @@ def run(manifest, ctx) -> dict:
 
     ctx.check_cancel()
     originals = pictures_of(manifest, ctx)
-    prepared = {"prompt": manifest["inputs"]["prompt"], "media": (manifest.get("inputs") or {}).get("media") or {}}
+    prepared = {"prompt": manifest["inputs"]["prompt"], "width": width, "height": height, "media": (manifest.get("inputs") or {}).get("media") or {}}
     ctx.join("prepare", model=model, values=prepared)
     ph3 = model.vae_info.kind == "ph3_image"
     if ph3 and originals:                     # p-h3-image: a short instruction becomes an edit of Picture 1; pictures keep to a pixel area

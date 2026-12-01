@@ -29,6 +29,9 @@ def prepare(run) -> None:
     if not text.strip():
         return
     settings = {k: v for k, v in run.settings.items() if k != "text"}
+    for name, said in (("video_length", length_text(run.values)), ("aspect_ratio", aspect_text(run.values))):
+        if said and not str(settings.get(name) or "").strip():                   # the VIDEO_LENGTH and ASPECT_RATIO macros: from this run, unless the person typed their own
+            settings[name] = said
     nodes.CANCEL = run.ctx.check_cancel
     nodes.LOCAL = dict(run.learned or {})
     nodes.JOB = lambda: getattr(run.ctx, "job_id", "")
@@ -52,6 +55,28 @@ def prepare(run) -> None:
         nodes.CANCEL, nodes.SEND, nodes.JOB, nodes.LOCAL = _NO_CANCEL, None, _NO_JOB, None       # this job is over: a later chat or Helper request is not its business
     run.values["prompt"] = out
     run.note(status if out == text else f"rewrote the prompt ({status})")
+
+
+def length_text(values: dict) -> str:
+    """'5.0 seconds (121 frames at 24 fps)' for a video run; '' for a picture."""
+    seconds, frames, fps = values.get("seconds"), values.get("frames"), values.get("fps")
+    if not seconds or not frames or not fps:
+        return ""
+    return f"{seconds:.1f} seconds ({int(frames)} frames at {fps:g} fps)"
+
+
+def aspect_text(values: dict) -> str:
+    """'16:9 landscape' from the size this run is made at."""
+    from math import gcd
+    w, h = values.get("width"), values.get("height")
+    if not isinstance(w, int) or not isinstance(h, int) or w <= 0 or h <= 0:
+        return ""
+    g = gcd(w, h)
+    a, b = w // g, h // g
+    if max(a, b) > 32:                                        # an odd size has no tidy ratio: the nearest simple one is told
+        best = min(((x, y) for x in range(1, 33) for y in range(1, 33)), key=lambda t: (abs(t[0] / t[1] - w / h), t[0] + t[1]))
+        a, b = best
+    return f"{a}:{b} {'landscape' if w > h else 'portrait' if h > w else 'square'}"
 
 
 def _pictures(run) -> dict:

@@ -39,3 +39,12 @@ def test_a_run_carries_them_in_its_request(monkeypatch):
     out, _pending, notes = learning.prepare(manifest)
     assert out["learned"]["prompt_enhancer"]["shortcuts"][0]["name"] == "Fox"
     assert any("sent 1 shortcut" in n for n in notes)
+
+
+def test_the_length_and_aspect_macros_come_from_the_run():
+    from engine.modules.prompt_enhancer import server
+    assert server.length_text({"seconds": 5.04, "frames": 121, "fps": 24}) == "5.0 seconds (121 frames at 24 fps)"
+    assert server.length_text({"width": 64}) == ""
+    assert server.aspect_text({"width": 1024, "height": 576}) == "16:9 landscape"
+    assert server.aspect_text({"width": 768, "height": 1024}) == "3:4 portrait"
+    assert server.aspect_text({"width": 512, "height": 512}) == "1:1 square"

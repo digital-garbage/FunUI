@@ -450,7 +450,7 @@ def run(manifest, ctx) -> dict:
 
     ctx.check_cancel()
     pictures_in = _pictures(manifest, ctx, width, height)
-    prepared = {"prompt": manifest["inputs"]["prompt"], "seconds": frames_out / FPS,
+    prepared = {"prompt": manifest["inputs"]["prompt"], "seconds": frames_out / FPS, "frames": frames_out, "fps": FPS, "width": width, "height": height,
                 "media": (manifest.get("inputs") or {}).get("media") or {}}                 # the prompt enhancer may rewrite it here
     ctx.join("prepare", model=model, values=prepared)
     _say(ctx, "encoding the prompt" + (f" with {len(pictures_in)} picture(s)" if pictures_in else ""))
