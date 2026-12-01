@@ -1,0 +1,736 @@
+{
+ "models": {
+  "slots": [
+   {
+    "id": "model",
+    "group": "Loaders",
+    "node": "FunUIDiffusionModelLoader",
+    "inputs": {
+     "weight_dtype": "default",
+     "compute_dtype": "default",
+     "attention": "default",
+     "mxfp8": true,
+     "sla": true,
+     "sla_method": "sla",
+     "sla_engine": "comfy_kitchen",
+     "sla_sparsity": 0.9,
+     "sla_sparsity_start": 0.7,
+     "sla_dense_steps": "0",
+     "sla_dense_last_steps": 0,
+     "model_name": "h3-dit.safetensors"
+    }
+   },
+   {
+    "id": "clip",
+    "group": "Loaders",
+    "node": "FunUICLIPLoader",
+    "inputs": {
+     "type": "minimax",
+     "clip_name": "h3-te.safetensors"
+    }
+   },
+   {
+    "id": "vae",
+    "group": "Loaders",
+    "node": "FunUIVAELoader",
+    "inputs": {
+     "dtype": "bfloat16",
+     "decode_vae_name": "None",
+     "vae_name": "h3-video-vae.safetensors"
+    }
+   },
+   {
+    "id": "audio_vae",
+    "group": "Loaders",
+    "node": "FunUIVAELoader",
+    "inputs": {
+     "dtype": "bfloat16",
+     "vae_name": "h3-audio-vae.safetensors"
+    }
+   },
+   {
+    "id": "lora",
+    "group": "Loaders",
+    "node": "FunUILoraLoader",
+    "inputs": {
+     "model": [
+      "model",
+      0
+     ],
+     "lora_name": "None",
+     "strength_model": 0.5,
+     "strength_clip": 0.0
+    }
+   },
+   {
+    "id": "shift",
+    "group": "Sampling",
+    "node": "MiniMaxH3SigmaShift",
+    "roles": [
+     {
+      "at": "generation.model",
+      "input": "shift_video",
+      "label": "Video shift"
+     },
+     {
+      "at": "generation.model",
+      "input": "shift_audio",
+      "label": "Audio shift"
+     }
+    ],
+    "inputs": {
+     "model": [
+      "lora",
+      0
+     ],
+     "shift_video": 12.0,
+     "shift_audio": 3.0
+    }
+   },
+   {
+    "id": "source_image",
+    "group": "Reference media",
+    "node": "FunUILoadMedia",
+    "roles": [
+     {
+      "at": "assets.source_image",
+      "input": "media_id",
+      "blank_like": {
+       "slot": "aspect",
+       "width": "width",
+       "height": "height"
+      }
+     }
+    ],
+    "inputs": {
+     "media_id": "ddddeeeeffff",
+     "blank_width": 0,
+     "blank_height": 0
+    }
+   },
+   {
+    "id": "aspect",
+    "group": "Reference media",
+    "node": "FunUIAspectSize",
+    "roles": [
+     {
+      "at": "project.video",
+      "input": "width",
+      "label": "Width",
+      "was": "target_width"
+     },
+     {
+      "at": "project.video",
+      "input": "height",
+      "label": "Height",
+      "was": "target_height"
+     },
+     {
+      "at": "project.resolution_basis",
+      "input": "basis"
+     }
+    ],
+    "inputs": {
+     "image": [
+      "source_image",
+      0
+     ],
+     "width": 1024,
+     "height": 1024,
+     "multiple_of": 32,
+     "basis": "long"
+    }
+   },
+   {
+    "id": "enhance",
+    "group": "Preparation",
+    "node": "FunUIEnhancePrompt",
+    "roles": [
+     {
+      "at": "generation.prompt",
+      "input": "text",
+      "label": "Prompt"
+     },
+     {
+      "at": "generation.prompt",
+      "input": "enabled",
+      "label": "Enhance prompt"
+     }
+    ],
+    "inputs": {
+     "clip": [
+      "clip",
+      0
+     ],
+     "text": "a red fox in snow",
+     "enabled": false,
+     "settings": [
+      "settings",
+      0
+     ]
+    }
+   },
+   {
+    "id": "shot_camera",
+    "group": "Preparation",
+    "node": "FunUIShotCamera",
+    "roles": [
+     {
+      "at": "project.video",
+      "input": "length",
+      "label": "Length",
+      "drives": "frames"
+     }
+    ],
+    "inputs": {
+     "text": [
+      "enhance",
+      0
+     ],
+     "settings": [
+      "settings",
+      0
+     ],
+     "length": 124,
+     "frame_rate": 24.0
+    }
+   },
+   {
+    "id": "markup",
+    "group": "Preparation",
+    "node": "FunUIPromptMarkup",
+    "inputs": {
+     "text": [
+      "shot_camera",
+      0
+     ],
+     "settings": [
+      "settings",
+      0
+     ]
+    }
+   },
+   {
+    "id": "r2v",
+    "group": "Preparation",
+    "node": "MiniMaxH3ReferenceToVideo",
+    "roles": [
+     {
+      "at": "project.video",
+      "input": "length",
+      "label": "Length",
+      "drives": "frames"
+     }
+    ],
+    "inputs": {
+     "clip": [
+      "clip",
+      0
+     ],
+     "vae": [
+      "vae",
+      0
+     ],
+     "audio_vae": [
+      "audio_vae",
+      0
+     ],
+     "prompt": [
+      "markup",
+      0
+     ],
+     "width": [
+      "aspect",
+      0
+     ],
+     "height": [
+      "aspect",
+      1
+     ],
+     "length": 124,
+     "ref_image_size": "match"
+    }
+   },
+   {
+    "id": "negative",
+    "group": "Preparation",
+    "node": "CLIPTextEncode",
+    "roles": [
+     {
+      "at": "project.negative",
+      "input": "text",
+      "label": "Negative prompt"
+     }
+    ],
+    "inputs": {
+     "clip": [
+      "clip",
+      0
+     ],
+     "text": "blurry"
+    }
+   },
+   {
+    "id": "settings",
+    "group": "Preparation",
+    "node": "FunUIModifierSettings",
+    "inputs": {
+     "settings": "{\"attention_bandit\": {\"enabled\": true}, \"conditioning_shot_camera\": {\"camera_moves\": true}, \"two_stage\": {\"enabled\": true, \"size\": 0.6, \"steps\": 4}, \"turbo_sampler\": {\"enabled\": true, \"polish\": 0.3}, \"funpacksharpness\": {\"enabled\": true}, \"sharpness\": {\"enabled\": true, \"amount\": 0.5}, \"_off\": {\"guidance\": false}, \"no_such_v5_module\": {\"enabled\": true}}"
+    }
+   },
+   {
+    "id": "modifiers",
+    "group": "Preparation",
+    "node": "FunUILoadModifiers",
+    "inputs": {
+     "model": [
+      "shift",
+      0
+     ],
+     "settings": [
+      "settings",
+      0
+     ]
+    }
+   },
+   {
+    "id": "markup_apply",
+    "group": "Preparation",
+    "node": "FunUIApplyPromptMarkup",
+    "inputs": {
+     "model": [
+      "modifiers",
+      0
+     ],
+     "clip": [
+      "clip",
+      0
+     ],
+     "positive": [
+      "r2v",
+      0
+     ],
+     "latent": [
+      "r2v",
+      1
+     ],
+     "markup": [
+      "markup",
+      1
+     ]
+    }
+   },
+   {
+    "id": "erase",
+    "group": "Preparation",
+    "node": "FunUINegativeErase",
+    "inputs": {
+     "positive": [
+      "markup_apply",
+      1
+     ],
+     "negative": [
+      "negative",
+      0
+     ],
+     "strength": 0.0,
+     "mode": "project",
+     "keep_size": true
+    }
+   },
+   {
+    "id": "sampler",
+    "group": "Sampling",
+    "node": "FunUISampler",
+    "roles": [
+     {
+      "at": "generation.sampling",
+      "input": "steps",
+      "label": "Steps"
+     },
+     {
+      "at": "generation.sampling",
+      "input": "sampler_name",
+      "label": "Sampler"
+     },
+     {
+      "at": "generation.sampling",
+      "input": "scheduler",
+      "label": "Scheduler"
+     },
+     {
+      "at": "generation.seed",
+      "input": "seed",
+      "label": "Seed"
+     }
+    ],
+    "inputs": {
+     "model": [
+      "markup_apply",
+      0
+     ],
+     "positive": [
+      "erase",
+      0
+     ],
+     "negative": [
+      "negative",
+      0
+     ],
+     "latent": [
+      "r2v",
+      1
+     ],
+     "settings": [
+      "settings",
+      0
+     ],
+     "seed": 42,
+     "steps": 8,
+     "cfg": 1.0,
+     "sampler_name": "funui_turbo",
+     "scheduler": "ddim_uniform",
+     "denoise": 1.0
+    }
+   },
+   {
+    "id": "decode",
+    "group": "Render",
+    "node": "FunUIDecode",
+    "inputs": {
+     "samples": [
+      "sampler",
+      0
+     ],
+     "vae": [
+      "vae",
+      0
+     ],
+     "model": [
+      "shift",
+      0
+     ],
+     "audio_vae": [
+      "audio_vae",
+      0
+     ]
+    }
+   },
+   {
+    "id": "cut",
+    "group": "Render",
+    "node": "FunUICutOpening",
+    "roles": [
+     {
+      "at": "project.video",
+      "input": "frames",
+      "label": "Cut opening frames"
+     }
+    ],
+    "inputs": {
+     "images": [
+      "decode",
+      0
+     ],
+     "audio": [
+      "decode",
+      1
+     ],
+     "frames": 0,
+     "fps": 24.0
+    }
+   },
+   {
+    "id": "save",
+    "group": "Render",
+    "node": "FunUISaveVideo",
+    "inputs": {
+     "images": [
+      "cut",
+      0
+     ],
+     "audio": [
+      "cut",
+      1
+     ],
+     "fps": 24.0,
+     "filename_prefix": "FunUI",
+     "settings": [
+      "settings",
+      0
+     ]
+    }
+   },
+   {
+    "id": "ref_source_1",
+    "group": "Reference media",
+    "node": "FunUILoadMedia",
+    "roles": [
+     {
+      "at": "assets.reference_1",
+      "input": "media_id",
+      "wireTo": {
+       "slot": "r2v",
+       "input": "ref_images.ref_image_0"
+      }
+     }
+    ],
+    "inputs": {
+     "media_id": "aaaabbbbcccc"
+    }
+   },
+   {
+    "id": "ref_source_2",
+    "group": "Reference media",
+    "node": "FunUILoadMedia",
+    "roles": [
+     {
+      "at": "assets.reference_2",
+      "input": "media_id",
+      "wireTo": {
+       "slot": "r2v",
+       "input": "ref_images.ref_image_1"
+      }
+     }
+    ],
+    "inputs": {
+     "media_id": ""
+    }
+   },
+   {
+    "id": "ref_source_3",
+    "group": "Reference media",
+    "node": "FunUILoadMedia",
+    "roles": [
+     {
+      "at": "assets.reference_3",
+      "input": "media_id",
+      "wireTo": {
+       "slot": "r2v",
+       "input": "ref_images.ref_image_2"
+      }
+     }
+    ],
+    "inputs": {
+     "media_id": ""
+    }
+   },
+   {
+    "id": "ref_source_4",
+    "group": "Reference media",
+    "node": "FunUILoadMedia",
+    "roles": [
+     {
+      "at": "assets.reference_4",
+      "input": "media_id",
+      "wireTo": {
+       "slot": "r2v",
+       "input": "ref_images.ref_image_3"
+      }
+     }
+    ],
+    "inputs": {
+     "media_id": ""
+    }
+   },
+   {
+    "id": "ref_source_5",
+    "group": "Reference media",
+    "node": "FunUILoadMedia",
+    "roles": [
+     {
+      "at": "assets.reference_5",
+      "input": "media_id",
+      "wireTo": {
+       "slot": "r2v",
+       "input": "ref_images.ref_image_4"
+      }
+     }
+    ],
+    "inputs": {
+     "media_id": ""
+    }
+   },
+   {
+    "id": "ref_source_6",
+    "group": "Reference media",
+    "node": "FunUILoadMedia",
+    "roles": [
+     {
+      "at": "assets.reference_6",
+      "input": "media_id",
+      "wireTo": {
+       "slot": "r2v",
+       "input": "ref_images.ref_image_5"
+      }
+     }
+    ],
+    "inputs": {
+     "media_id": ""
+    }
+   },
+   {
+    "id": "ref_source_7",
+    "group": "Reference media",
+    "node": "FunUILoadMedia",
+    "roles": [
+     {
+      "at": "assets.reference_7",
+      "input": "media_id",
+      "wireTo": {
+       "slot": "r2v",
+       "input": "ref_images.ref_image_6"
+      }
+     }
+    ],
+    "inputs": {
+     "media_id": ""
+    }
+   },
+   {
+    "id": "ref_source_8",
+    "group": "Reference media",
+    "node": "FunUILoadMedia",
+    "roles": [
+     {
+      "at": "assets.reference_8",
+      "input": "media_id",
+      "wireTo": {
+       "slot": "r2v",
+       "input": "ref_images.ref_image_7"
+      }
+     }
+    ],
+    "inputs": {
+     "media_id": ""
+    }
+   },
+   {
+    "id": "ref_source_9",
+    "group": "Reference media",
+    "node": "FunUILoadMedia",
+    "roles": [
+     {
+      "at": "assets.reference_9",
+      "input": "media_id",
+      "wireTo": {
+       "slot": "r2v",
+       "input": "ref_images.ref_image_8"
+      }
+     }
+    ],
+    "inputs": {
+     "media_id": ""
+    }
+   },
+   {
+    "id": "ref_source_10",
+    "group": "Reference media",
+    "node": "FunUILoadMedia",
+    "roles": [
+     {
+      "at": "assets.reference_10",
+      "input": "media_id",
+      "wireTo": {
+       "slot": "r2v",
+       "input": "ref_images.ref_image_9"
+      }
+     }
+    ],
+    "inputs": {
+     "media_id": ""
+    }
+   },
+   {
+    "id": "ref_source_11",
+    "group": "Reference media",
+    "node": "FunUILoadMedia",
+    "roles": [
+     {
+      "at": "assets.reference_11",
+      "input": "media_id",
+      "wireTo": {
+       "slot": "r2v",
+       "input": "ref_images.ref_image_10"
+      }
+     }
+    ],
+    "inputs": {
+     "media_id": ""
+    }
+   },
+   {
+    "id": "ref_source_12",
+    "group": "Reference media",
+    "node": "FunUILoadMedia",
+    "roles": [
+     {
+      "at": "assets.reference_12",
+      "input": "media_id",
+      "wireTo": {
+       "slot": "r2v",
+       "input": "ref_images.ref_image_11"
+      }
+     }
+    ],
+    "inputs": {
+     "media_id": ""
+    }
+   },
+   {
+    "id": "ref_source_13",
+    "group": "Reference media",
+    "node": "FunUILoadMedia",
+    "roles": [
+     {
+      "at": "assets.reference_13",
+      "input": "media_id",
+      "wireTo": {
+       "slot": "r2v",
+       "input": "ref_images.ref_image_12"
+      }
+     }
+    ],
+    "inputs": {
+     "media_id": ""
+    }
+   },
+   {
+    "id": "ref_source_14",
+    "group": "Reference media",
+    "node": "FunUILoadMedia",
+    "roles": [
+     {
+      "at": "assets.reference_14",
+      "input": "media_id",
+      "wireTo": {
+       "slot": "r2v",
+       "input": "ref_images.ref_image_13"
+      }
+     }
+    ],
+    "inputs": {
+     "media_id": ""
+    }
+   },
+   {
+    "id": "ref_source_15",
+    "group": "Reference media",
+    "node": "FunUILoadMedia",
+    "roles": [
+     {
+      "at": "assets.reference_15",
+      "input": "media_id",
+      "wireTo": {
+       "slot": "r2v",
+       "input": "ref_images.ref_image_14"
+      }
+     }
+    ],
+    "inputs": {
+     "media_id": ""
+    }
+   }
+  ]
+ }
+}
