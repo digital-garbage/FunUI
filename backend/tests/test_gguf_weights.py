@@ -57,3 +57,30 @@ def test_a_gguf_denoiser_loads_as_the_model(tmp_path):
     write(path, {k: (v.float().numpy(), gguf.GGMLQuantizationType.F32) for k, v in sd.items()})
     net = load_denoiser(path)
     assert sum(p.numel() for p in net.parameters()) == sum(p.numel() for p in tiny_h3(blocks=2).denoiser.parameters())
+
+
+@pytest.mark.parametrize("kind", ["Q8_0", "Q4_0", "Q5_1"])
+def test_quantized_layers_stay_packed_and_give_the_unpacked_answer(tmp_path, kind):
+    from backend.quant import GGUFLinear
+    from engine.models.h3.server import load_denoiser
+    from engine.modules.block_map.tests.test_block_map import tiny_h3
+    q = getattr(gguf.GGMLQuantizationType, kind)
+    sd = tiny_h3(blocks=2).denoiser.state_dict()
+    tensors, linear = {}, 0
+    for k, v in sd.items():
+        a = v.float().numpy()
+        if k.endswith(".weight") and a.ndim == 2 and a.shape[1] % 32 == 0:
+            tensors[k] = (gguf.quants.quantize(a, q), q)
+            linear += 1
+        else:
+            tensors[k] = (a, gguf.GGMLQuantizationType.F32)
+    path = tmp_path / f"tiny-{kind}.gguf"
+    write(path, tensors)
+    lazy = load_denoiser(path)
+    layers = [m for m in lazy.modules() if isinstance(m, GGUFLinear)]
+    assert layers and all(m.weight.dtype == torch.uint8 for m in layers)
+    stored = sum(m.weight.numel() for m in layers)
+    assert stored < sum(m.in_features * m.out_features for m in layers) * 2          # smaller than bf16
+    # a layer answers as a plain Linear on its unpacked weight
+    x = torch.randn(1, 5, layers[0].in_features)
+    assert torch.allclose(layers[0](x), torch.nn.functional.linear(x, layers[0].dequantized(torch.float32)) + (0 if layers[0].bias is None else layers[0].bias.float()), atol=1e-2)

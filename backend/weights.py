@@ -114,7 +114,7 @@ _DTYPES = {"F64": torch.float64, "F32": torch.float32, "F16": torch.float16, "BF
            "BOOL": torch.bool, "F8_E4M3": torch.float8_e4m3fn, "F8_E5M2": torch.float8_e5m2}
 
 
-def mapped(path, prefix: str = "") -> Dict[str, torch.Tensor]:
+def mapped(path, prefix: str = "", packed: bool = False) -> Dict[str, torch.Tensor]:
     """Tensors under `prefix` that read straight from the file (memory-mapped), never copied in.
 
     A model bigger than the machine's memory can still run: the system keeps the parts in use
@@ -124,7 +124,7 @@ def mapped(path, prefix: str = "") -> Dict[str, torch.Tensor]:
     import mmap
     from . import gguf_weights
     if gguf_weights.is_gguf(path):
-        return gguf_weights.load(path, prefix)
+        return gguf_weights.load(path, prefix, packed=packed)       # packed: quantized weights stay as bytes (denoisers)
     tensors, _ = header(path)
     with open(path, "rb") as f:
         start = 8 + int.from_bytes(f.read(8), "little")

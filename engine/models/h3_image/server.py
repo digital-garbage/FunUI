@@ -13,6 +13,7 @@ from typing import Dict
 import torch
 
 from backend import weights
+from backend import gguf_weights
 from backend.quant import install_quantized
 from engine.models.h3 import dit
 from engine.models.h3 import sampling as S
@@ -30,9 +31,9 @@ WORKING_PER_TOKEN = 192 << 10
 
 
 def load_image_denoiser(path, dtype=torch.float32):
-    sd = weights.mapped(path)
+    sd = weights.mapped(path, packed=True)
     _, meta = weights.header(path)
-    cfg = dit.config_from_state_dict(sd, meta)
+    cfg = dit.config_from_state_dict(gguf_weights.logical_view(sd), meta)
     if cfg is None or cfg.pop("image_model") != "minimax_h3_image":
         raise ValueError(f"{Path(path).name} is not a MiniMax H3-Image denoiser.")
     if "pdd_sigmas" not in cfg:

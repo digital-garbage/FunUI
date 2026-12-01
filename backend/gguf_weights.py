@@ -1,11 +1,14 @@
 """Read a .gguf model file as an ordinary state dict.
 
 The container (header, tensor table, quantized blocks) is read with the `gguf` package, whose reference dequantizer covers every quant
-type it defines. Every tensor is widened at load: the file loads and runs, at the size of its wide weights (the memory saving of a
-quantized file is not kept).
+type it defines. `load` widens every tensor to bf16 (right for small files and anything that needs plain tensors). `load(..., packed=True)`
+keeps the quantized weights of the common types as their bytes, read straight from the file, plus a `<name>.gguf_type`
+marker: `quant.install_quantized` turns those into layers that unpack a weight only while it is used, so the model stays
+the size of the file. Types it cannot unpack in torch are widened as before.
 """
 
 import os
+import warnings
 from pathlib import Path
 
 import torch
@@ -56,8 +59,14 @@ def header(path):
     return tensors, {"format": "gguf"}
 
 
-def load(path, prefix: str = "", keys=None) -> dict:
-    """Every tensor under `prefix` (prefix removed), widened to bf16, or only the named keys."""
+def kind_name(kind) -> str:
+    return str(getattr(kind, "name", kind))
+
+
+def load(path, prefix: str = "", keys=None, packed: bool = False) -> dict:
+    """Every tensor under `prefix` (prefix removed), widened to bf16, or only the named keys.
+    With `packed`, 2-D quantized weights of the types in `gguf_dequant.LAYOUT` stay as bytes (see the module note)."""
+    from . import gguf_dequant
     gguf, reader = _reader(path)
     wanted = None if keys is None else {prefix + k for k in keys}
     out = {}
@@ -66,6 +75,14 @@ def load(path, prefix: str = "", keys=None) -> dict:
         if not key.startswith(prefix) or (wanted is not None and key not in wanted):
             continue
         kind = tensor.tensor_type
+        if packed and kind_name(kind) in gguf_dequant.LAYOUT and len(tensor.shape) == 2:
+            rows = int(tensor.shape[1])
+            with warnings.catch_warnings():                              # the file's map is read only; nothing writes to it
+                warnings.simplefilter("ignore")
+                data = torch.from_numpy(tensor.data).reshape(rows, -1)   # a view on the file's own memory map
+            out[key[len(prefix):]] = data
+            out[key[len(prefix):].rsplit(".", 1)[0] + ".gguf_type"] = torch.tensor(int(kind))
+            continue
         if kind in (gguf.GGMLQuantizationType.F32, gguf.GGMLQuantizationType.F16, gguf.GGMLQuantizationType.BF16):
             data = tensor.data
         else:
@@ -82,4 +99,22 @@ def load(path, prefix: str = "", keys=None) -> dict:
         if t.dtype == torch.float32:
             t = t.to(WIDE)
         out[key[len(prefix):]] = t
+    return out
+
+
+def logical_view(state: dict) -> dict:
+    """The same state dict with each packed weight shown as an empty bf16 tensor of its real shape, so code that reads shapes
+    (model configuration from a file) sees the model and not the bytes. Other entries are returned as they are."""
+    import gguf
+    from . import gguf_dequant
+    out = {}
+    for key, value in state.items():
+        layer = key[: -len(".weight")] if key.endswith(".weight") else None
+        marker = state.get(f"{layer}.gguf_type") if layer else None
+        if marker is not None:
+            name = kind_name(gguf.GGMLQuantizationType(int(marker)))
+            per, size = gguf_dequant.LAYOUT[name]
+            out[key] = torch.empty(value.shape[0], per * (value.shape[1] // size), dtype=WIDE, device="meta")
+        elif not key.endswith(".gguf_type"):
+            out[key] = value
     return out
