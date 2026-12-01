@@ -15,6 +15,8 @@ no torch, nothing read from disk: the backend's capabilities come in as a dict.
 from typing import Any, Dict, List, Optional, Tuple
 
 from shared import compiler
+
+from . import catalog
 from shared.contract import ModelDecl, ModuleDecl, SchemaError, validate, validate_model
 
 MODEL, PROMPT, SIZE, SAMPLING = "FunUI Model", "FunUI Prompt", "FunUI Size", "FunUI Sampling"
@@ -49,12 +51,8 @@ def _spec_for_screens(spec: dict, caps: dict) -> dict:
 def ui_manifest(caps: dict, local=()) -> dict:
     """The module list the screens ask for. A feature that lives in the Engine and Sampler menus brings its settings and is switched
     on and off there; a station (a loader, the Enhance node) brings its own card and no menu entry."""
-    decls = (caps.get("module_decls") or {}) if caps else {}
-    installed = set((caps or {}).get("modules") or ())
     out, control = [], {}
-    for module_id, public in sorted(decls.items()):
-        if module_id not in installed:
-            continue
+    for module_id, public in sorted(catalog.module_decls().items()):
         try:
             decl = validate({"contract": 2, **public}, source=f"backend:{module_id}")
         except SchemaError:
@@ -122,12 +120,9 @@ def families(caps: dict) -> Dict[str, ModelDecl]:
 
 
 def modules(caps: dict) -> Dict[str, ModuleDecl]:
-    """The feature modules the backend has and that join jobs, as this client reads their declarations."""
+    """The feature modules that join jobs, as this client's own copy of the code declares them (the backend is not asked)."""
     out = {}
-    installed = set(caps.get("modules") or ())
-    for module_id, public in sorted((caps.get("module_decls") or {}).items()):
-        if module_id not in installed:
-            continue
+    for module_id, public in sorted(catalog.module_decls().items()):
         try:
             decl = validate({"contract": 2, **public}, source=f"backend:{module_id}")
         except SchemaError:
@@ -580,6 +575,21 @@ def regroup(slots: List[dict], caps: dict) -> List[dict]:
     return out
 
 
+def _missing_on_backend(inactive, caps: dict) -> List[str]:
+    """A feature switched on here that the connected backend cannot run stops the run and is named, never left out silently."""
+    out = []
+    unavailable = caps.get("modules_unavailable") or {}
+    for module_id, why in inactive:
+        if why != "not installed on the server":
+            continue
+        title = (catalog.module_decls().get(module_id) or {}).get("title", module_id)
+        if module_id in unavailable:
+            out.append(f"{title} is not available on the backend ({unavailable[module_id]}). If it comes with an add-on, switch the add-on on in Settings > Modules and restart the backend to install it.")
+        else:
+            out.append(f"{title} is missing on the backend, which runs older code than this app: update the backend (Settings > Updates).")
+    return out
+
+
 def plan(slots: List[dict], caps: dict, scene_prompt: bool = False) -> dict:
     """The answer the app expects from a pipeline check: queueable, the frozen request, and why not.
     `scene_prompt`: a check of the stations alone. The prompt is the scene's and goes in when a run is made, so an empty one is not
@@ -592,6 +602,7 @@ def plan(slots: List[dict], caps: dict, scene_prompt: bool = False) -> dict:
     off = switched_off(tree_of(slots), caps)
     p = compiler.compile_plan(project, [d for i, d in modules(caps).items() if i not in off], fams, caps)
     p.refusals.extend(missing)
+    p.refusals.extend(_missing_on_backend(p.inactive, caps))
     manifest = p.manifest if p.ok and not missing else None
     if manifest is not None:
         # The baseline-only sampling keys a model takes; others stay out of the frozen request.
