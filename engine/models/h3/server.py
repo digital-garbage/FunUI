@@ -223,7 +223,8 @@ class H3:
 
         def keep(i, x, d0):
             seen["x0"] = d0
-        hooks1 = {"step_before": list((hooks or {}).get("step_before", ())),
+        hooks1 = {"video_of": (hooks or {}).get("video_of"),
+                  "step_before": list((hooks or {}).get("step_before", ())),
                   "step_after": list((hooks or {}).get("step_after", ())) + [keep]}
         x = ms.noise_scaling(first[:1], small_noise, torch.zeros_like(small_noise)).to(device)
         if note:
@@ -246,6 +247,7 @@ class H3:
         x = ms.noise_scaling(second[:1], noise_p, handed).to(device)
         shift = lambda fns: [(lambda f: (lambda i, *a: f(i + n1, *a)))(f) for f in fns]
         hooks2 = {k: shift((hooks or {}).get(k, ())) for k in ("step_before", "step_after")}
+        hooks2["video_of"] = (hooks or {}).get("video_of")
         x = run_stage(shapes, x, second, stages.stepper(stepper), hooks2)
         v, a = S.unpack_latents(x.cpu(), shapes)
         return v, S.scale_audio(a, 1.0 / scale)
