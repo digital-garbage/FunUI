@@ -266,6 +266,18 @@ class Server:
             self.addon_restart = True                 # a feature switched off leaves the next start
         return web.json_response({"addons": await asyncio.to_thread(self.addons_view), "restart_needed": self.addon_restart})
 
+    def install_wanted_addons(self) -> list:
+        """At start: every add-on that is switched on, offered here and not installed gets installed in the background (the server
+        is already up, and restarts once when an install lands and nothing runs). A failed one is not tried again until it is
+        switched on again. Returns the ids started."""
+        from core import addons
+        data = addons._read() or {}
+        failed, wanted = data.get("failed") or {}, addons._wanted(data if data else None)
+        todo = [a["id"] for a in addons.ADDONS if a["id"] in wanted and a["offered"]() and not addons._present(a) and a["id"] not in failed]
+        for aid in todo:
+            self._install_addon(aid)
+        return todo
+
     def _install_addon(self, aid: str) -> None:
         import importlib
         import threading
@@ -275,18 +287,23 @@ class Server:
             self.addon_restart = True
             return
         self.installing.add(aid)
+        import logging
+        log = logging.getLogger(__name__)
 
         def work():
             try:
+                log.info("Installing the add-on %s (%s)...", a["title"], ", ".join(a["requires"]))
                 result = update.install_lines(a["requires"], upgrade=tuple(a.get("floors") or ()))
                 importlib.invalidate_caches()
                 if not addons._present(a):
+                    log.warning("The add-on %s could not be installed: %s", a["title"], (result.get("detail") or "the install did not finish")[-400:])
                     with addons._lock:
                         data = addons._read() or {}
                         failed = dict(data.get("failed") or {})
                         failed[aid] = (result.get("detail") or "the install did not finish")[-400:]
                         addons._write({"wanted": data.get("wanted", []), "failed": failed})
                 else:
+                    log.info("The add-on %s is installed.", a["title"])
                     self.addon_restart = True
                     busy = self._busy_now()
                     if self.restart_fn is not None and not (busy["running"] or busy["waiting"]):
