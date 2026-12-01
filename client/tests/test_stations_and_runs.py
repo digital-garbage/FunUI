@@ -363,3 +363,37 @@ def test_the_menus_get_every_features_settings_and_only_stations_get_cards():
     holder["inputs"]["settings"] = json.dumps({"_off": {"all": True}})
     off = stations.switched_off(stations.tree_of(slots), caps)
     assert "two_stage" in off and "lora" not in off
+
+
+def test_the_aspect_source_reshapes_the_size_by_the_chosen_basis(monkeypatch):
+    from core import media
+    assert stations.shape_to(1024, 1024, 16 / 9, "short") == (1824, 1024)
+    assert stations.shape_to(1024, 1024, 16 / 9, "long") == (1024, 576)
+    assert stations.shape_to(1024, 1024, 16 / 9, "area") == (1376, 768)
+    assert stations.shape_to(1024, 1024, 9 / 16, "short") == (1024, 1824)
+    monkeypatch.setattr(media, "get", lambda mid: {"width": 1920, "height": 1080} if mid == "m1" else None)
+    slots = stations.slots_for("sd15", CAPS)
+    assert any(r["at"] == "project.resolution_basis" for s in slots for r in s["roles"])      # the project settings show the switch
+    slots, _ = stations.apply_inputs(slots, {"prompt": {"text": "a"}, "size": {"width": 1024, "height": 1024, "resolution_basis": "long"}})
+    assert stations.plan(slots, CAPS)["prompt"]["size"]["width"] == 1024 and stations.plan(slots, CAPS)["prompt"]["size"]["height"] == 1024     # no picture: as typed
+    caps = dict(CAPS, families={**CAPS["families"], "sd15": {**CAPS["families"]["sd15"], "traits": CAPS["families"]["sd15"]["traits"] + ["start_picture"]}})
+    slots = stations.slots_for("sd15", caps)
+    slots, _ = stations.apply_inputs(slots, {"prompt": {"text": "a"}, "size": {"width": 1024, "height": 1024, "resolution_basis": "long"}, "source_image": {"media_id": "m1"}})
+    assert stations.plan(slots, caps)["prompt"]["size"] == {"width": 1024, "height": 576, "length": 1, "fps": 1}
+
+
+def test_a_screens_extra_enhancer_inputs_do_not_rebuild_the_pipeline_and_pictures_survive_a_rebuild():
+    caps = _every_module()
+    caps = dict(caps, families={**caps["families"], "sd15": {**caps["families"]["sd15"], "traits": caps["families"]["sd15"]["traits"] + ["references", "start_picture"]}})
+    slots = stations.slots_for("sd15", caps)
+    for s in slots:
+        if s["id"] == "module.prompt_enhancer":
+            s["inputs"] = {**s["inputs"], "image": "m1", "use_image": True}           # what the screen adds from the first reference
+    fresh = stations.slots_for("sd15", caps, {s["id"]: s.get("inputs") or {} for s in slots})
+    assert not stations.needs_rebuild(fresh, slots)
+    other = stations.slots_for("sd15", dict(caps, models=caps["models"]))
+    assert stations.needs_rebuild([s for s in other if s["id"] != "size"], slots)
+    slots, _ = stations.apply_inputs(slots, {"reference_1": {"media_id": "m7"}, "source_image": {"media_id": "m8"}})
+    again = stations.slots_for("sd15", caps, {s["id"]: s.get("inputs") or {} for s in slots})
+    got = {s["id"]: s["inputs"].get("media_id") for s in again if s["id"] in ("reference_1", "source_image")}
+    assert got == {"reference_1": "m7", "source_image": "m8"}

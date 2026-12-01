@@ -217,7 +217,8 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
 
     size_roles = [{"at": "project.video", "input": "width", "label": "Width"},
                   {"at": "project.video", "input": "height", "label": "Height"}]
-    size = {"width": d.get("width", 512), "height": d.get("height", 512)}
+    size = {"width": d.get("width", 512), "height": d.get("height", 512), "resolution_basis": "area"}
+    size_roles.append({"at": "project.resolution_basis", "input": "resolution_basis", "label": "Resolution is the"})
     if d.get("length", 1) > 1:
         size["length"] = d["length"]
         size_roles.append({"at": "project.video", "input": "length", "label": "Length", "drives": "frames"})
@@ -238,11 +239,11 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
 
     if "start_picture" in model.traits:
         extra.insert(0, {"id": "source_image", "group": "Preparation", "node": START, "station": True,
-                         "inputs": {"media_id": ""}, "roles": [{"at": "assets.source_image", "input": "media_id", "label": "Start picture"}]})
+                         "inputs": kept("source_image", {"media_id": ""}), "roles": [{"at": "assets.source_image", "input": "media_id", "label": "Start picture"}]})
 
     if "references" in model.traits:
         extra.extend([
-            {"id": f"reference_{n}", "group": "Preparation", "node": REFERENCE, "station": True, "inputs": {"media_id": ""},
+            {"id": f"reference_{n}", "group": "Preparation", "node": REFERENCE, "station": True, "inputs": kept(f"reference_{n}", {"media_id": ""}),
              "roles": [{"at": f"assets.reference_{n}", "input": "media_id", "label": f"Reference {n}"}]} for n in range(1, 10)])
 
     return [
@@ -292,7 +293,9 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
             widgets.append({"name": "negative", "type": "STRING", "multiline": True, "default": "", "required": False})
         title = "Prompt"
     elif node == SIZE:
-        widgets = [number("width", "INT", 512, 64, 4096, 32), number("height", "INT", 512, 64, 4096, 32)]
+        widgets = [number("width", "INT", 512, 64, 4096, 32), number("height", "INT", 512, 64, 4096, 32),
+                   combo("resolution_basis", ("short", "long", "area"), required=False,
+                         tooltip="What Width and Height mean when the scene's picture sets the shape: its shorter side, its longer side, or the pixel count.")]
         if model is None or model.baseline["defaults"].get("length", 1) > 1:
             widgets.append(number("length", "INT", 124, 5, 3600, 1, tooltip="Frames."))
         title = "Size"
@@ -445,6 +448,49 @@ def apply_inputs(slots: List[dict], edits: Dict[str, Dict[str, Any]]) -> Tuple[L
     return out, refused
 
 
+def needs_rebuild(fresh: List[dict], slots: List[dict]) -> bool:
+    """Whether the slots a screen sent are another model's (different stations, or different inputs on the model's own stations).
+    A feature's card may carry extra inputs the screens add (the enhancer's picture); that is no reason to start the pipeline over."""
+    if [s.get("node") for s in fresh] != [s.get("node") for s in slots]:
+        return True
+    return any(set(a.get("inputs", {})) != set(b.get("inputs", {})) for a, b in zip(fresh, slots) if not str(a.get("id", "")).startswith("module."))
+
+
+def shape_to(width, height, ratio: float, basis: str, step: int = 32):
+    """Width and height after a picture of `ratio` (width / height) sets the shape: Width and Height give the shorter side (short), the longer
+    side (long) or the pixel count (area); results are multiples of `step`. 1024 x 1024 with 16:9: short 1824 x 1024, long 1024 x 576, area 1376 x 768."""
+    width, height = int(width or 0), int(height or 0)
+    if width <= 0 or height <= 0 or ratio <= 0:
+        return width, height
+    if basis == "short":
+        short = min(width, height)
+        w, h = (short * ratio, short) if ratio >= 1 else (short, short / ratio)
+    elif basis == "long":
+        long = max(width, height)
+        w, h = (long, long / ratio) if ratio >= 1 else (long * ratio, long)
+    else:
+        h = (width * height / ratio) ** 0.5
+        w = h * ratio
+    snap = lambda v: max(step, int(round(v / step)) * step)
+    return snap(w), snap(h)
+
+
+def _shaped(size: dict, slots: List[dict]) -> dict:
+    """The size the run uses: Width and Height, reshaped by the picture the scene's aspect ratio source holds (when it is a known picture)."""
+    width, height = size.get("width"), size.get("height")
+    mid = next(((sl.get("inputs") or {}).get("media_id") for sl in slots if isinstance(sl, dict) and any(r.get("at") == "assets.source_image" for r in sl.get("roles") or [])), None)
+    if mid:
+        try:
+            from core import media
+            info = media.get(str(mid)) or {}
+            w, h = int(info.get("width") or 0), int(info.get("height") or 0)
+        except Exception:  # noqa: BLE001  an unknown picture leaves the size as it is
+            w = h = 0
+        if w > 0 and h > 0:
+            width, height = shape_to(width, height, w / h, size.get("resolution_basis") or "area")
+    return {"width": width, "height": height}
+
+
 def project_of(slots: List[dict], caps: dict) -> dict:
     """What the stations hold, as the compiler's project snapshot."""
     by = _by_id(slots)
@@ -466,7 +512,7 @@ def project_of(slots: List[dict], caps: dict) -> dict:
                   **({"text_precision": g["text_precision"]} if g.get("text_precision") else {}),
                   **({"weights": m["weights"]} if m.get("weights") in weight_choices(family or "", caps) else {})},
         "prompt": p.get("text") or "", "negative": p.get("negative") or "",
-        "size": {"width": s.get("width"), "height": s.get("height"), "length": s.get("length", 1)},
+        "size": {**_shaped(s, slots), "length": s.get("length", 1)},
         "seed": g.get("seed", 0), "sampling": sampling,
         "media": _media_of(slots),
     }

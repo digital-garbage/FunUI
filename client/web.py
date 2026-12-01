@@ -330,11 +330,9 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
         slots, refused = stations.apply_inputs(slots or [], body.get("inputs") or {})
         picked = next((s["inputs"].get("family") for s in slots if s.get("id") == "model"), None)
         if caps and picked and picked in stations.families(caps):
-            current = [s.get("node") for s in slots]
             keep = {s["id"]: s.get("inputs") or {} for s in slots}
             fresh = stations.slots_for(picked, caps, keep)
-            if [s["node"] for s in fresh] != current or any(
-                    set(a.get("inputs", {})) != set(b.get("inputs", {})) for a, b in zip(fresh, slots)):
+            if stations.needs_rebuild(fresh, slots):
                 slots = fresh                         # another model: its own stations, values carried where they fit
         answer = _pipeline_answer(slots, caps, backend, scene_prompt="prompt" not in (body.get("inputs") or {}))
         answer["refused"] = refused + answer["refused"]
