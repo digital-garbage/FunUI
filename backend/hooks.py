@@ -76,14 +76,15 @@ class RunHooks:
         return bool(self.blocks) if point == "block" else bool(self.points.get(point))
 
     # --- calling -------------------------------------------------------------------------------------------
-    def stepper(self, before: Callable = None, after: Callable = None) -> Dict[str, List[Callable]]:
+    def stepper(self, before: Callable = None, after: Callable = None, sampling=None, seed=None) -> Dict[str, List[Callable]]:
         """The dict the step loops take. The model's own progress and cancel hooks go first, then the modules',
-        and the run state follows every step."""
+        and the run state follows every step. `sampling` (the model's noise-level math) and `seed` are for the samplers that
+        add fresh noise or need to know whether the model is a rectified flow."""
         state = self.state
 
         def track(i, sigma, x):
             state.step, state.sigma = i, sigma
-        return {"video_of": lambda x: state.video_of(x), "state": state,
+        return {"video_of": lambda x: state.video_of(x), "state": state, "sampling": sampling, "seed": seed,
                 "step_before": [track] + ([before] if before else []) + list(self.points.get("step_before", ())),
                 "step_after": ([after] if after else []) + list(self.points.get("step_after", ()))}
 

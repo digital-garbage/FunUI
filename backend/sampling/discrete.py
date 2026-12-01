@@ -34,6 +34,20 @@ class DiscreteEps:
         low, high, w = t.floor().long(), t.ceil().long(), t.frac()
         return ((1 - w) * self.log_sigmas[low] + w * self.log_sigmas[high]).exp().to(timestep.device)
 
+    flow = False
+    noise_scale = 1.0
+
+    def percent_to_sigma(self, percent: float) -> torch.Tensor:
+        """The noise level `percent` of the way through the training steps (0 is pure noise, 1 is clean)."""
+        if percent <= 0.0:
+            return torch.tensor(999999999.9)
+        if percent >= 1.0:
+            return torch.tensor(0.0)
+        return self.sigma(torch.tensor((1.0 - percent) * (len(self.sigmas) - 1)))
+
+    def noise_scaling(self, sigma: torch.Tensor, noise: torch.Tensor, latent: torch.Tensor) -> torch.Tensor:
+        return latent + noise * sigma
+
     # eps parametrisation
     @staticmethod
     def model_input(sigma: torch.Tensor, x: torch.Tensor) -> torch.Tensor:

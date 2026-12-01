@@ -222,6 +222,7 @@ class H3:
             state.payload = payload
 
         def run_stage(shp, x, sig, step_fn, step_hooks, payload=payload):
+            step_hooks = {**step_hooks, "sampling": ms, "seed": seed}          # fresh-noise samplers draw from the job's seed
             def denoise(xp, sigma):
                 xv, xa = S.unpack_latents(xp, shp)
                 words = text

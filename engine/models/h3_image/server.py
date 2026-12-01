@@ -123,7 +123,7 @@ class H3Image:
             denoise, step_fn = wrap("model_call", denoise), wrap("loop", step_fn)
         x = ms.noise_scaling(sigmas[:1], noise, torch.zeros_like(noise)).to(device)
         with torch.no_grad():
-            x = step_fn(denoise, x, sig, hooks)
+            x = step_fn(denoise, x, sig, {**(hooks or {}), "sampling": ms, "seed": seed})
         return x.cpu()
 
 

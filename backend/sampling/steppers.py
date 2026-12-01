@@ -95,3 +95,11 @@ def _dflow(order: int, ramp: bool) -> Callable:
 
 STEPPERS: Dict[str, Callable] = {"euler": euler, "dpmpp_2m": dpmpp_2m,
                                  "dflow_ord1": _dflow(1, False), "dflow_ord2": _dflow(2, False), "dflow_ord2_ab2": _dflow(2, True)}
+
+
+def _more() -> None:
+    from . import kdiffusion
+    STEPPERS.update(kdiffusion.PORTED)
+
+
+_more()
