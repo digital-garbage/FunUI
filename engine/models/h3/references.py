@@ -20,14 +20,29 @@ REF_IMAGE_SHORT_EDGE = 2048
 FPS = 24
 AUDIO_RATE = 32000
 MAX_IMAGES, MAX_VIDEOS, MAX_AUDIOS = 9, 3, 3
+IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
 VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
 AUDIO_SUFFIXES = {".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac", ".opus"}
 
 
-def kind_of(path) -> str:
-    """image, video or audio, by the file's name."""
+def kind_of(path, default="image"):
+    """image, video or audio, by the file's name (`default` when the name says nothing)."""
     suffix = Path(str(path)).suffix.lower()
-    return "video" if suffix in VIDEO_SUFFIXES else "audio" if suffix in AUDIO_SUFFIXES else "image"
+    return "video" if suffix in VIDEO_SUFFIXES else "audio" if suffix in AUDIO_SUFFIXES else "image" if suffix in IMAGE_SUFFIXES else default
+
+
+def sniff(path) -> str:
+    """image, video or audio, by what the file holds (the store keeps files under their hash, with no suffix)."""
+    try:
+        from PIL import Image
+        with Image.open(path):
+            return "image"
+    except Exception:                                      # noqa: BLE001 -- not a picture
+        pass
+    probe = subprocess.run([shutil.which("ffprobe") or "ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(path)],
+                           capture_output=True, text=True)
+    kinds = probe.stdout.split()
+    return "video" if "video" in kinds else "audio" if "audio" in kinds else "image"
 
 
 def adapt_canvas(width: int, height: int):
@@ -81,11 +96,16 @@ def load_audio(path) -> Optional[torch.Tensor]:
 
 def load_video(path, max_frames: int) -> torch.Tensor:
     """The clip at 24 frames a second as [N, H, W, 3] in 0..1, at most `max_frames` frames."""
-    probe = subprocess.run([shutil.which("ffprobe") or "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
-                            "-of", "csv=p=0", str(path)], capture_output=True, text=True)
+    probe = subprocess.run([shutil.which("ffprobe") or "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                            "stream=width,height:stream_side_data=rotation", "-of", "json", str(path)], capture_output=True, text=True)
     try:
-        w, h = (int(v) for v in probe.stdout.strip().split(",")[:2])
-    except ValueError:
+        import json
+        stream = json.loads(probe.stdout)["streams"][0]
+        w, h = int(stream["width"]), int(stream["height"])
+        turned = any(abs(int(float(d.get("rotation", 0)))) % 180 == 90 for d in stream.get("side_data_list") or [])
+        if turned:
+            w, h = h, w                                    # ffmpeg turns a rotated clip upright; the frames come out at the turned size
+    except (ValueError, KeyError, IndexError, TypeError):
         raise ValueError(f"{Path(str(path)).name} has no picture that can be read.")
     run = subprocess.run([_ffmpeg(), "-loglevel", "error", "-i", str(path), "-an", "-vf", f"fps={FPS}", "-frames:v", str(int(max_frames)),
                           "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True)
@@ -103,7 +123,7 @@ def plan(items, frame_count: int, width: int, height: int, mode: str = "match", 
     """
     images, videos, audios = [], [], []
     for it in items:
-        {"image": images, "video": videos, "audio": audios}[kind_of(it.get("name") or it["path"])].append(it)
+        {"image": images, "video": videos, "audio": audios}[kind_of(it.get("name") or "", None) or sniff(it["path"])].append(it)
     if len(images) > MAX_IMAGES or len(videos) > MAX_VIDEOS or len(audios) > MAX_AUDIOS:
         raise ValueError(f"A reference list holds at most {MAX_IMAGES} pictures, {MAX_VIDEOS} clips and {MAX_AUDIOS} sounds.")
     presented, blocks = [], []
@@ -129,6 +149,7 @@ def plan(items, frame_count: int, width: int, height: int, mode: str = "match", 
         frames = frames[:n]
         sound = load_audio(it["path"])
         if sound is not None:
+            sound = sound[..., :int(round(n * AUDIO_RATE / FPS))]          # the soundtrack covers the same stretch as the frames kept
             presented.append({"type": "audio"})
         every = FPS // 2
         pick = list(range(0, n, every))

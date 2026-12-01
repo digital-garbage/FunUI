@@ -348,7 +348,7 @@ def sampling_settings(manifest, free=False) -> dict:
         if isinstance(values[key], bool) or not isinstance(values[key], kind):
             raise ValueError(f"The sampling setting {key} has the wrong type.")
     if not (1 <= values["steps"] <= (10000 if free else 200)):
-        raise ValueError("Steps must be between 1 and 200.")
+        raise ValueError(f"Steps must be between 1 and {10000 if free else 200}.")
     if values["sampler"] not in steppers.STEPPERS:
         raise ValueError(f"MiniMax H3 has no sampler {values['sampler']!r}.")
     if values["schedule"] not in schedules.SCHEDULES:
@@ -393,7 +393,7 @@ def run(manifest, ctx) -> dict:
     frames_out = frame_count(length)
     need = frames_out * width * height * 3 * 4                # the decoded clip, in float
     total = _host_memory()
-    if total and need > total // 3 and not free:
+    if total and (need > total if free else need > total // 3):         # full control keeps one hard ceiling: more than the whole memory only ends in the system killing the server
         raise ValueError(f"A {width}x{height} clip of {frames_out} frames needs about {need / 2**30:.0f} GB of memory to "
                          f"decode and save, more than this server can spare. Make it shorter or smaller.")
     precision = manifest["model"].get("text_precision", "fp32")
@@ -543,7 +543,7 @@ def run(manifest, ctx) -> dict:
             pins = fit_pins(keyframes, int(video.shape[-2]), int(video.shape[-1])) if keyframes else None
             video, audio = model.denoise(cond, [torch.Size(video.shape), shapes[1]], manifest["seed"] + 1, sigmas2, steppers.STEPPERS[second["sampler"]],
                                          hooks.stepper(before, after), ctx.device, wrap=hooks.wrap, state=hooks.state, run_hooks=hooks,
-                                         keyframes=pins, start=(video, audio), **({"refs": refs} if refs else {}))
+                                         keyframes=pins, start=(video, audio), sampling=sample_values["sampling"], **({"refs": refs} if refs else {}))
     ctx.check_cancel()
     ctx.memory.release(names["h3.dit"])
     station = {"video_decoder": None, "video_decoder_part": None}      # a module may pick another decoder here
@@ -587,7 +587,8 @@ def _reference_plan(manifest, ctx, width: int, height: int, frames_out: int) -> 
         tail = str(role).rsplit("_", 1)[-1]
         if str(role).startswith("reference_") and tail.isdigit():
             for item in (media[role] or [])[:1]:
-                found.append((int(tail), {"path": ctx.assets.path(item["sha256"]), "name": item.get("name")}))
+                path = ctx.assets.path(item["sha256"])
+                found.append((int(tail), {"path": path, "name": item.get("name") if references.kind_of(item.get("name") or "", None) else None}))
     if not found:
         return {"items": [], "blocks": []}
     mode = ((manifest.get("model") or {}).get("reference_size")) or "match"
@@ -653,10 +654,10 @@ def mp4_bytes(pictures: torch.Tensor, wav: bytes, fps: int, job: str, encode=Non
         except ValueError as exc:
             if not gpu:
                 raise
-            why = str(exc)
+            why = str(exc).split(": ", 1)[-1].strip()[-200:]
             continue
         if why and note:
-            note(f"the GPU encoder could not write the video ({why[:160]}); saved on the CPU instead")
+            note(f"the GPU encoder could not write the video ({why}); saved on the CPU instead")
         return data
     raise ValueError("no encoder could write the video")
 
