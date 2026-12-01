@@ -18,5 +18,9 @@ CATEGORY = "system"
 STATUS = "experimental"
 REQUIRES = ["block_rows"]
 HOOKS = ["model_call", "attention", "block"]
+SWITCH = "enabled"
 
-SETTINGS = {}
+SETTINGS = {
+    "enabled": {"type": "bool", "default": False, "label": "Phrase probe",
+                "hint": "Measures where the model reads each weighted phrase and where it matters (research data; one extra pass per phrase per step). Needs a (word:1.5) in the prompt."},
+}

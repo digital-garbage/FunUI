@@ -49,16 +49,13 @@ def test_no_phrase_means_no_measurement_and_the_client_keeps_the_latest_result()
     _, caps, calls, run = run_once(None)
     assert caps is None and "no phrases" in run.notes[0]
     _, caps, _, _ = run_once({"base": 1, "length": 4, "spans": [(0, 2, 1.5)]})
-    with pytest.raises(LookupError):
-        part.prepare(learning.PrepareRun("phrase_probe", {}, None))
-    part.set_enabled(True)
     assert part.prepare(learning.PrepareRun("phrase_probe", {}, None))[0] == {"record": True}
     part.received("job", {n: learning.decode_array(e) for n, e in caps.items()})
     res = part.latest()
     assert res["phrases"][0]["tokens"] == 2 and len(res["phrases"][0]["read"]) == 3 and part.peaks(res)[0]["read_top"]
 
 
-def test_the_routes_answer_status_enabled_clear_and_export():
+def test_the_routes_answer_status_clear_and_export():
     async def go():
         table = web.RouteTableDef()
         phrase_routes.register(table, "")
@@ -66,8 +63,7 @@ def test_the_routes_answer_status_enabled_clear_and_export():
         app.add_routes(table)
         async with TestClient(TestServer(app)) as c:
             st = await (await c.get("/api/m/phrase_probe/status")).json()
-            assert st["enabled"] is False and st["latest"] is None
-            assert (await (await c.post("/api/m/phrase_probe/enabled", json={"enabled": True})).json())["enabled"] is True
+            assert st["latest"] is None
             assert (await c.get("/api/m/phrase_probe/export")).status == 404
             assert (await (await c.post("/api/m/phrase_probe/clear", json={})).json())["latest"] is None
 
