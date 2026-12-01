@@ -246,6 +246,8 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
     taste_routes.register(table, P)
     from . import block_routes
     block_routes.register(table, P)
+    from . import phrase_routes
+    phrase_routes.register(table, P)
     from . import refsheet, clip_tools
     refsheet.register(table, P)
     clip_tools.register(table, P, backend)
