@@ -5,11 +5,12 @@ from backend.modules import ModuleRun
 from engine.modules.camera_move import server
 
 
-def setup(**s):
+def setup(payload=None, **s):
+    payload = payload or {}
     hooks = RunHooks()
     run = ModuleRun("camera_move", s, hooks, None)
-    hooks.state.payload = {"seed": 3}
     server.sample(run)
+    hooks.state.payload = {"seed": 3, "cond_video_latents": [], "keyframes": None, **payload}      # what dit.make_payload gives a plain run: an EMPTY list
     return hooks
 
 
@@ -52,3 +53,14 @@ def test_last_step_returns_the_moved_answer_and_batched_calls_stand_down():
     hooks = setup(pan_x=0.5, step=1)
     xb = torch.randn(2, 4, 3, 6, 6)
     assert torch.equal(call_at(hooks, 2, 5, lambda m, s: m, xb), xb)
+
+
+def test_a_start_picture_or_keyframes_stand_the_move_down_and_an_empty_list_does_not():
+    x = torch.randn(1, 4, 3, 6, 6)
+    for payload in ({"keyframes": [{"index": 0}]}, {"cond_video_latents": [torch.zeros(1)]}):
+        hooks = setup(payload=payload, pan_x=0.5, step=1)
+        assert torch.equal(call_at(hooks, 2, 5, lambda m, s: m, x), x)
+    hooks = setup(pan_x=0.5, step=1)
+    seen = []
+    call_at(hooks, 2, 5, lambda m, s: (seen.append(m.clone()), m)[1], x)
+    assert not torch.equal(seen[0], x)                              # an empty cond_video_latents list is a plain run: the model saw the moved picture

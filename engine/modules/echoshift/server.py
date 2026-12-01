@@ -134,7 +134,7 @@ def sample(run) -> None:
             return out
         video, rebuild = state.video_of(out)
         if state.step >= state.steps - 1:
-            run.capture("latent", video[0].detach().half())
+            run.capture("latent", video[0].detach().half(), finished=True)
         amount = strength * late_half(state.step, state.steps)
         if amount <= 0.0 or video.dim() != 5:
             return out

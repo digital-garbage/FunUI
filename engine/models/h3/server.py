@@ -161,6 +161,7 @@ class H3:
         scale = ms.audio_scale
         gen = torch.manual_seed(seed)
         noise = [torch.randn(s, generator=gen) for s in shapes]          # as ComfyUI does for a video+audio latent
+        raw = noise
         if noise_edit is not None:
             noise = noise_edit(noise)                                    # a module may start the run from another noise (Shot memory)
         text = self.denoiser.preprocess_text_embeds(cond.embeds.to(device=device, dtype=self.denoiser.dtype or torch.float32))
@@ -241,7 +242,7 @@ class H3:
                         state.probing, state.step = was, step_was
                 return S.unpack_latents(out, shp0)[0].detach().cpu()
 
-            noise = seed_search(noise, probe)
+            noise = seed_search(raw, noise_edit or (lambda n: n), probe)
         if plan is None:
             noise_p, _ = S.pack_latents(noise)
             if start is None:
@@ -491,7 +492,7 @@ def run(manifest, ctx) -> dict:
             ctx.check_cancel()
             video, audio = second["resample"](video, audio)
             offset[0] = first_steps
-            hooks.state.steps, hooks.state.step = len(sigmas2) - 1, 0
+            hooks.state.steps, hooks.state.step, hooks.state.later_pass = len(sigmas2) - 1, 0, True
             _say(ctx, f"second pass: {len(sigmas2) - 1} steps at latent {video.shape[-2]}x{video.shape[-1]}")
             pins = fit_pins(keyframes, int(video.shape[-2]), int(video.shape[-1])) if keyframes else None
             video, audio = model.denoise(cond, [torch.Size(video.shape), shapes[1]], manifest["seed"] + 1, sigmas2, steppers.STEPPERS[second["sampler"]],

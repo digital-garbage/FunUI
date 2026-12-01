@@ -86,15 +86,21 @@ def sample(run) -> None:
         run.note("inactive: no pan and no zoom is set, so there is nothing to move")
         return
     state = run.hooks.state
-    payload = state.payload if isinstance(state.payload, dict) else {}
-    if payload.get("cond_video_latents") is not None or payload.get("keyframes"):
-        run.note("inactive: the start picture is not empty (a start video or keyframes), so the picture is not moved")
-        return
-    seed = int(payload.get("seed") or 0)
-    live = {"seen": set(), "moved": 0, "multi": False, "step": -1}
+    live = {"seen": set(), "moved": 0, "multi": False, "step": -1, "checked": False, "off": False, "seed": 0}
+
+    def check():
+        """Read at the first model call: the run's own inputs (the seed, any start picture) are known only once sampling has begun."""
+        live["checked"] = True
+        payload = state.payload if isinstance(state.payload, dict) else {}
+        if payload.get("cond_video_latents") or payload.get("keyframes"):
+            live["off"] = True
+            run.note("inactive: the start picture is not empty (a start video or keyframes), so the picture is not moved")
+        live["seed"] = int(payload.get("seed") or 0)
 
     def model_call(call, x, sigma, *rest):
-        if state.probing or live["multi"]:
+        if not live["checked"]:
+            check()
+        if state.probing or live["multi"] or live["off"]:
             return call(x, sigma, *rest)
         if state.step <= live["step"] and state.step == 0:
             live["seen"] = set()                              # a new pass over the schedule
@@ -113,7 +119,7 @@ def sample(run) -> None:
         if video.shape[2] < 2:
             run.note("inactive: one latent frame has nothing to move across")
             return call(x, sigma, *rest)
-        gen = torch.Generator().manual_seed((seed ^ 0x5CA3E12A) + int(i))
+        gen = torch.Generator().manual_seed((live["seed"] ^ 0x5CA3E12A) + int(i))
         vid = video[0]
         now = float(sigma.max()) if hasattr(sigma, "max") else float(sigma)
         moved = rebuild_x(warp(vid, move, now, gen)[None])

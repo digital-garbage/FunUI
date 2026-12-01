@@ -50,3 +50,18 @@ def test_second_run_goes_on_every_step_to_the_last_named_and_noise_mode_is_free(
     plain, _, _ = generate({"what": "answers", "steps": "9"})
     mixed, run, calls = generate({"what": "noise", "strength": 0.5, "seed": 5})
     assert calls == base_calls and not torch.allclose(plain, mixed) and "second seed's (5)" in run.notes[0]
+
+
+def test_strength_zero_keeps_the_main_prompt_even_with_options():
+    import torch
+    from backend.hooks import RunHooks
+    from backend.modules import ModuleRun
+    options = [torch.randn(1, 4, 48), torch.randn(1, 4, 48)]
+    hooks = RunHooks()
+    run = ModuleRun("noise_merge", {"what": "answers", "steps": "1-4", "strength": 0.0, "seed": 3}, hooks, None, values={"options": lambda: options})
+    server.sample(run)
+    hooks.state.step, hooks.state.steps = 1, 4
+    x = torch.randn(1, 4, 2, 3, 3)
+    seen = []
+    out = hooks.wrap("model_call", lambda x, s: (seen.append(hooks.state.pinned), x)[1])(x, torch.tensor(0.5))
+    assert seen == [False] and torch.equal(out, x)
