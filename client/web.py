@@ -53,7 +53,8 @@ class Backend:
         if old is not None and old is not session:
             old.close()
         self._sync_to(session)
-        self.how, self.tried = how, list(tried)
+        self.how = how
+        self.tried = [t for t in tried if session is None or not t.startswith("No backend is ")]      # connected: the misses on the way here are not news
         self.phase = "connected" if session is not None else "none"
         self.where = session.conn.base if session is not None and session.conn is not None else ""
         if session is not None and session.mode == "local" and self.where.startswith("http://127.0.0.1:"):
