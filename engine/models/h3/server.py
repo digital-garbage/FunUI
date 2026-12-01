@@ -408,7 +408,22 @@ def run(manifest, ctx) -> dict:
     steps = settings["steps"]
     sigmas = hooks.schedule(schedules.SCHEDULES[settings["schedule"]](model.sampling, steps))
     hooks.state.steps = len(sigmas) - 1
-    sample_values = {"stages": None, "noise_edit": None, "seed_search": None, "stepper_wrap": None, "prompt": getattr(cond, "embeds", None)}       # Two stages may hand its plan here; the prompt is read-only
+    negative_text = str((manifest.get("inputs") or {}).get("negative") or "").strip()
+    held = {}
+
+    def negative():
+        """(embeds, token tags) of the negative prompt, or None without one. It is read when a module asks, so a run that needs none
+        never loads the text encoder a second time."""
+        if not negative_text:
+            return None
+        if "got" not in held:
+            with ctx.memory.use(names["h3.text"], working_bytes=TEXT_WORKING):
+                neg = model.encode(negative_text, precision)
+            held["got"] = (neg.embeds, neg.token_tags)
+        return held["got"]
+
+    sample_values = {"stages": None, "noise_edit": None, "seed_search": None, "stepper_wrap": None, "negative": negative,
+                     "text_tags": getattr(cond, "token_tags", None), "prompt": getattr(cond, "embeds", None)}       # Two stages may hand its plan here; the prompt is read-only
     ctx.join("sample", model=model, values=sample_values)
 
     def before(i, sigma, x):
