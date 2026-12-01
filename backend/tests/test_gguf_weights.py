@@ -36,7 +36,7 @@ def test_header_load_and_mapped_agree_and_strip_the_converter_prefix(tmp_path):
     assert tensors["blocks.0.norm.weight"]["shape"] == [4, 64] and tensors["blocks.0.mlp.weight"]["shape"] == [6, 64]
     sd = weights.mapped(path)
     assert set(sd) == {"blocks.0.norm.weight", "blocks.0.mlp.weight"}
-    assert sd["blocks.0.norm.weight"].dtype == torch.bfloat16 and sd["blocks.0.mlp.weight"].shape == (6, 64)
+    assert sd["blocks.0.norm.weight"].dtype == torch.float32 and sd["blocks.0.mlp.weight"].shape == (6, 64)
     assert torch.allclose(sd["blocks.0.norm.weight"].float(), torch.from_numpy(full), atol=0.05)
     only = weights.load(path, "blocks.0.", keys=["mlp.weight"], dtype=torch.float32)
     assert list(only) == ["mlp.weight"] and only["mlp.weight"].dtype == torch.float32
@@ -92,5 +92,21 @@ def test_a_quantized_table_with_no_weight_suffix_is_widened_not_packed(tmp_path)
     path = tmp_path / "curve-Q8_0.gguf"
     write(path, {"adaln_basis": (quant, gguf.GGMLQuantizationType.Q8_0), "blocks.0.mlp.weight": (quant, gguf.GGMLQuantizationType.Q8_0)})
     sd = gguf_weights.load(path, packed=True)
-    assert sd["adaln_t_table"].shape == (6, 64) and sd["adaln_t_table"].dtype == torch.bfloat16      # a plain tensor, not bytes with a marker
-    assert "adaln_t_table.gguf_type" not in sd and "blocks.0.mlp.gguf_type" in sd                     # a layer's weight is still packed
+    assert sd["adaln_basis"].shape == (6, 64) and sd["adaln_basis"].dtype == torch.bfloat16      # a plain tensor, not bytes with a marker
+    assert "adaln_basis.gguf_type" not in sd and "blocks.0.mlp.gguf_type" in sd                     # a layer's weight is still packed
+
+
+def test_a_tensor_listed_flat_is_given_its_recorded_shape_and_small_float32_stays_float32(tmp_path):
+    table = np.arange(8 * 5, dtype=np.float32)
+    path = tmp_path / "flat.gguf"
+    w = gguf.GGUFWriter(str(path), "minimax_h3")
+    w.add_tensor("adaln_t_table", table, raw_dtype=gguf.GGMLQuantizationType.F32)       # flat, as some converters write it
+    w.add_array(gguf_weights.SHAPE_KEY + "adaln_t_table", [8, 5])
+    w.write_header_to_file()
+    w.write_kv_data_to_file()
+    w.write_tensors_to_file()
+    w.close()
+    assert weights.header(path)[0]["adaln_t_table"]["shape"] == [8, 5]
+    sd = gguf_weights.load(path)
+    assert sd["adaln_t_table"].shape == (8, 5) and sd["adaln_t_table"].dtype == torch.float32
+    assert torch.equal(sd["adaln_t_table"].flatten(), torch.from_numpy(table))

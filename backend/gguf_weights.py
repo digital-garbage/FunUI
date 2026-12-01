@@ -16,9 +16,8 @@ import torch
 MAGIC = b"GGUF"
 STRIP = ("model.diffusion_model.", "diffusion_model.")        # the names some converters put in front
 WIDE = torch.bfloat16
-# A name a converter gave a table of the model under another word: the model's own name is used. ASSUMED from the model's curve-form
-# checkpoints ("a small shared basis of the time-embedding curve" is its adaln_t_table); the load says plainly if the shape does not fit.
-RENAMED = {"adaln_basis": "adaln_t_table"}
+SHAPE_KEY = "comfy.gguf.orig_shape."                      # ComfyUI-GGUF's converters store a tensor's real shape here when the file lists it flat
+KEEP_F32 = 2 ** 26                                       # a float32 tensor up to this many values stays float32 (tables, norms, small heads)
 
 
 class GGUFError(ValueError):
@@ -49,17 +48,43 @@ def _key(name: str) -> str:
         if name.startswith(p):
             name = name[len(p):]
             break
-    return RENAMED.get(name, name)
+    return name
 
 
 def _shape(tensor):
     return tuple(int(d) for d in reversed(tensor.shape))      # GGUF lists dimensions the other way round
 
 
+def _orig_shape(reader, name):
+    """The shape a converter recorded for this tensor, or None. Some files list tensors flat (a 1-D `adaln_t_table` of 8200 values)."""
+    try:
+        field = reader.get_field(SHAPE_KEY + str(name))
+        if field is None:
+            return None
+        return tuple(int(field.parts[i][0]) for i in field.data)
+    except Exception:                                     # noqa: BLE001 -- a note that cannot be read is no note
+        return None
+
+
+def _shape_of(reader, tensor):
+    flat = _shape(tensor)
+    told = _orig_shape(reader, tensor.name)
+    if told:
+        count = 1
+        for d in told:
+            count *= d
+        have = 1
+        for d in flat:
+            have *= d
+        if count == have:
+            return told
+    return flat
+
+
 def header(path):
     """(tensors, metadata) in the shape `weights.header` gives: {key: {"dtype", "shape", "data_offsets"}}. Reads no weights."""
     _, reader = _reader(path)
-    tensors = {_key(str(t.name)): {"dtype": "BF16", "shape": list(_shape(t)), "data_offsets": [0, 0]} for t in reader.tensors}
+    tensors = {_key(str(t.name)): {"dtype": "BF16", "shape": list(_shape_of(reader, t)), "data_offsets": [0, 0]} for t in reader.tensors}
     return tensors, {"format": "gguf"}
 
 
@@ -95,12 +120,12 @@ def load(path, prefix: str = "", keys=None, packed: bool = False) -> dict:
             except (NotImplementedError, ValueError) as exc:
                 raise GGUFError(f"{Path(path).name}: {tensor.name} uses a storage type this build cannot widen, or is damaged ({exc}).") from None
         t = torch.from_numpy(data.copy()) if kind != gguf.GGMLQuantizationType.BF16 else torch.from_numpy(data.copy()).view(torch.bfloat16)
-        shape = _shape(tensor)
+        shape = _shape_of(reader, tensor)
         if shape and t.numel() != int(torch.tensor(shape).prod()):
             raise GGUFError(f"{Path(path).name}: {tensor.name} holds {t.numel()} values but its header says {shape} (a damaged file?).")
         if shape:
             t = t.reshape(shape)
-        if t.dtype == torch.float32:
+        if t.dtype == torch.float32 and not (kind == gguf.GGMLQuantizationType.F32 and t.numel() <= KEEP_F32):      # a float32 table stays exact; a widened quant is bf16
             t = t.to(WIDE)
         out[key[len(prefix):]] = t
     return out
