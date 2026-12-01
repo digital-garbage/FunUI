@@ -56,4 +56,4 @@ def test_a_gguf_denoiser_loads_as_the_model(tmp_path):
     path = tmp_path / "tiny.gguf"
     write(path, {k: (v.float().numpy(), gguf.GGMLQuantizationType.F32) for k, v in sd.items()})
     net = load_denoiser(path)
-    assert sum(p.numel() for p in net.parameters()) == sum(v.numel() for v in sd.values())
+    assert sum(p.numel() for p in net.parameters()) == sum(p.numel() for p in tiny_h3(blocks=2).denoiser.parameters())
