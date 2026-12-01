@@ -4,6 +4,7 @@ Files are memory-mapped, so a model bigger than the machine's memory still runs 
 the system keeps the parts in use and reads the rest again from disk.
 """
 
+import contextlib
 import io
 import os
 import json
@@ -137,12 +138,23 @@ class H3:
             raise ValueError(f"{Path(path).name} has no video decoder that fits MiniMax H3.")
         return vae, info
 
-    def encode(self, prompt: str, precision: str = "fp32", images=()):
+    def encode(self, prompt: str, precision: str = "fp32", images=(), ref_items=None):
         """fp32 matches ComfyUI exactly; bf16 and fp16 are faster and lighter, a little less exact.
         int8 files keep their int8 weights whatever is picked."""
         self.text_encoder.compute_dtype = TEXT_PRECISIONS[precision]
         with torch.no_grad():
-            return self.text_encoder.encode(self.tokenizer, prompt, images=list(images))
+            return self.text_encoder.encode(self.tokenizer, prompt, images=list(images), ref_items=ref_items)
+
+    def encode_video_frames(self, frames, device):
+        """Frames [N, H, W, 3] in 0..1 as a clip latent [1, 24, T, h, w] (reference pictures and clips)."""
+        x = (frames[..., :3].float() * 2 - 1).movedim(-1, 1).movedim(0, 1).unsqueeze(0)      # [1, 3, N, H, W]
+        with torch.no_grad():
+            return self.video_vae.encode(x.to(device), device).cpu()
+
+    def encode_sound(self, wave, device):
+        """Stereo sound [1, 2, L] at 32 kHz as an audio latent [1, 32, 2, T]."""
+        with torch.no_grad():
+            return self.audio_vae.encode(wave.to(device=device, dtype=next(self.audio_vae.parameters()).dtype)).cpu()
 
     def encode_picture(self, image, device):
         """A picture [1, H, W, 3] in 0..1 as the condition latent of a pinned frame (what the video VAE makes of one frame)."""
@@ -151,7 +163,7 @@ class H3:
             return self.video_vae.encode(x.to(device), device).cpu()
 
     def denoise(self, cond, shapes, seed: int, sigmas: torch.Tensor, stepper, hooks, device, wrap=None, state=None,
-                run_hooks=None, stages=None, note=None, keyframes=None, noise_edit=None, seed_search=None, stepper_wrap=None, start=None):
+                run_hooks=None, stages=None, note=None, keyframes=None, noise_edit=None, seed_search=None, stepper_wrap=None, start=None, refs=None):
         """Flow sampling of the packed video+audio latent; returns (video, audio) latents.
 
         `stages` (from the Two stages module): the first steps on a smaller grid, the clean guess enlarged, the rest at
@@ -166,7 +178,8 @@ class H3:
             noise = noise_edit(noise)                                    # a module may start the run from another noise (Shot memory)
         text = self.denoiser.preprocess_text_embeds(cond.embeds.to(device=device, dtype=self.denoiser.dtype or torch.float32))
         pins = [{"resolved_frame_index": k["index"], "latent": k["latent"].to(device, dtype=torch.float32)} for k in (keyframes or [])]
-        payload = dit.make_payload(keyframes=pins or None, text_token_tags=cond.token_tags.to(device), seed=seed, audio_scale=scale)
+        held_refs = [{k: (v.to(device, dtype=torch.float32) if torch.is_tensor(v) else v) for k, v in r.items()} for r in (refs or [])]
+        payload = dit.make_payload(keyframes=pins or None, refs=held_refs or None, text_token_tags=cond.token_tags.to(device), seed=seed, audio_scale=scale)
 
         extra = {}
         if run_hooks is not None and run_hooks.has("attention"):
@@ -411,8 +424,10 @@ def run(manifest, ctx) -> dict:
         markup = mk.parse(prepared["prompt"], main=alt.get("main", "while"))
         spoken = markup["clean"]
     images_in = [p["image"] for p in pictures_in]
+    ref_plan = _reference_plan(manifest, ctx, width, height, frames_out)
+    ref_items = ([{"type": "image", "data": im} for im in images_in] + ref_plan["items"]) if ref_plan["items"] else None
     with ctx.memory.use(names["h3.text"], working_bytes=TEXT_WORKING):
-        cond = model.encode(spoken, precision, images=images_in)
+        cond = model.encode(spoken, precision, images=images_in, **({"ref_items": ref_items} if ref_items else {}))
     if markup is not None:
         from . import placing
         found = placing.spans_of(model.tokenizer, spoken, markup["weighted"], cond.embeds.shape[1]) if (markup["weighted"] or markup["variants"]) else None
@@ -429,7 +444,7 @@ def run(manifest, ctx) -> dict:
                 return None
             if "got" not in held_options:
                 with ctx.memory.use(names["h3.text"], working_bytes=TEXT_WORKING):
-                    held_options["got"] = placing.option_embeds(lambda t: model.encode(t, precision, images=images_in), model.tokenizer,
+                    held_options["got"] = placing.option_embeds(lambda t: model.encode(t, precision, images=images_in, **({"ref_items": ref_items} if ref_items else {})), model.tokenizer,
                                                                 cond.embeds, found["base"], markup["variants"])
                 if held_options["got"] is None:
                     ctx.note("Prompt markup", "a [a|b] option's prompt could not be placed; the options are off")
@@ -442,6 +457,19 @@ def run(manifest, ctx) -> dict:
             for p in pictures_in:
                 keyframes.append({"index": p["index"] if p["index"] >= 0 else frames_out - 1, "latent": model.encode_picture(p["image"], ctx.device)})
 
+    refs = []
+    if ref_plan["blocks"]:
+        from . import references
+        has_video = any(b["kind"] in ("image", "video") for b in ref_plan["blocks"])
+        has_sound = any(b.get("sound") is not None for b in ref_plan["blocks"])
+        with contextlib.ExitStack() as held_vaes:
+            if has_video:
+                held_vaes.enter_context(ctx.memory.use(names["h3.vae"]))
+            if has_sound:
+                held_vaes.enter_context(ctx.memory.use(names["h3.audio"]))
+            refs = references.encode_blocks(ref_plan["blocks"], (lambda f: model.encode_video_frames(f, ctx.device)) if has_video else None,
+                                            (lambda w: model.encode_sound(w, ctx.device)) if has_sound else None)
+        _say(ctx, f"{len(refs)} reference(s) encoded")
     frames, shapes = latent_shapes(width, height, length)
     steps = settings["steps"]
     sigmas = hooks.schedule(schedules.SCHEDULES[settings["schedule"]](model.sampling, steps))
@@ -487,7 +515,7 @@ def run(manifest, ctx) -> dict:
                                      run_hooks=hooks, stages=sample_values["stages"],
                                      note=lambda text: ctx.note("Two stages", text), keyframes=keyframes,
                                      noise_edit=sample_values["noise_edit"], seed_search=sample_values["seed_search"],
-                                     stepper_wrap=sample_values["stepper_wrap"])
+                                     stepper_wrap=sample_values["stepper_wrap"], **({"refs": refs} if refs else {}))
         if second is not None:                                          # Second pass: resample the finished clip, noise it back, sample again
             ctx.check_cancel()
             video, audio = second["resample"](video, audio)
@@ -497,7 +525,7 @@ def run(manifest, ctx) -> dict:
             pins = fit_pins(keyframes, int(video.shape[-2]), int(video.shape[-1])) if keyframes else None
             video, audio = model.denoise(cond, [torch.Size(video.shape), shapes[1]], manifest["seed"] + 1, sigmas2, steppers.STEPPERS[second["sampler"]],
                                          hooks.stepper(before, after), ctx.device, wrap=hooks.wrap, state=hooks.state, run_hooks=hooks,
-                                         keyframes=pins, start=(video, audio))
+                                         keyframes=pins, start=(video, audio), **({"refs": refs} if refs else {}))
     ctx.check_cancel()
     ctx.memory.release(names["h3.dit"])
     station = {"video_decoder": None, "video_decoder_part": None}      # a module may pick another decoder here
@@ -530,6 +558,24 @@ def _pictures(manifest, ctx, width: int, height: int) -> list:
         for item in (media.get(role) or [])[:1]:
             out.append({"index": index, "image": pictures.load(ctx.assets.path(item["sha256"]), width, height, stretch=True)})
     return out
+
+
+def _reference_plan(manifest, ctx, width: int, height: int, frames_out: int) -> dict:
+    """The job's reference_1, reference_2, ... files (pictures, clips, sound) ready to encode: {"items", "blocks"}."""
+    from . import references
+    media = (manifest.get("inputs") or {}).get("media") or {}
+    found = []
+    for role in media:
+        tail = str(role).rsplit("_", 1)[-1]
+        if str(role).startswith("reference_") and tail.isdigit():
+            for item in (media[role] or [])[:1]:
+                found.append((int(tail), {"path": ctx.assets.path(item["sha256"]), "name": item.get("name")}))
+    if not found:
+        return {"items": [], "blocks": []}
+    mode = ((manifest.get("model") or {}).get("reference_size")) or "match"
+    if mode not in ("match", "max"):
+        raise ValueError("The reference picture size is 'match' or 'max'.")
+    return references.plan([it for _, it in sorted(found, key=lambda t: t[0])], frames_out, width, height, mode)
 
 
 def _host_memory() -> int:

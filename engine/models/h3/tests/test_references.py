@@ -1,0 +1,158 @@
+"""H3 references: sizes, ordering, what the encoders get, and a tiny model that reads them."""
+
+import shutil
+import subprocess
+
+import numpy as np
+import pytest
+import torch
+from PIL import Image
+
+from engine.models.h3 import references as R
+
+
+def test_sizes_follow_comfyui():
+    assert R.adapt_canvas(1920, 1080) == (1344, 768) and R.adapt_canvas(1080, 1920) == (768, 1344) and R.adapt_canvas(512, 512) == (768, 768)
+    assert R.image_size(3000, 2000, 1344, 768, "match") == (1248, 832)
+    assert R.image_size(3000, 2000, 1344, 768, "max") == (3008, 1984)
+    assert R.image_size(100, 100, 1344, 768, "match") == (96, 96)         # never upscaled, still a multiple of 32
+
+
+def test_kinds_by_name():
+    assert [R.kind_of(n) for n in ("a.PNG", "b.mp4", "c.wav", "noext")] == ["image", "video", "audio", "image"]
+
+
+def _png(path, w, h):
+    Image.fromarray((np.random.rand(h, w, 3) * 255).astype("uint8")).save(path, format="PNG")
+
+
+def test_the_plan_orders_images_then_clips_then_sound_and_blocks_follow(tmp_path):
+    _png(tmp_path / "a", 200, 100)
+    _png(tmp_path / "b", 64, 64)
+    wave = torch.zeros(1, 2, 3200)
+    clip = torch.rand(30, 40, 60, 3)
+    items = [{"path": tmp_path / "x", "name": "x.wav"}, {"path": tmp_path / "v", "name": "v.mp4"},
+             {"path": tmp_path / "a", "name": "a.png"}, {"path": tmp_path / "b", "name": "b.png"}]
+    R.load_audio = lambda p: wave
+    try:
+        got = R.plan(items, 124, 128, 64, "match", load=lambda p, n: clip)
+    finally:
+        del R.load_audio
+        import importlib
+        importlib.reload(R)
+    assert [i["type"] for i in got["items"]] == ["image", "image", "audio", "video", "audio"]
+    assert [b["kind"] for b in got["blocks"]] == ["image", "image", "video", "audio"]
+    video = got["blocks"][2]
+    assert video["frames"].shape[0] == 22 and video["latent_h"] * 16 == video["frames"].shape[1]       # 30 frames cut to 17k + 5
+    assert got["items"][3]["data"].shape[0] == 2 and got["items"][3]["timestamps"][1] == 0.5          # the text encoder sees 2 frames a second
+    assert got["blocks"][0]["latent_w"] * 16 == got["blocks"][0]["frames"].shape[2]
+
+
+def test_too_many_references_are_refused():
+    with pytest.raises(ValueError, match="at most"):
+        R.plan([{"path": "p", "name": f"{i}.png"} for i in range(10)], 124, 64, 64)
+
+
+def test_blocks_become_the_dits_reference_blocks():
+    blocks = [{"kind": "image", "frames": torch.zeros(1, 32, 32, 3), "latent_h": 2, "latent_w": 2},
+              {"kind": "video", "frames": torch.zeros(5, 32, 32, 3), "latent_h": 2, "latent_w": 2, "sound": torch.zeros(1, 2, 1600)},
+              {"kind": "audio", "sound": torch.zeros(1, 2, 800)}]
+    out = R.encode_blocks(blocks, lambda f: torch.zeros(1, 8, 2 if f.shape[0] > 1 else 1, 2, 2), lambda w: torch.zeros(1, 6, 2, w.shape[-1] // 800))
+    assert [b["kind"] for b in out] == ["image", "video_audio", "audio"]
+    assert out[1]["latent_t"] == 2 and out[1]["ref_audio_t"] == 2 and out[2]["ref_audio_t"] == 1
+    assert [b["kind"] for b in R.encode_blocks(blocks, None, None)] == ["image"][:0] + []
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="no ffmpeg")
+def test_a_real_clip_and_sound_are_read(tmp_path):
+    path = tmp_path / "c.mp4"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=64x48:rate=30:duration=1", "-f", "lavfi",
+                    "-i", "sine=frequency=440:duration=1", "-shortest", "-pix_fmt", "yuv420p", str(path)], check=True)
+    frames = R.load_video(path, 100)
+    assert frames.shape == (24, 48, 64, 3)                      # resampled to 24 fps
+    sound = R.load_audio(path)
+    assert sound.shape[:2] == (1, 2) and abs(sound.shape[-1] - 32000) < 2000
+    silent = tmp_path / "s.mp4"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=64x48:rate=24:duration=1", "-pix_fmt", "yuv420p", str(silent)], check=True)
+    assert R.load_audio(silent) is None
+
+
+def test_a_tiny_model_reads_picture_clip_and_sound_references():
+    from engine.modules.block_map.tests.test_block_map import tiny_h3
+    from engine.models.h3.text_encoder import H3Conditioning
+    from backend.hooks import RunHooks
+    from backend.sampling import steppers
+    model = tiny_h3(blocks=2)
+    cond = H3Conditioning(torch.randn(1, 4, 48, generator=torch.Generator().manual_seed(1)), torch.tensor([1, 1, 1, 1]))
+    shapes = [torch.Size([1, 8, 3, 6, 6]), torch.Size([1, 6, 2, 5])]
+    sigmas = torch.linspace(1.0, 0.0, 3)
+
+    def go(refs):
+        hooks = RunHooks()
+        hooks.state.steps = 2
+        return model.denoise(cond, shapes, 3, sigmas, steppers.STEPPERS["euler"], hooks.stepper(), torch.device("cpu"),
+                             wrap=hooks.wrap, state=hooks.state, run_hooks=hooks, refs=refs)[0]
+    g = torch.Generator().manual_seed(2)
+    refs = [{"kind": "image", "latent_h": 4, "latent_w": 2, "latent": torch.randn(1, 8, 1, 4, 2, generator=g)},
+            {"kind": "video_audio", "latent_t": 2, "latent_h": 2, "latent_w": 2, "ref_audio_t": 3,
+             "latent": torch.randn(1, 8, 2, 2, 2, generator=g), "audio_latent": torch.randn(1, 6, 2, 3, generator=g)},
+            {"kind": "audio", "ref_audio_t": 2, "audio_latent": torch.randn(1, 6, 2, 2, generator=g)}]
+    plain, withrefs = go(None), go(refs)
+    assert withrefs.shape == plain.shape and torch.isfinite(withrefs).all() and not torch.allclose(plain, withrefs)
+
+
+def test_a_run_with_reference_roles_encodes_them_and_hands_them_to_the_model(monkeypatch, tmp_path):
+    import contextlib
+    import types
+    from engine.models.h3 import server
+    from engine.models.h3 import sampling as S
+    seen = {}
+    _png(tmp_path / "pic", 100, 100)
+
+    class Fake:
+        sampling = S.ModelSamplingAV()
+        audio_vae = types.SimpleNamespace(sample_rate=32000)
+
+        def __init__(self, files, dtype, weights="stored", device=None):
+            self.weights_note = ""
+
+        def parts(self):
+            return {}
+
+        def encode(self, prompt, precision="fp32", images=(), ref_items=None):
+            seen["items"] = ref_items
+            return None
+
+        def encode_video_frames(self, frames, device):
+            return torch.zeros(1, 24, 1, frames.shape[1] // 16, frames.shape[2] // 16)
+
+        def denoise(self, cond, shapes, seed, sigmas, stepper, hooks, device, refs=None, **kw):
+            seen["refs"] = refs
+            return torch.zeros(shapes[0]), torch.zeros(shapes[1])
+
+        def decode(self, video, audio, decoder=None):
+            return torch.zeros(22, 64, 96, 3), torch.zeros(2, 100)
+
+    class Ctx:
+        device, dtype, job_id = torch.device("cpu"), torch.float32, "j"
+        cache = types.SimpleNamespace(get=lambda k: None, add=lambda k, m, p, stream=None: {"h3.text": "t", "h3.dit": "d", "h3.vae": "v", "h3.audio": "a"})
+        memory = types.SimpleNamespace(use=lambda n, working_bytes=None: contextlib.nullcontext(), release=lambda n: None)
+        model_file = staticmethod(lambda sha: sha)
+        assets = types.SimpleNamespace(path=lambda sha: tmp_path / "pic")
+        check_cancel = staticmethod(lambda: None)
+        progress = staticmethod(lambda d, t: None)
+        save = staticmethod(lambda data, kind: kind)
+        join = staticmethod(lambda station, **values: None)
+        note = staticmethod(lambda source, text: None)
+
+        def __init__(self):
+            from backend.hooks import RunHooks
+            self.hooks = RunHooks()
+
+    monkeypatch.setattr(server, "H3", Fake)
+    monkeypatch.setattr(server, "mp4_bytes", lambda *a: b"")
+    files = {p: {"name": p, "sha256": "0" * 64} for p in ("denoiser", "text_encoder", "video_vae", "audio_vae")}
+    m = {"model": {"files": files}, "inputs": {"prompt": "p", "media": {"reference_2": [{"sha256": "b" * 64, "name": "b.png"}], "reference_1": [{"sha256": "a" * 64, "name": "a.png"}]}},
+         "seed": 1, "sampling": {"steps": 2}, "size": {"width": 96, "height": 64, "length": 20, "fps": 24}}
+    server.run(m, Ctx())
+    assert [i["type"] for i in seen["items"]] == ["image", "image"] and len(seen["refs"]) == 2 and seen["refs"][0]["kind"] == "image"

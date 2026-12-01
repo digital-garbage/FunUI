@@ -19,6 +19,7 @@ from shared.contract import ModelDecl, ModuleDecl, SchemaError, validate, valida
 
 MODEL, PROMPT, SIZE, SAMPLING = "FunUI Model", "FunUI Prompt", "FunUI Size", "FunUI Sampling"
 TASTE = "FunUI Taste"
+REFERENCE = "FunUI Reference"      # one numbered reference (picture, clip or sound) a shot reads (the roles assets.reference_1 ... 9)
 START = "FunUI Start Picture"       # where a shot's own start picture goes (the role assets.source_image)
 MODULE = "FunUI Module "          # + module id: the card of one feature module
 # Modules the screens already know by a node name of their own (the Enhance panel, the Chat tab and the Helper look for it).
@@ -197,6 +198,11 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
         extra.insert(0, {"id": "source_image", "group": "Preparation", "node": START, "station": True,
                          "inputs": {"media_id": ""}, "roles": [{"at": "assets.source_image", "input": "media_id", "label": "Start picture"}]})
 
+    if "references" in model.traits:
+        extra.extend([
+            {"id": f"reference_{n}", "group": "Preparation", "node": REFERENCE, "station": True, "inputs": {"media_id": ""},
+             "roles": [{"at": f"assets.reference_{n}", "input": "media_id", "label": f"Reference {n}"}]} for n in range(1, 10)])
+
     return [
         {"id": "model", "group": "Loaders", "node": MODEL, "station": True, "inputs": model_inputs,
          "roles": [{"at": "generation.model", "input": "family", "label": "Model"}]},
@@ -258,6 +264,10 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
         widgets = [{"name": "media_id", "type": "STRING", "multiline": False, "default": "", "required": False,
                     "tooltip": "The picture the shot starts from. Empty: the shot is made from the prompt alone."}]
         title = "Start picture"
+    elif node == REFERENCE:
+        widgets = [{"name": "media_id", "type": "STRING", "multiline": False, "default": "", "required": False,
+                    "tooltip": "A picture the shot refers to as <Picture 1>, <Picture 2> ... in the prompt. Empty: not used."}]
+        title = "Reference"
     elif node == TASTE:
         widgets = [{"name": "key", "type": "STRING", "multiline": False, "default": "", "required": False,
                     "tooltip": "Name what your ratings teach, e.g. a style or a character. Empty = learning features stay off."},
