@@ -102,7 +102,61 @@ def sample(run) -> None:
             merged = torch.cat([merged[..., :n], merge(base_tail, other_tail, strength).to(merged.dtype)], dim=-1)
         return merged
 
+    forced = {"embeds": None}
+
+    def force(embeds):
+        """Simultaneous actions: the words this pass reads are one option's whole prompt."""
+        got = forced["embeds"]
+        return embeds if got is None or got.shape != embeds.shape else got.to(device=embeds.device, dtype=embeds.dtype)
+
+    run.hooks.text_edits.insert(0, force)             # first: whatever edits follow still work on the option's words
+    options_of = run.values.get("options") if not parallel else None
+
+    def second_x(x, out_a, now, step, mix):
+        """B's input: A's picture re-noised at this step's level, the noise turned `mix` of the way toward the second seed's."""
+        video_x, rebuild_x = state.video_of(x)
+        video_a = state.video_of(out_a)[0]
+        tail_a = _sound(out_a, video_a)
+        x_b = rebuild_x(second_input(video_x, video_a.detach(), now, live["seed"], step, mix))
+        if tail_a is not None and with_sound:
+            n = x_b.shape[-1] - tail_a.shape[-1]
+            x_b = torch.cat([x_b[..., :n], second_input(x[..., n:], tail_a.detach(), now, live["seed"] + 1, step, mix)], dim=-1)
+        return x_b
+
+    def answer_option(call, k, options, x, sigma, rest, probe):
+        forced["embeds"], state.pinned = options[k], True
+        was = state.probing
+        state.probing = probe or was
+        try:
+            return call(x, sigma, *rest)
+        finally:
+            forced["embeds"], state.pinned, state.probing = None, False, was
+
+    def simultaneous(call, x, sigma, rest):
+        """The step answered once per [A|B] option (same picture and noise, a prompt holding only that option) and merged, or None."""
+        options = options_of() if callable(options_of) else None
+        if not options or len(options) < 2 or options[0].shape != options[1].shape:
+            return None
+        now = float(sigma.max()) if hasattr(sigma, "max") else float(sigma)
+        base_k, other_k = (0, 1) if b_first else (1, 0)
+        only = base_k if strength <= 0.0 else other_k if strength >= 1.0 and fresh >= 1.0 else None
+        outs, x_k = {}, x
+        for k in ((only,) if only is not None else (0, 1)):
+            outs[k] = answer_option(call, k, options, x_k, sigma, rest, probe=(k == 1 and only is None))
+            if k == 0 and fresh > 0.0 and only is None:
+                x_k = second_x(x, outs[0], now, state.step, fresh)
+        live["merged"] += 1
+        if only is not None:
+            run.note(f"step {state.step + 1}: only {'AB'[only]} read (strength {strength:.2f}, new noise {fresh:.2f}), nothing to merge")
+            return outs[only]
+        run.note(f"step {state.step + 1}: both actions answered separately, merged at {strength:.2f}")
+        return mixed_with(outs[0], outs[1], strength)
+
     def model_call(call, x, sigma, *rest):
+        if (options_of is not None and strength >= 0.0 and not state.probing and state.step in wanted and not state.pinned):
+            got = simultaneous(call, x, sigma, rest)
+            if got is not None:
+                return got
         out = call(x, sigma, *rest)
         step = state.step
         if strength <= 0.0 or state.probing or step > last or (step not in wanted and not parallel):

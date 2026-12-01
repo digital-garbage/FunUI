@@ -7,8 +7,9 @@ variation in; "A into B" starts from B and lets A in. Two independent answers av
 the base's own spread. "Second run" keeps a whole second video going beside yours: its first input is the second seed's noise and
 every later input is its own last answer re-noised; at the named steps its answer is blended into yours the same way (one extra
 pass at every step up to the last one named). "Starting noise" mixes a second seed's noise into the first (free). Costs one extra
-model pass per merged step; the second pass is a probe, so no learning feature records it. (Simultaneous actions of Prompt
-markup are not ported yet.)
+model pass per merged step; the second pass is a probe, so no learning feature records it. "Simultaneous actions": with `[A|B]` in
+the prompt (Prompt markup) and Alternating prompts > "Read A and B separately" on, the named steps are answered once for each option
+(the same picture and noise, a prompt that holds only that option) and merged the same way, instead of the second-seed pass.
 """
 
 CONTRACT = 2
