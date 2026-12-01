@@ -20,6 +20,7 @@ from . import find, launch, stations
 from .runs import Runs
 
 P = "/fun"
+BOOT = __import__("uuid").uuid4().hex             # this run of the app
 
 
 class Backend:
@@ -523,6 +524,18 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
     @table.post(P + "/api/run/{id}/cancel")
     async def _run_cancel(req):
         return web.json_response({"cancelled": await off(runs.cancel, req.match_info["id"])})
+
+    @table.get(P + "/api/health")
+    async def _health(_req):
+        """Names this app's run and the connected backend's run: an open page that sees either change reloads itself."""
+        session = backend.session
+        theirs = ""
+        if session is not None and session.conn is not None:
+            try:
+                theirs = str((await asyncio.wait_for(off(session.conn.health), 3)).get("boot") or "")
+            except Exception:  # noqa: BLE001  restarting or busy: no name now
+                theirs = ""
+        return web.json_response({"ok": True, "boot": BOOT, "backend": theirs})
 
     @table.get(P + "/api/backend")
     async def _status(_req):

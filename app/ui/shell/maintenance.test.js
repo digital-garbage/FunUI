@@ -29,3 +29,41 @@ test("Restart backend says which modules it will install on the way up", async (
 });
 // The restart card polls the stopped server forever by design, so the process is ended when the test is done.
 test.after(() => { teardownDom(); setTimeout(() => process.exit(0), 10); });
+
+test("the page reloads itself once when the app or the backend comes back as a new run", async () => {
+  const { watchRestarts } = await import("./maintenance.js");
+  let h = { ok: true, boot: "a", backend: "x" }, reloads = 0, saved = 0;
+  const w = watchRestarts({ api: { health: async () => { if (!h) throw new Error("down"); return h; } }, flush: async () => { saved += 1; }, reload: () => { reloads += 1; }, timers: { set: () => 0 } });
+  await tick(); await w.look();
+  assert.equal(reloads, 0, "same run: nothing");
+  h = { ok: true, boot: "a", backend: "" }; await w.look();
+  assert.equal(reloads, 0, "the backend is down for a moment: nothing");
+  h = null; await w.look();
+  assert.equal(reloads, 0, "everything down: nothing");
+  h = { ok: true, boot: "a", backend: "y" }; await w.look(); await w.look();
+  assert.equal(reloads, 1, "the backend came back as a new run: one reload, edits saved first");
+  assert.equal(saved, 1);
+});
+test("a new run of the app itself reloads the page, and a failed save does not", async () => {
+  const { watchRestarts } = await import("./maintenance.js");
+  let h = { ok: true, boot: "a", backend: "" }, reloads = 0, ok = false;
+  const w = watchRestarts({ api: { health: async () => h }, flush: async () => { if (!ok) throw new Error("no"); }, reload: () => { reloads += 1; }, timers: { set: () => 0 } });
+  await tick();
+  h = { ok: true, boot: "b", backend: "" }; await w.look();
+  assert.equal(reloads, 0, "edits could not be saved: stay");
+  ok = true; await w.look();
+  assert.equal(reloads, 1);
+});
+
+test("the hard reload fetches the page's files past the cache before it reloads", async () => {
+  const { hardReload } = await import("./maintenance.js");
+  const asked = [], order = []; let dropped = 0;
+  const win = { location: { href: "http://h/fun/", origin: "http://h", reload: () => order.push("reload") },
+    performance: { getEntriesByType: () => [{ name: "http://h/fun/a.js" }, { name: "http://other/x.js" }] },
+    fetch: async (u, o) => { asked.push([u, o.cache]); order.push("fetch"); return { arrayBuffer: async () => new ArrayBuffer(1) }; },
+    caches: { keys: async () => ["k"], delete: async () => { dropped += 1; } } };
+  await hardReload({ win });
+  assert.deepEqual(asked, [["http://h/fun/", "reload"], ["http://h/fun/a.js", "reload"]]);
+  assert.equal(dropped, 1);
+  assert.equal(order.at(-1), "reload");
+});

@@ -5,6 +5,38 @@ import { composer as c } from "../composer/composer.js";
 const BRANCH_NOTES = { main: "Most stable available version of FunUI", dev: "Test new experimental features before they appear on main" };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** Cmd+Shift+R from the page: every file this page loaded is fetched again past the browser's copy (which replaces it),
+ *  stored copies in Cache Storage are dropped, then the page reloads. `location.reload(true)` only does this in Firefox. */
+export async function hardReload({ win = globalThis } = {}) {
+  try {
+    const urls = new Set([win.location.href, ...(win.performance && win.performance.getEntriesByType ? win.performance.getEntriesByType("resource").map((r) => r.name) : [])]);
+    const same = [...urls].filter((u) => { try { return new URL(u, win.location.href).origin === win.location.origin; } catch { return false; } });
+    await Promise.race([Promise.all(same.map((u) => win.fetch(u, { cache: "reload" }).then((r) => r.arrayBuffer()).catch(() => null))), new Promise((r) => setTimeout(r, 8000))]);
+    if (win.caches && win.caches.keys) await Promise.all((await win.caches.keys()).map((k) => win.caches.delete(k)));
+  } catch { /* a plain reload below is still better than none */ }
+  try { win.location.reload(true); } catch { win.location.reload(); }
+}
+
+/** The open page follows restarts it did not start itself (an update from a terminal, an add-on install, a crash and relaunch):
+ *  when the app or the backend it talks to comes back as a new run, the page saves and reloads once. A server that is down says nothing. */
+export function watchRestarts({ api, flush, reload = () => hardReload(), every = 4000, timers = { set: (f, ms) => setInterval(f, ms) } }) {
+  let boot = null, backend = null, going = false;
+  const look = async () => {
+    if (going) return;
+    let h; try { h = await api.health(); } catch { return; }
+    if (!h || !h.boot) return;
+    const changed = (boot !== null && h.boot !== boot) || (h.backend && backend && h.backend !== backend);
+    if (boot === null) boot = h.boot;
+    if (h.backend) backend = backend || h.backend;
+    if (!changed) return;
+    going = true;
+    try { await flush(); } catch { /* the page keeps what it could not save: reload anyway is worse, so stay */ going = false; return; }
+    reload();
+  };
+  look();
+  return { look, stop: () => { going = true; }, timer: timers.set(look, every) };
+}
+
 export function createMaintenance({ api, flush }) {
   const tell = (text) => c.toast.warn({ text });
 
@@ -22,7 +54,7 @@ export function createMaintenance({ api, flush }) {
     const start = Date.now();
     await wait(3500);
     for (;;) {
-      try { if ((await api.health()).ok) return location.reload(); } catch { /* still down */ }
+      try { const h = await api.health(); if (h.ok && h.backend !== "") return hardReload(); } catch { /* still down */ }       // the app answers while only the backend is down: wait for the backend too
       if (Date.now() - start > 90000) card.setText("Still waiting on the backend… it may need a manual restart.");
       await wait(2000);
     }
