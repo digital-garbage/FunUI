@@ -76,9 +76,13 @@ class ModuleRun:
 
     def capture(self, name: str, tensor) -> None:
         """Something the client keeps beside this run until it is rated (a learning feature's record of the run).
-        Kept only when the job finishes; small things only (a few KB)."""
+        Kept only when the job finishes. Small things (a few KB), or a clip latent of a few MB; one over MAX_CAPTURE is
+        left out with a note, so a large clip never costs the run."""
         if self.captures is not None:
-            self.captures.setdefault(self.id, {})[str(name)] = encode_array(tensor)
+            try:
+                self.captures.setdefault(self.id, {})[str(name)] = encode_array(tensor)
+            except ValueError as exc:
+                self.note(f"{name} not kept: {exc}")
 
     def note(self, text: str) -> None:
         """A line for the job's log: what the module did, or why it did less than asked. Hooks may note too."""

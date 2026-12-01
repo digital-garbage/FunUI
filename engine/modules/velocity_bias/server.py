@@ -70,9 +70,9 @@ def sample(run) -> None:
     state = run.hooks.state
     live = {"sigmas": None, "hit": False, "applied": None}
 
-    run.hooks.add("schedule", lambda sigmas: live.__setitem__("sigmas", sigmas.detach().float().cpu()))
-
     def model_call(call, x, sigma, *rest):
+        if state.sigmas is not None and live["sigmas"] is None:
+            live["sigmas"] = state.sigmas.detach().float().cpu()          # the final schedule, after every module's own change to it
         if state.probing or live["sigmas"] is None or not structure_step(live["sigmas"], state.step):
             return call(x, sigma, *rest)
         live["hit"] = True

@@ -60,7 +60,11 @@ def pack_judge_rows(rows, names, newest=100):
     Only rows that hold the name, and only the latest `newest` (the judge uses no more)."""
     out = {}
     for name in names:
-        held = [r for r in rows if str(name) in r["rows"] and r["reward"] != 0][-newest:]
+        held = [r for r in rows if str(name) in r["rows"] and r["reward"] != 0]
+        if held:
+            width = np.asarray(held[-1]["rows"][str(name)]).size                  # rows taught on another model's width cannot join the newest ones
+            held = [r for r in held if np.asarray(r["rows"][str(name)]).size == width]
+        held = held[-newest:]
         if held:
             out[name] = {"d": pack_array(np.stack([np.asarray(r["rows"][str(name)], dtype=np.float32).reshape(-1) for r in held])),
                          "r": pack_array(np.array([float(r["reward"]) for r in held], dtype=np.float32))}
@@ -120,7 +124,7 @@ def prepare(manifest: dict, titles: Optional[Dict[str, str]] = None) -> tuple:
         notes.extend(f"{title}: {n}" for n in run.notes)
         learned[module_id] = got
         if handle is not None:
-            pending["kinds"][module_id] = (part.KIND, dict(capture or {}), {"keep": getattr(part, "KEEP", taste.MAX_ROWS), "mixed": bool(getattr(part, "MIXED", False))})
+            pending["kinds"][module_id] = (part.KIND, dict(capture or {}), {"keep": getattr(part, "KEEP", taste.MAX_ROWS), "mixed": bool(getattr(part, "MIXED", False)), "only": getattr(part, "ONLY", None)})
     if learned:
         out["learned"] = learned
     return out, pending, notes

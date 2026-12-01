@@ -9,6 +9,7 @@ from client import learning
 
 KIND = "shot_memory"
 KEEP = 64
+MIXED = True                    # coarse maps of different resolutions live in one key
 START_AMOUNT = 0.7
 EXPLORE = 0.15
 LR = 0.5

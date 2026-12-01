@@ -54,7 +54,7 @@ def report(rows, seed, previous):
     """The text for a finished run, and its summary. `rows` are the per-step dicts, in step order."""
     lines = []
     for r in rows:
-        bits = [f"{r['h']}x{r['w']}", f"grain {r['across']:.3f} across"]
+        bits = [f"{r['h']}x{r['w']}", "grain " + (f"{r['across']:.3f}" if r["across"] is not None else "n/a") + " across"]
         if r["over_time"] is not None:
             bits.append(f"{r['over_time']:.3f} over time")
         bits.append("settling " + (f"{r['settle']:.3f}" if r["settle"] is not None else "n/a (first call at this size)"))

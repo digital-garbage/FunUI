@@ -42,8 +42,12 @@ def sample(run) -> None:
         pins = (payload or {}).get("cond_video_latents")
         if not pins or state.probing or not use_blurred(sigma, threshold):
             return call(x, sigma, *rest)
+        anchors = len((payload or {}).get("keyframes") or [])          # the pinned pictures come first in the list; reference pictures after them stay sharp
         swapped = []
-        for z in pins:
+        for n, z in enumerate(pins):
+            if n >= anchors:
+                swapped.append(z)
+                continue
             hit = live["cache"].get(id(z))
             if hit is None or hit[0] is not z:
                 hit = live["cache"][id(z)] = (z, blur_frames(z, strength, range(z.shape[2])) if getattr(z, "ndim", 0) == 5 else None)
