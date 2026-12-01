@@ -3,7 +3,7 @@
 The app's Settings ▸ Updates buttons call these (the paths v5 served). The code here moves first; then the
 backend follows: one running from this same folder restarts on the new code, one elsewhere (over SSH, or a
 link) moves its own copy to the same branch and commit and restarts. Then this app restarts and the page
-reloads. Refused while a run of this app is going.
+reloads. It always restarts, as ComfyUI's update does: a run still going is stopped and the answer says so.
 """
 
 import asyncio
@@ -16,7 +16,7 @@ from .connection import ServerError
 log = logging.getLogger(__name__)
 
 
-def follow(backend, local_branch: str, local_commit: str, moved: bool) -> dict:
+def follow(backend, local_branch: str, local_commit: str, moved: bool, force: bool = True) -> dict:
     """The backend's part, as {"connected", "how", "say", ...}. Never raises: the code here already moved."""
     session = backend.session
     if session is None or session.conn is None:
@@ -30,13 +30,13 @@ def follow(backend, local_branch: str, local_commit: str, moved: bool) -> dict:
     same_folder = session.mode == "local" and code.get("repo") == str(u.REPO_ROOT)
     stale = bool(code.get("running")) and code.get("running") != code.get("commit")      # the folder moved, the server did not restart
     if same_folder:
-        if not moved and not stale:
+        if not moved and not stale and not force:
             return {"connected": True, "how": "same folder", "say": "The backend runs from this folder: nothing to change."}
         if getattr(session, "child", None) is not None:
             return {"connected": True, "how": "same folder", "restarting": True,
                     "say": "The backend this app started restarts with it, on the new code."}
         try:
-            conn._json("POST", "/api/restart", {"mode": "keep"}, ok=(200, 202))
+            conn._json("POST", "/api/restart", {"mode": "keep", "drop_queue": True}, ok=(200, 202))
             return {"connected": True, "how": "same folder", "restarting": True,
                     "say": "The backend restarts on the new code too."}
         except ServerError as exc:
@@ -46,17 +46,17 @@ def follow(backend, local_branch: str, local_commit: str, moved: bool) -> dict:
         return {"connected": True, "how": "elsewhere", "error": "no git",
                 "say": "The backend does not say which code it runs (not a git checkout), so update it by hand."}
     if code.get("branch") == local_branch and code.get("commit") == local_commit:
-        if not stale:
+        if not stale and not force:
             return {"connected": True, "how": "elsewhere", "say": "The backend already runs the same code."}
         try:
-            conn._json("POST", "/api/restart", {"mode": "keep"}, ok=(200, 202))
+            conn._json("POST", "/api/restart", {"mode": "keep", "drop_queue": True}, ok=(200, 202))
             return {"connected": True, "how": "elsewhere", "restarting": True,
                     "say": "The backend had the new code on disk but was still running the old one: it restarts now."}
         except ServerError as exc:
             return {"connected": True, "how": "elsewhere", "error": str(exc),
                     "say": f"The backend runs old code and could not restart: {exc}"}
     try:
-        got = conn._json("POST", "/api/update", {"branch": local_branch, "commit": local_commit}, ok=(200, 202))
+        got = conn._json("POST", "/api/update", {"branch": local_branch, "commit": local_commit, "drop_queue": True}, ok=(200, 202))
     except ServerError as exc:
         return {"connected": True, "how": "elsewhere", "error": str(exc),
                 "say": f"The backend was not updated: {exc}"}
@@ -88,9 +88,7 @@ def register(table, base: str, backend, runs) -> None:
             return web.json_response({"detail": "An update is already running."}, status=409)
         async with lock:
             live = runs.queue()
-            if live["running"] or live["pending"]:
-                return web.json_response({"detail": "A generation is running or waiting. Update when it has finished."},
-                                         status=409)
+            lost = len(live["running"]) + len(live["pending"])      # an update restarts anyway: these are stopped with it
             head = await off(u._current_commit)
             try:
                 result = await off(action, **kw) or {}
@@ -101,9 +99,10 @@ def register(table, base: str, backend, runs) -> None:
             if moved:
                 result.update(before=head, after=commit, updated=True)
             result["backend"] = await off(follow, backend, branch, commit, moved)
-            if moved:
-                restart_soon()
-            return web.json_response({"restarting": moved, **result})
+            if lost:
+                result["stopped_runs"] = lost
+            restart_soon()                                  # always, moved or not
+            return web.json_response({"restarting": True, **result})
 
     @table.post(base + "/api/git/update")
     async def _update(req):
