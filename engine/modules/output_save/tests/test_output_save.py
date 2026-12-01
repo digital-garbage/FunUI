@@ -16,7 +16,7 @@ def clip():
 def test_neutral_settings_leave_the_clip_alone():
     v = {"pictures": clip()}
     before = v["pictures"]
-    server.sample(ModuleRun("output_save", {}, RunHooks(), None, values=v))
+    server.post(ModuleRun("output_save", {}, RunHooks(), None, values=v))
     assert v["pictures"] is before
 
 
@@ -49,7 +49,7 @@ def test_a_picture_watermark_travels_from_the_client(tmp_path):
     got, _ = part.prepare(learning.PrepareRun("output_save", settings, None))
     assert "picture" in got
     v = {"pictures": clip()}
-    server.sample(ModuleRun("output_save", settings, RunHooks(), None, values=v, learned=got))
+    server.post(ModuleRun("output_save", settings, RunHooks(), None, values=v, learned=got))
     assert not torch.allclose(v["pictures"], clip())
     with pytest.raises(LookupError):
         part.prepare(learning.PrepareRun("output_save", {"watermark": "picture", "watermark_picture": ""}, None))

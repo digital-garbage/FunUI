@@ -23,7 +23,7 @@ def key_bias(spans, base, seq_len, device, dtype):
     return bias
 
 
-def sample(run) -> None:
+def prepare(run) -> None:
     run.values["markup"] = True                    # the model reads the prompt through the markup parser
     cache = {}
 

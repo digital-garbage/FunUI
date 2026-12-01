@@ -3,7 +3,7 @@
 from shared import blocks as B
 
 
-def sample(run) -> None:
+def prepare(run) -> None:
     s = run.settings
     separate = bool(s.get("separate"))
     run.values["alternatives"] = {"main": s.get("main", "while"), "separate": separate}

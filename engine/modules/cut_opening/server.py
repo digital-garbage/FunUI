@@ -13,7 +13,7 @@ def cut_opening(pictures, sound, fps, rate, frames):
     return pictures[cut:], sound, cut
 
 
-def sample(run) -> None:
+def post(run) -> None:
     wanted = int(run.settings.get("frames", 0))
     v = run.values
     pictures, sound, cut = cut_opening(v["pictures"], v.get("sound"), v["fps"], v.get("sample_rate", 0), wanted)
