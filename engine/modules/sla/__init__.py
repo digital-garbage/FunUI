@@ -5,7 +5,7 @@ LightX2V, Apache-2.0). Mean-pool Q and a smoothed K into blocks, score them with
 and attend only the top share of key blocks per query block. Nothing is trained or loaded.
 
 Two engines: FunUI's Triton kernel, and comfy-kitchen's compiled sol_attn where that package is
-installed (the only engine for the sol-attn method). Veda (a learned predictor and its own Triton kernel) is a third method. The vsa method is not ported yet.
+installed (the only engine for the sol-attn method). Veda (a learned predictor and its own Triton kernel) is a third method. VSA (cube tiling and the model's own coarse branch) is the fourth; it needs H3 weights trained for it.
 """
 
 CONTRACT = 2
@@ -28,14 +28,15 @@ SETTINGS = {
     "method": {"type": "enum", "default": "sla", "label": "Method", "when": _ON,
                "options": [{"value": "sla", "label": "sla: a fixed share"},
                            {"value": "sol-attn", "label": "sol-attn: adapts per block"},
-                           {"value": "veda", "label": "veda: learned, needs a predictor file"}],
+                           {"value": "veda", "label": "veda: learned, needs a predictor file"},
+                           {"value": "vsa", "label": "vsa: needs a model trained for it"}],
                "hint": "How the parts to skip are chosen."},
     "engine": {"type": "enum", "default": "comfy_kitchen", "label": "Engine", "when": {"enabled": True, "method": "sla"},
                "options": [{"value": "comfy_kitchen", "label": "comfy_kitchen"}, {"value": "triton", "label": "triton"}],
                "hint": "What runs the faster attention. comfy_kitchen needs comfy-kitchen 0.2.32+ installed on the backend; "
                        "triton is FunUI's, with more options. The other one runs when the picked one is missing."},
     "sparsity": {"type": "float", "default": 0.90, "min": 0.0, "max": 0.99, "step": 0.01, "label": "Sparsity",
-                 "when": {"enabled": True, "method": "sla"},
+                 "when": {"enabled": True, "method": ["sla", "vsa"]},
                  "hint": "How much of the attention is skipped. Higher is faster but softer. 0.90 is a good start; below 0.60 it is slower than normal attention."},
     "sparsity_start": {"type": "float", "default": 0.0, "min": 0.0, "max": 0.99, "step": 0.01, "label": "Sparsity at the start",
                        "when": {"enabled": True, "method": "sla"},
