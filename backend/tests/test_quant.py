@@ -139,3 +139,20 @@ def test_full_precision_keeps_int8_layer_inputs_in_float():
     x = torch.randn(3, 512) * 3
     ref = torch.nn.functional.linear(model[0].rotate(x), model[0].weight.float()) * model[0].weight_scale.reshape(-1)
     assert torch.allclose(model[0](x), ref, atol=1e-5)
+
+
+def test_int8_with_rotation_made_from_a_float_layer_matches_it_closely():
+    from backend import quant as Q
+    torch.manual_seed(0)
+    lin = torch.nn.Linear(256, 48)
+    lin.weight.data[3, 7] = 40.0                                   # a lone huge weight: what the rotation spreads out
+    layer = Q.int8_rot_from_linear(lin, group=256)
+    assert layer.weight.dtype == torch.int8 and layer.weight_scale.shape == (48, 1)
+    x = torch.randn(5, 256)
+    want = lin(x)
+    layer.exact_input = True
+    assert (layer(x) - want).abs().max() < 0.05 * want.abs().max()
+    assert torch.allclose(layer.dequantized(), lin.weight, atol=0.2)
+    net = torch.nn.Sequential(torch.nn.Linear(256, 8), torch.nn.Linear(100, 8))
+    done, odd = Q.to_int8_rot(net, ["0", "1"])
+    assert (done, odd) == (1, 1) and isinstance(net[0], Q.Int8RotLinear) and isinstance(net[1], torch.nn.Linear)

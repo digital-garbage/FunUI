@@ -332,6 +332,37 @@ def to_mxfp8(model: nn.Module, names, device=None):
     return done, odd
 
 
+def int8_rot_from_linear(old: nn.Linear, group: int = 256, device=None) -> "Int8RotLinear":
+    """The layer as ComfyUI's int8 + rotation: the weight rotated in groups of `group` (Hadamard), then int8 rows with one scale each."""
+    w = old.weight.detach()
+    dev = device if device is not None else w.device
+    w = w.to(dev, torch.float32)
+    o, i = w.shape
+    rotated = (w.reshape(o, i // group, group) @ hadamard(group, dev, torch.float32)).reshape(o, i)
+    scale = (rotated.abs().amax(dim=1, keepdim=True) / 127.0).clamp(min=1e-30)
+    layer = Int8RotLinear(i, o, old.bias is not None, group=group, bias_dtype=old.bias.dtype if old.bias is not None else torch.float32, device="cpu")
+    layer.weight = (rotated / scale).round_().clamp_(-128.0, 127.0).to(torch.int8).cpu()
+    layer.weight_scale = scale.cpu()
+    if old.bias is not None:
+        layer.bias = nn.Parameter(old.bias.detach().cpu(), requires_grad=False)
+    return layer
+
+
+def to_int8_rot(model: nn.Module, names, group: int = 256, device=None):
+    """Swap the named Linear layers for int8 + rotation ones made from their weights. -> (converted, left out: width not a multiple of
+    the group, or not float). `device`: where the rounding is done, not where it stays."""
+    done, odd = 0, 0
+    for name in names:
+        parent, attr = _parent(model, name)
+        old = getattr(parent, attr)
+        if not isinstance(old, nn.Linear) or not old.weight.dtype.is_floating_point or old.in_features % group:
+            odd += 1
+            continue
+        setattr(parent, attr, int8_rot_from_linear(old, group, device))
+        done += 1
+    return done, odd
+
+
 def _parent(model: nn.Module, path: str):
     *head, last = path.split(".")
     for piece in head:
