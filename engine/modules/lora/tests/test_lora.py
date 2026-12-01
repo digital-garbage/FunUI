@@ -156,3 +156,20 @@ def test_the_module_applies_picked_files_in_order_and_says_so(tmp_path):
     assert run.notes[0].startswith("style.safetensors applied (1 model weights at 0.5")
     assert "matched NOTHING" in run.notes[1]
     hooks.close()
+
+
+def test_a_lora_for_one_stage_acts_only_while_that_stage_runs():
+    torch.manual_seed(1)
+    layer = nn.Linear(4, 6)
+    x = torch.randn(3, 4)
+    before = layer(x)
+    up, down = pair(6, 4)
+    hooks = RunHooks()
+    hooks.additions.add(layer, lora_server._addition(layer, keys.Pair(up, down, alpha=1.0), 1.0, stage=2))
+    hooks.additions.current = None                       # a plain run: a Second-stage LoRA has no stage to act in
+    assert torch.equal(layer(x), before)
+    hooks.additions.current = 1
+    assert torch.equal(layer(x), before)
+    hooks.additions.current = 2
+    assert not torch.allclose(layer(x), before)
+    hooks.close()

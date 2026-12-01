@@ -27,6 +27,9 @@ def _slot(n):
         f"text_strength_{n}": {"type": "float", "default": 1.0, "min": -100.0, "max": 100.0, "step": 0.01,
                                "label": "Text encoder strength",
                                "hint": "How strongly it changes the text encoder, for LoRAs that train it too.", **extra},
+        f"stage_{n}": {"type": "enum", "default": "Both", "label": "Applies to",
+                       "options": [{"value": v, "label": v} for v in ("Both", "First", "Second")],
+                       "hint": "With Two stages: First = only the smaller picture, Second = only the full-size steps (a refine LoRA). Both = the whole run. A First or Second LoRA does nothing when Two stages is off.", **extra},
     }
 
 

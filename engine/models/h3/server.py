@@ -300,6 +300,10 @@ class H3:
             return v, S.scale_audio(a, 1.0 / scale)
 
         first, second, (h1, w1) = plan["first"], plan["second"], plan["grid"]
+
+        def stage_to(n):                                    # a LoRA set for one stage rides only while that stage runs
+            if run_hooks is not None:
+                run_hooks.additions.current = n
         n1 = len(first) - 1
         if state is not None:
             state.steps = n1 + len(second) - 1
@@ -321,6 +325,7 @@ class H3:
         small_payload = payload
         if pins:                                   # a pin is packed as rows of its own grid: it follows the stage's grid
             small_payload = dit.make_payload(keyframes=fit_pins(pins, h1, w1), text_token_tags=cond.token_tags.to(device), seed=seed, audio_scale=scale)
+        stage_to(1)
         run_stage(small, x, first, wrap_stepper(stepper), hooks1, small_payload)
         if "x0" not in seen:
             raise RuntimeError("The first stage gave no clean guess to hand over.")
@@ -333,7 +338,11 @@ class H3:
         hooks2 = {k: shift((hooks or {}).get(k, ())) for k in ("step_before", "step_after")}
         hooks2["video_of"] = (hooks or {}).get("video_of")
         hooks2["state"], hooks2["stage"] = (hooks or {}).get("state"), (n1, total, True)
-        x = run_stage(shapes, x, second, wrap_stepper(stages.stepper(stepper)), hooks2)
+        stage_to(2)
+        try:
+            x = run_stage(shapes, x, second, wrap_stepper(stages.stepper(stepper)), hooks2)
+        finally:
+            stage_to(None)
         v, a = S.unpack_latents(x.cpu(), shapes)
         return v, S.scale_audio(a, 1.0 / scale)
 

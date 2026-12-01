@@ -38,6 +38,7 @@ def load(run) -> None:
                    if found.other else "it is for another model, or names its layers in a way not known here")
             run.note(f"{name} matched NOTHING in this model, so it does nothing: {why}")
             continue
+        stage = {"First": 1, "Second": 2}.get(str(s.get(f"stage_{n}") or "Both"))
         layers = {c: dict(m.named_modules()) for c, m in components.items() if m is not None}
         applied = {"denoiser": 0, "text_encoder": 0}
         for component, layer_name, pair in found.found:
@@ -45,11 +46,13 @@ def load(run) -> None:
             if strength == 0:
                 continue
             if isinstance(pair, Spec):
-                run.hooks.additions.add(layers[component][layer_name], pair.addition(strength))
+                made = pair.addition(strength)
+                made.stage = stage
+                run.hooks.additions.add(layers[component][layer_name], made)
                 applied[component] += 1
                 continue
             scale = strength * (pair.alpha / pair.down.shape[0] if pair.alpha is not None else 1.0)
-            run.hooks.additions.add(layers[component][layer_name], _addition(layers[component][layer_name], pair, scale))
+            run.hooks.additions.add(layers[component][layer_name], _addition(layers[component][layer_name], pair, scale, stage))
             applied[component] += 1
         parts = [f"{applied['denoiser']} model weights at {strengths['denoiser']}"]
         if applied["text_encoder"] or any(c == "text_encoder" for c, _n, _p in found.found):
@@ -62,12 +65,14 @@ def load(run) -> None:
             parts.append(f"{found.unplaced} without a place in this model, so it is only partly applied")
         if found.other:
             parts.append(f"{found.other} of an adapter kind not applied yet")
+        if stage:
+            parts.append(f"only in the {'first' if stage == 1 else 'second'} stage of Two stages")
         run.note(f"{name} applied ({'; '.join(parts)})")
     if not picked:
         run.note("no LoRA picked")
 
 
-def _addition(layer, pair, scale) -> Addition:
+def _addition(layer, pair, scale, stage=None) -> Addition:
     import torch
     down, up = pair.down.float(), pair.up.float()
     if isinstance(layer, torch.nn.modules.conv._ConvNd):
@@ -78,4 +83,4 @@ def _addition(layer, pair, scale) -> Addition:
             up = up.reshape(*up.shape, *([1] * dims))
     else:
         down, up = down.flatten(1), up.flatten(1)
-    return Addition(down, up, scale, rows=pair.rows)
+    return Addition(down, up, scale, rows=pair.rows, stage=stage)
