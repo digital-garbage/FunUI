@@ -10,6 +10,13 @@ from engine.models.h3 import dit, training
 from engine.models.h3 import sampling as S
 from engine.models.h3.text_encoder import H3Conditioning
 
+@pytest.fixture(autouse=True)
+def grad_on():
+    """An earlier test file may leave autograd off; a training step needs it on."""
+    with torch.enable_grad():
+        yield
+
+
 TINY = dict(hidden_size=64, num_layers=2, token_refiner_num_layers=1, num_attention_heads=2, attention_head_dim=32, ffn_hidden_size=96,
             latents_dim=8, audio_latents_dim=6, text_dim=48, timestep_input_dim=16, time_embed_hidden_size=48, time_embed_dim=40, rope_inv_freq_len=4)
 

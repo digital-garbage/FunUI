@@ -56,14 +56,14 @@ def module_of(node, mods) -> Optional[str]:
             return module_id
     return node[len(MODULE):] if node.startswith(MODULE) and node[len(MODULE):] in mods else None
 NONE = "None"
-SAMPLERS = {"h3": ("euler", "dflow_ord1", "dflow_ord2", "dflow_ord2_ab2")}          # the steppers a family offers; the rest have "euler" only
+SAMPLERS = {"h3": ("euler", "dflow_ord1", "dflow_ord2", "dflow_ord2_ab2"), "h3_image": ("euler",)}          # the steppers a family offers; the rest have "euler" only
 DEFAULT_SAMPLERS = ("euler",)
-SCHEDULES = {"h3": ("simple",), "sd15": ("normal", "simple")}
+SCHEDULES = {"h3": ("simple",), "h3_image": ("simple",), "sd15": ("normal", "simple")}
 # The four groups the pipeline is shown in (tabs), as in v5. A feature sits in the group of the station it joins.
 GROUPS = {"load": "Loaders", "prepare": "Preparation", "sample": "Sampling", "decode": "Render", "post": "Render", "save": "Render"}
 TEXT_PRECISIONS = ("fp32", "bf16", "fp16")
 # Families whose denoiser can be made MXFP8 at load (the backend says whether its card runs it).
-MXFP8_FAMILIES = ("h3",)
+MXFP8_FAMILIES = ("h3", "h3_image")
 
 
 def weight_choices(family: str, caps: dict) -> List[str]:
