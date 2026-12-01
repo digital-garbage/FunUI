@@ -548,6 +548,8 @@ class Server:
 
     def _do_stop(self) -> None:
         self.queue.stop()
+        from .__main__ import stop_children
+        stop_children()
         os._exit(0)                               # 0, not the restart code: a client that started us lets us go
 
     def _do_restart(self) -> None:

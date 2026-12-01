@@ -214,7 +214,16 @@ class Runner:
             if self.device.type == "cuda":
                 torch.cuda.empty_cache()
             log.warning("out of memory: %s", str(exc).splitlines()[0] if str(exc) else exc)
-            raise JobFailed(f"The {self.device} ran out of memory during the run. Try a smaller size or fewer frames.",
+            elsewhere = ""
+            try:
+                if self.device.type == "cuda":
+                    free, total = torch.cuda.mem_get_info(self.device)
+                    other = (total - free - torch.cuda.memory_reserved(self.device)) / 2**30 - 0.6       # ~0.6 GiB is this process's own context
+                    if other > 2.0:
+                        elsewhere = f" About {other:.0f} GiB of the card is held by other programs, not by this run (see nvidia-smi)."
+            except Exception:                     # noqa: BLE001 -- the hint is optional
+                pass
+            raise JobFailed(f"The {self.device} ran out of memory during the run. Try a smaller size or fewer frames.{elsewhere}",
                             stage=getattr(control, "stage", "") or "sample") from exc
         except FloatingPointError as exc:
             raise JobFailed(str(exc), stage="sample") from None

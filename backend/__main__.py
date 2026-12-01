@@ -13,6 +13,18 @@ from pathlib import Path
 BACKEND_VERSION = "6.0.0-dev"
 
 
+def stop_children(reap=False) -> None:
+    """End the enhancer's llama-server processes before this one exits or is replaced: a restart skips atexit, and an orphan holds
+    ~12 GB of the card. `reap` also ends ones an earlier backend left behind (killed outright, crashed)."""
+    try:
+        from engine.modules.prompt_enhancer import prism
+        prism.stop_all()
+        if reap:
+            prism.reap(lambda text: logging.info(text))
+    except Exception as exc:                  # noqa: BLE001 -- never stand in the way of an exit
+        logging.warning("could not stop the enhancer server: %s", exc)
+
+
 def build(root: Path, comfy=(), guess_comfy=True, device="auto", always_key=False):
     from .app import Server
     from .assets import Assets
@@ -75,6 +87,7 @@ def _watch_parent(pid: int) -> None:
         time.sleep(1.0)
         if not parent_alive(pid):
             logging.info("The FunUI client that started this server is gone; stopping.")
+            stop_children()
             os._exit(0)
 
 
@@ -115,10 +128,12 @@ def main(argv=None):
     import threading
     from aiohttp import web
     server = build(Path(a.root), a.comfy, not a.no_comfy_search, a.device, a.always_key)
+    stop_children(reap=True)                         # servers an earlier run left behind would hold the card before anything loads
     original = list(sys.argv[1:] if argv is None else argv)
 
     def restart():
         logging.info("Restarting.")
+        stop_children()
         if a.parent_pid:
             os._exit(RESTART_CODE)                 # the client that started us starts a fresh server
         if os.name == "nt":                        # Windows has no exec: start the new one, then leave
