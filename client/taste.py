@@ -582,6 +582,7 @@ KIND_INFO = {
     "late_branch": ("Late-branch guidance", "How strong a push was tried, and whether it was liked"),
     "decisiveness": ("Decisiveness", "How committed a run was, and whether it was liked"),
     "stas": ("Massive-activation steering", "How strong a boost was tried, and whether it was liked"),
+    "shot_memory": ("Shot memory", "The coarse layout of the starting noise of liked and disliked shots"),
     "echoshift": ("EchoShift", "Clips you liked and disliked, so a run can steer away from the disliked ones"),
     "block_influence": ("Block influence", "How hard each model block pushes the picture, for liked and disliked clips"),
 }
