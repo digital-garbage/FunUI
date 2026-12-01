@@ -200,7 +200,7 @@ def test_the_speed_ups_write_the_same_words_as_the_plain_way_and_the_cache_is_re
     again = list(tiny.stream(prompt + [{"role": "user", "content": "g h"}], max_new_tokens=14, greedy=True, lookup=0))
     assert again[-1]["cached"] > 0                                  # the shared start of the two requests was not read twice
     other = list(tiny.stream([{"role": "user", "content": "p o n"}], max_new_tokens=6, greedy=True))
-    assert other[-1]["cached"] == 0                                 # a request that begins differently starts fresh
+    assert other[-1]["cached"] <= 1                                 # a request that begins differently starts fresh (only the start-of-text token is shared)
     assert plain(cache=True, lookup=4) == base
 
 
@@ -1363,8 +1363,21 @@ def test_gemma_prompt_without_thinking_ends_with_a_closed_empty_thought():
     assert out.endswith("<|turn>model\n<|channel>thought\n<channel|>")
     assert eng.close_thinking(base, d, True) == base                                  # thinking on: untouched
     assert eng.close_thinking(out, d, False) == out                                    # already closed: not doubled
-    assert eng.close_thinking(base, eng.DIALECTS[1], False) == base                    # another dialect: untouched
+    assert eng.close_thinking(base, eng.DIALECTS[2], False) == base                    # a dialect with no thought markers: untouched
     assert eng.close_thinking("no model turn here", d, False) == "no model turn here"
+
+
+def test_a_think_tag_model_with_thinking_off_gets_a_closed_empty_thought_whatever_its_template_did():
+    from engine.modules.prompt_enhancer import engine as eng
+    d = eng.DIALECTS[1]
+    assert d.name == "think-tags"
+    plain = "<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\n"                  # a template that ignored enable_thinking=False
+    out = eng.close_thinking(plain, d, False)
+    assert out.endswith("<|im_start|>assistant\n<think>\n\n</think>\n\n")
+    assert eng.close_thinking(plain, d, True) == plain                                  # thinking on: untouched
+    assert eng.close_thinking(out, d, False) == out                                     # Qwen 3's own empty thought: not doubled
+    opened = plain + "<think>\n"                                                       # R1's template opens the thought itself
+    assert eng.close_thinking(opened, d, False).endswith("<think>\n\n</think>\n\n")
 
 
 def test_a_model_file_comes_first_and_an_importance_matrix_is_left_out():

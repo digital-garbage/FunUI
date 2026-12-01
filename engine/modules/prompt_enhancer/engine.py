@@ -180,15 +180,22 @@ DIALECTS = (
 
 
 def close_thinking(text, dialect, thinking) -> str:
-    """With thinking off, a Gemma 4 prompt ends with an empty, already closed thought block (as Google's prompt-format guide advises), so the model
-    goes straight to its answer instead of reasoning aloud into it. Other dialects and prompts that already end that way are left alone."""
-    if thinking or dialect.name != "gemma4":
+    """With thinking off, the prompt ends with an empty, already closed thought block, so the model goes straight to its answer instead of
+    reasoning aloud. Passing `enable_thinking=False` to the chat template is not enough: a template that ignores it (or a model that thinks anyway)
+    would think with the switch off. Gemma 4 gets its own block (as Google's prompt-format guide advises); a model with <think> tags gets
+    <think></think>, as Qwen 3's own template writes it. A prompt that already ends closed is left alone, and so are models with no thought markers."""
+    if thinking or not dialect.think_open or not dialect.think_close:
         return text
     tail = text.rstrip()
-    done = dialect.think_open + dialect.label + dialect.think_close
-    if tail.endswith(dialect.think_close) or not tail.endswith("<|turn>model"):
+    if tail.endswith(dialect.think_close):
         return text
-    return tail + "\n" + done
+    if dialect.name == "gemma4":
+        if not tail.endswith("<|turn>model"):
+            return text
+        return tail + "\n" + dialect.think_open + dialect.label + dialect.think_close
+    if tail.endswith(dialect.think_open):                 # a template that opens the thought itself (DeepSeek R1's): close it at once
+        return tail + "\n\n" + dialect.think_close + "\n\n"
+    return tail + "\n" + dialect.think_open + "\n\n" + dialect.think_close + "\n\n"
 
 
 def dialect_for(vocab, template=""):
@@ -978,8 +985,18 @@ class Engine:
                 from transformers import DynamicCache
                 cache_obj = DynamicCache()
                 snap = self._snap
-                if snap is not None and len(snap[0]) <= ids.shape[1] - 1 and torch.equal(ids[0, :len(snap[0])].cpu(), snap[0]):
-                    cache_obj, start = copy.deepcopy(snap[1]), len(snap[0])
+                if snap is not None:
+                    n = min(len(snap[0]), ids.shape[1] - 1)
+                    same = (ids[0, :n].cpu() == snap[0][:n]).int().cumprod(0).sum().item() if n else 0      # how much of the start both requests share
+                    if same == len(snap[0]):
+                        cache_obj, start = copy.deepcopy(snap[1]), same
+                    elif same > 0:                                  # they part ways (a closed thought was added, a turn changed): keep the shared start, read the rest
+                        try:
+                            cache_obj = copy.deepcopy(snap[1])
+                            cache_obj.crop(same - len(snap[0]))          # a negative number: how many tokens to drop from the end
+                            start = same
+                        except Exception:                           # noqa: BLE001 -- a cache that cannot be cut is read again from the start
+                            cache_obj, start = DynamicCache(), 0
                 if ids.shape[1] - 1 > start:
                     try:                                             # only the cache is wanted: logits for every prompt token would cost gigabytes
                         model(input_ids=ids[:, start:-1], past_key_values=cache_obj, use_cache=True, logits_to_keep=1)
