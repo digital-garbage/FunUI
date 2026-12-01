@@ -204,24 +204,9 @@ export const models = (app) => function mount() {
       incomplete.length ? c.banner.warn({ text: only ? incomplete.join(" ") : `Not ready to generate yet: ${incomplete.length} station${incomplete.length === 1 ? "" : "s"} still ${incomplete.length === 1 ? "needs" : "need"} something (the orange dots). Open one to see what.${loose.length ? ` ${loose.join(" ")}` : ""}` }) : ps.queueable() && !only ? c.hint.default({ text: "Every slot is filled — this pipeline is ready to generate." }) : null];
   }
 
-  const tools = () => c.toolbar.default({ items: [c.button.sm({ label: "Start from…", tone: "ghost", title: "Replace this pipeline with a model's own starting point", onClick: presets }),
-    c.button.sm({ label: "Revert", tone: "ghost", disabled: !opened, title: "Put back what was here when this page was opened", onClick: async () => { const r = await ps.restore(opened); say(r.refused.length ? r.refused[0] : ""); } })],
+  const tools = () => c.toolbar.default({ items: [c.button.sm({ label: "Revert", tone: "ghost", disabled: !opened, title: "Put back what was here when this page was opened", onClick: async () => { const r = await ps.restore(opened); say(r.refused.length ? r.refused[0] : ""); } })],
     trailing: [c.button.sm({ label: "🖼 Export settings…", tone: "ghost", title: "Render this pipeline as a PNG: loaders, typed-in values, torch / CUDA / attention", onClick: card })] });
 
-  async function presets() {
-    let found;
-    try { found = (await api.pipelinePresets()).presets || []; } catch (err) { return say(err.message); }
-    if (!found.length) return say("No module offers a starting point.");
-    const id = await c.modal.choice({ title: "Start from…", items: found.map((p) => ({ id: p.id, label: p.title, hint: p.module })) }).result;
-    const pick = found.find((p) => p.id === id);
-    if (!pick || !(await confirm("Replace pipeline", `Replace the whole pipeline with “${pick.title}”? Every file and value you set here is cleared. Revert puts it back until you leave this page.`, "danger"))) return;
-    const r = await ps.restore({ slots: pick.slots, removed: [], unwired: {} });
-    if (!r.refused.length) {      // project settings the preset goes with (render steps, a picture model's one frame)
-      Object.entries(pick.prefs || {}).forEach(([k, v]) => app.project.setPref(k, v));
-      Object.entries(pick.project || {}).forEach(([k, v]) => app.project.setField(k, v));
-    }
-    specs = {}; await describe(); say(r.refused.length ? `Not changed: ${r.refused[0]}` : "");
-  }
   async function card() {
     let url;
     try { url = URL.createObjectURL(await api.settingsCard(slotsNow(), app.project.project && app.project.project.name, app.theme && app.theme.get ? app.theme.get() : "dark")); } catch (err) { return say(`Could not render the card: ${err.message}`); }
