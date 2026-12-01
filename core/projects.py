@@ -201,6 +201,9 @@ class Scene:
     #: resolution/aspect-ratio node; the picture's own pixels went nowhere. Per
     #: scene, not per project: different shots can want a different canvas.
     source_image: str | None = None
+    #: A picture the clip STARTS with (and one it ends on), for a model that takes them (image to video): not the aspect source, which only sizes the shot.
+    first_frame: str | None = None
+    last_frame: str | None = None
     #: Media library ids, in the order they were added -- reference images for
     #: whatever the pipeline's own reference input wants them for. Per scene
     #: for the same reason source_image is: a reference is about THIS shot.
@@ -263,6 +266,7 @@ class Scene:
         result = d.get("result")
         rating = d.get("rating")
         source_image = d.get("source_image")
+        first_frame, last_frame = d.get("first_frame"), d.get("last_frame")
         raw_refs = d.get("references")
         guide = d.get("gen_unit_id")
         archive = _blob(d.get("scene_archive"), dict)
@@ -275,6 +279,8 @@ class Scene:
             rating=_str(rating, "", MAX_RATING),
             rated=_blob(d.get("rated"), dict),
             source_image=source_image if media.is_id(source_image) else None,
+            first_frame=first_frame if media.is_id(first_frame) else None,
+            last_frame=last_frame if media.is_id(last_frame) else None,
             references=[r for r in raw_refs if media.is_id(r)] if isinstance(raw_refs, list) else [],
             transition_to_next=_str(d.get("transition_to_next"), "", 200),
             transition_frames=_int(d.get("transition_frames"), None, 0, MAX_SETTING),

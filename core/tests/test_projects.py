@@ -654,3 +654,9 @@ def test_picture_fit_is_crop_unless_the_project_says_a_known_fit():
     assert projects.Project.from_dict({"name": "old"}).picture_fit == "crop"
     assert projects.Project.from_dict({"picture_fit": "weird"}).picture_fit == "crop"
     assert projects.Project.from_dict({"picture_fit": "pad"}).picture_fit == "pad"
+
+
+def test_a_scenes_first_and_last_frame_survive_a_round_trip_and_a_bad_id_is_dropped(store):
+    scene = projects.Scene.from_dict({"text": "x", "first_frame": "abcdef012345", "last_frame": "not an id"})
+    assert scene.first_frame == "abcdef012345" and scene.last_frame is None
+    assert projects.Scene.from_dict(scene.to_dict() if hasattr(scene, "to_dict") else __import__("dataclasses").asdict(scene)).first_frame == "abcdef012345"
