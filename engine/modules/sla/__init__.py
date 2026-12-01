@@ -5,7 +5,7 @@ LightX2V, Apache-2.0). Mean-pool Q and a smoothed K into blocks, score them with
 and attend only the top share of key blocks per query block. Nothing is trained or loaded.
 
 Two engines: FunUI's Triton kernel, and comfy-kitchen's compiled sol_attn where that package is
-installed (the only engine for the sol-attn method). The vsa and veda methods are not ported yet.
+installed (the only engine for the sol-attn method). Veda (a learned predictor and its own Triton kernel) is a third method. The vsa method is not ported yet.
 """
 
 CONTRACT = 2
@@ -27,7 +27,8 @@ SETTINGS = {
                 "hint": "Speeds up MiniMax H3 with a quality trade-off, and is what the SLA turbo LoRA needs. Needs an NVIDIA card."},
     "method": {"type": "enum", "default": "sla", "label": "Method", "when": _ON,
                "options": [{"value": "sla", "label": "sla: a fixed share"},
-                           {"value": "sol-attn", "label": "sol-attn: adapts per block"}],
+                           {"value": "sol-attn", "label": "sol-attn: adapts per block"},
+                           {"value": "veda", "label": "veda: learned, needs a predictor file"}],
                "hint": "How the parts to skip are chosen."},
     "engine": {"type": "enum", "default": "comfy_kitchen", "label": "Engine", "when": {"enabled": True, "method": "sla"},
                "options": [{"value": "comfy_kitchen", "label": "comfy_kitchen"}, {"value": "triton", "label": "triton"}],
@@ -56,6 +57,8 @@ SETTINGS = {
     "references": {"type": "enum", "default": "off", "label": "Reference pictures", "when": _ON,
                    "options": [{"value": "off", "label": "off"}, {"value": "light", "label": "light"}, {"value": "heavy", "label": "heavy"}],
                    "hint": "off: skipped like the video. light: keeps the most relevant parts. heavy: kept exact, but slow with big references."},
+    "veda_predictor": {"type": "model", "kind": "veda_predictor", "default": "", "label": "Veda predictor", "when": {"enabled": True, "method": "veda"},
+                       "hint": "The predictor file for Veda. Blank takes the text-to-video one when it is there, else the first. It runs at the budget it was trained for, so the sparsity settings do not apply."},
     "tail": {"type": "bool", "default": False, "label": "Keep a summary of skipped parts", "when": {"enabled": True, "method": "sla", "engine": "comfy_kitchen"},
              "hint": "comfy_kitchen engine: also keeps a rough summary of the skipped parts. Off matches the SLA turbo LoRA; untested on H3."},
     "stabilize_motion": {"type": "bool", "default": False, "label": "Stabilize motion", "when": {"enabled": True, "method": "sla", "engine": "triton"},
