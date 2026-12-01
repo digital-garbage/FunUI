@@ -26,20 +26,15 @@ def _png(path, w, h):
     Image.fromarray((np.random.rand(h, w, 3) * 255).astype("uint8")).save(path, format="PNG")
 
 
-def test_the_plan_orders_images_then_clips_then_sound_and_blocks_follow(tmp_path):
+def test_the_plan_orders_images_then_clips_then_sound_and_blocks_follow(tmp_path, monkeypatch):
     _png(tmp_path / "a", 200, 100)
     _png(tmp_path / "b", 64, 64)
     wave = torch.zeros(1, 2, 3200)
     clip = torch.rand(30, 40, 60, 3)
     items = [{"path": tmp_path / "x", "name": "x.wav"}, {"path": tmp_path / "v", "name": "v.mp4"},
              {"path": tmp_path / "a", "name": "a.png"}, {"path": tmp_path / "b", "name": "b.png"}]
-    R.load_audio = lambda p: wave
-    try:
-        got = R.plan(items, 124, 128, 64, "match", load=lambda p, n: clip)
-    finally:
-        del R.load_audio
-        import importlib
-        importlib.reload(R)
+    monkeypatch.setattr(R, "load_audio", lambda p: wave)
+    got = R.plan(items, 124, 128, 64, "match", load=lambda p, n: clip)
     assert [i["type"] for i in got["items"]] == ["image", "image", "audio", "video", "audio"]
     assert [b["kind"] for b in got["blocks"]] == ["image", "image", "video", "audio"]
     video = got["blocks"][2]
@@ -60,7 +55,7 @@ def test_blocks_become_the_dits_reference_blocks():
     out = R.encode_blocks(blocks, lambda f: torch.zeros(1, 8, 2 if f.shape[0] > 1 else 1, 2, 2), lambda w: torch.zeros(1, 6, 2, w.shape[-1] // 800))
     assert [b["kind"] for b in out] == ["image", "video_audio", "audio"]
     assert out[1]["latent_t"] == 2 and out[1]["ref_audio_t"] == 2 and out[2]["ref_audio_t"] == 1
-    assert [b["kind"] for b in R.encode_blocks(blocks, None, None)] == ["image"][:0] + []
+    assert R.encode_blocks(blocks, None, None) == []
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="no ffmpeg")
@@ -156,3 +151,12 @@ def test_a_run_with_reference_roles_encodes_them_and_hands_them_to_the_model(mon
          "seed": 1, "sampling": {"steps": 2}, "size": {"width": 96, "height": 64, "length": 20, "fps": 24}}
     server.run(m, Ctx())
     assert [i["type"] for i in seen["items"]] == ["image", "image"] and len(seen["refs"]) == 2 and seen["refs"][0]["kind"] == "image"
+
+
+def test_a_clips_soundtrack_is_cut_to_the_frames_kept_and_the_store_names_are_sniffed(tmp_path, monkeypatch):
+    monkeypatch.setattr(R, "load_audio", lambda p: torch.zeros(1, 2, 32000 * 60))
+    got = R.plan([{"path": tmp_path / "v", "name": "v.mp4"}], 124, 128, 64, load=lambda p, n: torch.rand(30, 40, 60, 3))
+    assert got["blocks"][0]["sound"].shape[-1] == round(22 * 32000 / 24)
+    _png(tmp_path / "hash", 40, 40)                               # the store names a file by its hash: no suffix to go by
+    assert R.sniff(tmp_path / "hash") == "image"
+    assert R.kind_of("abc", None) is None and R.kind_of("a.png", None) == "image"
