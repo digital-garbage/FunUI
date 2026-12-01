@@ -7,7 +7,7 @@ the run itself live in `server.py`, imported only on the server.
 CONTRACT = 2
 FAMILY = "h3"
 TITLE = "MiniMax H3"
-TRAITS = ("video_stream", "audio_stream", "stages", "shot_prompts", "start_picture", "negative_prompt")
+TRAITS = ("video_stream", "audio_stream", "stages", "shot_prompts", "start_picture", "references", "negative_prompt")
 COMPONENTS = ("denoiser", "text_encoder", "video_vae", "audio_vae")
 OUTPUTS = ("video", "audio")
 # The floor as the model's own card gives it: 50 euler steps on the simple schedule,
