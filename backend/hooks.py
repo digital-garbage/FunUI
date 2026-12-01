@@ -173,6 +173,9 @@ def _make_hook(layer, additions: List[Addition]):
     def hook(_module, args, out):
         x = args[0]
         for a in additions:
+            if hasattr(a, "apply"):                 # a LoHa, LoKr or OFT: it works on the output itself
+                out = a.apply(x, out, layer.bias) if getattr(a, "needs_bias", False) else a.apply(x, out)
+                continue
             down, up = a.tensors(x if x.is_floating_point() else out)
             xin = x.to(down.dtype)
             if conv:

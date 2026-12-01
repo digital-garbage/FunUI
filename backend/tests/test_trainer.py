@@ -175,8 +175,7 @@ def test_a_resume_of_a_run_that_is_gone_says_so_and_a_bad_request_is_refused_by_
     with pytest.raises(T.TrainError, match="saved state is gone"):
         rig.start(request(rig, resume="0123456789ab"))
     for bad, why in [({"steps": 0}, "steps"), ({"rank": 999}, "rank"), ({"optimizer": "Lion"}, "optimizer"), ({"bogus": 1}, "no training setting"),
-                     ({"steps": True}, "steps"), ({"algorithm": "LoKr"}, "LoKr is not available"), ({"swap_blocks": 4}, "system memory"),
-                     ({"resolution": 100}, "multiple of 32")]:
+                     ({"steps": True}, "steps"), ({"resolution": 100}, "multiple of 32")]:
         with pytest.raises(T.TrainError, match=why):
             rig.start(request(rig, **bad))
     r = request(rig)

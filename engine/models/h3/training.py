@@ -21,7 +21,7 @@ from . import sampling as S
 from .server import AUDIO_LATENT_FPS, FPS, H3, TEXT_PRECISIONS, TEXT_WORKING, denoise_working, frame_count
 
 NAME = "MiniMax H3"
-ALGORITHMS = ("LoRA",)
+ALGORITHMS = ("LoRA", "LoHa", "LoKr", "OFT")
 STEP = 32                            # sides are multiples of 32
 BATCH_LIMIT = 1                      # one item a step: picture and sound together are big
 LORA_LAYERS = ("attn.qkv_proj", "attn.out_proj", "mlp.fc1", "mlp.fc2")
@@ -77,7 +77,7 @@ class Training:
     step = STEP
     batch_limit = BATCH_LIMIT
     fps = FPS
-    algorithms = ("LoRA",)
+    algorithms = ALGORITHMS
 
     def __init__(self, ctx, files: dict, weights: str = "stored", say=lambda _t: None):
         self.ctx, self.say = ctx, say
@@ -103,8 +103,8 @@ class Training:
 
     def problems(self, cfg: dict) -> list:
         out = []
-        if cfg.get("algorithm", "LoRA") != "LoRA":
-            out.append(f"{NAME} trains a LoRA; {cfg['algorithm']} is not available for it")
+        if cfg.get("algorithm", "LoRA") not in ALGORITHMS:
+            out.append(f"{NAME} trains {', '.join(ALGORITHMS)}; {cfg['algorithm']} is not available for it")
         if cfg.get("resolution", 512) % STEP:
             out.append(f"the size must be a multiple of {STEP}")
         return out

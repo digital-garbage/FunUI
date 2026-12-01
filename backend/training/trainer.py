@@ -171,8 +171,6 @@ class Trainer:
                 raise TrainError(f"The request has no {part.replace('_', ' ')} file.")
         cfg = settings_of(request.get("settings"))
         problems = []
-        if cfg["swap_blocks"]:
-            problems.append("keeping blocks in system memory is not available on this backend yet: set it to 0")
         problems += Facts(module).problems(cfg)
         if problems:
             raise TrainError("; ".join(problems[:4]))
@@ -398,9 +396,9 @@ class Trainer:
         lora_dtype = L.DTYPES[cfg["lora_dtype"]]
         shapes = [tuple(data[0]["video"].shape), tuple(data[0]["audio"].shape)]
         with adapter.denoiser([torch.Size(shapes[0]), torch.Size(shapes[1])]) as net:
-            lora = L.Lora(adapter.targets(net), cfg["rank"], cfg["rank"], lora_dtype, device, seed)
+            lora = L.make(cfg["algorithm"], adapter.targets(net), cfg["rank"], cfg["rank"], lora_dtype, device, seed)
             try:
-                log.info("LoRA on %d layers, rank %d, %.1fM trainable values", len(lora.names), cfg["rank"], lora.count() / 1e6)
+                log.info("%s on %d layers, rank %d, %.1fM trainable values", cfg["algorithm"], len(lora.names), cfg["rank"], lora.count() / 1e6)
                 optimizer = L.optimizer_for(cfg["optimizer"], lora.parameters(), cfg["learning_rate"])
                 criterion = L.loss_for(cfg["loss"])
                 first = 0
@@ -410,6 +408,13 @@ class Trainer:
                     first = int(resume["step"])
                     log.info("carrying on from step %d", first)
                 hooks = [L.checkpoint_hook()] if cfg["gradient_checkpointing"] else None
+                if cfg["swap_blocks"]:
+                    blocks = adapter.blocks(net)
+                    swap, held = L.swap_hook(blocks, cfg["swap_blocks"], device, bool(cfg["gradient_checkpointing"]))
+                    for i in held:
+                        blocks[i].to("cpu")
+                    hooks = [swap]
+                    log.info("%d blocks wait in system memory and visit the card one at a time", len(held))
                 amp = cfg["training_dtype"] in ("bf16",) and device.type == "cuda"           # on a processor the model runs in float32 as it is
                 dtype = L.DTYPES.get(cfg["training_dtype"], torch.bfloat16)
                 save_every = int(cfg["save_every"])
