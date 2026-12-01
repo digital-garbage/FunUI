@@ -151,7 +151,7 @@ class H3:
             return self.video_vae.encode(x.to(device), device).cpu()
 
     def denoise(self, cond, shapes, seed: int, sigmas: torch.Tensor, stepper, hooks, device, wrap=None, state=None,
-                run_hooks=None, stages=None, note=None, keyframes=None):
+                run_hooks=None, stages=None, note=None, keyframes=None, noise_edit=None):
         """Flow sampling of the packed video+audio latent; returns (video, audio) latents.
 
         `stages` (from the Two stages module): the first steps on a smaller grid, the clean guess enlarged, the rest at
@@ -160,6 +160,8 @@ class H3:
         scale = ms.audio_scale
         gen = torch.manual_seed(seed)
         noise = [torch.randn(s, generator=gen) for s in shapes]          # as ComfyUI does for a video+audio latent
+        if noise_edit is not None:
+            noise = noise_edit(noise)                                    # a module may start the run from another noise (Shot memory)
         text = self.denoiser.preprocess_text_embeds(cond.embeds.to(device=device, dtype=self.denoiser.dtype or torch.float32))
         pins = [{"resolved_frame_index": k["index"], "latent": k["latent"].to(device, dtype=torch.float32)} for k in (keyframes or [])]
         payload = dit.make_payload(keyframes=pins or None, text_token_tags=cond.token_tags.to(device), seed=seed, audio_scale=scale)
@@ -359,7 +361,7 @@ def run(manifest, ctx) -> dict:
     steps = settings["steps"]
     sigmas = hooks.schedule(schedules.SCHEDULES[settings["schedule"]](model.sampling, steps))
     hooks.state.steps = len(sigmas) - 1
-    sample_values = {"stages": None, "prompt": getattr(cond, "embeds", None)}       # Two stages may hand its plan here; the prompt is read-only
+    sample_values = {"stages": None, "noise_edit": None, "prompt": getattr(cond, "embeds", None)}       # Two stages may hand its plan here; the prompt is read-only
     ctx.join("sample", model=model, values=sample_values)
 
     def before(i, sigma, x):
@@ -375,7 +377,8 @@ def run(manifest, ctx) -> dict:
         video, audio = model.denoise(cond, shapes, manifest["seed"], sigmas, steppers.STEPPERS[settings["sampler"]],
                                      hooks.stepper(before, after), ctx.device, wrap=hooks.wrap, state=hooks.state,
                                      run_hooks=hooks, stages=sample_values["stages"],
-                                     note=lambda text: ctx.note("Two stages", text), keyframes=keyframes)
+                                     note=lambda text: ctx.note("Two stages", text), keyframes=keyframes,
+                                     noise_edit=sample_values["noise_edit"])
     ctx.check_cancel()
     ctx.memory.release(names["h3.dit"])
     station = {"video_decoder": None, "video_decoder_part": None}      # a module may pick another decoder here
