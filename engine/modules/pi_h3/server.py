@@ -74,6 +74,33 @@ def install(run, adapter, denoiser, strength, sound):
     return len(replaced), len(adapter.lora)
 
 
+def install_head(run, adapter, denoiser) -> None:
+    """A DWD file: the last step's final hidden states go through its pixel head, and those pixels are the picture (the video VAE is skipped)."""
+    from . import dwd
+    head = dwd.Head(adapter.dwd, 1e-5).load(adapter.dwd).eval().requires_grad_(False)
+    state = run.hooks.state
+    state.dwd = True
+    last = len(denoiser.blocks) - 1
+
+    def hook(i, x, inner):
+        h = inner(x)
+        if state.probing or state.step < state.steps - 1:
+            return h
+        bs = getattr(denoiser, "block_state", None)
+        if bs is None:
+            raise ValueError("pi-H3 DWD: the denoiser did not hand over its block state.")
+        device = h.device
+        head.to(device)
+        try:
+            with torch.no_grad():
+                state.pixels = head.decode(h, bs["t_emb"], bs["mod_segments"], bs["layout"]).cpu()
+        finally:
+            head.to("cpu")
+        return h
+
+    run.hooks.add("block", lambda inner, i, x: hook(i, x, inner), block=last)
+
+
 def sample(run) -> None:
     s = run.settings
     sha = s.get("adapter") or ""
@@ -81,9 +108,6 @@ def sample(run) -> None:
         raise ValueError("pi-H3: no adapter file is picked. Put one in the pi_h3 folder and pick it.")
     path = Path(run.ctx.model_file(sha))
     adapter = parsed(path, path.name)
-    if adapter.dwd:
-        raise ValueError(f"{path.name} is a DWD adapter: its last step writes the pixels itself, which needs a pixel head this version does not have. "
-                         "Pick a pi-H3 file that is not DWD.")
     steps = int(s["steps"]) if str(s.get("steps", "auto")) in ("2", "4") else adapter.steps
     if steps not in ad.MAX_RAW_T:
         raise ValueError(f"{path.name}: the steps cannot be told from the file name; choose 2 or 4.")
@@ -92,6 +116,8 @@ def sample(run) -> None:
     strength = min(max(float(s.get("strength", 1.0)), 0.0), 1.0)
     sound = min(max(float(s.get("sound_strength", 1.0)), 0.0), 1.0)
     full, pairs = install(run, adapter, denoiser, strength, sound)
+    if adapter.dwd:
+        install_head(run, adapter, denoiser)
 
     own = copy.copy(run.model.sampling)
     own.shift, own.audio_shift = ad.SHIFT_VIDEO, ad.SHIFT_AUDIO

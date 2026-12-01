@@ -79,7 +79,7 @@ def test_run_takes_size_and_length_from_the_manifest(monkeypatch):
             seen["shapes"], seen["steps"] = shapes, len(sigmas) - 1
             return torch.zeros(shapes[0]), torch.zeros(shapes[1])
 
-        def decode(self, video, audio, decoder=None):
+        def decode(self, video, audio, decoder=None, pixels=None):
             return torch.zeros(22, 64, 96, 3), torch.zeros(2, 100)
 
     class Ctx:
@@ -140,7 +140,7 @@ def test_a_second_pass_resamples_the_clip_and_samples_again(monkeypatch):
             calls.append((tuple(shapes[0]), seed, len(sigmas) - 1, kw.get("start") is not None))
             return torch.zeros(shapes[0]), torch.zeros(shapes[1])
 
-        def decode(self, video, audio, decoder=None):
+        def decode(self, video, audio, decoder=None, pixels=None):
             calls.append(("decode", tuple(video.shape)))
             return torch.zeros(22, 64, 96, 3), torch.zeros(2, 100)
 
@@ -234,7 +234,7 @@ def test_a_schedule_hook_a_module_adds_at_the_sample_station_bends_the_run(monke
             seen["sigmas"] = sigmas
             return torch.zeros(shapes[0]), torch.zeros(shapes[1])
 
-        def decode(self, video, audio, decoder=None):
+        def decode(self, video, audio, decoder=None, pixels=None):
             return torch.zeros(22, 64, 96, 3), torch.zeros(2, 100)
 
     class Ctx:
@@ -284,7 +284,7 @@ def test_full_control_lets_a_run_past_the_guards_it_would_otherwise_refuse(monke
         def denoise(self, cond, shapes, seed, sigmas, stepper, hooks, device, **kw):
             return torch.zeros(shapes[0]), torch.zeros(shapes[1])
 
-        def decode(self, video, audio, decoder=None):
+        def decode(self, video, audio, decoder=None, pixels=None):
             return torch.zeros(22, 64, 96, 3), torch.zeros(2, 100)
 
     class Ctx:
