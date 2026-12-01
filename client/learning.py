@@ -141,7 +141,7 @@ def prepare(manifest: dict, titles: Optional[Dict[str, str]] = None) -> tuple:
             continue
         notes.extend(f"{title}: {n}" for n in run.notes)
         learned[module_id] = got
-        if handle is not None:
+        if handle is not None and getattr(part, "KIND", None):
             pending["kinds"][module_id] = (part.KIND, dict(capture or {}), {"keep": getattr(part, "KEEP", taste.MAX_ROWS), "mixed": bool(getattr(part, "MIXED", False)), "only": getattr(part, "ONLY", None)})
     if learned:
         out["learned"] = learned
@@ -160,6 +160,13 @@ def finish(job_id: str, pending: Optional[dict], job: dict) -> None:
                     remember_cond(pending["prompt"], decode_array(cond))
                 except (KeyError, ValueError, OSError) as exc:
                     log.warning("could not keep the pooled prompt: %s", exc)
+        for module_id, entries in (job.get("captures") or {}).items():
+            part = client_part(module_id)
+            if part is not None and hasattr(part, "received") and isinstance(entries, dict):
+                try:
+                    part.received(job_id, {n: decode_array(e) for n, e in entries.items()})        # a module that keeps its result apart from the ratings
+                except (KeyError, ValueError, TypeError, OSError) as exc:
+                    log.warning("result of %s unreadable: %s", module_id, exc)
         if not pending.get("key"):
             return
         for module_id, (kind, rows, how) in pending["kinds"].items():

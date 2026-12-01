@@ -11,7 +11,7 @@ from pathlib import Path
 from backend import modules
 
 UI = Path(__file__).resolve().parents[2] / "app" / "ui"
-LOCAL = ("render", "taste", "refsheet", "interpolate", "training_lora", "block_influence")                       # served by the client itself
+LOCAL = ("render", "taste", "refsheet", "interpolate", "training_lora", "block_influence", "phrase_probe")                       # served by the client itself
 
 NOT_YET = {
 }
