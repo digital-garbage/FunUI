@@ -66,6 +66,13 @@ TEXT_PRECISIONS = ("fp32", "bf16", "fp16")
 MXFP8_FAMILIES = ("h3", "h3_image")
 
 
+def provider_choices(kind: str, caps: dict) -> List[str]:
+    """What the backend offers for the attention or the compute precision, its baseline first (a single choice is no choice)."""
+    offered = list((caps.get("providers") or {}).get(kind) or [])
+    base = compiler.BASELINE_PROVIDERS[kind]
+    return [base] + [o for o in offered if o != base] if base in offered else offered
+
+
 def weight_choices(family: str, caps: dict) -> List[str]:
     offered = (caps.get("providers") or {}).get("weights") or ["stored"]
     return [w for w in offered if w == "stored" or family in MXFP8_FAMILIES]
@@ -151,9 +158,13 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
     model_inputs = {"family": family, **files}
     if len(weight_choices(family, caps)) > 1:
         model_inputs["weights"] = "stored"
+    for kind in ("attention", "precision"):
+        if len(provider_choices(kind, caps)) > 1:
+            model_inputs[kind] = provider_choices(kind, caps)[0]
     old_model = keep.get("model") or {}
     if old_model.get("family") == family:
         model_inputs.update({k: old_model.get(k, v) for k, v in files.items()})
+        model_inputs.update({k: old_model[k] for k in ("attention", "precision") if k in model_inputs and old_model.get(k) in provider_choices(k, caps)})
         if "weights" in model_inputs and old_model.get("weights") in weight_choices(family, caps):
             model_inputs["weights"] = old_model["weights"]
 
@@ -237,8 +248,12 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
                                  tooltip=f"The {part.replace('_', ' ')} file, from the backend's model folders."))
         if model is not None and len(weight_choices(family, caps)) > 1:
             widgets.append(combo("weights", weight_choices(family, caps), required=False,
-                                 tooltip="int8: the big layers are stored as int8 with rotation, about half the memory. mxfp8: the middle blocks run in FP8 on the "
+                                 tooltip="int8: the big layers are stored as int8 with rotation, about half the memory. fp8: the same layers as plain float8, also about half. mxfp8: the middle blocks run in FP8 on the "
                                          "tensor cores of a Blackwell card (about twice as fast there). Both approximate the file; stored keeps it exact."))
+        for kind, words in (("attention", "How attention is computed. sdpa is PyTorch's own and always right; sage and flash are faster where installed, with small differences."),
+                            ("precision", "The numbers the model computes in. bf16 is the usual choice; fp16 can be a little more exact on cards without bf16; fp32 is slow and large.")):
+            if model is not None and len(provider_choices(kind, caps)) > 1:
+                widgets.append(combo(kind, provider_choices(kind, caps), required=False, tooltip=words))
         title = "Model"
     elif node == PROMPT:
         widgets = [{"name": "text", "type": "STRING", "multiline": True, "default": "", "required": True}]
@@ -368,7 +383,9 @@ def project_of(slots: List[dict], caps: dict) -> dict:
             if hit and hit.get("sha256"):
                 files[part] = {"name": name, "sha256": hit["sha256"]}
     sampling = {k: g[k] for k in ("steps", "sampler", "schedule", "cfg") if k in g}
+    providers = {k: m[k] for k in ("attention", "precision") if m.get(k) in provider_choices(k, caps)}
     return {
+        **({"providers": providers} if providers else {}),
         "model": {"family": family, "mode": "baseline", "files": files,
                   **({"text_precision": g["text_precision"]} if g.get("text_precision") else {}),
                   **({"weights": m["weights"]} if m.get("weights") in weight_choices(family or "", caps) else {})},

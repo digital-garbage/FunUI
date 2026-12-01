@@ -1,0 +1,84 @@
+"""The attention functions a backend can run for a model: PyTorch's own, and SageAttention or FlashAttention where they are installed.
+
+Each takes q, k, v as [batch, heads, tokens, head_dim] and gives the same layout back, so a model's attention hook can wrap any
+of them. A function that cannot take a call (a type it was not made for, a head size it does not do) hands it to PyTorch's.
+"""
+
+import importlib.util
+import logging
+
+import torch
+import torch.nn.functional as F
+
+log = logging.getLogger(__name__)
+SDPA = "sdpa"
+HALF = (torch.float16, torch.bfloat16)
+
+
+def _present(name: str) -> bool:
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def available(device: torch.device) -> list:
+    """The attention providers this machine can run, PyTorch's first."""
+    names = [SDPA]
+    if device.type == "cuda" and torch.cuda.is_available() and torch.cuda.get_device_capability(device)[0] >= 8:      # Ampere or newer
+        if _present("sageattention"):
+            names.append("sage")
+        if _present("flash_attn"):
+            names.append("flash")
+    return names
+
+
+def sdpa(q, k, v, info=None):
+    return F.scaled_dot_product_attention(q, k, v)
+
+
+def _plain(q, k, v) -> bool:
+    """A call only PyTorch's attention takes: mixed or wide types, a tensor off the card, or a head size the kernels do not do."""
+    return not (q.dtype in HALF and q.dtype == k.dtype == v.dtype and q.is_cuda and q.shape[-1] % 8 == 0)
+
+
+_failed = set()
+
+
+def _guarded(name, fast):
+    """`fast` for the calls it can take; PyTorch's for the rest, and for good once the kernel has failed (said once in the log)."""
+    def run(q, k, v, info=None):
+        if name in _failed or _plain(q, k, v):
+            return sdpa(q, k, v)
+        try:
+            return fast(q, k, v)
+        except Exception as exc:                          # noqa: BLE001 -- a kernel this card or build cannot run costs speed, not the run
+            _failed.add(name)
+            log.warning("%s attention failed (%s: %s); PyTorch's attention from here on", name, type(exc).__name__, exc)
+            return sdpa(q, k, v)
+    return run
+
+
+def _sage_call(q, k, v):
+    from sageattention import sageattn
+    if q.shape[-1] not in (64, 96, 128):
+        return sdpa(q, k, v)
+    return sageattn(q, k, v, tensor_layout="HND", is_causal=False)
+
+
+def _flash_call(q, k, v):
+    from flash_attn import flash_attn_func
+    if q.shape[-1] > 256:
+        return sdpa(q, k, v)
+    return flash_attn_func(q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2)).transpose(1, 2)
+
+
+_sage, _flash = _guarded("sage", _sage_call), _guarded("flash", _flash_call)
+
+
+FUNCTIONS = {SDPA: sdpa, "sage": _sage, "flash": _flash}
+
+
+def function(name: str):
+    """The attention function of a provider; PyTorch's for a name this build does not know."""
+    return FUNCTIONS.get(name or SDPA, sdpa)

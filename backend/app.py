@@ -25,6 +25,7 @@ from aiohttp import WSMsgType, web
 
 from shared import manifest as manifest_mod
 
+from . import attention
 from .assets import MAX_CHUNK, AssetError
 from .jobs import Paused, Queue
 from .modules import UNAVAILABLE
@@ -226,8 +227,8 @@ class Server:
             "modules": sorted(self.runner.modules),
             "module_decls": {m: d.to_public() for m, (d, _pkg) in sorted(self.runner.modules.items())},
             "modules_unavailable": dict(sorted(UNAVAILABLE.items())),
-            "providers": {"attention": ["sdpa"], "engine": ["native"], "precision": ["bf16", "fp16", "fp32"],
-                          "weights": ["stored", "int8"] + (["mxfp8"] if mxfp8_fast(self.runner.device) else [])},
+            "providers": {"attention": attention.available(self.runner.device), "engine": ["native"], "precision": ["bf16", "fp16", "fp32"],
+                          "weights": ["stored", "int8", "fp8"] + (["mxfp8"] if mxfp8_fast(self.runner.device) else [])},
             "models": self.library.listing(),
             "training": {f: {"title": m["title"], "step": m["step"], "algorithms": m["algorithms"]} for f, m in self.trainer.info()["families"].items()},
         })

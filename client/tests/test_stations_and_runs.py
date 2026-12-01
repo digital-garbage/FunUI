@@ -174,6 +174,18 @@ def test_mxfp8_is_offered_only_where_the_backend_runs_it():
     assert "weights" not in stations.slots_for("sd15", fast)[0]["inputs"]
 
 
+def test_attention_and_precision_are_offered_when_the_backend_has_a_choice_and_ride_in_the_providers():
+    files = [{"name": n, "kind": k, "sha256": c * 64} for n, k, c in (("dit", "denoiser", "b"), ("te", "text_encoder", "c"), ("vv", "vae", "d"))]
+    caps = dict(CAPS, models=CAPS["models"] + files, providers={"attention": ["sdpa", "sage"], "precision": ["bf16", "fp16"]})
+    slots = stations.slots_for("h3", caps)
+    assert slots[0]["inputs"]["attention"] == "sdpa" and slots[0]["inputs"]["precision"] == "bf16"
+    slots, _ = stations.apply_inputs(slots, {"prompt": {"text": "x"}, "model": {"attention": "sage", "precision": "fp16"}})
+    plan = stations.plan(slots, caps)
+    assert plan["prompt"]["providers"]["attention"] == "sage" and plan["prompt"]["providers"]["precision"] == "fp16"
+    only = dict(caps, providers={"attention": ["sdpa"], "precision": ["bf16"]})
+    assert "attention" not in stations.slots_for("h3", only)[0]["inputs"]
+
+
 def test_the_prompt_enhancer_joins_at_prepare_only_when_switched_on():
     from shared.contract import read, validate
     import engine.modules.prompt_enhancer as pe
