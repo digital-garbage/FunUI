@@ -1,0 +1,93 @@
+"""Post look and watermark: the finishing touches on the finished video.
+
+Ported from v5 (Engine > Post). Every one is off (or neutral) by default. The look (contrast, brightness, saturation, edge smoothing)
+is applied to the decoded frames before they are saved; contrast and brightness are measured ONCE on a sample of the whole clip and
+applied as one fixed curve (a per-frame auto-level would pump and flicker). The watermark (a text or a picture in one corner) runs last,
+so nothing before it can touch the mark. It appears in the saved file only, not in the Preview.
+"""
+
+CONTRACT = 2
+ID = "output_save"
+TITLE = "Post look and watermark"
+SIDE = "both"
+STATION = "post"
+MOUNT = "settings.general"
+CATEGORY = "post"
+STATUS = "proven"
+REQUIRES = ["video_stream"]
+HOOKS = []
+
+SETTINGS = {
+    "smoothing": {
+        "type": "enum", "default": "off",
+        "options": [{"value": "off", "label": "Off"}, {"value": "light", "label": "Light"}, {"value": "strong", "label": "Strong"}],
+        "label": "Smooth jagged edges",
+        "hint": "Smooths jagged edges by softening only high-contrast ones. Slower on a CPU for 4K clips.",
+    },
+    "auto_contrast": {
+        "type": "bool", "default": False,
+        "label": "Auto contrast",
+        "hint": "Stretches the darkest and brightest levels toward black and white, by at most 15% each. Measured once over the clip, so it never flickers.",
+    },
+    "auto_brightness": {
+        "type": "bool", "default": False,
+        "label": "Auto brightness",
+        "hint": "Moves the midtones toward a middle level, within a mild range. Measured once over the clip.",
+    },
+    "saturation": {
+        "type": "float", "default": 1.0, "min": 0.5, "max": 1.5, "step": 0.05, "ui": "slider",
+        "label": "Colour strength",
+        "hint": "1 leaves the colours as they are; below 1 mutes them, above 1 makes them stronger.",
+    },
+    "watermark": {
+        "type": "enum", "default": "off",
+        "options": [{"value": "off", "label": "Off"}, {"value": "text", "label": "Text"}, {"value": "picture", "label": "Picture"}],
+        "label": "Watermark",
+        "hint": "Adds a text or a picture from the media bin in one corner of the finished video. It appears in the saved file only, not in the Preview.",
+    },
+    "watermark_text": {
+        "type": "text", "default": "", "label": "Watermark text", "when": {"watermark": "text"},
+        "hint": "The words to show. They are scaled to the width below, whatever their length.",
+    },
+    "watermark_colour": {
+        "type": "color", "default": "#ffffff", "label": "Text colour", "when": {"watermark": "text"},
+        "hint": "The colour of the text.",
+    },
+    "watermark_picture": {
+        "type": "path", "default": "", "label": "Watermark picture", "when": {"watermark": "picture"},
+        "hint": "A picture file on this computer. A transparent PNG keeps its transparency.",
+    },
+    "watermark_corner": {
+        "type": "enum", "default": "bottom-right", "label": "Corner", "when": {"watermark": ["text", "picture"]},
+        "options": [{"value": "top-left", "label": "Top left"}, {"value": "top-right", "label": "Top right"},
+                    {"value": "bottom-left", "label": "Bottom left"}, {"value": "bottom-right", "label": "Bottom right"}],
+        "hint": "Which corner of the video the mark sits in.",
+    },
+    "watermark_opacity": {
+        "type": "float", "default": 0.6, "min": 0.05, "max": 1.0, "step": 0.05, "ui": "slider", "label": "Opacity", "when": {"watermark": ["text", "picture"]},
+        "hint": "1 is solid, lower lets the video show through.",
+    },
+    "watermark_size": {
+        "type": "float", "default": 18.0, "min": 5.0, "max": 60.0, "step": 1.0, "ui": "slider", "label": "Width", "unit": "% of the video's width",
+        "when": {"watermark": ["text", "picture"]},
+        "hint": "How wide the mark is. It never takes more than half the video's height.",
+    },
+    "watermark_margin": {
+        "type": "float", "default": 2.0, "min": 0.0, "max": 20.0, "step": 0.5, "ui": "slider", "label": "Distance from the edge", "unit": "% of the video's width",
+        "when": {"watermark": ["text", "picture"]},
+        "hint": "How far the mark stays from the edges. The outline is kept inside it.",
+    },
+    "watermark_outline": {
+        "type": "float", "default": 0.0, "min": 0.0, "max": 20.0, "step": 0.5, "ui": "slider", "label": "Outline size", "unit": "% of the mark's height",
+        "when": {"watermark": ["text", "picture"]},
+        "hint": "0 draws no outline. For a picture the outline follows its shape, so it suits a transparent PNG.",
+    },
+    "watermark_outline_colour": {
+        "type": "color", "default": "#000000", "label": "Outline colour", "when": {"watermark": ["text", "picture"]},
+        "hint": "The colour of the outline.",
+    },
+    "watermark_outline_opacity": {
+        "type": "float", "default": 1.0, "min": 0.05, "max": 1.0, "step": 0.05, "ui": "slider", "label": "Outline opacity", "when": {"watermark": ["text", "picture"]},
+        "hint": "1 is solid, lower lets the video show through the outline. Only used when the outline size is above 0.",
+    },
+}

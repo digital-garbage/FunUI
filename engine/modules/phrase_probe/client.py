@@ -1,4 +1,4 @@
-"""Phrase probe on this computer: whether recording is on for the run being sent, and where the latest result is kept."""
+"""Phrase probe on this computer: where the latest result is kept (the module is on when it is in the run)."""
 
 import json
 import time
@@ -11,31 +11,11 @@ def _dir():
     return taste.ROOT.parent
 
 
-def switch_file():
-    return _dir() / "phrase_probe.enabled"
-
-
 def latest_file():
     return _dir() / "phrase_probe.latest.json"
 
 
-def enabled() -> bool:
-    try:
-        return switch_file().read_text().strip() == "1"
-    except OSError:
-        return False
-
-
-def set_enabled(on: bool) -> bool:
-    path = switch_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("1" if on else "0")
-    return bool(on)
-
-
 def prepare(run):
-    if not enabled():
-        raise LookupError("recording is off")
     return {"record": True}, {}
 
 

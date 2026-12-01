@@ -14,19 +14,10 @@ def register(table, base: str) -> None:
     def state(problem=None):
         part = _part()
         latest = part.latest()
-        return {"enabled": part.enabled(), "problem": problem, "latest": latest, "peaks": part.peaks(latest)}
+        return {"problem": problem, "latest": latest, "peaks": part.peaks(latest)}
 
     @table.get(base + "/status")
     async def _status(_req):
-        return web.json_response(state())
-
-    @table.post(base + "/enabled")
-    async def _enabled(req):
-        try:
-            body = await req.json()
-        except Exception:                                   # noqa: BLE001
-            body = {}
-        _part().set_enabled(isinstance(body, dict) and body.get("enabled") is True)
         return web.json_response(state())
 
     @table.post(base + "/clear")
