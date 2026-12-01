@@ -133,6 +133,8 @@ def main(argv=None):
     stop = threading.Event()
     threading.Thread(target=server.library.hash_all, args=(stop,), daemon=True, name="funui-hash").start()
     server.queue.start()
+    for aid in server.install_wanted_addons():
+        print(f"Installing the add-on {aid} in the background; the server restarts once when it is in.", flush=True)
     where = a.address or f"{a.host}:{a.port}"
     scheme = "https" if a.address else "http"
     print(f"FunUI server {BACKEND_VERSION} on {a.host}:{a.port}, device {server.runner.device}.", flush=True)

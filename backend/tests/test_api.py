@@ -424,3 +424,17 @@ def test_addons_are_listed_and_a_wrong_request_is_refused(tmp_path, monkeypatch)
         worse = await client.post("/api/addons", json={"id": 3})
         assert worse.status == 400
     run(srv, body)
+
+
+def test_a_switched_on_addon_that_is_missing_is_installed_at_start(tmp_path, monkeypatch):
+    from core import addons
+    fake = {"id": "fake", "title": "Fake", "hint": "", "requires": ("nothing",), "modules": ("no_such_module_xyz",), "offered": lambda: True}
+    skipped = {"id": "done", "title": "Done", "hint": "", "requires": (), "modules": ("os",), "offered": lambda: True}
+    broke = {"id": "broke", "title": "Broke", "hint": "", "requires": ("x",), "modules": ("no_such_module_xyz",), "offered": lambda: True}
+    monkeypatch.setattr(addons, "ADDONS", [fake, skipped, broke])
+    monkeypatch.setattr(addons, "_BY_ID", {a["id"]: a for a in (fake, skipped, broke)})
+    monkeypatch.setattr(addons, "_read", lambda: {"wanted": ["fake", "done", "broke"], "failed": {"broke": "it failed before"}})
+    server = make(tmp_path / "srv")
+    started = []
+    monkeypatch.setattr(server, "_install_addon", started.append)
+    assert server.install_wanted_addons() == ["fake"] and started == ["fake"]      # a failed one waits for its switch to be flipped again
