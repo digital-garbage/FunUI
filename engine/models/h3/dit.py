@@ -723,6 +723,8 @@ class MiniMaxH3Model(nn.Module):
         rope = rope_rotation(self.rope_freqs(layout.position_ids, h.device), h.dtype)
         for i, blk in enumerate(self.blocks):
             info = {"heads": blk.attn.heads, "head_dim": blk.attn.head_dim, "block_index": i, "layout": layout}
+            if block:                                         # a block hook that rebuilds the block itself (Shadow negative) needs what the block was given
+                self.block_state = {"t_emb": t_emb, "mod_segments": mod_segments, "rope": rope, "attend": attend, "info": info, "layout": layout}
             if not block:
                 h = blk(h, t_emb, mod_segments, rope, attend, info)
                 continue
