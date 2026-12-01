@@ -363,6 +363,27 @@ def to_int8_rot(model: nn.Module, names, group: int = 256, device=None):
     return done, odd
 
 
+class GGUFLinear(nn.Module):
+    """A Linear whose weight stays in a GGUF file's quantized blocks and is unpacked, one call at a time, while it is used
+    (as ComfyUI-GGUF does): the model keeps the size of its file, in exchange for some speed."""
+
+    def __init__(self, in_features: int, out_features: int, bias: bool, kind: str, row_bytes: int,
+                 bias_dtype=torch.float32, device=None):
+        super().__init__()
+        self.in_features, self.out_features, self.kind = in_features, out_features, kind
+        self.register_buffer("weight", torch.empty(out_features, row_bytes, dtype=torch.uint8, device=device))
+        self.bias = nn.Parameter(torch.empty(out_features, dtype=bias_dtype, device=device), requires_grad=False) if bias else None
+
+    def dequantized(self, dtype=torch.bfloat16) -> torch.Tensor:
+        from .gguf_dequant import unpack
+        return unpack(self.weight, self.kind, self.out_features, self.in_features, dtype)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        dtype = x.dtype if x.dtype in (torch.bfloat16, torch.float16, torch.float32) else torch.float32
+        h = x.to(dtype)
+        return F.linear(h, self.dequantized(dtype), None if self.bias is None else self.bias.to(dtype)).to(x.dtype)
+
+
 def _parent(model: nn.Module, path: str):
     *head, last = path.split(".")
     for piece in head:
@@ -382,6 +403,26 @@ def install_quantized(model: nn.Module, state: Dict[str, torch.Tensor], device=N
     `device` (default: where the old one was, so a model built on the meta device stays empty until loaded).
     """
     out = dict(state)
+    for key in [k for k in state if k.endswith(".gguf_type")]:
+        layer = key[: -len(".gguf_type")]
+        from .gguf_dequant import LAYOUT, unpack
+        from .gguf_weights import kind_name
+        import gguf
+        kind = kind_name(gguf.GGMLQuantizationType(int(out.pop(key))))
+        packed = out[f"{layer}.weight"]
+        try:
+            parent, name = _parent(model, layer)
+            old = getattr(parent, name)
+        except AttributeError:
+            old = None
+        cols = LAYOUT[kind][0] * (packed.shape[1] // LAYOUT[kind][1])
+        where = device if device is not None else next(iter(old.parameters()), torch.empty(0)).device if old is not None else None
+        if isinstance(old, nn.Linear) and old.in_features == cols and old.out_features == packed.shape[0]:
+            new = GGUFLinear(cols, packed.shape[0], old.bias is not None, kind, packed.shape[1],
+                             bias_dtype=old.bias.dtype if old.bias is not None else torch.float32, device=where)
+            setattr(parent, name, new)
+        else:                                                  # a layer that is not a plain Linear: widen it here
+            out[f"{layer}.weight"] = unpack(packed, kind, packed.shape[0], cols)
     for key in [k for k in state if k.endswith(".comfy_quant")]:
         layer = key[: -len(".comfy_quant")]
         tag = read_tag(out.pop(key))
