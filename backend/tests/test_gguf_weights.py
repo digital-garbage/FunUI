@@ -84,3 +84,13 @@ def test_quantized_layers_stay_packed_and_give_the_unpacked_answer(tmp_path, kin
     # a layer answers as a plain Linear on its unpacked weight
     x = torch.randn(1, 5, layers[0].in_features)
     assert torch.allclose(layers[0](x), torch.nn.functional.linear(x, layers[0].dequantized(torch.float32)) + (0 if layers[0].bias is None else layers[0].bias.float()), atol=1e-2)
+
+
+def test_a_quantized_table_with_no_weight_suffix_is_widened_not_packed(tmp_path):
+    g = np.random.default_rng(2)
+    quant = gguf.quants.quantize(g.standard_normal((6, 64)).astype(np.float32), gguf.GGMLQuantizationType.Q8_0)
+    path = tmp_path / "curve-Q8_0.gguf"
+    write(path, {"adaln_basis": (quant, gguf.GGMLQuantizationType.Q8_0), "blocks.0.mlp.weight": (quant, gguf.GGMLQuantizationType.Q8_0)})
+    sd = gguf_weights.load(path, packed=True)
+    assert sd["adaln_t_table"].shape == (6, 64) and sd["adaln_t_table"].dtype == torch.bfloat16      # a plain tensor, not bytes with a marker
+    assert "adaln_t_table.gguf_type" not in sd and "blocks.0.mlp.gguf_type" in sd                     # a layer's weight is still packed

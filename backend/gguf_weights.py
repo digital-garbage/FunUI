@@ -16,6 +16,9 @@ import torch
 MAGIC = b"GGUF"
 STRIP = ("model.diffusion_model.", "diffusion_model.")        # the names some converters put in front
 WIDE = torch.bfloat16
+# A name a converter gave a table of the model under another word: the model's own name is used. ASSUMED from the model's curve-form
+# checkpoints ("a small shared basis of the time-embedding curve" is its adaln_t_table); the load says plainly if the shape does not fit.
+RENAMED = {"adaln_basis": "adaln_t_table"}
 
 
 class GGUFError(ValueError):
@@ -44,8 +47,9 @@ def _reader(path):
 def _key(name: str) -> str:
     for p in STRIP:
         if name.startswith(p):
-            return name[len(p):]
-    return name
+            name = name[len(p):]
+            break
+    return RENAMED.get(name, name)
 
 
 def _shape(tensor):
@@ -75,7 +79,7 @@ def load(path, prefix: str = "", keys=None, packed: bool = False) -> dict:
         if not key.startswith(prefix) or (wanted is not None and key not in wanted):
             continue
         kind = tensor.tensor_type
-        if packed and kind_name(kind) in gguf_dequant.LAYOUT and len(tensor.shape) == 2:
+        if packed and key.endswith(".weight") and kind_name(kind) in gguf_dequant.LAYOUT and len(tensor.shape) == 2:       # only a layer's weight stays packed: a bare table such as adaln_basis is widened
             rows = int(tensor.shape[1])
             with warnings.catch_warnings():                              # the file's map is read only; nothing writes to it
                 warnings.simplefilter("ignore")
