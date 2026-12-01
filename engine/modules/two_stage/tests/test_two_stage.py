@@ -100,6 +100,8 @@ def test_h3_runs_both_stages_as_one_run():
     m, hooks = h3_model(), RunHooks()
     steps_seen = []
     hooks.add("step_after", lambda i, x, d: steps_seen.append((hooks.state.step, i)))
+    stage_seen = []
+    hooks.add("step_before", lambda i, *a: stage_seen.append(hooks.additions.current))      # a LoRA set for one stage rides on this
     shapes = [torch.Size([1, 24, 2, 8, 12]), torch.Size([1, 32, 2, 5])]
     cond = types.SimpleNamespace(embeds=torch.zeros(1, 4, 8), token_tags=torch.zeros(1, 4, dtype=torch.long))
     notes = []
@@ -112,6 +114,7 @@ def test_h3_runs_both_stages_as_one_run():
     assert sizes == [(4, 6), (4, 6), (8, 12), (8, 12)]
     assert [i for _s, i in steps_seen] == [0, 1, 2, 3] and hooks.state.steps == 4
     assert any("latent 4x6 instead of 8x12" in n for n in notes)
+    assert stage_seen == [1, 1, 2, 2] and hooks.additions.current is None
     m2 = h3_model()                       # too few steps: one plain run, and the Log says why
     m2.denoise(cond, shapes, 1, torch.linspace(1, 0, 3), steppers.euler, hooks.stepper(), torch.device("cpu"),
                stages=Stages({"steps": 5, "refine_steps": 1, "finish_first": True}, notes.append), note=notes.append)

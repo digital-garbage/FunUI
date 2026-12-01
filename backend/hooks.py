@@ -132,6 +132,7 @@ class Addition:
     up: torch.Tensor
     scale: float
     rows: Optional[tuple] = None           # (start, length)
+    stage: Optional[int] = None            # None: always. 1 or 2: only while that stage of Two stages runs
     cache: Dict[Any, tuple] = field(default_factory=dict)
 
     def tensors(self, like: torch.Tensor):
@@ -151,11 +152,12 @@ class WeightAdditions:
     def __init__(self):
         self.by_layer: Dict[torch.nn.Module, List[Addition]] = {}
         self.handles = []
+        self.current: Optional[int] = None     # the stage of Two stages that is running (1 or 2); None for a plain run
 
     def add(self, layer: torch.nn.Module, addition: Addition) -> None:
         if layer not in self.by_layer:
             self.by_layer[layer] = []
-            self.handles.append(layer.register_forward_hook(_make_hook(layer, self.by_layer[layer])))
+            self.handles.append(layer.register_forward_hook(_make_hook(layer, self.by_layer[layer], self)))
         self.by_layer[layer].append(addition)
 
     def __len__(self) -> int:
@@ -168,12 +170,15 @@ class WeightAdditions:
         self.by_layer.clear()
 
 
-def _make_hook(layer, additions: List[Addition]):
+def _make_hook(layer, additions: List[Addition], owner=None):
     conv = isinstance(layer, torch.nn.modules.conv._ConvNd)
 
     def hook(_module, args, out):
         x = args[0]
         for a in additions:
+            only = getattr(a, "stage", None)
+            if only is not None and (owner is None or owner.current != only):
+                continue                                  # meant for the other stage of Two stages (or for a staged run only)
             if hasattr(a, "apply"):                 # a LoHa, LoKr or OFT: it works on the output itself
                 out = a.apply(x, out, layer.bias) if getattr(a, "needs_bias", False) else a.apply(x, out)
                 continue
