@@ -438,3 +438,31 @@ def test_a_switched_on_addon_that_is_missing_is_installed_at_start(tmp_path, mon
     started = []
     monkeypatch.setattr(server, "_install_addon", started.append)
     assert server.install_wanted_addons() == ["fake"] and started == ["fake"]      # a failed one waits for its switch to be flipped again
+
+
+def test_a_model_file_is_told_by_its_header_not_its_folder(tmp_path):
+    import struct
+    import json
+    from pathlib import Path
+    from backend import identify
+
+    def write(name, tensors):
+        head = {k: {"dtype": "F16", "shape": shape, "data_offsets": [0, 0]} for k, shape in tensors.items()}
+        raw = json.dumps(head).encode()
+        path = tmp_path / name
+        path.write_bytes(struct.pack("<Q", len(raw)) + raw)
+        return path
+    sd15 = write("sd.safetensors", {"model.diffusion_model.input_blocks.0.0.weight": [1], "first_stage_model.decoder.conv_in.weight": [1], "cond_stage_model.transformer.x": [1]})
+    assert identify.fits(sd15, "checkpoint") == ["sd15:denoiser"]
+    other = write("other.safetensors", {"some.weight": [1]})
+    assert identify.fits(other, "checkpoint") == [] and identify.fits(other, "text_encoder") == []
+    te = write("te.safetensors", {"model.embed_tokens.weight": [1]})
+    assert identify.fits(te, "text_encoder") == ["h3:text_encoder", "h3_image:text_encoder"]
+    assert identify.fits(Path(tmp_path / "missing.safetensors"), "vae") is None            # unreadable: not told, not refused
+
+
+def test_readiness_rows_are_real_checks():
+    from backend import readiness
+    rows = readiness.collect()
+    assert rows and all(r["level"] in ("ok", "warn", "fail") and r["text"] for r in rows)
+    assert any("torch" in r["text"] for r in rows)

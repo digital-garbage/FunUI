@@ -459,10 +459,15 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
         else:
             rows.append(row("ok", f"{len(files)} model files found."))
         for family, decl in sorted(stations.families(caps).items()):
-            rows.append(row("ok" if stations._ready(decl, caps) else "warn",
-                            f"{decl.title}: " + ("all its files are there." if stations._ready(decl, caps) else "some of its files are missing.")))
+            gone = [part for part in decl.components if not stations._files_for(part, caps, decl)]
+            rows.append(row("ok" if not gone else "warn", f"{decl.title}: " + ("all its files are there." if not gone else
+                            "missing " + ", ".join(p.replace("_", " ") for p in gone) + " (files are recognised by their contents, not their folder).")))
         for module_id, why in sorted((caps.get("modules_unavailable") or {}).items()):
             rows.append(row("warn", f"{module_id} is not offered on this backend: {why}"))
+        try:                                   # the backend runs its own checks (encoders, packages, add-ons); an older one has none
+            rows += (await off(lambda: session_json(backend, "/api/readiness"))).get("rows") or []
+        except Exception:  # noqa: BLE001
+            rows.append(row("warn", "This backend is older than the app and cannot run the machine checks: update it (Settings > Updates)."))
         return web.json_response({"rows": rows})
 
     @table.get(P + "/api/pipeline/presets")

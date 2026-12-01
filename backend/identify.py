@@ -1,0 +1,48 @@
+"""Which model a file belongs to, from the file's own header (never its name): `fits` is a list like "h3:denoiser".
+
+A kind folder says what a file is for (diffusion_models, vae, ...), not which model it is for. The header says: the tensor names
+and shapes. Only a definite answer is given: a file that cannot be read or told apart answers None, and the screens then fall
+back to the folder's kind, so an odd file is never refused for being unfamiliar.
+"""
+
+import logging
+from pathlib import Path
+from typing import Dict, List, Optional
+
+log = logging.getLogger(__name__)
+H3_FAMILIES = ("h3", "h3_image")
+
+
+def _meta_state(tensors: Dict[str, dict]):
+    import torch
+    kinds = {"F32": torch.float32, "F16": torch.float16, "BF16": torch.bfloat16, "I8": torch.int8, "U8": torch.uint8,
+             "I32": torch.int32, "I64": torch.int64, "F8_E4M3": getattr(torch, "float8_e4m3fn", torch.uint8)}
+    return {k: torch.empty([int(n) for n in v["shape"]], dtype=kinds.get(str(v["dtype"]), torch.uint8), device="meta") for k, v in tensors.items()}
+
+
+def fits(path: Path, kind: str) -> Optional[List[str]]:
+    """["family:part", ...] this file can fill, [] when it is none of the known models' parts, None when it cannot be told."""
+    try:
+        from . import weights
+        tensors, meta = weights.header(path)
+        names = set(tensors)
+        if kind == "checkpoint":
+            sd15 = ("model.diffusion_model.input_blocks.0.0.weight" in names and "first_stage_model.decoder.conv_in.weight" in names
+                    and any(n.startswith("cond_stage_model.") for n in names))
+            return ["sd15:denoiser"] if sd15 else []
+        if kind == "text_encoder":
+            return [f"{f}:text_encoder" for f in H3_FAMILIES] if "model.embed_tokens.weight" in names else []
+        if kind == "vae":
+            from engine.models.h3.audio_vae import AUDIO_VAE_SIGNATURE_KEY
+            from engine.models.h3.vae import is_h3_vae_state_dict
+            if AUDIO_VAE_SIGNATURE_KEY in names:
+                return ["h3:audio_vae"]
+            return [f"{f}:video_vae" for f in H3_FAMILIES] if is_h3_vae_state_dict(names) else []
+        if kind == "denoiser":
+            from engine.models.h3 import dit
+            cfg = dit.config_from_state_dict(_meta_state(tensors), meta)
+            image = cfg.get("image_model") if cfg else None
+            return {"minimax_h3": ["h3:denoiser"], "minimax_h3_image": ["h3_image:denoiser"]}.get(image, [])
+    except Exception as exc:  # noqa: BLE001 -- not telling is allowed, refusing a good file is not
+        log.info("could not identify %s: %s", Path(path).name, exc)
+    return None
