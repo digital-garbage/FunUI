@@ -178,7 +178,13 @@ class H3:
         def run_stage(shp, x, sig, step_fn, step_hooks, payload=payload):
             def denoise(xp, sigma):
                 xv, xa = S.unpack_latents(xp, shp)
-                out, _ = S.pack_latents(self.denoiser(xv, xa, float(sigma.reshape(-1)[0]), text, payload,
+                words = text
+                if run_hooks is not None and run_hooks.text_edits:       # a module changes the words the model reads (Taste prompt nudge, ...)
+                    edited = cond.embeds.to(device=device, dtype=self.denoiser.dtype or torch.float32)
+                    for edit in run_hooks.text_edits:
+                        edited = edit(edited)
+                    words = self.denoiser.preprocess_text_embeds(edited)
+                out, _ = S.pack_latents(self.denoiser(xv, xa, float(sigma.reshape(-1)[0]), words, payload,
                                                       sigma_shift_video=ms.shift, sigma_shift_audio=ms.audio_shift, **extra))
                 return ms.calculate_denoised(sigma.reshape(-1)[:1], out, xp)
 

@@ -52,6 +52,7 @@ class RunHooks:
         self.points: Dict[str, List[Callable]] = {}
         self.blocks: Dict[int, List[Callable]] = {}        # block(i) wrappers for one block; None key: every block
         self.state = RunState()
+        self.text_edits: List[Callable] = []                 # fn(embeds [1, S, C]) -> embeds: changes the words the model reads, each model call
         self.additions = WeightAdditions()
 
     # --- registering ---------------------------------------------------------------------------------------
@@ -102,6 +103,7 @@ class RunHooks:
         self.additions.detach()
         self.points.clear()
         self.blocks.clear()
+        self.text_edits.clear()
 
 
 def _chain(hooks, inner: Callable, *lead) -> Callable:

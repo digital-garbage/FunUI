@@ -583,6 +583,8 @@ KIND_INFO = {
     "decisiveness": ("Decisiveness", "How committed a run was, and whether it was liked"),
     "stas": ("Massive-activation steering", "How strong a boost was tried, and whether it was liked"),
     "shot_memory": ("Shot memory", "The coarse layout of the starting noise of liked and disliked shots"),
+    "prompt_taste": ("Taste slider and prompt nudge", "The pooled words of liked and disliked prompts"),
+    "velocity": ("Velocity bias", "The motion of liked clips at the step where the structure forms"),
     "echoshift": ("EchoShift", "Clips you liked and disliked, so a run can steer away from the disliked ones"),
     "block_influence": ("Block influence", "How hard each model block pushes the picture, for liked and disliked clips"),
 }
