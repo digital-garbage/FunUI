@@ -65,9 +65,9 @@ def test_the_differentiable_forward_gives_the_same_numbers(net):
     assert dit.DIFFERENTIABLE is False
 
 
-def _learn(net):
+def _learn(net, algorithm="LoRA"):
     ad, data = adapter(net), item()
-    lora = L.Lora(training.lora_targets(net), 4, 4, torch.float32, torch.device("cpu"), seed=3)
+    lora = L.make(algorithm, training.lora_targets(net), 4, 4, torch.float32, torch.device("cpu"), seed=3)
     try:
         assert len(lora.names) == 2 * 4 and lora.count() > 0
         opt = L.optimizer_for("AdamW", lora.parameters(), 5e-3)
@@ -90,6 +90,14 @@ def _learn(net):
 
 def test_the_lora_learns_and_leaves_no_hook(net):
     assert _learn(net)
+
+
+@pytest.mark.parametrize("algorithm", ["LoHa", "LoKr", "OFT"])
+def test_the_other_algorithms_learn_and_leave_a_file_the_loader_finds(net, algorithm):
+    from engine.modules.lora import keys
+    state = _learn(net, algorithm)
+    got = keys.match(state, {"denoiser": net}, "h3")
+    assert len(got.found) == 8 and got.dropped == 0 and got.unplaced == 0 and got.other == 0, got
 
 
 def test_a_checkpointed_step_has_the_same_gradient_as_a_plain_one(net):

@@ -27,8 +27,8 @@ PAIRS = (
     (".lora_B.default.weight", ".lora_A.default.weight"),
 )
 # Other adapter kinds. Named so a file of them is told plainly that this FunUI does not apply them yet.
-OTHER = (".hada_w1_a", ".lokr_w1", ".lokr_w1_a", ".diff", ".diff_b", ".w_norm", ".set_weight", ".oft_blocks",
-         ".a1.weight", ".lora_mid.weight", ".dora_scale")
+OTHER = (".hada_w1_a", ".hada_t1", ".lokr_w1", ".lokr_w1_a", ".lokr_w2", ".lokr_t2", ".diff", ".diff_b", ".w_norm", ".set_weight",
+         ".oft_blocks", ".a1.weight", ".lora_mid.weight", ".dora_scale")
 
 # (prefix, replacement), tried on every module name, as v5 did.
 REKEY = (
@@ -48,6 +48,69 @@ class Pair:
     rows: Optional[Tuple[int, int]] = None     # (start, length) inside a fused output
 
 
+@dataclass
+class Spec:
+    """A LoHa, LoKr or OFT on one layer: the file's tensors for it."""
+
+    kind: str
+    tensors: Dict[str, torch.Tensor]
+    alpha: Optional[float] = None
+    rows: Optional[Tuple[int, int]] = None          # always None: these never aim at a part of a fused layer
+
+    def fits(self, layer) -> bool:
+        out, width = _shape(layer)
+        t = self.tensors
+        if self.kind == "loha":
+            return t["hada_w1_a"].shape[0] == out and t["hada_w1_b"].shape[1] == width and t["hada_w2_a"].shape[0] == out and t["hada_w2_b"].shape[1] == width
+        if self.kind == "lokr":
+            w1, w2 = self.lokr_parts()
+            return w1.shape[0] * w2.shape[0] == out and w1.shape[1] * w2.shape[1] == width
+        blocks = t["oft_blocks"]
+        return blocks.ndim == 3 and blocks.shape[0] * blocks.shape[1] == out and blocks.shape[1] == blocks.shape[2]
+
+    def lokr_parts(self):
+        """(w1, w2) with every low-rank half built, scaled as the file says."""
+        t = self.tensors
+        w1 = t["lokr_w1"] if "lokr_w1" in t else (t["lokr_w1_a"] @ t["lokr_w1_b"]) * (self.alpha / t["lokr_w1_b"].shape[0] if self.alpha else 1.0)
+        w2 = t["lokr_w2"] if "lokr_w2" in t else (t["lokr_w2_a"] @ t["lokr_w2_b"]) * (self.alpha / t["lokr_w2_b"].shape[0] if self.alpha else 1.0)
+        return w1, w2
+
+    def addition(self, strength: float):
+        """What rides beside the layer for this run."""
+        from backend import adapters
+        t = {k: v.float() for k, v in self.tensors.items()}
+        if self.kind == "loha":
+            scale = strength * (self.alpha / t["hada_w1_b"].shape[0] if self.alpha else 1.0)
+            return adapters.Weighted(lambda: adapters.loha_weight(t["hada_w1_a"], t["hada_w1_b"], t["hada_w2_a"], t["hada_w2_b"]), scale)
+        if self.kind == "lokr":
+            w1, w2 = Spec(self.kind, t, self.alpha).lokr_parts()
+            return adapters.Weighted(lambda: adapters.lokr_weight(w1, w2), strength)
+        return adapters.Rotation(t["oft_blocks"], float(self.alpha or 0.0), strength)
+
+
+SPEC_KEYS = {"loha": ("hada_w1_a", "hada_w1_b", "hada_w2_a", "hada_w2_b"), "lokr": ("lokr_w1", "lokr_w1_a", "lokr_w1_b", "lokr_w2", "lokr_w2_a", "lokr_w2_b"),
+             "oft": ("oft_blocks",)}
+
+
+def specs_of(lora: Dict[str, torch.Tensor]) -> Dict[str, Spec]:
+    """The LoHa, LoKr and OFT modules of a file by module name (the Tucker variants are not read, so they count as not applied)."""
+    out: Dict[str, Spec] = {}
+    for key in lora:
+        base, _, leaf = key.rpartition(".")
+        for kind, names in SPEC_KEYS.items():
+            if leaf in names and base not in out:
+                tensors = {n: lora[f"{base}.{n}"] for n in names if f"{base}.{n}" in lora}
+                if f"{base}.lokr_t2" in lora or f"{base}.hada_t1" in lora or f"{base}.hada_t2" in lora:
+                    break
+                ok = (all(n in tensors for n in names) if kind != "lokr"
+                      else ("lokr_w1" in tensors or {"lokr_w1_a", "lokr_w1_b"} <= set(tensors)) and ("lokr_w2" in tensors or {"lokr_w2_a", "lokr_w2_b"} <= set(tensors)))
+                if ok and not (kind == "oft" and tensors["oft_blocks"].ndim != 3):
+                    a = lora.get(f"{base}.alpha")
+                    out[base] = Spec(kind, tensors, float(a.item() if hasattr(a, "item") else a) if a is not None else None)
+                break
+    return out
+
+
 def split(lora: Dict[str, torch.Tensor]) -> Tuple[Dict[str, Pair], int]:
     """-> ({module name: Pair}, how many modules are of an adapter kind not applied here)."""
     pairs: Dict[str, Pair] = {}
@@ -64,11 +127,13 @@ def split(lora: Dict[str, torch.Tensor]) -> Tuple[Dict[str, Pair], int]:
         a = lora.get(base + ".alpha")
         if a is not None:
             pair.alpha = float(a.item() if hasattr(a, "item") else a)
-    other = set()
+    other, specs = set(), specs_of(lora)
     for key in lora:
         for mark in OTHER:
             if mark in key:
                 base = key.split(mark)[0]
+                if base in specs:
+                    break
                 if mark in (".lora_mid.weight", ".dora_scale") and base in pairs:
                     pairs.pop(base)                         # LoCon mid or DoRA: not a plain pair, so not applied half-way
                 other.add(base)
@@ -241,7 +306,9 @@ def _shape(layer) -> Tuple[int, int]:
     return int(layer.out_features), int(layer.in_features)
 
 
-def _fits(layer, p: Pair) -> bool:
+def _fits(layer, p) -> bool:
+    if isinstance(p, Spec):
+        return p.fits(layer)
     out, width = _shape(layer)
     up_rows, rank = int(p.up.shape[0]), int(p.up.flatten(1).shape[1])
     if int(p.down.shape[0]) != rank or int(p.down.flatten(1).shape[1]) != width:
@@ -259,6 +326,7 @@ def match(lora: Dict[str, torch.Tensor], components: Dict[str, torch.nn.Module],
     if family == "h3" and den is not None:
         found = layers(den)
         pairs, lost = h3_from_diffusers(pairs, lambda base: _shape(found[base])[0] if base in found else None)
+    pairs = {**pairs, **specs_of(lora)}
     names = key_map(components, family)
     all_layers = {c: layers(m) for c, m in components.items() if m is not None}
 

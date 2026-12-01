@@ -6,7 +6,7 @@ from pathlib import Path
 from backend.hooks import Addition
 
 from . import MAX
-from .keys import match
+from .keys import Spec, match
 
 
 def _read(path):
@@ -34,7 +34,7 @@ def load(run) -> None:
             continue
         found = match(_read(path), components, family)
         if not found.found:
-            why = (f"{found.other} of its modules are an adapter kind FunUI does not apply yet (LoHa, LoKr, DoRA, ...)"
+            why = (f"{found.other} of its modules are an adapter kind FunUI does not apply yet (DoRA, Tucker forms, ...)"
                    if found.other else "it is for another model, or names its layers in a way not known here")
             run.note(f"{name} matched NOTHING in this model, so it does nothing: {why}")
             continue
@@ -43,6 +43,10 @@ def load(run) -> None:
         for component, layer_name, pair in found.found:
             strength = strengths[component]
             if strength == 0:
+                continue
+            if isinstance(pair, Spec):
+                run.hooks.additions.add(layers[component][layer_name], pair.addition(strength))
+                applied[component] += 1
                 continue
             scale = strength * (pair.alpha / pair.down.shape[0] if pair.alpha is not None else 1.0)
             run.hooks.additions.add(layers[component][layer_name], _addition(layers[component][layer_name], pair, scale))

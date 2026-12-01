@@ -17,8 +17,12 @@ DTYPES = {"bf16": torch.bfloat16, "fp16": torch.float16, "fp32": torch.float32}
 ID = re.compile(r"\A[0-9a-f]{12}\Z")
 
 
-class Lora:
-    """A low-rank pair per target layer, added to the layer's output by a forward hook: the layer, its weights and their casting stay as they are."""
+class Adapter:
+    """What every trained adapter kind shares: one tuple of trainable tensors per target layer, kept in `pairs`, a forward hook per layer that
+    applies them (the layer, its weights and their casting stay as they are), and the file's names for them."""
+
+    algorithm = ""
+    keys = ()                                  # the file's suffix for each tensor of a tuple, in order
 
     def __init__(self, targets, rank: int, alpha: float, dtype: torch.dtype, device, seed: int = 0):
         self.rank, self.alpha = int(rank), float(alpha)
@@ -26,22 +30,10 @@ class Lora:
         self.pairs, self.handles = {}, []
         gen = torch.Generator().manual_seed(int(seed) % (2 ** 63))
         for name, module in targets:
-            inner, outer = int(module.in_features), int(module.out_features)
-            down = torch.empty(self.rank, inner, dtype=torch.float32)
-            torch.nn.init.kaiming_uniform_(down, a=5 ** 0.5, generator=gen)
-            down = torch.nn.Parameter(down.to(device=device, dtype=dtype))
-            up = torch.nn.Parameter(torch.zeros(outer, self.rank, dtype=dtype, device=device))
-            self.pairs[name] = (down, up)
-            self.handles.append(module.register_forward_hook(self._hook(down, up)))
-
-    def _hook(self, down, up):
-        scale = self.alpha / self.rank
-        linear = torch.nn.functional.linear
-
-        def add(module, args, out):
-            delta = linear(linear(args[0].to(down.dtype), down), up) * scale
-            return out + delta.to(out.dtype)
-        return add
+            made = self.make(module, dtype, device, gen)
+            params = tuple(torch.nn.Parameter(t.to(device=device, dtype=dtype)) for t in made)
+            self.pairs[name] = params
+            self.handles.append(module.register_forward_hook(self.hook(module, params)))
 
     def parameters(self):
         return [p for pair in self.pairs.values() for p in pair]
@@ -52,20 +44,20 @@ class Lora:
     def restore(self, saved) -> None:
         """Put a checkpoint's weights back; the layers must be the ones it was saved from."""
         if set(saved) != set(self.pairs):
-            raise ValueError("the paused run was made for a different model or LoRA layout: start the training again")
+            raise ValueError("the paused run was made for a different model or adapter layout: start the training again")
         with torch.no_grad():
-            for name, (down, up) in self.pairs.items():
-                if saved[name][0].shape != down.shape or saved[name][1].shape != up.shape:
-                    raise ValueError("the paused run used another rank: start the training again")
-                down.copy_(saved[name][0])
-                up.copy_(saved[name][1])
+            for name, params in self.pairs.items():
+                if len(saved[name]) != len(params) or any(a.shape != b.shape for a, b in zip(saved[name], params)):
+                    raise ValueError("the paused run used another rank or algorithm: start the training again")
+                for a, b in zip(saved[name], params):
+                    b.copy_(a)
 
     def state(self, prefix: str = "diffusion_model.") -> dict:
-        """The file's tensors, named the way a LoRA loader reads them (lora_down / lora_up / alpha per layer)."""
+        """The file's tensors, named the way a loader reads them."""
         out = {}
-        for name, (down, up) in self.pairs.items():
-            out[f"{prefix}{name}.lora_down.weight"] = down.detach().to("cpu").contiguous()
-            out[f"{prefix}{name}.lora_up.weight"] = up.detach().to("cpu").contiguous()
+        for name, params in self.pairs.items():
+            for key, p in zip(self.keys, params):
+                out[f"{prefix}{name}.{key}"] = p.detach().to("cpu").contiguous()
             out[f"{prefix}{name}.alpha"] = torch.tensor(self.alpha)
         return out
 
@@ -75,6 +67,108 @@ class Lora:
         self.handles = []
 
 
+class Lora(Adapter):
+    """A low-rank pair per target layer, added to the layer's output."""
+
+    algorithm = "LoRA"
+    keys = ("lora_down.weight", "lora_up.weight")
+
+    def make(self, module, dtype, device, gen):
+        down = torch.empty(self.rank, int(module.in_features), dtype=torch.float32)
+        torch.nn.init.kaiming_uniform_(down, a=5 ** 0.5, generator=gen)
+        return down, torch.zeros(int(module.out_features), self.rank)
+
+    def hook(self, module, params):
+        down, up = params
+        scale = self.alpha / self.rank
+        linear = torch.nn.functional.linear
+
+        def add(_module, args, out):
+            delta = linear(linear(args[0].to(down.dtype), down), up) * scale
+            return out + delta.to(out.dtype)
+        return add
+
+
+class LoHa(Adapter):
+    """Two low-rank products multiplied elementwise: a weight change of the layer's full shape from far fewer values."""
+
+    algorithm = "LoHa"
+    keys = ("hada_w1_a", "hada_w1_b", "hada_w2_a", "hada_w2_b")
+
+    def make(self, module, dtype, device, gen):
+        out, inn = int(module.out_features), int(module.in_features)
+        r = self.rank
+        return (torch.randn(out, r, generator=gen) * 0.1, torch.zeros(r, inn), torch.randn(out, r, generator=gen) * 0.1,
+                torch.randn(r, inn, generator=gen) * 0.01)
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.alpha = float(self.rank)             # the file's scale alpha / rank is 1: the trained values are the change itself
+
+    def hook(self, module, params):
+        from backend.adapters import loha_weight
+
+        def add(_module, args, out):
+            w = loha_weight(*params).to(out.dtype)
+            return out + torch.nn.functional.linear(args[0].to(out.dtype), w)
+        return add
+
+
+class LoKr(Adapter):
+    """The Kronecker product of a small matrix and another: a weight change of the layer's full shape."""
+
+    algorithm = "LoKr"
+    keys = ("lokr_w1", "lokr_w2")
+
+    def make(self, module, dtype, device, gen):
+        from backend.adapters import factorization
+        out_l, out_k = factorization(int(module.out_features), self.rank)
+        in_m, in_n = factorization(int(module.in_features), self.rank)
+        w2 = torch.empty(out_k, in_n, dtype=torch.float32)
+        torch.nn.init.kaiming_uniform_(w2, a=5 ** 0.5, generator=gen)
+        return torch.zeros(out_l, in_m), w2
+
+    def hook(self, module, params):
+        from backend.adapters import lokr_weight
+
+        def add(_module, args, out):
+            w = lokr_weight(*params).to(out.dtype)
+            return out + torch.nn.functional.linear(args[0].to(out.dtype), w)
+        return add
+
+
+class OFT(Adapter):
+    """Orthogonal blocks that turn the layer's output channels, starting from no turn at all."""
+
+    algorithm = "OFT"
+    keys = ("oft_blocks",)
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.alpha = 0.0                           # in an OFT file alpha is a limit on the turn; 0 means none
+
+    def make(self, module, dtype, device, gen):
+        from backend.adapters import factorization
+        size, count = factorization(int(module.out_features), self.rank)
+        return (torch.zeros(count, size, size),)
+
+    def hook(self, module, params):
+        from backend.adapters import oft_matrix, oft_rotate
+
+        def turn(_module, args, out):
+            return oft_rotate(out, oft_matrix(params[0]), getattr(module, "bias", None))
+        return turn
+
+
+ALGORITHMS = {cls.algorithm: cls for cls in (Lora, LoHa, LoKr, OFT)}
+
+
+def make(algorithm: str, targets, rank: int, alpha: float, dtype, device, seed: int = 0) -> Adapter:
+    if algorithm not in ALGORITHMS:
+        raise ValueError(f"The algorithm is one of {', '.join(ALGORITHMS)}, not {algorithm!r}.")
+    return ALGORITHMS[algorithm](targets, rank, alpha, dtype, device, seed)
+
+
 def checkpoint_hook(use_reentrant: bool = False):
     """A block hook (`hook(i, x, inner) -> y`) that drops the block's activations after the forward and recomputes them in the backward."""
     from torch.utils.checkpoint import checkpoint
@@ -82,6 +176,29 @@ def checkpoint_hook(use_reentrant: bool = False):
     def hook(_i, x, inner):
         return checkpoint(inner, x, use_reentrant=use_reentrant)
     return hook
+
+
+def swap_hook(blocks, count: int, device, checkpointed: bool = True):
+    """A block hook (`hook(i, x, inner) -> y`) that keeps the first `count` blocks in system memory: one is moved to `device` for its own
+    forward (and for its recomputation in the backward pass) and back right after. With `checkpointed` the block's activations are dropped
+    as well. Returns (the hook, the indices kept in system memory); the caller moves those blocks off the card first."""
+    from torch.utils.checkpoint import checkpoint
+    held = set(range(min(max(0, int(count)), len(blocks))))
+
+    def hook(i, x, inner):
+        if i in held:
+            block = blocks[i]
+
+            def run(y):
+                block.to(device)
+                try:
+                    return inner(y)
+                finally:
+                    block.to("cpu")
+        else:
+            run = inner
+        return checkpoint(run, x, use_reentrant=False) if checkpointed else run(x)
+    return hook, held
 
 
 def optimizer_for(name: str, params, lr: float):
