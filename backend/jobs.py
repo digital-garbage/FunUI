@@ -10,6 +10,7 @@ returns the job that already exists, and a finished one keeps its results.
 import json
 import logging
 import os
+import sys
 import threading
 import time
 import traceback
@@ -145,6 +146,7 @@ class Queue:
         self._lock = threading.RLock()
         self._wake = threading.Condition(self._lock)
         self._running: Optional[RunControl] = None
+        self._cancel_at: Optional[float] = None
         self._stop = False
         self.paused = ""                       # a reason while new jobs are refused (a restart is under way)
         self._thread: Optional[threading.Thread] = None
@@ -271,6 +273,7 @@ class Queue:
                 self._save_order()
             elif job.state == "running" and self._running is not None:
                 self._running.cancel.set()           # the run stops at its next step; the worker marks it
+                self._cancel_at = self._cancel_at or time.monotonic()
             return job
 
     def reorder(self, ids: List[str]) -> List[str]:
@@ -322,6 +325,37 @@ class Queue:
     def start(self) -> None:
         self._thread = threading.Thread(target=self._work, name="funui-jobs", daemon=True)
         self._thread.start()
+        threading.Thread(target=self._watch, name="funui-jobs-watch", daemon=True).start()
+
+    WATCH_EVERY = 5.0
+    STUCK_AFTER = 180.0                    # seconds a run may show no step before the log says where it is
+    CANCEL_GRACE = 60.0                    # seconds a Stop may take before the server restarts to end a run that ignores it
+    on_stuck = None                        # set by the app: ends a run that ignores Stop (the process restarts)
+
+    def _watch(self) -> None:
+        """A run that hangs cannot be killed from here, only seen: the log gets where its thread is, and a Stop that
+        is ignored for CANCEL_GRACE seconds restarts the server (which is what ends a hung run)."""
+        told = None
+        while not self._stop:
+            time.sleep(self.WATCH_EVERY)
+            with self._lock:
+                control, job = self._running, (self._running._job if self._running is not None else None)
+                if control is None:
+                    self._cancel_at, told = None, None
+                    continue
+                age = time.time() - (job.started or time.time())
+                silent = not job.progress
+                asked = self._cancel_at
+            if asked and time.monotonic() - asked > self.CANCEL_GRACE and self.on_stuck is not None:
+                log.warning("job %s ignored Stop for %.0fs (a hung run): the server restarts to end it.", job.id[:8], self.CANCEL_GRACE)
+                self._cancel_at = None
+                self.on_stuck()
+                return
+            if silent and age > self.STUCK_AFTER and told != job.id:
+                told = job.id
+                frame = sys._current_frames().get(self._thread.ident) if self._thread is not None else None
+                where = "".join(traceback.format_stack(frame, limit=12)) if frame is not None else "(no stack)"
+                log.warning("job %s has shown no step for %.0fs. Where its thread is:\n%s", job.id[:8], age, where)
 
     def stop(self, timeout: float = 10.0) -> None:
         with self._lock:
