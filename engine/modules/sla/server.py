@@ -149,12 +149,10 @@ def _summary(run, st, cfg, rs):
         run.note(f"{st['calls']} sparse calls, {st['kept']}/{st['blocks']} key blocks kept in the last step "
                  f"({real:.0%} skipped), {st['dense']} dense calls")
     times = st.get("times") or []
-    if times:
-        dense = [t for _s, d, t in times if d]
-        sparse = [t for _s, d, t in times if not d]
-        parts = ([f"{len(dense)} full-attention step(s) {sum(dense) / len(dense):.1f} s each"] if dense else []) + \
-                ([f"{len(sparse)} sparse step(s) {sum(sparse) / len(sparse):.1f} s each"] if sparse else [])
-        run.note("seconds per model call: " + ", ".join(parts))
+    if times:                                  # step 1 often pays for kernel compiling and warm-up: it is named on its own
+        rest = [t for _s, _d, t in times[1:]]
+        run.note(f"seconds per model call: first {times[0][2]:.1f} s" +
+                 (f", the other {len(rest)} average {sum(rest) / len(rest):.1f} s ({', '.join(f'{t:.1f}' for t in rest)})" if rest else ""))
     if st["failed"]:
         run.note(f"the {cfg['engine']} kernel failed once and that run went on with full attention: {st['failed']}")
     st["history"].clear()

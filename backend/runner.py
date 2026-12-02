@@ -152,6 +152,9 @@ class Runner:
         if device == "auto":
             device = "cuda" if torch.cuda.is_available() else "cpu"
         self.device = resolve_device(device)
+        if self.device.type == "cuda":                 # fp32 matmuls (the output heads, norms) run on tensor cores, as ComfyUI lets them
+            torch.backends.cuda.matmul.allow_tf32 = True
+            torch.backends.cudnn.allow_tf32 = True
         self.memory = Memory(device=str(self.device))
         self.library, self.assets = library, assets
         self.families = model_families()
