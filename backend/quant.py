@@ -113,6 +113,9 @@ class Int8RotLinear(nn.Module):
                 y = y + self.bias.to(dtype)
             return y.to(x.dtype)
         shape = x.shape
+        fused = self._fused(x)
+        if fused is not None:
+            return fused
         xr = self.rotate(x).reshape(-1, shape[-1])
         q, row_scale = quantize_rows(xr)
         acc = int8_matmul(q, self.weight.t().contiguous() if self.weight.device.type != "cpu" else self.weight.t())
@@ -126,6 +129,41 @@ class Int8RotLinear(nn.Module):
         if self.bias is not None:
             y += self.bias.to(dtype=y.dtype).reshape(1, -1)
         return y.reshape(*shape[:-1], self.out_features)
+
+    def _plain(self, x: torch.Tensor) -> torch.Tensor:
+        """The same product through the plain steps below (the reference for the fused kernels' first-call check)."""
+        was, Int8RotLinear._fused_off = Int8RotLinear._fused_off, True
+        try:
+            return self.forward(x)
+        finally:
+            Int8RotLinear._fused_off = was
+
+    _fused_off = False
+
+    def _fused(self, x: torch.Tensor):
+        """comfy-kitchen's fused int8 linear (rotation, row quantizing, the matmul and the rescale in a few kernels: what ComfyUI runs), or None.
+        The first call on a card is compared with the plain steps; a kernel that fails or disagrees is turned off for the process."""
+        if (Int8RotLinear._fused_off or "int8_linear" in _BROKEN or x.device.type != "cuda" or x.dtype not in (torch.bfloat16, torch.float16)
+                or self.group not in (0, 256) or not torch.cuda.is_available()):
+            return None
+        ck = kitchen()
+        if ck is None or not hasattr(ck, "int8_linear"):
+            return None
+        try:
+            def call(v):
+                return ck.int8_linear(v, self.weight, self.weight_scale, None if self.bias is None else self.bias.to(v.dtype),
+                                      out_dtype=v.dtype, convrot=bool(self.group), convrot_groupsize=self.group or 256)
+            if "int8_linear" not in _CHECKED:
+                probe = x.reshape(-1, x.shape[-1])[:64]
+                got, want = call(probe).float(), self._plain(probe).float()
+                if not torch.isfinite(got).all() or (got - want).abs().max() > 0.02 * max(1.0, want.abs().max().item()):
+                    _turn_off("int8_linear", "its answer differed from the plain steps")
+                    return None
+                _CHECKED.add("int8_linear")
+            return call(x)
+        except Exception as exc:                                    # noqa: BLE001 -- a kernel this card or build cannot run costs speed, not the run
+            _turn_off("int8_linear", f"{type(exc).__name__}: {exc}")
+            return None
 
     def dequantized(self) -> torch.Tensor:
         """The weight in the original basis (for checks; the forward never builds it)."""
@@ -292,6 +330,7 @@ def dequantize_mxfp8(data: torch.Tensor, scales: torch.Tensor, dtype=torch.float
 
 
 _KITCHEN = {"mod": None, "tried": False}
+_CHECKED: set = set()         # fast paths that passed their first-call check
 _BROKEN: set = set()          # fast paths that failed or disagreed with the reference once: they stay off for this process
 
 
