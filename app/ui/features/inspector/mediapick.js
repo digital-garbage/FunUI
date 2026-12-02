@@ -22,14 +22,21 @@ export async function pick(api, { title, kinds, multiple, current = [] }) {
   asked = false;
   const found = (await look(api)).filter((m) => kinds.includes(m.kind));
   if (!found.length) { c.toast.warn({ text: `Nothing to pick: the media bin has no ${kinds.join(" or ")} yet.` }); return null; }
-  const items = found.map((m) => ({ value: m.id, label: `${m.name} (${m.kind})` }));
+  const thumb = (m) => (m.kind === "audio" ? undefined : `/fun/api/media/${encodeURIComponent(m.id)}/thumb`);
+  const items = found.map((m) => ({ id: m.id, label: m.name, thumb: thumb(m), badge: m.kind, icon: m.kind === "audio" ? "♪" : undefined }));
   return new Promise((resolve) => {
     let chosen = multiple ? current.filter((id) => names.has(id)) : [];
-    const body = multiple ? c.checklist.default({ label: title, items, values: chosen, onChange: (v) => { chosen = v; } })
-      : c.checklist.default({ label: title, items, values: [], onChange: (v) => { chosen = v.filter((id) => !chosen.includes(id)).slice(-1); win.close("done"); } });
     let done = false;
     const finish = (value) => { if (!done) { done = true; resolve(value); } };
-    const win = c.modal.generic({ title, size: "sm", body, closeOnOutside: !multiple, onClose: (why) => finish(why === "done" ? chosen : null) });
+    let win;
+    // Previews, as in the media bin itself: one click picks (single), clicks toggle and Done confirms (several).
+    const gallery = c.gallery.adaptive({ id: "mediapick", items, selection: chosen, cols: 4, empty: "",
+      onActivate: (it) => {
+        if (!multiple) { chosen = [it.id]; win.close("done"); return; }
+        chosen = chosen.includes(it.id) ? chosen.filter((id) => id !== it.id) : [...chosen, it.id];
+        gallery.setValue(chosen);
+      } });
+    win = c.modal.generic({ title, size: "lg", body: gallery, closeOnOutside: !multiple, onClose: (why) => finish(why === "done" ? chosen : null) });
     if (multiple) win.setFooter({ actions: [c.button.sm({ label: "Done", tone: "primary", onClick: () => win.close("done") })] });
   });
 }
