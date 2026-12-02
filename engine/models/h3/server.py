@@ -9,7 +9,9 @@ import io
 import os
 import json
 import subprocess
+import re
 import tempfile
+import time
 import wave
 from pathlib import Path
 from typing import Dict
@@ -408,11 +410,40 @@ def denoise_working(shapes) -> int:
 
 
 def _say(ctx, text: str) -> None:
-    """A line for the backend's log (a context that has no log line is fine: tests)."""
+    """A line for the backend's log (a context that has no log line is fine: tests). Each line also marks where a stage began."""
     getattr(ctx, "say", lambda _t: None)(text)
+    marks = getattr(ctx, "stage_marks", None)
+    if isinstance(marks, list):
+        marks.append((text, time.perf_counter()))
+
+
+def timing_line(marks, end) -> str:
+    """"encoding the prompt 0.8 s, sampling 26 steps ... 52.3 s (2.0 s per step), ..." from the stage marks: each stage lasts until the next one began."""
+    parts = []
+    for i, (text, began) in enumerate(marks):
+        took = (marks[i + 1][1] if i + 1 < len(marks) else end) - began
+        label = text.split(" at ")[0].split(",")[0]
+        steps = re.match(r"sampling (\d+) steps", text)
+        parts.append(f"{label}: {took:.1f} s" + (f" ({took / int(steps.group(1)):.2f} s per step)" if steps and int(steps.group(1)) else ""))
+    return "; ".join(parts)
 
 
 def run(manifest, ctx) -> dict:
+    """The stages of one job, timed: the seconds each took go on the job as a note (so a slow run shows where the time went)."""
+    marks = []
+    try:
+        ctx.stage_marks = marks
+    except AttributeError:                                           # a context that takes no attributes (tests): nothing is timed
+        marks = None
+    result = _run(manifest, ctx)
+    if marks:
+        note = getattr(ctx, "note", None)
+        if callable(note):
+            note("Timing", timing_line(marks, time.perf_counter()))
+    return result
+
+
+def _run(manifest, ctx) -> dict:
     """The floor: prompt plus an empty video+audio latent, sampled, decoded, saved."""
     from backend.sampling import schedules, steppers
     size = manifest["size"]
