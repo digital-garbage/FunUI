@@ -118,3 +118,34 @@ def test_h3_runs_both_stages_as_one_run():
     m2 = h3_model()                       # too few steps: one plain run, and the Log says why
     m2.denoise(cond, shapes, 1, torch.linspace(1, 0, 3), steppers.euler, hooks.stepper(), torch.device("cpu"),
                stages=Stages({"steps": 5, "refine_steps": 1, "finish_first": True}, notes.append), note=notes.append)
+
+
+def test_the_first_stage_gets_its_own_smaller_reference_pictures():
+    from backend.hooks import RunHooks
+    seen = []
+
+    class Recording(FakeDenoiser):
+        def __call__(self, xv, xa, sigma, text, payload, **kw):
+            seen.append((tuple(xv.shape[-2:]), [tuple(r["latent"].shape[-2:]) for r in payload.get("refs", [])]))
+            return super().__call__(xv, xa, sigma, text, payload, **kw)
+
+    m = object.__new__(h3.H3)
+    m.denoiser, m.sampling = Recording(), S.ModelSamplingAV()
+    hooks = RunHooks()
+    shapes = [torch.Size([1, 24, 2, 8, 12]), torch.Size([1, 32, 2, 5])]
+    cond = types.SimpleNamespace(embeds=torch.zeros(1, 4, 8), token_tags=torch.zeros(1, 4, dtype=torch.long))
+    full = [{"kind": "image", "latent_h": 8, "latent_w": 12, "latent": torch.zeros(1, 24, 1, 8, 12)}]
+    small = [{"kind": "image", "latent_h": 4, "latent_w": 6, "latent": torch.zeros(1, 24, 1, 4, 6)}]
+    st = Stages({"steps": 2, "refine_steps": 2, "size": 0.5}, print)
+    m.denoise(cond, shapes, 1, torch.linspace(1, 0, 5), steppers.euler, hooks.stepper(), torch.device("cpu"), wrap=hooks.wrap,
+              state=hooks.state, run_hooks=hooks, stages=st, note=print, refs=full, refs_first=small)
+    assert seen[0][1] == [(4, 6)] and seen[1][1] == [(4, 6)] and seen[2][1] == [(8, 12)] and seen[3][1] == [(8, 12)]
+    assert st.small_ratio(8, 12) == 0.5 and Stages({"size": 0.95}, print).small_ratio(2, 2) == 1.0
+
+
+def test_shrinking_reference_blocks_keeps_pictures_only_at_the_stage_size():
+    from engine.models.h3 import references
+    blocks = [{"kind": "image", "frames": torch.rand(1, 128, 192, 3), "latent_h": 8, "latent_w": 12},
+              {"kind": "audio", "sound": torch.zeros(1, 2, 10)}]
+    out = references.shrink_blocks(blocks, 0.5)
+    assert len(out) == 1 and out[0]["frames"].shape[1:3] == (64, 96) and (out[0]["latent_h"], out[0]["latent_w"]) == (4, 6)

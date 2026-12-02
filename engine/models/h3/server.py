@@ -203,7 +203,7 @@ class H3:
             return self.video_vae.encode(x.to(device), device).cpu()
 
     def denoise(self, cond, shapes, seed: int, sigmas: torch.Tensor, stepper, hooks, device, wrap=None, state=None,
-                run_hooks=None, stages=None, note=None, keyframes=None, noise_edit=None, seed_search=None, stepper_wrap=None, start=None, refs=None, sampling=None):
+                run_hooks=None, stages=None, note=None, keyframes=None, noise_edit=None, seed_search=None, stepper_wrap=None, start=None, refs=None, refs_first=None, sampling=None):
         """Flow sampling of the packed video+audio latent; returns (video, audio) latents.
 
         `stages` (from the Two stages module): the first steps on a smaller grid, the clean guess enlarged, the rest at
@@ -333,8 +333,10 @@ class H3:
             note(f"first {n1} step(s) at latent {h1}x{w1} instead of {shapes[0][-2]}x{shapes[0][-1]}, "
                  f"then {len(second) - 1} at the full size")
         small_payload = payload
-        if pins:                                   # a pin is packed as rows of its own grid: it follows the stage's grid
-            small_payload = dit.make_payload(keyframes=fit_pins(pins, h1, w1), text_token_tags=cond.token_tags.to(device), seed=seed, audio_scale=scale)
+        if pins or refs_first:                     # a pin is packed as rows of its own grid: it follows the stage's grid; the pictures of the references shrink with it
+            held_small = [{k: (v.to(device, dtype=torch.float32) if torch.is_tensor(v) else v) for k, v in r.items()} for r in (refs_first or refs or [])]
+            small_payload = dit.make_payload(keyframes=fit_pins(pins, h1, w1) if pins else None, refs=held_small or None,
+                                             text_token_tags=cond.token_tags.to(device), seed=seed, audio_scale=scale)
         stage_to(1)
         run_stage(small, x, first, wrap_stepper(stepper), hooks1, small_payload)
         if "x0" not in seen:
@@ -595,6 +597,20 @@ def _run(manifest, ctx) -> dict:
     if second is not None:
         sigmas2 = schedules.SCHEDULES[second["schedule"]](model.sampling, max(second["steps"], int(round(second["steps"] / second["denoise"]))))[-(second["steps"] + 1):]
         total_steps[0] = first_steps + len(sigmas2) - 1
+    refs_first = None
+    stages_in = sample_values.get("stages")
+    if refs and stages_in is not None and getattr(stages_in, "shrink_refs", False) and any(b["kind"] == "image" for b in ref_plan["blocks"]):
+        ratio = stages_in.small_ratio(shapes[0][-2], shapes[0][-1])
+        if ratio < 1.0:
+            from . import references
+            small_blocks = references.shrink_blocks(ref_plan["blocks"], ratio)
+            with ctx.memory.use(names["h3.vae"]):
+                small = references.encode_blocks(small_blocks, lambda f: model.encode_video_frames(f, ctx.device), None)
+            it = iter(small)
+            refs_first = [next(it) if r["kind"] == "image" else r for r in refs]
+            tokens = lambda rs: sum(int(r["latent_h"]) * int(r["latent_w"]) for r in rs if r["kind"] == "image")
+            ctx.note("MiniMax H3", f"reference pictures at the first stage's size: {len(small)} picture(s), {tokens(refs_first)} picture positions a frame "
+                                   f"instead of {tokens(refs)} at the full size")
     _say(ctx, f"sampling {hooks.state.steps} steps at {width}x{height}, {length} frames")
     with ctx.memory.use(names["h3.dit"], working_bytes=denoise_working(shapes)):
         video, audio = model.denoise(cond, shapes, manifest["seed"], sigmas, steppers.STEPPERS[settings["sampler"]],
@@ -602,7 +618,8 @@ def _run(manifest, ctx) -> dict:
                                      run_hooks=hooks, stages=sample_values["stages"],
                                      note=lambda text: ctx.note("Two stages", text), keyframes=keyframes,
                                      noise_edit=sample_values["noise_edit"], seed_search=sample_values["seed_search"],
-                                     stepper_wrap=sample_values["stepper_wrap"], sampling=sample_values["sampling"], **({"refs": refs} if refs else {}))
+                                     stepper_wrap=sample_values["stepper_wrap"], sampling=sample_values["sampling"],
+                                     **({"refs": refs} if refs else {}), **({"refs_first": refs_first} if refs_first else {}))
         if second is not None:                                          # Second pass: resample the finished clip, noise it back, sample again
             ctx.check_cancel()
             video, audio = second["resample"](video, audio)

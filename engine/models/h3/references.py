@@ -164,6 +164,20 @@ def plan(items, frame_count: int, width: int, height: int, mode: str = "match", 
     return {"items": presented, "blocks": blocks}
 
 
+def shrink_blocks(blocks, ratio: float):
+    """The picture blocks of a plan at `ratio` of their size per side (to the canvas multiple), for a first stage on a smaller picture; clips and sounds
+    are left out. -> [block] in the same order as the pictures."""
+    out = []
+    for b in blocks:
+        if b["kind"] != "image":
+            continue
+        h, w = b["frames"].shape[1], b["frames"].shape[2]
+        nw, nh = (max(CANVAS_MULTIPLE, round(w * ratio / CANVAS_MULTIPLE) * CANVAS_MULTIPLE),
+                  max(CANVAS_MULTIPLE, round(h * ratio / CANVAS_MULTIPLE) * CANVAS_MULTIPLE))
+        out.append({"kind": "image", "frames": resize(b["frames"], nw, nh), "latent_h": nh // 16, "latent_w": nw // 16})
+    return out
+
+
 def encode_blocks(blocks, encode_video, encode_audio) -> List[dict]:
     """The DiT's reference blocks. encode_video([N,H,W,3]) -> latent [1,24,T,h,w]; encode_audio([1,2,L]) -> latent [1,32,2,T]; either may be None."""
     out = []
