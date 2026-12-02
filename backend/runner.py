@@ -207,10 +207,11 @@ class Runner:
                 except torch.OutOfMemoryError:
                     # Someone outside the manager (the enhancer's model) may hold the card: when it lets go, the run goes again once.
                     self.memory.release_all()
-                    if not self.memory._yield():
+                    killed = self.memory.kill()
+                    if not (self.memory._yield() or killed):
                         raise
-                    log.warning("out of memory: the enhancer's model gave the card back, running again")
-                    stations.notes.append("The card ran out of memory with the enhancer's model loaded: it was unloaded and the run went again.")
+                    log.warning("out of memory: the enhancer was stopped, running again")
+                    stations.notes.append("The card ran out of memory: the enhancer was stopped and the run went again.")
                     results = model_server.run(manifest, ctx)
             skipped = [f"{s}:{m}" for s, m, _fn, _v in stations.steps if f"{s}:{m}" not in stations.done]
             if skipped:
@@ -223,6 +224,7 @@ class Runner:
         except OutOfMemory as exc:
             raise JobFailed(str(exc), stage="load") from None
         except torch.OutOfMemoryError as exc:
+            self.memory.kill()                  # whatever happens next, the enhancer does not keep holding the card
             self.memory.release_all()
             if self.device.type == "cuda":
                 torch.cuda.empty_cache()
