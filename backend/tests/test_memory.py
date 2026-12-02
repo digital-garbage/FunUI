@@ -190,3 +190,34 @@ def test_nested_block_list_streams_and_working_room_shrinks_residency():
         assert torch.allclose(m(x), want)
     more = mem.report.streamed[-1]
     assert int(more.split(": ")[1].split()[0]) > int(few.split(": ")[1].split()[0])
+
+
+def test_a_holder_outside_the_manager_gives_the_card_back_when_a_part_would_not_fit():
+    net = Net()
+    size = sum(p.numel() * p.element_size() for p in net.parameters())
+    held = {"bytes": 10 * size}                              # what a loaded enhancer holds
+
+    def free(_device):
+        return 2 * size + (0 if held["bytes"] else 100 * size)
+    asked = []
+
+    def let_go():
+        asked.append(1)
+        held["bytes"] = 0
+        return True
+    mem = Memory(device="cpu", reserve_bytes=0, force_moves=True, free_bytes=free)
+    mem.add_yielder(let_go)
+    mem.register("net", net)
+    with mem.use("net", working_bytes=size):                 # 2 * size free is short of size + working_bytes + the weights streamed in turns
+        pass
+    assert asked, "the holder was never asked"
+    assert not mem.report.streamed                           # with the card given back, the whole model fits and nothing streams
+
+
+def test_a_holder_that_cannot_let_go_does_not_stop_the_run():
+    net = Net()
+    mem = Memory(device="cpu", reserve_bytes=0, force_moves=True, free_bytes=lambda d: 10 ** 9)
+    mem.add_yielder(lambda: 1 / 0)
+    mem.register("net", net)
+    with mem.use("net"):
+        pass

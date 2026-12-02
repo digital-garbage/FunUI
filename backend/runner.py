@@ -8,6 +8,7 @@ a plain sentence, never a crash of the server.
 
 import importlib
 import logging
+import os
 import pkgutil
 import threading
 from dataclasses import dataclass, field
@@ -198,7 +199,16 @@ class Runner:
         try:
             with self.exclusive, torch.inference_mode():
                 self.memory.new_job()                  # inside the lock: a queued job must not reset the report of a training run that holds the card
-                results = model_server.run(manifest, ctx)
+                try:
+                    results = model_server.run(manifest, ctx)
+                except torch.OutOfMemoryError:
+                    # Someone outside the manager (the enhancer's model) may hold the card: when it lets go, the run goes again once.
+                    self.memory.release_all()
+                    if not self.memory._yield():
+                        raise
+                    log.warning("out of memory: the enhancer's model gave the card back, running again")
+                    stations.notes.append("The card ran out of memory with the enhancer's model loaded: it was unloaded and the run went again.")
+                    results = model_server.run(manifest, ctx)
             skipped = [f"{s}:{m}" for s, m, _fn, _v in stations.steps if f"{s}:{m}" not in stations.done]
             if skipped:
                 station, module = skipped[0].split(":")
@@ -218,9 +228,22 @@ class Runner:
             try:
                 if self.device.type == "cuda":
                     free, total = torch.cuda.mem_get_info(self.device)
-                    other = (total - free - torch.cuda.memory_reserved(self.device)) / 2**30 - 0.6       # ~0.6 GiB is this process's own context
-                    if other > 2.0:
-                        elsewhere = f" About {other:.0f} GiB of the card is held by other programs, not by this run (see nvidia-smi)."
+                    mine = torch.cuda.memory_reserved(self.device)
+                    used = total - free
+                    others = 0
+                    try:
+                        import pynvml
+                        pynvml.nvmlInit()
+                        handle = pynvml.nvmlDeviceGetHandleByIndex(self.device.index or 0)
+                        procs = pynvml.nvmlDeviceGetComputeRunningProcesses(handle)
+                        others = sum(int(p.usedGpuMemory or 0) for p in procs if p.pid != os.getpid())
+                    except Exception:             # noqa: BLE001 -- without NVML only the split inside this process is known
+                        others = 0
+                    inside = max(0, used - mine - others) / 2 ** 30 - 0.6          # ~0.6 GiB is this process's own context
+                    if inside > 2.0:
+                        elsewhere += f" About {inside:.0f} GiB of the card is held inside this backend but outside PyTorch's own memory, most likely a loaded enhancer model."
+                    if others / 2 ** 30 > 2.0:
+                        elsewhere += f" About {others / 2 ** 30:.0f} GiB is held by other programs (see nvidia-smi)."
             except Exception:                     # noqa: BLE001 -- the hint is optional
                 pass
             raise JobFailed(f"The {self.device} ran out of memory during the run. Try a smaller size or fewer frames.{elsewhere}",

@@ -165,8 +165,30 @@ class Memory:
         self.parts: Dict[str, Part] = {}
         self.report = Report()
         self._lock = threading.RLock()
+        self.yielders = []                       # callables that give back card memory held outside the parts (the enhancer's model); each returns whether it freed anything
 
     # --- parts ----------------------------------------------------------------------------------
+
+    def add_yielder(self, fn) -> None:
+        """`fn()` frees card memory this manager does not own, if it can do so right now (not while it is busy). Asked when a part would otherwise not fit."""
+        self.yielders.append(fn)
+
+    def _yield(self) -> bool:
+        freed = False
+        for fn in list(self.yielders):
+            try:
+                freed = bool(fn()) or freed
+            except Exception:                    # noqa: BLE001 -- a holder that cannot let go does not stop the others
+                continue
+        if freed and self.device.type == "cuda":
+            torch.cuda.empty_cache()
+        return freed
+
+    def _room_for(self, needed: int, keep: str = "") -> None:
+        """After the parts have gone home, whoever else holds the card gives way when `needed` still does not fit."""
+        free = self.free_bytes(self.device)
+        if free is not None and free - needed < self.reserve and self.yielders:
+            self._yield()
 
     def register(self, name: str, module: torch.nn.Module, stream: str = "", working_bytes: int = 0) -> Part:
         with self._lock:
@@ -210,6 +232,7 @@ class Memory:
                     self._send_home(part)                # re-plan with the new working room
                 part.working_bytes = working_bytes
             self._bring(part)
+            self._room_for(part.working_bytes, part.name)          # the weights are in: the working room for this use must fit too
             part.users += 1
         try:
             yield part.module
@@ -249,6 +272,7 @@ class Memory:
             return
         start = time.perf_counter()
         self._make_room(part.bytes + part.working_bytes, keep=part.name)
+        self._room_for(part.bytes + part.working_bytes, part.name)
         free = self.free_bytes(self.device)
         if part.stream and free is not None and free - self.reserve < part.bytes + part.working_bytes:
             self._bring_partial(part, free)
@@ -264,6 +288,7 @@ class Memory:
         except torch.OutOfMemoryError:
             _move(part.module, part.home)
             self.release_all(keep=(part.name,))
+            self._yield()
             if self.device.type == "cuda":
                 torch.cuda.empty_cache()
             try:
