@@ -5,7 +5,7 @@
 #   ui       the app only; it reaches a backend on another machine over SSH or a link
 #   backend  the backend only, for a rental or a remote machine, reached over SSH
 #
-#   curl -fsSL https://raw.githubusercontent.com/digital-garbage/FunUI/main/install.sh | bash -s -- bundle
+#   curl -fsSL https://raw.githubusercontent.com/digital-garbage/FunUI/stable/install.sh | bash -s -- bundle
 #
 # Settings, all optional: FUNUI_DIR (where FunUI goes, default ~/FunUI), FUNUI_DATA (models, results,
 # default: the FunUI folder itself), FUNUI_BRANCH (default milestone in this copy), FUNUI_REPO, FUNUI_TORCH_INDEX (a PyTorch wheel
@@ -20,7 +20,7 @@ case "$ROLE" in bundle|ui|backend) ;; *) echo "Say which install: bundle, ui or 
 
 DIR="${FUNUI_DIR:-$HOME/FunUI}"
 DATA="${FUNUI_DATA:-$DIR}"
-BRANCH="${FUNUI_BRANCH:-milestone}"          # this copy of the script belongs to the milestone branch; main has its own default
+BRANCH="${FUNUI_BRANCH:-milestone}"          # this copy of the script belongs to the milestone branch; stable has its own default
 REPO="${FUNUI_REPO:-https://github.com/digital-garbage/FunUI.git}"
 BIN="$HOME/.local/bin"
 STATE="$HOME/.funui"
