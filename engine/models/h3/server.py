@@ -105,7 +105,7 @@ def mxfp8_denoiser(denoiser, device=None) -> str:
     kinds = sorted({m.kind for m in packed})
     done, left = to_mxfp8(denoiser, names, device=device)
     if not done:
-        return "mxfp8: nothing to convert (the file is already quantized, or has too few blocks); loaded as stored"
+        return "mxfp8 was asked for, but the file is already quantized (or has too few blocks), so it runs as the file stores it (an int8 file runs as int8, not on the fp8 tensor cores)"
     after = sum(denoiser.get_submodule(n).weight.numel() + denoiser.get_submodule(n).weight_scale.numel() for n in names
                 if not isinstance(denoiser.get_submodule(n), GGUFLinear) and hasattr(denoiser.get_submodule(n), "weight_scale")) if packed else 0
     repack = (f"; {len(packed)} GGUF layers ({', '.join(kinds)}) repacked to MXFP8 so they run on the FP8 tensor cores"
