@@ -1,6 +1,7 @@
 """SLA on the attention hook. One state per run: which step this is, whether it is dense, what the kernel kept."""
 
 import logging
+import time
 from pathlib import Path
 
 from . import core, veda, vsa
@@ -78,8 +79,14 @@ def sample(run) -> None:
             st["dense_at"].add(step)
         st["sparsity"] = core.step_sparsity(cfg, step, n)
         st["layer"], st["spans"] = 0, None
+        began = time.perf_counter()
         try:
-            return call(x, sigma, *rest)
+            out = call(x, sigma, *rest)
+            if getattr(x, "is_cuda", False):
+                import torch
+                torch.cuda.synchronize(x.device)
+            st.setdefault("times", []).append((step, st["dense_now"], time.perf_counter() - began))
+            return out
         except Exception:
             st["history"].clear()                 # an out-of-memory must not leave the next try less room
             raise
@@ -141,6 +148,13 @@ def _summary(run, st, cfg, rs):
         real = 1.0 - st["kept"] / st["blocks"] if st["blocks"] else 0.0
         run.note(f"{st['calls']} sparse calls, {st['kept']}/{st['blocks']} key blocks kept in the last step "
                  f"({real:.0%} skipped), {st['dense']} dense calls")
+    times = st.get("times") or []
+    if times:
+        dense = [t for _s, d, t in times if d]
+        sparse = [t for _s, d, t in times if not d]
+        parts = ([f"{len(dense)} full-attention step(s) {sum(dense) / len(dense):.1f} s each"] if dense else []) + \
+                ([f"{len(sparse)} sparse step(s) {sum(sparse) / len(sparse):.1f} s each"] if sparse else [])
+        run.note("seconds per model call: " + ", ".join(parts))
     if st["failed"]:
         run.note(f"the {cfg['engine']} kernel failed once and that run went on with full attention: {st['failed']}")
     st["history"].clear()
