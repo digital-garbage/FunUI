@@ -353,15 +353,34 @@ class ServerBackend(Backend):
         state = f"stopped (exit code {code})" if code is not None else "does not answer"
         return f"PrismML's llama-server {state} ({exc}), so {self.name} cannot write. Load the model again (Enhance > Load)."
 
+    can_forbid = True
+
+    def token_ids(self, piece):
+        """The token id of a special marker such as `<think>`, or None when it is not one single token (a banned fragment would ban ordinary text)."""
+        cache = self.__dict__.setdefault("_ids", {})
+        if piece not in cache:
+            try:
+                request = urllib.request.Request(f"http://127.0.0.1:{self.port}/tokenize", data=json.dumps({"content": piece, "parse_special": True}).encode("utf-8"),
+                                                 headers={"Content-Type": "application/json"})
+                with urllib.request.urlopen(request, timeout=30) as answer:
+                    ids = json.loads(answer.read().decode("utf-8") or "{}").get("tokens") or []
+                cache[piece] = int(ids[0]) if len(ids) == 1 else None
+            except (urllib.error.URLError, OSError, ValueError, TypeError, http.client.HTTPException):
+                cache[piece] = None
+        return cache[piece]
+
     def text_stream(self, text, *, max_new_tokens, temperature, top_p, top_k, min_p, repetition_penalty, presence_penalty, seed, greedy,
-                    stops=(), cancel=None, stats=None, picture=None):
-        """Yield the model's text as it forms."""
+                    stops=(), cancel=None, stats=None, picture=None, forbid=()):
+        """Yield the model's text as it forms. `forbid`: markers (a thought's opening) this answer must not start."""
         prompt = {"prompt_string": text, "multimodal_data": [base64.b64encode(p).decode("ascii") for p in
                                                              ([picture] if isinstance(picture, (bytes, bytearray)) else list(picture))]} if picture else text
         body = {"prompt": prompt, "stream": True, "cache_prompt": True, "n_predict": int(max_new_tokens) if int(max_new_tokens) > 0 else -1,
                 "temperature": 0.0 if greedy or float(temperature) <= 0 else float(temperature), "top_p": float(top_p), "top_k": int(top_k),
                 "min_p": float(min_p), "repeat_penalty": float(repetition_penalty), "presence_penalty": float(presence_penalty),
                 "stop": list(stops), "seed": int(seed) if seed else -1, "special": True}
+        banned = [i for i in (self.token_ids(m) for m in forbid) if i is not None]
+        if banned:
+            body["logit_bias"] = [[i, False] for i in banned]            # false: never chosen
         request = urllib.request.Request(f"http://127.0.0.1:{self.port}/completion", data=json.dumps(body).encode("utf-8"),
                                          headers={"Content-Type": "application/json"})
         count = 0

@@ -27,9 +27,12 @@ FAKE = textwrap.dedent('''\
             self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
         def do_POST(self):
             n = int(self.headers["Content-Length"]); req = json.loads(self.rfile.read(n))
+            if self.path == "/tokenize":
+                body = json.dumps({{"tokens": [7] if req.get("parse_special") else [1, 2, 3]}}).encode()
+                self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body); return
             self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
             text = req["prompt"] if isinstance(req["prompt"], str) else req["prompt"]["prompt_string"]
-            for word in ("one ", "two ", "three"):
+            for word in (("bias" + json.dumps(req["logit_bias"]),) if "logit_bias" in req else ("one ", "two ", "three")):
                 self.wfile.write(("data: " + json.dumps({{"content": word, "stop": False}}) + "\\n\\n").encode()); self.wfile.flush()
             self.wfile.write(("data: " + json.dumps({{"content": "", "stop": True, "tokens_evaluated": len(text), "stop_type": "eos"}}) + "\\n\\n").encode())
 
@@ -220,3 +223,17 @@ def test_a_start_that_fails_leaves_no_server_running(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="stop waiting"):
         prism.start("llama-server", tmp_path / "m.gguf", None, False, 0, lambda _m: None)
     assert started[1].poll() is not None
+
+
+def test_a_forbidden_thought_opening_is_banned_by_its_token_id(fake_server, tmp_path):
+    model = tmp_path / "Ternary-Bonsai-8B-Q2_0.gguf"
+    model.write_bytes(b"GGUF")
+    backend = fake_server.load(str(model), cuda=False)
+    try:
+        said = "".join(backend.text_stream("hi", max_new_tokens=8, temperature=0.7, top_p=1, top_k=0, min_p=0, repetition_penalty=1, presence_penalty=0,
+                                           seed=1, greedy=False, forbid=["<think>"]))
+        assert said == "bias[[7, false]]"                                  # the one token of the marker, never a fragment of it
+        plain = "".join(backend.text_stream("hi", max_new_tokens=8, temperature=0.7, top_p=1, top_k=0, min_p=0, repetition_penalty=1, presence_penalty=0, seed=1, greedy=False))
+        assert plain == "one two three"
+    finally:
+        backend.close()

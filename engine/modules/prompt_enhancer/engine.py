@@ -1059,6 +1059,8 @@ class Engine:
         text = model.render(messages, tools=tools, thinking=thinking, picture=len(picture) if picture else False)
         dialect = dialect_for({}, model.chat_template)
         text = close_thinking(text, dialect, thinking)
+        if not thinking:
+            _say(f"engine: thinking is off: the prompt ends with {text[-48:]!r}" + ("; the opening of a thought is also forbidden to the model" if getattr(model, "can_forbid", False) and dialect.think_open else ""))
         ends = ["<turn|>", "<|turn>", "<|im_end|>", "<end_of_turn>", "<|tool_response>", "<tool_response|>"] if dialect.name == "gemma4" else ["<|im_end|>", "<end_of_turn>", "<|eot_id|>"]
         drops = [model.bos, model.eos, *ends]
         opened = bool(dialect.think_open) and not dialect.label and text.rstrip().endswith(dialect.think_open)
@@ -1073,7 +1075,8 @@ class Engine:
         def run(prompt, room, into):
             return model.text_stream(prompt, max_new_tokens=room, temperature=temperature, top_p=top_p, top_k=top_k, min_p=min_p,
                                      repetition_penalty=repetition_penalty, presence_penalty=presence_penalty, seed=seed, greedy=greedy,
-                                     stops=ends, cancel=cancel, stats=into, picture=picture)
+                                     stops=ends, cancel=cancel, stats=into, picture=picture,
+                                     **({"forbid": [dialect.think_open]} if not thinking and dialect.think_open and getattr(model, "can_forbid", False) else {}))
 
         def chunks():
             written, spent, over, thought, seen = "", 0, False, "", 0
