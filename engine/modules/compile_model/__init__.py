@@ -1,4 +1,4 @@
-"""Compile the model: PyTorch's compiler fuses the many small steps inside each block of the denoiser into fewer GPU kernels.
+"""Compile the model: PyTorch's compiler fuses the small steps (norm, rope, modulation, gate) inside each block of the denoiser into fewer GPU kernels.
 
 Opt-in. The first generation (and the first one at each new picture size) waits for the compile, a minute or more; after that
 each step is a little faster. Needs an NVIDIA card with Triton; where the compile fails the run goes on without it and says so.

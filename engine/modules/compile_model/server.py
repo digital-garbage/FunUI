@@ -21,41 +21,46 @@ def usable():
     return None
 
 
-def blocks_of(model):
-    return list(getattr(getattr(model, "denoiser", None), "blocks", None) or [])
+_PIECES = ("_rms_rope", "_mod_scale_shift", "_mod_gate")       # the block's small tensor-only steps; the matmuls and the attention hooks stay as they are
 
 
-def compile_blocks(blocks) -> int:
-    """Compile each block that is not yet; the blocks share one compiled program (their weights are inputs, not constants)."""
+def dit_module():
+    from engine.models.h3 import dit
+    return dit
+
+
+def compile_pieces() -> int:
+    """Compile the block's elementwise steps (norm and rope, modulate, gate) as fused kernels. The blocks themselves are not compiled:
+    their attention hook and the quantized layers are not traceable, and a compiled block would recompile for every block index."""
     import torch._dynamo
-    torch._dynamo.config.cache_size_limit = max(torch._dynamo.config.cache_size_limit, 128)       # two stages = two sizes, per block kind
-    n = 0
-    for b in blocks:
-        if not getattr(b, "_funui_compiled", False):
-            b.compile(dynamic=False)
-            b._funui_compiled = True
-            n += 1
-    return n
+    torch._dynamo.config.cache_size_limit = max(torch._dynamo.config.cache_size_limit, 128)
+    dit = dit_module()
+    done = getattr(dit, "_funui_originals", None)
+    if done is not None:
+        return 0
+    dit._funui_originals = {name: getattr(dit, name) for name in _PIECES}
+    for name in _PIECES:
+        setattr(dit, name, torch.compile(dit._funui_originals[name], dynamic=False))
+    return len(_PIECES)
 
 
-def uncompile(blocks) -> None:
-    for b in blocks:
-        if getattr(b, "_funui_compiled", False):
-            b._compiled_call_impl = None
-            b._funui_compiled = False
+def uncompile() -> None:
+    dit = dit_module()
+    for name, fn in (getattr(dit, "_funui_originals", None) or {}).items():
+        setattr(dit, name, fn)
+    dit._funui_originals = None
 
 
 def load(run) -> None:
-    blocks = blocks_of(run.model)
     if not run.settings.get("enabled"):
-        uncompile(blocks)
+        uncompile()
         return
     why = usable()
-    if why or not blocks:
-        run.note(f"not used: {why or 'this model has no blocks to compile'}, so the run goes on without it")
-        uncompile(blocks)
+    if why:
+        run.note(f"not used: {why}, so the run goes on without it")
+        uncompile()
         return
-    fresh = compile_blocks(blocks)
+    fresh = compile_pieces()
 
     def model_call(call, x, sigma, *rest):
         try:
@@ -64,10 +69,10 @@ def load(run) -> None:
             if not type(exc).__module__.startswith(_COMPILER):
                 raise
             log.warning("compile failed", exc_info=True)
-            uncompile(blocks)
+            uncompile()
             run.note(f"the compiler failed ({type(exc).__name__}); this run goes on without it")
             return call(x, sigma, *rest)
 
     run.hooks.add("model_call", model_call)
-    run.note(("on: the blocks compile on their first use at each picture size, so the first steps are slow" if fresh
-              else "on: the blocks are compiled already"))
+    run.note(("on: the norm, rope and modulation steps of every block compile on first use at each picture size, so the first steps are slow"
+              if fresh else "on: those steps are compiled already"))
