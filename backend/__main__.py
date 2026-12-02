@@ -12,6 +12,9 @@ from pathlib import Path
 
 BACKEND_VERSION = "6.0.0-dev"
 
+# Memory the allocator holds but cannot hand out (fragments) went missing for a 2 GB request on a full card: let its segments grow instead.
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
 
 def stop_children(reap=False) -> None:
     """End the enhancer's llama-server processes before this one exits or is replaced: a restart skips atexit, and an orphan holds

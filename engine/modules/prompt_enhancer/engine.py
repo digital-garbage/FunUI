@@ -611,8 +611,10 @@ class Engine:
             wanted, extra = picked[0], picked[1:]
         target = local_dir(repo) + (("__" + re.sub(r"[^\w.\-]+", "_", os.path.splitext(wanted)[0])) if wanted else "")
         job.dir = target
-        if os.path.exists(os.path.join(target, ".complete")) and all(os.path.isfile(os.path.join(target, f)) for f in [wanted, *extra] if f.lower().endswith(".gguf")):
-            return self._cached(target)                              # everything picked is there already
+        picked_ggufs = [f for f in [wanted, *extra] if f.lower().endswith(".gguf")]
+        here = picked_ggufs and all(os.path.isfile(os.path.join(target, f)) for f in picked_ggufs)
+        if here or (os.path.exists(os.path.join(target, ".complete")) and all(os.path.isfile(os.path.join(target, f)) for f in picked_ggufs)):
+            return self._cached(target)                              # everything picked is there already: no call to the network
         info = HfApi().model_info(repo, files_metadata=True)
         files = {s.rfilename: s.size or 0 for s in info.siblings}
         parts = shard_set(wanted, files)                             # one part of a split model names them all
@@ -905,6 +907,12 @@ class Engine:
             raise ValueError("A model is being loaded right now. Unload it when that has finished.")
         try:
             with self.turns.exclusive("unloading the model"):
+                closer = getattr(self.model, "close", None)
+                if callable(closer):                                # a llama-server is ended here, not left to the garbage collector
+                    try:
+                        closer()
+                    except Exception:                               # noqa: BLE001
+                        log.warning("the enhancer's server did not close cleanly", exc_info=True)
                 self.model = self.tok = self._snap = None
                 self.phase, self.message = "idle", ""
                 import gc

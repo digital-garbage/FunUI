@@ -8,42 +8,42 @@ from engine.modules.compile_model import server
 
 
 def make(enabled=True):
-    blocks = [torch.nn.Linear(2, 2) for _ in range(3)]
-    model = types.SimpleNamespace(denoiser=types.SimpleNamespace(blocks=blocks))
     hooks, notes = RunHooks(), []
-    run = ModuleRun("compile_model", {"enabled": enabled}, hooks, None, model=model)
+    run = ModuleRun("compile_model", {"enabled": enabled}, hooks, None)
     run.note = notes.append
-    return run, blocks, hooks, notes
+    return run, hooks, notes
 
 
 def test_without_a_card_or_triton_the_run_goes_on_and_says_so(monkeypatch):
     monkeypatch.setattr(server, "usable", lambda: "there is no NVIDIA card")
-    run, blocks, hooks, notes = make()
+    run, hooks, notes = make()
     server.load(run)
     assert "not used" in notes[0] and not hooks.points.get("model_call")
-    assert not any(getattr(b, "_funui_compiled", False) for b in blocks)
 
 
-def test_blocks_compile_once_and_come_back_off_when_the_switch_is_off(monkeypatch):
+def test_the_pieces_compile_once_and_come_back_off_when_the_switch_is_off(monkeypatch):
+    from engine.models.h3 import dit
     monkeypatch.setattr(server, "usable", lambda: None)
-    monkeypatch.setattr(torch.nn.Module, "compile", lambda self, **kw: None, raising=False)
-    run, blocks, _hooks, notes = make()
+    monkeypatch.setattr(torch, "compile", lambda fn, **kw: (lambda *a, **k: fn(*a, **k)))
+    monkeypatch.setattr(dit, "_funui_originals", None, raising=False)
+    originals = {n: getattr(dit, n) for n in server._PIECES}
+    run, _h, notes = make()
     server.load(run)
-    assert all(b._funui_compiled for b in blocks) and "first steps are slow" in notes[0]
-    run2, _b, _h, notes2 = make()
-    run2.model.denoiser.blocks = blocks
+    assert all(getattr(dit, n) is not originals[n] for n in server._PIECES) and "first use" in notes[0]
+    run2, _h, notes2 = make()
     server.load(run2)
     assert "compiled already" in notes2[0]
-    run3, _b, _h, _n = make(enabled=False)
-    run3.model.denoiser.blocks = blocks
+    run3, _h, _n = make(enabled=False)
     server.load(run3)
-    assert not any(b._funui_compiled for b in blocks)
+    assert all(getattr(dit, n) is originals[n] for n in server._PIECES)
 
 
 def test_a_compiler_failure_takes_the_compile_off_and_repeats_the_call(monkeypatch):
+    from engine.models.h3 import dit
     monkeypatch.setattr(server, "usable", lambda: None)
-    monkeypatch.setattr(torch.nn.Module, "compile", lambda self, **kw: None, raising=False)
-    run, blocks, hooks, notes = make()
+    monkeypatch.setattr(torch, "compile", lambda fn, **kw: fn)
+    monkeypatch.setattr(dit, "_funui_originals", None, raising=False)
+    run, hooks, notes = make()
     server.load(run)
     Bad = type("BackendCompilerFailed", (RuntimeError,), {"__module__": "torch._dynamo.exc"})
     calls = []
@@ -54,4 +54,4 @@ def test_a_compiler_failure_takes_the_compile_off_and_repeats_the_call(monkeypat
             raise Bad("x")
         return "ok"
     assert hooks.wrap("model_call", call)(1, 2) == "ok"
-    assert not blocks[0]._funui_compiled and any("compiler failed" in n for n in notes)
+    assert dit._funui_originals is None and any("compiler failed" in n for n in notes)

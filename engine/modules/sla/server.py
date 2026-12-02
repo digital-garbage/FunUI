@@ -186,6 +186,25 @@ def make_attention(st, cfg, rs):
                 or st["dense_now"]):
             return dense()
         try:
+            return sparse(q, k, v, info)
+        except torch.OutOfMemoryError:                       # one allocation that did not fit must not turn the rest of the run dense: free the cache, once more
+            torch.cuda.empty_cache()
+            try:
+                return sparse(q, k, v, info)
+            except torch.OutOfMemoryError as exc:
+                st["failed"] = f"out of memory twice in step {st.get('step', '?')}: {exc}"
+                log.warning("SLA %s ran out of memory twice, full attention from here this run", cfg["engine"])
+                st["dense_now"] = True
+                return dense()
+        except Exception as exc:  # noqa: BLE001 -- a bad kernel must not end the run
+            if st["failed"] is None:
+                st["failed"] = f"{type(exc).__name__}: {exc}"
+                log.warning("SLA %s kernel failed, full attention from here this run", cfg["engine"], exc_info=True)
+            st["dense_now"] = True
+            return dense()
+
+    def sparse(q, k, v, info):
+        if True:
             B, H, S, D = q.shape
             topk = 1.0 - (cfg["sparsity_ratio"] if st["sparsity"] is None else st["sparsity"])
             layer = st["layer"]
@@ -218,11 +237,5 @@ def make_attention(st, cfg, rs):
             st["calls"] += 1
             st.update(seq=S, kept=min(int(kept), blocks), blocks=blocks, pinned=pinned)
             return out.transpose(1, 2)
-        except Exception as exc:  # noqa: BLE001 -- a bad kernel must not end the run
-            if st["failed"] is None:
-                st["failed"] = f"{type(exc).__name__}: {exc}"
-                log.warning("SLA %s kernel failed, full attention from here this run", cfg["engine"], exc_info=True)
-            st["dense_now"] = True
-            return dense()
 
     return attention
