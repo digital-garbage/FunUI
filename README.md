@@ -24,19 +24,19 @@ Quickly install FunUI based on your desired workflow:
 Full bundle (UI+backend), both run on the same machine:
 
 ```
-curl -fsSL https://raw.githubusercontent.com/digital-garbage/FunUI/main/install.sh | bash -s -- bundle
+curl -fsSL https://raw.githubusercontent.com/digital-garbage/FunUI/stable/install.sh | bash -s -- bundle
 ```
 
 UI only (e.g. for thin clients) - access the backend via SSH:
 
 ```
-curl -fsSL https://raw.githubusercontent.com/digital-garbage/FunUI/main/install.sh | bash -s -- ui
+curl -fsSL https://raw.githubusercontent.com/digital-garbage/FunUI/stable/install.sh | bash -s -- ui
 ```
 
 Backend only (e.g. for rental instances/remote machines) - accessed via SSH:
 
 ```
-curl -fsSL https://raw.githubusercontent.com/digital-garbage/FunUI/main/install.sh | bash -s -- backend
+curl -fsSL https://raw.githubusercontent.com/digital-garbage/FunUI/stable/install.sh | bash -s -- backend
 ```
 
 Paste the line into a terminal (Terminal on macOS, any terminal on Linux) and press Enter. When it finishes:

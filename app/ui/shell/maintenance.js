@@ -2,7 +2,7 @@
 // reload, so edits are saved first and a card holds the screen until the server answers again.
 import { composer as c } from "../composer/composer.js";
 
-const BRANCH_NOTES = { main: "Most stable available version of FunUI", dev: "Test new experimental features before they appear on main" };
+const BRANCH_NOTES = { stable: "Tested releases", minor: "Hotfixes and small changes", major: "Big new features, before they reach stable", milestone: "Large changes to how FunUI works" };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Cmd+Shift+R from the page: every file this page loaded is fetched again past the browser's copy (which replaces it),
@@ -103,7 +103,7 @@ export function createMaintenance({ api, flush }) {
     },
     async update() {
       const gs = await status(false); if (!gs) return;
-      const branch = gs.branch || "dev";
+      const branch = gs.branch || "stable";
       // Local changes stop the code from moving, not the packages: the requirements check still runs, on its own.
       if (gs.dirty) {
         if (!(await ask("Check requirements", "FunUI has local changes, so the code cannot be updated. Check this install's requirements and install any that are missing?"))) return;

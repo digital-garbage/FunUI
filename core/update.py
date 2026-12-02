@@ -21,7 +21,8 @@ import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-_BRANCH_PRIORITY = ("dev", "cutting_edge", "main")
+_BRANCH_PRIORITY = ("stable", "minor", "major", "milestone")
+_LEGACY_BRANCHES = {"comfy-based"}          # the ComfyUI-based line: never offered, never picked, shown only while an install is still on it
 
 
 class GitUpdateError(RuntimeError):
@@ -200,6 +201,7 @@ def _list_branches() -> list[str]:
             names.add(line[7:])
         elif not line.startswith("remotes/"):
             names.add(line)
+    names -= _LEGACY_BRANCHES - {_current_branch()}
     ordered = [b for b in _BRANCH_PRIORITY if b in names]
     rest = sorted(b for b in names if b not in _BRANCH_PRIORITY)
     return ordered + rest
