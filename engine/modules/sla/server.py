@@ -95,28 +95,51 @@ def sample(run) -> None:
             if getattr(x, "is_cuda", False):
                 import torch
                 torch.cuda.synchronize(x.device)
-            st.setdefault("times", []).append((step, st["dense_now"], time.perf_counter() - began))
+            took = time.perf_counter() - began
+            st.setdefault("times", []).append((step, st["dense_now"], took))
+            events, st["attn_events"] = st.get("attn_events") or [], []
+            if events:
+                attn = sum(a.elapsed_time(b) for a, b in events) / 1000.0
+                st.setdefault("attn_share", []).append((attn, took))
             return out
         except Exception:
             st["history"].clear()                 # an out-of-memory must not leave the next try less room
             raise
 
     hooks.add("model_call", model_call)
+    add_attention = hooks.add
+
+    def add_attention(point, fn):
+        """The attention hook, timed with CUDA events: how much of each model call the attention took (named in the note at the end)."""
+        if point != "attention":
+            return hooks.add(point, fn)
+
+        def timed(call, q, k, v, info):
+            import torch
+            if not getattr(q, "is_cuda", False):
+                return fn(call, q, k, v, info)
+            a, b = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+            a.record()
+            out = fn(call, q, k, v, info)
+            b.record()
+            st.setdefault("attn_events", []).append((a, b))
+            return out
+        return hooks.add(point, timed)
     if cfg["method"] == "veda":
         bundle = _veda_bundle(run)
         st["veda"] = veda.new_veda()
         st["veda"]["kernel"] = "triton-int8" if veda.STAND_IN is None else "stand-in kernel"
-        hooks.add("attention", veda.make_attention(st, rs, bundle, cfg["min_seq_len"], attend=getattr(veda.STAND_IN, "attend", None)))
-        hooks.add("step_after", lambda i, x, d: veda.summary(run, st, cfg, bundle) if i + 1 >= rs.steps else None)
+        add_attention("attention", veda.make_attention(st, rs, bundle, cfg["min_seq_len"], attend=getattr(veda.STAND_IN, "attend", None)))
+        hooks.add("step_after", lambda i, x, d: (veda.summary(run, st, cfg, bundle), attention_share_note(run, st)) if i + 1 >= rs.steps else None)
         run.note(f"on: veda, {veda.core.describe_bundle(bundle)}, trained budget {veda.core.describe_budget(bundle.generated)}, full attention on steps "
                  f"{core._runs(i + 1 for i in cfg['dense_steps']) or 'none'} and the last {cfg['dense_last_steps']}")
         return
     if cfg["method"] == "vsa":
-        hooks.add("attention", vsa.make_attention(st, cfg, rs, vsa.ck_module()))
-        hooks.add("step_after", lambda i, x, d: _vsa_summary(run, st, cfg, rs) if i + 1 >= rs.steps else None)
+        add_attention("attention", vsa.make_attention(st, cfg, rs, vsa.ck_module()))
+        hooks.add("step_after", lambda i, x, d: (_vsa_summary(run, st, cfg, rs), attention_share_note(run, st)) if i + 1 >= rs.steps else None)
         run.note(f"on: vsa, keeps {1 - cfg['sparsity_ratio']:.0%} of the video cubes, the first {vsa.DENSE_SHARE:.0%} of the steps with normal attention")
         return
-    hooks.add("attention", make_attention(st, cfg, rs, getattr(run.ctx, "memory", None)))
+    add_attention("attention", make_attention(st, cfg, rs, getattr(run.ctx, "memory", None)))
     hooks.add("step_after", lambda i, x, d: _summary(run, st, cfg, rs) if i + 1 >= rs.steps else None)
     how = f"tau={cfg['tau']:.2f}" if cfg["method"] == "sol-attn" else f"sparsity={cfg['sparsity_ratio']:.2f}"
     if cfg["method"] == "sla" and core.step_sparsity(cfg, 1, 2) != cfg["sparsity_ratio"]:
@@ -150,6 +173,14 @@ def _vsa_summary(run, st, cfg, rs):
         run.note(f"the VSA kernel failed once and that run went on with normal attention: {st['failed']}")
 
 
+def attention_share_note(run, st):
+    """"attention took 6.1 s of 9.4 s per model call (65%)": where the time of a step goes, whichever attention ran."""
+    shares = st.get("attn_share") or []
+    if shares:
+        attn, total = sum(a for a, _t in shares) / len(shares), sum(t for _a, t in shares) / len(shares)
+        run.note(f"attention took {attn:.1f} s of {total:.1f} s per model call on average ({attn / total:.0%}); the rest is the matrix products and small steps")
+
+
 def _summary(run, st, cfg, rs):
     if st["calls"] == 0:
         run.note(f"never sparsified: {st['dense']} attention calls ran dense (inputs shorter than "
@@ -158,6 +189,7 @@ def _summary(run, st, cfg, rs):
         real = 1.0 - st["kept"] / st["blocks"] if st["blocks"] else 0.0
         run.note(f"{st['calls']} sparse calls, {st['kept']}/{st['blocks']} key blocks kept in the last step "
                  f"({real:.0%} skipped), {st['dense']} dense calls")
+    attention_share_note(run, st)
     times = st.get("times") or []
     if times:                                  # step 1 often pays for kernel compiling and warm-up: it is named on its own
         rest = [t for _s, _d, t in times[1:]]
