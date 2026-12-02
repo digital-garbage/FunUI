@@ -274,6 +274,8 @@ class MLP(nn.Module):
         self.fc2 = Linear(ffn, hidden, bias=False, dtype=dtype, device=device)
 
     def forward(self, x):
+        if not DIFFERENTIABLE and hasattr(self.fc2, "forward_swiglu"):        # an int8 layer takes the gate and up halves and folds the activation in
+            return self.fc2.forward_swiglu(self.fc1(x))
         gate, up = self.fc1(x).chunk(2, dim=-1)
         return self.fc2(F.silu(gate) * up if DIFFERENTIABLE else F.silu(gate).mul_(up))
 
