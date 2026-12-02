@@ -227,7 +227,7 @@ def ensure_llama(say=lambda text: None):
     fresh = not problem
     restarted = os.path.exists(_marker())
     if fresh:
-        say("GGUF models need llama-cpp-python, which is not installed yet: installing it now (a restart of ComfyUI may be needed afterwards)")
+        say("GGUF models need llama-cpp-python, which is not installed yet: installing it now (a restart of the backend may be needed afterwards)")
         built = False                                              # the prebuilt wheel first: it is tried in a separate process at load, and only a failure there makes a build
         for url in [index] + ([WHEELS + "cpu"] if card else []):
             done, last = _pip(["llama-cpp-python", "--only-binary=:all:", "--extra-index-url", url], say, "installing llama-cpp-python")
@@ -251,7 +251,7 @@ def ensure_llama(say=lambda text: None):
             open(_marker(), "w").close()
         except OSError:
             pass
-        raise RuntimeError("llama.cpp was installed but this running ComfyUI cannot load it yet. Restart the backend, then load the model again.")
+        raise RuntimeError("llama.cpp was installed but this running backend cannot load it yet. Restart the backend, then load the model again.")
     if card:                                                        # still failing after a restart: the processor build, slower but it runs
         say("the graphics-card build of llama.cpp does not load here: installing the processor build instead")
         _pip(["llama-cpp-python", "--force-reinstall", "--no-deps", "--only-binary=:all:", "--extra-index-url", WHEELS + "cpu"], say, "installing llama-cpp-python")
@@ -574,7 +574,7 @@ def watch_native(llama_cpp, say):
                 lines = [x.strip() for x in open(tail, errors="replace").read().splitlines() if x.strip()][-6:]
             except OSError:
                 lines = []
-            say("engine: the last ComfyUI session ended abruptly while llama.cpp was loaded" + (("; its last lines: " + " | ".join(x[:160] for x in lines)) if lines else ""))
+            say("engine: the last backend session ended abruptly while llama.cpp was loaded" + (("; its last lines: " + " | ".join(x[:160] for x in lines)) if lines else ""))
     if not _KEEP:
         try:
             with open(marker, "w") as f:
@@ -702,7 +702,7 @@ print("PROBE_OK")
 
 
 def probe(llama_cpp, path, projector, say, timeout=900):
-    """Load the model once in a throwaway process before it is loaded in ComfyUI's own: llama.cpp aborts the whole process when its build has no
+    """Load the model once in a throwaway process before it is loaded in the backend itself: llama.cpp aborts the whole process when its build has no
     kernels for the card (a CUDA 12.5 wheel on Blackwell, say), and this way that ends as an error message with its reason. A build that passed is
     remembered for this card, so later loads skip the extra pass."""
     try:
@@ -718,7 +718,7 @@ def probe(llama_cpp, path, projector, say, timeout=900):
             return
     except OSError:
         pass
-    say("engine: trying the graphics-card build of llama.cpp once in a separate process first (a bad build would otherwise stop ComfyUI itself)")
+    say("engine: trying the graphics-card build of llama.cpp once in a separate process first (a bad build would otherwise stop the backend itself)")
     started = time.time()
     try:
         import tempfile
@@ -739,7 +739,7 @@ def probe(llama_cpp, path, projector, say, timeout=900):
     lines = [x.strip() for x in out.splitlines() if x.strip()][-8:]
     how = f"ended with signal {-code}" if code is not None and code < 0 else (f"ended with exit code {code}" if code is not None else out)
     error = RuntimeError(f"the graphics-card build of llama.cpp ({getattr(llama_cpp, '__version__', '?')}) stopped while loading the model on {card}: it {how}. "
-                       f"Last lines: {' | '.join(x[:160] for x in lines) or 'none'}. ComfyUI was not touched. "
+                       f"Last lines: {' | '.join(x[:160] for x in lines) or 'none'}. The backend was not touched. "
                        "A pack built for older cards is the usual reason on a new one: use a safetensors or fp8 model instead, or build llama-cpp-python from source "
                        "for this card (CMAKE_ARGS=\"-DGGML_CUDA=on\" pip install llama-cpp-python --no-binary llama-cpp-python --force-reinstall).")
     # only a crash or a CUDA complaint says the build is the fault; a file llama.cpp cannot read, or a missing package, is not a reason to compile anything
