@@ -173,6 +173,11 @@ def module_routes() -> list:
             if made is None or (getattr(server, "unavailable", None) and server.unavailable()):
                 continue
             mount, rows = made()
+        except ModuleNotFoundError as exc:
+            if exc.name == f"{name}.server":           # no server part by design (a client-side module): nothing to say
+                continue
+            log.warning("module %s routes left out: %s", name, exc)
+            continue
         except Exception as exc:                       # noqa: BLE001 -- a module without routes just has none
             log.warning("module %s routes left out: %s", name, exc)
             continue
