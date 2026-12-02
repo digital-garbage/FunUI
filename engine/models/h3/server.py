@@ -638,6 +638,9 @@ def _run(manifest, ctx) -> dict:
     made = hooks.state.pixels
     if hooks.state.dwd and made is None:
         raise ValueError("The picture comes from the pi-H3 DWD adapter's last step, which was never reached.")
+    from backend import attention as attention_providers
+    for name, why in attention_providers.WHY.items():
+        ctx.note("Attention", f"{name} attention did not run on this card ({why}); PyTorch's attention ran instead")
     _say(ctx, "decoding sound" if made is not None else "decoding picture and sound")
     with (contextlib.nullcontext() if made is not None else ctx.memory.use(decoder_part)), ctx.memory.use(names["h3.audio"]):
         pictures, sound = model.decode(video, audio, decoder=station["video_decoder"], pixels=made)
