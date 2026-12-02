@@ -482,7 +482,7 @@ def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_le
         system += "\n\n" + en.pick(prompts, "marks_prompt")
     if pre or post:               # the model never sees them in the text it rewrites, so it is told they are there
         system += "\n\n" + en.pick(prompts, "fixed_prompt")
-    asked = "\n".join(x for x in (body, rating_line if pass_rating else "") if x)      # what the person wrote, with the rating line that went with it
+    asked = body                                                  # what the person wrote: the rating line is recorded on its own ("rating"), never glued to the request
     history, compacted, context, did = "", "", None, False
     state = CONVOS.get(key) if key else None
     scene = str(scene or "").strip()
@@ -529,7 +529,7 @@ def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_le
             status = "the model changed the weights / [a|b] marks in the prompt; prompt unchanged"
         else:
             final = " ".join(x for x in (pre, back, post) if x)
-            info.update(before=text, after=final, asked=asked, answered=back)      # asked/answered: what the model was given and said, without the global prefix and postfix
+            info.update(before=text, after=final, asked=asked, answered=back, **({"rating": rating_line} if pass_rating and rating_line else {}))      # asked/answered: what the model was given and said, without the global prefix and postfix
             out = final
     if not info["ok"]:
         # The prompt went through UNCHANGED and the person must know why.

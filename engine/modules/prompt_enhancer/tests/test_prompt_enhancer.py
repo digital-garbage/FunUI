@@ -289,7 +289,7 @@ def test_a_run_reports_the_model_s_own_words_apart_from_the_global_prefix_and_po
     node.CONVOS.clear()
     _exec(FakeClip("A fox runs."), "PRE a fox POST", enabled=True, seed=3, scope="own", head="PRE", tail="POST", to_chat=True, conversation="x:0", pass_rating=True, rating_line="Rated: Liked")
     run = node.RUNS[-1]
-    assert run["after"] == "PRE A fox runs. POST" and run["asked"] == "a fox\nRated: Liked" and run["answered"] == "A fox runs."
+    assert run["after"] == "PRE A fox runs. POST" and run["asked"] == "a fox" and run["rating"] == "Rated: Liked" and run["answered"] == "A fox runs."
     assert list(node.CONVOS["x:0"]["turns"]) == [{"request": "a fox\nRated: Liked", "reply": "A fox runs.", "prompt": "a fox", "feedback": [], "rating": "Rated: Liked"}]
 
 
