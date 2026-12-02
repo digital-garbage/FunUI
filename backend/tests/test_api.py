@@ -466,3 +466,11 @@ def test_readiness_rows_are_real_checks():
     rows = readiness.collect()
     assert rows and all(r["level"] in ("ok", "warn", "fail") and r["text"] for r in rows)
     assert any("torch" in r["text"] for r in rows)
+
+
+def test_a_client_side_module_with_no_server_part_is_left_out_without_a_warning(caplog):
+    import logging
+    from backend import modules
+    with caplog.at_level(logging.WARNING):
+        modules.module_routes()
+    assert not [r for r in caplog.records if "continuity" in r.getMessage()]
