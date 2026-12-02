@@ -945,7 +945,8 @@ def test_thinking_follows_the_comments_switch_when_there_is_something_to_follow_
     _exec(FakeClip("A fox runs."), "fox", enabled=True, seed=3, thinking=False, thinking_comments=True, chat=comment)
     _exec(FakeClip("A fox runs."), "fox", enabled=True, seed=3, thinking=True, thinking_comments=False, chat=comment)
     _exec(FakeClip("A fox runs."), "fox", enabled=True, seed=3, thinking=False, thinking_comments=True)        # the main switch off, nothing to follow: no thinking
-    assert seen == [True, True, False, False]
+    _exec(FakeClip("A fox runs."), "fox", enabled=True, seed=3, thinking=False, thinking_comments=True, pass_rating=True, rating_line="Rating: 4/5 stars")   # a rating alone is not a comment
+    assert seen == [True, True, False, False, False]
 
 
 def test_a_label_before_and_a_note_after_the_rewrite_are_cut():
