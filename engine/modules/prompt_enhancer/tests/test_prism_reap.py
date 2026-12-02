@@ -37,3 +37,15 @@ def test_stop_all_ends_what_this_process_started(tmp_path, monkeypatch):
     prism._remember(proc.pid)
     prism.stop_all()
     assert proc.poll() is not None and prism._RUNNING == [] and prism._owners() == []
+
+
+def test_the_engine_gives_the_card_back_only_when_nothing_is_writing():
+    from engine.modules.prompt_enhancer import engine as eng
+    e = eng.Engine()
+    assert e.yield_card() is False                           # nothing loaded: nothing freed
+    e.model = object()
+    place = e.turns.take()[0]                                # a request is being served
+    e.turns.wait(place)
+    assert e.yield_card() is False and e.model is not None
+    e.turns.release(place)
+    assert e.yield_card() is True and e.model is None

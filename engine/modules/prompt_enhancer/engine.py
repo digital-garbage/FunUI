@@ -879,6 +879,17 @@ class Engine:
         finally:
             self.lock.release()
 
+    def yield_card(self) -> bool:
+        """Give the graphics card back when the backend needs it for a model: unload now if nothing is writing or loading. -> whether it freed anything."""
+        if self.model is None or self.turns.waiting() or not self.lock.acquire(blocking=False):
+            return False
+        self.lock.release()
+        try:
+            self.unload()
+        except ValueError:                                           # a load started in between
+            return False
+        return True
+
     def unload(self):
         # The load holds the lock for its whole download and then waits for a turn: waiting here for a turn first would wait for each other for ever.
         if not self.lock.acquire(blocking=False):
@@ -887,6 +898,8 @@ class Engine:
             with self.turns.exclusive("unloading the model"):
                 self.model = self.tok = self._snap = None
                 self.phase, self.message = "idle", ""
+                import gc
+                gc.collect()                                        # a llama.cpp context lets go of the card when its object is collected
                 try:
                     import torch
                     if torch.cuda.is_available():
