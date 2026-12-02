@@ -400,6 +400,22 @@ class MXFP8Linear(nn.Module):
         return y.reshape(*shape[:-1], self.out_features).to(x.dtype)
 
 
+def mxfp8_from_gguf(old: "GGUFLinear", device=None) -> MXFP8Linear:
+    """A GGUF layer repacked to mxfp8: unpacked to bf16 on `device` one layer at a time (the card does the rounding; only this layer is ever
+    held in bf16), then cut to mxfp8 blocks. The result stays where the packed bytes were."""
+    home = old.weight.device
+    where = device if device is not None else home
+    new = MXFP8Linear(old.in_features, old.out_features, old.bias is not None,
+                      bias_dtype=old.bias.dtype if old.bias is not None else torch.float32, out_dtype=torch.bfloat16, device="meta")
+    from .gguf_dequant import unpack
+    w = unpack(old.weight.to(where), old.kind, old.out_features, old.in_features, torch.bfloat16)
+    data, scales = quantize_mxfp8(w)
+    new.weight, new.weight_scale = data.to(home), scales.to(home)
+    if old.bias is not None:
+        new.bias = nn.Parameter(old.bias.detach().clone(), requires_grad=False)
+    return new
+
+
 def to_mxfp8(model: nn.Module, names, device=None):
     """Swap the named Linear layers for mxfp8 ones made from their weights. -> (converted, left out: width not a
     multiple of 32 or not float). `device`: where the rounding is done (a GPU is much faster), not where it stays."""
@@ -407,6 +423,13 @@ def to_mxfp8(model: nn.Module, names, device=None):
     for name in names:
         parent, attr = _parent(model, name)
         old = getattr(parent, attr)
+        if isinstance(old, GGUFLinear):                                   # a GGUF file's layer: repacked, so it runs on the FP8 tensor cores
+            if old.in_features % MX_BLOCK:
+                odd += 1
+                continue
+            setattr(parent, attr, mxfp8_from_gguf(old, device=device))
+            done += 1
+            continue
         if not isinstance(old, nn.Linear) or not old.weight.dtype.is_floating_point or old.in_features % MX_BLOCK:
             odd += 1
             continue

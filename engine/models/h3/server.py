@@ -93,14 +93,22 @@ WEIGHTS = ("stored", "mxfp8", "int8", "fp8")
 
 
 def mxfp8_denoiser(denoiser, device=None) -> str:
-    from backend.quant import to_mxfp8
+    from backend.quant import GGUFLinear, to_mxfp8
     count = len(denoiser.blocks)
     names = [f"blocks.{i}.{part}" for i in range(MX_KEEP_FIRST, count - MX_KEEP_LAST)
              for part in ("attn.qkv_proj", "attn.out_proj", "mlp.fc1", "mlp.fc2")]
+    packed = [denoiser.get_submodule(n) for n in names]
+    packed = [m for m in packed if isinstance(m, GGUFLinear)]
+    before = sum(m.weight.numel() for m in packed)
+    kinds = sorted({m.kind for m in packed})
     done, left = to_mxfp8(denoiser, names, device=device)
     if not done:
         return "mxfp8: nothing to convert (the file is already quantized, or has too few blocks); loaded as stored"
-    return (f"mxfp8: {done} layers in blocks {MX_KEEP_FIRST}-{count - MX_KEEP_LAST - 1} stored as MXFP8"
+    after = sum(denoiser.get_submodule(n).weight.numel() + denoiser.get_submodule(n).weight_scale.numel() for n in names
+                if not isinstance(denoiser.get_submodule(n), GGUFLinear) and hasattr(denoiser.get_submodule(n), "weight_scale")) if packed else 0
+    repack = (f"; {len(packed)} GGUF layers ({', '.join(kinds)}) repacked to MXFP8 so they run on the FP8 tensor cores"
+              + (f" ({before / 2**30:.1f} GB packed, about {after / 2**30:.1f} GB as MXFP8 on the card)" if after > before * 1.15 else "")) if packed else ""
+    return (f"mxfp8: {done} layers in blocks {MX_KEEP_FIRST}-{count - MX_KEEP_LAST - 1} stored as MXFP8{repack}"
             + (f"; {left} left as they were (already quantized, or width not a multiple of 32)" if left else ""))
 
 
