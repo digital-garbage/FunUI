@@ -1,6 +1,6 @@
 # FunUI (formerly FunPack)
 
-**Welcome to FunUI repository - an open-source video generation and editing studio based on ComfyUI backend.**
+**Welcome to FunUI repository - an open-source video generation and editing studio.**
 
 <p align="left">
   <a href="https://ko-fi.com/M4M61MBGIT"><img src="https://img.shields.io/badge/Support%20me%20on%20Ko--fi-FF5E5B?style=for-the-badge&amp;logo=kofi&amp;logoColor=white" alt="Ko-fi" height="36"></a>&nbsp;
@@ -13,13 +13,7 @@
 > If you discover a bug or wish to suggest a new feature, please open a new issue in this repo's Issues.
 
 > [!NOTE]
-> "ComfyUI-FunPack" on Comfy Registry and FunUI on GitHub is the same app.
-
-> [!NOTE]
-> v5.3 is the last ComfyUI-based version available on Comfy Registry. From v6 on, FunUI moves to its own backend and will no longer be published there. The work on v6 happens on the `milestone` branch.
-
-> [!NOTE]
-> The SSH connection to a remote machine (Settings > Remote Instance) has not been tested yet.
+> "ComfyUI-FunPack" on Comfy Registry and FunUI on GitHub is the same app. v5.3 is the last ComfyUI-based version available on Comfy Registry. From v6 on, FunUI moves to its own backend and will no longer be published there. The work on v6 happens on the `milestone` branch. The v5 version lives on `comfy-based` branch and won't recieve updates.
 
 > [!WARNING]
 > Helper (LLM-based project control) is still a work in progress. Result is not guaranteed. Model can loop, misunderstand the intent or misuse a tool - by enabling Helper, you acknowledge all risks of LLM having control over your project files. Please review each change before accepting it.
@@ -43,7 +37,7 @@ How does it do it?
 - **Features:** lots of operations such as upscaling, interpolation, inference speedup techniques, mixed precision - already built-in or can be activated and installed within 3 clicks.
 - **Designed to tend to your taste:** rate resulting videos and compatible features will react according to your ratings, gradually changing outputs according to your preferences.
 
-FunUI opens at `ComfyUI's host:port/fun/` in your browser after you start ComfyUI, e.g. `127.0.0.1:8888/fun` (the port depends on how you start ComfyUI).
+FunUI opens at `host:port/fun/` in your browser after you start your backend (ComfyUI/FunUI), e.g. `127.0.0.1:8888/fun` (the port depends on how you start the backend).
 
 ## A look around
 
@@ -99,7 +93,7 @@ Teach the model your style from your own media and results you rated. Pick the d
 
 <p align="center"><img src="docs/images/studio-light.jpg" alt="Light theme" width="900"></p>
 
-## Installation
+## Installation (v5.3, `comfy-stable` branch only)
 
 With git, inside your `ComfyUI/custom_nodes` directory:
 
