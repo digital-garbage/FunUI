@@ -165,6 +165,7 @@ class Memory:
         self.parts: Dict[str, Part] = {}
         self.report = Report()
         self._lock = threading.RLock()
+        self.killers = []                        # callables that end whatever holds card memory outside the parts (the enhancer's server), busy or not: asked after an out-of-memory
         self.yielders = []                       # callables that give back card memory held outside the parts (the enhancer's model); each returns whether it freed anything
 
     # --- parts ----------------------------------------------------------------------------------
@@ -172,6 +173,22 @@ class Memory:
     def add_yielder(self, fn) -> None:
         """`fn()` frees card memory this manager does not own, if it can do so right now (not while it is busy). Asked when a part would otherwise not fit."""
         self.yielders.append(fn)
+
+    def add_killer(self, fn) -> None:
+        """`fn()` ends the holder even if it is busy, and returns whether it freed anything. Used only after an out-of-memory."""
+        self.killers.append(fn)
+
+    def kill(self) -> bool:
+        """The first step after an out-of-memory: end the enhancer (the cheapest big memory to give back), then free the cache."""
+        freed = False
+        for fn in list(self.killers):
+            try:
+                freed = bool(fn()) or freed
+            except Exception:                    # noqa: BLE001
+                continue
+        if self.device.type == "cuda":
+            torch.cuda.empty_cache()
+        return freed
 
     def _yield(self) -> bool:
         freed = False
@@ -288,6 +305,7 @@ class Memory:
         except torch.OutOfMemoryError:
             _move(part.module, part.home)
             self.release_all(keep=(part.name,))
+            self.kill()
             self._yield()
             if self.device.type == "cuda":
                 torch.cuda.empty_cache()

@@ -8,6 +8,7 @@ Nothing here imports torch or transformers until a model is asked for, so a mach
 """
 
 import copy
+import logging
 import os
 import random
 import re
@@ -901,6 +902,26 @@ class Engine:
             return False
         return True
 
+    def kill(self) -> bool:
+        """After an out-of-memory: end the model and its llama-server now, even in the middle of a request (that request fails). -> whether one was loaded."""
+        had = self.model is not None
+        try:
+            from . import prism
+            prism.stop_all()
+        except Exception:                                           # noqa: BLE001
+            logging.getLogger(__name__).warning("could not stop the enhancer's server", exc_info=True)
+        closer = getattr(self.model, "close", None)
+        if callable(closer):
+            try:
+                closer()
+            except Exception:                                       # noqa: BLE001
+                pass
+        self.model = self.tok = self._snap = None
+        self.phase, self.message = "idle", ""
+        import gc
+        gc.collect()
+        return had
+
     def unload(self):
         # The load holds the lock for its whole download and then waits for a turn: waiting here for a turn first would wait for each other for ever.
         if not self.lock.acquire(blocking=False):
@@ -912,7 +933,7 @@ class Engine:
                     try:
                         closer()
                     except Exception:                               # noqa: BLE001
-                        log.warning("the enhancer's server did not close cleanly", exc_info=True)
+                        logging.getLogger(__name__).warning("the enhancer's server did not close cleanly", exc_info=True)
                 self.model = self.tok = self._snap = None
                 self.phase, self.message = "idle", ""
                 import gc

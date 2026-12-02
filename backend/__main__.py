@@ -50,6 +50,7 @@ def build(root: Path, comfy=(), guess_comfy=True, device="auto", always_key=Fals
         from engine.modules.prompt_enhancer import gguf
         gguf.FREE_CARD = runner.memory.release_all
         from engine.modules.prompt_enhancer import engine as _enh
+        runner.memory.add_killer(_enh.ENGINE.kill)
         runner.memory.add_yielder(_enh.ENGINE.yield_card)       # the enhancer's model gives the card back when a model needs room
     except ImportError:
         pass

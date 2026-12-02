@@ -116,7 +116,7 @@ def sample(run) -> None:
         hooks.add("step_after", lambda i, x, d: _vsa_summary(run, st, cfg, rs) if i + 1 >= rs.steps else None)
         run.note(f"on: vsa, keeps {1 - cfg['sparsity_ratio']:.0%} of the video cubes, the first {vsa.DENSE_SHARE:.0%} of the steps with normal attention")
         return
-    hooks.add("attention", make_attention(st, cfg, rs))
+    hooks.add("attention", make_attention(st, cfg, rs, getattr(run.ctx, "memory", None)))
     hooks.add("step_after", lambda i, x, d: _summary(run, st, cfg, rs) if i + 1 >= rs.steps else None)
     how = f"tau={cfg['tau']:.2f}" if cfg["method"] == "sol-attn" else f"sparsity={cfg['sparsity_ratio']:.2f}"
     if cfg["method"] == "sla" and core.step_sparsity(cfg, 1, 2) != cfg["sparsity_ratio"]:
@@ -168,7 +168,7 @@ def _summary(run, st, cfg, rs):
     st["history"].clear()
 
 
-def make_attention(st, cfg, rs):
+def make_attention(st, cfg, rs, memory=None):
     """attention(call, q, k, v, info): q, k, v [1, H, S, D]; the sparse kernel where it applies, else the rest."""
     import torch
     ok = (torch.bfloat16, torch.float16)
@@ -187,7 +187,10 @@ def make_attention(st, cfg, rs):
             return dense()
         try:
             return sparse(q, k, v, info)
-        except torch.OutOfMemoryError:                       # one allocation that did not fit must not turn the rest of the run dense: free the cache, once more
+        except torch.OutOfMemoryError:                       # one allocation that did not fit must not turn the rest of the run dense: end the enhancer, free the cache, once more
+            mem = memory
+            if callable(getattr(mem, "kill", None)):
+                mem.kill()
             torch.cuda.empty_cache()
             try:
                 return sparse(q, k, v, info)
