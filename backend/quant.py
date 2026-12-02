@@ -191,11 +191,41 @@ class NVFP4Linear(nn.Module):
     def dequantized(self, dtype=torch.float32) -> torch.Tensor:
         return dequantize_nvfp4(self.weight, self.weight_scale_2, self.weight_scale, dtype)
 
+    F8_MAX, F4_MAX = 448.0, 6.0
+
+    def _fp4_matmul(self, ck, h: torch.Tensor):
+        """The product on the FP4 tensor cores through comfy-kitchen: the input is cut to nvfp4 too (one scale for the tensor, one per 16)."""
+        rows = h.shape[0]
+        top = h.abs().amax().float()
+        scale_a = (top / (self.F8_MAX * self.F4_MAX)).clamp(min=1e-30)
+        qa, block_a = ck.quantize_nvfp4(h, scale_a, 0.0, True)
+        y = ck.scaled_mm_nvfp4(qa, self.weight, scale_a, self.weight_scale_2, block_a, self.weight_scale,
+                               None if self.bias is None else self.bias.to(torch.bfloat16), h.dtype)
+        return y[:rows, : self.out_features]
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         dtype = torch.float32 if x.device.type == "cpu" or x.dtype not in (torch.bfloat16, torch.float16) else x.dtype
         h = x.to(dtype)
         if self.pre_quant_scale is not None:
             h = h * self.pre_quant_scale.to(dtype)
+        ck = _use_kitchen(x.device, "scaled_mm_nvfp4") if dtype != torch.float32 and self.in_features % 16 == 0 else None
+        if ck is not None and hasattr(ck, "quantize_nvfp4"):
+            shape = h.shape
+            flat = h.reshape(-1, shape[-1])
+            try:
+                y = self._fp4_matmul(ck, flat)
+                if "nvfp4-checked" not in _BROKEN:                # the first call is compared with the unpacked weight: a wrong answer turns the fast path off
+                    _BROKEN.add("nvfp4-checked")
+                    part = flat[: min(64, flat.shape[0])]
+                    want = F.linear(part, self.dequantized(dtype), None if self.bias is None else self.bias.to(dtype))
+                    err = (y[: part.shape[0]].float() - want.float()).norm() / want.float().norm().clamp(min=1e-12)
+                    if not bool(err < 0.2):
+                        _BROKEN.discard("nvfp4-checked")
+                        _turn_off("scaled_mm_nvfp4", f"it differs from the reference by {float(err):.2f}")
+                        return F.linear(h, self.dequantized(dtype), None if self.bias is None else self.bias.to(dtype)).to(x.dtype)
+                return y.reshape(*shape[:-1], self.out_features).to(x.dtype)
+            except Exception as exc:                              # noqa: BLE001 -- any failure: the unpacked path, said once
+                _turn_off("scaled_mm_nvfp4", f"{type(exc).__name__}: {exc}")
         y = F.linear(h, self.dequantized(dtype), None if self.bias is None else self.bias.to(dtype))
         return y.to(x.dtype)
 
@@ -261,6 +291,39 @@ def dequantize_mxfp8(data: torch.Tensor, scales: torch.Tensor, dtype=torch.float
     return (data.float().reshape(rows, cols // MX_BLOCK, MX_BLOCK) * table.unsqueeze(-1)).reshape(rows, cols).to(dtype)
 
 
+_KITCHEN = {"mod": None, "tried": False}
+_BROKEN: set = set()          # fast paths that failed or disagreed with the reference once: they stay off for this process
+
+
+def kitchen():
+    """comfy-kitchen's fused CUDA kernels (the ones ComfyUI runs), or None where it is not installed."""
+    if not _KITCHEN["tried"]:
+        _KITCHEN["tried"] = True
+        try:
+            import comfy_kitchen
+            _KITCHEN["mod"] = comfy_kitchen
+        except Exception:                                   # noqa: BLE001 -- not installed, or built for another card
+            _KITCHEN["mod"] = None
+    return _KITCHEN["mod"]
+
+
+def _use_kitchen(device, name: str):
+    """The kernel module when `name` may be used on `device` (a Blackwell-class card, installed, and not turned off by an earlier failure)."""
+    device = torch.device(device)
+    if name in _BROKEN or device.type != "cuda" or not torch.cuda.is_available():
+        return None
+    if torch.cuda.get_device_properties(device).major < 10:
+        return None
+    ck = kitchen()
+    return ck if ck is not None and hasattr(ck, name) else None
+
+
+def _turn_off(name: str, why: str) -> None:
+    import logging
+    _BROKEN.add(name)
+    logging.getLogger("funui.quant").warning("%s turned off for this run, the plain path is used instead (%s)", name, why)
+
+
 def mxfp8_fast(device) -> bool:
     """True where the FP8 tensor cores take block-scaled matmuls: NVIDIA compute 10.0+ and torch with scaled_mm."""
     device = torch.device(device)
@@ -295,11 +358,31 @@ class MXFP8Linear(nn.Module):
             new.bias = nn.Parameter(old.bias.detach().clone(), requires_grad=False)
         return new
 
+    def _quantize(self, h: torch.Tensor):
+        """The input cut to mxfp8: comfy-kitchen's one fused kernel where it can run, FunUI's own steps otherwise. The first call checks the
+        kernel gives the same bytes as the reference; a different answer turns it off."""
+        ck = _use_kitchen(h.device, "quantize_mxfp8")
+        if ck is None:
+            return quantize_mxfp8(h)
+        try:
+            qx, sx = ck.quantize_mxfp8(h, True)
+            if "mxfp8-checked" not in _BROKEN:
+                _BROKEN.add("mxfp8-checked")
+                ref, ref_scale = quantize_mxfp8(h[:64])
+                if not torch.equal(qx[: ref.shape[0]].view(torch.uint8), ref.view(torch.uint8)[: ref.shape[0]]) and not torch.equal(qx[:64].view(torch.uint8), ref.view(torch.uint8)[:64]):
+                    _BROKEN.discard("mxfp8-checked")
+                    _turn_off("quantize_mxfp8", "its result differs from the reference")
+                    return quantize_mxfp8(h)
+            return qx, sx
+        except Exception as exc:                            # noqa: BLE001 -- any failure: the plain path, said once
+            _turn_off("quantize_mxfp8", f"{type(exc).__name__}: {exc}")
+            return quantize_mxfp8(h)
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         shape = x.shape
         h = x.reshape(-1, shape[-1])
         rows = h.shape[0]
-        qx, sx = quantize_mxfp8(h)
+        qx, sx = self._quantize(h)
         bias = None if self.bias is None else self.bias
         if mxfp8_fast(x.device):
             y = F.scaled_mm(qx, self.weight.t(), scale_a=sx, scale_recipe_a=F.ScalingType.BlockWise1x32,
