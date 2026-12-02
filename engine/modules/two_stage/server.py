@@ -16,6 +16,12 @@ class Stages:
         self.method = s.get("resize") if s.get("resize") in R.METHODS else "bicubic"
         self.sampler2, self.scheduler2 = s.get("sampler2") or "", s.get("scheduler2") or ""
         self.note, self.upscaler, self.use = note, upscaler, use
+        self.shrink_refs = bool(s.get("shrink_references", True))
+
+    def small_ratio(self, h, w) -> float:
+        """How much smaller (per side) the first stage's picture is than the full one: 1.0 when the run is not staged."""
+        grid = R.small_grid(h, w, self.size)
+        return 1.0 if grid == (h, w) else grid[0] / h
 
     def plan(self, sigmas, h, w, sampling=None):
         """-> {first, second, cut, grid} or a sentence saying why the run is not staged."""

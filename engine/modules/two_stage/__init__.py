@@ -30,6 +30,9 @@ SETTINGS = {
                       "shape the schedule.", "when": _ON},
     "refine_steps": {"type": "int", "default": 3, "min": 1, "max": 100, "step": 1, "label": "Steps at the full size",
                      "hint": "The steps run at the full size, after the first stage.", "when": _ON},
+    "shrink_references": {"type": "bool", "default": True, "label": "Smaller reference pictures in the first stage",
+                          "hint": "The first stage shows the model the reference pictures at its own smaller size: much cheaper steps with several "
+                                  "references. The full-size steps use them at the full size. Off: full size in both.", "when": _ON},
     "finish_first": {"type": "bool", "default": False, "label": "Finish the video in the first stage",
                      "hint": "The first stage runs the whole schedule and makes a finished small video; the full size "
                              "refines it. Off: the schedule is cut at the hand-over.", "when": _ON},
