@@ -140,6 +140,39 @@ class Int8RotLinear(nn.Module):
 
     _fused_off = False
 
+    def forward_swiglu(self, h: torch.Tensor) -> torch.Tensor:
+        """The layer applied to silu(gate) * up of `h` = [gate | up]: the kitchen's fused kernel folds the activation into the quantizing
+        (the activated tensor is never written out); everywhere else the activation is made first, as before."""
+        def plain(v):
+            gate, up = v.chunk(2, dim=-1)
+            return self(F.silu(gate).mul_(up))
+        if (Int8RotLinear._fused_off or "int8_swiglu" in _BROKEN or h.device.type != "cuda" or h.dtype not in (torch.bfloat16, torch.float16)
+                or self.group not in (0, 256) or not torch.cuda.is_available()):
+            return plain(h)
+        ck = kitchen()
+        if ck is None or not hasattr(ck, "int8_linear"):
+            return plain(h)
+        try:
+            def call(v):
+                return ck.int8_linear(v, self.weight, self.weight_scale, None if self.bias is None else self.bias.to(v.dtype),
+                                      out_dtype=v.dtype, convrot=bool(self.group), convrot_groupsize=self.group or 256, input_act="swiglu")
+            if "int8_swiglu" not in _CHECKED:
+                probe = h.reshape(-1, h.shape[-1])[:64]
+                got = call(probe).float()
+                was, Int8RotLinear._fused_off = Int8RotLinear._fused_off, True
+                try:
+                    want = plain(probe).float()
+                finally:
+                    Int8RotLinear._fused_off = was
+                if not torch.isfinite(got).all() or (got - want).abs().max() > 0.02 * max(1.0, want.abs().max().item()):
+                    _turn_off("int8_swiglu", "its answer differed from the plain steps")
+                    return plain(h)
+                _CHECKED.add("int8_swiglu")
+            return call(h)
+        except Exception as exc:                                    # noqa: BLE001
+            _turn_off("int8_swiglu", f"{type(exc).__name__}: {exc}")
+            return plain(h)
+
     def _fused(self, x: torch.Tensor):
         """comfy-kitchen's fused int8 linear (rotation, row quantizing, the matmul and the rescale in a few kernels: what ComfyUI runs), or None.
         The first call on a card is compared with the plain steps; a kernel that fails or disagrees is turned off for the process."""
