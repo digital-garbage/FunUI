@@ -502,6 +502,15 @@ class Job:
         self.lenient = False               # a download takes whatever was picked; only a load needs a model file among them
 
 
+REASONING_START = re.compile(r"\s*(\W{0,4}(let me|let's|okay[,.]|ok[,.]|first,|wait[,.]|hmm|alright|so,? the user|the user( wants| is asking| asked| has)|user'?s request|thinking process|thinking:|analy[sz]e|deconstruct|step 1|1\.\s*\*{0,2}(analy[sz]e|deconstruct|understand|identify|review)))", re.IGNORECASE)
+UNTAGGED_THOUGHT_CAP = 1024            # tokens a model that reasons in the answer may spend before the app closes the thought for it
+
+
+def reasons_aloud(text) -> bool:
+    """Whether a rewrite's first words are a model thinking out loud, not the rewrite itself."""
+    return bool(REASONING_START.match(str(text or "")[:160]))
+
+
 def repeating(text, times=3):
     """True when the text ends in one stretch (40 to 1200 characters) written `times` times in a row: a thought that goes round in circles.
     (A line that is only quoted again and again, as a model does with its instructions, is not a loop.)"""
@@ -1079,11 +1088,34 @@ class Engine:
                                      **({"forbid": [dialect.think_open]} if not thinking and dialect.think_open and getattr(model, "can_forbid", False) else {}))
 
         def chunks():
+            nonlocal budget
             written, spent, over, thought, seen = "", 0, False, "", 0
             stream = run(text, int(max_new_tokens), stats)
+            # With thinking off, a model that thinks by default may move its reasoning into the answer. The first words tell: held back
+            # until they can be read, then the text is the model's thought (shown as thinking, under the Thinking budget) and not the rewrite.
+            deciding = not thinking and bool(dialect.think_close)
+            held = []
+            untagged = False
+
+            def settle():
+                nonlocal deciding, untagged, budget
+                deciding = False
+                if reasons_aloud(written):
+                    untagged = True
+                    split.mode = "thinking"
+                    budget = budget or UNTAGGED_THOUGHT_CAP
+                    stats["why"] = "the model wrote its reasoning as plain text with thinking off, so it was treated as thinking"
+                    _say("engine: the model reasons in its answer even with thinking off: handled as a thought (capped at %d tokens)" % budget)
             for piece in stream:
                 me.activity.update(stage="writing", tokens=stats["steps"], prompt=stats["prompt"])
                 written += piece
+                if deciding:
+                    held.append(piece)
+                    if len(written) < 120:
+                        continue
+                    settle()
+                    piece = "".join(held)
+                    held = []
                 yield piece
                 if dialect.think_close and split.mode == "thinking":
                     spent += 1
@@ -1097,6 +1129,9 @@ class Engine:
                         if repeating(thought):               # it says the same thing again and again: the thought is closed for it and it answers
                             over = "the thought went round in circles, so it was closed there"
                             break
+            if deciding and held:                                    # the whole answer was shorter than the reading window
+                settle()
+                yield "".join(held)
             if not over:
                 return
             stream.close()
@@ -1108,7 +1143,10 @@ class Engine:
             if int(max_new_tokens) and room <= 0:
                 stats["tokens"] = first
                 return
-            for piece in run(text + written + dialect.think_close + ("" if dialect.name == "gemma4" else "\n\n"), room, more):
+            base = text
+            if untagged and text.rstrip().endswith(dialect.think_close):        # the empty closed thought is opened again around what it wrote, so the answer follows its own thought
+                base = text.rstrip()[:-len(dialect.think_close)].rstrip() + "\n"
+            for piece in run(base + written.lstrip() + dialect.think_close + ("" if dialect.name == "gemma4" else "\n\n"), room, more):
                 me.activity.update(stage="writing", tokens=first + more.get("steps", 0), prompt=stats["prompt"])
                 yield piece
             stats["steps"] = stats["tokens"] = first + more.get("steps", 0)
@@ -1320,7 +1358,7 @@ class EngineClip:
             note += "; the answer was cut because the model's context window was full (shorten the conversation or the prompts)"
         elif why.startswith("the answer reached its length limit"):
             note += "; the answer reached its length limit and may be cut (raise the length setting)"
-        elif why.startswith(("the thinking budget", "the thought went round")):
+        elif why.startswith(("the thinking budget", "the thought went round", "the model wrote its reasoning")):
             note += "; " + why
         elif why.startswith("it repeated the same text"):
             note += "; the model kept repeating itself, so the answer was stopped there (asked again twice already)"
