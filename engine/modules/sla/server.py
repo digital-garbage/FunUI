@@ -57,6 +57,16 @@ def resolve(settings, notes):
     return cfg
 
 
+def _engines() -> str:
+    """What the backend has, for the run note: comfy-kitchen's version and whether its sol_attn runs here, and Triton."""
+    from importlib import metadata
+    try:
+        ck = f"comfy-kitchen {metadata.version('comfy-kitchen')}, sol_attn {'works' if core.ck_available() else 'not usable'}"
+    except Exception:  # noqa: BLE001
+        ck = "comfy-kitchen not installed"
+    return f"{ck}; Triton {'present' if core.triton_available() else 'missing'}"
+
+
 def new_state():
     return {"calls": 0, "dense": 0, "seq": 0, "kept": 0, "blocks": 0, "pinned": 0, "failed": None, "layer": 0,
             "history": {}, "order": None, "sparsity": None, "dense_now": False, "dense_at": set(), "spans": None}
@@ -111,7 +121,7 @@ def sample(run) -> None:
     how = f"tau={cfg['tau']:.2f}" if cfg["method"] == "sol-attn" else f"sparsity={cfg['sparsity_ratio']:.2f}"
     if cfg["method"] == "sla" and core.step_sparsity(cfg, 1, 2) != cfg["sparsity_ratio"]:
         how = f"sparsity={cfg['sparsity_start']:.2f} rising to {cfg['sparsity_ratio']:.2f}"
-    run.note(f"on: {cfg['method']} on {cfg['engine']}, {how}, full attention on steps "
+    run.note(f"on: {cfg['method']} on {cfg['engine']} (asked for {run.settings.get('engine', 'comfy_kitchen')}; {_engines()}), {how}, full attention on steps "
              f"{core._runs(i + 1 for i in cfg['dense_steps']) or 'none'} and the last {cfg['dense_last_steps']}")
 
 
