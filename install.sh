@@ -8,7 +8,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/digital-garbage/FunUI/stable/install.sh | bash -s -- bundle
 #
 # Settings, all optional: FUNUI_DIR (where FunUI goes, default ~/FunUI), FUNUI_DATA (models, results,
-# default: the FunUI folder itself), FUNUI_BRANCH (default milestone in this copy), FUNUI_REPO, FUNUI_TORCH_INDEX (a PyTorch wheel
+# default: the FunUI folder itself), FUNUI_BRANCH (default stable), FUNUI_REPO, FUNUI_TORCH_INDEX (a PyTorch wheel
 # index, to pick the build by hand), FUNUI_NO_START=1 (backend: do not start it at the end),
 # FUNUI_YES=1 (install missing git, Python, ffmpeg or ssh without asking).
 # Running it again updates the same install. Nothing outside these folders is changed, apart from
@@ -20,7 +20,7 @@ case "$ROLE" in bundle|ui|backend) ;; *) echo "Say which install: bundle, ui or 
 
 DIR="${FUNUI_DIR:-$HOME/FunUI}"
 DATA="${FUNUI_DATA:-$DIR}"
-BRANCH="${FUNUI_BRANCH:-milestone}"          # this copy of the script belongs to the milestone branch; stable has its own default
+BRANCH="${FUNUI_BRANCH:-stable}"
 REPO="${FUNUI_REPO:-https://github.com/digital-garbage/FunUI.git}"
 BIN="$HOME/.local/bin"
 STATE="$HOME/.funui"
