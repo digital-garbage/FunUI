@@ -19,3 +19,7 @@ A reference run for comparing speed changes under the same conditions. Report se
 
 **Other measurement at this size**
 - With Veda attention instead of sol-attn the whole job took about 2 minutes (no per-step log).
+
+**Second reference: 768x864, 362 frames (job de73a54e, same setup)**
+- Stage 1: about 5.1 s per step, about 25 s of steady steps for the 5 steps (the first call needs about 8 s more for warm-up)
+- Regular ComfyUI with the same size and frames: stage 1 in under 30 s
