@@ -330,3 +330,10 @@ def test_save_options_pick_the_encoder_and_fall_back_to_the_cpu():
                                 encode={"encoder": "auto", "codec": codec, "quality": "standard"}, note=notes.append)
         assert data[4:8] == b"ftyp"
     assert any("CPU" in n or "cpu" in n for n in notes)               # no NVENC in this box: it fell back and said so
+
+
+def test_the_stage_timing_line_names_each_stage_and_the_seconds_per_step():
+    from engine.models.h3.server import timing_line
+    marks = [("encoding the prompt", 10.0), ("sampling 8 steps at 960x544, 121 frames", 12.0), ("decoding picture and sound", 28.0), ("saving 121 frames at 24 fps", 31.0)]
+    line = timing_line(marks, 32.5)
+    assert line == ("encoding the prompt: 2.0 s; sampling 8 steps: 16.0 s (2.00 s per step); decoding picture and sound: 3.0 s; saving 121 frames: 1.5 s")
