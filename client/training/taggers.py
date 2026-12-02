@@ -125,7 +125,7 @@ def session(tagger_id: str):
     try:
         import onnxruntime as ort
     except ImportError as exc:
-        raise ValueError("onnxruntime is not installed: switch on LoRA training in Settings > Modules and restart ComfyUI") from exc
+        raise ValueError("onnxruntime is not installed: switch on LoRA training in Settings > Modules and restart the backend") from exc
     wanted = [p for p in ("CUDAExecutionProvider", "CPUExecutionProvider") if p in ort.get_available_providers()]
     sess = ort.InferenceSession(str(folder(tagger_id) / "model.onnx"), providers=wanted)
     shape = sess.get_inputs()[0].shape

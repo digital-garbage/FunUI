@@ -311,7 +311,7 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
             widgets.append(number("cfg", "FLOAT", 7.0, 0.0, 30.0, 0.1))
         if model is None or "text_encoder" in model.components:
             widgets.append(combo("text_precision", TEXT_PRECISIONS, required=False,
-                                 tooltip="fp32 matches ComfyUI exactly; bf16 and fp16 use less memory."))
+                                 tooltip="fp32 is the most exact; bf16 and fp16 use less memory."))
         title = "Sampling"
     elif node == START:
         widgets = [{"name": "media_id", "type": "STRING", "multiline": False, "default": "", "required": False,
