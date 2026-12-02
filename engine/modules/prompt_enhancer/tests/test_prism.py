@@ -237,3 +237,37 @@ def test_a_forbidden_thought_opening_is_banned_by_its_token_id(fake_server, tmp_
         assert plain == "one two three"
     finally:
         backend.close()
+
+
+REASONER = FAKE.replace(
+    '        for word in (("bias" + json.dumps(req["logit_bias"]),) if "logit_bias" in req else ("one ", "two ", "three")):',
+    '        reasoned = "Let me deconstruct the request. " in text\n'
+    '        words = ("A fox runs.",) if reasoned else tuple(["Let me deconstruct the request. "] + ["Subject one, detail. "] * 1500)\n'
+    '        for word in words:')
+
+
+def test_a_model_that_reasons_in_its_answer_with_thinking_off_is_cut_off_and_answers(tmp_path, monkeypatch):
+    """A closed empty thought in the prompt, and a model that ignores it: its text is treated as thinking, the thought is closed at the cap, the answer follows."""
+    import stat
+    from engine.modules.prompt_enhancer import engine as eng, prism as pm
+    exe = tmp_path / "llama-server"
+    exe.write_text(REASONER.format(python=sys.executable))
+    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setattr(pm, "ensure_server", lambda say=None, cuda=False: str(exe))
+    model = tmp_path / "Ternary-Bonsai-8B-Q2_0.gguf"
+    model.write_bytes(b"GGUF")
+    backend = pm.load(str(model), cuda=False)
+    backend.chat_template = ("{% for m in messages %}{{ m.content }}{% endfor %}"
+                             "{% if add_generation_prompt %}<|im_start|>assistant\n{% if enable_thinking is defined and enable_thinking is false %}<think>\n\n</think>\n\n{% else %}<think>\n{% endif %}{% endif %}")
+    old = eng.ENGINE.model, eng.ENGINE.tok
+    eng.ENGINE.model = eng.ENGINE.tok = backend
+    try:
+        events = list(eng.ENGINE._stream_gguf([{"role": "user", "content": "a fox"}], thinking=False, tools=None, max_new_tokens=0, temperature=0.7, top_p=1,
+                                              top_k=0, min_p=0, repetition_penalty=1, presence_penalty=0, seed=1, greedy=False))
+    finally:
+        eng.ENGINE.model, eng.ENGINE.tok = old
+        backend.close()
+    thought = "".join(e["text"] for e in events if e["kind"] == "thinking")
+    answer = "".join(e["text"] for e in events if e["kind"] == "answer")
+    assert thought.startswith("Let me deconstruct") and answer.strip() == "A fox runs."
+    assert len(thought) < 40000                               # cut at the cap, not after the 1500 lines it would have written
