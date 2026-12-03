@@ -239,8 +239,9 @@ def make_model(path, device, interrupted=lambda: None):
 class Tools:
     """The tool jobs of this server: started with a clip asset, polled, stopped, their result an asset."""
 
-    def __init__(self, assets, library, temp: Path, device):
+    def __init__(self, assets, library, temp: Path, device, runner=None):
         self.assets, self.library, self.temp, self.device = assets, library, Path(temp), device
+        self.runner = runner                       # a tool takes the card's turn like a generation does, and frees what generation keeps there first
         self.jobs: Dict[str, dict] = {}
         self.stops: Dict[str, threading.Event] = {}
         self.turn = threading.Lock()
@@ -294,6 +295,36 @@ class Tools:
         with self.lock:
             self.jobs[job] = state
 
+    def _card(self, job, interrupted):
+        """The card's turn (the runner's lock) taken in short waits, so Stop still works while a generation holds it; what the runner keeps
+        on the card is let go of before the tool uses it, and the next generation loads what it needs again."""
+        import contextlib
+        runner = self.runner
+        lock = getattr(runner, "exclusive", None)
+        if lock is None:
+            return contextlib.nullcontext()
+
+        @contextlib.contextmanager
+        def held():
+            self._set(job, state="queued", waiting="A generation or training run is using the card: this starts after it.")
+            while not lock.acquire(timeout=0.5):
+                interrupted()
+            try:
+                try:
+                    runner.memory.release_all()
+                except Exception:  # noqa: BLE001 -- freeing is a courtesy; the tool still runs
+                    log.warning("could not free the card before a clip tool", exc_info=True)
+                yield
+            finally:
+                lock.release()
+                try:
+                    import torch
+                    if torch.cuda.is_available():
+                        torch.cuda.empty_cache()
+                except Exception:  # noqa: BLE001
+                    pass
+        return held()
+
     def _work(self, job, tool, sha, name, options, model):
         stop = self.stops[job]
 
@@ -302,7 +333,7 @@ class Tools:
                 raise Stopped()
         dst = None
         try:
-            with self.turn:                                        # one tool at a time
+            with self.turn, self._card(job, interrupted):          # one tool at a time, and never beside a generation or a training run
                 interrupted()
                 self._set(job, state="running")
                 src = str(self.assets.path(sha))

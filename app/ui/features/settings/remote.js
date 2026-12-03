@@ -45,10 +45,9 @@ export const remote = (app) => function mount() {
       ...trust,
       c.button.sm({ label: "Connect", tone: "primary", onClick: () => connect() }),
       c.button.sm({ label: "Look again on this computer", tone: "ghost", onClick: async () => { body.set([c.hint.default({ text: "Looking for a backend…" })]); draw(await api.backendSearch()); } }),
-      ...(s.remembered ? [
-        c.hint.default({ text: `The last remote backend, ${s.remembered}, is tried again at every start.` }),
-        c.button.sm({ label: "Forget the last connection", tone: "ghost", onClick: async () => draw(await api.backendForget(), "Forgotten: nothing will try that backend again.") }),
-      ] : []),
+      ...(s.last ? [c.button.sm({ label: `Reconnect to ${s.last}`, tone: "primary", onClick: reconnect })] : []),
+      ...(s.remembered ? [c.hint.default({ text: `The last remote backend, ${s.remembered}, is tried again at every start.` })] : []),
+      ...(s.remembered || s.last ? [c.button.sm({ label: "Forget the last connection", tone: "ghost", onClick: async () => draw(await api.backendForget(), "Forgotten: nothing will try that backend again.") })] : []),
     ]);
   }
 
@@ -67,6 +66,16 @@ export const remote = (app) => function mount() {
       } catch (_err) { /* the page was closed or the app is restarting: nothing to redraw */ }
     }, 5000);
     if (timer && typeof timer.unref === "function") timer.unref();
+  }
+
+  async function reconnect() {
+    body.set([c.hint.default({ text: "Reconnecting…" })]);
+    try {
+      draw(await api.backendReconnect());
+      app.pipeline && app.pipeline.reload && app.pipeline.reload();
+    } catch (err) {
+      draw(await api.backend().catch(() => ({ phase: "none" })), err.message);
+    }
   }
 
   async function connect(trust) {

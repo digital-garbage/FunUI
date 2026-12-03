@@ -62,11 +62,19 @@ class Memory:
     def remember_remote(self, remote: dict) -> None:
         data = self.get()
         data["remote"] = remote
+        data["last_remote"] = remote            # stays after a Disconnect, so Reconnect has something to use
         _write(self.path, data)
 
     def forget_remote(self) -> None:
+        """Not tried again at the next start (the last one stays for Reconnect)."""
         data = self.get()
         data.pop("remote", None)
+        _write(self.path, data)
+
+    def forget_last(self) -> None:
+        data = self.get()
+        data.pop("remote", None)
+        data.pop("last_remote", None)
         _write(self.path, data)
 
     def remember_port(self, port: int) -> None:

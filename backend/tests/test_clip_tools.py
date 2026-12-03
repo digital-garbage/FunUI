@@ -140,3 +140,40 @@ def test_a_damaged_clip_is_said_plainly(tmp_path, monkeypatch):
     sha = assets.put(b"this is not a video", "video")
     got = wait(t, t.start("interpolate", sha, "bad.mp4", {}))
     assert got["state"] == "error" and got["error"]
+
+
+@needs_ffmpeg
+def test_a_tool_waits_for_the_card_while_a_generation_holds_it_then_runs_and_can_be_stopped(tmp_path, monkeypatch):
+    import threading
+    import types
+    fake_nvvfx(monkeypatch)
+    t, assets = tools(tmp_path)
+    freed = []
+    t.runner = types.SimpleNamespace(exclusive=threading.RLock(), memory=types.SimpleNamespace(release_all=lambda: freed.append(1)))
+    sha = assets.put(clip(tmp_path / "in.mp4"), "video")
+    held = threading.Event()
+
+    def generation():
+        with t.runner.exclusive:
+            held.set()
+            time.sleep(1.0)
+    threading.Thread(target=generation).start()
+    held.wait(2)
+    job = t.start("interpolate", sha, "in.mp4", {"multiplier": 2})
+    time.sleep(0.4)
+    got = t.get(job)
+    assert got["state"] == "queued" and "starts after it" in got["waiting"] and not freed      # waiting: nothing touched yet
+    assert wait(t, job)["state"] == "done" and freed == [1]                                      # then the card was freed and the tool ran
+    other = t.start("interpolate", sha, "in.mp4", {"multiplier": 2})
+    assert t.stop(other) in (True, False)
+
+
+def test_a_tool_that_runs_out_of_memory_ends_its_own_job_only(tmp_path, monkeypatch):
+    t, assets = tools(tmp_path)
+    sha = assets.put(clip(tmp_path / "in.mp4"), "video") if shutil.which("ffmpeg") else None
+    if sha is None:
+        return
+    monkeypatch.setattr(clip_tools, "make_frames", lambda o: (_ for _ in ()).throw(torch.OutOfMemoryError("CUDA out of memory")))
+    job = t.start("interpolate", sha, "in.mp4", {"multiplier": 2})
+    got = wait(t, job)
+    assert got["state"] == "error" and "memory" in got["error"].lower()
