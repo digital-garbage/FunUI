@@ -574,3 +574,38 @@ def test_an_allowed_change_the_page_could_not_make_is_told_as_that():
     acts = helper.Actions(2, on_event, wait=2)
     out = acts({"name": "edit_scene", "args": {"scene": 1, "seconds": 5, "reason": "asked"}})
     assert out.startswith("Allowed, but the page could not make the change") and "no such scene" in out and acts.changes == 0
+
+
+def test_more_than_five_calls_of_one_kind_are_refused_and_go_in_one_batch_with_one_question():
+    seen = []
+
+    def on_event(ev):
+        if ev.get("kind") == "action_request":
+            seen.append(ev)
+            threading.Timer(0.01, lambda: rules.decide(ev["id"], True)).start()
+    acts = helper.Actions(9, on_event, wait=2)
+    for scene in range(1, 6):
+        assert acts({"name": "edit_scene", "args": {"scene": scene, "text": f"a dog {scene}", "reason": "r"}}).startswith("Allowed")
+    sixth = acts({"name": "edit_scene", "args": {"scene": 6, "text": "a dog 6", "reason": "r"}})
+    assert sixth.startswith("Error") and "change_many" in sixth and len(seen) == 5            # refused before any question
+    other = acts({"name": "set_variable", "args": {"name": "cat", "value": "tabby", "reason": "r"}})
+    assert other.startswith("Allowed")                                                         # a different kind of change is not counted with them
+    seen.clear()
+    out = acts({"name": "change_many", "args": {"reason": "r", "changes": [{"tool": "edit_scene", "args": {"scene": s, "text": f"a dog {s}"}} for s in range(6, 10)]}})
+    assert out.startswith("Allowed") and len(seen) == 1 and seen[0]["tool"] == "change_many" and len(seen[0]["args"]["changes"]) == 4
+    assert seen[0]["summary"].count("\n") == 4 and "Scene 9" in seen[0]["summary"]
+
+
+def test_a_batch_with_one_bad_change_names_it_and_asks_nothing():
+    seen = []
+    acts = helper.Actions(3, seen.append, wait=1)
+    out = acts({"name": "change_many", "args": {"reason": "r", "changes": [{"tool": "edit_scene", "args": {"scene": 1, "text": "x"}}, {"tool": "edit_scene", "args": {"scene": 9, "text": "y"}}]}})
+    assert out.startswith("Error: change 2") and not [e for e in seen if e.get("kind") == "action_request"]
+    assert acts({"name": "change_many", "args": {"reason": "r", "changes": [{"tool": "add_scene", "args": {"text": "x"}}]}}).startswith("Error: change 1")
+
+
+def test_shortcut_calls_past_five_point_to_the_shortcut_batch():
+    acts = helper.Actions(1, lambda ev: None, wait=1, shortcuts=[{"name": "a", "triggers": ["a"], "replacements": ["x"]}])
+    acts.singles["save_shortcut"] = 5
+    out = acts({"name": "save_shortcut", "args": {"name": "a", "triggers": ["a"], "replacements": ["y"], "reason": "r"}})
+    assert out.startswith("Error") and "edit_shortcuts" in out

@@ -160,3 +160,12 @@ test("a batch of shortcut changes renames, edits and deletes in order and keeps 
   assert.equal(said, "Changed 2 shortcuts");
   assert.deepEqual(calls, [["save", { name: "alpha", triggers: ["aa"], replacements: ["one"], enabled: false, category: "k", sub_category: "s" }, "a"], ["delete", "c"]]);
 });
+
+test("a batch makes every change of its list, and says how many failed", async () => {
+  const p = make();
+  const done = await applyAction(p, { tool: "change_many", args: { changes: [{ tool: "edit_scene", args: { scene: 1, text: "a cat" } }, { tool: "edit_scene", args: { scene: 2, text: "a bird" } }] } });
+  assert.equal(done, "2 changes made");
+  assert.deepEqual(p.project.scenes.map((s) => s.text), ["a cat", "a bird"]);
+  const part = await applyAction(p, { tool: "change_many", args: { changes: [{ tool: "edit_scene", args: { scene: 1, text: "x" } }, { tool: "edit_scene", args: { scene: 7, text: "y" } }] } });
+  assert.match(part, /^changed 1 of 2: no such scene/);
+});
