@@ -76,3 +76,29 @@ test("a link is used when one is pasted", async () => {
   await later();
   assert.deepEqual(sent[0], { kind: "url", address: "https://a.trycloudflare.com/fun/?key=k" });
 });
+
+test("a connected backend hides the address, key and link rows and the Connect buttons, leaving only Disconnect", async () => {
+  const page = mount({ backend: async () => ({ phase: "connected", how: "remote", where: "http://127.0.0.1:5555", tried: [] }) });
+  await later();
+  assert.ok(page.node.textContent.includes("Connected to a remote backend"));
+  assert.equal(page.node.querySelectorAll("input").length, 0);
+  assert.deepEqual(buttons(page).map((b) => b.textContent.trim()), ["Disconnect"]);
+});
+
+test("after Disconnect the form is back with what was typed before", async () => {
+  let phase = "none";
+  const page = mount({
+    backend: async () => ({ phase }),
+    backendConnect: async () => { phase = "connected"; return { phase, how: "remote", where: "x" }; },
+    backendDisconnect: async () => { phase = "none"; return { phase }; },
+  });
+  await later();
+  type(page, "SSH address", "root@box");
+  click(page, "Connect");
+  await later();
+  assert.equal(page.node.querySelectorAll("input").length, 0);
+  click(page, "Disconnect");
+  await later();
+  assert.ok(page.node.querySelectorAll("input").length >= 3);
+  assert.ok([...page.node.querySelectorAll("input")].some((i) => i.value === "root@box"));
+});
