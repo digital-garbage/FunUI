@@ -234,6 +234,7 @@ export const api = {
   backendConnectCancel: () => call("POST", "/api/backend/connect/cancel", {}),
   backendDisconnect: () => call("DELETE", "/api/backend"),
   backendSearch: () => call("POST", "/api/backend/search"),
+  backendForget: () => call("POST", "/api/backend/forget"),
   backendStop: (dropQueue = false) => call("POST", "/api/backend/stop", { drop_queue: dropQueue }),
   quit: () => call("POST", "/api/quit"),
   requirements: () => call("POST", "/api/requirements"),

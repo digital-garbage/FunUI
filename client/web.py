@@ -139,10 +139,18 @@ class Backend:
             self.session = None
         self._sync_to(None)
 
+    def forget(self) -> None:
+        """Let go of the last remote backend: it is not reached again at the next start, and nothing looks for a backend until asked."""
+        with self.lock:
+            self.memory.forget_remote()
+            self.stopped = True
+            self.tried = [t for t in self.tried if "last remote backend" not in t]
+
     def public(self) -> dict:
+        remote = self.memory.get().get("remote")
         with self.lock:
             return {"phase": self.phase, "how": self.how, "where": self.where, "tried": self.tried,
-                    "mode": self.session.mode if self.session else ""}
+                    "mode": self.session.mode if self.session else "", "remembered": find.describe(remote) if remote else ""}
 
 
 def _remote_from(body: dict) -> dict:
@@ -620,6 +628,11 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
     @table.delete(P + "/api/backend")
     async def _disconnect(_req):
         await asyncio.get_running_loop().run_in_executor(None, backend.disconnect)
+        return web.json_response(backend.public())
+
+    @table.post(P + "/api/backend/forget")
+    async def _forget(_req):
+        await asyncio.get_running_loop().run_in_executor(None, backend.forget)
         return web.json_response(backend.public())
 
     @table.get(P + "/api/media/sync")
