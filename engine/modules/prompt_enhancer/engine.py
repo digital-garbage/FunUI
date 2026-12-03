@@ -980,7 +980,7 @@ class Engine:
         tok, model = self.tok, self.model
         if getattr(model, "gguf", False):
             yield from self._stream_gguf(messages, thinking=thinking, tools=tools, max_new_tokens=max_new_tokens, temperature=temperature, top_p=top_p, top_k=top_k,
-                                         min_p=min_p, repetition_penalty=repetition_penalty, presence_penalty=presence_penalty, seed=seed, greedy=greedy, image=image, interruptible=interruptible)
+                                         min_p=min_p, repetition_penalty=repetition_penalty, presence_penalty=presence_penalty, seed=seed, greedy=greedy, image=image, interruptible=interruptible, lookup=lookup)
             return
         kwargs = {"tools": tools} if tools else {}
         try:
@@ -1090,7 +1090,7 @@ class Engine:
         _say(f"engine: wrote {stats['tokens']} tokens in {took:.1f}s ({stats['tokens'] / took:.1f} tokens/s" + (f", {stats['cached']} prompt tokens reused)" if stats["cached"] else ")"))
         yield {"kind": "end", "calls": calls, "tokens": stats["tokens"], "seconds": round(took, 2), "tps": round(stats["tokens"] / took, 2), "cached": stats["cached"]}
 
-    def _stream_gguf(self, messages, *, thinking, tools, max_new_tokens, temperature, top_p, top_k, min_p, repetition_penalty, presence_penalty, seed, greedy, image=None, interruptible=False):
+    def _stream_gguf(self, messages, *, thinking, tools, max_new_tokens, temperature, top_p, top_k, min_p, repetition_penalty, presence_penalty, seed, greedy, image=None, interruptible=False, lookup=0):
         """The same events as `_stream`, from a GGUF model run by llama.cpp (which reuses the unchanged start of the prompt by itself)."""
         model = self.model
         picture = model.pngs(image)[:MAX_PICTURES] if image is not None and model.projector else None
@@ -1114,7 +1114,8 @@ class Engine:
             return model.text_stream(prompt, max_new_tokens=room, temperature=temperature, top_p=top_p, top_k=top_k, min_p=min_p,
                                      repetition_penalty=repetition_penalty, presence_penalty=presence_penalty, seed=seed, greedy=greedy,
                                      stops=ends, cancel=cancel, stats=into, picture=picture,
-                                     **({"forbid": [dialect.think_open]} if not thinking and dialect.think_open and getattr(model, "can_forbid", False) else {}))
+                                     **({"forbid": [dialect.think_open]} if not thinking and dialect.think_open and getattr(model, "can_forbid", False) else {}),
+                                     **({"lookup": lookup} if getattr(model, "funui_lookup", False) else {}))
 
         def chunks():
             nonlocal budget

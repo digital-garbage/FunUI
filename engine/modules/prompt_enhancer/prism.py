@@ -237,13 +237,35 @@ def _get(port, path, timeout=5):
         return json.loads(answer.read().decode("utf-8") or "{}")
 
 
-def start(exe, path, projector, cuda, context, say):
-    """-> (process, port) once the server answers: the model is loaded then."""
+_HELP = {}
+
+
+def speculation_args(exe, lookup) -> list:
+    """The server's own n-gram guessing (the model's text is guessed from what is already in the prompt and checked in one pass), as start flags:
+    [] when it is off or this build does not offer it. The flag names are read from the build's own --help (the draft length is spelled two ways)."""
+    lookup = int(lookup or 0)
+    if lookup <= 0:
+        return []
+    if exe not in _HELP:
+        try:
+            _HELP[exe] = subprocess.run([exe, "--help"], capture_output=True, text=True, timeout=30).stdout or ""
+        except (OSError, subprocess.TimeoutExpired):
+            _HELP[exe] = ""
+    text = _HELP[exe]
+    if "--spec-type" not in text:
+        return []
+    draft = "--spec-draft-n-max" if "--spec-draft-n-max" in text else "--draft-max"
+    return ["--spec-type", "ngram-simple", "--spec-ngram-size-n", "3", "--spec-ngram-size-m", str(lookup), draft, str(lookup)]
+
+
+def start(exe, path, projector, cuda, context, say, lookup=0):
+    """-> (process, port) once the server answers: the model is loaded then. `lookup`: words the server may guess ahead (0 = off)."""
     port = _free_port()
     args = [exe, "-m", str(path), "--host", "127.0.0.1", "--port", str(port), "-c", str(int(context) or gguf.WORKING_WINDOW + gguf.ANSWER_HEADROOM),
             "--jinja", "--no-webui", "-np", "1", "-ngl", "99" if cuda else "0"]
     if projector:
         args += ["--mmproj", projector]
+    args += speculation_args(exe, lookup)
     reap(say)                                              # a server an earlier backend left behind holds the card: end it before this one loads
     say(f"loading {os.path.basename(str(path))} in PrismML's llama.cpp")
     proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -303,9 +325,11 @@ class ServerBackend(Backend):
     """A model held by the fork's llama-server. The engine uses it like the in-process one: the same chat template, pictures and streaming."""
 
     funui_precision = "llama.cpp (Prism)"
+    funui_lookup = True                    # text_stream takes `lookup`: the server is started with the guessing flags
 
     def __init__(self, proc, port, path, projector=""):
         self.proc, self.port, self.path = proc, port, str(path)
+        self.spec, self.launch, self.spec_refused = 0, None, False
         props = _get(port, "/props", 30)
         self.chat_template = props.get("chat_template", "") or ""
         self.name = os.path.basename(self.path)
@@ -329,6 +353,38 @@ class ServerBackend(Backend):
 
     def can_trim(self) -> bool:
         return True                    # the server keeps its own cache of the start of the prompt
+
+    def set_lookup(self, lookup, say=None) -> None:
+        """The server takes its guessing flags at start: another number than the one it runs with means a restart of the server (the file is in
+        the page cache, so it is quick). A build that refuses the flags is started plain once, and Guess ahead is then said not to work."""
+        lookup = max(0, int(lookup or 0))
+        if self.launch is None or lookup == self.spec or self.spec_refused:
+            return
+        exe, projector, cuda, context = self.launch
+        say = say or (lambda _t: None)
+        if lookup and not speculation_args(exe, lookup):
+            self.spec_refused = True
+            say("Guess ahead is not offered by this llama.cpp build: it runs without")
+            return
+        say(f"restarting the enhancer server for Guess ahead {lookup}" if lookup else "restarting the enhancer server without Guess ahead")
+        old = self.proc
+        if old.poll() is None:
+            old.terminate()
+            try:
+                old.wait(10)
+            except subprocess.TimeoutExpired:
+                old.kill()
+        if old in _RUNNING:
+            _RUNNING.remove(old)
+        _forget(old.pid)
+        try:
+            self.proc, self.port = start(exe, self.path, projector, cuda, context, say, lookup)
+            self.spec = lookup
+        except RuntimeError as exc:
+            say(f"the server did not start with Guess ahead ({str(exc)[:200]}): it runs without")
+            self.spec_refused = True
+            self.proc, self.port = start(exe, self.path, projector, cuda, context, say, 0)
+            self.spec = 0
 
     def close(self):
         if self.proc.poll() is None:
@@ -370,8 +426,9 @@ class ServerBackend(Backend):
         return cache[piece]
 
     def text_stream(self, text, *, max_new_tokens, temperature, top_p, top_k, min_p, repetition_penalty, presence_penalty, seed, greedy,
-                    stops=(), cancel=None, stats=None, picture=None, forbid=()):
-        """Yield the model's text as it forms. `forbid`: markers (a thought's opening) this answer must not start."""
+                    stops=(), cancel=None, stats=None, picture=None, forbid=(), lookup=0):
+        """Yield the model's text as it forms. `forbid`: markers (a thought's opening) this answer must not start. `lookup`: words to guess ahead."""
+        self.set_lookup(lookup, getattr(self, "say", None))
         prompt = {"prompt_string": text, "multimodal_data": [base64.b64encode(p).decode("ascii") for p in
                                                              ([picture] if isinstance(picture, (bytes, bytearray)) else list(picture))]} if picture else text
         body = {"prompt": prompt, "stream": True, "cache_prompt": True, "n_predict": int(max_new_tokens) if int(max_new_tokens) > 0 else -1,
@@ -423,6 +480,9 @@ class ServerBackend(Backend):
                     if stats is not None:
                         stats["prompt"] = int(chunk.get("tokens_evaluated") or 0)
                         stats["cached"] = int(chunk.get("tokens_cached") or 0)
+                        timings = chunk.get("timings") or {}
+                        if timings.get("draft_n"):
+                            stats["drafted"], stats["accepted"] = int(timings["draft_n"]), int(timings.get("draft_n_accepted") or 0)
                         if not count:
                             stats["why"] = "the model ended its turn at once"
                         elif chunk.get("truncated"):
@@ -447,6 +507,7 @@ def load(path, *, cuda, context=0, say=lambda text: None):
     proc, port = start(exe, path, projector, cuda, context, say)
     try:
         backend = ServerBackend(proc, port, path, projector)
+        backend.launch, backend.say = (exe, projector, cuda, context), say
     except Exception:
         proc.terminate()
         _forget(proc.pid)

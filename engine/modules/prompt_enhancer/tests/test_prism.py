@@ -271,3 +271,63 @@ def test_a_model_that_reasons_in_its_answer_with_thinking_off_is_cut_off_and_ans
     answer = "".join(e["text"] for e in events if e["kind"] == "answer")
     assert thought.startswith("Let me deconstruct") and answer.strip() == "A fox runs."
     assert len(thought) < 40000                               # cut at the cap, not after the 1500 lines it would have written
+
+
+def test_guess_ahead_becomes_the_servers_own_flags_spelled_as_the_build_spells_them(monkeypatch):
+    import subprocess
+    from engine.modules.prompt_enhancer import prism
+    prism._HELP.clear()
+    helps = {"/old": "--draft-max N\n--spec-type TYPE", "/new": "--spec-draft-n-max N\n--spec-type TYPE", "/none": "--draft-max N"}
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **k: type("R", (), {"stdout": helps[cmd[0]]})())
+    assert prism.speculation_args("/old", 0) == []
+    old = prism.speculation_args("/old", 24)
+    assert old[:2] == ["--spec-type", "ngram-simple"] and old[-2:] == ["--draft-max", "24"] and "--spec-ngram-size-m" in old
+    assert prism.speculation_args("/new", 24)[-2:] == ["--spec-draft-n-max", "24"]
+    assert prism.speculation_args("/none", 24) == []                        # a build with no n-gram guessing: nothing is passed
+
+
+def test_a_server_gets_restarted_for_another_guess_ahead_number_and_a_refusing_build_runs_plain(fake_server, tmp_path, monkeypatch):
+    from engine.modules.prompt_enhancer import prism
+    started, said = [], []
+    real = prism.start
+
+    def spy(exe, path, projector, cuda, context, say, lookup=0):
+        started.append(lookup)
+        return real(exe, path, projector, cuda, context, say, 0)
+    monkeypatch.setattr(prism, "start", spy)
+    monkeypatch.setattr(prism, "speculation_args", lambda exe, lookup: ["--spec-type", "ngram-simple"] if lookup else [])
+    model = tmp_path / "m.gguf"
+    model.write_bytes(b"x")
+    backend = prism.load(model, cuda=False, context=0, say=said.append)
+    started.clear()                                                           # the first start is the load itself
+    try:
+        backend.set_lookup(0, said.append)
+        assert started == []                                                  # same as now: no restart
+        backend.set_lookup(24, said.append)
+        assert started == [24] and backend.spec == 24 and any("Guess ahead 24" in s for s in said)
+        backend.set_lookup(24, said.append)
+        assert started == [24]
+    finally:
+        backend.close()
+
+
+def test_the_in_process_model_gets_prompt_lookup_set_per_request_and_removed_at_zero(monkeypatch):
+    import sys
+    import types
+    from engine.modules.prompt_enhancer import gguf
+    made = []
+
+    class Lookup:
+        def __init__(self, max_ngram_size, num_pred_tokens):
+            made.append(num_pred_tokens)
+    fake = types.ModuleType("llama_cpp.llama_speculative")
+    fake.LlamaPromptLookupDecoding = Lookup
+    monkeypatch.setitem(sys.modules, "llama_cpp", types.ModuleType("llama_cpp"))
+    monkeypatch.setitem(sys.modules, "llama_cpp.llama_speculative", fake)
+    llm = types.SimpleNamespace(draft_model=None)
+    gguf.Backend._guess(llm, 12)
+    assert made == [12] and llm.draft_model.funui_lookup == 12
+    gguf.Backend._guess(llm, 12)
+    assert made == [12]                                                       # the same number: kept
+    gguf.Backend._guess(llm, 0)
+    assert llm.draft_model is None

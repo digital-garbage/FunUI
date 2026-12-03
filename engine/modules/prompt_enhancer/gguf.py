@@ -280,6 +280,8 @@ class Backend:
     """A loaded GGUF model. Stands in for both the model and the tokenizer of the engine (`chat_template` and `eos` are read from the file)."""
 
     gguf = True
+    funui_lookup = True                    # text_stream takes `lookup`
+    funui_lookup = True
     funui_precision = "llama.cpp"
 
     def __init__(self, llm, path):
@@ -452,10 +454,30 @@ class Backend:
                 position = len(ahead)
         return (tokens[position:], False) if position else (tokens, True)
 
+    @staticmethod
+    def _guess(llm, lookup) -> None:
+        lookup = max(0, int(lookup or 0))
+        have = getattr(llm, "draft_model", None)
+        if not lookup:
+            if have is not None and getattr(have, "funui_lookup", 0):
+                llm.draft_model = None
+            return
+        if have is not None and getattr(have, "funui_lookup", 0) == lookup:
+            return
+        try:
+            from llama_cpp.llama_speculative import LlamaPromptLookupDecoding
+            draft = LlamaPromptLookupDecoding(max_ngram_size=3, num_pred_tokens=lookup)
+            draft.funui_lookup = lookup
+            llm.draft_model = draft
+        except Exception:                                    # noqa: BLE001 -- this build has no prompt lookup: the plain way
+            pass
+
     def text_stream(self, text, *, max_new_tokens, temperature, top_p, top_k, min_p, repetition_penalty, presence_penalty, seed, greedy,
-                    stops=(), cancel=None, stats=None, picture=None):
-        """Yield the model's text as it forms (control tokens left in, as the engine's splitter expects). Reuses the start of the last prompt."""
+                    stops=(), cancel=None, stats=None, picture=None, lookup=0):
+        """Yield the model's text as it forms (control tokens left in, as the engine's splitter expects). Reuses the start of the last prompt.
+        `lookup`: words guessed from the text already there and checked in one pass (llama-cpp-python's prompt lookup; 0 = off)."""
         llm = self.llm
+        self._guess(llm, lookup)
         tokens = self.read_picture(text, picture) if picture else llm.tokenize(text.encode("utf-8"), add_bos=False, special=True)
         if stats is not None:
             stats["prompt"] = len(tokens)
