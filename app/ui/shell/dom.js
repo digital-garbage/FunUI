@@ -17,6 +17,8 @@ export function createDom(doc = document) {
     /** Listen on the page / the window. Each returns the function that stops listening. */
     onPage: (type, fn, opts) => on(doc, type, fn, opts),
     onWindow: (type, fn, opts) => on(win, type, fn, opts),
+    /** The browser tab's title, read or set. */
+    title: (text) => { if (typeof text === "string") doc.title = text; return doc.title; },
     /** A dialog is open, so nothing behind it should react. */
     dialogOpen: () => !!doc.querySelector('[role="dialog"]'),
     /** Text is being selected inside `node` (a redraw would cancel the drag). */
