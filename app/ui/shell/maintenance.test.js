@@ -67,3 +67,20 @@ test("the hard reload fetches the page's files past the cache before it reloads"
   assert.equal(dropped, 1);
   assert.equal(order.at(-1), "reload");
 });
+
+test("an install holds Generate with the reason, keeps holding while the backend restarts, and a failure lets go with its reason", async () => {
+  const { watchRestarts } = await import("./maintenance.js");
+  let h = { ok: true, boot: "a", backend: "x", maintenance: { phase: "installing", message: "Installing Fake. The backend restarts afterwards.", detail: "Collecting thing" } };
+  let t = 0; const held = [], failed = [];
+  const w = watchRestarts({ api: { health: async () => h }, flush: async () => {}, reload: () => {}, now: () => t, giveUp: 1000, onBlock: (s) => held.push(s), onFailed: (e) => failed.push(e) });
+  await tick(); await w.look();
+  assert.match(held[held.length - 1].text, /Installing Fake.*Collecting thing/);
+  h = { ok: true, boot: "a", backend: "", maintenance: null }; t = 500; await w.look();
+  assert.match(held[held.length - 1].text, /restarting/, "down while it restarts: still held");
+  t = 5000; await w.look();
+  assert.equal(held[held.length - 1].lost, true, "no answer for too long: a way out is named");
+  h = { ok: true, boot: "a", backend: "x", maintenance: { phase: "failed", error: "Fake could not be installed: no match" } }; await w.look();
+  assert.equal(held[held.length - 1], null, "failed: released");
+  assert.deepEqual(failed, ["Fake could not be installed: no match"]);
+  w.stop();
+});

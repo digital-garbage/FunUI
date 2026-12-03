@@ -587,13 +587,15 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
     async def _health(_req):
         """Names this app's run and the connected backend's run: an open page that sees either change reloads itself."""
         session = backend.session
-        theirs = ""
+        theirs, maintenance = "", None
         if session is not None and session.conn is not None:
             try:
-                theirs = str((await asyncio.wait_for(off(session.conn.health), 3)).get("boot") or "")
+                said = await asyncio.wait_for(off(session.conn.health), 3)
+                theirs = str(said.get("boot") or "")
+                maintenance = said.get("maintenance") if isinstance(said.get("maintenance"), dict) else None
             except Exception:  # noqa: BLE001  restarting or busy: no name now
                 theirs = ""
-        return web.json_response({"ok": True, "boot": BOOT, "backend": theirs})
+        return web.json_response({"ok": True, "boot": BOOT, "backend": theirs, "maintenance": maintenance})
 
     @table.get(P + "/api/backend")
     async def _status(_req):
