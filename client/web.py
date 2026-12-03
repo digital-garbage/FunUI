@@ -112,6 +112,20 @@ class Backend:
             self.stopped = False
             self._set(session, "remote", [f"Connected to {find.describe(remote)}."])
         self.memory.remember_remote(remote)
+        threading.Thread(target=self._align, args=(session,), daemon=True).start()
+
+    def _align(self, session) -> None:
+        """A backend on other code than this app moves to this app's branch, in the background; the sentence goes to the connection's notes."""
+        try:
+            from core import update as u
+            from . import code_sync
+            say = code_sync.align(session.conn, u._current_branch(), u._current_commit())
+        except Exception:  # noqa: BLE001 -- never a reason to lose the connection
+            return
+        if say:
+            with self.lock:
+                if self.session is session:
+                    self.tried.append(say)
 
     def disconnect(self) -> None:
         with self.lock:
