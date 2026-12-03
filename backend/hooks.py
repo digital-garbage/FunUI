@@ -139,7 +139,7 @@ class Addition:
         key = (like.device, like.dtype)
         got = self.cache.get(key)
         if got is None:
-            got = (self.down.to(device=like.device, dtype=like.dtype), self.up.to(device=like.device, dtype=like.dtype))
+            got = (self.down.to(device=like.device, dtype=like.dtype), (self.up * self.scale).to(device=like.device, dtype=like.dtype))   # the strength is folded into `up` once, not multiplied into a full-size tensor each step
             self.cache.clear()                 # one copy per run: the device or dtype a layer works in does not change
             self.cache[key] = got
         return got
@@ -191,13 +191,14 @@ def _make_hook(layer, additions: List[Addition], owner=None):
                 h = fn(h, up)
             else:
                 h = torch.nn.functional.linear(torch.nn.functional.linear(xin, down), up)
-            h = (h * a.scale).to(out.dtype)
+            h = h.to(out.dtype)
             if a.rows is None:
                 out = out + h
             else:
                 start, length = a.rows
                 dim = 1 if conv else -1
-                out = out.clone()
+                if out.requires_grad:
+                    out = out.clone()
                 out.narrow(dim, start, length).add_(h)
         return out
     return hook
