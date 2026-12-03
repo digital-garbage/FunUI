@@ -382,3 +382,58 @@ def test_a_backend_with_local_changes_or_a_refusal_is_left_alone_and_says_so():
         def _json(self, *a, **k):
             raise ServerError(409, "Jobs are running or waiting on the server.")
     assert "was not moved" in code_sync.align(Busy(), "milestone", "b", wait=1, poll=0.01)
+
+
+def test_the_sync_line_reports_its_progress_and_resumes_on_its_own(tmp_path):
+    from client.sync import MediaSync, Entry, LOCAL
+
+    class Conn:
+        def has(self, sha):
+            return False, 0
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    (folder / "a.png").write_bytes(b"x" * 1000)
+    (folder / "b.png").write_bytes(b"y" * 3000)
+    sync = MediaSync(folder, tmp_path / "state", Conn())
+    sync.scan()
+    sync.check_server()
+    first = sync.progress()
+    assert first["files"] == 2 and first["bytes"] == 4000 and first["total"] == 4000 and first["name"]
+    entry = next(iter(sync.entries.values()))
+    entry.sent = entry.size // 2
+    again = sync.progress()
+    assert again["bytes"] < 4000 and again["total"] == 4000
+    for e in sync.entries.values():
+        e.where = "both"
+    assert sync.progress() == {"files": 0, "bytes": 0, "total": 0, "failed": 0, "name": ""}
+
+
+def test_the_sync_checks_the_server_again_after_it_restarts(tmp_path, monkeypatch):
+    import threading
+    from client.web import Backend
+    from client.sync import MediaSync
+    state = {"boot": "a"}
+    checks, scans = [], []
+
+    class Conn:
+        def health(self):
+            return {"boot": state["boot"]}
+    sync = MediaSync(tmp_path / "bin", tmp_path / "state", Conn())
+    sync.scan = lambda: scans.append(1) or []
+    sync.check_server = lambda: checks.append(state["boot"])
+    backend = Backend(tmp_path, tmp_path / "i.json", finder=lambda *a, **k: None)
+    backend.sync = sync
+    waits = []
+
+    def wait(timeout=None):
+        waits.append(1)
+        if len(waits) == 2:
+            state["boot"] = "b"                          # the backend started again between two looks
+        if len(waits) >= 4:
+            sync._stop.set()
+        return sync._stop.is_set()
+    sync._stop = types_wait = type("E", (), {"is_set": lambda self: sync_done(), "wait": staticmethod(wait), "set": lambda self: done.append(1)})()
+    done = []
+    sync_done = lambda: bool(done)
+    backend._resume_sync(sync)
+    assert checks == ["a", "b"] and len(scans) >= 3

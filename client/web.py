@@ -77,8 +77,28 @@ class Backend:
                              keep=lambda p: p.parent == config.MEDIA_DIR and media.is_id(p.stem))
             sync.start()
             self.sync = sync
+            threading.Thread(target=self._resume_sync, args=(sync,), daemon=True).start()
         except Exception:                                    # no bin to send is no reason to refuse a connection
             self.sync = None
+
+    def _resume_sync(self, sync) -> None:
+        """Sending starts by itself on every connection, and after a restart carries on where it stopped (the server keeps what arrived of a half-sent
+        file). The bin is looked at again every few seconds so a new file goes up without the page open, and a backend that restarted or was replaced
+        is asked again what it holds."""
+        boot, first = None, True
+        while not sync._stop.is_set() and self.sync is sync:
+            try:
+                now = str((sync.conn.health() or {}).get("boot") or "")
+            except Exception:  # noqa: BLE001 -- not answering: nothing is counted as failed meanwhile, the next look tries again
+                now = None
+            try:
+                sync.scan()
+                if now is not None and (first or now != boot):
+                    sync.check_server()                       # first look on this connection, or the backend started again: what it holds is asked again
+                    boot, first = now, False
+            except Exception:  # noqa: BLE001
+                pass
+            sync._stop.wait(12.0)
 
     def media_where(self) -> dict:
         """{file name: {where, sent, size}} for the bin's files, as the line to the backend sees them now (rescanned, asked again)."""
@@ -87,7 +107,7 @@ class Backend:
             return {"connected": False, "files": {}}
         sync.scan()
         sync.check_server()
-        return {"connected": True, "files": {e["name"]: {"where": e["where"], "sent": e["sent"], "size": e["size"], "error": e["error"]}
+        return {"connected": True, "progress": sync.progress(), "files": {e["name"]: {"where": e["where"], "sent": e["sent"], "size": e["size"], "error": e["error"]}
                                               for e in sync.listing() if e["name"]}}
 
     def look_here(self) -> None:
