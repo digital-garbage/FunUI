@@ -304,7 +304,8 @@ class Server:
                 log.info("Installing the add-on %s (%s)...", a["title"], ", ".join(a["requires"]))
                 result = update.install_lines(a["requires"], upgrade=tuple(a.get("floors") or ()))
                 importlib.invalidate_caches()
-                if not addons._present(a):
+                landed = addons._present(a) or bool(result.get("ran") and result.get("ok"))       # pip finished: the next process sees it, even if this one cannot yet
+                if not landed:
                     log.warning("The add-on %s could not be installed: %s", a["title"], (result.get("detail") or "the install did not finish")[-400:])
                     with addons._lock:
                         data = addons._read() or {}
@@ -314,16 +315,46 @@ class Server:
                 else:
                     log.info("The add-on %s is installed.", a["title"])
                     self.addon_restart = True
-                    busy = self._busy_now()
-                    if self.restart_fn is not None and not (busy["running"] or busy["waiting"]):
-                        self.queue.paused = "The server is restarting to use a new add-on. Send the job again in a moment."
-                        self._do_restart()
+                    self.restart_when_idle(f"to use the add-on {a['title']}")
             except Exception as exc:  # noqa: BLE001 -- the reason is shown with the add-on
                 import logging
                 logging.getLogger(__name__).warning("add-on %s: %s", aid, exc)
             finally:
                 self.installing.discard(aid)
         threading.Thread(target=work, daemon=True, name=f"funui-addon-{aid}").start()
+
+    def restart_when_idle(self, why: str, poll: float = 3.0, limit: float = 6 * 3600.0) -> None:
+        """Restart now when nothing runs or waits, else as soon as that is so (a running job is never dropped for this). The restart is logged,
+        and a restart that could not be done is logged too."""
+        import logging
+        import threading
+        import time
+        log = logging.getLogger(__name__)
+        if self.restart_fn is None:
+            log.warning("The server needs a restart %s, but it was not started in a way that can restart itself: restart it by hand.", why)
+            return
+        if getattr(self, "_restart_pending", False):
+            return
+        self._restart_pending = True
+
+        def work():
+            try:
+                end = time.monotonic() + limit
+                told = False
+                while time.monotonic() < end:
+                    busy = self._busy_now()
+                    if not (busy["running"] or busy["waiting"]):
+                        log.info("Restarting the server %s.", why)
+                        self.queue.paused = f"The server is restarting {why}. Send the job again in a moment."
+                        self._do_restart()
+                        return
+                    if not told:
+                        log.info("The server restarts %s as soon as the running job ends.", why)
+                        told = True
+                    time.sleep(poll)
+            finally:
+                self._restart_pending = False
+        threading.Thread(target=work, daemon=True, name="funui-restart-when-idle").start()
 
     async def log(self, request):
         """The end of this backend's own log (`?previous=1`: the run before)."""
@@ -560,7 +591,13 @@ class Server:
             self.queue._stop = False
             self.queue.paused = ""
             self.queue.start()
-            self._broadcast({"type": "restart_failed", "reason": f"{type(exc).__name__}: {exc}"})
+            __import__("logging").getLogger(__name__).error("The restart failed: %s: %s", type(exc).__name__, exc)
+            loop = getattr(self, "loop", None)
+            event = {"type": "restart_failed", "reason": f"{type(exc).__name__}: {exc}"}
+            if loop is not None:
+                loop.call_soon_threadsafe(self._broadcast, event)         # this runs on a worker thread: the sockets belong to the loop
+            else:
+                self._broadcast(event)
 
     async def page(self, request):
         return web.Response(text=PAGE, content_type="text/html")
