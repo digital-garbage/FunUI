@@ -18,6 +18,10 @@ FIND_PAGE = 40
 TEXTS = {"anchor": "the anchor", "postfix": "the postfix", "negative": "the negative prompt", "postfix_enabled": "the postfix switch"}
 ALIASES = {"prefix": "anchor", "main_prompt": "anchor", "negative_prompt": "negative", "postfix_on": "postfix_enabled", "postfix_switch": "postfix_enabled"}
 EXTRA = ("share_reference", "run_action", "set_story", "cut_scene", "set_cut_words", "set_node_inputs", "apply_preset", "set_project_text", "set_variable", "remove_variable", "save_shortcut", "remove_shortcut", "edit_shortcuts")
+MANY_AT = 5                     # more calls of the same kind than this in one request are refused: they go in one batch call, one question
+BATCH_OF = {"save_shortcut": "edit_shortcuts", "remove_shortcut": "edit_shortcuts"}       # the batch tool of a single tool (change_many for the rest)
+SINGLE = ("edit_scene", "set_variable", "remove_variable", "set_setting", "set_project_text", "copy_reference", "set_clip_length")
+MANY_MAX = 40
 APP_PREFIX = "APP NOTE (from the app, not from the user; the user has written nothing new):\n"
 
 
@@ -32,7 +36,7 @@ HELPER_RULE = ("You are the helper of a video project. You act on it with tools;
                "YOUR TOOLS (all of them, whatever the request):\n[[TOOL_LIST]]\n\n"
                "HOW THE PROJECT WORKS. The global prompt (the Composer's first tab) is every scene prompt in order, with the cut word between scenes; each part between two cut words is a separate prompt: its own scene and its own clip, so it must stand on its own. "
                "It is a quick summary of the whole video, one short prompt per shot (a line or two: main action and look); never write detailed descriptions of each shot there. It holds nothing but the scene prompts and the cut word: never labels or numbering such as [Shot 1] or Scene 2, and no headings. "
-               "Change only the scenes the user means, one at a time with edit_scene; use set_story only when the whole Story is to be rewritten. Do not merge scenes, move details between them or make them agree unless asked. "
+               "Change only the scenes the user means one at a time with edit_scene (but more than 5 of one kind go in one change_many call); use set_story only when the whole Story is to be rewritten. Do not merge scenes, move details between them or make them agree unless asked. "
                "A scene may have its own prefix instead of the project anchor (the sheet shows it). \"Same reference\" means the scene before it unless the user says which. "
                "The anchor (= prefix) goes in front of every scene prompt, the postfix after it. A shortcut is shared by every project, so change one only when asked. A shortcut has a NAME (its label in the library), TRIGGERS (the words typed in a prompt that fire it) and REPLACEMENTS (what it expands into): they are three different things. Rename = change the name only, with new_name; leave triggers and replacements alone, and never remove or change triggers to rename. "
                "Always call find_settings before set_setting and find_node_inputs before set_node_inputs, and use the names they give; never guess. apply_preset only when asked; run_action only starts the action (never Generate unless asked). Lengths are in seconds.\n\n"
@@ -116,6 +120,7 @@ def tools(with_rules=False, only=None) -> list:
     return [t for t in every if t["function"]["name"] in keep or not any(t["function"]["name"] in names for names in GROUPS.values())]
 
 
+BATCH_NOTE = f" More than {MANY_AT} changes of one kind (the same field of several scenes, the same words added to several shortcuts) go in ONE call of the batch tool (change_many, or edit_shortcuts for shortcuts), never one call each."
 FORCE_AGAIN = app_note("Still nothing was changed. Call the tool that makes the change now, with all its arguments, and write nothing else.")
 
 
@@ -171,7 +176,10 @@ def _tools() -> list:
             fn("apply_preset", "Replace the whole pipeline with one of the listed starting points.", {"preset": {"type": "string", "description": "The id of the starting point."}, "reason": reason}, ["preset", "reason"]),
             fn("find_settings", "Look up settings of the app by words (a module name, what it does). Answers with each match: module, setting, kind, allowed values and the value now.", {"query": {"type": "string", "description": "Words to look for."}}, ["query"]),
             fn("set_setting", "Change one setting of a module. Use the module and setting names find_settings gave.", {"module": {"type": "string"}, "setting": {"type": "string"}, "value": {"type": ["string", "number", "boolean"], "description": "true or false for a switch, a number, one of the allowed values, or text (for blocks a list such as 2-10,29-46)."}, "reason": reason}, ["module", "setting", "value", "reason"]),
-            fn("set_clip_length", "Set the default clip length of the whole project.", {"seconds": seconds, "reason": reason}, ["seconds", "reason"])]
+            fn("set_clip_length", "Set the default clip length of the whole project.", {"seconds": seconds, "reason": reason}, ["seconds", "reason"]),
+            fn("change_many", f"Make several changes under ONE question to the user. Use it whenever there are more than {MANY_AT} changes (one call with all of them, up to {MANY_MAX}); the single-change tools refuse after {MANY_AT}. "
+               "Each change is {tool, args} with one of: " + ", ".join(SINGLE) + " and the same arguments that tool takes.",
+               {"changes": {"type": "array", "items": {"type": "object", "properties": {"tool": {"type": "string"}, "args": {"type": "object"}}, "required": ["tool", "args"]}}, "reason": reason}, ["changes", "reason"])]
 
 
 def describe(name, args) -> str:
@@ -222,6 +230,8 @@ def describe(name, args) -> str:
             what += [f"{k} {'; '.join(c[k]) if isinstance(c[k], list) else c[k]}" for k in ("triggers", "replacements", "category") if k in c]
             out.append(f"{c['name']}: " + (", ".join(what) or "no change"))
         return f"Change {len(out)} shortcut(s):\n" + "\n".join(out)
+    if name == "change_many":
+        return f"Make {len(args.get('changes') or [])} changes:\n" + "\n".join(f"{i}. {describe(c['tool'], c['args'])}" for i, c in enumerate(args.get("changes") or [], 1))
     return f"Set the default clip length to {args.get('seconds')} seconds"
 
 
@@ -233,6 +243,7 @@ class Actions:
         self.scenes, self.on_event, self.wait = int(scenes or 0), on_event, wait
         self.editor = rules.Editor(rules_given, on_event, wait) if rules_given else None
         self.calls = 0
+        self.singles = {}                                  # tool -> calls of it made in this request: past MANY_AT the batch tool is required
         self.touched = set()                               # shortcuts changed in this request (by their name now)
         self.renamed = {}                                  # old name -> new name of the shortcuts renamed in this request, so a repeat is told it is done
         self.changes = 0                                   # calls that change something: looking a rule or setting up is not one
@@ -546,6 +557,23 @@ class Actions:
             return (None, v) if v in (spec.get("options") or []) else (f"Error: the value must be one of: {', '.join(map(str, spec.get('options') or []))}.", None)
         return (None, v.strip()) if isinstance(v, str) and len(v) <= 2000 else ("Error: this setting takes text of at most 2000 characters.", None)
 
+    def many(self, args) -> str:
+        """change_many: every change is checked as if it were made alone, then the whole list goes to the user as one question."""
+        changes = args.get("changes")
+        if not isinstance(changes, list) or not 0 < len(changes) <= MANY_MAX or not all(isinstance(c, dict) and isinstance(c.get("args"), dict) for c in changes):
+            return f"Error: changes is a list of one to {MANY_MAX} items, each {{tool, args}}."
+        checked = []
+        for n, c in enumerate(changes, 1):
+            if c.get("tool") not in SINGLE:
+                return f"Error: change {n}: tool must be one of {', '.join(SINGLE)}."
+            held = []
+            err = self._call({"name": c["tool"], "args": dict(c["args"])}, held)
+            if err:
+                return f"Error: change {n} ({c['tool']}): {str(err).removeprefix('Error: ')} Nothing was asked or changed; send the corrected list."
+            checked.append({"tool": c["tool"], "args": held[0]})
+        self.calls -= len(changes)
+        return self.ask("change_many", {"changes": checked, "reason": str(args.get("reason") or "").strip()})
+
     def __call__(self, call) -> str:
         """Answer one tool call; the page hears which tool is at work (kind "doing") until it is done."""
         self.on_event({"kind": "doing", "tool": str(call.get("name") or "")})
@@ -559,9 +587,19 @@ class Actions:
         finally:
             self.on_event({"kind": "doing", "tool": ""})
 
-    def _call(self, call) -> str:
+    def _call(self, call, dry=None) -> str:
+        """`dry`: a list; a call that is valid then appends its checked arguments and returns None instead of asking the user."""
         name, args = call.get("name"), call.get("args") or {}
         self.calls += 1
+        if dry is None and (name in SINGLE or name in BATCH_OF):
+            if self.singles.get(name, 0) >= MANY_AT:
+                batch = BATCH_OF.get(name, "change_many")
+                return (f"Error: {name} was already called {MANY_AT} times in this request. Make the rest in ONE call of {batch} "
+                        + ("(each change names the shortcut and what to change; up to 20 per call) " if batch == "edit_shortcuts" else f"(a list of {{tool: \"{name}\", args}}, up to {MANY_MAX}) ")
+                        + "so the user answers one question for the whole batch.")
+            self.singles[name] = self.singles.get(name, 0) + 1
+        if name == "change_many":
+            return self.many(args)
         if call.get("unreadable"):
             return ("Error: the call to " + str(name) + " could not be read, so nothing happened. Write it again with each text argument between the quote marks the format uses, "
                     "lists in [ ] and objects in { }, and with every argument the tool needs. A very long call can go wrong, so send at most 20 changes in one call. What you wrote starts: " + str(call["unreadable"])[:160])
@@ -617,6 +655,13 @@ class Actions:
                 return f"Error: scene and from_scene must be two different scene numbers from 1 to {self.scenes}."
         elif not num(args.get("seconds")):
             return "Error: seconds must be a number above 0."
+        if dry is not None:
+            dry.append(args)
+            return None
+        return self.ask(name, args)
+
+    def ask(self, name, args):
+        """Put one change (or a batch) to the user and say what came of it."""
         pid = f"act-{next(rules._IDS)}"
         slot = rules._DECISIONS[pid] = {"event": threading.Event(), "allow": False}
         try:
@@ -629,6 +674,12 @@ class Actions:
         if slot.get("failed"):
             return f"Allowed, but the page could not make the change ({slot['failed']}). Nothing was changed or only part of it. Tell the user, or try again."
         if slot["allow"]:
+            if name == "change_many":
+                for c in args["changes"]:
+                    if c["tool"] == "set_variable":
+                        self.variables.add(c["args"]["name"])
+                    elif c["tool"] == "remove_variable":
+                        self.variables.discard(c["args"]["name"])
             if name == "add_scene":
                 self.scenes += 1
             elif name == "cut_scene":
