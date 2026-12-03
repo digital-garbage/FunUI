@@ -88,7 +88,7 @@ SETTINGS = {'enabled': {'type': 'bool',
  'lookup_tokens': {'type': 'int',
                    'default': 0,
                    'min': 0,
-                   'max': 10,
+                   'max': 64,
                    'hint': 'Words guessed from the prompt and checked in one step. Helps only when a rewrite mostly repeats the prompt; '
                            'slower otherwise. 0 = off.',
                    'label': 'Lookup tokens',
