@@ -19,12 +19,31 @@ export async function hardReload({ win = globalThis } = {}) {
 
 /** The open page follows restarts it did not start itself (an update from a terminal, an add-on install, a crash and relaunch):
  *  when the app or the backend it talks to comes back as a new run, the page saves and reloads once. A server that is down says nothing. */
-export function watchRestarts({ api, flush, reload = () => hardReload(), every = 4000, timers = { set: (f, ms) => setInterval(f, ms) } }) {
+export function watchRestarts({ api, flush, reload = () => hardReload(), every = 4000, timers = { set: (f, ms) => setInterval(f, ms) }, onBlock = null, now = () => Date.now(), giveUp = 180000, onFailed = null }) {
   let boot = null, backend = null, going = false;
+  const mem = { active: false, text: "", seen: 0, failed: "" };
+  /** The backend installs an add-on or restarts for one: Generate is held with the reason until it answers again as a new run. */
+  const follow = (h) => {
+    if (!onBlock) return;
+    const m = h && h.maintenance, phase = m && m.phase;
+    if (phase === "installing" || phase === "restart_pending" || phase === "restarting") {
+      mem.active = true; mem.seen = now();
+      mem.text = `${m.message || "The backend is busy installing."}${phase === "installing" && m.detail ? ` (${m.detail})` : ""}`;
+      return onBlock({ text: mem.text });
+    }
+    if (phase === "failed" && m.error && m.error !== mem.failed) { mem.failed = m.error; if (onFailed) onFailed(m.error); }
+    if (mem.active && h && h.backend === "") {            // down while it restarts: still held, and a way out when it takes too long
+      if (now() - mem.seen > giveUp) return onBlock({ text: "The backend did not come back after the install. Restart it from Settings, Backend, or look at its log.", lost: true });
+      return onBlock({ text: "The backend is restarting. Generate is back when it is ready." });
+    }
+    mem.active = false;
+    onBlock(null);
+  };
   const look = async () => {
     if (going) return;
-    let h; try { h = await api.health(); } catch { return; }
+    let h; try { h = await api.health(); } catch { if (mem.active && now() - mem.seen > giveUp) follow({ backend: "" }); return; }
     if (!h || !h.boot) return;
+    follow(h);
     const changed = (boot !== null && h.boot !== boot) || (h.backend && backend && h.backend !== backend);
     if (boot === null) boot = h.boot;
     if (h.backend) backend = backend || h.backend;

@@ -509,3 +509,80 @@ def test_a_finished_install_restarts_even_when_this_process_cannot_see_the_packa
             break
         time.sleep(0.05)
     assert restarts == [1]
+
+
+def _fake_addon(monkeypatch):
+    from core import addons
+    fake = {"id": "fake", "title": "Fake Add-on", "hint": "", "requires": ("nothing",), "modules": ("no_such_module_xyz",), "offered": lambda: True}
+    monkeypatch.setattr(addons, "_BY_ID", {"fake": fake})
+    monkeypatch.setattr(addons, "_present", lambda a: False)
+    monkeypatch.setattr(addons, "_write", lambda *a, **k: None)
+    return fake
+
+
+def _wait(test, limit=5.0):
+    import time
+    end = time.time() + limit
+    while time.time() < end:
+        if test():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def test_an_install_blocks_new_jobs_from_its_start_shows_pip_lines_and_ends_with_the_restart(tmp_path, monkeypatch):
+    import threading
+    from core import update
+    _fake_addon(monkeypatch)
+    gate = threading.Event()
+
+    def install(lines, upgrade=(), on_line=None, **k):
+        on_line("Collecting nvidia-vfx")
+        gate.wait(5)
+        return {"ran": True, "ok": True, "changed": ["x"]}
+    monkeypatch.setattr(update, "install_lines", install)
+    server = make(tmp_path / "srv")
+    restarts = []
+    server.restart_fn = lambda: restarts.append(1)
+    busy = {"running": 1, "waiting": 0}
+    monkeypatch.setattr(server, "_busy_now", lambda: dict(busy))
+    server._install_addon("fake")
+    assert _wait(lambda: server.maint["detail"] == "Collecting nvidia-vfx")
+    assert server.maint["phase"] == "installing" and server.maint["what"] == ["Fake Add-on"]
+    assert "Installing Fake Add-on" in server.queue.paused                 # refused from the start, with the reason
+    gate.set()
+    assert _wait(lambda: server.maint["phase"] == "restart_pending")       # a job runs: the restart waits, the block stays
+    assert server.queue.paused and restarts == []
+    busy["running"] = 0
+    assert _wait(lambda: restarts == [1])
+    assert server.maint["phase"] == "restarting" and "restarting" in server.queue.paused
+
+
+def test_a_failed_install_gives_the_queue_back_and_says_why(tmp_path, monkeypatch):
+    from core import update
+    _fake_addon(monkeypatch)
+    monkeypatch.setattr(update, "install_lines", lambda *a, **k: {"ran": True, "ok": False, "detail": "no matching distribution"})
+    server = make(tmp_path / "srv")
+    server._install_addon("fake")
+    assert _wait(lambda: server.maint["phase"] == "failed")
+    assert server.queue.paused == "" and "no matching distribution" in server.maint["error"]
+
+
+def test_a_restart_that_fails_or_cannot_happen_unblocks_with_the_reason(tmp_path, monkeypatch):
+    from core import update
+    _fake_addon(monkeypatch)
+    monkeypatch.setattr(update, "install_lines", lambda *a, **k: {"ran": True, "ok": True, "changed": ["x"]})
+    server = make(tmp_path / "srv")
+    server.restart_fn = None                                   # started in a way that cannot restart itself
+    server._install_addon("fake")
+    assert _wait(lambda: server.maint["phase"] == "failed")
+    assert server.queue.paused == "" and "by hand" in server.maint["error"]
+
+
+def test_health_carries_the_maintenance_state(tmp_path):
+    server = make(tmp_path / "srv")
+
+    async def go():
+        async with TestClient(TestServer(server.app())) as client:
+            return await (await client.get("/api/health")).json()
+    assert asyncio.run(go())["maintenance"]["phase"] == "idle"

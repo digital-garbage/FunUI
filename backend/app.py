@@ -127,6 +127,8 @@ class Server:
         self.backend_version = backend_version
         self.always_key = always_key
         self.installing = set()               # add-ons being installed now
+        self.maint = {"phase": "idle", "what": [], "detail": "", "since": 0.0, "error": ""}       # what the pages show while an install or restart blocks the queue
+        self._maint_msg = ""                  # the refusal text this install set on the queue (cleared only if it is still the one set)
         self.boot = __import__("uuid").uuid4().hex     # names this run of the process: a page that sees it change knows the server restarted
         self.addon_restart = False            # an add-on changed: a restart makes it count
         self.restart_fn = restart_fn          # replaces this process with a fresh one; set by __main__
@@ -218,6 +220,7 @@ class Server:
         return web.json_response({"boot": self.boot, "backend_version": self.backend_version, "platform": platform.platform(),
                                   "python": platform.python_version(), "torch": torch.__version__,
                                   "device": str(self.runner.device), "busy": self.queue.busy(),
+                                  "maintenance": dict(self.maint),
                                   "code": await asyncio.to_thread(code_state)})
 
     async def capabilities(self, request):
@@ -287,6 +290,28 @@ class Server:
             self._install_addon(aid)
         return todo
 
+    def _maintenance(self, phase: str, detail: str = "", error: str = "") -> None:
+        """What the pages show: idle, installing, restart_pending, restarting or failed. While an install or restart is under way the queue
+        refuses new jobs with the same words (a job already running finishes first); a failed install gives the queue back."""
+        import time
+        from core import addons
+        what = sorted(addons._BY_ID[i]["title"] for i in self.installing if i in addons._BY_ID) or list(self.maint.get("what") or [])
+        if phase != self.maint["phase"]:
+            self.maint["since"] = time.time()
+        self.maint.update(phase=phase, detail=detail, error=error, what=what if phase != "idle" else [])
+        names = ", ".join(what)
+        if phase in ("installing", "restart_pending", "restarting"):
+            text = (f"Installing {names}. The backend restarts afterwards; Generate is back when it is ready." if phase == "installing"
+                    else f"{names} is installed. The backend restarts when the running job ends; Generate is back when it is ready." if phase == "restart_pending"
+                    else f"The backend is restarting for {names}. Generate is back when it is ready.")
+            self._maint_msg = self.queue.paused = text
+            self.maint["message"] = text
+        else:
+            self.maint.pop("message", None)
+            if self._maint_msg and self.queue.paused == self._maint_msg:
+                self.queue.paused = ""
+            self._maint_msg = ""
+
     def _install_addon(self, aid: str) -> None:
         import importlib
         import threading
@@ -296,13 +321,14 @@ class Server:
             self.addon_restart = True
             return
         self.installing.add(aid)
+        self._maintenance("installing", "Starting the install.")
         import logging
         log = logging.getLogger(__name__)
 
         def work():
             try:
                 log.info("Installing the add-on %s (%s)...", a["title"], ", ".join(a["requires"]))
-                result = update.install_lines(a["requires"], upgrade=tuple(a.get("floors") or ()))
+                result = update.install_lines(a["requires"], upgrade=tuple(a.get("floors") or ()), on_line=lambda t: self.maint.update(detail=t[:200]))
                 importlib.invalidate_caches()
                 landed = addons._present(a) or bool(result.get("ran") and result.get("ok"))       # pip finished: the next process sees it, even if this one cannot yet
                 if not landed:
@@ -312,13 +338,25 @@ class Server:
                         failed = dict(data.get("failed") or {})
                         failed[aid] = (result.get("detail") or "the install did not finish")[-400:]
                         addons._write({"wanted": data.get("wanted", []), "failed": failed})
+                    self.installing.discard(aid)
+                    if not self.installing and not getattr(self, "_restart_pending", False):
+                        self._maintenance("failed", error=f"{a['title']} could not be installed: {((result.get('detail') or 'the install did not finish').strip().splitlines() or [''])[-1][:300]}")
                 else:
                     log.info("The add-on %s is installed.", a["title"])
                     self.addon_restart = True
-                    self.restart_when_idle(f"to use the add-on {a['title']}")
+                    self.installing.discard(aid)
+                    self.maint["what"] = sorted(set(self.maint.get("what") or []) | {a["title"]})
+                    if self.installing:
+                        pass                                  # another install still runs: the restart waits for the last one
+                    else:
+                        self._maintenance("restart_pending")
+                        self.restart_when_idle(f"to use the add-on {a['title']}")
             except Exception as exc:  # noqa: BLE001 -- the reason is shown with the add-on
                 import logging
                 logging.getLogger(__name__).warning("add-on %s: %s", aid, exc)
+                self.installing.discard(aid)
+                if not self.installing and self.maint["phase"] == "installing":
+                    self._maintenance("failed", error=f"{a['title']} could not be installed: {exc}")
             finally:
                 self.installing.discard(aid)
         threading.Thread(target=work, daemon=True, name=f"funui-addon-{aid}").start()
@@ -332,6 +370,8 @@ class Server:
         log = logging.getLogger(__name__)
         if self.restart_fn is None:
             log.warning("The server needs a restart %s, but it was not started in a way that can restart itself: restart it by hand.", why)
+            if self.maint["phase"] in ("installing", "restart_pending"):
+                self._maintenance("failed", error="The add-on is installed, but this server cannot restart itself: restart the backend by hand.")
             return
         if getattr(self, "_restart_pending", False):
             return
@@ -345,7 +385,10 @@ class Server:
                     busy = self._busy_now()
                     if not (busy["running"] or busy["waiting"]):
                         log.info("Restarting the server %s.", why)
-                        self.queue.paused = f"The server is restarting {why}. Send the job again in a moment."
+                        if self.maint["phase"] in ("installing", "restart_pending"):
+                            self._maintenance("restarting")
+                        else:
+                            self.queue.paused = f"The server is restarting {why}. Send the job again in a moment."
                         self._do_restart()
                         return
                     if not told:
@@ -592,6 +635,8 @@ class Server:
             self.queue.paused = ""
             self.queue.start()
             __import__("logging").getLogger(__name__).error("The restart failed: %s: %s", type(exc).__name__, exc)
+            if self.maint["phase"] in ("restarting", "restart_pending"):
+                self._maintenance("failed", error=f"The restart failed ({type(exc).__name__}: {exc}). Restart the backend by hand.")
             loop = getattr(self, "loop", None)
             event = {"type": "restart_failed", "reason": f"{type(exc).__name__}: {exc}"}
             if loop is not None:
