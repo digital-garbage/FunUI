@@ -562,6 +562,61 @@ class GGUFLinear(nn.Module):
         return F.linear(h, self.dequantized(dtype), None if self.bias is None else self.bias.to(dtype)).to(x.dtype)
 
 
+class FP8TensorLinear(nn.Module):
+    """A Linear whose weight is float8 (e4m3) with ONE scale for the whole tensor (what ComfyUI's float8 files hold). On a card with float8 matrix
+    units the input is cut to float8 too (its own scale, or the file's) and the product is one scaled_mm; elsewhere, and if that ever fails or
+    disagrees on its first call, the weight is widened to the input's type and used as a plain Linear."""
+
+    def __init__(self, in_features: int, out_features: int, bias: bool, has_input_scale: bool = False,
+                 bias_dtype=torch.float32, device=None):
+        super().__init__()
+        self.in_features, self.out_features = in_features, out_features
+        self.register_buffer("weight", torch.empty(out_features, in_features, dtype=torch.float8_e4m3fn, device=device))
+        self.register_buffer("weight_scale", torch.ones((), dtype=torch.float32, device=device))
+        if has_input_scale:
+            self.register_buffer("input_scale", torch.ones((), dtype=torch.float32, device=device))
+        else:
+            self.input_scale = None
+        self.bias = nn.Parameter(torch.empty(out_features, dtype=bias_dtype, device=device), requires_grad=False) if bias else None
+
+    def dequantized(self, dtype=torch.float32) -> torch.Tensor:
+        return (self.weight.float() * self.weight_scale.float()).to(dtype)
+
+    def _plain(self, x: torch.Tensor) -> torch.Tensor:
+        dtype = x.dtype if x.dtype in (torch.bfloat16, torch.float16, torch.float32) else torch.float32
+        return F.linear(x.to(dtype), self.dequantized(dtype), None if self.bias is None else self.bias.to(dtype)).to(x.dtype)
+
+    def _matrix_units(self, x: torch.Tensor) -> bool:
+        return (x.device.type == "cuda" and "fp8_tensor" not in _BROKEN and hasattr(torch, "_scaled_mm") and torch.cuda.is_available()
+                and torch.cuda.get_device_capability(x.device) >= (8, 9) and x.dtype in (torch.bfloat16, torch.float16)
+                and self.in_features % 16 == 0 and self.out_features % 16 == 0)
+
+    def _fast(self, x: torch.Tensor) -> torch.Tensor:
+        limit = torch.finfo(torch.float8_e4m3fn).max
+        flat = x.reshape(-1, x.shape[-1])
+        scale = self.input_scale.float() if self.input_scale is not None else (flat.abs().amax().float() / limit).clamp(min=1e-12)
+        q = (flat.float() / scale).clamp(-limit, limit).to(torch.float8_e4m3fn)
+        out = torch._scaled_mm(q, self.weight.t(), scale_a=scale.reshape(()), scale_b=self.weight_scale.float().reshape(()),
+                               bias=None if self.bias is None else self.bias.to(x.dtype), out_dtype=x.dtype)
+        return out.reshape(*x.shape[:-1], self.out_features)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if not self._matrix_units(x):
+            return self._plain(x)
+        try:
+            if "fp8_tensor" not in _CHECKED:
+                probe = x.reshape(-1, x.shape[-1])[:32]
+                got, want = self._fast(probe).float(), self._plain(probe).float()
+                if not torch.isfinite(got).all() or (got - want).abs().max() > 0.1 * max(1.0, want.abs().max().item()):
+                    _turn_off("fp8_tensor", "its answer differed from the plain path")
+                    return self._plain(x)
+                _CHECKED.add("fp8_tensor")
+            return self._fast(x)
+        except Exception as exc:                                    # noqa: BLE001 -- a kernel this card or build cannot run costs speed, not the run
+            _turn_off("fp8_tensor", f"{type(exc).__name__}: {exc}")
+            return self._plain(x)
+
+
 def _parent(model: nn.Module, path: str):
     *head, last = path.split(".")
     for piece in head:
@@ -630,11 +685,19 @@ def install_quantized(model: nn.Module, state: Dict[str, torch.Tensor], device=N
             out.pop(f"{layer}.input_scale", None)            # only used by 4-bit matrix units
             if f"{layer}.weight_scale_2" in out:
                 out[f"{layer}.weight_scale_2"] = out[f"{layer}.weight_scale_2"].reshape(())
+        elif fmt in ("float8_e4m3fn", "float8_e4m3fn_scaled", "float8_tensorwise"):
+            new = FP8TensorLinear(old.in_features, old.out_features, old.bias is not None, f"{layer}.input_scale" in out,
+                                  bias_dtype=old.bias.dtype if old.bias is not None else torch.float32, device=where)
+            if f"{layer}.weight_scale" in out:
+                out[f"{layer}.weight_scale"] = out[f"{layer}.weight_scale"].reshape(()).float()
+            if f"{layer}.input_scale" in out:
+                out[f"{layer}.input_scale"] = out[f"{layer}.input_scale"].reshape(()).float()
         elif fmt == "mxfp8":
             new = MXFP8Linear(old.in_features, old.out_features, old.bias is not None,
                               bias_dtype=old.bias.dtype if old.bias is not None else torch.float32, device=where)
         else:
-            raise ValueError(f"{layer} uses the weight format {fmt!r}, which this FunUI does not run yet.")
+            raise ValueError(f"{layer} uses the weight format {fmt!r}, which this FunUI does not run yet. It runs int8_tensorwise (with or without "
+                             "rotation), float8_e4m3fn (one scale for the tensor), mxfp8, nvfp4 and GGUF files.")
         setattr(parent, name, new)
     return out
 

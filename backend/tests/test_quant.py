@@ -156,3 +156,26 @@ def test_int8_with_rotation_made_from_a_float_layer_matches_it_closely():
     net = torch.nn.Sequential(torch.nn.Linear(256, 8), torch.nn.Linear(100, 8))
     done, odd = Q.to_int8_rot(net, ["0", "1"])
     assert (done, odd) == (1, 1) and isinstance(net[0], Q.Int8RotLinear) and isinstance(net[1], torch.nn.Linear)
+
+
+def test_a_float8_tagged_layer_with_one_scale_runs_as_the_widened_weight():
+    from backend.quant import FP8TensorLinear
+    torch.manual_seed(2)
+    w = torch.randn(48, 512)
+    scale = (w.abs().max() / 448.0).reshape(1)                  # ComfyUI keeps a [1]-shaped scale
+    q = (w / scale).to(torch.float8_e4m3fn)
+    model = torch.nn.Sequential(torch.nn.Linear(512, 48), torch.nn.Linear(48, 4))
+    tag = torch.tensor(list(b'{"format": "float8_e4m3fn"}'), dtype=torch.uint8)
+    state = {"0.weight": q, "0.weight_scale": scale, "0.bias": torch.zeros(48), "0.comfy_quant": tag,
+             "1.weight": torch.randn(4, 48), "1.bias": torch.zeros(4)}
+    rest = install_quantized(model, state)
+    model.load_state_dict(rest, strict=True)
+    assert isinstance(model[0], FP8TensorLinear)
+    x = torch.randn(3, 512)
+    want = torch.nn.functional.linear(x, q.float() * scale, torch.zeros(48))
+    assert torch.allclose(model[0](x), want, atol=1e-4)
+    assert (model[0](x) - torch.nn.functional.linear(x, w, torch.zeros(48))).abs().max() < 0.08 * want.abs().max()         # and close to the original weights (float8 keeps three bits of mantissa)
+    with_input = dict(state, **{"0.input_scale": torch.tensor([0.01])})
+    fresh = torch.nn.Sequential(torch.nn.Linear(512, 48), torch.nn.Linear(48, 4))
+    fresh.load_state_dict(install_quantized(fresh, with_input), strict=True)
+    assert fresh[0].input_scale is not None and fresh[0].input_scale.shape == ()
