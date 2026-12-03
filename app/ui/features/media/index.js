@@ -135,6 +135,7 @@ export default {
     const galleries = { adaptive: c.gallery.adaptive(props), list: c.gallery.list(props), icons: c.gallery.icons(props) };
     const shelf = c.region.stack({ gap: "none", children: [galleries.adaptive] });
     const note = c.text.sm({ text: "" });
+    const sending = c.text.sm({ text: "" });          // how far the files are on their way to the backend
     const drop = c.dropzone.default({ label: "Drop or choose files", hint: "images, clips, audio",
       onFiles: async (files) => {
         try { const r = await api.uploadMedia(files, (i, n, name, f) => note.setText(`Uploading ${i + 1}/${n}: ${name}${f ? ` ${f >= 1 ? "(saving...)" : `${Math.round(f * 100)}%`}` : ""}`)); (r.problems || []).forEach(tell); await refresh(); } catch (err) { tell(err.message); }
@@ -153,7 +154,7 @@ export default {
     const controls = { sort, view: view, cols: tileSize };
     bulk.node.hidden = true;
     const clearRefs = c.button.sm({ label: "Clear references", tone: "ghost", title: "Stop using every reference picture in every scene (pinned ones stay)", onClick: () => p.edit(clearReferences) });
-    const bar = c.region.stack({ gap: "sm", sticky: true, children: [c.toolbar.default({ items: [c.text.sm({ text: "Media" })], trailing: [clearRefs, selectBtn, bulk] }), drop, note, seg("Show", FILTERS, "filter"), sort, view, tileSize] });
+    const bar = c.region.stack({ gap: "sm", sticky: true, children: [c.toolbar.default({ items: [c.text.sm({ text: "Media" })], trailing: [clearRefs, selectBtn, bulk] }), drop, note, sending, seg("Show", FILTERS, "filter"), sort, view, tileSize] });
     host.append(bar.node, shelf.node);
 
     let drawn = "";
@@ -203,6 +204,10 @@ export default {
         const next = a && a.connected ? Object.fromEntries(Object.entries(files).map(([n, f]) => [n, f.where])) : {};
         const changed = JSON.stringify(next) !== JSON.stringify(strips);
         strips = next;
+        const pr = a && a.connected ? a.progress : null;
+        sending.setText(pr && pr.files ? `Sending to the backend: ${pr.files} file${pr.files > 1 ? "s" : ""} left` +
+          (pr.total ? `, ${Math.round(100 * (1 - pr.bytes / pr.total))}% of ${(pr.total / 1048576).toFixed(0)} MB` : "") + (pr.name ? ` (${pr.name})` : "") +
+          (pr.failed ? `; ${pr.failed} could not be sent yet` : "") : "");
         clearTimeout(poll);
         if (a && a.connected && Object.values(next).some((w) => w === "local")) poll = setTimeout(async () => { await where(); draw(true); }, 3000);       // files still going up
         return changed;
