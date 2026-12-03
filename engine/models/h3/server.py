@@ -341,18 +341,30 @@ class H3:
         run_stage(small, x, first, wrap_stepper(stepper), hooks1, small_payload)
         if "x0" not in seen:
             raise RuntimeError("The first stage gave no clean guess to hand over.")
+        import time as _time
+        t0 = _time.perf_counter()
         video, audio = S.unpack_latents(seen.pop("x0").cpu(), small)
+        t1 = _time.perf_counter()
         enlarged = stages.enlarge(video.float(), shapes[0][-2], shapes[0][-1])
+        t2 = _time.perf_counter()
         handed, _ = S.pack_latents([enlarged.to(video.dtype), audio])
         noise_p, _ = S.pack_latents(noise)
         x = ms.noise_scaling(second[:1], noise_p, handed).to(device)
+        if note:
+            note(f"stage change: {_time.perf_counter() - t0:.1f} s in the hand-over (wait for the card and copy {t1 - t0:.1f} s, enlarge {t2 - t1:.1f} s)")
         shift = lambda fns: [(lambda f: (lambda i, *a: f(i + n1, *a)))(f) for f in fns]
         hooks2 = {k: shift((hooks or {}).get(k, ())) for k in ("step_before", "step_after")}
         hooks2["video_of"] = (hooks or {}).get("video_of")
         hooks2["state"], hooks2["stage"] = (hooks or {}).get("state"), (n1, total, True)
         stage_to(2)
+        ends = [_time.perf_counter()]
+        hooks2["step_after"] = list(hooks2["step_after"]) + [lambda i, x_, d_: ends.append(_time.perf_counter())]
         try:
             x = run_stage(shapes, x, second, wrap_stepper(stages.stepper(stepper)), hooks2)
+            if note and len(ends) > 2:
+                gaps = [b - a for a, b in zip(ends, ends[1:])]
+                rest = sorted(gaps[1:])[len(gaps[1:]) // 2]
+                note(f"first step at the full size took {gaps[0]:.1f} s, the others about {rest:.1f} s (the difference is shape-specific set-up: kernels, plans)")
         finally:
             stage_to(None)
         v, a = S.unpack_latents(x.cpu(), shapes)
