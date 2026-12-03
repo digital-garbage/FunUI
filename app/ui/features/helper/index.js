@@ -8,17 +8,17 @@ const RISK = "Use at your own risk. The Helper can change almost anything in Fun
 export default {
   id: "helper",
   mount: "timeline.status",
-  needs: ["project", "api", "editorSettings"],
+  needs: ["project", "api", "editorSettings", "dom"],
   modules: ["conditioning_prompt_enhancer"],
   setup({ host, app }) {
     const button = c.button.sm({ icon: "✦", label: "Helper", tone: "neutral", title: "Ask the model to change the project", onClick: () => openHelper(app, button) });
     // The window may be closed or the page in the background: the button and the tab title say that the Helper works or waits for an answer.
-    const title = typeof document !== "undefined" ? document.title : "";
+    const title = app.dom.title();
     const state = (s) => {
       const waiting = s.waiting > 0;
       button.setLabel(waiting ? "Helper: answer needed" : s.working > 0 ? "Helper: working…" : "Helper");
       if (button.node.setAttribute) button.node.setAttribute("title", waiting ? "The Helper is waiting for your answer" : "Ask the model to change the project");
-      if (typeof document !== "undefined") document.title = waiting ? `● Helper asks - ${title}` : title;
+      app.dom.title(waiting ? `● Helper asks - ${title}` : title);
     };
     const offState = helperState.on(state);
     const show = () => { button.node.hidden = app.project.pref("helper", false) !== true; };
