@@ -381,6 +381,22 @@ def _file_value(value, spec, caps, where, decl, problems):
     return hit["sha256"]
 
 
+def _shown(spec: dict, decl, raw: dict) -> bool:
+    """Whether a setting applies given the module's other values (its `when`): a file picked for something that is switched off must not
+    block the run, even when the file is gone."""
+    for key, want in (spec.get("when") or {}).items():
+        own = decl.settings.get(key)
+        if key in raw:
+            have = raw[key]
+        elif own is not None:
+            have = own.get("default")
+        else:
+            continue                                  # not a setting of this module: not judged here
+        if have not in (want if isinstance(want, list) else [want]):
+            return False
+    return True
+
+
 def tree_of(slots: List[dict]) -> dict:
     """The settings tree the menus keep, {module id: {setting: value}, "_off": {...}}; {} when there is none or it is not readable."""
     import json
@@ -423,7 +439,10 @@ def module_settings(slots: List[dict], caps: dict) -> Tuple[Dict[str, dict], Lis
             spec = decl.settings.get(key)
             if spec is None:
                 continue
-            values[key] = _file_value(value, spec, caps, slot["id"], decl, problems) if spec["type"] == "model" else value
+            if spec["type"] == "model":
+                values[key] = _file_value(value, spec, caps, slot["id"], decl, problems) if _shown(spec, decl, slot.get("inputs") or {}) else ""
+            else:
+                values[key] = value
         out[module_id] = values
     tree = tree_of(slots)
     for module_id, own in tree.items():
@@ -435,7 +454,10 @@ def module_settings(slots: List[dict], caps: dict) -> Tuple[Dict[str, dict], Lis
             spec = decl.settings.get(key)
             if spec is None:
                 continue
-            values[key] = _file_value(value, spec, caps, "settings", decl, problems) if spec["type"] == "model" else value
+            if spec["type"] == "model":
+                values[key] = _file_value(value, spec, caps, "settings", decl, problems) if _shown(spec, decl, own) else ""
+            else:
+                values[key] = value
         out[module_id] = values
     return out, problems
 

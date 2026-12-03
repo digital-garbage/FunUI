@@ -101,3 +101,13 @@ def test_reconnect_to_a_remote_does_not_list_the_local_misses(tmp_path, nothing_
     got = find.find(tmp_path, tmp_path / "install.json", default_port=free_port(), reach_remote=lambda r: launch.Session(None, "ssh"))
     assert got.how == "remote"
     assert got.tried == ["Reconnected to root@box port 2222 over SSH."]
+
+
+def test_disconnect_keeps_the_last_remote_for_reconnect_and_forget_erases_it(tmp_path):
+    from client import find
+    m = find.Memory(tmp_path)
+    m.remember_remote({"kind": "ssh", "host": "h", "user": "root", "port": 22})
+    m.forget_remote()                                       # a Disconnect
+    assert "remote" not in m.get() and m.get()["last_remote"]["host"] == "h"
+    m.forget_last()
+    assert "last_remote" not in m.get()

@@ -162,15 +162,17 @@ class Backend:
     def forget(self) -> None:
         """Let go of the last remote backend: it is not reached again at the next start, and nothing looks for a backend until asked."""
         with self.lock:
-            self.memory.forget_remote()
+            self.memory.forget_last()
             self.stopped = True
             self.tried = [t for t in self.tried if "last remote backend" not in t]
 
     def public(self) -> dict:
-        remote = self.memory.get().get("remote")
+        data = self.memory.get()
+        remote, last = data.get("remote"), data.get("last_remote")
         with self.lock:
             return {"phase": self.phase, "how": self.how, "where": self.where, "tried": self.tried,
-                    "mode": self.session.mode if self.session else "", "remembered": find.describe(remote) if remote else ""}
+                    "mode": self.session.mode if self.session else "", "remembered": find.describe(remote) if remote else "",
+                    "last": find.describe(last) if last else ""}
 
 
 def _remote_from(body: dict) -> dict:
@@ -204,8 +206,27 @@ def _caps(backend: Backend) -> dict:
     backend.caps_error = ""
     if session is None or session.conn is None:
         return {}
+    import time
+    kept = getattr(backend, "caps_kept", None)          # (session, caps, when): the last good answer of this connection
+    have = kept[1] if kept and kept[0] is session else None
+    if have is not None:
+        if time.monotonic() - kept[2] > 3.0 and not getattr(backend, "caps_refreshing", False):
+            backend.caps_refreshing = True                # stale-while-revalidate: the page gets the last answer now, the new one lands for the next call
+
+            def refresh():
+                try:
+                    got = session.conn.capabilities()
+                    backend.caps_kept = (session, got, time.monotonic())
+                except (OSError, RuntimeError):
+                    pass                                  # busy or restarting: the last answer stays
+                finally:
+                    backend.caps_refreshing = False
+            threading.Thread(target=refresh, daemon=True, name="funui-caps").start()
+        return have
     try:
-        return session.conn.capabilities()
+        got = session.conn.capabilities()
+        backend.caps_kept = (session, got, time.monotonic())
+        return got
     except (OSError, RuntimeError) as exc:
         backend.caps_error = str(exc)           # a connected backend that will not say what it can do: the reason is shown
         return {}
@@ -617,7 +638,12 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
     async def _connect(req):
         try:
             body = await req.json()
-            remote = _remote_from(body)
+            if isinstance(body, dict) and body.get("reconnect"):
+                remote = backend.memory.get().get("last_remote")
+                if not isinstance(remote, dict):
+                    raise ValueError("There is no earlier connection to repeat.")
+            else:
+                remote = _remote_from(body)
             attempt = {"cancelled": False}
             backend.attempt = attempt
             loop = asyncio.get_running_loop()

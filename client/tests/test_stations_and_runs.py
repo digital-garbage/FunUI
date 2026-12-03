@@ -470,3 +470,38 @@ def test_a_first_and_a_last_frame_reach_the_model_as_its_start_and_end_pictures(
     assert media_roles["source_image"][0]["name"] == "first.png" and media_roles["last_image"][0]["name"] == "last.png"
     plain = stations.slots_for("sd15", CAPS)                         # a model with no start picture has neither slot
     assert not [s for s in plain if s["id"] in ("first_frame", "last_frame")]
+
+
+def test_a_veda_file_that_is_gone_does_not_stop_a_run_that_does_not_use_veda():
+    caps = _every_module()
+    slot = {"id": "module.sla", "module": "sla", "inputs": {"enabled": True, "method": "sla", "veda_predictor": "gone.safetensors"}}
+    values, problems = stations.module_settings([slot], caps)
+    assert problems == [] and values["sla"]["veda_predictor"] == ""
+    slot["inputs"]["method"] = "veda"
+    _values, problems = stations.module_settings([slot], caps)
+    assert any("gone.safetensors" in p for p in problems)             # Veda picked: the missing file is said
+    slots = [{"id": "settings", "node": stations.SETTINGS, "inputs": {"settings": {"sla": {"enabled": True, "method": "sla", "veda_predictor": "gone.safetensors"}}}}]
+    values, problems = stations.module_settings(slots, caps)
+    assert problems == []
+
+
+def test_the_last_capabilities_answer_is_served_while_a_slow_backend_is_asked_again():
+    import types
+    from client import web
+    calls = []
+
+    class Conn:
+        def capabilities(self):
+            calls.append(1)
+            if len(calls) > 1:
+                raise OSError("busy")
+            return {"modules": ["sla"]}
+    backend = types.SimpleNamespace(session=types.SimpleNamespace(conn=Conn()), caps_error="")
+    assert web._caps(backend) == {"modules": ["sla"]}
+    backend.caps_kept = (backend.session, backend.caps_kept[1], 0.0)          # the answer is old now
+    assert web._caps(backend) == {"modules": ["sla"]}                          # served at once, whatever the backend says next
+    for _ in range(100):
+        if len(calls) > 1 and not getattr(backend, "caps_refreshing", False):
+            break
+        time.sleep(0.02)
+    assert web._caps(backend) == {"modules": ["sla"]}                          # a failed look does not lose it

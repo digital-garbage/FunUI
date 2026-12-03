@@ -528,7 +528,7 @@ def install_lines(lines, timeout: int = 900, upgrade=(), on_line=None) -> dict:
     status = {"install": todo, "missing": [parse_requirement(l)[0] for l in todo]}
     moving = {parse_requirement(l)[0].lower().replace("_", "-") for l in todo}
     held = {n: v for n, v in before.items() if n.lower().replace("_", "-") not in moving}      # the package being moved up is the one pin lifted
-    return _constrained(held, lambda path: _install_each(status, path, before, "", timeout, False, on_line))
+    return _constrained(held, lambda path: _install_each(status, path, before, "", timeout, False, *([on_line] if on_line else [])))
 
 
 def _pip_run(cmd, timeout, on_line):

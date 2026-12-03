@@ -136,7 +136,7 @@ class Server:
         self.loop: Optional[asyncio.AbstractEventLoop] = None
         queue.listeners.append(self._from_worker)
         from .clip_tools import Tools
-        self.tools = Tools(assets, library, assets.temp / "tools", runner.device)
+        self.tools = Tools(assets, library, assets.temp / "tools", runner.device, runner)
         from .training.trainer import Trainer
         self.trainer = Trainer(runner, assets, library, state)
 
