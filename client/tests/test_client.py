@@ -345,3 +345,40 @@ def test_the_media_bin_goes_up_when_a_backend_is_connected(served, tmp_path, mon
         assert server.assets.path(hashlib.sha256(data).hexdigest()).exists()
     finally:
         backend._sync_to(None)
+
+
+def test_a_backend_on_another_branch_is_moved_to_the_apps_branch_when_connected():
+    from client import code_sync
+    calls, state = [], {"code": {"branch": "stable", "commit": "aaa", "running": "aaa", "dirty": False}}
+
+    class Conn:
+        def health(self):
+            return {"code": dict(state["code"])}
+
+        def _json(self, method, path, body=None, ok=()):
+            calls.append((method, path, body))
+            state["code"] = {"branch": body["branch"], "commit": body["commit"], "running": body["commit"], "dirty": False}
+            return {"restarting": True}
+    say = code_sync.align(Conn(), "milestone", "bbb", wait=5, poll=0.01)
+    assert calls == [("POST", "/api/update", {"branch": "milestone", "commit": "bbb", "drop_queue": False})]
+    assert "moved from stable to milestone" in say
+    assert code_sync.align(Conn(), "milestone", "bbb", wait=1, poll=0.01) == ""          # already the same: nothing sent
+    assert len(calls) == 1
+
+
+def test_a_backend_with_local_changes_or_a_refusal_is_left_alone_and_says_so():
+    from client import code_sync
+    from client.connection import ServerError
+
+    class Dirty:
+        def health(self):
+            return {"code": {"branch": "stable", "commit": "a", "running": "a", "dirty": True}}
+    assert "left on its own code" in code_sync.align(Dirty(), "milestone", "b", wait=1, poll=0.01)
+
+    class Busy(Dirty):
+        def health(self):
+            return {"code": {"branch": "stable", "commit": "a", "running": "a", "dirty": False}}
+
+        def _json(self, *a, **k):
+            raise ServerError(409, "Jobs are running or waiting on the server.")
+    assert "was not moved" in code_sync.align(Busy(), "milestone", "b", wait=1, poll=0.01)

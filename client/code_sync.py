@@ -66,6 +66,38 @@ def follow(backend, local_branch: str, local_commit: str, moved: bool, force: bo
     return {"connected": True, "how": "elsewhere", **got, "say": "The backend already had this code."}
 
 
+def align(conn, local_branch: str, local_commit: str, wait: float = 240.0, poll=1.5) -> str:
+    """A backend that was just connected and runs other code than this app (another branch, or the same one at another commit) is moved to this
+    app's branch and commit, once, and then restarts on its own. Jobs running there are never dropped. -> a sentence for the person, or "" when
+    nothing needed doing. Never raises: the connection stays whatever happens here."""
+    import time
+    try:
+        code = (conn.health() or {}).get("code") or {}
+    except ServerError:
+        return ""
+    if not code or not local_branch or (code.get("branch") == local_branch and code.get("commit") == local_commit):
+        return ""
+    if code.get("dirty"):
+        return f"The backend runs {code.get('branch')} with local changes, so it was left on its own code (this app is on {local_branch})."
+    try:
+        got = conn._json("POST", "/api/update", {"branch": local_branch, "commit": local_commit, "drop_queue": False}, ok=(200, 202))
+    except ServerError as exc:
+        return f"The backend runs {code.get('branch') or 'other code'} but this app is on {local_branch}; it was not moved: {exc}"
+    if not got.get("restarting"):
+        return f"The backend is on {local_branch} now."
+    deadline = time.monotonic() + wait
+    time.sleep(poll)
+    while time.monotonic() < deadline:
+        try:
+            now = (conn.health() or {}).get("code") or {}
+            if now.get("running") and now.get("running") == now.get("commit"):
+                return f"The backend moved from {code.get('branch') or 'its code'} to {local_branch} and restarted."
+        except ServerError:
+            pass                                                 # restarting: not answering yet
+        time.sleep(poll)
+    return f"The backend moved to {local_branch} but has not answered since it restarted: give it a minute, or restart it from Settings."
+
+
 def register(table, base: str, backend, runs) -> None:
     from core import update as u
     lock = asyncio.Lock()
