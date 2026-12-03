@@ -68,3 +68,14 @@ def test_a_connection_not_cancelled_is_adopted(tmp_path, monkeypatch):
             return r.status, backend.session, s.closed
     status, held, closed = asyncio.run(go())
     assert status == 200 and held is s and not closed
+
+
+def test_forgetting_the_last_remote_stops_it_being_tried_again(tmp_path):
+    from client import find
+    from client.web import Backend
+    backend = Backend(tmp_path, tmp_path / "install.json", finder=lambda *a, **k: None)
+    backend.memory.remember_remote({"kind": "ssh", "host": "box", "user": "root"})
+    assert backend.public()["remembered"] == "root@box over SSH"
+    backend.forget()
+    assert backend.public()["remembered"] == "" and backend.stopped is True
+    assert "remote" not in find.Memory(tmp_path).get()

@@ -45,6 +45,10 @@ export const remote = (app) => function mount() {
       ...trust,
       c.button.sm({ label: "Connect", tone: "primary", onClick: () => connect() }),
       c.button.sm({ label: "Look again on this computer", tone: "ghost", onClick: async () => { body.set([c.hint.default({ text: "Looking for a backend…" })]); draw(await api.backendSearch()); } }),
+      ...(s.remembered ? [
+        c.hint.default({ text: `The last remote backend, ${s.remembered}, is tried again at every start.` }),
+        c.button.sm({ label: "Forget the last connection", tone: "ghost", onClick: async () => draw(await api.backendForget(), "Forgotten: nothing will try that backend again.") }),
+      ] : []),
     ]);
   }
 

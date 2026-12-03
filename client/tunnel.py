@@ -146,8 +146,11 @@ class Tunnel:
         self._watch.start()
         return self.url
 
+    MAX_TRIES = 10                        # failed reopenings in a row (about five minutes) before a dead machine is left alone
+    gave_up = False
+
     def _keep(self) -> None:
-        delay = 1.0
+        delay, failed = 1.0, 0
         while not self._stop.is_set():
             if self.proc is not None and self.proc.poll() is None:
                 self._stop.wait(1.0)
@@ -156,10 +159,14 @@ class Tunnel:
                 return
             try:
                 self._spawn(20.0)
-                delay = 1.0
+                delay, failed = 1.0, 0
             except TunnelError as exc:
                 if exc.reason in ("host_key_changed", "unknown_host", "forbidden"):
                     return                       # never retried: the person must decide
+                failed += 1
+                if failed >= self.MAX_TRIES:
+                    self.gave_up = True          # a destroyed rental is not called again for as long as the app runs
+                    return
                 delay = min(delay * 2, 30.0)
 
     def alive(self) -> bool:

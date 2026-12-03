@@ -102,3 +102,17 @@ test("after Disconnect the form is back with what was typed before", async () =>
   assert.ok(page.node.querySelectorAll("input").length >= 3);
   assert.ok([...page.node.querySelectorAll("input")].some((i) => i.value === "root@box"));
 });
+
+test("a remembered remote can be forgotten, so nothing keeps calling a dead server", async () => {
+  let remembered = "root@box over SSH";
+  const page = mount({
+    backend: async () => ({ phase: "none", remembered }),
+    backendForget: async () => { remembered = ""; return { phase: "none", remembered }; },
+  });
+  await later();
+  assert.ok(page.node.textContent.includes("root@box over SSH"));
+  click(page, "Forget the last connection");
+  await later();
+  assert.ok(!buttons(page).some((b) => b.textContent.includes("Forget")));
+  assert.ok(page.node.textContent.includes("Forgotten"));
+});

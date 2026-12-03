@@ -82,3 +82,14 @@ def test_local_restart_brings_a_fresh_server(tmp_path):
         assert s.conn.health()["busy"] is False
     finally:
         s.close()
+
+
+def test_the_tunnel_watcher_gives_up_on_a_dead_machine(monkeypatch):
+    from client import tunnel
+    t = object.__new__(tunnel.Tunnel)
+    import threading
+    t._stop, t.proc, calls = threading.Event(), None, []
+    t._stop.wait = lambda timeout=None: False            # no real waiting
+    monkeypatch.setattr(tunnel.Tunnel, "_spawn", lambda self, wait: calls.append(1) or (_ for _ in ()).throw(tunnel.TunnelError("down")), raising=False)
+    t._keep()
+    assert len(calls) == tunnel.Tunnel.MAX_TRIES and t.gave_up is True
