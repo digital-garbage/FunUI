@@ -40,7 +40,7 @@ def compile_pieces() -> int:
         return 0
     dit._funui_originals = {name: getattr(dit, name) for name in _PIECES}
     for name in _PIECES:
-        setattr(dit, name, torch.compile(dit._funui_originals[name], dynamic=False))
+        setattr(dit, name, torch.compile(dit._funui_originals[name], dynamic=True))       # one compile for every size: Two stages changes the shape at the stage change, and a static compile would be paid again there
     return len(_PIECES)
 
 
