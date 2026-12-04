@@ -136,6 +136,7 @@ def run(env: Env) -> dict:
             conds[k] = env.encode(timed[k][1])
             ctx.note("Streaming", f"from {timed[k][0]:g} s the prompt is: {timed[k][1][:80]}")
         return conds[k]
+    commits = []
     spent = []                                                   # seconds each chunk took, the commit pass included
     done, sounds, pics = [], [], []
     try:
@@ -181,7 +182,9 @@ def run(env: Env) -> dict:
                 if cache is not None:
                     cache.live = False
                     if i < n - 1:
+                        t_commit = time.perf_counter()
                         _commit(env, cache, done, i + 1, history, anchor, lat_h, lat_w, a_len[i + 1], S, cond_of(i + 1))
+                        commits.append(time.perf_counter() - t_commit)
                 spent.append(time.perf_counter() - began)
                 video.add(frames)
                 pics.append(frames.detach().cpu())
@@ -206,7 +209,7 @@ def run(env: Env) -> dict:
         if spent:
             mean = sum(spent) / len(spent)
             ctx.note("Streaming", f"{mean:.1f} s a chunk on average ({CHUNK_FRAMES / mean:.1f} frames a second of video made)"
-                                  + (f", history cache {cache.bytes() / 2 ** 30:.2f} GiB" if cache is not None else ""))
+                                  + (f", of which {sum(commits) / max(len(commits), 1):.1f} s reading the finished chunk for the cache, history cache {cache.bytes() / 2 ** 30:.2f} GiB" if cache is not None else ""))
         ctx.note("Streaming", f"{len(done)} chunks, {video.frames} frames, the longer video was sent {pushed} time(s) while it grew")
         # From here the clip is finished like any other: post-processing, then the save station, then the file.
         post = {"pictures": torch.cat(pics), "fps": env.fps, "sound": sound, "sample_rate": rate, "encode": None}

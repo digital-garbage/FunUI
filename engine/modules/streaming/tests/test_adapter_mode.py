@@ -95,7 +95,7 @@ def test_without_an_adapter_the_module_only_asks_for_chunks(tmp_path):
     model = tiny_h3(blocks=2)
     run = ModuleRun("streaming", {"enabled": True, "history": 3, "every": 2}, RunHooks(), ctx_for(None), model=model)
     server.sample(run)
-    assert run.values["streaming"] == {"timed": [], "history": 3, "anchor": True, "every": 2, "camera": None, "cache": None} and "stepper_wrap" not in run.values
+    assert run.values["streaming"] == {"timed": [], "history": 3, "anchor": True, "every": 2, "camera": None, "cache": run.values["history_cache"]} and "stepper_wrap" not in run.values
     with pytest.raises(ValueError, match="1 to 5"):
         server.sample(ModuleRun("streaming", {"history": 9}, RunHooks(), ctx_for(None), model=model))
 

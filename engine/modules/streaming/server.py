@@ -131,7 +131,7 @@ def sample(run) -> None:
     if not sha and s.get("camera", "static") != "static":
         run.note("The camera move needs the SparkStreamer adapter, so it is ignored.")
     want_cache = s.get("cache", "auto")
-    cached = want_cache == "on" or (want_cache == "auto" and bool(sha))
+    cached = want_cache != "off"
     if cached and run.values.get("camera") is not None:
         cached = False
         run.note("The history cache is off: it does not go with a camera move yet.")
