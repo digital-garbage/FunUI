@@ -274,12 +274,24 @@ def session_json(backend, path):
     return backend.session.conn._json("GET", path)
 
 
+def _editor_caps(backend: Backend) -> dict:
+    """What the editor works from: the client's own declarations (models, features, their settings and defaults), with the connected backend's
+    answer laid over them (the files it holds, what it can run, hardware). `live` says whether the backend answered. The editor never
+    waits for a backend to edit a plain setting; only what depends on its files or add-ons reads them from `models` and the rest of its answer."""
+    from . import catalog
+    mine = {"families": dict(catalog.family_decls()), "modules": sorted(catalog.module_decls()), "models": []}
+    got = _caps(backend)
+    if not got:
+        return {**mine, "live": False}
+    return {**mine, **got, "families": {**mine["families"], **(got.get("families") or {})}, "live": True}
+
+
 def _pipeline_answer(slots, caps, backend=None, scene_prompt=False) -> dict:
-    if not caps:
+    answer = stations.plan(stations.regroup(slots, caps), caps, scene_prompt)
+    if not caps.get("live"):
         why = backend.caps_error if backend is not None and backend.session is not None and backend.caps_error else ""
-        return {"slots": slots, "refused": [], "incomplete": [f"The backend is connected but did not answer what it can do: {why}" if why else NO_BACKEND], "skipped": [], "notes": [],
-                "queueable": False, "prompt": None}
-    return stations.plan(stations.regroup(slots, caps), caps, scene_prompt)
+        answer.update(incomplete=[f"The backend is connected but did not answer what it can do: {why}" if why else NO_BACKEND], queueable=False, prompt=None, skipped=[])
+    return answer
 
 
 STREAMED = ("chat_stream", "chat_attach")          # module answers that are sent as they form (server-sent events)
@@ -409,8 +421,8 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
 
     @table.get(P + "/api/pipeline")
     async def _pipeline_get(_req):
-        caps = await off(_caps, backend)
-        family = stations.default_family(caps) if caps else None
+        caps = await off(_editor_caps, backend)
+        family = stations.default_family(caps)
         slots = stations.slots_for(family, caps) if family else []
         return web.json_response(_pipeline_answer(slots, caps, backend, scene_prompt=True))
 
@@ -425,7 +437,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
             return web.json_response({"problems": ["A model's stations stay in place; features are added on top."],
                                       "refused": ["A model's stations stay in place; features are added on top."],
                                       "queueable": False}, status=400)
-        caps = await off(_caps, backend)
+        caps = await off(_editor_caps, backend)
         slots = body.get("slots") if isinstance(body.get("slots"), list) else None
         if caps and not slots:
             family = stations.default_family(caps)
@@ -585,7 +597,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
 
     @table.get(P + "/api/nodes")
     async def _nodes(req):
-        caps = await off(_caps, backend)
+        caps = await off(_editor_caps, backend)
         family = req.query.get("family") or (stations.default_family(caps) if caps else None)
         wanted = [n.strip() for n in (req.query.get("classes") or "").split(",") if n.strip()][:200]
         return web.json_response({"nodes": {n: stations.describe(n, caps, family) for n in wanted}})
@@ -747,7 +759,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
     async def _modules(_req):
         """Which feature modules this app has: the ones the connected backend offers (under the names the screens know them by)
         and the preview tools this client serves itself. A screen whose module is absent stays hidden."""
-        return web.json_response(stations.ui_manifest(_caps(backend), local=("render", "refsheet", "interpolate", "training_lora")))
+        return web.json_response(stations.ui_manifest(_editor_caps(backend), local=("render", "refsheet", "interpolate", "training_lora")))
 
     @modcalls.route("*", P + "/api/m/{module}/{tail:.*}")
     async def _module_call(req):

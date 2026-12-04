@@ -1,5 +1,6 @@
 """The station pipeline and the run follower, with no torch and no backend: capabilities and the backend are fakes."""
 
+import json
 import threading
 import time
 
@@ -505,3 +506,28 @@ def test_the_last_capabilities_answer_is_served_while_a_slow_backend_is_asked_ag
             break
         time.sleep(0.02)
     assert web._caps(backend) == {"modules": ["sla"]}                          # a failed look does not lose it
+
+
+def test_with_no_backend_the_editor_still_builds_the_stations_and_keeps_every_setting_it_is_given():
+    import asyncio
+    from aiohttp.test_utils import TestClient, TestServer
+    from client import web as cw
+    from client.web import Backend, build_app
+    import tempfile
+    from pathlib import Path
+    state = Path(tempfile.mkdtemp())
+    backend = Backend(state, state / "install")
+    view = cw._editor_caps(backend)
+    assert view["live"] is False and "h3" in view["families"] and view["models"] == []         # the models are known from this app's own declarations
+
+    async def go():
+        async with TestClient(TestServer(build_app(backend))) as client:
+            got = await (await client.get("/fun/api/pipeline")).json()
+            assert got["slots"] and got["queueable"] is False and got["incomplete"] == [cw.NO_BACKEND]
+            tree = {"sla": {"enabled": True, "method": "veda", "veda_predictor": "gone.safetensors"}, "two_stage": {"enabled": True}}
+            posted = await (await client.post("/fun/api/pipeline", json={"slots": got["slots"], "inputs": {"settings": {"settings": json.dumps(tree)}}})).json()
+            return got, posted
+    got, posted = asyncio.run(go())
+    kept = next(s for s in posted["slots"] if s["id"] == "settings")["inputs"]["settings"]
+    assert json.loads(kept)["sla"]["method"] == "veda"                                             # a plain edit saved with nobody to ask
+    assert posted["queueable"] is False and posted["incomplete"] == [cw.NO_BACKEND]
