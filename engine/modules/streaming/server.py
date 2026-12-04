@@ -100,7 +100,17 @@ def sample(run) -> None:
         install_adapter(run, Path(run.ctx.model_file(sha)), float(s.get("strength", 1.0)),
                         s.get("camera", "static"), float(s.get("camera_amount", 1.0)))
         history = KEEP_CHUNKS
-    elif s.get("camera", "static") != "static":
+    else:
+        want = int(s.get("steps", 0) or 0)
+        if want > 0:
+            def fewer(sigmas, want=want):
+                if len(sigmas) - 1 <= want:
+                    return None
+                idx = torch.linspace(0, len(sigmas) - 1, want + 1).round().long()
+                return sigmas[idx]
+            run.hooks.add("schedule", fewer)
+            run.note(f"{want} steps per chunk")
+    if not sha and s.get("camera", "static") != "static":
         run.note("The camera move needs the SparkStreamer adapter, so it is ignored.")
     run.values["streaming"] = {"history": history, "anchor": bool(s.get("anchor", True)), "every": every,
                                "camera": run.values.get("camera")}

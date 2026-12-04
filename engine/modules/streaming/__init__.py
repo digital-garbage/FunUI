@@ -24,6 +24,8 @@ SETTINGS = {
                 "hint": "Makes the clip chunk by chunk and shows the video while it grows. The length is made in chunks of 17 frames."},
     "history": {"type": "int", "default": 2, "min": 1, "max": 5, "label": "Past chunks in view", "ui": "slider",
                 "hint": "How many finished chunks each new chunk sees. More keeps motion and look together but each chunk costs more.", "when": _ON},
+    "steps": {"type": "int", "default": 0, "min": 0, "max": 60, "label": "Steps per chunk", "ui": "slider",
+              "hint": "Without the adapter every chunk runs the sampler's whole step count, so a clip costs chunks times that. 0 keeps the sampler's count; a lower number (8 to 12) is much faster. The adapter always uses 4.", "when": _ON},
     "anchor": {"type": "bool", "default": True, "label": "Keep the first frame in view",
                "hint": "Once the first chunk is out of view, its first frame stays as a reference, so the look does not drift.", "when": _ON},
     "adapter": {"type": "model", "kind": "spark_adapter", "default": "", "label": "SparkStreamer adapter file",
