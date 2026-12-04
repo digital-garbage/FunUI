@@ -113,7 +113,7 @@ class Runs:
             return {"id": job_id, "state": seen.get("state"), "progress": seen.get("progress") or {},
                     "error": error, "client": j["client"], "extra": dict(j["extra"]),
                     "outputs": j["outputs"], "notes": list(seen.get("notes") or []),
-                    "briefing": seen.get("briefing")}
+                    "briefing": seen.get("briefing"), "live": j.get("live")}
 
     def _say(self, job_id: str) -> None:
         try:
@@ -132,6 +132,11 @@ class Runs:
             ended = changed and before[0] in LIVE and job.get("state") not in LIVE
         if ended:
             _log_notes(job.get("notes") or [])
+        if job.get("state") in LIVE and job.get("partial"):
+            changed = self._fetch_live(job_id, job["partial"]) or changed
+        if job.get("state") not in LIVE and self.jobs[job_id].get("live"):
+            self._drop_live(job_id)
+            changed = True
         if job.get("state") == "done" and self.jobs[job_id]["outputs"] is None:
             self._fetch(job_id, job)
             changed = True
@@ -143,6 +148,38 @@ class Runs:
                 logging.getLogger(__name__).warning("could not keep run %s for ratings: %s", job_id, exc)
         if changed:
             self._say(job_id)
+
+    def _fetch_live(self, job_id: str, partial: dict) -> bool:
+        """The longer version of a video the run is still making, copied over the shorter one on this computer.
+        Returns whether the app has something new to show."""
+        with self.lock:
+            entry = self.jobs.get(job_id)
+            if entry is None or (entry.get("live") or {}).get("n") == partial.get("n"):
+                return False
+        session = self.session_of()
+        if session is None:
+            return False
+        name = f"{job_id}-live{EXT.get(partial.get('kind'), '')}"
+        path = self.cache / name
+        tmp = path.with_suffix(path.suffix + ".part")
+        try:
+            session.conn.download(partial["sha"], tmp)
+            tmp.replace(path)                       # a player reading the old file keeps it until it reloads; the name stays the same
+        except (OSError, RuntimeError, ServerError):
+            tmp.unlink(missing_ok=True)
+            return False                            # tried again on the next beat, if the run has not moved on
+        with self.lock:
+            if job_id in self.jobs:
+                self.jobs[job_id]["live"] = {"filename": name, "subfolder": "", "type": "temp", "kind": partial.get("kind"),
+                                             "frames": partial.get("frames"), "total": partial.get("total"), "n": partial.get("n")}
+        return True
+
+    def _drop_live(self, job_id: str) -> None:
+        with self.lock:
+            entry = self.jobs.get(job_id)
+            live = entry.pop("live", None) if entry else None
+        if live:
+            (self.cache / live["filename"]).unlink(missing_ok=True)
 
     def _fetch(self, job_id: str, job: dict) -> None:
         session = self.session_of()

@@ -73,12 +73,13 @@ class Job:
     notes: List[str] = field(default_factory=list)       # what the job's modules did, or why they did less
     captures: Dict[str, Dict[str, dict]] = field(default_factory=dict)    # module id -> what it kept of the run, for ratings
     briefing: Optional[Dict[str, str]] = None            # a question a module asks the person while the run waits: {id, question}
+    partial: Optional[Dict[str, Any]] = None             # a growing result while the run goes on (a streamed video): {kind, sha, frames, total, n}; the finished result replaces it
 
     def to_public(self, with_manifest: bool = False) -> dict:
         out = {"id": self.id, "state": self.state, "created": self.created, "started": self.started,
                "finished": self.finished, "progress": dict(self.progress), "results": dict(self.results),
                "error": self.error, "memory": dict(self.memory), "notes": list(self.notes),
-               "captures": self.captures, "briefing": self.briefing}
+               "captures": self.captures, "briefing": self.briefing, "partial": self.partial}
         if with_manifest:
             out["manifest"] = self.manifest
         return out
@@ -123,6 +124,15 @@ class RunControl:
         """Show the person a question the run waits on ({id, question}), or None once it is answered or gone."""
         self._job.briefing = question
         self._queue._emit({"type": "briefing", "job": self._job.id})
+
+    def partial(self, kind: str, sha: str, frames: int, total: int) -> Optional[str]:
+        """The run has more of its result than before: `sha` is the longer file (`frames` of `total`). Returns the sha it replaced, so the
+        run (which knows whether anything else holds it) can drop that file."""
+        before = (self._job.partial or {}).get("sha")
+        n = int((self._job.partial or {}).get("n", 0)) + 1
+        self._job.partial = {"kind": kind, "sha": sha, "frames": int(frames), "total": int(total), "n": n}
+        self._queue._emit({"type": "partial", "job": self._job.id, **self._job.partial})
+        return before if before != sha else None
 
     def progress(self, done: int, total: int, stage: str = "sample") -> None:
         self._job.progress = {"done": int(done), "total": int(total), "stage": stage}
@@ -441,6 +451,7 @@ class Queue:
                          "trace": traceback.format_exc(limit=8)}
             with self._lock:
                 job.results = results or {}
+                job.partial = None                  # the finished result (if any) is the whole of it now
                 job.state, job.error, job.finished = state, error, time.time()
                 self._running = None
                 self._changed(job)

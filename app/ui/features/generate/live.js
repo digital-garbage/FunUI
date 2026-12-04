@@ -1,0 +1,55 @@
+// A streaming run's video, while it is being made: the file on this computer grows, and this shows the newest copy.
+// The same file name is rewritten each time, so a changed `n` is what says "reload"; the playhead and play state are kept.
+import { composer as c } from "../../composer/composer.js";
+import { viewUrl } from "../../shell/run.js";
+
+/** Where a swapped-in longer file should resume: the old position, and whether it was playing. */
+export function resumeAt(video) {
+  return { time: video ? video.currentTime || 0 : 0, playing: Boolean(video) && !video.paused && !video.ended };
+}
+
+export default {
+  id: "generate-live",
+  mount: "timeline.status",
+  needs: ["generate"],
+  setup({ host, app }) {
+    const g = app.generate;
+    let seen = 0, win = null, viewer = null, note = null;
+    const watch = c.button.sm({ label: "Watch live", tone: "ghost", title: "Watch the video while it is being made. It gets longer as chunks finish.", onClick: () => open() });
+    watch.node.hidden = true;
+    host.append(watch.node);
+
+    function swap(live) {
+      if (!viewer) return;
+      const keep = resumeAt(viewer.element);
+      viewer.setSource(`${viewUrl(live)}&n=${live.n}`, "video");
+      const el = viewer.element;
+      if (el) el.addEventListener("loadedmetadata", () => {
+        try { if (keep.time) el.currentTime = keep.time; } catch { /* not seekable yet: starts from the beginning */ }
+        if (keep.playing || !seen) el.play().catch(() => {});
+      }, { once: true });
+      if (note) note.setText(`${live.frames} of ${live.total} frames so far`);
+      seen = live.n;
+    }
+    function open() {
+      const live = g.state().live;
+      if (!live || win) return;
+      viewer = c.viewer.media({ src: null, kind: "video", loop: false, empty: "Waiting for the first chunk" });
+      viewer.setLook({ fit: "contain" });
+      note = c.hint.default({ text: "" });
+      win = c.modal.generic({ title: "Live", size: "xl", body: c.region.stack({ gap: "sm", children: [viewer, note] }),
+        onClose: () => { win = null; viewer = null; note = null; seen = 0; } });
+      win.setFooter({ actions: [c.button.sm({ label: "Close", tone: "ghost", onClick: () => win.close("done") })] });
+      swap(live);
+    }
+    const draw = () => {
+      const live = g.state().live;
+      watch.node.hidden = !live;
+      if (live && win && live.n !== seen) swap(live);
+      if (!live && win) { win.close("done"); }
+    };
+    const off = g.subscribe(draw);
+    draw();
+    return () => { off(); if (win) win.close("done"); watch.destroy(); };
+  },
+};

@@ -67,6 +67,13 @@ class Assets:
             os.replace(tmp, target)
         return sha
 
+    def discard(self, sha: str) -> None:
+        """Drop a stored result the server no longer needs (an earlier, shorter version of a growing video)."""
+        try:
+            self.path(sha).unlink(missing_ok=True)
+        except (AssetError, OSError):
+            pass
+
     def put_file(self, source, kind: str = "") -> str:
         """Store a file the server made itself without reading it all into memory (the file is moved into the store). Returns the sha256."""
         source = Path(source)

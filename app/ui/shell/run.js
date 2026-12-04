@@ -46,6 +46,8 @@ export function createRun({
   let state = {
     phase: IDLE, promptId: null, progress: null, images: [], audio: [],
     error: null, node: null,
+    // A longer-and-longer copy of the video a streaming run is making ({filename, frames, total, n}): the same file name each time, so n tells it changed.
+    live: null,
     // A question the prompt enhancer asks before it rewrites ({id, question}), while the run waits for the answer.
     briefing: null,
     // Whether this page can still hear the app's server at all. Part of the run state
@@ -88,17 +90,19 @@ export function createRun({
     if (r.state === "queued") emit({ phase: QUEUED });
     else if (r.state === "running") {
       const p = r.progress || {};
-      emit({ phase: RUNNING, node: p.stage || null, progress: p.total ? { value: p.done || 0, max: p.total } : state.progress });
+      const live = r.live || null;
+      emit({ phase: RUNNING, node: p.stage || null, progress: p.total ? { value: p.done || 0, max: p.total } : state.progress,
+             ...(((state.live && state.live.n) || 0) !== ((live && live.n) || 0) ? { live } : {}) });
     } else if (r.state === "done") {
       if (!r.outputs) return;                    // finished on the backend, still on its way to this computer
       const o = r.outputs;
-      emit({ images: [...(o.images || []), ...(o.video || [])], audio: o.audio || [], phase: DONE, progress: null, node: null });
+      emit({ images: [...(o.images || []), ...(o.video || [])], audio: o.audio || [], phase: DONE, progress: null, node: null, live: null });
     } else if (r.state === "failed") {
       const e = r.error || {};
-      emit({ phase: FAILED, progress: null, node: null,
+      emit({ phase: FAILED, progress: null, node: null, live: null,
              error: { node: e.stage || null, message: e.message || "the run failed", traceback: e.traceback || null } });
     } else if (r.state === "cancelled") {
-      emit({ phase: CANCELLED, progress: null, node: null });
+      emit({ phase: CANCELLED, progress: null, node: null, live: null });
     }
   }
 
@@ -268,7 +272,7 @@ export function createRun({
       listen();
       pending = [];
       cancelWanted = false;
-      emit({ phase: QUEUED, promptId: null, progress: null, images: [], audio: [],
+      emit({ phase: QUEUED, promptId: null, progress: null, images: [], audio: [], live: null,
              error: null, node: null });
 
       let response;
@@ -326,7 +330,7 @@ export function createRun({
       // A job waiting its turn is queued, not running. Saying "working" over a
       // run that has not started is the same small lie as saying "cancelled"
       // over one that has not stopped.
-      emit({ phase: running ? RUNNING : QUEUED, images: [], audio: [],
+      emit({ phase: running ? RUNNING : QUEUED, images: [], audio: [], live: null,
              error: null, node: null });
       settle(promptId);
       reconcile();                              // a run that finished before this page heard of it
@@ -338,7 +342,7 @@ export function createRun({
       pending = [];
       cancelWanted = false;
       emit({ phase: IDLE, promptId: null, progress: null, images: [],
-             audio: [], error: null, node: null });
+             audio: [], error: null, node: null, live: null });
     },
   };
 }

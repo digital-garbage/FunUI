@@ -211,3 +211,26 @@ def test_a_run_that_ignores_stop_ends_the_server_process(tmp_path):
     finally:
         release.set()
         q.stop()
+
+
+def test_a_growing_result_is_announced_and_gone_when_the_run_ends(tmp_path):
+    seen = []
+
+    def run(job, control):
+        assert control.partial("video", "b" * 64, 20, 100) is None
+        seen.append(dict(job.partial))
+        assert control.partial("video", "c" * 64, 40, 100) == "b" * 64          # the shorter one is handed back to be dropped
+        seen.append(dict(job.partial))
+        return {"video": ["d" * 64]}
+
+    q = Queue(tmp_path, run, "t")
+    q.start()
+    try:
+        a = q.submit(manifest())
+        assert wait(lambda: q.get(a.id).state == "done")
+        job = q.get(a.id)
+        assert job.partial is None and job.results == {"video": ["d" * 64]}
+        assert [(p["frames"], p["n"]) for p in seen] == [(20, 1), (40, 2)]
+        assert "partial" in job.to_public()
+    finally:
+        q.stop()

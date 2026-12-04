@@ -531,3 +531,39 @@ def test_with_no_backend_the_editor_still_builds_the_stations_and_keeps_every_se
     kept = next(s for s in posted["slots"] if s["id"] == "settings")["inputs"]["settings"]
     assert json.loads(kept)["sla"]["method"] == "veda"                                             # a plain edit saved with nobody to ask
     assert posted["queueable"] is False and posted["incomplete"] == [cw.NO_BACKEND]
+
+
+def test_a_growing_video_is_copied_over_itself_and_dropped_when_the_run_ends(tmp_path, monkeypatch):
+    monkeypatch.setattr(runs_mod, "POLL", 0.02)
+    events = []
+    versions = [(1, "a" * 64, 20, b"v1"), (2, "b" * 64, 40, b"v2")]
+
+    class Conn(FakeConn):
+        def job(self, jid):
+            self.calls += 1
+            j = self.jobs[jid]
+            if 2 <= self.calls <= 40:
+                n, sha, frames, _ = versions[0 if self.calls < 15 else 1]
+                j.update(state="running", progress={"done": 1, "total": 2}, partial={"kind": "video", "sha": sha, "frames": frames, "total": 100, "n": n})
+            elif self.calls > 40:
+                j.update(state="done", partial=None, results={"video": ["c" * 64]})
+            return dict(j)
+
+        def download(self, sha, dest):
+            dest.write_bytes({v[1]: v[3] for v in versions}.get(sha, b"final"))
+            return dest
+
+    session = FakeSession()
+    session.conn = Conn()
+    r = runs_mod.Runs(tmp_path, lambda: session, events.append)
+    try:
+        jid = r.submit({"x": 1}, "c1")
+        done = r.wait(jid, 10)
+    finally:
+        r.close()
+    lives = [e["data"]["live"] for e in events if e["data"].get("live")]
+    assert [l["n"] for l in lives][0] == 1 and lives[-1]["n"] == 2 and lives[-1]["frames"] == 40
+    assert lives[-1]["filename"] == f"{jid}-live.mp4"
+    assert done["state"] == "done" and done["live"] is None
+    assert r.file(f"{jid}-live.mp4") is None              # the finished clip replaces it
+    assert r.file("c" * 64 + ".mp4").read_bytes() == b"final"
