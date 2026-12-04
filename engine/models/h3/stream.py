@@ -97,7 +97,11 @@ def run(env: Env) -> dict:
     decoder_part = station["video_decoder_part"] or env.names["h3.vae"]
     S._say(ctx, f"streaming {n} chunks of {CHUNK_FRAMES} frames, {steps} steps each, {history} chunk(s) of history")
     video = live.LiveVideo(env.fps, ctx.job_id)
-    done, sounds = [], []
+    done, sounds, pics = [], [], []
+    try:
+        ctx.control.soft_ok = True                                  # a soft Stop ends this run with the finished chunks
+    except AttributeError:
+        pass
     rate = model.audio_vae.sample_rate
     pushed = 0
     stopped = False
@@ -107,6 +111,10 @@ def run(env: Env) -> dict:
             try:
                 ctx.check_cancel()
                 shapes = [torch.Size([1, 24, CHUNK_LATENTS, lat_h, lat_w]), torch.Size([env.shapes[1][0], env.shapes[1][1], env.shapes[1][2], a_len[i]])]
+                soft = getattr(getattr(ctx, "control", None), "soft", None)
+                if soft is not None and soft.is_set() and done:
+                    stopped = True
+                    break
                 kfs = list(env.keyframes) if i == 0 else []
                 kfs += history_blocks(done, i, history, anchor)
                 env.offset[0] = i * steps
@@ -120,15 +128,18 @@ def run(env: Env) -> dict:
                         note=lambda text: ctx.note("Two stages", text) if i == 0 else None, keyframes=kfs,
                         noise_edit=env.sample_values.get("noise_edit"), stepper_wrap=env.sample_values.get("stepper_wrap"),
                         sampling=env.sample_values.get("sampling"),
-                        **({"refs": env.refs} if env.refs else {}), **({"refs_first": env.refs_first} if env.refs_first else {}))
+                        **({"refs": env.refs} if env.refs and i == 0 else {}), **({"refs_first": env.refs_first} if env.refs_first and i == 0 else {}))
                 if not (torch.isfinite(v).all() and torch.isfinite(a).all()):
                     raise FloatingPointError(f"Chunk {i + 1} came out as NaN or infinity.")
                 with ctx.memory.use(decoder_part):
                     frames, per_chunk = window_frames(model, done[-1]["video"] if done else None, v, station["video_decoder"], per_chunk)
                 done.append({"video": v, "audio": a})
                 video.add(frames)
+                pics.append(frames.detach().cpu())
                 sounds.append(a)
             except Cancelled:
+                if ctx.control.cancel.is_set() if hasattr(getattr(ctx, "control", None), "cancel") else False:
+                    raise                                           # a hard Stop: nothing is kept
                 stopped = True
                 break
             last = i == n - 1
@@ -141,11 +152,17 @@ def run(env: Env) -> dict:
             sound = model.decode_sound(torch.cat(sounds, dim=-1))
         wav = S.wav_bytes(sound, rate)
         ctx.save(wav, "audio/wav")                                   # kept even if the video cannot be written
-        data = video.snapshot(wav)
         if stopped:
             ctx.note("Streaming", f"stopped after {len(done)} of {n} chunks; the video so far is the result")
         ctx.note("Streaming", f"{len(done)} chunks, {video.frames} frames, the longer video was sent {pushed} time(s) while it grew")
-        return {"video": [ctx.save(data, "video/mp4")]}
+        # From here the clip is finished like any other: post-processing, then the save station, then the file.
+        post = {"pictures": torch.cat(pics), "fps": env.fps, "sound": sound, "sample_rate": rate, "encode": None}
+        ctx.join("post", model=model, values=post)
+        ctx.join("save", model=model)
+        wav = S.wav_bytes(post["sound"], rate)
+        out = S.mp4_bytes(post["pictures"], wav, post["fps"], ctx.job_id,
+                          **({"encode": post["encode"], "note": lambda t: ctx.note("Save", t)} if post.get("encode") else {}))
+        return {"video": [ctx.save(out, "video/mp4")]}
     finally:
         video.close()
 

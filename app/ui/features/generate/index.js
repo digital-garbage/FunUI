@@ -29,7 +29,7 @@ export default {
     let current = 0;                                    // the scene being queued: a refusal said meanwhile names it
     g.on("say", (t) => tell(t && (current ? `Scene ${current}: ${t}` : t))); g.on("warn", tell);
     g.on("hold", () => { held = true; draw(); }); g.on("release", () => { held = false; draw(); });   // while the page asks ComfyUI whether a run is already going          // the pipeline check's refusals: said where the person is looking
-    let busy = false, stopped = false, held = false;
+    let busy = false, stopped = false, held = false, lastStop = 0;
     const blocked = () => (app.backendHold && app.backendHold.text) || "";       // the backend installs an add-on or restarts: nothing new starts
 
     const record = (pid, unit, image, frames, promptId, text) => { app.lastRun.n += 1; return p.editFor(pid, (pr) => {
@@ -240,9 +240,11 @@ export default {
       const go = c.button.sm({ label: working ? "Generating…" : "▶ Generate", tone: "primary", disabled: working || Boolean(why) || !open, title: why || "Generate every scene on the timeline, except left-out scenes and video clips. An earlier render of a scene stays as a take.",
         onClick: () => runUnits(unitsOf(p.scenes)) });
       const one = c.button.sm({ label: picked > 1 ? `Selected (${picked})` : "Selected", disabled: working || Boolean(why) || !picked, title: why || "Generate only the picked scenes", onClick: () => runUnits(unitsOf(pickedScenes())) });
-      const stop = c.button.sm({ label: "■ Stop", tone: "danger", title: "Stop the run that is going, and any Upscale or Interpolate in progress", onClick: () => {
+      const stop = c.button.sm({ label: "■ Stop", tone: "danger", title: "Stop the run that is going, and any Upscale or Interpolate in progress. A streamed run ends now and keeps what is finished; double click to discard it instead.", onClick: () => {
         stopJobs();
-        if (working) { stopped = true; g.cancel(); }
+        const now = Date.now(), twice = now - lastStop < 500;
+        lastStop = now;
+        if (working) { stopped = true; g.cancel(twice); }
       } });
       stop.node.hidden = !working && !jobsRunning();
       put(go.node, one.node, stop.node, ...(why ? [c.text.sm({ text: why }).node] : []));

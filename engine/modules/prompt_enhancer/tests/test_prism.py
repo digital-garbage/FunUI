@@ -27,6 +27,9 @@ FAKE = textwrap.dedent('''\
             self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
         def do_POST(self):
             n = int(self.headers["Content-Length"]); req = json.loads(self.rfile.read(n))
+            if self.path == "/completion" and "--spec-type" in args and isinstance(req["prompt"], dict):
+                body = json.dumps({{"error": {{"code": 400, "message": "Failed to tokenize prompt"}}}}).encode()
+                self.send_response(400); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body); return
             if self.path == "/tokenize":
                 body = json.dumps({{"tokens": [7] if req.get("parse_special") else [1, 2, 3]}}).encode()
                 self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body); return
@@ -341,3 +344,26 @@ def test_a_prompt_is_made_readable_for_the_server():
     assert prism.balance_markers(f"{m}\nask", [b"1", b"2"], m) == (f"{m}\nask", [b"1"])                    # a picture with no place in the text is left out
     assert prism.balance_markers("text", [b"1"], m) == ("text", [])
     assert prism.balance_markers(f"{m} x", [b"1"], m) == (f"{m} x", [b"1"])
+
+
+def test_a_prompt_the_server_refuses_with_guess_ahead_on_goes_again_without_it(fake_server, tmp_path, monkeypatch):
+    from engine.modules.prompt_enhancer import prism
+    real, said = prism.start, []
+
+    monkeypatch.setattr(prism, "speculation_args", lambda exe, lookup: ["--spec-type", "ngram-simple"] if lookup else [])
+    model = tmp_path / "m.gguf"
+    model.write_bytes(b"x")
+    backend = prism.load(model, cuda=False, context=0, say=said.append)
+    backend.say = said.append
+    try:
+        backend.set_lookup(24, said.append)
+        assert backend.spec == 24
+        calls = []
+        orig = backend.set_lookup
+        backend.set_lookup = lambda n, say=None: (calls.append(n), orig(n, say))[1]
+        args = dict(max_new_tokens=8, temperature=0.5, top_p=1, top_k=40, min_p=0, repetition_penalty=1, presence_penalty=0, seed=1, greedy=False)
+        out = "".join(backend.text_stream("hi <__media__>", picture=b"png", lookup=24, **args))
+        assert out and backend.spec == 0 and backend.spec_refused and 0 in calls
+        assert any("trying again without it" in t for t in said)
+    finally:
+        backend.close()

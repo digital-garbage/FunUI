@@ -652,7 +652,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
 
     @table.post(P + "/api/run/{id}/cancel")
     async def _run_cancel(req):
-        return web.json_response({"cancelled": await off(runs.cancel, req.match_info["id"])})
+        return web.json_response({"cancelled": await off(runs.cancel, req.match_info["id"], req.query.get("hard") == "1")})
 
     @table.get(P + "/api/health")
     async def _health(_req):

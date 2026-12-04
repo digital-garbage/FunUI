@@ -374,7 +374,7 @@ class ServerBackend(Backend):
         """The server takes its guessing flags at start: another number than the one it runs with means a restart of the server (the file is in
         the page cache, so it is quick). A build that refuses the flags is started plain once, and Guess ahead is then said not to work."""
         lookup = max(0, int(lookup or 0))
-        if self.launch is None or lookup == self.spec or self.spec_refused:
+        if self.launch is None or lookup == self.spec or (self.spec_refused and lookup):
             return
         exe, projector, cuda, context = self.launch
         say = say or (lambda _t: None)
@@ -396,11 +396,23 @@ class ServerBackend(Backend):
         try:
             self.proc, self.port = start(exe, self.path, projector, cuda, context, say, lookup)
             self.spec = lookup
+            self._reread()
         except RuntimeError as exc:
             say(f"the server did not start with Guess ahead ({str(exc)[:200]}): it runs without")
             self.spec_refused = True
             self.proc, self.port = start(exe, self.path, projector, cuda, context, say, 0)
             self.spec = 0
+            self._reread()
+
+    def _reread(self) -> None:
+        """A new server answers for itself: its own special tokens and marker, and none of the old one's token ids."""
+        self.__dict__.pop("_ids", None)
+        try:
+            props = _get(self.port, "/props", 30)
+        except Exception:              # noqa: BLE001 -- the old values stay when it cannot be read
+            return
+        self._bos, self._eos = props.get("bos_token", "") or self._bos, props.get("eos_token", "") or self._eos
+        self._marker = props.get("media_marker") or self._marker
 
     def close(self):
         if self.proc.poll() is None:
@@ -462,7 +474,18 @@ class ServerBackend(Backend):
         written = ""
         decoder = codecs.getincrementaldecoder("utf-8")("ignore")
         try:
-            answer = urllib.request.urlopen(request, timeout=3600)
+            try:
+                answer = urllib.request.urlopen(request, timeout=3600)
+            except urllib.error.HTTPError as first:
+                if not self.spec or self.launch is None:
+                    raise
+                # A build can refuse a prompt (often one with a picture) while it guesses ahead: once, the server restarts plain and the same request goes again.
+                say = getattr(self, "say", None) or (lambda _t: None)
+                say(f"the server refused the prompt with Guess ahead on ({first.read().decode('utf-8', 'ignore')[:120]}): trying again without it")
+                self.spec_refused = True
+                self.set_lookup(0, say)
+                request = urllib.request.Request(f"http://127.0.0.1:{self.port}/completion", data=request.data, headers=request.headers)
+                answer = urllib.request.urlopen(request, timeout=3600)
         except urllib.error.HTTPError as exc:
             raise ValueError(f"PrismML's llama-server refused the request: {exc.read().decode('utf-8', 'ignore')[:300]} "
                              f"(the prompt was {len(text)} characters with {len(pictures)} picture(s) and {text.count(self._marker)} marker(s))") from exc
