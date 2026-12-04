@@ -12,6 +12,7 @@ Stopping a streamed run keeps what is finished: the chunk being made is dropped 
 
 from dataclasses import dataclass, field
 import math
+import time
 from typing import Any
 
 import torch
@@ -46,6 +47,32 @@ class Env:
     length: int
     fps: int
     config: dict = field(default_factory=dict)
+    encode: Any = None                      # text -> conditioning, for the prompts that start later in the clip
+
+
+def parse_timed(text):
+    """'30: a new scene' (seconds) or '1:30: a new scene' (minutes:seconds) per line -> [(seconds, prompt)] in time order."""
+    import re
+    out = []
+    for n, line in enumerate(str(text or "").splitlines(), 1):
+        if not line.strip():
+            continue
+        m = re.match(r"^\s*(\d+):(\d{1,2}(?:\.\d+)?)\s*:\s*(\S.*)$", line) or re.match(r"^\s*(\d+(?:\.\d+)?)\s*s?\s*:\s*(\S.*)$", line)
+        if m is None:
+            raise ValueError(f"Timed prompts: line {n} must look like '30: the new prompt' (seconds) or '1:30: the new prompt'.")
+        g = m.groups()
+        seconds = float(g[0]) * 60 + float(g[1]) if len(g) == 3 else float(g[0])
+        out.append((seconds, g[-1].strip()))
+    return sorted(out, key=lambda e: e[0])
+
+
+def prompt_at(timed, seconds):
+    """Index of the timed prompt that rules at `seconds` (-1: the job's own prompt)."""
+    at = -1
+    for k, (start, _text) in enumerate(timed):
+        if start <= seconds + 1e-6:
+            at = k
+    return at
 
 
 def chunk_count(length: int) -> int:
@@ -97,6 +124,19 @@ def run(env: Env) -> dict:
     decoder_part = station["video_decoder_part"] or env.names["h3.vae"]
     S._say(ctx, f"streaming {n} chunks of {CHUNK_FRAMES} frames, {steps} steps each, {history} chunk(s) of history")
     video = live.LiveVideo(env.fps, ctx.job_id)
+    cache = cfg.get("cache")
+    timed = list(cfg.get("timed") or [])
+    conds = {-1: env.cond}
+
+    def cond_of(i):
+        k = prompt_at(timed, i * CHUNK_FRAMES / env.fps)
+        if k not in conds:
+            if env.encode is None:
+                return env.cond
+            conds[k] = env.encode(timed[k][1])
+            ctx.note("Streaming", f"from {timed[k][0]:g} s the prompt is: {timed[k][1][:80]}")
+        return conds[k]
+    spent = []                                                   # seconds each chunk took, the commit pass included
     done, sounds, pics = [], [], []
     try:
         ctx.control.soft_ok = True                                  # a soft Stop ends this run with the finished chunks
@@ -116,14 +156,18 @@ def run(env: Env) -> dict:
                     stopped = True
                     break
                 kfs = list(env.keyframes) if i == 0 else []
-                kfs += history_blocks(done, i, history, anchor)
+                began = time.perf_counter()
+                if cache is not None and cache.blocks:
+                    cache.live = True                              # the finished chunks are in the stored keys and values, not in the layout
+                else:
+                    kfs += history_blocks(done, i, history, anchor)
                 env.offset[0] = i * steps
                 if cfg.get("camera") is not None:
                     cfg["camera"].origin = CHUNK_FRAMES * i
                 env.hooks.state.step, env.hooks.state.steps = 0, steps
                 with ctx.memory.use(env.names["h3.dit"], working_bytes=S.denoise_working(shapes)):
                     v, a = env.model.denoise(
-                        env.cond, shapes, env.seed + 7919 * i, env.sigmas, env.stepper, env.hooks.stepper(env.before, env.after), ctx.device,
+                        cond_of(i), shapes, env.seed + 7919 * i, env.sigmas, env.stepper, env.hooks.stepper(env.before, env.after), ctx.device,
                         wrap=env.hooks.wrap, state=env.hooks.state, run_hooks=env.hooks, stages=env.sample_values.get("stages"),
                         note=lambda text: ctx.note("Two stages", text) if i == 0 else None, keyframes=kfs,
                         noise_edit=env.sample_values.get("noise_edit"), stepper_wrap=env.sample_values.get("stepper_wrap"),
@@ -134,6 +178,11 @@ def run(env: Env) -> dict:
                 with ctx.memory.use(decoder_part):
                     frames, per_chunk = window_frames(model, done[-1]["video"] if done else None, v, station["video_decoder"], per_chunk)
                 done.append({"video": v, "audio": a})
+                if cache is not None:
+                    cache.live = False
+                    if i < n - 1:
+                        _commit(env, cache, done, i + 1, history, anchor, lat_h, lat_w, a_len[i + 1], S, cond_of(i + 1))
+                spent.append(time.perf_counter() - began)
                 video.add(frames)
                 pics.append(frames.detach().cpu())
                 sounds.append(a)
@@ -154,6 +203,10 @@ def run(env: Env) -> dict:
         ctx.save(wav, "audio/wav")                                   # kept even if the video cannot be written
         if stopped:
             ctx.note("Streaming", f"stopped after {len(done)} of {n} chunks; the video so far is the result")
+        if spent:
+            mean = sum(spent) / len(spent)
+            ctx.note("Streaming", f"{mean:.1f} s a chunk on average ({CHUNK_FRAMES / mean:.1f} frames a second of video made)"
+                                  + (f", history cache {cache.bytes() / 2 ** 30:.2f} GiB" if cache is not None else ""))
         ctx.note("Streaming", f"{len(done)} chunks, {video.frames} frames, the longer video was sent {pushed} time(s) while it grew")
         # From here the clip is finished like any other: post-processing, then the save station, then the file.
         post = {"pictures": torch.cat(pics), "fps": env.fps, "sound": sound, "sample_rate": rate, "encode": None}
@@ -164,7 +217,24 @@ def run(env: Env) -> dict:
                           **({"encode": post["encode"], "note": lambda t: ctx.note("Save", t)} if post.get("encode") else {}))
         return {"video": [ctx.save(out, "video/mp4")]}
     finally:
+        if cache is not None:
+            cache.clear()
         video.close()
+
+
+def _commit(env, cache, done, nxt, history, anchor, lat_h, lat_w, a_len, S, cond):
+    """One forward over the blocks chunk `nxt` will see (laid as they are in an ordinary step), keeping every block's keys and values of those rows."""
+    from backend.sampling import steppers
+    ctx = env.ctx
+    shapes = [torch.Size([1, 24, CHUNK_LATENTS, lat_h, lat_w]), torch.Size([env.shapes[1][0], env.shapes[1][1], env.shapes[1][2], a_len])]
+    cache.capturing = True
+    try:
+        with ctx.memory.use(env.names["h3.dit"], working_bytes=S.denoise_working(shapes)):
+            env.model.denoise(cond, shapes, env.seed + 104729 * nxt, torch.tensor([1.0, 0.0]), steppers.STEPPERS["euler"],
+                              env.hooks.stepper(), ctx.device, state=env.hooks.state, run_hooks=env.hooks,
+                              keyframes=history_blocks(done, nxt, history, anchor), sampling=env.sample_values.get("sampling"))
+    finally:
+        cache.capturing = False
 
 
 def _push(ctx, model, audio_part, video, sounds, rate, chunks, S):

@@ -11,6 +11,7 @@ from engine.models.h3.spark import adapter as A
 from engine.models.h3.spark.apply import RoleLora
 from engine.models.h3.spark.rola import Rola
 from engine.models.h3.spark import camera as cam_mod
+from engine.models.h3.spark.cache import HistoryCache
 
 STEPS = 4
 KEEP_CHUNKS = 5            # the adapter was trained to see the last five finished chunks (window of six)
@@ -52,6 +53,33 @@ def consistency(denoise, x, sigmas, hooks=None):
     return x
 
 
+def attention_with(run, rola=None, camera=None):
+    """The one attention hook of a streamed run: the history cache (stores or adds the finished chunks' keys and values), RoLA when an
+    adapter is on, and the camera move. Each part is a no-op when it is not set."""
+    def attention(call, q, k, v, info=None):
+        info = info or {}
+        cache = run.values.get("history_cache")
+        extra = None
+        if cache is not None:
+            if cache.capturing:
+                cache.capture(info, k, v)
+            else:
+                extra = cache.extra(info, k)
+        use_rola = rola is not None and info.get("block_index") in rola.blocks
+        layout = info.get("layout")
+        if camera is not None and layout is not None:
+            (q2, k2, v2), P = camera.encode(q, k, v, layout)
+            if use_rola:
+                return rola(q2, k2, v2, {**info, "camera_decode": lambda o: camera.decode(o, P), "raw_qkv": (q, k, v)})
+            return camera.decode(call(q2, k2, v2, info), P)
+        if use_rola:
+            return rola(q, k, v, {**info, "extra_kv": extra} if extra is not None else info)
+        if extra is not None:
+            k, v = torch.cat([k, extra[0]], dim=2), torch.cat([v, extra[1]], dim=2)
+        return call(q, k, v, info)
+    return attention
+
+
 def install_adapter(run, path, strength, move="static", amount=1.0, fps=24.0):
     denoiser = run.model.denoiser
     ad = parsed(path)
@@ -67,17 +95,7 @@ def install_adapter(run, path, strength, move="static", amount=1.0, fps=24.0):
         camera = cam_mod.Camera(cam_mod.preset_poses(move, float(amount), 17 * 40, float(fps)))
         run.note(f"camera move {move}, amount {float(amount):g} (experimental, constants are guesses)")
 
-    def attention(call, q, k, v, info=None):
-        layout = (info or {}).get("layout")
-        if camera is None or layout is None:
-            if info and info.get("block_index") in rola.blocks:
-                return rola(q, k, v, info)
-            return call(q, k, v, info)
-        (q2, k2, v2), P = camera.encode(q, k, v, layout)
-        if info.get("block_index") in rola.blocks:
-            return rola(q2, k2, v2, {**info, "camera_decode": lambda o: camera.decode(o, P), "raw_qkv": (q, k, v)})
-        return camera.decode(call(q2, k2, v2, info), P)
-    run.hooks.add("attention", attention)
+    run.hooks.add("attention", attention_with(run, rola, camera))
     grid_ = grid()
     run.hooks.add("schedule", lambda sigmas: grid_.to(device=sigmas.device, dtype=sigmas.dtype))
     run.values["stepper_wrap"] = lambda fn: consistency
@@ -112,6 +130,20 @@ def sample(run) -> None:
             run.note(f"{want} steps per chunk")
     if not sha and s.get("camera", "static") != "static":
         run.note("The camera move needs the SparkStreamer adapter, so it is ignored.")
-    run.values["streaming"] = {"history": history, "anchor": bool(s.get("anchor", True)), "every": every,
-                               "camera": run.values.get("camera")}
+    want_cache = s.get("cache", "auto")
+    cached = want_cache == "on" or (want_cache == "auto" and bool(sha))
+    if cached and run.values.get("camera") is not None:
+        cached = False
+        run.note("The history cache is off: it does not go with a camera move yet.")
+    if cached:
+        run.values["history_cache"] = HistoryCache()
+        if not sha:
+            run.hooks.add("attention", attention_with(run))
+        run.note("history cache on: finished chunks are read once per chunk and their keys and values kept, so each step only works on the new chunk")
+    from engine.models.h3 import stream as _stream
+    timed = _stream.parse_timed(s.get("timed", ""))
+    if timed:
+        run.note(f"{len(timed)} timed prompt(s), from {timed[0][0]:g} s")
+    run.values["streaming"] = {"timed": timed, "history": history, "anchor": bool(s.get("anchor", True)), "every": every,
+                               "camera": run.values.get("camera"), "cache": run.values.get("history_cache")}
     run.note(f"{history} past chunk(s) in view{', first frame kept' if s.get('anchor', True) else ''}, video sent every {every} chunk(s)")
