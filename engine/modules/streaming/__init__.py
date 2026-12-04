@@ -4,7 +4,7 @@ Each chunk is 5 latent frames (17 video frames). It is sampled with the last few
 condition blocks, so the clip continues instead of restarting. After each chunk (or every few) the longer video is sent to the app,
 which swaps it in for the shorter one: Watch live, beside the progress bar, plays it. Stop keeps what is finished.
 Experimental: the model was never trained to continue a clip this way, so how well the chunks join is untested. Modules that finish a
-whole clip (Second pass, post-processing, interpolation) do not apply to a streamed run.
+whole clip (post-processing, interpolation) do not apply to a streamed run.
 """
 
 CONTRACT = 2

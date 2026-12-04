@@ -119,63 +119,6 @@ def test_run_takes_size_and_length_from_the_manifest(monkeypatch):
         server.run(dict(m, size={"width": 2048, "height": 2048, "length": 124, "fps": 24}), Ctx())
 
 
-def test_a_second_pass_resamples_the_clip_and_samples_again(monkeypatch):
-    import types
-    calls = []
-
-    class Fake:
-        sampling = S.ModelSamplingAV()
-        audio_vae = types.SimpleNamespace(sample_rate=32000)
-
-        def __init__(self, files, dtype, weights="stored", device=None):
-            self.weights_note = ""
-
-        def parts(self):
-            return {}
-
-        def encode(self, prompt, precision="fp32", images=()):
-            return None
-
-        def denoise(self, cond, shapes, seed, sigmas, stepper, hooks, device, wrap=None, state=None, run_hooks=None, **kw):
-            calls.append((tuple(shapes[0]), seed, len(sigmas) - 1, kw.get("start") is not None))
-            return torch.zeros(shapes[0]), torch.zeros(shapes[1])
-
-        def decode(self, video, audio, decoder=None, pixels=None):
-            calls.append(("decode", tuple(video.shape)))
-            return torch.zeros(22, 64, 96, 3), torch.zeros(2, 100)
-
-    class Ctx:
-        device, dtype, job_id = torch.device("cpu"), torch.float32, "j"
-        cache = types.SimpleNamespace(get=lambda k: None, add=lambda k, m, p, stream=None: {
-            "h3.text": "t", "h3.dit": "d", "h3.vae": "v", "h3.audio": "a"})
-        memory = types.SimpleNamespace(use=lambda n, working_bytes=None: __import__("contextlib").nullcontext(), release=lambda n: None)
-        model_file = staticmethod(lambda sha: sha)
-        check_cancel = staticmethod(lambda: None)
-        progress = staticmethod(lambda d, t: calls.append(("progress", d, t)))
-        save = staticmethod(lambda data, kind: kind)
-        note = staticmethod(lambda source, text: None)
-
-        def __init__(self):
-            from backend.hooks import RunHooks
-            self.hooks = RunHooks()
-
-        def join(self, station, values=None, **kw):
-            if station == "sample":
-                values["second_pass"] = {"resample": lambda v, a: (torch.nn.functional.interpolate(v[0].permute(1, 0, 2, 3), scale_factor=2).permute(1, 0, 2, 3)[None], a),
-                                         "steps": 2, "denoise": 0.5, "sampler": "euler", "schedule": "simple"}
-
-    monkeypatch.setattr(server, "H3", Fake)
-    monkeypatch.setattr(server, "mp4_bytes", lambda *a: b"")
-    files = {p: {"name": p, "sha256": "0" * 64} for p in ("denoiser", "text_encoder", "video_vae", "audio_vae")}
-    m = {"model": {"files": files}, "inputs": {"prompt": "p"}, "seed": 1, "sampling": {"steps": 3},
-         "size": {"width": 96, "height": 64, "length": 20, "fps": 24}}
-    server.run(m, Ctx())
-    first, second = calls[0], calls[1]
-    assert first[2] == 3 and first[3] is False
-    assert second[0] == (1, 24, 7, 8, 12) and second[1] == 2 and second[2] == 2 and second[3] is True
-    assert ("decode", (1, 24, 7, 8, 12)) in calls
-
-
 def test_mxfp8_follows_the_recipe_and_matches_comfy_kitchen_rounding():
     """The middle blocks' projections become MXFP8; their output equals x and W both rounded to MXFP8."""
     from backend import quant as Q

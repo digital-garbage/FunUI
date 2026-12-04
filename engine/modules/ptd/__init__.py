@@ -22,7 +22,7 @@ SWITCH = "enabled"
 
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Few-step PTD",
-                "hint": "Renders in the adapter's own 4 to 8 steps without CFG. Use the base it was trained on, with turbo LoRAs off. No second pass."},
+                "hint": "Renders in the adapter's own 4 to 8 steps without CFG. Use the base it was trained on, with turbo LoRAs off."},
     "adapter": {"type": "model", "kind": "ptd_adapter", "default": "", "label": "PTD adapter file",
                 "hint": "A PTD file from the ptd folder.", "when": {"enabled": True}},
 }

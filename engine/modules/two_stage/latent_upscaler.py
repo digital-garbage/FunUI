@@ -2,7 +2,7 @@
 
 ComfyUI's Load Latent Upscale Model knows Lightricks' LatentUpsampler and two
 Hunyuan SR variants (checked on upstream master, 2026-09-27); this is a fourth,
-and the only published 24-channel one, so without it H3 has no second-pass
+and the only published 24-channel one, so without it H3 has no latent
 upscaler at all.
 
 The architecture is dictated by the checkpoint: every module name matches a key
