@@ -110,6 +110,8 @@ def run(env: Env) -> dict:
                 kfs = list(env.keyframes) if i == 0 else []
                 kfs += history_blocks(done, i, history, anchor)
                 env.offset[0] = i * steps
+                if cfg.get("camera") is not None:
+                    cfg["camera"].origin = CHUNK_FRAMES * i
                 env.hooks.state.step, env.hooks.state.steps = 0, steps
                 with ctx.memory.use(env.names["h3.dit"], working_bytes=S.denoise_working(shapes)):
                     v, a = env.model.denoise(

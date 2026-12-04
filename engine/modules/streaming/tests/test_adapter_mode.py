@@ -95,10 +95,33 @@ def test_without_an_adapter_the_module_only_asks_for_chunks(tmp_path):
     model = tiny_h3(blocks=2)
     run = ModuleRun("streaming", {"enabled": True, "history": 3, "every": 2}, RunHooks(), ctx_for(None), model=model)
     server.sample(run)
-    assert run.values["streaming"] == {"history": 3, "anchor": True, "every": 2} and "stepper_wrap" not in run.values
+    assert run.values["streaming"] == {"history": 3, "anchor": True, "every": 2, "camera": None} and "stepper_wrap" not in run.values
     with pytest.raises(ValueError, match="1 to 5"):
         server.sample(ModuleRun("streaming", {"history": 9}, RunHooks(), ctx_for(None), model=model))
 
 
 def test_the_grid_is_the_adapters_own_four_levels():
     assert [round(float(s), 3) for s in server.grid()] == [1.0, 0.973, 0.923, 0.8, 0.0]
+
+
+def test_a_camera_move_changes_the_chunk_and_static_does_not(tmp_path):
+    model = tiny_h3(blocks=2)
+    path = tiny_adapter(model, tmp_path / "adapter.pt")
+    outs = {}
+    for move in ("static", "pan"):
+        hooks = RunHooks()
+        run = ModuleRun("streaming", {"enabled": True, "adapter": "x", "camera": move, "camera_amount": 2.0}, hooks, ctx_for(path), model=model)
+        server.sample(run)
+        assert (run.values["streaming"]["camera"] is None) == (move == "static")
+        if move == "pan":
+            run.values["streaming"]["camera"].origin = 17
+        outs[move] = chunk(model, hooks, run.values)[0]
+        assert torch.isfinite(outs[move]).all()
+        hooks.close()
+    assert not torch.allclose(outs["static"], outs["pan"])
+
+
+def test_a_camera_move_without_the_adapter_is_ignored_with_a_note():
+    run = ModuleRun("streaming", {"enabled": True, "camera": "orbit"}, RunHooks(), ctx_for(None), model=tiny_h3(blocks=2))
+    server.sample(run)
+    assert run.values["streaming"]["camera"] is None and any("needs the SparkStreamer adapter" in n for n in run.notes)

@@ -112,15 +112,18 @@ class Rola:
         w = self.blocks.get(info.get("block_index"))
         layout = info.get("layout")
         rope = info.get("rope")
+        decode = info.get("camera_decode")
         if w is None or layout is None or rope is None:
-            return F.scaled_dot_product_attention(q, k, v)
+            out = F.scaled_dot_product_attention(q, k, v)
+            return decode(out) if decode is not None else out
         va, vb, _ = next(s for s in layout.segments if s[2] == "video")
         _, _, lat_h, lat_w, _ = layout.signature
         chunk_rows = self.chunk_latents * (lat_h // 2) * (lat_w // 2)
         dense_rows = self.dense_chunks * chunk_rows
         first = math.ceil(dense_rows / self.block)
         if first * self.block >= vb - va:
-            return F.scaled_dot_product_attention(q, k, v)
+            out = F.scaled_dot_product_attention(q, k, v)
+            return decode(out) if decode is not None else out
         out = torch.empty_like(q)
         cut = va + first * self.block                       # the rows from here on are answered by RoLA
         out[:, :, :cut] = F.scaled_dot_product_attention(q[:, :, :cut], k, v)
@@ -128,13 +131,17 @@ class Rola:
         fixed_k, fixed_v = k[0, :, :va], v[0, :, :va]
         sparse = sparse_rows(q[0, :, va:vb], k[0, :, va:vb], v[0, :, va:vb], fixed_k, fixed_v, first,
                              self.block, self.ratio)
-        qn = rotate(q, rope, inverse=True)
-        kn = rotate(k, rope, inverse=True)
-        lr = low_rank(qn, kn, v, w, rope)[:, :, cut:vb]
-        g = gate(qn[:, :, cut:vb], w)
-        sp = sparse[None]
-        scale = sp.float().pow(2).mean(-1, keepdim=True).sqrt()
-        out[:, :, cut:vb] = (sp.float() + g * scale * lr).to(q.dtype)
+        out[:, :, cut:vb] = sparse[None]
         if vb < q.shape[2]:
             out[:, :, vb:] = F.scaled_dot_product_attention(q[:, :, vb:], k, v)
+        if decode is not None:                                  # the softmax part ran under the camera encoding: map it back before the low-rank part is added
+            out = decode(out)
+        rq, rk, rv = info.get("raw_qkv", (q, k, v))              # the low-rank part reads the queries and keys as they were before the camera
+        qn = rotate(rq, rope, inverse=True)
+        kn = rotate(rk, rope, inverse=True)
+        lr = low_rank(qn, kn, rv, w, rope)[:, :, cut:vb]
+        g = gate(qn[:, :, cut:vb], w)
+        sp = out[:, :, cut:vb]
+        scale = sp.float().pow(2).mean(-1, keepdim=True).sqrt()
+        out[:, :, cut:vb] = (sp.float() + g * scale * lr).to(q.dtype)
         return out
