@@ -32,3 +32,27 @@ def module_decls() -> Dict[str, dict]:
             continue
         _CACHE[decl.id] = decl.to_public()
     return _CACHE
+
+
+_FAMILIES: Dict[str, dict] = {}
+
+
+def family_decls() -> Dict[str, dict]:
+    """family id -> public declaration, for every valid model declaration in this checkout: what the editor knows of the models without asking
+    a backend (their stations, defaults and traits). Which files exist is the backend's to say."""
+    if _FAMILIES:
+        return _FAMILIES
+    from shared.contract import read_model, validate_model
+    try:
+        pkg = importlib.import_module("engine.models")
+    except ImportError:
+        return _FAMILIES
+    for info in sorted(pkgutil.iter_modules(pkg.__path__), key=lambda i: i.name):
+        name = f"engine.models.{info.name}"
+        try:
+            decl = validate_model(read_model(importlib.import_module(name)), source=name)
+        except Exception as exc:  # noqa: BLE001 -- a broken declaration is left out and said in the log
+            log.warning("model %s left out: %s", name, exc)
+            continue
+        _FAMILIES[decl.family] = decl.to_public()
+    return _FAMILIES
