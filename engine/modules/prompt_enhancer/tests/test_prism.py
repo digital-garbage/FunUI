@@ -331,3 +331,13 @@ def test_the_in_process_model_gets_prompt_lookup_set_per_request_and_removed_at_
     assert made == [12]                                                       # the same number: kept
     gguf.Backend._guess(llm, 0)
     assert llm.draft_model is None
+
+
+def test_a_prompt_is_made_readable_for_the_server():
+    from engine.modules.prompt_enhancer import prism
+    assert prism.clean_text("a\x00b\ud83dc") == "ab?c"
+    m = prism.MARKER
+    assert prism.balance_markers(f"{m}\nold {m}\nnew", [b"1"], m) == (f"\nold {m}\nnew", [b"1"])        # the older turn's leftover marker goes
+    assert prism.balance_markers(f"{m}\nask", [b"1", b"2"], m) == (f"{m}\nask", [b"1"])                    # a picture with no place in the text is left out
+    assert prism.balance_markers("text", [b"1"], m) == ("text", [])
+    assert prism.balance_markers(f"{m} x", [b"1"], m) == (f"{m} x", [b"1"])
