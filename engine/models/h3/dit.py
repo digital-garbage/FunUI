@@ -459,6 +459,7 @@ class PackedLayout:
         img_pos, img_update = [], []
         audio_pos, audio_update = [torch.zeros(0, dtype=torch.long)], [torch.zeros(0, dtype=torch.bool)]
         row = text_len
+        self.cond_frames = []          # (first row, end row, the pixel frame it starts at, latent frames) of each picture block a keyframe brought
 
         target_audio_w = (float(w_grid[0]), float(w_grid[-1]))
         # refs pack between text and the targets, so the target timeline starts after their spans
@@ -476,6 +477,7 @@ class PackedLayout:
                     vt = video_latent.shape[2]
                     n = vt * frame_rows
                     segments.append(("cond", n))
+                    self.cond_frames.append((row, row + n, int(kf["resolved_frame_index"]), vt))
                     pos.append(_video_grid(vt, frame, cond_t))
                     img_pos.append(torch.arange(row, row + n))
                     img_update.append(torch.zeros(n, dtype=torch.bool))

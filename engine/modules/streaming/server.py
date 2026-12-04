@@ -10,6 +10,7 @@ from engine.models.h3 import sampling as S
 from engine.models.h3.spark import adapter as A
 from engine.models.h3.spark.apply import RoleLora
 from engine.models.h3.spark.rola import Rola
+from engine.models.h3.spark import camera as cam_mod
 
 STEPS = 4
 KEEP_CHUNKS = 5            # the adapter was trained to see the last five finished chunks (window of six)
@@ -51,7 +52,7 @@ def consistency(denoise, x, sigmas, hooks=None):
     return x
 
 
-def install_adapter(run, path, strength):
+def install_adapter(run, path, strength, move="static", amount=1.0, fps=24.0):
     denoiser = run.model.denoiser
     ad = parsed(path)
     A.verify(ad, denoiser)
@@ -61,15 +62,27 @@ def install_adapter(run, path, strength):
     rola = Rola(ad.rola["main"], chunk_latents=5, dense_chunks=int(ad.rola_config.get("dense_chunks", 2)),
                 ratio=float(ad.rola_config.get("topk_ratio", 0.1)), block=int(ad.rola_config.get("block_size", 64)))
 
+    camera = None
+    if move != "static" and float(amount) != 0.0:
+        camera = cam_mod.Camera(cam_mod.preset_poses(move, float(amount), 17 * 40, float(fps)))
+        run.note(f"camera move {move}, amount {float(amount):g} (experimental, constants are guesses)")
+
     def attention(call, q, k, v, info=None):
-        if info and info.get("block_index") in rola.blocks:
-            return rola(q, k, v, info)
-        return call(q, k, v, info)
+        layout = (info or {}).get("layout")
+        if camera is None or layout is None:
+            if info and info.get("block_index") in rola.blocks:
+                return rola(q, k, v, info)
+            return call(q, k, v, info)
+        (q2, k2, v2), P = camera.encode(q, k, v, layout)
+        if info.get("block_index") in rola.blocks:
+            return rola(q2, k2, v2, {**info, "camera_decode": lambda o: camera.decode(o, P), "raw_qkv": (q, k, v)})
+        return camera.decode(call(q2, k2, v2, info), P)
     run.hooks.add("attention", attention)
     grid_ = grid()
     run.hooks.add("schedule", lambda sigmas: grid_.to(device=sigmas.device, dtype=sigmas.dtype))
     run.values["stepper_wrap"] = lambda fn: consistency
     keys = sorted({n.rsplit(".", 2)[-2] if n.count(".") > 1 else n for n in ad.lora["main"]})[:6]
+    run.values["camera"] = camera
     run.note(f"{ad.label}: rank {ad.rank}, {layers} layers with two sets (main and context), RoLA on {len(ad.rola['main'])} blocks, "
              f"{STEPS} consistency steps; layer kinds {', '.join(keys)}")
     return ad
@@ -84,7 +97,11 @@ def sample(run) -> None:
         raise ValueError("Streaming sends the video every 1 or more chunks.")
     sha = s.get("adapter") or ""
     if sha:
-        install_adapter(run, Path(run.ctx.model_file(sha)), float(s.get("strength", 1.0)))
+        install_adapter(run, Path(run.ctx.model_file(sha)), float(s.get("strength", 1.0)),
+                        s.get("camera", "static"), float(s.get("camera_amount", 1.0)))
         history = KEEP_CHUNKS
-    run.values["streaming"] = {"history": history, "anchor": bool(s.get("anchor", True)), "every": every}
+    elif s.get("camera", "static") != "static":
+        run.note("The camera move needs the SparkStreamer adapter, so it is ignored.")
+    run.values["streaming"] = {"history": history, "anchor": bool(s.get("anchor", True)), "every": every,
+                               "camera": run.values.get("camera")}
     run.note(f"{history} past chunk(s) in view{', first frame kept' if s.get('anchor', True) else ''}, video sent every {every} chunk(s)")
