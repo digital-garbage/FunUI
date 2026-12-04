@@ -217,7 +217,8 @@ class H3:
         if noise_edit is not None:
             noise = noise_edit(noise)                                    # a module may start the run from another noise (Shot memory)
         text = self.denoiser.preprocess_text_embeds(cond.embeds.to(device=device, dtype=self.denoiser.dtype or torch.float32))
-        pins = [{"resolved_frame_index": k["index"], "latent": k["latent"].to(device, dtype=torch.float32)} for k in (keyframes or [])]
+        pins = [{"resolved_frame_index": k["index"], "latent": k["latent"].to(device, dtype=torch.float32),
+                 **({"audio_latent": k["audio_latent"].to(device, dtype=torch.float32)} if k.get("audio_latent") is not None else {})} for k in (keyframes or [])]
         held_refs = [{k: (v.to(device, dtype=torch.float32) if torch.is_tensor(v) else v) for k, v in r.items()} for r in (refs or [])]
         payload = dit.make_payload(keyframes=pins or None, refs=held_refs or None, text_token_tags=cond.token_tags.to(device), seed=seed, audio_scale=scale)
 
@@ -373,12 +374,22 @@ class H3:
     def decode(self, video, audio, decoder=None, pixels=None):
         """`decoder`: (vae, info) of a decode-only VAE (Sol-H3-VAE, say) used instead of the main one. `pixels`: [F, H, W, 3] a module made
         itself (DWD): the video VAE is skipped."""
+        frames = self.decode_video(video, decoder=decoder, pixels=pixels)
+        return frames, self.decode_sound(audio)
+
+    def decode_video(self, video, decoder=None, pixels=None):
+        """Latents [1, 24, T, h, w] as frames [F, H, W, 3] in 0..1 on the CPU."""
         from .vae import decode_latents
         vae, info = decoder or (self.video_vae, self.video_info)
         with torch.no_grad():
             frames = pixels if pixels is not None else decode_latents(vae, info, video.to(next(vae.parameters()).device))
+        return frames.reshape(-1, *frames.shape[-3:]).cpu()
+
+    def decode_sound(self, audio):
+        """Audio latents [1, 32, 2, A] as a stereo wave [2, L] in -1..1 on the CPU."""
+        with torch.no_grad():
             sound = self.audio_vae.decode(audio.float().to(next(self.audio_vae.parameters()).device))[0].clamp(-1, 1)
-        return frames.reshape(-1, *frames.shape[-3:]).cpu(), sound.cpu()
+        return sound.cpu()
 
 
 def fit_pins(pins, h, w):
@@ -587,13 +598,16 @@ def _run(manifest, ctx) -> dict:
             held["got"] = (neg.embeds, neg.token_tags)
         return held["got"]
 
-    sample_values = {"stages": None, "noise_edit": None, "seed_search": None, "stepper_wrap": None, "sampling": None, "second_pass": None, "negative": negative, "options": prepared.get("options"), "placed": prepared.get("placed"),
+    sample_values = {"streaming": None, "stages": None, "noise_edit": None, "seed_search": None, "stepper_wrap": None, "sampling": None, "second_pass": None, "negative": negative, "options": prepared.get("options"), "placed": prepared.get("placed"),
                      "text_tags": getattr(cond, "token_tags", None), "prompt": getattr(cond, "embeds", None)}       # Two stages may hand its plan here; the prompt is read-only
     ctx.join("sample", model=model, values=sample_values)
     sigmas = hooks.schedule(base_sigmas)                              # the modules that bend the schedule have registered by now
     hooks.state.steps = len(sigmas) - 1
 
     second = sample_values["second_pass"]
+    streaming = sample_values.get("streaming")
+    if streaming is not None and second is not None:
+        raise ValueError("Streaming and Second pass cannot run together: a streamed clip is finished chunk by chunk, with nothing left to sample again.")
     first_steps = hooks.state.steps
     offset, total_steps = [0], [0]
 
@@ -623,6 +637,12 @@ def _run(manifest, ctx) -> dict:
             tokens = lambda rs: sum(int(r["latent_h"]) * int(r["latent_w"]) for r in rs if r["kind"] == "image")
             ctx.note("MiniMax H3", f"reference pictures at the first stage's size: {len(small)} picture(s), {tokens(refs_first)} picture positions a frame "
                                    f"instead of {tokens(refs)} at the full size")
+    if streaming is not None:
+        from . import stream
+        return stream.run(stream.Env(
+            ctx=ctx, model=model, names=names, cond=cond, shapes=shapes, sigmas=sigmas, stepper=steppers.STEPPERS[settings["sampler"]], hooks=hooks,
+            before=before, after=after, offset=offset, total_steps=total_steps, keyframes=keyframes, refs=refs, refs_first=refs_first,
+            sample_values=sample_values, seed=manifest["seed"], length=length, fps=FPS, config=streaming))
     _say(ctx, f"sampling {hooks.state.steps} steps at {width}x{height}, {length} frames")
     with ctx.memory.use(names["h3.dit"], working_bytes=denoise_working(shapes)):
         video, audio = model.denoise(cond, shapes, manifest["seed"], sigmas, steppers.STEPPERS[settings["sampler"]],

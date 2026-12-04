@@ -789,6 +789,7 @@ class MiniMaxH3Model(nn.Module):
             layout = PackedLayout(text_len, latent_t, lat_h, lat_w, audio_t,
                                   keyframes=payload.get("keyframes"), refs=payload.get("refs"))
             payload["layout"] = layout                     # kept for the next call, and for hooks that need to know which rows are the picture
+        self.layout_now = layout                           # the rows of the call that is running, for layer hooks that treat parts of the stream alike (SparkStreamer's roles)
 
         t_v = float(1.0 - sigma_v)
         t_a = float(1.0 - time_shift_sigma(sigma_v, shift_v, shift_a))

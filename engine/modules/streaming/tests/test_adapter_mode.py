@@ -1,0 +1,104 @@
+"""The SparkStreamer adapter on a tiny H3: read from a real .pt archive, laid on the model, four consistency steps."""
+
+import types
+
+import pytest
+import torch
+
+from backend.hooks import RunHooks
+from backend.modules import ModuleRun
+from backend.sampling import steppers
+from engine.models.h3.spark import adapter as A
+from engine.models.h3.text_encoder import H3Conditioning
+from engine.modules.block_map.tests.test_block_map import tiny_h3
+from engine.modules.streaming import server
+
+RANK = 4
+
+
+def tiny_adapter(model, path, seed=0):
+    g = torch.Generator().manual_seed(seed)
+    net = model.denoiser
+    st = {}
+
+    def pair(prefix, i, o, ctx):
+        sfx = ".context" if ctx else ""
+        st[f"base_model.model.{prefix}.lora_A{sfx}.weight"] = torch.randn(RANK, i, generator=g) * 0.05
+        st[f"base_model.model.{prefix}.lora_B{sfx}.weight"] = torch.randn(o, RANK, generator=g) * 0.05
+
+    for ctx in (False, True):
+        for stem, count in (("transformer_blocks", len(net.blocks)), ("token_refiner.refiner_blocks", len(net.token_refiner.blocks))):
+            for i in range(count):
+                blk = net.blocks[i] if stem == "transformer_blocks" else net.token_refiner.blocks[i]
+                hidden, inner = blk.attn.qkv_proj.in_features, blk.attn.out_proj.in_features
+                for n in ("to_q", "to_k", "to_v"):
+                    pair(f"{stem}.{i}.attn.{n}", hidden, inner, ctx)
+                pair(f"{stem}.{i}.attn.to_out.0", inner, hidden, ctx)
+                pair(f"{stem}.{i}.ff.net.0.proj", hidden, blk.mlp.fc1.out_features, ctx)
+                pair(f"{stem}.{i}.ff.net.2", blk.mlp.fc2.in_features, hidden, ctx)
+        for i, blk in enumerate(net.blocks):
+            d, h = blk.attn.head_dim, blk.attn.heads
+            which = "rola_context" if ctx else "rola"
+            for name, shape in (("proj_q.weight", (d, d)), ("proj_k.weight", (d, d)), ("gate_proj.weight", (1, d)), ("gate_bias", (h,))):
+                st[f"base_model.model.transformer_blocks.{i}.attn.{which}.{name}"] = torch.randn(*shape, generator=g) * 0.3
+    meta = {"schema": A.SCHEMA, "rank": RANK, "alpha": RANK, "rola": {"config": {"block_size": 64, "dense_chunks": 2, "topk_ratio": 0.1}}}
+    torch.save({"metadata": meta, "state": st}, path)
+    return path
+
+
+def ctx_for(path):
+    return types.SimpleNamespace(model_file=lambda sha: path)
+
+
+def chunk(model, hooks, values, keyframes=None):
+    cond = H3Conditioning(torch.randn(1, 4, 48, generator=torch.Generator().manual_seed(1)), torch.tensor([1, 1, 1, 1]))
+    shapes = [torch.Size([1, 8, 5, 6, 6]), torch.Size([1, 6, 2, 28])]
+    base = torch.linspace(1.0, 0.0, 6)
+    sigmas = hooks.schedule(base)
+    hooks.state.steps = len(sigmas) - 1
+    wrap = values.get("stepper_wrap") or (lambda fn: fn)
+    return model.denoise(cond, shapes, 3, sigmas, wrap(steppers.STEPPERS["euler"]), hooks.stepper(), torch.device("cpu"), wrap=hooks.wrap,
+                         state=hooks.state, run_hooks=hooks, keyframes=keyframes, stepper_wrap=values.get("stepper_wrap"))
+
+
+def test_the_adapter_loads_from_a_torch_archive_and_changes_the_run_until_the_hooks_go(tmp_path):
+    model = tiny_h3(blocks=2)
+    path = tiny_adapter(model, tmp_path / "adapter.pt")
+    hooks = RunHooks()
+    run = ModuleRun("streaming", {"enabled": True, "adapter": "x", "history": 2}, hooks, ctx_for(path), model=model)
+    plain = chunk(model, RunHooks(), {})
+    server.sample(run)
+    assert run.values["streaming"]["history"] == 5, "the adapter was trained to see five finished chunks"
+    assert any("RoLA on 2 blocks" in n for n in run.notes)
+    calls = []
+    hooks.add("model_call", lambda call, x, sigma, *r: (calls.append(round(float(sigma.flatten()[0]), 3)), call(x, sigma, *r))[1])
+    video, audio = chunk(model, hooks, run.values)
+    assert len(calls) == 4 and calls[1:] == [0.973, 0.923, 0.8] and torch.isfinite(video).all() and torch.isfinite(audio).all()
+    assert not torch.allclose(video, plain[0])
+    hooks.close()
+    assert torch.equal(chunk(model, RunHooks(), {})[0], plain[0]), "weights were never touched, and the hooks are gone"
+
+
+def test_a_finished_chunk_in_view_is_read_by_the_context_set(tmp_path):
+    model = tiny_h3(blocks=2)
+    path = tiny_adapter(model, tmp_path / "adapter.pt")
+    hooks = RunHooks()
+    run = ModuleRun("streaming", {"enabled": True, "adapter": "x"}, hooks, ctx_for(path), model=model)
+    server.sample(run)
+    v0, a0 = chunk(model, hooks, run.values)
+    past = {"index": -17, "latent": v0, "audio_latent": a0}
+    with_past = chunk(model, hooks, run.values, [past])[0]
+    assert torch.isfinite(with_past).all() and not torch.allclose(with_past, v0)
+
+
+def test_without_an_adapter_the_module_only_asks_for_chunks(tmp_path):
+    model = tiny_h3(blocks=2)
+    run = ModuleRun("streaming", {"enabled": True, "history": 3, "every": 2}, RunHooks(), ctx_for(None), model=model)
+    server.sample(run)
+    assert run.values["streaming"] == {"history": 3, "anchor": True, "every": 2} and "stepper_wrap" not in run.values
+    with pytest.raises(ValueError, match="1 to 5"):
+        server.sample(ModuleRun("streaming", {"history": 9}, RunHooks(), ctx_for(None), model=model))
+
+
+def test_the_grid_is_the_adapters_own_four_levels():
+    assert [round(float(s), 3) for s in server.grid()] == [1.0, 0.973, 0.923, 0.8, 0.0]
