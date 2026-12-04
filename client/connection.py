@@ -83,9 +83,9 @@ class Connection:
         except urllib.error.URLError as exc:
             raise ServerError(0, f"The server cannot be reached: {exc.reason}.") from None
 
-    def _json(self, method: str, path: str, payload=None, ok=(200, 201)):
+    def _json(self, method: str, path: str, payload=None, ok=(200, 201), timeout: float = TIMEOUT):
         body = None if payload is None else json.dumps(payload).encode("utf-8")
-        status, _h, data = self._request(method, path, body, {"Content-Type": "application/json"} if body else None)
+        status, _h, data = self._request(method, path, body, {"Content-Type": "application/json"} if body else None, timeout=timeout)
         try:
             parsed = json.loads(data or b"null")
         except ValueError:
@@ -102,8 +102,8 @@ class Connection:
     def health(self) -> dict:
         return self._json("GET", "/api/health")
 
-    def capabilities(self) -> dict:
-        return self._json("GET", "/api/capabilities")
+    def capabilities(self, timeout: float = TIMEOUT) -> dict:
+        return self._json("GET", "/api/capabilities", timeout=timeout)
 
     def submit(self, manifest: dict) -> dict:
         return self._json("POST", "/api/jobs", manifest)

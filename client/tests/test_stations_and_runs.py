@@ -217,7 +217,7 @@ def test_ready_to_generate_asks_the_backend_not_comfyui():
 
     class Conn:
         base = "http://x"
-        def capabilities(self):
+        def capabilities(self, timeout=None):
             return dict(CAPS, modules_unavailable={"framegen": "nvidia-vfx is not installed"})
         def _json(self, method, path, *a, **k):
             return {"gpus": [{"name": "RTX 6000"}], "disk": {"free_gb": 100}}
@@ -491,7 +491,7 @@ def test_the_last_capabilities_answer_is_served_while_a_slow_backend_is_asked_ag
     calls = []
 
     class Conn:
-        def capabilities(self):
+        def capabilities(self, timeout=None):
             calls.append(1)
             if len(calls) > 1:
                 raise OSError("busy")
