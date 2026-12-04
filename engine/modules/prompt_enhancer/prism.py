@@ -34,6 +34,22 @@ BRANCH = "prism"
 NAMES = re.compile(r"pq2_0|ptq1_0|tq1_0|tq2_0|(?<![a-z0-9])q2_0(?![a-z0-9])", re.IGNORECASE)
 FAMILY = re.compile(r"ternary|bonsai", re.IGNORECASE)                  # a family name routes a file whose name gives no format, unless the name gives an ordinary one
 ORDINARY = re.compile(r"(?<![a-z0-9])(i?q[1-8]_[a-z0-9_]+|f16|f32|bf16)(?![a-z0-9])", re.IGNORECASE)
+def clean_text(text: str) -> str:
+    """The prompt as the server can read it: no NUL, no half of a surrogate pair (a cut emoji), which the server fails to tokenize."""
+    return str(text).replace("\x00", "").encode("utf-8", "replace").decode("utf-8", "replace")
+
+
+def balance_markers(text: str, pictures: list, marker: str):
+    """A multimodal prompt needs exactly as many markers as pictures. Extra markers (a marker left in an earlier turn) are taken out,
+    oldest first; pictures with no marker to stand at are left out. -> (text, pictures)."""
+    have = text.count(marker)
+    if have > len(pictures):
+        text = text.replace(marker, "", have - len(pictures))
+    elif have < len(pictures):
+        pictures = pictures[:have]
+    return text, pictures
+
+
 MARKER = "<__media__>"             # what llama-server's multimodal prompts mark a picture with
 
 _RUNNING = []                      # the servers this process started
@@ -429,8 +445,10 @@ class ServerBackend(Backend):
                     stops=(), cancel=None, stats=None, picture=None, forbid=(), lookup=0):
         """Yield the model's text as it forms. `forbid`: markers (a thought's opening) this answer must not start. `lookup`: words to guess ahead."""
         self.set_lookup(lookup, getattr(self, "say", None))
-        prompt = {"prompt_string": text, "multimodal_data": [base64.b64encode(p).decode("ascii") for p in
-                                                             ([picture] if isinstance(picture, (bytes, bytearray)) else list(picture))]} if picture else text
+        text = clean_text(text)
+        pictures = ([picture] if isinstance(picture, (bytes, bytearray)) else list(picture)) if picture else []
+        text, pictures = balance_markers(text, pictures, self._marker)       # the server refuses a prompt whose markers and pictures differ in number
+        prompt = {"prompt_string": text, "multimodal_data": [base64.b64encode(p).decode("ascii") for p in pictures]} if pictures else text
         body = {"prompt": prompt, "stream": True, "cache_prompt": True, "n_predict": int(max_new_tokens) if int(max_new_tokens) > 0 else -1,
                 "temperature": 0.0 if greedy or float(temperature) <= 0 else float(temperature), "top_p": float(top_p), "top_k": int(top_k),
                 "min_p": float(min_p), "repeat_penalty": float(repetition_penalty), "presence_penalty": float(presence_penalty),
@@ -446,7 +464,8 @@ class ServerBackend(Backend):
         try:
             answer = urllib.request.urlopen(request, timeout=3600)
         except urllib.error.HTTPError as exc:
-            raise ValueError(f"PrismML's llama-server refused the request: {exc.read().decode('utf-8', 'ignore')[:300]}") from exc
+            raise ValueError(f"PrismML's llama-server refused the request: {exc.read().decode('utf-8', 'ignore')[:300]} "
+                             f"(the prompt was {len(text)} characters with {len(pictures)} picture(s) and {text.count(self._marker)} marker(s))") from exc
         except (urllib.error.URLError, ConnectionError, OSError) as exc:
             raise RuntimeError(self._gone(exc)) from exc
         try:
