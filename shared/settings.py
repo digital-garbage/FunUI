@@ -14,7 +14,7 @@ TYPES = frozenset({"bool", "int", "float", "enum", "text", "multiline", "path", 
 
 # A "model" setting picks one model file of a kind the server lists. Its value is the file's sha256, or "" for none,
 # so a frozen job names the exact file whatever it is called on the server.
-MODEL_KINDS = frozenset({"checkpoint", "denoiser", "text_encoder", "vae", "lora", "upscaler", "corrector", "pi_adapter", "ptd_adapter", "veda_predictor"})
+MODEL_KINDS = frozenset({"checkpoint", "denoiser", "text_encoder", "vae", "lora", "upscaler", "corrector", "pi_adapter", "ptd_adapter", "veda_predictor", "spark_adapter"})
 
 NUMERIC = frozenset({"int", "float"})
 

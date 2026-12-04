@@ -1,0 +1,157 @@
+"""Streaming generation: the clip is made chunk by chunk, each chunk seeing the last few finished ones, and the growing video is
+announced to the app after every chunk (or every few).
+
+A chunk is 5 latent frames (17 video frames, the model's own decode block). Each one is an ordinary run of the sampler on a small
+latent, with the last K finished chunks (clean latents and their sound) laid in front of it as condition blocks, placed on the model's
+timeline just before the new chunk, and optionally the very first latent frame as an anchor. The model already reads condition blocks
+this way (keyframes, reference clips), so this needs no change inside it. Quality on stock weights is untested: the model was never
+trained to continue a clip this way, and the adapter made for it (SparkStreamer) needs its own cache and sampler.
+
+Stopping a streamed run keeps what is finished: the chunk being made is dropped and the video so far is the result.
+"""
+
+from dataclasses import dataclass, field
+import math
+from typing import Any
+
+import torch
+
+from . import dit, live
+from .sampling import FRAME_RESCALE
+
+CHUNK_LATENTS = 5
+CHUNK_FRAMES = 17                     # video frames one block of 5 latents decodes to (the model's 17k + 5 grid)
+MAX_HISTORY = 5
+
+
+@dataclass
+class Env:
+    ctx: Any
+    model: Any
+    names: dict
+    cond: Any
+    shapes: list
+    sigmas: Any
+    stepper: Any
+    hooks: Any
+    before: Any
+    after: Any
+    offset: list
+    total_steps: list
+    keyframes: list
+    refs: list
+    refs_first: Any
+    sample_values: dict
+    seed: int
+    length: int
+    fps: int
+    config: dict = field(default_factory=dict)
+
+
+def chunk_count(length: int) -> int:
+    return max(1, math.ceil(int(length) / CHUNK_FRAMES))
+
+
+def audio_lengths(chunks: int) -> list:
+    """Audio latent frames of each chunk: the running total follows the exact rate, so no sound is lost or doubled at a seam."""
+    edge = lambda n: round(n * CHUNK_FRAMES * FRAME_RESCALE)
+    return [edge(i + 1) - edge(i) for i in range(chunks)]
+
+
+def history_blocks(done, i, history, anchor):
+    """Condition blocks for chunk `i`: the last `history` finished chunks, nearest last, each with its sound, at the pixel frame
+    they start at relative to this chunk; plus the very first latent frame when chunk 0 is out of view."""
+    blocks = []
+    if anchor and i > history and done:
+        blocks.append({"index": -CHUNK_FRAMES * i, "latent": done[0]["video"][:, :, :1]})
+    for j in range(min(history, i), 0, -1):
+        c = done[i - j]
+        blocks.append({"index": -CHUNK_FRAMES * j, "latent": c["video"], "audio_latent": c["audio"]})
+    return blocks
+
+
+def window_frames(model, previous, current, decoder, per_chunk=None):
+    """The pixel frames of `current` (5 latents). With the chunk before it as context the seam is not a fresh start: the window is decoded
+    and only the last `per_chunk` frames (what one chunk decodes to on its own) are kept. Returns (frames, per_chunk)."""
+    if previous is None:
+        frames = model.decode_video(current, decoder=decoder)
+        return frames, frames.shape[0]
+    frames = model.decode_video(torch.cat([previous, current], dim=2), decoder=decoder)
+    return frames[-per_chunk:], per_chunk
+
+
+def run(env: Env) -> dict:
+    from backend.jobs import Cancelled
+    from . import server as S
+    ctx, model, cfg = env.ctx, env.model, env.config
+    history = max(1, min(MAX_HISTORY, int(cfg.get("history", 2))))
+    anchor = bool(cfg.get("anchor", True))
+    every = max(1, int(cfg.get("every", 1)))
+    n = chunk_count(env.length)
+    lat_h, lat_w = int(env.shapes[0][-2]), int(env.shapes[0][-1])
+    a_len = audio_lengths(n)
+    steps = len(env.sigmas) - 1
+    env.total_steps[0] = n * steps
+    station = {"video_decoder": None, "video_decoder_part": None}
+    ctx.join("decode", model=model, values=station)
+    decoder_part = station["video_decoder_part"] or env.names["h3.vae"]
+    S._say(ctx, f"streaming {n} chunks of {CHUNK_FRAMES} frames, {steps} steps each, {history} chunk(s) of history")
+    video = live.LiveVideo(env.fps, ctx.job_id)
+    done, sounds = [], []
+    rate = model.audio_vae.sample_rate
+    pushed = 0
+    stopped = False
+    per_chunk = None
+    try:
+        for i in range(n):
+            try:
+                ctx.check_cancel()
+                shapes = [torch.Size([1, 24, CHUNK_LATENTS, lat_h, lat_w]), torch.Size([env.shapes[1][0], env.shapes[1][1], env.shapes[1][2], a_len[i]])]
+                kfs = list(env.keyframes) if i == 0 else []
+                kfs += history_blocks(done, i, history, anchor)
+                env.offset[0] = i * steps
+                env.hooks.state.step, env.hooks.state.steps = 0, steps
+                with ctx.memory.use(env.names["h3.dit"], working_bytes=S.denoise_working(shapes)):
+                    v, a = env.model.denoise(
+                        env.cond, shapes, env.seed + 7919 * i, env.sigmas, env.stepper, env.hooks.stepper(env.before, env.after), ctx.device,
+                        wrap=env.hooks.wrap, state=env.hooks.state, run_hooks=env.hooks, stages=env.sample_values.get("stages"),
+                        note=lambda text: ctx.note("Two stages", text) if i == 0 else None, keyframes=kfs,
+                        noise_edit=env.sample_values.get("noise_edit"), stepper_wrap=env.sample_values.get("stepper_wrap"),
+                        sampling=env.sample_values.get("sampling"),
+                        **({"refs": env.refs} if env.refs else {}), **({"refs_first": env.refs_first} if env.refs_first else {}))
+                if not (torch.isfinite(v).all() and torch.isfinite(a).all()):
+                    raise FloatingPointError(f"Chunk {i + 1} came out as NaN or infinity.")
+                with ctx.memory.use(decoder_part):
+                    frames, per_chunk = window_frames(model, done[-1]["video"] if done else None, v, station["video_decoder"], per_chunk)
+                done.append({"video": v, "audio": a})
+                video.add(frames)
+                sounds.append(a)
+            except Cancelled:
+                stopped = True
+                break
+            last = i == n - 1
+            if (len(done) % every == 0 or last) and done:
+                _push(ctx, model, env.names["h3.audio"], video, sounds, rate, n, S)
+                pushed += 1
+        if not done:
+            raise Cancelled()
+        with ctx.memory.use(env.names["h3.audio"]):
+            sound = model.decode_sound(torch.cat(sounds, dim=-1))
+        wav = S.wav_bytes(sound, rate)
+        ctx.save(wav, "audio/wav")                                   # kept even if the video cannot be written
+        data = video.snapshot(wav)
+        if stopped:
+            ctx.note("Streaming", f"stopped after {len(done)} of {n} chunks; the video so far is the result")
+        ctx.note("Streaming", f"{len(done)} chunks, {video.frames} frames, the longer video was sent {pushed} time(s) while it grew")
+        return {"video": [ctx.save(data, "video/mp4")]}
+    finally:
+        video.close()
+
+
+def _push(ctx, model, audio_part, video, sounds, rate, chunks, S):
+    """The video so far, with the sound so far, to the app."""
+    if not hasattr(ctx, "partial"):
+        return
+    with ctx.memory.use(audio_part):
+        sound = model.decode_sound(torch.cat(sounds, dim=-1))
+    ctx.partial(video.snapshot(S.wav_bytes(sound, rate)), "video", video.frames, chunks * CHUNK_FRAMES)

@@ -192,3 +192,25 @@ def test_role_lora_applies_the_active_role_only():
     for h in handles:
         h.remove()
     assert torch.allclose(lin(x), base)
+
+
+def test_rows_follow_their_role_when_the_hook_is_left_to_the_layout():
+    ad = A.parse(fake_archive())
+    model = Tiny()
+    layout = types.SimpleNamespace(seq_len=6, segments=[(0, 1, "text"), (1, 3, "cond"), (3, 4, "cond_audio"), (4, 6, "video")])
+    lora = RoleLora(ad, layout_of=lambda: layout)
+    lora.role = None
+    handles = []
+    lora.install(model, handles)
+    lin = model.blocks[0].mlp.fc2
+    x = torch.randn(6, 6)
+    got = lin(x)
+    base = F.linear(x, lin.weight)
+
+    def delta(role, rows):
+        f = ad.lora[role]["blocks.0.mlp.fc2"][0]
+        return F.linear(F.linear(x[rows], f.a), f.b) * ad.scale
+
+    assert torch.allclose(got[0:1], base[0:1] + delta("main", slice(0, 1)), atol=1e-5)
+    assert torch.allclose(got[1:4], base[1:4] + delta("context", slice(1, 4)), atol=1e-5)
+    assert torch.allclose(got[4:6], base[4:6] + delta("main", slice(4, 6)), atol=1e-5)
