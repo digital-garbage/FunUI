@@ -125,3 +125,13 @@ def test_a_camera_move_without_the_adapter_is_ignored_with_a_note():
     run = ModuleRun("streaming", {"enabled": True, "camera": "orbit"}, RunHooks(), ctx_for(None), model=tiny_h3(blocks=2))
     server.sample(run)
     assert run.values["streaming"]["camera"] is None and any("needs the SparkStreamer adapter" in n for n in run.notes)
+
+
+def test_steps_per_chunk_without_the_adapter_thin_the_schedule_and_zero_keeps_it():
+    base = torch.linspace(1.0, 0.0, 25)
+    for want, expect in ((8, 8), (0, 24), (40, 24)):
+        hooks = RunHooks()
+        run = ModuleRun("streaming", {"enabled": True, "steps": want}, hooks, ctx_for(None), model=tiny_h3(blocks=2))
+        server.sample(run)
+        got = hooks.schedule(base)
+        assert len(got) - 1 == expect and float(got[0]) == 1.0 and float(got[-1]) == 0.0
