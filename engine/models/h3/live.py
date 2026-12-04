@@ -1,0 +1,60 @@
+"""A video that grows while a run goes on: each finished chunk is encoded as a short segment, and the whole so far is
+joined (no re-encoding) with the sound made so far into one MP4 the app can swap in for the shorter one.
+
+Segments use one set of encoder settings, so they join without a seam in the picture; the join itself costs a copy.
+"""
+
+import subprocess
+import tempfile
+from pathlib import Path
+
+import torch
+
+
+class LiveVideo:
+    def __init__(self, fps, job="", video_args=None):
+        from . import server
+        self.fps, self.job = int(fps), job
+        self.video_args = video_args or server.video_codec_args("h264", False, "high")
+        self.dir = tempfile.TemporaryDirectory(prefix="funui-live-")
+        self.segments = []
+        self.frames = 0
+
+    def add(self, pictures: torch.Tensor) -> None:
+        """Append frames ([n, H, W, 3], 0..1)."""
+        from . import server
+        n, h, w, _ = pictures.shape
+        if n == 0:
+            return
+        target = Path(self.dir.name) / f"seg{len(self.segments):05d}.mp4"
+        cmd = [server.ffmpeg_path(), "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
+               "-r", str(self.fps), "-i", "-", *self.video_args, "-an", str(target)]
+        data = (pictures.detach().clamp(0, 1) * 255.0).round_().to(torch.uint8).cpu().contiguous().numpy().tobytes()
+        done = subprocess.run(cmd, input=data, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        if done.returncode != 0 or not target.is_file():
+            raise ValueError("ffmpeg could not encode a part of the growing video: " + done.stderr.decode(errors="replace")[-400:])
+        self.segments.append(target)
+        self.frames += n
+
+    def snapshot(self, wav: bytes = b"") -> bytes:
+        """The whole video so far as one MP4, with `wav` as its sound (trimmed to the picture's length) when given."""
+        from . import server
+        if not self.segments:
+            raise ValueError("Nothing has been made yet.")
+        root = Path(self.dir.name)
+        listing = root / "list.txt"
+        listing.write_text("".join(f"file '{p.name}'\n" for p in self.segments))
+        out = root / "snapshot.mp4"
+        cmd = [server.ffmpeg_path(), "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(listing)]
+        if wav:
+            sound = root / "sound.wav"
+            sound.write_bytes(wav)
+            cmd += ["-i", str(sound), "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "192k", "-t", f"{self.frames / self.fps:.4f}"]
+        cmd += ["-c:v", "copy", "-metadata", f"comment=funui_job={self.job}", "-movflags", "+faststart", str(out)]
+        done = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=root)
+        if done.returncode != 0 or not out.is_file():
+            raise ValueError("ffmpeg could not join the growing video: " + done.stderr.decode(errors="replace")[-400:])
+        return out.read_bytes()
+
+    def close(self) -> None:
+        self.dir.cleanup()

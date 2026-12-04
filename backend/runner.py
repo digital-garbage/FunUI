@@ -140,6 +140,14 @@ class JobContext:
     def briefing(self, question) -> None:
         self.control.briefing(question)
 
+    def partial(self, data: bytes, kind: str, frames: int, total: int) -> str:
+        """A longer version of a result the run is still making: stored, announced to the app, the shorter one dropped."""
+        sha = self.assets.put(data, kind)
+        older = self.control.partial(kind, sha, frames, total)
+        if older:
+            self.assets.discard(older)
+        return sha
+
     def save(self, data: bytes, kind: str) -> str:
         return self.assets.put(data, kind)
 
@@ -177,6 +185,14 @@ class Runner:
         return out
 
     def __call__(self, job: Job, control: RunControl) -> Dict[str, List[str]]:
+        try:
+            return self._call(job, control)
+        finally:
+            older = (job.partial or {}).get("sha")          # a growing result's last version: the finished job holds the whole one (or none)
+            if older:
+                self.assets.discard(older)
+
+    def _call(self, job: Job, control: RunControl) -> Dict[str, List[str]]:
         manifest = job.manifest
         family = manifest["model"]["family"]
         if family not in self.families:
