@@ -35,7 +35,7 @@ class Fake:
         return None
 
     def denoise(self, cond, shapes, seed, sigmas, stepper, hooks, device, wrap=None, state=None, run_hooks=None, keyframes=None, **kw):
-        Fake.seen.append({"shapes": [tuple(s) for s in shapes], "seed": seed, "blocks": [(k["index"], k["latent"].shape[2], k.get("audio_latent") is not None) for k in (keyframes or [])]})
+        Fake.seen.append({"shapes": [tuple(s) for s in shapes], "seed": seed, "refs": kw.get("refs"), "blocks": [(k["index"], k["latent"].shape[2], k.get("audio_latent") is not None) for k in (keyframes or [])]})
         g = torch.Generator().manual_seed(seed)
         return torch.randn(shapes[0], generator=g), torch.randn(shapes[1], generator=g)
 
@@ -76,6 +76,7 @@ def setup(monkeypatch, cancel_after=None, extra=None):
             return "sha"
 
         def join(self, station, values=None, **kw):
+            saved.append(("station", station))
             if station == "sample":
                 values.update(extra or {"streaming": {"history": 2, "anchor": True, "every": 1}})
 
@@ -161,3 +162,43 @@ def test_the_real_model_reads_the_history_blocks_and_their_sound():
     assert not torch.allclose(v1, silent), "its sound is read too"
     far = chunk([{**past, "index": -170}])[0]
     assert not torch.allclose(v1, far), "where the past sits on the timeline matters"
+
+
+def test_a_streamed_clip_goes_through_post_and_save_like_any_other(monkeypatch):
+    Ctx, pushed, saved = setup(monkeypatch)
+    server.run(manifest(40), Ctx())
+    stations = [v for k, v in saved if k == "station"]
+    assert stations[-2:] == ["post", "save"] and stations.index("post") > stations.index("decode")
+
+
+class Control:
+    def __init__(self, soft_after=None, hard_after=None, seen=None):
+        import threading
+        self.cancel, self.soft, self.soft_ok = threading.Event(), threading.Event(), False
+        self.soft_after, self.hard_after = soft_after, hard_after
+
+
+def test_a_soft_stop_keeps_the_finished_chunks_and_a_hard_stop_keeps_nothing(monkeypatch, tmp_path):
+    for level in ("soft", "hard"):
+        Ctx, pushed, saved = setup(monkeypatch)
+        ctx = Ctx()
+        ctx.control = Control()
+        real = Fake.denoise
+
+        def denoise(self, *a, _real=real, _ctx=ctx, _level=level, **kw):
+            if len(Fake.seen) == 1:                                   # the second chunk is asked for: Stop lands now
+                (_ctx.control.soft if _level == "soft" else _ctx.control.cancel).set()
+            return _real(self, *a, **kw)
+        monkeypatch.setattr(Fake, "denoise", denoise)
+
+        def check():
+            ctx.control.cancel.is_set() and (_ for _ in ()).throw(Cancelled())
+        ctx.check_cancel = check
+        if level == "soft":
+            out = server.run(manifest(51), ctx)
+            assert out == {"video": ["video/mp4"]} and ctx.control.soft_ok
+        else:
+            with pytest.raises(Cancelled):
+                server.run(manifest(51), ctx)
+            assert not [1 for k, _ in saved if k == "video/mp4"]
+        monkeypatch.setattr(Fake, "denoise", real)

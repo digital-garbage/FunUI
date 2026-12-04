@@ -98,6 +98,8 @@ class RunControl:
     def __init__(self, queue: "Queue", job: Job):
         self._queue, self._job = queue, job
         self.cancel = threading.Event()
+        self.soft = threading.Event()        # Stop, softly: a run that can (a streamed one) ends now and keeps what is finished
+        self.soft_ok = False                 # set by a run that understands `soft`; for any other run a soft stop is a hard one
 
     def check_cancel(self) -> None:
         if self.cancel.is_set():
@@ -271,7 +273,7 @@ class Queue:
             recent = sorted((j for j in self.jobs.values() if j.state in FINAL), key=lambda j: -(j.finished or 0))
             return {"running": running, "queued": queued, "recent": [j.to_public() for j in recent[:50]]}
 
-    def cancel(self, job_id: str) -> Job:
+    def cancel(self, job_id: str, soft: bool = False) -> Job:
         with self._lock:
             job = self.jobs.get(job_id)
             if job is None:
@@ -282,6 +284,9 @@ class Queue:
                 self._changed(job)
                 self._save_order()
             elif job.state == "running" and self._running is not None:
+                if soft and self._running.soft_ok:
+                    self._running.soft.set()         # the run ends at its next step with what it has finished
+                    return job
                 self._running.cancel.set()           # the run stops at its next step; the worker marks it
                 self._cancel_at = self._cancel_at or time.monotonic()
             return job

@@ -71,12 +71,13 @@ class Runs:
         from . import catalog
         return {m: (d or {}).get("title", m) for m, d in {**catalog.module_decls(), **((caps or {}).get("module_decls") or {})}.items()}
 
-    def cancel(self, job_id: str) -> bool:
+    def cancel(self, job_id: str, hard: bool = False) -> bool:
+        """Stop a run. A streamed run is stopped softly unless `hard`: it ends now and keeps what is finished."""
         session = self.session_of()
         if session is None:
             return False
         try:
-            job = session.conn.cancel(job_id)
+            job = session.conn.cancel(job_id, soft=not hard)
         except ServerError:
             return False
         self._update(job_id, job)

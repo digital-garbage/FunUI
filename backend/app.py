@@ -498,7 +498,7 @@ class Server:
 
     async def job_delete(self, request):
         try:
-            job = self.queue.cancel(request.match_info["id"])
+            job = self.queue.cancel(request.match_info["id"], soft=request.query.get("soft") == "1")
         except KeyError:
             return web.json_response({"error": "No such job."}, status=404)
         return web.json_response(job.to_public())

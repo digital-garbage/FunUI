@@ -609,15 +609,21 @@ def _run(manifest, ctx) -> dict:
     if streaming is not None and second is not None:
         raise ValueError("Streaming and Second pass cannot run together: a streamed clip is finished chunk by chunk, with nothing left to sample again.")
     first_steps = hooks.state.steps
-    offset, total_steps = [0], [0]
+    offset, total_steps, shown = [0], [0], [0]
 
     def before(i, sigma, x):
         ctx.check_cancel()
+        if streaming is not None and getattr(getattr(ctx, "control", None), "soft", None) is not None and ctx.control.soft.is_set():
+            from backend.jobs import Cancelled
+            raise Cancelled()                      # a soft Stop: the chunk in progress is dropped, the finished ones are the result
 
     def after(i, x, denoised):
         if not torch.isfinite(denoised).all():
             raise FloatingPointError(f"The denoiser returned NaN or infinity at step {offset[0] + i + 1}.")
-        ctx.progress(offset[0] + i + 1, total_steps[0] or hooks.state.steps or steps)
+        total = total_steps[0] or hooks.state.steps or steps
+        done_now = min(total, max(shown[0], offset[0] + i + 1))             # the bar only moves forward (a stage plan restarts its own step count)
+        shown[0] = done_now
+        ctx.progress(done_now, total)
 
     sigmas2 = None
     if second is not None:

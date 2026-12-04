@@ -158,7 +158,7 @@ export function createRun({
   // A cancel asked for before the run had a name.
   let cancelWanted = false;
 
-  async function sendCancel() {
+  async function sendCancel(hard = false) {
     cancelWanted = false;
     const id = state.promptId;
 
@@ -166,7 +166,7 @@ export function createRun({
     // {"cancelled": false} for one that has already finished.
     let response;
     try {
-      response = await doFetch(`${base}/fun/api/run/${encodeURIComponent(id)}/cancel`, {
+      response = await doFetch(`${base}/fun/api/run/${encodeURIComponent(id)}/cancel${hard ? "?hard=1" : ""}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
       });
@@ -305,14 +305,14 @@ export function createRun({
     },
 
     /** Ask for the run to stop. */
-    async cancel() {
+    async cancel(hard = false) {
       if (state.phase !== QUEUED && state.phase !== RUNNING) return false;
       if (!state.promptId) {
         // Nothing to name yet. Remembered and sent once the run has its id.
         cancelWanted = true;
         return true;
       }
-      await sendCancel();
+      await sendCancel(hard);
       // Not marked cancelled here: the server says when it actually stopped,
       // and claiming it early is how a UI ends up showing "cancelled" over a
       // run that is still burning GPU time.

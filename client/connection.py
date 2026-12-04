@@ -114,8 +114,8 @@ class Connection:
     def jobs(self) -> dict:
         return self._json("GET", "/api/jobs")
 
-    def cancel(self, job_id: str) -> dict:
-        return self._json("DELETE", f"/api/jobs/{job_id}")
+    def cancel(self, job_id: str, soft: bool = False) -> dict:
+        return self._json("DELETE", f"/api/jobs/{job_id}" + ("?soft=1" if soft else ""))
 
     def reorder(self, ids) -> dict:
         return self._json("PATCH", "/api/queue", {"order": list(ids)})
