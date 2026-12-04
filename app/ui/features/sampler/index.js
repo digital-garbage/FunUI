@@ -87,6 +87,7 @@ export default {
 
     function open() {
       draw();
+      if (ps.reloadModules) ps.reloadModules().then((ok) => { if (ok && pop) draw(); });          // the files a setting picks from (an adapter) are asked of the backend now
       pop = c.popover.anchored({ anchor: button, body, side: "top", align: "end", onClose: () => { pop = null; } });
       describe().then(() => { if (pop) draw(); });
     }

@@ -71,7 +71,7 @@ function plainPost(url, form, onFraction) {
 export const api = {
   pipeline: () => call("GET", "/api/pipeline"),
   editPipeline: (body) => call("POST", "/api/pipeline", body),
-  modules: (traits) => call("GET", `/api/modules${traits != null ? `?traits=${encodeURIComponent(traits)}` : ""}`),
+  modules: (traits, fresh) => call("GET", `/api/modules${traits != null || fresh ? `?${[traits != null ? `traits=${encodeURIComponent(traits)}` : "", fresh ? "fresh=1" : ""].filter(Boolean).join("&")}` : ""}`),
   releaseModule: (id) => call("POST", "/api/control/release", { id }),
   addons: () => call("GET", "/api/addons").then((d) => d.addons || []),
   setAddon: (id, enabled) => call("POST", "/api/addons", { id, enabled }).then((d) => d.addons || []),

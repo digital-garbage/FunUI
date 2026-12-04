@@ -74,7 +74,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   // Ask again for the modules, for the choices a setting reads from disk (a folder of files) that may have changed.
   async function reloadModules() {
     try {
-      const manifest = await API.modules(lastTraits ? lastTraits.join(",") : undefined);
+      const manifest = await API.modules(lastTraits ? lastTraits.join(",") : undefined, true);       // the backend's files as they are now
       if (!Array.isArray(manifest.modules)) return false;
       modulesById = {};
       manifest.modules.forEach((m) => { modulesById[m.id] = m; });
