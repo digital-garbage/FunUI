@@ -331,7 +331,9 @@ def test_the_media_bin_goes_up_when_a_backend_is_connected(served, tmp_path, mon
     monkeypatch.setattr(config, "MEDIA_DIR", folder)
     server, url = served
     backend = Backend(tmp_path / "state", tmp_path / "install")
-    assert backend.media_where() == {"connected": False, "files": {}}
+    first = backend.media_where()                                     # no backend: every file is only on this computer, and the answer is at once
+    assert first["connected"] is False and first["files"]["0123456789ab.png"]["where"] == "local" and "index.json" not in first["files"]
+    assert backend.media_sync_run() == {"connected": False, "files": {}}
     backend._sync_to(SimpleNamespace(conn=Connection(url, chunk=20_000)))
     try:
         end = time.time() + 20
@@ -343,6 +345,13 @@ def test_the_media_bin_goes_up_when_a_backend_is_connected(served, tmp_path, mon
         assert said["connected"] and list(said["files"]) == ["0123456789ab.png"]
         assert said["files"]["0123456789ab.png"]["where"] == BOTH
         assert server.assets.path(hashlib.sha256(data).hexdigest()).exists()
+        for entry in backend.sync.entries.values():                      # a failed file is put back in the line by Sync
+            entry.where, entry.error = "local", "could not be sent"
+        backend.media_sync_run()
+        end = time.time() + 20
+        while time.time() < end and backend.media_where()["files"]["0123456789ab.png"]["where"] != BOTH:
+            time.sleep(0.2)
+        assert backend.media_where()["files"]["0123456789ab.png"]["where"] == BOTH and not backend.media_where()["files"]["0123456789ab.png"]["error"]
     finally:
         backend._sync_to(None)
 

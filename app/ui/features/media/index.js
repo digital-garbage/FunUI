@@ -153,8 +153,11 @@ export default {
     } });
     const controls = { sort, view: view, cols: tileSize };
     bulk.node.hidden = true;
+    let connected = false;
+    const syncBtn = c.button.sm({ label: "Sync", tone: "ghost", title: "Send every file the backend does not have, and look again at what could not be sent", disabled: true,
+      onClick: async () => { syncBtn.setDisabled(true); syncBtn.setLabel("Syncing…"); try { await api.mediaSyncRun(); } catch (err) { tell(err.message); } await where(); draw(true); } });
     const clearRefs = c.button.sm({ label: "Clear references", tone: "ghost", title: "Stop using every reference picture in every scene (pinned ones stay)", onClick: () => p.edit(clearReferences) });
-    const bar = c.region.stack({ gap: "sm", sticky: true, children: [c.toolbar.default({ items: [c.text.sm({ text: "Media" })], trailing: [clearRefs, selectBtn, bulk] }), drop, note, sending, seg("Show", FILTERS, "filter"), sort, view, tileSize] });
+    const bar = c.region.stack({ gap: "sm", sticky: true, children: [c.toolbar.default({ items: [c.text.sm({ text: "Media" })], trailing: [syncBtn, clearRefs, selectBtn, bulk] }), drop, note, sending, seg("Show", FILTERS, "filter"), sort, view, tileSize] });
     host.append(bar.node, shelf.node);
 
     let drawn = "";
@@ -201,7 +204,12 @@ export default {
     async function where() {
       try {
         const a = api.mediaSync ? await api.mediaSync() : null, files = (a && a.files) || {};
-        const next = a && a.connected ? Object.fromEntries(Object.entries(files).map(([n, f]) => [n, f.where])) : {};
+        connected = Boolean(a && a.connected);
+        const next = Object.fromEntries(Object.entries(files).map(([n, f]) => [n, f.where]));          // with no backend every file is only on this computer: yellow
+        const left = Object.values(next).filter((w) => w === "local").length;
+        syncBtn.setLabel("Sync");
+        syncBtn.setDisabled(!connected);
+        syncBtn.node.title = connected ? (left ? `${left} file${left > 1 ? "s" : ""} not on the backend yet: send them now` : "Every file is on the backend") : "No backend connected: every file is only on this computer";
         const changed = JSON.stringify(next) !== JSON.stringify(strips);
         strips = next;
         const pr = a && a.connected ? a.progress : null;
@@ -211,7 +219,7 @@ export default {
         clearTimeout(poll);
         if (a && a.connected && Object.values(next).some((w) => w === "local")) poll = setTimeout(async () => { await where(); draw(true); }, 3000);       // files still going up
         return changed;
-      } catch { strips = {}; return false; }
+      } catch { strips = {}; connected = false; syncBtn.setDisabled(true); return false; }
     }
     async function refresh() {
       try {

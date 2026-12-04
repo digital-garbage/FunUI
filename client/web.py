@@ -100,15 +100,53 @@ class Backend:
                 pass
             sync._stop.wait(12.0)
 
+    def _bin_scan(self):
+        """A MediaSync with no backend, only to look at the folder: every file of the bin is on this computer and nowhere else."""
+        scan = getattr(self, "_local_scan", None)
+        if scan is None:
+            from core import config, media
+            from .sync import MediaSync
+            scan = self._local_scan = MediaSync(config.MEDIA_DIR, self.state, None, keep=lambda p: p.parent == config.MEDIA_DIR and media.is_id(p.stem))
+        return scan
+
     def media_where(self) -> dict:
-        """{file name: {where, sent, size}} for the bin's files, as the line to the backend sees them now (rescanned, asked again)."""
+        """{file name: {where, sent, size}} for the bin's files, at once: the folder is looked at (hashes are cached) and the backend's answers are
+        the last known ones; asking it again goes on in the background, so a slow or dead backend never holds the page."""
+        sync = self.sync
+        if sync is None:
+            scan = self._bin_scan()
+            scan.scan()
+            return {"connected": False, "files": {e["name"]: {"where": "local", "sent": 0, "size": e["size"], "error": ""} for e in scan.listing() if e["name"]}}
+        sync.scan()
+        self._ask_again(sync)
+        return {"connected": True, "progress": sync.progress(), "files": {e["name"]: {"where": e["where"], "sent": e["sent"], "size": e["size"], "error": e["error"]}
+                                              for e in sync.listing() if e["name"]}}
+
+    def _ask_again(self, sync) -> None:
+        if getattr(sync, "asking", False):
+            return
+        sync.asking = True
+
+        def work():
+            try:
+                sync.check_server()
+            except Exception:  # noqa: BLE001 -- the next look tries again
+                pass
+            finally:
+                sync.asking = False
+        threading.Thread(target=work, daemon=True, name="funui-media-check").start()
+
+    def media_sync_run(self) -> dict:
+        """The Sync button: look at the folder again, forget every file's earlier failure, ask the backend about each file and send what it lacks."""
         sync = self.sync
         if sync is None:
             return {"connected": False, "files": {}}
+        with sync._lock:
+            for e in sync.entries.values():
+                e.error = ""
         sync.scan()
-        sync.check_server()
-        return {"connected": True, "progress": sync.progress(), "files": {e["name"]: {"where": e["where"], "sent": e["sent"], "size": e["size"], "error": e["error"]}
-                                              for e in sync.listing() if e["name"]}}
+        self._ask_again(sync)
+        return self.media_where()
 
     def look_here(self) -> None:
         """A quick look for a backend already running on this computer; starts nothing, reaches nothing remote."""
@@ -224,7 +262,7 @@ def _caps(backend: Backend) -> dict:
             threading.Thread(target=refresh, daemon=True, name="funui-caps").start()
         return have
     try:
-        got = session.conn.capabilities()
+        got = session.conn.capabilities(timeout=5.0)          # nothing known yet: a hung backend must not hold the page for a minute
         backend.caps_kept = (session, got, time.monotonic())
         return got
     except (OSError, RuntimeError) as exc:
@@ -686,6 +724,10 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
     @table.get(P + "/api/media/sync")
     async def _media_sync(_req):
         return web.json_response(await off(backend.media_where))
+
+    @table.post(P + "/api/media/sync/run")
+    async def _media_sync_run(_req):
+        return web.json_response(await off(backend.media_sync_run))
 
     @table.post(P + "/api/backend/search")
     async def _search(_req):
