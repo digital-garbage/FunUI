@@ -239,7 +239,7 @@ MISSES = 3                                  # missed checks in a row before the 
 NO_BACKEND = "No backend is connected. FunUI looked on this computer and for the last remote one; connect one in Settings."
 
 
-def _caps(backend: Backend) -> dict:
+def _caps(backend: Backend, fresh: bool = False) -> dict:
     session = backend.session
     backend.caps_error = ""
     if session is None or session.conn is None:
@@ -247,6 +247,13 @@ def _caps(backend: Backend) -> dict:
     import time
     kept = getattr(backend, "caps_kept", None)          # (session, caps, when): the last good answer of this connection
     have = kept[1] if kept and kept[0] is session else None
+    if have is not None and fresh and time.monotonic() - kept[2] > 3.0:
+        try:                                             # asked for the files right now (a menu was opened): wait for the backend's own answer
+            got = session.conn.capabilities(timeout=8.0)
+            backend.caps_kept = (session, got, time.monotonic())
+            return got
+        except (OSError, RuntimeError):
+            return have
     if have is not None:
         if time.monotonic() - kept[2] > 3.0 and not getattr(backend, "caps_refreshing", False):
             backend.caps_refreshing = True                # stale-while-revalidate: the page gets the last answer now, the new one lands for the next call
@@ -274,13 +281,13 @@ def session_json(backend, path):
     return backend.session.conn._json("GET", path)
 
 
-def _editor_caps(backend: Backend) -> dict:
+def _editor_caps(backend: Backend, fresh: bool = False) -> dict:
     """What the editor works from: the client's own declarations (models, features, their settings and defaults), with the connected backend's
     answer laid over them (the files it holds, what it can run, hardware). `live` says whether the backend answered. The editor never
     waits for a backend to edit a plain setting; only what depends on its files or add-ons reads them from `models` and the rest of its answer."""
     from . import catalog
     mine = {"families": dict(catalog.family_decls()), "modules": sorted(catalog.module_decls()), "models": []}
-    got = _caps(backend)
+    got = _caps(backend, fresh)
     if not got:
         return {**mine, "live": False}
     return {**mine, **got, "families": {**mine["families"], **(got.get("families") or {})}, "live": True}
@@ -759,7 +766,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
     async def _modules(_req):
         """Which feature modules this app has: the ones the connected backend offers (under the names the screens know them by)
         and the preview tools this client serves itself. A screen whose module is absent stays hidden."""
-        return web.json_response(stations.ui_manifest(_editor_caps(backend), local=("render", "refsheet", "interpolate", "training_lora")))
+        return web.json_response(stations.ui_manifest(_editor_caps(backend, fresh=_req.query.get("fresh") == "1"), local=("render", "refsheet", "interpolate", "training_lora")))
 
     @modcalls.route("*", P + "/api/m/{module}/{tail:.*}")
     async def _module_call(req):
