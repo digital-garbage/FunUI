@@ -28,7 +28,7 @@ SETTINGS = {
               "hint": "Without the adapter every chunk runs the sampler's whole step count, so a clip costs chunks times that. 0 keeps the sampler's count; a lower number (8 to 12) is much faster. The adapter always uses 4.", "when": _ON},
     "anchor": {"type": "bool", "default": True, "label": "Keep the first frame in view",
                "hint": "Once the first chunk is out of view, its first frame stays as a reference, so the look does not drift.", "when": _ON},
-    "adapter": {"type": "model", "kind": "spark_adapter", "default": "", "label": "SparkStreamer adapter file",
+    "adapter": {"type": "model", "kind": "spark_adapter", "default": "", "optional": True, "label": "SparkStreamer adapter file",
                 "hint": "Alibaba's SparkStreamer-H3 adapter (adapter.pt, in the loras or spark folder). It makes each chunk in 4 steps and wants the last 5 chunks in view. A base other than MiniMax-H3 as it was trained is untested.", "when": _ON},
     "camera": {"type": "enum", "options": [{"value": v, "label": v.capitalize()} for v in ("static", "pan", "dolly", "orbit")], "default": "static", "label": "Camera move",
                "hint": "Experimental, adapter only. The adapter was trained with camera poses; this gives it a simple move to follow. Static leaves the camera out.", "when": _ON},
