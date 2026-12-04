@@ -95,7 +95,7 @@ def test_without_an_adapter_the_module_only_asks_for_chunks(tmp_path):
     model = tiny_h3(blocks=2)
     run = ModuleRun("streaming", {"enabled": True, "history": 3, "every": 2}, RunHooks(), ctx_for(None), model=model)
     server.sample(run)
-    assert run.values["streaming"] == {"history": 3, "anchor": True, "every": 2, "camera": None} and "stepper_wrap" not in run.values
+    assert run.values["streaming"] == {"timed": [], "history": 3, "anchor": True, "every": 2, "camera": None, "cache": None} and "stepper_wrap" not in run.values
     with pytest.raises(ValueError, match="1 to 5"):
         server.sample(ModuleRun("streaming", {"history": 9}, RunHooks(), ctx_for(None), model=model))
 
@@ -135,3 +135,24 @@ def test_steps_per_chunk_without_the_adapter_thin_the_schedule_and_zero_keeps_it
         server.sample(run)
         got = hooks.schedule(base)
         assert len(got) - 1 == expect and float(got[0]) == 1.0 and float(got[-1]) == 0.0
+
+
+def test_the_cache_with_the_adapter_commits_then_steps_on_the_new_chunk_only(tmp_path):
+    model = tiny_h3(blocks=2)
+    path = tiny_adapter(model, tmp_path / "adapter.pt")
+    hooks = RunHooks()
+    run = ModuleRun("streaming", {"enabled": True, "adapter": "x"}, hooks, ctx_for(path), model=model)
+    server.sample(run)
+    cache = run.values["streaming"]["cache"]
+    assert cache is not None, "auto means on with the adapter"
+    v0, a0 = chunk(model, hooks, run.values)
+    cache.capturing = True
+    chunk(model, hooks, run.values, [{"index": -17, "latent": v0, "audio_latent": a0}])
+    cache.capturing = False
+    assert cache.blocks and cache.bytes() > 0
+    cache.live = True
+    video, audio = chunk(model, hooks, run.values)
+    assert torch.isfinite(video).all() and torch.isfinite(audio).all()
+    off = ModuleRun("streaming", {"enabled": True, "adapter": "x", "cache": "off"}, RunHooks(), ctx_for(path), model=model)
+    server.sample(off)
+    assert off.values["streaming"]["cache"] is None

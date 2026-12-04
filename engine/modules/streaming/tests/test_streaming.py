@@ -31,11 +31,11 @@ class Fake:
     def parts(self):
         return {}
 
-    def encode(self, prompt, precision="fp32", images=()):
-        return None
+    def encode(self, prompt, precision="fp32", images=(), **kw):
+        return "enc:" + prompt
 
     def denoise(self, cond, shapes, seed, sigmas, stepper, hooks, device, wrap=None, state=None, run_hooks=None, keyframes=None, **kw):
-        Fake.seen.append({"shapes": [tuple(s) for s in shapes], "seed": seed, "refs": kw.get("refs"), "blocks": [(k["index"], k["latent"].shape[2], k.get("audio_latent") is not None) for k in (keyframes or [])]})
+        Fake.seen.append({"cond": cond, "shapes": [tuple(s) for s in shapes], "seed": seed, "refs": kw.get("refs"), "blocks": [(k["index"], k["latent"].shape[2], k.get("audio_latent") is not None) for k in (keyframes or [])]})
         g = torch.Generator().manual_seed(seed)
         return torch.randn(shapes[0], generator=g), torch.randn(shapes[1], generator=g)
 
@@ -202,3 +202,30 @@ def test_a_soft_stop_keeps_the_finished_chunks_and_a_hard_stop_keeps_nothing(mon
                 server.run(manifest(51), ctx)
             assert not [1 for k, _ in saved if k == "video/mp4"]
         monkeypatch.setattr(Fake, "denoise", real)
+
+
+def test_timed_prompts_reach_the_chunks_that_start_after_them(monkeypatch):
+    Ctx, pushed, saved = setup(monkeypatch, extra={"streaming": {"history": 2, "anchor": True, "every": 1, "timed": [(0.8, "later"), (1.5, "last")]}})
+    server.run(manifest(85), Ctx())
+    assert [s["cond"] for s in Fake.seen] == ["enc:p", "enc:p", "enc:later", "enc:last", "enc:last"], Fake.seen
+    assert [n for k, n in saved if k == "note" and "the prompt is" in n] == ["Streaming: from 0.8 s the prompt is: later", "Streaming: from 1.5 s the prompt is: last"]
+
+
+def test_timed_prompts_are_read_and_checked():
+    assert stream.parse_timed("30: b\n1:30: c\n\n5s: a") == [(5.0, "a"), (30.0, "b"), (90.0, "c")]
+    with pytest.raises(ValueError, match="line 2"):
+        stream.parse_timed("30: b\nnonsense")
+    assert [stream.prompt_at([(5.0, "a"), (30.0, "b")], t) for t in (0, 4.9, 5, 29.9, 30, 99)] == [-1, -1, 0, 0, 1, 1]
+
+
+def test_with_the_cache_each_chunk_leaves_the_history_out_and_one_commit_follows_each_finished_chunk(monkeypatch):
+    from engine.models.h3.spark.cache import HistoryCache
+    cache = HistoryCache()
+    cache.blocks[0] = (torch.zeros(1, 1, 1, 1), torch.zeros(1, 1, 1, 1))
+    Ctx, pushed, saved = setup(monkeypatch, extra={"streaming": {"history": 2, "anchor": True, "every": 1, "cache": cache}})
+    server.run(manifest(40), Ctx())
+    steps = [s["blocks"] for s in Fake.seen]
+    # chunk 0, commit for chunk 1, chunk 1, commit for chunk 2, chunk 2
+    assert steps == [[], [(-17, 5, True)], [], [(-34, 5, True), (-17, 5, True)], []]
+    assert not cache.blocks and not cache.live and not cache.capturing, "the cache is emptied when the run ends"
+    assert any("a chunk on average" in n for k, n in saved if k == "note")

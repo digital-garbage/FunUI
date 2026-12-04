@@ -648,7 +648,8 @@ def _run(manifest, ctx) -> dict:
         return stream.run(stream.Env(
             ctx=ctx, model=model, names=names, cond=cond, shapes=shapes, sigmas=sigmas, stepper=steppers.STEPPERS[settings["sampler"]], hooks=hooks,
             before=before, after=after, offset=offset, total_steps=total_steps, keyframes=keyframes, refs=refs, refs_first=refs_first,
-            sample_values=sample_values, seed=manifest["seed"], length=length, fps=FPS, config=streaming))
+            sample_values=sample_values, seed=manifest["seed"], length=length, fps=FPS, config=streaming,
+            encode=lambda text: _encode_timed(ctx, model, names, text, precision, images_in, ref_items)))
     _say(ctx, f"sampling {hooks.state.steps} steps at {width}x{height}, {length} frames")
     with ctx.memory.use(names["h3.dit"], working_bytes=denoise_working(shapes)):
         video, audio = model.denoise(cond, shapes, manifest["seed"], sigmas, steppers.STEPPERS[settings["sampler"]],
@@ -694,6 +695,11 @@ def _run(manifest, ctx) -> dict:
     audio_sha = ctx.save(wav, "audio/wav")                        # kept even if the video cannot be written
     video = mp4_bytes(pictures, wav, fps, ctx.job_id, **({"encode": station["encode"], "note": lambda t: ctx.note("Save", t)} if station.get("encode") else {}))
     return {"video": [ctx.save(video, "video/mp4")]}                 # the sound is inside the video; the separate file stays in the store only
+
+
+def _encode_timed(ctx, model, names, text, precision, images, ref_items):
+    with ctx.memory.use(names["h3.text"], working_bytes=TEXT_WORKING):
+        return model.encode(text, precision, images=images, **({"ref_items": ref_items} if ref_items else {}))
 
 
 def _pictures(manifest, ctx, width: int, height: int) -> list:

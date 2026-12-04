@@ -113,8 +113,10 @@ class Rola:
         layout = info.get("layout")
         rope = info.get("rope")
         decode = info.get("camera_decode")
+        extra = info.get("extra_kv")                            # the stored keys and values of finished chunks: every query sees them
+        ka, va_ = (torch.cat([k, extra[0]], dim=2), torch.cat([v, extra[1]], dim=2)) if extra is not None else (k, v)
         if w is None or layout is None or rope is None:
-            out = F.scaled_dot_product_attention(q, k, v)
+            out = F.scaled_dot_product_attention(q, ka, va_)
             return decode(out) if decode is not None else out
         va, vb, _ = next(s for s in layout.segments if s[2] == "video")
         _, _, lat_h, lat_w, _ = layout.signature
@@ -122,18 +124,20 @@ class Rola:
         dense_rows = self.dense_chunks * chunk_rows
         first = math.ceil(dense_rows / self.block)
         if first * self.block >= vb - va:
-            out = F.scaled_dot_product_attention(q, k, v)
+            out = F.scaled_dot_product_attention(q, ka, va_)
             return decode(out) if decode is not None else out
         out = torch.empty_like(q)
         cut = va + first * self.block                       # the rows from here on are answered by RoLA
-        out[:, :, :cut] = F.scaled_dot_product_attention(q[:, :, :cut], k, v)
+        out[:, :, :cut] = F.scaled_dot_product_attention(q[:, :, :cut], ka, va_)
         h = q.shape[1]
         fixed_k, fixed_v = k[0, :, :va], v[0, :, :va]
+        if extra is not None:
+            fixed_k, fixed_v = torch.cat([fixed_k, extra[0][0]], dim=1), torch.cat([fixed_v, extra[1][0]], dim=1)
         sparse = sparse_rows(q[0, :, va:vb], k[0, :, va:vb], v[0, :, va:vb], fixed_k, fixed_v, first,
                              self.block, self.ratio)
         out[:, :, cut:vb] = sparse[None]
         if vb < q.shape[2]:
-            out[:, :, vb:] = F.scaled_dot_product_attention(q[:, :, vb:], k, v)
+            out[:, :, vb:] = F.scaled_dot_product_attention(q[:, :, vb:], ka, va_)
         if decode is not None:                                  # the softmax part ran under the camera encoding: map it back before the low-rank part is added
             out = decode(out)
         rq, rk, rv = info.get("raw_qkv", (q, k, v))              # the low-rank part reads the queries and keys as they were before the camera
