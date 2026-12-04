@@ -217,6 +217,8 @@ class Library:
         """Hash every file not hashed yet (run in the background, so listings gain names over time)."""
         with self._lock:
             files = [f for f in self.files.values() if f.sha256 is None]
+        big = ("checkpoint", "denoiser", "text_encoder", "vae")
+        files.sort(key=lambda f: (f.kind in big, f.size))              # what a picker waits on (adapters, LoRAs, small files) is named before the big checkpoints
         for f in files:
             if stop is not None and stop.is_set():
                 return

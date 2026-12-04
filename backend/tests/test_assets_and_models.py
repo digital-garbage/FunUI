@@ -201,3 +201,17 @@ def test_a_torch_adapter_is_listed_as_a_spark_adapter_and_never_as_a_lora(tmp_pa
     lib = Library(tmp_path / "models", tmp_path / "state", guess_comfy=False)
     got = {f.name: f.kind for f in lib.scan()}
     assert got == {"adapter.pt": "spark_adapter", "second.pt": "spark_adapter", "plain.safetensors": "lora"}
+
+
+def test_small_pickable_files_are_hashed_before_the_big_checkpoints(tmp_path):
+    from backend.model_files import Library
+    (tmp_path / "models" / "checkpoints").mkdir(parents=True)
+    (tmp_path / "models" / "spark").mkdir(parents=True)
+    (tmp_path / "models" / "checkpoints" / "base.safetensors").write_bytes(b"x" * 100)
+    (tmp_path / "models" / "spark" / "adapter.pt").write_bytes(b"y" * 500)
+    lib = Library(tmp_path / "models", tmp_path / "state", guess_comfy=False)
+    lib.scan()
+    order = []
+    lib.hash = lambda f: order.append(f.path.name)
+    lib.hash_all()
+    assert order == ["adapter.pt", "base.safetensors"]
