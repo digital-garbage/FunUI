@@ -237,3 +237,16 @@ def test_settings_are_fully_resolved_in_the_manifest():
                                                   "options": [{"value": "a", "label": "A"}, {"value": "b", "label": "B"}]}})
     plan = compile_plan(project(settings={"x": {"mode": "b"}}), [m], MODELS, server(["x"]))
     assert plan.manifest["settings"]["x"] == {"amount": 0.5, "mode": "b"}
+
+
+def _with_file(optional):
+    spec = {"type": "model", "kind": "lora", "default": "", "label": "F", **({"optional": True} if optional else {})}
+    return module("x", mount="m", switch="enabled",
+                  settings={"enabled": {"type": "bool", "default": True, "label": "On"}, "file": spec})
+
+
+def test_a_module_whose_file_is_optional_runs_without_one_and_a_required_one_does_not():
+    plan = compile_plan(project(), [_with_file(True)], MODELS, server(["x"]))
+    assert "x" in plan.manifest["settings"] and not [i for i in plan.inactive if i[0] == "x"]
+    plan = compile_plan(project(), [_with_file(False)], MODELS, server(["x"]))
+    assert ("x", "no file picked") in plan.inactive

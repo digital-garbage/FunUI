@@ -86,7 +86,7 @@ export const api = {
     if (!res.ok) throw new Error(why(res, await res.json().catch(() => null)));
     return res.blob();
   },
-  describeNodes: (classes) => call("GET", `/api/nodes?classes=${encodeURIComponent(classes.join(","))}`),
+  describeNodes: (classes, fresh) => call("GET", `/api/nodes?classes=${encodeURIComponent(classes.join(","))}${fresh ? "&fresh=1" : ""}`),
   system: () => call("GET", "/api/system"),
   storyMarkers: () => call("GET", "/api/story/markers"),
   saveStoryMarkers: (markers) => call("POST", "/api/story/markers", { markers }),

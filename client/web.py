@@ -604,7 +604,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
 
     @table.get(P + "/api/nodes")
     async def _nodes(req):
-        caps = await off(_editor_caps, backend)
+        caps = await off(_editor_caps, backend, req.query.get("fresh") == "1")
         family = req.query.get("family") or (stations.default_family(caps) if caps else None)
         wanted = [n.strip() for n in (req.query.get("classes") or "").split(",") if n.strip()][:200]
         return web.json_response({"nodes": {n: stations.describe(n, caps, family) for n in wanted}})

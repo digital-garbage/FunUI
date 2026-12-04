@@ -508,6 +508,21 @@ def test_the_last_capabilities_answer_is_served_while_a_slow_backend_is_asked_ag
     assert web._caps(backend) == {"modules": ["sla"]}                          # a failed look does not lose it
 
 
+def test_a_menu_that_opens_asks_the_backend_for_its_files_now():
+    import types
+    from client import web
+    state = {"files": ["a"]}
+
+    class Conn:
+        def capabilities(self, timeout=None):
+            return {"models": list(state["files"])}
+    backend = types.SimpleNamespace(session=types.SimpleNamespace(conn=Conn()), caps_error="")
+    assert web._caps(backend) == {"models": ["a"]}
+    state["files"] = ["a", "adapter"]
+    backend.caps_kept = (backend.session, backend.caps_kept[1], 0.0)          # old answer
+    assert web._caps(backend, fresh=True) == {"models": ["a", "adapter"]}      # waited for, not served stale
+
+
 def test_with_no_backend_the_editor_still_builds_the_stations_and_keeps_every_setting_it_is_given():
     import asyncio
     from aiohttp.test_utils import TestClient, TestServer
