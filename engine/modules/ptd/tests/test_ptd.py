@@ -107,14 +107,11 @@ def test_the_sound_and_picture_shifts_follow_the_shared_clock(tmp_path):
     assert own.audio_shift == pytest.approx(schedule.native_audio_shift(0.667))        # the last hop's
 
 
-def test_a_second_pass_is_refused_and_a_missing_file_is_asked_for(tmp_path):
+def test_a_missing_file_is_asked_for(tmp_path):
     model = tiny_h3(blocks=2)
     hooks = RunHooks()
     run = ModuleRun("ptd", {"adapter": "x"}, hooks, ctx_for(epfl_file(tmp_path, model)), model=model)
     server.sample(run)
-    hooks.state.later_pass = True
-    with pytest.raises(ValueError, match="one pass"):
-        forward(model, hooks, run.values)
     with pytest.raises(ValueError, match="no adapter"):
         server.sample(ModuleRun("ptd", {"adapter": ""}, RunHooks(), ctx_for(None), model=model))
 

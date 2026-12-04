@@ -103,8 +103,6 @@ def sample(run) -> None:
     run.hooks.text_edits.append(lambda embeds: embeds)        # the prompt goes through the refiner at every call, so each hop's refiner experts run
 
     def model_call(call, x, sigma, *rest):
-        if state.later_pass:
-            raise ValueError("PTD runs one pass from noise: switch the second pass off.")
         i = min(max(int(state.step), 0), adapter.hops - 1)
         hops.hop = i
         own.audio_shift = schedule.native_audio_shift(adapter.grid[i])

@@ -130,12 +130,6 @@ def test_stop_before_any_chunk_is_a_plain_cancel(monkeypatch):
         server.run(manifest(40), Ctx())
 
 
-def test_streaming_and_second_pass_are_refused_together(monkeypatch):
-    Ctx, *_ = setup(monkeypatch, extra={"streaming": {"history": 1}, "second_pass": {"resample": None, "steps": 1, "denoise": 0.5, "sampler": "euler", "schedule": "simple"}})
-    with pytest.raises(ValueError, match="cannot run together"):
-        server.run(manifest(40), Ctx())
-
-
 def test_the_real_model_reads_the_history_blocks_and_their_sound():
     from backend.hooks import RunHooks
     from backend.sampling import steppers

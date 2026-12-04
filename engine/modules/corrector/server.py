@@ -60,7 +60,7 @@ def sample(run) -> None:
 
     def model_call(call, x, sigma, *rest):
         out = call(x, sigma, *rest)
-        if state.probing or state.later_pass or seen["off"]:
+        if state.probing or seen["off"]:
             return out
         text = run.values.get("prompt")
         nxt = interval(sigma, state.sigmas)
