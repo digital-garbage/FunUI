@@ -140,10 +140,11 @@ class JobContext:
     def briefing(self, question) -> None:
         self.control.briefing(question)
 
-    def partial(self, data: bytes, kind: str, frames: int, total: int) -> str:
-        """A longer version of a result the run is still making: stored, announced to the app, the shorter one dropped."""
+    def partial(self, data: bytes, kind: str, frames: int, total: int, part: bool = False) -> str:
+        """More of a result the run is still making, stored and announced to the app. A longer version replaces the shorter one (which is
+        dropped); a part is one more piece of the whole, kept until the run ends, and the app joins the pieces."""
         sha = self.assets.put(data, kind)
-        older = self.control.partial(kind, sha, frames, total)
+        older = self.control.partial(kind, sha, frames, total, part=part)
         if older:
             self.assets.discard(older)
         return sha
@@ -185,12 +186,16 @@ class Runner:
         return out
 
     def __call__(self, job: Job, control: RunControl) -> Dict[str, List[str]]:
+        results = None
         try:
-            return self._call(job, control)
+            results = self._call(job, control)
+            return results
         finally:
-            older = (job.partial or {}).get("sha")          # a growing result's last version: the finished job holds the whole one (or none)
-            if older:
-                self.assets.discard(older)
+            held = job.partial or {}
+            kept = {sha for shas in (results or {}).values() for sha in shas}        # the parts of a video the app joins itself are the result
+            for older in [held.get("sha"), *(held.get("parts") or [])]:         # a growing result's last version and its parts: the finished job holds the whole one (or none)
+                if older and older not in kept:
+                    self.assets.discard(older)
 
     def _call(self, job: Job, control: RunControl) -> Dict[str, List[str]]:
         manifest = job.manifest

@@ -29,18 +29,26 @@ class LiveVideo:
         self.dir = tempfile.TemporaryDirectory(prefix="funui-live-")
         self.segments = []
         self.frames = 0
+        self.sent = 0                     # segments already given out by part()
         self.pending = []                 # segments still being encoded: the encoder runs beside the next chunk's steps
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="funui-live")
 
-    def add(self, pictures: torch.Tensor) -> None:
-        """Append frames ([n, H, W, 3], 0..1)."""
+    def add(self, pictures: torch.Tensor, wav: bytes = b"") -> None:
+        """Append frames ([n, H, W, 3], 0..1), with their own sound (a wave file's bytes) when it is given, so a part can be played on its own."""
         from . import server
         n, h, w, _ = pictures.shape
         if n == 0:
             return
         target = Path(self.dir.name) / f"seg{len(self.segments):05d}.mp4"
-        cmd = [server.ffmpeg_path(), "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
-               "-r", str(self.fps), "-i", "-", *self.video_args, "-an", str(target)]
+        sound = target.with_suffix(".wav")
+        if wav:
+            sound.write_bytes(wav)
+            cmd = [server.ffmpeg_path(), "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
+                   "-r", str(self.fps), "-i", "-", "-i", str(sound), "-map", "0:v", "-map", "1:a", *self.video_args,
+                   "-c:a", "aac", "-b:a", "192k", "-af", "apad", "-t", f"{n / self.fps:.5f}", str(target)]
+        else:
+            cmd = [server.ffmpeg_path(), "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
+                   "-r", str(self.fps), "-i", "-", *self.video_args, "-an", str(target)]
         pictures = pictures.detach().cpu()
 
         def encode():
@@ -51,6 +59,28 @@ class LiveVideo:
         self.pending.append(self.pool.submit(encode))
         self.segments.append(target)
         self.frames += n
+
+    def part(self) -> bytes:
+        """The segments added since the last part, joined as they are (no re-encoding) into one small MP4 with their sound. The app
+        joins the parts on its own computer."""
+        from . import server
+        self.wait()
+        fresh = self.segments[self.sent:]
+        if not fresh:
+            return b""
+        root = Path(self.dir.name)
+        listing = root / f"part{self.sent}.txt"
+        listing.write_text("".join(f"file '{p.name}'\n" for p in fresh))
+        out = root / f"part{self.sent}.mp4"
+        cmd = [server.ffmpeg_path(), "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy",
+               "-movflags", "+faststart", str(out)]
+        done = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=root, preexec_fn=_gently)
+        if done.returncode != 0 or not out.is_file():
+            raise ValueError("ffmpeg could not join a part of the growing video: " + done.stderr.decode(errors="replace")[-400:])
+        self.sent = len(self.segments)
+        data = out.read_bytes()
+        out.unlink(missing_ok=True)
+        return data
 
     def wait(self) -> None:
         """Every segment added so far is encoded (an encoder failure is raised here)."""
