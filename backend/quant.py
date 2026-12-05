@@ -218,6 +218,41 @@ class Int8RotLinear(nn.Module):
             _turn_off("int8_linear", f"{type(exc).__name__}: {exc}")
             return None
 
+    _unmerged = None                            # (weight, weight_scale, draft, merged weight) while low-rank changes are folded in
+
+    def merge_low_rank(self, changes, device=None) -> None:
+        """Fold low-rank changes ([(down [r, in], up [out or rows, r] with its strength in it, rows or None)]) into the int8 weight (and the fp4
+        draft, which is made again from the result), so the layer needs no extra work per call. The int8 rounding is done again, so the
+        result is close to riding the changes beside the layer, not identical. `restore_merge` puts the earlier weights back."""
+        w = self.dequantized(device)
+        for down, up, rows in changes:
+            delta = up.to(w.device, torch.float32) @ down.to(w.device, torch.float32)
+            if rows is None:
+                w += delta
+            else:
+                w[rows[0]:rows[0] + rows[1]] += delta
+        o, i = w.shape
+        if self.group:
+            w = (w.reshape(o, i // self.group, self.group) @ hadamard(self.group, w.device, torch.float32)).reshape(o, i)
+        scale = (w.abs().amax(dim=1, keepdim=True) / 127.0).clamp(min=1e-30)
+        q = (w / scale).round_().clamp_(-128.0, 127.0).to(torch.int8)
+        del w
+        if self._unmerged is None:
+            first = (self.weight, self.weight_scale, self.draft)
+        else:
+            first = self._unmerged[:3]
+        self.weight, self.weight_scale = q.to(self.weight.device), scale.to(self.weight_scale.device)
+        self._unmerged = (*first, self.weight)
+        if first[2] is not None:
+            self.draft = None
+            self.add_fp4_draft(device)
+
+    def restore_merge(self) -> None:
+        """The weights as they were before `merge_low_rank` (nothing to do when the memory manager already put its own copies back)."""
+        kept, self._unmerged = self._unmerged, None
+        if kept is not None and self.weight is kept[3]:
+            self.weight, self.weight_scale, self.draft = kept[:3]
+
     def dequantized(self, device=None) -> torch.Tensor:
         """The weight in the original basis (for checks and conversions; the forward never builds it), worked out on `device`."""
         r = self.weight.to(device).float() * self.weight_scale.to(device).float()

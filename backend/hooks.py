@@ -59,6 +59,8 @@ class RunHooks:
         self.state = RunState()
         self.text_edits: List[Callable] = []                 # fn(embeds [1, S, C]) -> embeds: changes the words the model reads, each model call
         self.additions = WeightAdditions()
+        self.merged: List[torch.nn.Module] = []
+        self.merges: Dict[torch.nn.Module, List["Addition"]] = {}     # changes that may be folded into an int8 layer's weights while the model runs
 
     # --- registering ---------------------------------------------------------------------------------------
     def add(self, point: str, fn: Callable, block: Optional[int] = None) -> None:
@@ -106,8 +108,29 @@ class RunHooks:
     def wrap_block(self, i: int, inner: Callable) -> Callable:
         return _chain(list(self.blocks.get(None, ())) + list(self.blocks.get(i, ())), inner, i)
 
+    def merge_in(self, device, room: bool = True) -> int:
+        """Fold the pending changes into their layers' weights (how many layers); where `room` is False (the model is only partly on the card) they
+        ride beside the layers as before. Call `merge_out` when the sampling is over."""
+        pending, self.merges = self.merges, {}
+        done = 0
+        for layer, items in pending.items():
+            if room and hasattr(layer, "merge_low_rank"):
+                layer.merge_low_rank([(a.down, a.up * a.scale, a.rows) for a in items], device)
+                self.merged.append(layer)
+                done += 1
+            else:
+                for a in items:
+                    self.additions.add(layer, a)
+        return done
+
+    def merge_out(self) -> None:
+        for layer in self.merged:
+            layer.restore_merge()
+        self.merged.clear()
+
     def close(self) -> None:
         """The end of the run: every hook and every weight addition is gone."""
+        self.merge_out()
         self.additions.detach()
         self.points.clear()
         self.blocks.clear()

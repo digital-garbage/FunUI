@@ -34,6 +34,8 @@ def _slot(n):
 
 
 SETTINGS = {
+    "merge": {"type": "bool", "default": False, "label": "Merge into the weights",
+              "hint": "Folds the LoRAs into the int8 weights while the video is made, so sampling runs at full speed. Takes a few seconds, and the weights are rounded again, so the look can shift slightly. Only int8 weights; other layers use the normal way. Not for LoRAs set to First or Second."},
     "count": {"type": "enum", "default": 1, "label": "How many",
               "options": [{"value": n, "label": str(n)} for n in range(1, MAX + 1)]},
 }
