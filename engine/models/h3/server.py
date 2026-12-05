@@ -749,7 +749,7 @@ def _run(manifest, ctx) -> dict:
     with ctx.memory.use(names["h3.dit"], working_bytes=denoise_working(shapes)):
         if hooks.merges:
             began = time.perf_counter()
-            folded = hooks.merge_in(ctx.device, room=ctx.memory.parts[names["h3.dit"]].streamer is None, state=state)
+            folded = hooks.merge_in(ctx.device, room=ctx.memory.parts[names["h3.dit"]].streamer is None, state=state, part=ctx.memory.parts[names["h3.dit"]])
             if folded < 0:
                 _say(ctx, f"LoRA merge from the last run kept ({-folded} layers)")
             elif folded:
