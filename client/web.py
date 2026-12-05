@@ -213,6 +213,9 @@ class Backend:
                     "last": find.describe(last) if last else ""}
 
 
+# Screens this client answers itself, listed by /api/modules beside the backend's modules (a screen whose module is absent stays hidden).
+LOCAL_SCREENS = ("render", "refsheet", "interpolate", "training_lora", "taste")
+
 def _remote_from(body: dict) -> dict:
     kind = body.get("kind")
     if kind == "ssh":
@@ -766,7 +769,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
     async def _modules(_req):
         """Which feature modules this app has: the ones the connected backend offers (under the names the screens know them by)
         and the preview tools this client serves itself. A screen whose module is absent stays hidden."""
-        return web.json_response(stations.ui_manifest(_editor_caps(backend, fresh=_req.query.get("fresh") == "1"), local=("render", "refsheet", "interpolate", "training_lora")))
+        return web.json_response(stations.ui_manifest(_editor_caps(backend, fresh=_req.query.get("fresh") == "1"), local=LOCAL_SCREENS))
 
     @modcalls.route("*", P + "/api/m/{module}/{tail:.*}")
     async def _module_call(req):

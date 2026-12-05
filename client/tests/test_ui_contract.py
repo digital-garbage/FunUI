@@ -45,3 +45,13 @@ def test_every_screen_call_has_an_answer_or_is_on_the_list():
         if gone:
             missing[mid] = gone
     assert missing == NOT_YET
+
+
+def test_client_served_screens_are_listed():
+    """A screen the client answers itself and no backend module provides (the Taste page: keys and Clear saved ratings) must be
+    listed by /api/modules, or the settings page hides it."""
+    from client import web
+    import engine.modules as mods
+    from pathlib import Path
+    engine = {p.name for p in Path(mods.__file__).parent.iterdir() if p.is_dir()}
+    assert {m for m in LOCAL if m not in engine} <= set(web.LOCAL_SCREENS)
