@@ -84,3 +84,16 @@ test("an install holds Generate with the reason, keeps holding while the backend
   assert.deepEqual(failed, ["Fake could not be installed: no match"]);
   w.stop();
 });
+
+test("Update says an update is available when only the backend runs older code", async () => {
+  const { createMaintenance } = await import("./maintenance.js");
+  const gs = { ok: true, branch: "milestone", behind: 0, dirty: false };
+  const m = createMaintenance({ api: { gitFull: async () => gs, gitBackend: async () => ({ behind: true, say: "The backend runs older code than this app." }) }, flush: async () => {} });
+  const h = await m.hints();
+  assert.match(h.update, /^Update available for the backend: The backend runs older code/);
+  assert.equal(h.backendBehind, true);
+  const same = createMaintenance({ api: { gitFull: async () => gs, gitBackend: async () => ({ behind: false, say: "" }) }, flush: async () => {} });
+  assert.equal((await same.hints()).update, "origin/milestone up to date");
+  const both = createMaintenance({ api: { gitFull: async () => ({ ...gs, behind: 2 }), gitBackend: async () => ({ behind: true, say: "x." }) }, flush: async () => {} });
+  assert.match((await both.hints()).update, /^2 commit\(s\) behind origin\/milestone · Update available for the backend: x\.$/);
+});

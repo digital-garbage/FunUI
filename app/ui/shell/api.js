@@ -242,6 +242,7 @@ export const api = {
   torchSwap: () => call("POST", "/api/torch/cuda13"),
   torchSwapState: () => call("GET", "/api/torch/cuda13"),
   gitFull: () => call("GET", "/api/git/status"),
+  gitBackend: () => call("GET", "/api/git/backend"),
   gitStatus: () => call("GET", "/api/git/status?remote=0"),
   media: () => call("GET", "/api/media"),
   mediaSyncRun: () => call("POST", "/api/media/sync/run"),
