@@ -382,7 +382,7 @@ class Server:
     async def readiness(self, request):
         """Real checks of this machine (ffmpeg and its encoders, torch and the GPU, packages, add-ons), run now."""
         from . import readiness
-        return web.json_response({"rows": await asyncio.to_thread(readiness.collect)})
+        return web.json_response({"rows": await asyncio.to_thread(readiness.collect, request.query.get("speed") == "1")})
 
     async def models_rescan(self, request):
         await asyncio.to_thread(self.library.scan)

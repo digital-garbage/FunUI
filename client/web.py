@@ -571,6 +571,11 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
             return {"level": level, "text": text}
         if backend.session is None:
             return web.json_response({"rows": [row("warn", NO_BACKEND)]})
+        if _req.query.get("speed") == "1":              # the card's own timing: the backend's rows alone
+            try:
+                return web.json_response(await off(lambda: session_json(backend, "/api/readiness?speed=1")))
+            except Exception as exc:  # noqa: BLE001
+                return web.json_response({"rows": [row("warn", f"The backend could not time its card: {exc}")]})
         caps = await off(_caps, backend)
         if not caps:
             why = backend.caps_error or "no answer"

@@ -29,7 +29,60 @@ def _encode_test(ffmpeg: str, encoder: str):
     return code == 0, " | ".join(l.strip() for l in said.splitlines() if l.strip())[-500:]
 
 
-def collect() -> List[dict]:
+def _timed(fn, runs: int = 3) -> float:
+    """Milliseconds a call takes on the card (best of `runs`, after one warm-up), the work finished before the clock stops."""
+    import time
+    import torch
+    fn()
+    torch.cuda.synchronize()
+    best = 1e30
+    for _ in range(runs):
+        began = time.perf_counter()
+        fn()
+        torch.cuda.synchronize()
+        best = min(best, time.perf_counter() - began)
+    return best * 1000.0
+
+
+def kernel_speed() -> List[dict]:
+    """How fast the card does the three things a sampling step is made of, on this torch build: an int8 matmul, a bf16 matmul and attention,
+    at the token counts of a short and a long clip. Run on request (it takes a few seconds and uses a few GB of the card): the same table on two
+    torch builds says whether the build or the clip is what changed."""
+    import torch
+    rows: List[dict] = []
+    if not torch.cuda.is_available():
+        return [_row("warn", "There is no graphics card to time.")]
+    free, _total = torch.cuda.mem_get_info()
+    if free < 14 << 30:
+        return [_row("warn", f"Only {free / 2**30:.0f} GB of the card is free: the timing needs about 14 GB. Stop what is using it and try again.")]
+    rows.append(_row("ok", f"Timing on {torch.cuda.get_device_name(0)}, torch {torch.__version__} (CUDA {torch.version.cuda})."))
+    k = n = 7168
+    heads, dim = 56, 128
+    for tokens in (20000, 60000, 120000):
+        try:
+            a8 = torch.randint(-100, 100, (tokens, k), dtype=torch.int8, device="cuda")
+            b8 = torch.randint(-100, 100, (k, n), dtype=torch.int8, device="cuda")
+            ms = _timed(lambda: torch._int_mm(a8, b8))
+            rows.append(_row("ok", f"{tokens} tokens, int8 matmul: {ms:.1f} ms ({2 * tokens * k * n / ms / 1e9:.0f} TOPS)"))
+            del a8, b8
+            a16 = torch.randn(tokens, k, dtype=torch.bfloat16, device="cuda")
+            b16 = torch.randn(k, n, dtype=torch.bfloat16, device="cuda")
+            ms = _timed(lambda: a16 @ b16)
+            rows.append(_row("ok", f"{tokens} tokens, bf16 matmul: {ms:.1f} ms ({2 * tokens * k * n / ms / 1e9:.0f} TFLOPS)"))
+            del a16, b16
+            q = torch.randn(1, heads, tokens, dim, dtype=torch.bfloat16, device="cuda")
+            ms = _timed(lambda: torch.nn.functional.scaled_dot_product_attention(q, q, q))
+            rows.append(_row("ok", f"{tokens} tokens, attention ({heads} heads): {ms:.0f} ms ({4 * heads * tokens * tokens * dim / ms / 1e9:.0f} TFLOPS)"))
+            del q
+        except Exception as exc:  # noqa: BLE001 -- a size that does not fit is a row, not a failure
+            rows.append(_row("warn", f"{tokens} tokens: {type(exc).__name__}: {str(exc)[:120]}"))
+        torch.cuda.empty_cache()
+    return rows
+
+
+def collect(speed: bool = False) -> List[dict]:
+    if speed:
+        return kernel_speed()
     rows: List[dict] = []
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:

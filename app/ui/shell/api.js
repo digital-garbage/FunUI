@@ -80,6 +80,7 @@ export const api = {
   pipelinePresets: () => call("GET", "/api/pipeline/presets"),
   setMediaSubject: (id, subject) => call("PATCH", `/api/media/${encodeURIComponent(id)}`, { subject }),
   readiness: () => call("GET", "/api/readiness"),
+  kernelSpeed: () => call("GET", "/api/readiness?speed=1"),
   /** The pipeline as a PNG (loaders, typed-in values, host torch/CUDA). -> a Blob. */
   async settingsCard(slots, projectName, theme) {
     const res = await fetch(`${BASE}/api/settings-card`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slots, project_name: projectName || null, theme: theme || "dark" }) });
