@@ -191,7 +191,7 @@ def run(env: Env) -> dict:
                     cache.live = True                              # the finished chunks are in the stored keys and values, not in the layout
                 else:
                     kfs += history_blocks(done, i, history, anchor, cf)
-                refs_here = env.refs and (i == 0 or mix is not None)      # Mix Forcing keeps the reference picture in every chunk
+                refs_here = env.refs and (i == 0 or mix is not None or bool(cfg.get("refs_each", True)))      # the reference picture stays in view of every chunk
                 env.offset[0] = i * steps
                 if cfg.get("camera") is not None:
                     cfg["camera"].origin = cf * i
