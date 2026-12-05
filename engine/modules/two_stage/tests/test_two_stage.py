@@ -149,3 +149,32 @@ def test_shrinking_reference_blocks_keeps_pictures_only_at_the_stage_size():
               {"kind": "audio", "sound": torch.zeros(1, 2, 10)}]
     out = references.shrink_blocks(blocks, 0.5)
     assert len(out) == 1 and out[0]["frames"].shape[1:3] == (64, 96) and (out[0]["latent_h"], out[0]["latent_w"]) == (4, 6)
+
+
+def test_the_fp4_draft_is_on_in_the_first_stage_only():
+    from backend import quant
+    from backend.hooks import RunHooks
+    m, hooks = h3_model(), RunHooks()
+    m.denoiser.fp4_draft = True
+    seen = []
+    hooks.add("step_before", lambda i, *a: seen.append(quant._DRAFT["on"]))
+    shapes = [torch.Size([1, 24, 2, 8, 12]), torch.Size([1, 32, 2, 5])]
+    cond = types.SimpleNamespace(embeds=torch.zeros(1, 4, 8), token_tags=torch.zeros(1, 4, dtype=torch.long))
+    m.denoise(cond, shapes, 1, torch.linspace(1, 0, 5), steppers.euler, hooks.stepper(), torch.device("cpu"), wrap=hooks.wrap,
+              state=hooks.state, run_hooks=hooks, stages=Stages({"steps": 2, "refine_steps": 2, "size": 0.5}, lambda t: None))
+    assert seen == [True, True, False, False] and quant._DRAFT["on"] is False
+
+
+def test_fp8_rot_weights_on_a_tiny_h3_keep_the_first_and_last_blocks_and_build_drafts():
+    from backend.quant import FP8RotLinear, draft_stage
+    from engine.modules.block_map.tests.test_block_map import tiny_h3
+    model = tiny_h3(blocks=7)
+    note = h3.fp8_rot_denoiser(model.denoiser, "cpu", draft=True)
+    kinds = [type(b.attn.qkv_proj).__name__ for b in model.denoiser.blocks]
+    assert kinds[:2] != ["FP8RotLinear"] * 2 and kinds[2] == "FP8RotLinear" and kinds[-1] != "FP8RotLinear"
+    assert model.denoiser.fp4_draft and "fp4 draft" in note
+    layer = model.denoiser.blocks[2].mlp.fc1
+    assert isinstance(layer, FP8RotLinear) and layer.draft is not None
+    x = torch.randn(4, layer.in_features)
+    with draft_stage(True):
+        assert torch.isfinite(layer(x)).all()

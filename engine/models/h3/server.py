@@ -91,7 +91,8 @@ def load_audio_vae(path):
 # middle blocks only; the first two blocks, the last three, modulation, embeddings, the output layer and the text
 # refiner stay as stored (plain low-precision weights everywhere gave NaN sound).
 MX_KEEP_FIRST, MX_KEEP_LAST = 2, 3
-WEIGHTS = ("stored", "mxfp8", "int8", "fp8")
+WEIGHTS = ("stored", "mxfp8", "int8", "fp8", "fp8_rot", "fp8_rot_fp4")
+DRAFT_RANK = 32                # the low-rank part beside the fp4 draft weights (SVDQuant uses 32)
 
 
 def mxfp8_denoiser(denoiser, device=None) -> str:
@@ -130,6 +131,28 @@ def fp8_denoiser(denoiser) -> str:
             else "fp8: nothing to convert (the file is already quantized, or has too few blocks); loaded as stored")
 
 
+def fp8_rot_denoiser(denoiser, device=None, draft: bool = False) -> str:
+    """The attention and MLP projections of the middle blocks as float8 with one scale per tensor, after the Hadamard rotation (an int8 file's
+    layers are already rotated and are re-cut to float8 from it). With `draft`, each also gets an fp4 copy plus a rank-32 bf16 part, used only
+    in the small first stage of Two stages. The first and last blocks stay as stored, as in the MXFP8 recipe."""
+    from backend.quant import layer_speeds, to_fp8_rot
+    count = len(denoiser.blocks)
+    try:                                              # each format's real speed on this card, measured once at load on one middle layer
+        speeds = layer_speeds(denoiser.get_submodule(f"blocks.{count // 2}.mlp.fc1"), device) if device is not None and count > 6 else ""
+    except Exception as exc:                          # noqa: BLE001 -- the measurement is a note, never a failed load
+        speeds = f"layer speed not measured ({type(exc).__name__})"
+    names = [f"blocks.{i}.{part}" for i in range(MX_KEEP_FIRST, count - MX_KEEP_LAST)
+             for part in ("attn.qkv_proj", "attn.out_proj", "mlp.fc1", "mlp.fc2")]
+    done, left = to_fp8_rot(denoiser, names, 256, device=device, draft_rank=DRAFT_RANK if draft else 0)
+    denoiser.fp4_draft = bool(draft and done)
+    if not done:
+        return "fp8 (rotated): nothing could be converted; loaded as stored"
+    return (f"fp8 (rotated): {done} layers in blocks {MX_KEEP_FIRST}-{count - MX_KEEP_LAST - 1} run as float8 with one scale per tensor after a Hadamard rotation"
+            + (f"; each also holds an fp4 draft with a rank-{DRAFT_RANK} bf16 part, used only in the first stage of Two stages" if draft else "")
+            + (f"; {left} left as they were (width not a multiple of 16)" if left else "")
+            + (f". Speed of {speeds}" if speeds else ""))
+
+
 def int8_denoiser(denoiser, device=None) -> str:
     """The attention and MLP projections of every block as int8 with rotation (the layout Comfy-Org ships H3 in); the timestep
     modulation, embeddings, output layers and the text refiner stay as they are."""
@@ -153,7 +176,8 @@ class H3:
         self.denoiser = load_denoiser(files["denoiser"], dtype)
         self.weights_note = (mxfp8_denoiser(self.denoiser, device) if weights == "mxfp8"
                              else int8_denoiser(self.denoiser, device) if weights == "int8"
-                             else fp8_denoiser(self.denoiser) if weights == "fp8" else "")
+                             else fp8_denoiser(self.denoiser) if weights == "fp8"
+                             else fp8_rot_denoiser(self.denoiser, device, draft=weights == "fp8_rot_fp4") if weights.startswith("fp8_rot") else "")
         # the video decoder works in float32 on a CPU and fp16 on a GPU, as ComfyUI picks
         self.video_vae, self.video_info = load_video_vae(
             files["video_vae"], torch.float32 if dtype == torch.float32 else torch.float16)
@@ -335,7 +359,9 @@ class H3:
             small_payload = dit.make_payload(keyframes=fit_pins(pins, h1, w1) if pins else None, refs=held_small or None,
                                              text_token_tags=cond.token_tags.to(device), seed=seed, audio_scale=scale)
         stage_to(1)
-        run_stage(small, x, first, wrap_stepper(stepper), hooks1, small_payload)
+        from backend.quant import draft_stage
+        with draft_stage(getattr(self.denoiser, "fp4_draft", False)):      # the fp4 draft weights, if loaded, serve the small first stage only
+            run_stage(small, x, first, wrap_stepper(stepper), hooks1, small_payload)
         if "x0" not in seen:
             raise RuntimeError("The first stage gave no clean guess to hand over.")
         import time as _time
@@ -495,6 +521,12 @@ def _run(manifest, ctx) -> dict:
     weights = manifest["model"].get("weights", "stored")
     if weights not in WEIGHTS:
         raise ValueError(f"MiniMax H3 weights are {' or '.join(WEIGHTS)}; {weights!r} is not one of them.")
+    if weights.startswith("fp8_rot"):
+        from backend.quant import fp4_fast, fp8_rot_fast
+        if not fp8_rot_fast(ctx.device):
+            raise ValueError(f"Rotated fp8 needs an NVIDIA card of the Blackwell generation; this backend runs on {ctx.device}. Pick weights as stored.")
+        if weights == "fp8_rot_fp4" and not fp4_fast(ctx.device):
+            raise ValueError("The fp4 draft needs comfy-kitchen's FP4 kernels on a Blackwell card, which this backend does not have. Pick fp8_rot.")
     if weights == "mxfp8":
         from backend.quant import mxfp8_fast
         if not mxfp8_fast(ctx.device):
