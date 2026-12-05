@@ -176,6 +176,16 @@ def test_mxfp8_is_offered_only_where_the_backend_runs_it():
     assert "weights" not in stations.slots_for("sd15", fast)[0]["inputs"]
 
 
+def test_a_weights_choice_waits_while_the_backend_has_not_yet_said_what_it_offers():
+    files = [{"name": n, "kind": k, "sha256": c * 64} for n, k, c in (("dit", "denoiser", "b"), ("te", "text_encoder", "c"), ("vv", "vae", "d"))]
+    plain = dict(CAPS, models=CAPS["models"] + files)
+    fast = dict(plain, providers={"weights": ["stored", "int8_fp4"]})
+    kept = {"model": stations.slots_for("h3", fast)[0]["inputs"] | {"weights": "int8_fp4"}}
+    restarting = dict(plain, providers={})
+    assert stations.slots_for("h3", restarting, keep=kept)[0]["inputs"].get("weights") == "int8_fp4"
+    assert stations.slots_for("h3", fast, keep=kept)[0]["inputs"]["weights"] == "int8_fp4"
+
+
 def test_attention_and_precision_are_offered_when_the_backend_has_a_choice_and_ride_in_the_providers():
     files = [{"name": n, "kind": k, "sha256": c * 64} for n, k, c in (("dit", "denoiser", "b"), ("te", "text_encoder", "c"), ("vv", "vae", "d"))]
     caps = dict(CAPS, models=CAPS["models"] + files, providers={"attention": ["sdpa", "sage"], "precision": ["bf16", "fp16"]})

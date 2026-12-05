@@ -193,8 +193,12 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
     if old_model.get("family") == family:
         model_inputs.update({k: old_model.get(k, v) for k, v in files.items()})
         model_inputs.update({k: old_model[k] for k in ("attention", "precision") if k in model_inputs and old_model.get(k) in provider_choices(k, caps)})
+        if not caps.get("providers"):                                # the backend has not said what it offers (it is restarting): the choices wait
+            model_inputs.update({k: old_model[k] for k in ("attention", "precision") if old_model.get(k)})
         if "weights" in model_inputs and old_model.get("weights") in weight_choices(family, caps):
             model_inputs["weights"] = old_model["weights"]
+        elif old_model.get("weights") and not (caps.get("providers") or {}).get("weights"):
+            model_inputs["weights"] = old_model["weights"]          # the backend has not said what it offers yet (it is restarting after an update): the choice waits
 
     prompt_inputs = {"text": ""}
     roles_prompt = [{"at": "generation.prompt", "input": "text", "label": "Prompt"}]
