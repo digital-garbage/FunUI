@@ -129,10 +129,13 @@ def run(env: Env) -> dict:
     S._say(ctx, f"streaming {n} chunks of {CHUNK_FRAMES} frames, {steps} steps each, {history} chunk(s) of history")
     video = live.LiveVideo(env.fps, ctx.job_id)
     cache = cfg.get("cache")
+    mix = cfg.get("mix")                                        # Mix Forcing: its own cache, attention rules and timeline (mixforcing.py)
+    if mix is not None:
+        cache = None
     timed = list(cfg.get("timed") or [])
     conds = {}
 
-    lead = bool(cfg.get("continue_wording", False)) and env.encode is not None
+    lead = bool(cfg.get("continue_wording", False)) and env.encode is not None and mix is None      # Mix Forcing reads one plain prompt per chunk
 
     def cond_of(i):
         k = prompt_at(timed, i * CHUNK_FRAMES / env.fps)
@@ -167,10 +170,17 @@ def run(env: Env) -> dict:
                     break
                 kfs = list(env.keyframes) if i == 0 else []
                 began = time.perf_counter()
-                if cache is not None and cache.blocks:
+                extra = None
+                if mix is not None:
+                    from .mixforcing import place
+                    mix.ready_for(i)
+                    mix.live = bool(mix.at)
+                    extra = {"target_shift": place(i, mix.keep), "fix_t": True}
+                elif cache is not None and cache.blocks:
                     cache.live = True                              # the finished chunks are in the stored keys and values, not in the layout
                 else:
                     kfs += history_blocks(done, i, history, anchor)
+                refs_here = env.refs and (i == 0 or mix is not None)      # Mix Forcing keeps the reference picture in every chunk
                 env.offset[0] = i * steps
                 if cfg.get("camera") is not None:
                     cfg["camera"].origin = CHUNK_FRAMES * i
@@ -182,12 +192,26 @@ def run(env: Env) -> dict:
                         note=lambda text: ctx.note("Two stages", text) if i == 0 else None, keyframes=kfs,
                         noise_edit=env.sample_values.get("noise_edit"), stepper_wrap=env.sample_values.get("stepper_wrap"),
                         sampling=env.sample_values.get("sampling"),
-                        **({"refs": env.refs} if env.refs and i == 0 else {}), **({"refs_first": env.refs_first} if env.refs_first and i == 0 else {}))
+                        **({"refs": env.refs} if refs_here else {}), **({"refs_first": env.refs_first} if env.refs_first and i == 0 else {}),
+                        **({"layout_extra": extra} if extra else {}))
                 if not (torch.isfinite(v).all() and torch.isfinite(a).all()):
                     raise FloatingPointError(f"Chunk {i + 1} came out as NaN or infinity.")
                 with ctx.memory.use(decoder_part):
                     frames, per_chunk = window_frames(model, done[-1]["video"] if done else None, v, station["video_decoder"], per_chunk)
                 done.append({"video": v, "audio": a})
+                if mix is not None:
+                    mix.live = False
+                    if i < n - 1:
+                        t_commit = time.perf_counter()
+                        mix.capturing = True
+                        try:
+                            with ctx.memory.use(env.names["h3.dit"], working_bytes=S.denoise_working(shapes)):
+                                model.read_clean(cond_of(i), v, a, ctx.device, run_hooks=env.hooks, state=env.hooks.state, refs=env.refs,
+                                                 sampling=env.sample_values.get("sampling"), layout_extra=extra)
+                        finally:
+                            mix.capturing = False
+                        mix.commit(i, extra["target_shift"])
+                        commits.append(time.perf_counter() - t_commit)
                 if cache is not None:
                     cache.live = False
                     if i < n - 1:
@@ -218,7 +242,8 @@ def run(env: Env) -> dict:
         if spent:
             mean = sum(spent) / len(spent)
             ctx.note("Streaming", f"{mean:.1f} s a chunk on average ({CHUNK_FRAMES / mean:.1f} frames a second of video made)"
-                                  + (f", of which {sum(commits) / max(len(commits), 1):.1f} s reading the finished chunk for the cache, history cache {cache.bytes() / 2 ** 30:.2f} GiB" if cache is not None else ""))
+                                  + (f", of which {sum(commits) / max(len(commits), 1):.1f} s reading the finished chunk for the cache, history cache {cache.bytes() / 2 ** 30:.2f} GiB" if cache is not None else "")
+                                  + (f", of which {sum(commits) / max(len(commits), 1):.1f} s reading the finished chunk (Mix Forcing), {mix.bytes() / 2 ** 30:.2f} GiB kept" if mix is not None and commits else ""))
         ctx.note("Streaming", f"{len(done)} chunks, {video.frames} frames, the longer video was sent {pushed} time(s) while it grew")
         # From here the clip is finished like any other: post-processing, then the save station, then the file.
         post = {"pictures": torch.cat(pics), "fps": env.fps, "sound": sound, "sample_rate": rate, "encode": None}
@@ -231,6 +256,8 @@ def run(env: Env) -> dict:
     finally:
         if cache is not None:
             cache.clear()
+        if mix is not None:
+            mix.clear()
         video.close()
 
 

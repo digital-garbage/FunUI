@@ -17,6 +17,7 @@ CATEGORY = "sampling"
 STATUS = "experimental"
 REQUIRES = ["audio_stream"]
 SWITCH = "enabled"
+BEFORE = ["sla"]                  # Mix Forcing's attention rules sit outside the sparse attention, so they always apply
 
 _ON = {"enabled": True}
 SETTINGS = {
@@ -40,6 +41,12 @@ SETTINGS = {
                "hint": "Experimental, adapter only. The adapter was trained with camera poses; this gives it a simple move to follow. Static leaves the camera out.", "when": _ON},
     "camera_amount": {"type": "float", "default": 1.0, "min": 0.0, "max": 3.0, "step": 0.1, "label": "Camera move amount",
                       "hint": "Pan and orbit: 20 degrees a second per unit. Dolly: units a second along the view.", "when": _ON},
+    "mix_forcing": {"type": "bool", "default": False, "label": "Mix Forcing",
+                    "hint": "Experimental. For the Mix Forcing LoRA (load it in the LoRA list): each chunk follows that LoRA's training: one prompt per "
+                            "chunk (use Timed prompts), the reference picture in every chunk, up to 12 finished chunks kept. Uses this run's own "
+                            "sampler and steps. Not with the SparkStreamer adapter.", "when": _ON},
+    "mix_history": {"type": "int", "default": 12, "min": 1, "max": 12, "label": "Mix Forcing: past chunks kept", "ui": "slider",
+                    "hint": "The LoRA was trained with up to 12. Fewer use less memory.", "when": {"enabled": True, "mix_forcing": True}},
     "strength": {"type": "float", "default": 1.0, "min": 0.0, "max": 1.5, "step": 0.05, "label": "Adapter strength", "ui": "slider",
                  "hint": "How strongly the adapter's LoRA is added.", "when": {"enabled": True}},
     "every": {"type": "int", "default": 1, "min": 1, "max": 20, "label": "Show it every N chunks", "ui": "slider",
