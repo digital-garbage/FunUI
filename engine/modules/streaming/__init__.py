@@ -45,6 +45,11 @@ SETTINGS = {
                       "each chunk and show seams less often, but each one costs more and the video grows in bigger steps. SparkStreamer and Mix "
                       "Forcing were trained with 5, so other lengths there are an experiment.", "when": _ON},
     # Plain
+    "seam": {"type": "enum", "default": "alone", "label": "Picture decoding", "ui": "segmented", "options": [
+        {"value": "alone", "label": "Each chunk alone"}, {"value": "joint", "label": "With the chunk before"}],
+             "hint": "Alone decodes each chunk to pictures the way the model made it, a fresh start every time. With the chunk before decodes the two "
+                     "together: smoother at the seam, but the new chunk's first latent frame was made as a single start picture and is read as four.",
+             "when": _ON},
     "history": {"type": "int", "default": 2, "min": 1, "max": 5, "label": "Past chunks in view", "ui": "slider",
                 "hint": "How many finished chunks each new chunk sees. More keeps motion and look together but each chunk costs more.", "when": _PLAIN},
     "anchor": {"type": "bool", "default": True, "label": "Keep the first frame in view",

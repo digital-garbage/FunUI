@@ -254,3 +254,19 @@ def test_the_chunk_length_setting_changes_the_latent_frames_and_the_pixel_stride
     assert [s["shapes"][0] for s in Fake.seen] == [(1, 24, 3, 4, 6)] * 4
     assert Fake.seen[1]["blocks"] == [(-9, 3, True)]
     assert [(f, t) for f, t, _ in pushed] == [(9, 36), (18, 36), (27, 36), (36, 36)]
+
+
+def test_each_chunk_is_decoded_alone_unless_the_seam_is_decoded_jointly(monkeypatch):
+    sizes = []
+    real = Fake.decode_video
+    Fake.decode_video = lambda self, z, decoder=None, pixels=None: (sizes.append(z.shape[2]), real(self, z))[1]
+    try:
+        Ctx, pushed, saved = setup(monkeypatch)
+        server.run(manifest(40), Ctx())
+        assert sizes == [5, 5, 5]
+        sizes.clear()
+        Ctx, pushed, saved = setup(monkeypatch, extra={"streaming": {"history": 2, "anchor": True, "every": 1, "seam": "joint"}})
+        server.run(manifest(40), Ctx())
+        assert sizes == [5, 10, 10]
+    finally:
+        Fake.decode_video = real

@@ -123,6 +123,7 @@ def run(env: Env) -> dict:
     history = max(1, min(MAX_HISTORY, int(cfg.get("history", 2))))
     anchor = bool(cfg.get("anchor", True))
     every = max(1, int(cfg.get("every", 1)))
+    joint = cfg.get("seam", "alone") == "joint"                 # decode a chunk with the one before it as context (else on its own, as the model made it)
     lat_n = max(2, min(128, int(cfg.get("chunk", CHUNK_LATENTS))))
     cf = chunk_frames(lat_n)
     n = chunk_count(env.length, cf)
@@ -210,7 +211,7 @@ def run(env: Env) -> dict:
                     raise FloatingPointError(f"Chunk {i + 1} came out as NaN or infinity.")
                 t_dec = time.perf_counter()
                 with ctx.memory.use(decoder_part):
-                    frames, per_chunk = window_frames(model, done[-1]["video"] if done else None, v, station["video_decoder"], per_chunk)
+                    frames, per_chunk = window_frames(model, done[-1]["video"] if done and joint else None, v, station["video_decoder"], per_chunk)
                 phase["decode"] += time.perf_counter() - t_dec
                 done.append({"video": v, "audio": a})
                 if mix is not None:
