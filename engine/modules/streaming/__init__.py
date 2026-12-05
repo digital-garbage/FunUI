@@ -26,7 +26,7 @@ _MIX = {"enabled": True, "mode": "mix"}
 _NOT_SPARK = {"enabled": True, "mode": ["plain", "mix"]}
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Streaming",
-                "hint": "Makes the clip chunk by chunk and shows the video while it grows. The length is made in chunks of 17 frames."},
+                "hint": "Makes the clip chunk by chunk and shows the video while it grows. The length is made in chunks (17 frames by default)."},
     "mode": {"type": "enum", "default": "plain", "ui": "segmented", "label": "Mode", "options": [
         {"value": "plain", "label": "Plain"}, {"value": "spark", "label": "SparkStreamer"}, {"value": "mix", "label": "Mix Forcing"}],
              "hint": "Plain: the model as it is, the finished chunks laid in front of the new one. SparkStreamer: Alibaba's adapter file, "
@@ -41,6 +41,10 @@ SETTINGS = {
               "hint": "Every chunk runs this many steps of the run's own sampler, so a clip costs chunks times that. 0 keeps the sampler's count.",
               "when": _NOT_SPARK},
     # Plain
+    "chunk": {"type": "int", "default": 5, "min": 2, "max": 12, "label": "Chunk length (latent frames)", "ui": "slider",
+              "hint": "Latent frames in each chunk: 5 is 17 video frames (about 0.7 s), 8 is 29, 12 is 45. Longer chunks keep motion steadier inside "
+                      "each chunk and show seams less often, but each one costs more and the video grows in bigger steps. SparkStreamer and Mix "
+                      "Forcing were trained with 5.", "when": _PLAIN},
     "history": {"type": "int", "default": 2, "min": 1, "max": 5, "label": "Past chunks in view", "ui": "slider",
                 "hint": "How many finished chunks each new chunk sees. More keeps motion and look together but each chunk costs more.", "when": _PLAIN},
     "anchor": {"type": "bool", "default": True, "label": "Keep the first frame in view",
