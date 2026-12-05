@@ -135,13 +135,14 @@ def _frame_grid(h, w):
     return torch.stack([hh.reshape(-1), ww.reshape(-1)], dim=-1), _axis_from_sqrt_area(w, 2, area)
 
 
-def _video_t_spans(n):
-    return [FRAME_RESCALE * FRAME_PER_TOKEN[k % 5] for k in range(n)]
+def _video_t_spans(n, phase=0):
+    """Time spans of `n` latent frames; `phase` is the place in the block of 5 the first one has (a block cut after its first latent frame)."""
+    return [FRAME_RESCALE * FRAME_PER_TOKEN[(k + phase) % 5] for k in range(n)]
 
 
-def _video_t_grid(n, origin):
+def _video_t_grid(n, origin, phase=0):
     # origin + exclusive cumsum
-    spans = torch.tensor(_video_t_spans(n), dtype=torch.float64)
+    spans = torch.tensor(_video_t_spans(n, phase), dtype=torch.float64)
     return float(origin) + torch.cat([torch.zeros(1, dtype=torch.float64), spans[:-1].cumsum(0)])
 
 
@@ -166,9 +167,9 @@ def _audio_grid(cursor, t, w_low, w_high):
     return g
 
 
-def _video_grid(vt, frame, cursor):
+def _video_grid(vt, frame, cursor, phase=0):
     g = torch.empty(vt, frame.shape[0], 3, dtype=torch.float64)
-    g[:, :, 0] = _video_t_grid(vt, cursor)[:, None]
+    g[:, :, 0] = _video_t_grid(vt, cursor, phase)[:, None]
     g[:, :, 1:] = frame[None]
     return g.reshape(-1, 3)
 
@@ -478,7 +479,7 @@ class PackedLayout:
                     n = vt * frame_rows
                     segments.append(("cond", n))
                     self.cond_frames.append((row, row + n, int(kf["resolved_frame_index"]), vt))
-                    pos.append(_video_grid(vt, frame, cond_t))
+                    pos.append(_video_grid(vt, frame, cond_t, int(kf.get("phase", 0))))
                     img_pos.append(torch.arange(row, row + n))
                     img_update.append(torch.zeros(n, dtype=torch.bool))
                     row += n
