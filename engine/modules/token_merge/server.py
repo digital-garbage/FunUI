@@ -37,6 +37,19 @@ class Merge:
         return self.src.numel() / max(1, self.where.numel())
 
 
+_WINDOWS = {}
+
+
+def windows_on(t, hp, wp, temporal, device):
+    """windows(), made once per picture size and device: a size change (the second stage) makes it once more, not per block."""
+    key = (t, hp, wp, bool(temporal), str(device))
+    if key not in _WINDOWS:
+        if len(_WINDOWS) > 8:
+            _WINDOWS.clear()
+        _WINDOWS[key] = windows(t, hp, wp, temporal).to(device)
+    return _WINDOWS[key]
+
+
 def windows(t, hp, wp, temporal):
     """Video row indices (relative to the segment start) as [windows, size]: 2x2 (x2 frames when `temporal`) blocks of whole windows only."""
     tw = 2 if temporal and t >= 2 else 1
@@ -56,7 +69,7 @@ def plan(h, layout, amount, temporal, turn=0):
     hp, wp = math.ceil(lat_h / 2), math.ceil(lat_w / 2)
     if lat_t * hp * wp != vb - va:
         return None
-    win = windows(lat_t, hp, wp, temporal).to(h.device)
+    win = windows_on(lat_t, hp, wp, temporal, h.device)
     if not win.numel():
         return None
     size = win.shape[1]
