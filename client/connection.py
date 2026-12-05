@@ -11,6 +11,7 @@ import http.client
 import ipaddress
 import json
 import os
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -19,6 +20,7 @@ from typing import Callable, Optional, Tuple
 
 CHUNK = 32 * 1024 * 1024
 TIMEOUT = 60
+RETRIES = 12            # a download that loses its connection asks again (about two minutes in all) before it gives up
 
 
 class ServerError(RuntimeError):
@@ -172,9 +174,20 @@ class Connection:
         dest = Path(dest)
         part = dest.with_name(f".{sha[:16]}.part")               # one partial file per asset, never another's
         have = part.stat().st_size if part.exists() else 0
+        tries = 0
         while True:
-            status, headers, data = self._request("GET", f"/api/assets/{sha}",
-                                                  headers={"Range": f"bytes={have}-{have + self.chunk - 1}"}, timeout=300)
+            try:
+                status, headers, data = self._request("GET", f"/api/assets/{sha}",
+                                                      headers={"Range": f"bytes={have}-{have + self.chunk - 1}"}, timeout=300)
+                if status in (502, 503, 504):
+                    raise ServerError(status, f"The server answered {status}.")
+            except ServerError as exc:
+                if exc.status not in (0, 502, 503, 504) or tries >= RETRIES:
+                    raise
+                tries += 1                                       # a busy or restarting server: what is already here is kept, the rest is asked for again
+                time.sleep(min(2.0 * tries, 10.0))
+                continue
+            tries = 0
             if status == 416:
                 if not part.exists():
                     part.touch()                                    # an empty file has no byte range to ask for

@@ -673,3 +673,25 @@ def test_a_finished_streamed_run_is_joined_here_from_its_parts(tmp_path):
         assert count == "36" and not list(cache.glob("j-part*"))
     finally:
         r.close()
+
+
+def test_a_download_cut_short_asks_again_and_keeps_what_it_has(tmp_path, monkeypatch):
+    import hashlib
+    from client import connection
+    monkeypatch.setattr(connection.time, "sleep", lambda _s: None)
+    data = b"abcdefgh" * 1000
+    sha = hashlib.sha256(data).hexdigest()
+    conn = connection.Connection("http://x")
+    conn.chunk = 3000
+    calls = []
+
+    def fake(method, path, body=None, headers=None, timeout=0):
+        calls.append(headers["Range"])
+        if len(calls) in (2, 3):
+            raise connection.ServerError(0, "The connection broke during the answer (IncompleteRead).")
+        start = int(headers["Range"].split("=")[1].split("-")[0])
+        piece = data[start:start + 3000]
+        return 206, {"Content-Range": f"bytes {start}-{start + len(piece) - 1}/{len(data)}"}, piece
+    monkeypatch.setattr(conn, "_request", fake)
+    out = conn.download(sha, tmp_path / "out.bin")
+    assert out.read_bytes() == data and calls[1] == calls[2] == "bytes=3000-5999"

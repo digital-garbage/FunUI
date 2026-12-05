@@ -192,12 +192,15 @@ class Runs:
         from core import video_pipe
         have = []
         for k, sha in enumerate(shas):
-            piece = self.cache / f"{job_id}-part{k:05d}.mp4"
+            piece = self.cache / f"{job_id}-part-{sha[:20]}.mp4"          # named by what is in it: a part of an earlier run is never taken for this one's
             if not piece.is_file():
                 got = piece.with_suffix(".mp4.part")
                 session.conn.download(sha, got)
                 got.replace(piece)
             have.append(piece)
+        for stale in self.cache.glob(f"{job_id}-part-*.mp4"):
+            if stale not in have:
+                stale.unlink(missing_ok=True)
         listing = self.cache / f"{job_id}-parts.txt"
         listing.write_text("".join(f"file '{p.name}'\n" for p in have))
         done = subprocess.run([video_pipe.ffmpeg(), "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", listing.name, "-c", "copy",

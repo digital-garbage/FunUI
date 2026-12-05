@@ -1,0 +1,24 @@
+"""Moving the server's code to the client's branch and commit. Light on purpose: the control process runs it while the worker is down."""
+
+
+def move_code(branch: str, commit: str = "") -> dict:
+    """Checkout and pull `branch`, then take `commit` exactly when it differs and origin has it."""
+    from core import update as u
+    before = u._current_commit()
+    u._run_git("fetch", "--prune", "origin")          # a branch made since the last fetch is known here too
+    if branch != u._current_branch():
+        result = u.checkout(branch, pull_after=True, install_deps=True)
+    else:
+        result = u.pull(branch, install_deps=True)
+    if commit and not u._current_commit().startswith(commit):
+        known = u._run_git("cat-file", "-e", f"{commit}^{{commit}}")
+        if known.returncode != 0:
+            raise u.GitUpdateError(f"The server cannot find commit {commit[:8]} on origin: push it first.")
+        if u._is_dirty(untracked=False):
+            raise u.GitUpdateError("The server's copy has local changes; it was left as it is.")
+        reset = u._run_git("reset", "--hard", commit)
+        if reset.returncode != 0:
+            raise u.GitUpdateError((reset.stderr or "git reset failed").strip())
+    after = u._current_commit()
+    return {"branch": branch, "before": before, "after": after, "moved": before != after,
+            "requirements": result.get("requirements")}
