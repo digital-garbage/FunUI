@@ -230,3 +230,18 @@ def test_continue_wording_leads_every_chunk_after_the_first(monkeypatch):
     server.run(manifest(85), Ctx())
     lead = stream.CONTINUES
     assert [s["cond"] for s in Fake.seen] == ["enc:p", "enc:" + lead + "p", "enc:" + lead + "p", "enc:" + lead + "last", "enc:" + lead + "last"]
+
+
+def test_the_growing_video_decodes_each_chunks_sound_once_with_the_chunk_before_as_context():
+    from engine.models.h3 import stream
+    calls = []
+
+    class M:
+        def decode_sound(self, audio):
+            calls.append(audio.shape[-1])
+            return torch.arange(audio.shape[-1] * 800, dtype=torch.float32).expand(2, -1)
+
+    first = stream.window_sound(M(), None, torch.zeros(1, 32, 2, 21))
+    second = stream.window_sound(M(), torch.zeros(1, 32, 2, 21), torch.zeros(1, 32, 2, 22))
+    assert calls == [21, 43] and first.shape[-1] == 21 * 800 and second.shape[-1] == 22 * 800
+    assert second[0, 0] == 21 * 800                     # the tail: the chunk's own share of the window

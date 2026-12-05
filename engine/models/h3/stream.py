@@ -149,7 +149,10 @@ def run(env: Env) -> dict:
                 ctx.note("Streaming", f"from {timed[k][0]:g} s the prompt is: {timed[k][1][:80]}")
         return conds[key]
     commits = []
+    phase = {"steps": 0.0, "decode": 0.0, "sound": 0.0, "send": 0.0}       # seconds per part of the loop, for the end note
+    moved = _moved(ctx)
     spent = []                                                   # seconds each chunk took, the commit pass included
+    heard = []                                                   # each chunk's sound as a wave, for the growing video only                                                   # seconds each chunk took, the commit pass included
     done, sounds, pics = [], [], []
     try:
         ctx.control.soft_ok = True                                  # a soft Stop ends this run with the finished chunks
@@ -194,10 +197,13 @@ def run(env: Env) -> dict:
                         sampling=env.sample_values.get("sampling"),
                         **({"refs": env.refs} if refs_here else {}), **({"refs_first": env.refs_first} if env.refs_first and i == 0 else {}),
                         **({"layout_extra": extra} if extra else {}))
+                phase["steps"] += time.perf_counter() - began
                 if not (torch.isfinite(v).all() and torch.isfinite(a).all()):
                     raise FloatingPointError(f"Chunk {i + 1} came out as NaN or infinity.")
+                t_dec = time.perf_counter()
                 with ctx.memory.use(decoder_part):
                     frames, per_chunk = window_frames(model, done[-1]["video"] if done else None, v, station["video_decoder"], per_chunk)
+                phase["decode"] += time.perf_counter() - t_dec
                 done.append({"video": v, "audio": a})
                 if mix is not None:
                     mix.live = False
@@ -219,8 +225,13 @@ def run(env: Env) -> dict:
                         _commit(env, cache, done, i + 1, history, anchor, lat_h, lat_w, a_len[i + 1], S, cond_of(i + 1))
                         commits.append(time.perf_counter() - t_commit)
                 spent.append(time.perf_counter() - began)
-                video.add(frames)
+                video.add(frames)                                   # encoded beside the next chunk's steps
                 pics.append(frames.detach().cpu())
+                if hasattr(ctx, "partial"):
+                    t_snd = time.perf_counter()
+                    with ctx.memory.use(env.names["h3.audio"]):
+                        heard.append(window_sound(model, sounds[-1] if sounds else None, a))
+                    phase["sound"] += time.perf_counter() - t_snd
                 sounds.append(a)
             except Cancelled:
                 if ctx.control.cancel.is_set() if hasattr(getattr(ctx, "control", None), "cancel") else False:
@@ -229,7 +240,9 @@ def run(env: Env) -> dict:
                 break
             last = i == n - 1
             if (len(done) % every == 0 or last) and done:
-                _push(ctx, model, env.names["h3.audio"], video, sounds, rate, n, S)
+                t_send = time.perf_counter()
+                _push(ctx, video, heard, rate, n, S)
+                phase["send"] += time.perf_counter() - t_send
                 pushed += 1
         if not done:
             raise Cancelled()
@@ -245,6 +258,11 @@ def run(env: Env) -> dict:
                                   + (f", of which {sum(commits) / max(len(commits), 1):.1f} s reading the finished chunk for the cache, history cache {cache.bytes() / 2 ** 30:.2f} GiB" if cache is not None else "")
                                   + (f", of which {sum(commits) / max(len(commits), 1):.1f} s reading the finished chunk (Mix Forcing), {mix.bytes() / 2 ** 30:.2f} GiB kept" if mix is not None and commits else "")
                                   + (f"; the card had room for fewer past chunks than asked, so the oldest were let go early {mix.dropped} time(s)" if mix is not None and mix.dropped else ""))
+            k = len(spent)
+            moves = _moved(ctx) - moved
+            ctx.note("Streaming", f"per chunk: steps {phase['steps'] / k:.1f} s, picture decode {phase['decode'] / k:.1f} s, "
+                                  f"sound {phase['sound'] / k:.1f} s, sending the longer video {phase['send'] / max(pushed, 1):.1f} s a time"
+                                  + (f"; moving model parts on and off the card took {moves:.1f} s in all" if moves >= 0.5 else ""))
         ctx.note("Streaming", f"{len(done)} chunks, {video.frames} frames, the longer video was sent {pushed} time(s) while it grew")
         # From here the clip is finished like any other: post-processing, then the save station, then the file.
         post = {"pictures": torch.cat(pics), "fps": env.fps, "sound": sound, "sample_rate": rate, "encode": None}
@@ -277,10 +295,23 @@ def _commit(env, cache, done, nxt, history, anchor, lat_h, lat_w, a_len, S, cond
         cache.capturing = False
 
 
-def _push(ctx, model, audio_part, video, sounds, rate, chunks, S):
+def window_sound(model, previous, current):
+    """The wave of `current` (one chunk's audio latents), decoded with the chunk before it as context and cut to its own share, so the
+    growing video's sound is made once per chunk instead of again from the start. The finished clip's sound is decoded whole."""
+    if previous is None:
+        return model.decode_sound(current)
+    wave = model.decode_sound(torch.cat([previous, current], dim=-1))
+    own = round(wave.shape[-1] * current.shape[-1] / (previous.shape[-1] + current.shape[-1]))
+    return wave[..., -own:] if own else wave[..., :0]
+
+
+def _moved(ctx):
+    report = getattr(getattr(ctx, "memory", None), "report", None)
+    return float(getattr(report, "load_seconds", 0.0) + getattr(report, "offload_seconds", 0.0)) if report is not None else 0.0
+
+
+def _push(ctx, video, heard, rate, chunks, S):
     """The video so far, with the sound so far, to the app."""
-    if not hasattr(ctx, "partial"):
+    if not hasattr(ctx, "partial") or not heard:
         return
-    with ctx.memory.use(audio_part):
-        sound = model.decode_sound(torch.cat(sounds, dim=-1))
-    ctx.partial(video.snapshot(S.wav_bytes(sound, rate)), "video", video.frames, chunks * CHUNK_FRAMES)
+    ctx.partial(video.snapshot(S.wav_bytes(torch.cat(heard, dim=-1), rate)), "video", video.frames, chunks * CHUNK_FRAMES)
