@@ -47,6 +47,14 @@ function ghostOrDrop(p, sc, afterId, pending) {
   });
 }
 
+/** Ghosts that never got a rendered video (the run they waited for failed, stopped or never came) are no clip at all: they go. -> whether any went. */
+export function dropEmptyGhosts(p) {
+  const before = (p.scene_ghosts || []).length;
+  if (!before) return false;
+  p.scene_ghosts = p.scene_ghosts.filter((g) => g.media);
+  return p.scene_ghosts.length !== before;
+}
+
 /** Remove one scene. A root that owned a cut unit hands its prompt, source and offset to the next cut. */
 export function removeScene(p, id, { pending = false } = {}) {
   const at = index(p, id);
