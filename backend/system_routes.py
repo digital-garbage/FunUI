@@ -92,10 +92,57 @@ def download(model_id: str, get=None) -> bool:
     return True
 
 
-def routes():
+_swap = {"running": False, "result": None}
+
+
+def _build_facts() -> dict:
+    """The torch this server runs, as it is: shown next to the warning so the answer never has to be guessed."""
+    import torch
+    return {"torch": torch.__version__, "cuda": getattr(torch.version, "cuda", None)}
+
+
+def routes(busy=None, restart=None):
+    """`busy()` -> {"running", "waiting"} counts of the job queue; `restart()` starts the server again (both from the server, None in a test)."""
     async def torch_build(_req):
         import asyncio
-        return web.json_response({"slow_int8": await asyncio.to_thread(slow_int8_build)})      # imports torch and asks the card: not on the event loop
+        return web.json_response({"slow_int8": await asyncio.to_thread(slow_int8_build), **await asyncio.to_thread(_build_facts)})      # imports torch and asks the card: not on the event loop
+
+    async def torch_plan(_req):
+        import asyncio
+        from core import torch_swap
+        return web.json_response(await asyncio.to_thread(torch_swap.plan))
+
+    async def torch_swap_start(req):
+        import asyncio
+        from core import torch_swap
+        counts = busy() if busy else {"running": 0, "waiting": 0}
+        if counts.get("running") or counts.get("waiting"):
+            return web.json_response({"detail": "A generation is running or waiting. Switch torch when it has finished."}, status=409)
+        if _swap["running"]:
+            return web.json_response({"detail": "A torch switch is already running."}, status=409)
+        try:
+            body = await req.json()
+        except ValueError:
+            body = None
+        tag = str(body.get("tag") or "") if isinstance(body, dict) else ""
+        _swap.update(running=True, result=None)
+
+        def work():
+            try:
+                result = torch_swap.swap(tag=tag or None)
+            except Exception as exc:  # noqa: BLE001 -- said to the page
+                result = {"installed": False, "message": f"{type(exc).__name__}: {exc}"}
+            if result.get("installed") and restart is not None:
+                result = {"restarting": True, **result}
+            _swap.update(running=False, result=result)                 # written before the restart, so a poll can read it while the server is up
+            if result.get("restarting"):
+                threading.Timer(2.0, restart).start()
+        threading.Thread(target=work, name="funui-torch-swap", daemon=True).start()
+        return web.json_response({"started": True})
+
+    async def torch_swap_state(_req):
+        from core import torch_swap
+        return web.json_response({"running": _swap["running"], "step": torch_swap.step, "result": _swap["result"]})
 
     async def veda(_req):
         return web.json_response(listing())
@@ -108,4 +155,5 @@ def routes():
         return web.json_response({"started": download(str(body.get("id") or "") if isinstance(body, dict) else "")})
 
     base = f"/api/m/{MOUNT}"
-    return [("GET", base + "/torch", torch_build), ("GET", base + "/veda", veda), ("POST", base + "/veda/download", veda_download)]
+    return [("GET", base + "/torch", torch_build), ("GET", base + "/torch/plan", torch_plan), ("POST", base + "/torch/swap", torch_swap_start),
+            ("GET", base + "/torch/swap", torch_swap_state), ("GET", base + "/veda", veda), ("POST", base + "/veda/download", veda_download)]
