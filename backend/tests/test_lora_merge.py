@@ -70,3 +70,39 @@ def test_without_room_everything_rides_beside_the_layers():
     assert h.merge_in(None, room=False) == 0
     assert torch.equal(layer.weight, original) and len(h.additions) == 1
     h.close()
+
+
+def test_a_merge_left_in_the_model_is_used_again_for_the_same_files_and_taken_out_for_others():
+    _lin, layer = _layer(256)
+    state = {}
+    original = layer.weight.clone()
+
+    def run(key, restore_first=False):
+        h = RunHooks()
+        h.merge_key.append(key)
+        h.merges[layer] = [Addition(torch.randn(2, 256), torch.randn(64, 2), 1.0)]
+        got = h.merge_in(None, state=state)
+        h.close()
+        return got
+
+    assert run(("a", 1.0)) == 1
+    merged = layer.weight.clone()
+    assert not torch.equal(merged, original)
+    assert run(("a", 1.0)) == -1 and torch.equal(layer.weight, merged)      # the same files and strengths: nothing is done again
+    assert run(("a", 0.5)) == 1 and not torch.equal(layer.weight, merged)  # another strength: the old merge goes out first, then the new one in
+    RunHooks.merge_restore(state)
+    assert torch.equal(layer.weight, original) and state["layers"] == []
+
+
+def test_weights_put_back_by_the_memory_manager_make_the_old_merge_count_as_gone():
+    _lin, layer = _layer(256)
+    state = {}
+    h = RunHooks()
+    h.merge_key.append(("a", 1.0))
+    h.merges[layer] = [Addition(torch.randn(2, 256), torch.randn(64, 2), 1.0)]
+    h.merge_in(None, state=state)
+    layer.weight = layer._unmerged[0].clone()                  # the part went home and came back with the file's weights
+    h2 = RunHooks()
+    h2.merge_key.append(("a", 1.0))
+    h2.merges[layer] = [Addition(torch.randn(2, 256), torch.randn(64, 2), 1.0)]
+    assert h2.merge_in(None, state=state) == 1

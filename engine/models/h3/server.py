@@ -734,6 +734,9 @@ def _run(manifest, ctx) -> dict:
             tokens = lambda rs: sum(int(r["latent_h"]) * int(r["latent_w"]) for r in rs if r["kind"] == "image")
             ctx.note("MiniMax H3", f"reference pictures at the first stage's size: {len(small)} picture(s), {tokens(refs_first)} picture positions a frame "
                                    f"instead of {tokens(refs)} at the full size")
+    state = model.__dict__.setdefault("merge_state", {})              # what an earlier run left folded into the weights (kept on the model)
+    if streaming is not None or not hooks.merges:
+        hooks.merge_restore(state)                                   # a run without a merge, or a streamed one, starts from the files' weights
     if streaming is not None:
         hooks.merge_in(ctx.device, room=False)             # streaming runs the model in its own way: the LoRAs ride beside the layers
         from . import stream
@@ -746,19 +749,21 @@ def _run(manifest, ctx) -> dict:
     with ctx.memory.use(names["h3.dit"], working_bytes=denoise_working(shapes)):
         if hooks.merges:
             began = time.perf_counter()
-            folded = hooks.merge_in(ctx.device, room=ctx.memory.parts[names["h3.dit"]].streamer is None)
-            _say(ctx, f"LoRA merged into {folded} layers in {time.perf_counter() - began:.1f} s ({_free_gb(ctx.device)})" if folded else "LoRA rides beside the layers (the model is only partly on the card)")
-        try:
-            video, audio = model.denoise(cond, shapes, manifest["seed"], sigmas, steppers.STEPPERS[settings["sampler"]],
-                                         hooks.stepper(before, after), ctx.device, wrap=hooks.wrap, state=hooks.state,
-                                         run_hooks=hooks, stages=sample_values["stages"],
-                                         note=lambda text: ctx.note("Two stages", text), keyframes=keyframes,
-                                         noise_edit=sample_values["noise_edit"], seed_search=sample_values["seed_search"],
-                                         stepper_wrap=sample_values["stepper_wrap"], sampling=sample_values["sampling"],
-                                         cancel=ctx.check_cancel,
-                                         **({"refs": refs} if refs else {}), **({"refs_first": refs_first} if refs_first else {}))
-        finally:
-            hooks.merge_out()
+            folded = hooks.merge_in(ctx.device, room=ctx.memory.parts[names["h3.dit"]].streamer is None, state=state)
+            if folded < 0:
+                _say(ctx, f"LoRA merge from the last run kept ({-folded} layers)")
+            elif folded:
+                _say(ctx, f"LoRA merged into {folded} layers in {time.perf_counter() - began:.1f} s ({_free_gb(ctx.device)})")
+            else:
+                _say(ctx, "LoRA rides beside the layers (the model is only partly on the card)")
+        video, audio = model.denoise(cond, shapes, manifest["seed"], sigmas, steppers.STEPPERS[settings["sampler"]],
+                                     hooks.stepper(before, after), ctx.device, wrap=hooks.wrap, state=hooks.state,
+                                     run_hooks=hooks, stages=sample_values["stages"],
+                                     note=lambda text: ctx.note("Two stages", text), keyframes=keyframes,
+                                     noise_edit=sample_values["noise_edit"], seed_search=sample_values["seed_search"],
+                                     stepper_wrap=sample_values["stepper_wrap"], sampling=sample_values["sampling"],
+                                     cancel=ctx.check_cancel,
+                                     **({"refs": refs} if refs else {}), **({"refs_first": refs_first} if refs_first else {}))
     ctx.check_cancel()
     ctx.memory.release(names["h3.dit"])
     station = {"video_decoder": None, "video_decoder_part": None}      # a module may pick another decoder here
