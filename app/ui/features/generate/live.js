@@ -30,8 +30,12 @@ export default {
       const el = viewer.element;
       if (el) {
         const place = () => { try { if (keep.time && Math.abs(el.currentTime - keep.time) > 0.25) el.currentTime = keep.time; } catch { /* not seekable yet */ } };
+        const reveal = () => { el.style.visibility = ""; };
+        if (keep.time) el.style.visibility = "hidden";            // the new file starts at its first frame: it is not shown until it has moved to where the viewer was
         el.addEventListener("loadedmetadata", () => { place(); if (keep.playing || !seen) el.play().catch(() => {}); }, { once: true });
         el.addEventListener("canplay", place, { once: true });
+        el.addEventListener("seeked", reveal, { once: true });
+        setTimeout(reveal, 1500);                                  // never left hidden if the seek event does not come
       }
       if (note) note.setText(`${live.frames} of ${live.total} frames so far`);
       seen = live.n;
