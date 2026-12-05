@@ -804,7 +804,8 @@ class FP8RotLinear(nn.Module):
         self.register_buffer("weight_scale", torch.ones((), dtype=torch.float32, device=device))
         self.bias = nn.Parameter(torch.empty(out_features, dtype=bias_dtype, device=device), requires_grad=False) if bias else None
         self.draft = None                       # an NVFP4Linear of the rest after the low-rank part, in the rotated basis
-        self.lr_down = self.lr_up = None        # [rank, in], [out, rank] bf16: the low-rank part (y += (xr @ down^T) @ up^T)
+        self.register_buffer("lr_down", None)   # [rank, in], [out, rank] bf16 buffers, so moving the model moves them too
+        self.register_buffer("lr_up", None)     # the low-rank part: y += (xr @ down^T) @ up^T
 
     rotate = Int8RotLinear.rotate
 
@@ -851,7 +852,7 @@ class FP8RotLinear(nn.Module):
         draft = NVFP4Linear(self.in_features, self.out_features, False, False, device="meta")
         draft.weight, draft.weight_scale, draft.weight_scale_2 = packed.to(home), blocks.to(home), tensor_scale.to(home)
         self.draft = draft
-        self.lr_down, self.lr_up = down.to(torch.bfloat16).to(home), up.to(torch.bfloat16).to(home)
+        self.lr_down, self.lr_up = down.to(torch.bfloat16).to(home), up.to(torch.bfloat16).to(home)      # buffers (registered in __init__)
 
     def dequantized(self, dtype=torch.float32) -> torch.Tensor:
         """The weight in the original basis (for checks)."""
@@ -889,7 +890,8 @@ class FP8RotLinear(nn.Module):
 
     def _fp4(self, xr: torch.Tensor) -> torch.Tensor:
         y = self.draft(xr)
-        low = (xr.to(self.lr_down.dtype) @ self.lr_down.t()) @ self.lr_up.t()
+        down, up = self.lr_down.to(xr.device), self.lr_up.to(xr.device)          # no-ops once they are where the input is
+        low = (xr.to(down.dtype) @ down.t()) @ up.t()
         return y + low.to(y.dtype)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
