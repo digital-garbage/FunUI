@@ -243,7 +243,8 @@ def run(env: Env) -> dict:
             mean = sum(spent) / len(spent)
             ctx.note("Streaming", f"{mean:.1f} s a chunk on average ({CHUNK_FRAMES / mean:.1f} frames a second of video made)"
                                   + (f", of which {sum(commits) / max(len(commits), 1):.1f} s reading the finished chunk for the cache, history cache {cache.bytes() / 2 ** 30:.2f} GiB" if cache is not None else "")
-                                  + (f", of which {sum(commits) / max(len(commits), 1):.1f} s reading the finished chunk (Mix Forcing), {mix.bytes() / 2 ** 30:.2f} GiB kept" if mix is not None and commits else ""))
+                                  + (f", of which {sum(commits) / max(len(commits), 1):.1f} s reading the finished chunk (Mix Forcing), {mix.bytes() / 2 ** 30:.2f} GiB kept" if mix is not None and commits else "")
+                                  + (f"; the card had room for fewer past chunks than asked, so the oldest were let go early {mix.dropped} time(s)" if mix is not None and mix.dropped else ""))
         ctx.note("Streaming", f"{len(done)} chunks, {video.frames} frames, the longer video was sent {pushed} time(s) while it grew")
         # From here the clip is finished like any other: post-processing, then the save station, then the file.
         post = {"pictures": torch.cat(pics), "fps": env.fps, "sound": sound, "sample_rate": rate, "encode": None}

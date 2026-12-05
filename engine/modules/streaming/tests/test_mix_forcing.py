@@ -111,3 +111,19 @@ def test_the_chunk_loop_places_each_chunk_keeps_the_reference_and_reads_each_fin
     assert [r[1]["target_shift"] for r in reads] == [0, 17], "each finished chunk but the last is read where it was made"
     assert all(s["blocks"] == [] for s in Fake.seen), "the finished chunks are kept keys, never condition rows"
     assert [s["cond"] for s in Fake.seen] == ["enc:p"] * 3, "one plain prompt per chunk, no lead-in"
+
+
+def test_a_full_card_lets_the_oldest_kept_chunks_go_first():
+    cache = M.MixCache(12)
+    room = {"left": 10 ** 12}
+    cache.room = lambda: room["left"]
+    for i in range(3):
+        cache.ready_for(i)
+        cache.pending = {0: (torch.zeros(1, 1, 4, 1), torch.zeros(1, 1, 4, 1))}
+        cache.commit(i, M.place(i, cache.keep))
+    assert cache.chunks == [0, 1, 2] and cache.dropped == 0
+    room["left"] = 0
+    cache.ready_for(3)
+    cache.pending = {0: (torch.zeros(1, 1, 4, 1), torch.zeros(1, 1, 4, 1))}
+    cache.commit(3, M.place(3, cache.keep))
+    assert cache.chunks == [3] and cache.dropped == 3, "the newest one always stays"

@@ -18,6 +18,7 @@ import torch.nn.functional as F
 from . import stream
 
 MAX_CHUNKS = 12                  # the history window the LoRA was trained with
+MARGIN = 12 << 30                # room kept free for the next chunk's steps and its decode beside the kept chunks
 
 
 def place(i: int, keep: int) -> int:
@@ -36,6 +37,7 @@ class MixCache:
         self.capturing = False
         self.pending = {}
         self.live = False
+        self.dropped = 0                 # chunks let go early because the card was full
 
     def clear(self):
         self.blocks.clear()
@@ -67,13 +69,33 @@ class MixCache:
         self.pending[block] = (k.detach().clone(), v.detach().clone())
 
     def commit(self, i: int, frame: int) -> None:
-        """The staged keys and values become chunk `i`'s, placed at `frame`."""
+        """The staged keys and values become chunk `i`'s, placed at `frame`. When the card has no room left for them and for the next
+        chunk's steps, the oldest kept chunks are let go first (one chunk at 768x768 is about 4 GB over H3's 50 blocks)."""
         if not self.pending:
             return
         for b, (k, v) in self.pending.items():
             self.blocks.setdefault(b, []).append((i, k, v))
         self.at[i] = frame
         self.pending = {}
+        per_chunk = self.bytes() // max(1, len(self.at))
+        while len(self.at) > 1 and self.room() is not None and self.room() < per_chunk + MARGIN:
+            self.drop(min(self.at))
+            self.dropped += 1
+
+    def drop(self, c: int) -> None:
+        self.at.pop(c, None)
+        for b in self.blocks:
+            self.blocks[b] = [e for e in self.blocks[b] if e[0] != c]
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+    def room(self):
+        """Bytes the card can still give (free, plus what PyTorch holds unused), or None off a CUDA card."""
+        dev = next((e[1].device for e in (self.blocks.get(next(iter(self.blocks), None)) or [])), None) if self.blocks else None
+        if dev is None or dev.type != "cuda":
+            return None
+        free, _total = torch.cuda.mem_get_info(dev)
+        return free + torch.cuda.memory_reserved(dev) - torch.cuda.memory_allocated(dev)
 
     def history(self, block, like):
         got = self.blocks.get(block) if (self.live or self.capturing) else None
