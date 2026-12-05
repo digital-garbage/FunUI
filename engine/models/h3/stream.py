@@ -124,7 +124,7 @@ def run(env: Env) -> dict:
     anchor = bool(cfg.get("anchor", True))
     every = max(1, int(cfg.get("every", 1)))
     mixing = cfg.get("mix") is not None
-    lat_n = CHUNK_LATENTS if mixing else max(2, min(12, int(cfg.get("chunk", CHUNK_LATENTS))))       # Mix Forcing was trained on 5
+    lat_n = CHUNK_LATENTS if mixing else max(2, min(128, int(cfg.get("chunk", CHUNK_LATENTS))))       # Mix Forcing was trained on 5
     cf = chunk_frames(lat_n)
     n = chunk_count(env.length, cf)
     lat_h, lat_w = int(env.shapes[0][-2]), int(env.shapes[0][-1])

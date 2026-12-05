@@ -41,8 +41,8 @@ SETTINGS = {
               "hint": "Every chunk runs this many steps of the run's own sampler, so a clip costs chunks times that. 0 keeps the sampler's count.",
               "when": _NOT_SPARK},
     # Plain
-    "chunk": {"type": "int", "default": 5, "min": 2, "max": 12, "label": "Chunk length (latent frames)", "ui": "slider",
-              "hint": "Latent frames in each chunk: 5 is 17 video frames (about 0.7 s), 8 is 29, 12 is 45. Longer chunks keep motion steadier inside "
+    "chunk": {"type": "int", "default": 5, "min": 2, "max": 128, "label": "Chunk length (latent frames)", "ui": "slider",
+              "hint": "Latent frames in each chunk: 5 is 17 video frames (about 0.7 s), 8 is 29, 32 is 125. Longer chunks keep motion steadier inside "
                       "each chunk and show seams less often, but each one costs more and the video grows in bigger steps. SparkStreamer and Mix "
                       "Forcing were trained with 5.", "when": _PLAIN},
     "history": {"type": "int", "default": 2, "min": 1, "max": 5, "label": "Past chunks in view", "ui": "slider",
