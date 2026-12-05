@@ -279,7 +279,8 @@ class H3:
         if noise_edit is not None:
             noise = noise_edit(noise)                                    # a module may start the run from another noise (Shot memory)
         text = self.denoiser.preprocess_text_embeds(cond.embeds.to(device=device, dtype=self.denoiser.dtype or torch.float32))
-        pins = [{"resolved_frame_index": k["index"], "latent": k["latent"].to(device, dtype=torch.float32),
+        pins = [{"resolved_frame_index": k["index"],
+                 **({"latent": k["latent"].to(device, dtype=torch.float32)} if k.get("latent") is not None else {}),     # a pin may be sound only (Streaming)
                  **({"audio_latent": k["audio_latent"].to(device, dtype=torch.float32)} if k.get("audio_latent") is not None else {})} for k in (keyframes or [])]
         held_refs = [{k: (v.to(device, dtype=torch.float32) if torch.is_tensor(v) else v) for k, v in r.items()} for r in (refs or [])]
         payload = dit.make_payload(keyframes=pins or None, refs=held_refs or None, text_token_tags=cond.token_tags.to(device), seed=seed, audio_scale=scale)
@@ -456,7 +457,7 @@ class H3:
 def fit_pins(pins, h, w):
     """The pinned frames' latents [1, C, 1, h0, w0] brought to the grid (h, w): a pin is packed as rows of its own grid."""
     import torch.nn.functional as F
-    return [{**k, "latent": F.interpolate(k["latent"].movedim(2, 1).reshape(-1, *k["latent"].shape[1:2], *k["latent"].shape[-2:]),
+    return [k if k.get("latent") is None else {**k, "latent": F.interpolate(k["latent"].movedim(2, 1).reshape(-1, *k["latent"].shape[1:2], *k["latent"].shape[-2:]),
                                           size=(h, w), mode="bicubic", align_corners=False)
              .reshape(k["latent"].shape[0], k["latent"].shape[2], k["latent"].shape[1], h, w).movedim(1, 2)} for k in pins]
 

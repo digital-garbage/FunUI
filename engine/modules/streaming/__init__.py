@@ -41,7 +41,7 @@ SETTINGS = {
               "hint": "Every chunk runs this many steps of the run's own sampler, so a clip costs chunks times that. 0 keeps the sampler's count.",
               "when": _NOT_SPARK},
     "chunk": {"type": "int", "default": 5, "min": 2, "max": 128, "label": "Chunk length (latent frames)", "ui": "slider",
-              "hint": "Latent frames in each chunk: 5 is 17 video frames (about 0.7 s), 8 is 29, 32 is 125. Longer chunks keep motion steadier inside "
+              "hint": "Latent frames in each chunk: 5 is 17 video frames (about 0.7 s), 10 is 34, 20 is 68, 37 is 124 (a block of 5 latent frames is 17 frames, so multiples of 5 fit the model best). Longer chunks keep motion steadier inside "
                       "each chunk and show seams less often, but each one costs more and the video grows in bigger steps. SparkStreamer and Mix "
                       "Forcing were trained with 5, so other lengths there are an experiment.", "when": _ON},
     # Plain
@@ -55,6 +55,10 @@ SETTINGS = {
     "refs_each": {"type": "bool", "default": True, "label": "Reference in every chunk",
                   "hint": "The reference pictures and clips are laid in front of every chunk, not only the first, so the look cannot drift away from them.",
                   "when": _PLAIN},
+    "sound": {"type": "enum", "default": "tail", "label": "Sound the new chunk hears", "ui": "segmented", "options": [
+        {"value": "tail", "label": "Last half second"}, {"value": "all", "label": "All past chunks"}, {"value": "none", "label": "None"}],
+              "hint": "With the whole sound of the past chunks in view the model tends to play it again. The last half second lets it carry on from "
+                      "where the sound ends; none makes each chunk's sound on its own.", "when": _PLAIN},
     "anchor": {"type": "bool", "default": True, "label": "Keep the first frame in view",
                "hint": "Once the first chunk is out of view, its first frame stays as a reference, so the look does not drift.", "when": _PLAIN},
     "continue_wording": {"type": "bool", "default": True, "label": "Continue wording",
