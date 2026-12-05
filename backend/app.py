@@ -234,7 +234,8 @@ class Server:
             "providers": {"attention": attention.available(self.runner.device), "engine": ["native"], "precision": ["bf16", "fp16", "fp32"],
                           "weights": ["stored", "int8", "fp8"] + (["mxfp8"] if mxfp8_fast(self.runner.device) else [])
                                      + (["fp8_fast", "fp8_rot"] if fp8_rot_fast(self.runner.device) else [])
-                                     + (["fp8_rot_fp4"] if fp8_rot_fast(self.runner.device) and fp4_fast(self.runner.device) else [])},
+                                     + (["fp8_rot_fp4"] if fp8_rot_fast(self.runner.device) and fp4_fast(self.runner.device) else [])
+                                     + (["int8_fp4"] if fp4_fast(self.runner.device) else [])},
             "models": self._models_now(),
             "training": {f: {"title": m["title"], "step": m["step"], "algorithms": m["algorithms"]} for f, m in self.trainer.info()["families"].items()},
         })

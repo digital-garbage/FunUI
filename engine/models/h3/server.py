@@ -91,7 +91,7 @@ def load_audio_vae(path):
 # middle blocks only; the first two blocks, the last three, modulation, embeddings, the output layer and the text
 # refiner stay as stored (plain low-precision weights everywhere gave NaN sound).
 MX_KEEP_FIRST, MX_KEEP_LAST = 2, 3
-WEIGHTS = ("stored", "mxfp8", "int8", "fp8", "fp8_rot", "fp8_rot_fp4", "fp8_fast")
+WEIGHTS = ("stored", "mxfp8", "int8", "int8_fp4", "fp8", "fp8_rot", "fp8_rot_fp4", "fp8_fast")
 DRAFT_RANK = 32                # the low-rank part beside the fp4 draft weights (SVDQuant uses 32)
 
 
@@ -167,6 +167,23 @@ def int8_denoiser(denoiser, device=None) -> str:
     return f"int8: {done} layers stored as int8 with rotation" + (f"; {left} left as they were (already quantized, or width not a multiple of 256)" if left else "")
 
 
+def int8_fp4_denoiser(denoiser, device=None) -> str:
+    """int8 everywhere (as the int8 option), and the middle blocks also hold a plain fp4 copy (no rotation, no helper part) that serves only
+    the small first stage of Two stages: the full-size steps stay exactly the int8 ones."""
+    from backend.quant import Int8RotLinear
+    first = int8_denoiser(denoiser, device)
+    count, done = len(denoiser.blocks), 0
+    for i in range(MX_KEEP_FIRST, count - MX_KEEP_LAST):
+        for part in ("attn.qkv_proj", "attn.out_proj", "mlp.fc1", "mlp.fc2"):
+            layer = denoiser.get_submodule(f"blocks.{i}.{part}")
+            if isinstance(layer, Int8RotLinear) and layer.in_features % 16 == 0:
+                layer.add_fp4_draft()
+                done += 1
+    denoiser.fp4_draft = bool(done)
+    return (f"{first}; {done} layers in blocks {MX_KEEP_FIRST}-{count - MX_KEEP_LAST - 1} also hold a plain fp4 copy, used only in the "
+            "first stage of Two stages")
+
+
 class H3:
     """The four parts, read from their files. Only small pieces are copied into memory (the
     denoiser's few bf16 layers as float32, the audio decoder); everything big stays file-backed,
@@ -179,6 +196,7 @@ class H3:
         self.denoiser = load_denoiser(files["denoiser"], dtype)
         self.weights_note = (mxfp8_denoiser(self.denoiser, device) if weights == "mxfp8"
                              else int8_denoiser(self.denoiser, device) if weights == "int8"
+                             else int8_fp4_denoiser(self.denoiser, device) if weights == "int8_fp4"
                              else fp8_denoiser(self.denoiser) if weights == "fp8"
                              else fp8_rot_denoiser(self.denoiser, device, draft=weights == "fp8_rot_fp4") if weights.startswith("fp8_rot")
                              else fp8_rot_denoiser(self.denoiser, device, rotate=False) if weights == "fp8_fast" else "")
@@ -531,6 +549,10 @@ def _run(manifest, ctx) -> dict:
             raise ValueError(f"Rotated fp8 needs an NVIDIA card of the Blackwell generation; this backend runs on {ctx.device}. Pick weights as stored.")
         if weights == "fp8_rot_fp4" and not fp4_fast(ctx.device):
             raise ValueError("The fp4 draft needs comfy-kitchen's FP4 kernels on a Blackwell card, which this backend does not have. Pick fp8_rot.")
+    if weights == "int8_fp4":
+        from backend.quant import fp4_fast
+        if not fp4_fast(ctx.device):
+            raise ValueError("The fp4 first stage needs comfy-kitchen's FP4 kernels on a Blackwell card, which this backend does not have. Pick int8.")
     if weights == "mxfp8":
         from backend.quant import mxfp8_fast
         if not mxfp8_fast(ctx.device):

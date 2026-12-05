@@ -178,3 +178,21 @@ def test_fp8_rot_weights_on_a_tiny_h3_keep_the_first_and_last_blocks_and_build_d
     x = torch.randn(4, layer.in_features)
     with draft_stage(True):
         assert torch.isfinite(layer(x)).all()
+
+
+def test_int8_fp4_weights_on_a_tiny_h3_add_fp4_copies_to_the_middle_blocks_only():
+    from engine.models.h3 import server as h3
+    from backend.quant import Int8RotLinear, draft_stage
+    from engine.modules.block_map.tests.test_block_map import tiny_h3
+    from backend.quant import to_int8_rot
+    model = tiny_h3(blocks=7)
+    names = [f"blocks.{i}.{p}" for i in range(7) for p in ("attn.qkv_proj", "attn.out_proj", "mlp.fc1", "mlp.fc2")]
+    to_int8_rot(model.denoiser, names, 16)                          # an int8 file (the tiny widths do not split into groups of 256)
+    note = h3.int8_fp4_denoiser(model.denoiser, "cpu")
+    assert isinstance(model.denoiser.blocks[2].mlp.fc1, Int8RotLinear)
+    drafts = [b.mlp.fc1.draft is not None for b in model.denoiser.blocks]
+    assert drafts[:2] == [False, False] and drafts[2] and not drafts[-1]
+    assert model.denoiser.fp4_draft and "fp4 copy" in note
+    layer = model.denoiser.blocks[2].mlp.fc1
+    with draft_stage(True):
+        assert torch.isfinite(layer(torch.randn(4, layer.in_features))).all()
