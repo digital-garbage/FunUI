@@ -119,6 +119,51 @@ def kernel_speed() -> List[dict]:
     return rows
 
 
+COMPILED_IMPORTS = ("comfy_kitchen", "triton", "xformers", "flash_attn", "sageattention", "sageattn3", "bitsandbytes", "onnxruntime", "llama_cpp")
+
+
+def _import_probe(name: str):
+    """Import `name` in a fresh process (a bad binary can crash the process, so never in this one): (ok, the last line of what it said)."""
+    import sys
+    code, said = _run([sys.executable, "-c", f"import {name}"], 90)
+    return code == 0, (said.splitlines()[-1][:200] if said else "")
+
+
+def compat_rows() -> List[dict]:
+    """Whether the installed packages fit this torch: the ones built against torch or one CUDA major are imported in a clean process, pip's own
+    dependency check is read, and packages made for another CUDA major than torch's are named."""
+    import sys
+    rows: List[dict] = []
+    try:
+        import torch
+        cuda = str(torch.version.cuda or "")
+        rows.append(_row("ok", f"Checking the packages against torch {torch.__version__}" + (f" (CUDA {cuda})." if cuda else ".")))
+    except Exception:  # noqa: BLE001
+        return rows
+    for name in COMPILED_IMPORTS:
+        if importlib.util.find_spec(name) is None:
+            continue
+        ok, why = _import_probe(name)
+        rows.append(_row("ok", f"{name} loads with this torch.") if ok else _row("fail", f"{name} is installed but does not load with this torch: {why}"))
+    try:
+        from core import torch_swap
+        risky = torch_swap.at_risk()
+    except Exception:  # noqa: BLE001
+        risky = []
+    major = cuda.split(".")[0]
+    for pkg in risky:
+        found = __import__("re").search(r"cu(?:da)?-?(1\d)", pkg.lower())
+        if found and major and found.group(1) != major:
+            rows.append(_row("warn", f"{pkg} is built for CUDA {found.group(1)} but torch uses CUDA {major}: it needs a build for CUDA {major}."))
+    code, said = _run([sys.executable, "-m", "pip", "check"], 60)
+    if code != 0 and said:
+        for line in said.splitlines()[:12]:
+            rows.append(_row("warn", f"pip check: {line.strip()[:200]}"))
+    else:
+        rows.append(_row("ok", "pip check finds no package asking for a version that is not installed."))
+    return rows
+
+
 def collect(speed: bool = False) -> List[dict]:
     if speed:
         return kernel_speed()
@@ -186,4 +231,6 @@ def collect(speed: bool = False) -> List[dict]:
                 rows.append(_row("warn", f"Add-on {a['title']} is switched on but not installed yet: restart the backend to install it."))
     except Exception:  # noqa: BLE001
         pass
+    if cuda:
+        rows.extend(compat_rows())
     return rows

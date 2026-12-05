@@ -586,3 +586,11 @@ def test_health_carries_the_maintenance_state(tmp_path):
         async with TestClient(TestServer(server.app())) as client:
             return await (await client.get("/api/health")).json()
     assert asyncio.run(go())["maintenance"]["phase"] == "idle"
+
+
+def test_compat_rows_name_a_package_that_does_not_load(monkeypatch):
+    from backend import readiness
+    monkeypatch.setattr(readiness, "COMPILED_IMPORTS", ("json",))
+    monkeypatch.setattr(readiness, "_import_probe", lambda name: (False, "undefined symbol: _ZN3c10"))
+    rows = readiness.compat_rows()
+    assert any(r["level"] == "fail" and "json" in r["text"] and "undefined symbol" in r["text"] for r in rows)
