@@ -31,13 +31,6 @@ MAX_SIDE = 2048
 SAMPLING_KEYS = {"steps": int, "sampler": str, "schedule": str, "shift": (int, float), "audio_shift": (int, float)}   # shift 0: the model's own
 
 
-def _free_gb(device) -> str:
-    try:
-        return f"{torch.cuda.mem_get_info(device)[0] / 2**30:.0f} GB of the card free" if torch.device(device).type == "cuda" else "no card"
-    except Exception:  # noqa: BLE001
-        return "card memory unknown"
-
-
 def frame_count(length: int) -> int:
     """Snap up to the model's 17k+5 frame grid (5, 22, 39, ... 124 ...)."""
     n = max(5, int(length))
@@ -735,10 +728,20 @@ def _run(manifest, ctx) -> dict:
             ctx.note("MiniMax H3", f"reference pictures at the first stage's size: {len(small)} picture(s), {tokens(refs_first)} picture positions a frame "
                                    f"instead of {tokens(refs)} at the full size")
     state = model.__dict__.setdefault("merge_state", {})              # what an earlier run left folded into the weights (kept on the model)
-    if streaming is not None or not hooks.merges:
-        hooks.merge_restore(state)                                   # a run without a merge, or a streamed one, starts from the files' weights
+    if hooks.merges:
+        part = ctx.memory.parts[names["h3.dit"]]
+        kept = state.get("key") == tuple(sorted(set(hooks.merge_key))) and bool(state.get("layers"))
+        if not kept and not part.users:
+            ctx.memory.release(names["h3.dit"])                      # a new merge is made on the weights as they sit at home, before the card gets them
+        began = time.perf_counter()
+        folded = hooks.merge_in(ctx.device, True, state, part)
+        if folded < 0:
+            _say(ctx, f"LoRA merge from the last run kept ({-folded} layers)")
+        elif folded:
+            _say(ctx, f"LoRA merged into {folded} layers in {time.perf_counter() - began:.1f} s")
+    else:
+        hooks.merge_restore(state)                                   # a run without a merge starts from the files' weights
     if streaming is not None:
-        hooks.merge_in(ctx.device, room=False)             # streaming runs the model in its own way: the LoRAs ride beside the layers
         from . import stream
         return stream.run(stream.Env(
             ctx=ctx, model=model, names=names, cond=cond, shapes=shapes, sigmas=sigmas, stepper=steppers.STEPPERS[settings["sampler"]], hooks=hooks,
@@ -747,15 +750,6 @@ def _run(manifest, ctx) -> dict:
             encode=lambda text: _encode_timed(ctx, model, names, text, precision, images_in, ref_items)))
     _say(ctx, f"sampling {hooks.state.steps} steps at {width}x{height}, {length} frames")
     with ctx.memory.use(names["h3.dit"], working_bytes=denoise_working(shapes)):
-        if hooks.merges:
-            began = time.perf_counter()
-            folded = hooks.merge_in(ctx.device, room=ctx.memory.parts[names["h3.dit"]].streamer is None, state=state, part=ctx.memory.parts[names["h3.dit"]])
-            if folded < 0:
-                _say(ctx, f"LoRA merge from the last run kept ({-folded} layers)")
-            elif folded:
-                _say(ctx, f"LoRA merged into {folded} layers in {time.perf_counter() - began:.1f} s ({_free_gb(ctx.device)})")
-            else:
-                _say(ctx, "LoRA rides beside the layers (the model is only partly on the card)")
         video, audio = model.denoise(cond, shapes, manifest["seed"], sigmas, steppers.STEPPERS[settings["sampler"]],
                                      hooks.stepper(before, after), ctx.device, wrap=hooks.wrap, state=hooks.state,
                                      run_hooks=hooks, stages=sample_values["stages"],

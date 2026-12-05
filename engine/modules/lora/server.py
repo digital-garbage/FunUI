@@ -56,7 +56,7 @@ def load(run) -> None:
             made = _addition(layer, pair, scale, stage)
             if s.get("merge") and component == "denoiser" and stage is None and hasattr(layer, "merge_low_rank"):
                 run.hooks.merges.setdefault(layer, []).append(made)        # folded into the int8 weights when the model runs (or beside the layer if it cannot be)
-                run.hooks.merge_key.append((sha, strength, component, n))
+                run.hooks.merge_key.append((sha, strength, component))
             else:
                 run.hooks.additions.add(layer, made)
             applied[component] += 1
