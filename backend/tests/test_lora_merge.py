@@ -72,37 +72,76 @@ def test_without_room_everything_rides_beside_the_layers():
     h.close()
 
 
+class _Part:
+    """What the memory manager keeps of a part: the module, and its tensors as they sit at home."""
+
+    def __init__(self, module):
+        from backend.memory import _home_copies
+        self.module, self.home, self.home_tensors = module, torch.device("cpu"), _home_copies(module)
+
+
 def test_a_merge_left_in_the_model_is_used_again_for_the_same_files_and_taken_out_for_others():
+    import torch.nn as nn
     _lin, layer = _layer(256)
+    model = nn.Module()
+    model.layer = layer
+    part = _Part(model)
     state = {}
     original = layer.weight.clone()
 
-    def run(key, restore_first=False):
+    def run(key):
         h = RunHooks()
         h.merge_key.append(key)
         h.merges[layer] = [Addition(torch.randn(2, 256), torch.randn(64, 2), 1.0)]
-        got = h.merge_in(None, state=state)
+        got = h.merge_in(None, state=state, part=part)
         h.close()
         return got
 
     assert run(("a", 1.0)) == 1
     merged = layer.weight.clone()
     assert not torch.equal(merged, original)
-    assert run(("a", 1.0)) == -1 and torch.equal(layer.weight, merged)      # the same files and strengths: nothing is done again
-    assert run(("a", 0.5)) == 1 and not torch.equal(layer.weight, merged)  # another strength: the old merge goes out first, then the new one in
+    assert torch.equal(part.home_tensors[("layer", "b", "weight")], merged)          # the merged weights are what the part goes home with
+    assert run(("a", 1.0)) == -1 and torch.equal(layer.weight, merged)               # the same files and strengths: nothing is done again
+    assert run(("a", 0.5)) == 1 and not torch.equal(layer.weight, merged)           # another strength: the files' weights come back first, then the new merge
     RunHooks.merge_restore(state)
-    assert torch.equal(layer.weight, original) and state["layers"] == []
+    assert torch.equal(layer.weight, original) and torch.equal(part.home_tensors[("layer", "b", "weight")], original) and state["layers"] == []
 
 
-def test_weights_put_back_by_the_memory_manager_make_the_old_merge_count_as_gone():
+def test_the_merge_survives_the_part_going_home_and_coming_back():
+    import torch.nn as nn
+    from backend.memory import _restore_home
     _lin, layer = _layer(256)
+    model = nn.Module()
+    model.layer = layer
+    part = _Part(model)
     state = {}
     h = RunHooks()
     h.merge_key.append(("a", 1.0))
     h.merges[layer] = [Addition(torch.randn(2, 256), torch.randn(64, 2), 1.0)]
-    h.merge_in(None, state=state)
-    layer.weight = layer._unmerged[0].clone()                  # the part went home and came back with the file's weights
+    h.merge_in(None, state=state, part=part)
+    merged = layer.weight.clone()
+    layer.weight = torch.zeros_like(merged)                       # on the card, then gone
+    assert _restore_home(model, part.home_tensors) and torch.equal(layer.weight, merged)
     h2 = RunHooks()
     h2.merge_key.append(("a", 1.0))
     h2.merges[layer] = [Addition(torch.randn(2, 256), torch.randn(64, 2), 1.0)]
-    assert h2.merge_in(None, state=state) == 1
+    assert h2.merge_in(None, state=state, part=part) == -1
+
+
+def test_the_fp4_draft_is_made_again_from_the_merge_and_comes_back_with_the_files_weights():
+    import torch.nn as nn
+    _lin, layer = _layer(256)
+    layer.add_fp4_draft()
+    model = nn.Module()
+    model.layer = layer
+    part = _Part(model)
+    state = {}
+    before = layer.draft.weight.clone()
+    h = RunHooks()
+    h.merge_key.append(("a", 1.0))
+    h.merges[layer] = [Addition(torch.randn(2, 256) * 3, torch.randn(64, 2) * 3, 1.0)]
+    h.merge_in(None, state=state, part=part)
+    assert not torch.equal(layer.draft.weight, before)
+    assert not torch.equal(part.home_tensors[("layer.draft", "b", "weight")], before)
+    RunHooks.merge_restore(state)
+    assert torch.equal(layer.draft.weight, before) and torch.equal(part.home_tensors[("layer.draft", "b", "weight")], before)

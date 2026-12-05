@@ -109,36 +109,59 @@ class RunHooks:
     def wrap_block(self, i: int, inner: Callable) -> Callable:
         return _chain(list(self.blocks.get(None, ())) + list(self.blocks.get(i, ())), inner, i)
 
-    def merge_in(self, device, room: bool = True, state: Optional[dict] = None) -> int:
+    def merge_in(self, device, room: bool = True, state: Optional[dict] = None, part=None) -> int:
         """Fold the pending changes into their layers' weights (how many layers); where `room` is False (the model is only partly on the card) they
-        ride beside the layers as before. With `state` (a dict that outlives the run, kept on the model) the merge stays after the run and a later run
-        with the same files and strengths uses it as it is; `merge_restore` puts the weights back. Without it, `merge_out` undoes the merge."""
+        ride beside the layers as before.
+
+        With `state` (a dict kept on the model) and `part` (the memory manager's entry of the model part) the merge becomes the part's home copy: the
+        part goes to and from the card as before, carrying the merged weights, so a later run with the same files and strengths (the same `merge_key`)
+        finds them in place (the result is negative: how many layers it did not touch). The files' weights stay where they were, untouched, for
+        `merge_restore`. Without them, `merge_out` undoes the merge at the end of the run."""
         pending, self.merges = self.merges, {}
         key = tuple(sorted(self.merge_key))
         if state is not None and room and pending and state.get("key") == key and state.get("layers") and all(l.merge_holds() for l in state["layers"]):
-            return -len(state["layers"])                              # the merge of the last run is still in the weights
+            return -len(state["layers"])
         if state is not None:
             self.merge_restore(state)
         done = 0
         kept = []
         for layer, items in pending.items():
             if room and hasattr(layer, "merge_low_rank"):
-                layer.merge_low_rank([(a.down, a.up * a.scale, a.rows) for a in items], device)
+                layer.merge_low_rank([(a.down, a.up * a.scale, a.rows) for a in items], device, keep=part is None)
                 (kept if state is not None else self.merged).append(layer)
                 done += 1
             else:
                 for a in items:
                     self.additions.add(layer, a)
         if state is not None:
-            state["key"], state["layers"] = key, kept
+            state["key"], state["layers"], state["part"] = key, kept, part
+            if part is not None and kept:
+                _rehome(state, part, kept)
         return done
 
     @staticmethod
     def merge_restore(state: dict) -> None:
         """The weights as the files hold them: any merge a run left in the model is taken out."""
+        part, homes = state.get("part"), state.get("homes") or {}
         for layer in state.get("layers") or []:
             layer.restore_merge()
-        state["key"], state["layers"] = None, []
+        if part is not None and homes:
+            for entry, original in homes.items():
+                if original is None:
+                    part.home_tensors.pop(entry, None)
+                else:
+                    part.home_tensors[entry] = original
+            names = {id(m): path for path, m in part.module.named_modules()}
+            for layer in state.get("layers") or []:
+                path = names.get(id(layer))
+                if path is None or (path, "b", "weight") not in homes:
+                    continue
+                d = layer.draft
+                again = None if d is None else tuple(homes.get((path + ".draft", "b", n)) for n in ("weight", "weight_scale", "weight_scale_2"))
+                layer.put_back(homes[(path, "b", "weight")], homes[(path, "b", "weight_scale")], None if again is None or None in again else again)
+                if again is not None and None in again:
+                    layer.add_fp4_draft(layer.weight.device)          # the draft was not kept at home: made again from the file's weights
+        state["key"], state["layers"], state["part"], state["homes"] = None, [], None, {}
 
     def merge_out(self) -> None:
         for layer in self.merged:
@@ -207,6 +230,23 @@ class WeightAdditions:
             h.remove()
         self.handles.clear()
         self.by_layer.clear()
+
+
+def _rehome(state: dict, part, layers) -> None:
+    """The merged tensors become the part's home copies (in host memory); the files' tensors are kept in `state` to give back."""
+    names = {id(m): path for path, m in part.module.named_modules()}
+    homes = state.setdefault("homes", {})
+    for layer in layers:
+        path = names.get(id(layer))
+        if path is None:
+            continue
+        entries = {(path, "b", "weight"): layer.weight, (path, "b", "weight_scale"): layer.weight_scale}
+        if layer.draft is not None:
+            for n in ("weight", "weight_scale", "weight_scale_2"):
+                entries[(path + ".draft", "b", n)] = getattr(layer.draft, n)
+        for entry, tensor in entries.items():
+            homes.setdefault(entry, part.home_tensors.get(entry))
+            part.home_tensors[entry] = tensor.detach().to(part.home)
 
 
 def _make_hook(layer, additions: List[Addition], owner=None):

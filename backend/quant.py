@@ -218,12 +218,14 @@ class Int8RotLinear(nn.Module):
             _turn_off("int8_linear", f"{type(exc).__name__}: {exc}")
             return None
 
-    _unmerged = None                            # (weight, weight_scale, draft, merged weight) while low-rank changes are folded in
+    _original = None                            # (weight, weight_scale, draft buffers) in host memory, while changes are folded in and nobody else holds the originals
+    _merged = False
 
-    def merge_low_rank(self, changes, device=None) -> None:
+    def merge_low_rank(self, changes, device=None, keep: bool = True) -> None:
         """Fold low-rank changes ([(down [r, in], up [out or rows, r] with its strength in it, rows or None)]) into the int8 weight (and the fp4
-        draft, which is made again from the result), so the layer needs no extra work per call. The int8 rounding is done again, so the
-        result is close to riding the changes beside the layer, not identical. `restore_merge` puts the earlier weights back."""
+        draft, which is made again from the result), so the layer needs no extra work per call. The int8 rounding is done again, so the result is
+        close to riding the changes beside the layer, not identical. `keep`: the earlier weights are copied to host memory for `restore_merge`
+        (False when the caller holds them, as the memory manager's home copies do)."""
         w = self.dequantized(device)
         for down, up, rows in changes:
             delta = up.to(w.device, torch.float32) @ down.to(w.device, torch.float32)
@@ -237,29 +239,33 @@ class Int8RotLinear(nn.Module):
         scale = (w.abs().amax(dim=1, keepdim=True) / 127.0).clamp(min=1e-30)
         q = (w / scale).round_().clamp_(-128.0, 127.0).to(torch.int8)
         del w
-        if self._unmerged is None:
-            # the earlier weights wait in host memory: kept on the card they would nearly double what the layers hold there, and the big stage
-            # of a run then has too little room left and crawls
-            first = (self.weight.cpu(), self.weight_scale.cpu(), None if self.draft is None else self.draft.cpu(), self.weight.device)
-        else:
-            first = self._unmerged[:4]
+        if keep and self._original is None:
+            d = self.draft
+            self._original = (self.weight.cpu(), self.weight_scale.cpu(),
+                              None if d is None else (d.weight.cpu(), d.weight_scale.cpu(), d.weight_scale_2.cpu()))
         self.weight, self.weight_scale = q.to(self.weight.device), scale.to(self.weight_scale.device)
-        self._unmerged = (*first, self.weight)
-        if first[2] is not None:
-            self.draft = None
-            self.add_fp4_draft(device)
+        self._merged = True
+        if self.draft is not None:
+            packed, blocks, tensor_scale = quantize_nvfp4(self.dequantized(device))
+            home = self.weight.device
+            self.draft.weight, self.draft.weight_scale, self.draft.weight_scale_2 = packed.to(home), blocks.to(home), tensor_scale.to(home)
 
     def merge_holds(self) -> bool:
-        """Whether the merged weights are still the ones in this layer (the memory manager puts its own copies back when a part goes home)."""
-        return self._unmerged is not None and self.weight is self._unmerged[4]
+        return self._merged
+
+    def put_back(self, weight, weight_scale, draft=None) -> None:
+        """The pre-merge tensors (anywhere) back into the layer, on the device it works on."""
+        where = self.weight.device
+        self.weight, self.weight_scale = weight.to(where), weight_scale.to(where)
+        if draft is not None and self.draft is not None:
+            self.draft.weight, self.draft.weight_scale, self.draft.weight_scale_2 = (t.to(where) for t in draft)
+        self._merged = False
 
     def restore_merge(self) -> None:
-        """The weights as they were before `merge_low_rank` (nothing to do when the memory manager already put its own copies back)."""
-        kept, self._unmerged = self._unmerged, None
-        if kept is not None and self.weight is kept[4]:
-            where = kept[3]
-            self.weight, self.weight_scale = kept[0].to(where), kept[1].to(where)
-            self.draft = None if kept[2] is None else kept[2].to(where)
+        """The weights as they were before `merge_low_rank` (when it kept them)."""
+        kept, self._original = self._original, None
+        if kept is not None:
+            self.put_back(*kept)
 
     def dequantized(self, device=None) -> torch.Tensor:
         """The weight in the original basis (for checks and conversions; the forward never builds it), worked out on `device`."""
