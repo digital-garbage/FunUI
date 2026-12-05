@@ -98,11 +98,13 @@ class Int8RotLinear(nn.Module):
         self.bias = nn.Parameter(torch.empty(out_features, dtype=bias_dtype, device=device), requires_grad=False) if bias else None
         self.draft = None                       # an NVFP4Linear of the same weight (original basis), used only inside draft_stage
 
-    def add_fp4_draft(self) -> None:
-        """An fp4 copy of this layer's weight, no rotation and no helper part: the cheapest product, used only in a draft stage."""
-        w = self.dequantized(self.weight.device)
-        packed, blocks, tensor_scale = quantize_nvfp4(w)
+    def add_fp4_draft(self, device=None) -> None:
+        """An fp4 copy of this layer's weight, no rotation and no helper part: the cheapest product, used only in a draft stage.
+        `device`: where the copy is worked out (the GPU: on a CPU it takes minutes per model), not where it stays."""
         home = self.weight.device
+        w = self.dequantized(device if device is not None else home)
+        packed, blocks, tensor_scale = quantize_nvfp4(w)
+        del w
         draft = NVFP4Linear(self.in_features, self.out_features, False, False, device="meta")
         draft.weight, draft.weight_scale, draft.weight_scale_2 = packed.to(home), blocks.to(home), tensor_scale.to(home)
         self.draft = draft
