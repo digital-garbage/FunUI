@@ -28,7 +28,7 @@ from . import sampling as S
 FPS = 24
 AUDIO_LATENT_FPS = 40
 MAX_SIDE = 2048
-SAMPLING_KEYS = {"steps": int, "sampler": str, "schedule": str}
+SAMPLING_KEYS = {"steps": int, "sampler": str, "schedule": str, "shift": (int, float), "audio_shift": (int, float)}   # shift 0: the model's own
 
 
 def frame_count(length: int) -> int:
@@ -487,6 +487,9 @@ def sampling_settings(manifest, free=False) -> dict:
     for key, kind in SAMPLING_KEYS.items():
         if isinstance(values[key], bool) or not isinstance(values[key], kind):
             raise ValueError(f"The sampling setting {key} has the wrong type.")
+    for key in ("shift", "audio_shift"):
+        if not (0 <= values[key] <= 100):
+            raise ValueError(f"The {key.replace('_', ' ')} must be 0 (the model's own) or a number up to 100.")
     if not (1 <= values["steps"] <= (10000 if free else 200)):
         raise ValueError(f"Steps must be between 1 and {10000 if free else 200}.")
     if values["sampler"] not in steppers.STEPPERS:
@@ -667,7 +670,11 @@ def _run(manifest, ctx) -> dict:
         _say(ctx, f"{len(refs)} reference(s) encoded")
     frames, shapes = latent_shapes(width, height, length)
     steps = settings["steps"]
-    base_sigmas = schedules.SCHEDULES[settings["schedule"]](model.sampling, steps)
+    own_flow = None
+    if settings["shift"] or settings["audio_shift"]:                # the person chose the flow shifts: the schedule and the model calls use them
+        own_flow = S.ModelSamplingAV(shift=settings["shift"] or model.sampling.shift, audio_shift=settings["audio_shift"] or model.sampling.audio_shift)
+        _say(ctx, f"flow shift {own_flow.shift:g} (video), {own_flow.audio_shift:g} (audio)")
+    base_sigmas = schedules.SCHEDULES[settings["schedule"]](own_flow or model.sampling, steps)
     hooks.state.steps = len(base_sigmas) - 1
     negative_text = str((manifest.get("inputs") or {}).get("negative") or "").strip()
     held = {}
@@ -683,7 +690,7 @@ def _run(manifest, ctx) -> dict:
             held["got"] = (neg.embeds, neg.token_tags)
         return held["got"]
 
-    sample_values = {"streaming": None, "stages": None, "noise_edit": None, "seed_search": None, "stepper_wrap": None, "sampling": None, "negative": negative, "options": prepared.get("options"), "placed": prepared.get("placed"),
+    sample_values = {"streaming": None, "stages": None, "noise_edit": None, "seed_search": None, "stepper_wrap": None, "sampling": own_flow, "negative": negative, "options": prepared.get("options"), "placed": prepared.get("placed"),
                      "text_tags": getattr(cond, "token_tags", None), "prompt": getattr(cond, "embeds", None)}       # Two stages may hand its plan here; the prompt is read-only
     ctx.join("sample", model=model, values=sample_values)
     sigmas = hooks.schedule(base_sigmas)                              # the modules that bend the schedule have registered by now
