@@ -140,12 +140,14 @@ class Runs:
             _log_notes(job.get("notes") or [])
         if job.get("state") in LIVE and job.get("partial"):
             changed = self._fetch_live(job_id, job["partial"]) or changed
-        if job.get("state") not in LIVE and self.jobs[job_id].get("live"):
-            self._drop_live(job_id, keep_parts=job.get("state") == "done")
+        if job.get("state") not in LIVE and self.jobs[job_id].get("live") and job.get("state") != "done":
+            self._drop_live(job_id)
             changed = True
         if job.get("state") == "done" and self.jobs[job_id]["outputs"] is None:
             self._fetch(job_id, job)
             changed = True
+            if self.jobs[job_id].get("live"):            # the preview stays playable until the finished video is here
+                self._drop_live(job_id, keep_parts=True)
             try:
                 from . import learning
                 learning.finish(job_id, self.jobs[job_id].pop("learning", None), job)
