@@ -40,7 +40,7 @@ class Fake:
         return torch.randn(shapes[0], generator=g), torch.randn(shapes[1], generator=g)
 
     def decode_video(self, z, decoder=None, pixels=None):
-        return torch.rand(17 * (z.shape[2] // 5), 32, 48, 3)
+        return torch.rand(4 * z.shape[2] - 3, 32, 48, 3)
 
     def decode_sound(self, audio):
         return torch.zeros(2, audio.shape[-1] * 800)
@@ -245,3 +245,12 @@ def test_the_growing_video_decodes_each_chunks_sound_once_with_the_chunk_before_
     second = stream.window_sound(M(), torch.zeros(1, 32, 2, 21), torch.zeros(1, 32, 2, 22))
     assert calls == [21, 43] and first.shape[-1] == 21 * 800 and second.shape[-1] == 22 * 800
     assert second[0, 0] == 21 * 800                     # the tail: the chunk's own share of the window
+
+
+def test_the_chunk_length_setting_changes_the_latent_frames_and_the_pixel_stride(monkeypatch):
+    Ctx, pushed, saved = setup(monkeypatch, extra={"streaming": {"history": 1, "anchor": False, "every": 1, "chunk": 3}})
+    server.run(manifest(36), Ctx())
+    assert stream.chunk_frames(3) == 9 and stream.chunk_frames(5) == 17
+    assert [s["shapes"][0] for s in Fake.seen] == [(1, 24, 3, 4, 6)] * 4
+    assert Fake.seen[1]["blocks"] == [(-9, 3, True)]
+    assert [(f, t) for f, t, _ in pushed] == [(9, 36), (18, 36), (27, 36), (36, 36)]
