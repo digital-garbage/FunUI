@@ -31,6 +31,13 @@ MAX_SIDE = 2048
 SAMPLING_KEYS = {"steps": int, "sampler": str, "schedule": str, "shift": (int, float), "audio_shift": (int, float)}   # shift 0: the model's own
 
 
+def _free_gb(device) -> str:
+    try:
+        return f"{torch.cuda.mem_get_info(device)[0] / 2**30:.0f} GB of the card free" if torch.device(device).type == "cuda" else "no card"
+    except Exception:  # noqa: BLE001
+        return "card memory unknown"
+
+
 def frame_count(length: int) -> int:
     """Snap up to the model's 17k+5 frame grid (5, 22, 39, ... 124 ...)."""
     n = max(5, int(length))
@@ -740,7 +747,7 @@ def _run(manifest, ctx) -> dict:
         if hooks.merges:
             began = time.perf_counter()
             folded = hooks.merge_in(ctx.device, room=ctx.memory.parts[names["h3.dit"]].streamer is None)
-            _say(ctx, f"LoRA merged into {folded} layers in {time.perf_counter() - began:.1f} s" if folded else "LoRA rides beside the layers (the model is only partly on the card)")
+            _say(ctx, f"LoRA merged into {folded} layers in {time.perf_counter() - began:.1f} s ({_free_gb(ctx.device)})" if folded else "LoRA rides beside the layers (the model is only partly on the card)")
         try:
             video, audio = model.denoise(cond, shapes, manifest["seed"], sigmas, steppers.STEPPERS[settings["sampler"]],
                                          hooks.stepper(before, after), ctx.device, wrap=hooks.wrap, state=hooks.state,

@@ -238,9 +238,11 @@ class Int8RotLinear(nn.Module):
         q = (w / scale).round_().clamp_(-128.0, 127.0).to(torch.int8)
         del w
         if self._unmerged is None:
-            first = (self.weight, self.weight_scale, self.draft)
+            # the earlier weights wait in host memory: kept on the card they would nearly double what the layers hold there, and the big stage
+            # of a run then has too little room left and crawls
+            first = (self.weight.cpu(), self.weight_scale.cpu(), None if self.draft is None else self.draft.cpu(), self.weight.device)
         else:
-            first = self._unmerged[:3]
+            first = self._unmerged[:4]
         self.weight, self.weight_scale = q.to(self.weight.device), scale.to(self.weight_scale.device)
         self._unmerged = (*first, self.weight)
         if first[2] is not None:
@@ -250,8 +252,10 @@ class Int8RotLinear(nn.Module):
     def restore_merge(self) -> None:
         """The weights as they were before `merge_low_rank` (nothing to do when the memory manager already put its own copies back)."""
         kept, self._unmerged = self._unmerged, None
-        if kept is not None and self.weight is kept[3]:
-            self.weight, self.weight_scale, self.draft = kept[:3]
+        if kept is not None and self.weight is kept[4]:
+            where = kept[3]
+            self.weight, self.weight_scale = kept[0].to(where), kept[1].to(where)
+            self.draft = None if kept[2] is None else kept[2].to(where)
 
     def dequantized(self, device=None) -> torch.Tensor:
         """The weight in the original basis (for checks and conversions; the forward never builds it), worked out on `device`."""
