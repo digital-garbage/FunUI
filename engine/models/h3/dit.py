@@ -598,6 +598,8 @@ def _as_scalar(sigma, device):
 
 
 class MiniMaxH3Model(nn.Module):
+    cancel_check = None                                   # a callable that raises when the run is stopped; called between two blocks
+
     def __init__(self, hidden_size=5376, num_layers=50, token_refiner_num_layers=2,
                  num_attention_heads=56, attention_head_dim=128, ffn_hidden_size=14336,
                  latents_dim=24, audio_latents_dim=32, patch_size=(1, 2, 2), text_dim=5120,
@@ -734,6 +736,8 @@ class MiniMaxH3Model(nn.Module):
     def _run_blocks(self, h, t_emb, mod_segments, layout, block=None, attend=None):
         rope = rope_rotation(self.rope_freqs(layout.position_ids, h.device), h.dtype)
         for i, blk in enumerate(self.blocks):
+            if self.cancel_check is not None:
+                self.cancel_check()                           # a hard Stop ends the step here, between two blocks, not at the end of the step
             info = {"heads": blk.attn.heads, "head_dim": blk.attn.head_dim, "block_index": i, "layout": layout, "rope": rope}
             if block:                                         # a block hook that rebuilds the block itself (Shadow negative) needs what the block was given
                 self.block_state = {"t_emb": t_emb, "mod_segments": mod_segments, "rope": rope, "attend": attend, "info": info, "layout": layout}

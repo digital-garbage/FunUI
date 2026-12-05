@@ -117,9 +117,9 @@ def test_the_first_frame_stays_in_view_once_the_first_chunk_is_out_of_it(monkeyp
 
 
 def test_stop_keeps_what_is_finished(monkeypatch, tmp_path):
-    Ctx, pushed, saved = setup(monkeypatch, cancel_after=2)
+    Ctx, pushed, saved = setup(monkeypatch, cancel_after=3)          # the third chunk is stopped right after its steps: dropped, nothing after the steps runs for it
     out = server.run(manifest(85), Ctx())
-    assert out == {"video": ["video/mp4"]} and len(Fake.seen) == 2
+    assert out == {"video": ["video/mp4"]} and len(Fake.seen) == 3
     final = [d for k, d in saved if k == "video/mp4"][0]
     assert int(probe(final, tmp_path)["video"]["nb_read_frames"]) == 34
     assert any(k == "note" and "stopped after 2 of 5 chunks" in d for k, d in saved)

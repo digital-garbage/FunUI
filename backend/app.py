@@ -89,11 +89,23 @@ _CODE_STATE = {"at": 0.0, "value": {}}
 
 
 def code_state() -> dict:
-    """`_code_state` kept for a few seconds: the health check asks often and a busy machine is slow to run git."""
+    """The last known `_code_state`, at once. It is refreshed in the background (git is slow on a busy machine), so the health check
+    never waits for it, nor for a free worker thread."""
+    import threading
     import time
     now = time.monotonic()
-    if now - _CODE_STATE["at"] > 5.0:
-        _CODE_STATE["value"], _CODE_STATE["at"] = _code_state(), now
+    if now - _CODE_STATE["at"] > 5.0 and not _CODE_STATE.get("busy"):
+        _CODE_STATE["busy"] = True
+
+        def refresh():
+            try:
+                _CODE_STATE["value"] = _code_state()
+            finally:
+                _CODE_STATE["at"], _CODE_STATE["busy"] = time.monotonic(), False
+        if _CODE_STATE["at"] == 0.0:
+            refresh()                                         # the first answer is real
+        else:
+            threading.Thread(target=refresh, daemon=True, name="funui-code-state").start()
     return _CODE_STATE["value"]
 
 
@@ -233,7 +245,7 @@ class Server:
                                   "python": platform.python_version(), "torch": torch.__version__,
                                   "device": str(self.runner.device), "busy": self.queue.busy(),
                                   "maintenance": dict(self.maint),
-                                  "code": await asyncio.to_thread(code_state)})
+                                  "code": code_state()})
 
     async def capabilities(self, request):
         from .quant import fp4_fast, fp8_rot_fast, mxfp8_fast
