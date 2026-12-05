@@ -96,6 +96,22 @@ class Int8RotLinear(nn.Module):
         self.register_buffer("weight", torch.empty(out_features, in_features, dtype=torch.int8, device=device))
         self.register_buffer("weight_scale", torch.empty(out_features, 1, dtype=torch.float32, device=device))
         self.bias = nn.Parameter(torch.empty(out_features, dtype=bias_dtype, device=device), requires_grad=False) if bias else None
+        self.draft = None                       # an NVFP4Linear of the same weight (original basis), used only inside draft_stage
+
+    def add_fp4_draft(self) -> None:
+        """An fp4 copy of this layer's weight, no rotation and no helper part: the cheapest product, used only in a draft stage."""
+        w = self.dequantized(self.weight.device)
+        packed, blocks, tensor_scale = quantize_nvfp4(w)
+        home = self.weight.device
+        draft = NVFP4Linear(self.in_features, self.out_features, False, False, device="meta")
+        draft.weight, draft.weight_scale, draft.weight_scale_2 = packed.to(home), blocks.to(home), tensor_scale.to(home)
+        self.draft = draft
+
+    def _drafted(self, x: torch.Tensor) -> torch.Tensor:
+        y = self.draft(x)
+        if self.bias is not None:
+            y = y + self.bias.to(y.dtype)
+        return y.to(x.dtype)
 
     def rotate(self, x: torch.Tensor) -> torch.Tensor:
         if not self.group:
@@ -105,6 +121,8 @@ class Int8RotLinear(nn.Module):
         return (x.reshape(-1, shape[-1] // self.group, self.group) @ h).reshape(shape)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if self.draft is not None and _DRAFT["on"]:
+            return self._drafted(x)
         if self.exact_input:
             dtype = torch.float32 if x.device.type == "cpu" or x.dtype not in (torch.bfloat16, torch.float16) else x.dtype
             xr = self.rotate(x.to(dtype))
@@ -146,7 +164,7 @@ class Int8RotLinear(nn.Module):
         def plain(v):
             gate, up = v.chunk(2, dim=-1)
             return self(F.silu(gate).mul_(up))
-        if (Int8RotLinear._fused_off or "int8_swiglu" in _BROKEN or h.device.type != "cuda" or h.dtype not in (torch.bfloat16, torch.float16)
+        if (self.draft is not None and _DRAFT["on"]) or (Int8RotLinear._fused_off or "int8_swiglu" in _BROKEN or h.device.type != "cuda" or h.dtype not in (torch.bfloat16, torch.float16)
                 or self.group not in (0, 256) or not torch.cuda.is_available()):
             return plain(h)
         ck = kitchen()

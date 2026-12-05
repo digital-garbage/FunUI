@@ -243,3 +243,20 @@ def test_to_fp8_rot_and_to_mxfp8_take_int8_layers():
     assert to_fp8_rot(net, ["0"], 256) == (1, 0) and isinstance(net[0], FP8RotLinear)
     assert to_mxfp8(net, ["1"]) == (1, 0) and isinstance(net[1], MXFP8Linear)
     assert not isinstance(net[1], Int8RotLinear)
+
+
+def test_int8_layers_take_a_plain_fp4_copy_only_inside_the_draft_stage():
+    from backend import quant as Q
+    lin = _layer(outlier=False)
+    net = torch.nn.Sequential(lin)
+    Q.to_int8_rot(net, ["0"])
+    layer = net[0]
+    x = torch.randn(32, 512)
+    plain = layer(x)
+    layer.add_fp4_draft()
+    assert torch.equal(layer(x), plain), "outside the draft stage it is exactly the int8 layer"
+    with Q.draft_stage(True):
+        drafted = layer(x)
+    assert not torch.allclose(drafted, plain)
+    assert float((drafted - lin(x)).norm() / lin(x).norm()) < 0.2
+    assert "draft.weight" in dict(layer.named_buffers())
