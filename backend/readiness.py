@@ -44,6 +44,36 @@ def _timed(fn, runs: int = 3) -> float:
     return best * 1000.0
 
 
+def kitchen_backends() -> str:
+    """Which of comfy-kitchen's kernel backends work here, and why not for the ones that do not. When the CUDA one is out, its fused kernels (FP4,
+    MXFP8, attention) quietly run as plain torch code instead, which is slower: the reason is the thing to read."""
+    try:
+        import comfy_kitchen as ck
+        got = ck.list_backends()
+    except Exception as exc:  # noqa: BLE001
+        return f"comfy-kitchen's backends could not be listed ({type(exc).__name__}: {exc})"
+    parts = []
+    for name in ("cuda", "triton", "eager"):
+        info = got.get(name) or {}
+        parts.append(f"{name} {'ok' if info.get('available') else 'not available: ' + str(info.get('unavailable_reason') or '?')[:140]}")
+    return "comfy-kitchen kernel backends: " + "; ".join(parts)
+
+
+def _fp4_layer(k: int, n: int):
+    """One NVFP4 layer of random weights, the way the fp4 first stage holds them, or None where the FP4 kernels are not here."""
+    import torch
+    try:
+        from backend import quant
+        if not quant.fp4_fast(torch.device("cuda")):
+            return None
+        packed, blocks, scale = quant.quantize_nvfp4(torch.randn(n, k, dtype=torch.bfloat16, device="cuda"))
+        layer = quant.NVFP4Linear(k, n, False, False, device="meta")
+        layer.weight, layer.weight_scale, layer.weight_scale_2 = packed, blocks, scale
+        return layer
+    except Exception:  # noqa: BLE001 -- no fp4 row, the rest still prints
+        return None
+
+
 def kernel_speed() -> List[dict]:
     """How fast the card does the three things a sampling step is made of, on this torch build: an int8 matmul, a bf16 matmul and attention,
     at the token counts of a short and a long clip. Run on request (it takes a few seconds and uses a few GB of the card): the same table on two
@@ -56,6 +86,9 @@ def kernel_speed() -> List[dict]:
     if free < 14 << 30:
         return [_row("warn", f"Only {free / 2**30:.0f} GB of the card is free: the timing needs about 14 GB. Stop what is using it and try again.")]
     rows.append(_row("ok", f"Timing on {torch.cuda.get_device_name(0)}, torch {torch.__version__} (CUDA {torch.version.cuda})."))
+    if importlib.util.find_spec("comfy_kitchen") is not None:
+        text = kitchen_backends()
+        rows.append(_row("ok" if "cuda ok" in text else "warn", text))
     k = n = 7168
     heads, dim = 56, 128
     for tokens in (20000, 60000, 120000):
@@ -70,6 +103,12 @@ def kernel_speed() -> List[dict]:
             ms = _timed(lambda: a16 @ b16)
             rows.append(_row("ok", f"{tokens} tokens, bf16 matmul: {ms:.1f} ms ({2 * tokens * k * n / ms / 1e9:.0f} TFLOPS)"))
             del a16, b16
+            fp4 = _fp4_layer(k, n)
+            if fp4 is not None:
+                x = torch.randn(tokens, k, dtype=torch.bfloat16, device="cuda")
+                ms = _timed(lambda: fp4(x))
+                rows.append(_row("ok", f"{tokens} tokens, fp4 matmul (comfy-kitchen, input cut to fp4 too): {ms:.1f} ms ({2 * tokens * k * n / ms / 1e9:.0f} TOPS)"))
+                del x
             q = torch.randn(1, heads, tokens, dim, dtype=torch.bfloat16, device="cuda")
             ms = _timed(lambda: torch.nn.functional.scaled_dot_product_attention(q, q, q))
             rows.append(_row("ok", f"{tokens} tokens, attention ({heads} heads): {ms:.0f} ms ({4 * heads * tokens * tokens * dim / ms / 1e9:.0f} TFLOPS)"))
@@ -123,6 +162,8 @@ def collect(speed: bool = False) -> List[dict]:
             rows.append(_row("fail" if need else "warn", f"The Python package {name} is installed but does not load: {exc}"))
             continue
         if name == "comfy_kitchen":
+            text = kitchen_backends()
+            rows.append(_row("ok" if "cuda ok" in text or not cuda else "warn", text))
             try:
                 has = bool(module.sol_attn_is_available())
             except Exception:  # noqa: BLE001
