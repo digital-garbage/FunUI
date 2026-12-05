@@ -47,7 +47,11 @@ class Env:
     length: int
     fps: int
     config: dict = field(default_factory=dict)
+    prompt: str = ""                         # the job's own prompt text
     encode: Any = None                      # text -> conditioning, for the prompts that start later in the clip
+
+
+CONTINUES = "The video continues without a cut from the footage before it. Now: "
 
 
 def parse_timed(text):
@@ -126,16 +130,21 @@ def run(env: Env) -> dict:
     video = live.LiveVideo(env.fps, ctx.job_id)
     cache = cfg.get("cache")
     timed = list(cfg.get("timed") or [])
-    conds = {-1: env.cond}
+    conds = {}
+
+    lead = bool(cfg.get("continue_wording", False)) and env.encode is not None
 
     def cond_of(i):
         k = prompt_at(timed, i * CHUNK_FRAMES / env.fps)
-        if k not in conds:
-            if env.encode is None:
+        key = (k, lead and i > 0)
+        if key not in conds:
+            if env.encode is None or (k < 0 and not key[1]):
                 return env.cond
-            conds[k] = env.encode(timed[k][1])
-            ctx.note("Streaming", f"from {timed[k][0]:g} s the prompt is: {timed[k][1][:80]}")
-        return conds[k]
+            text = timed[k][1] if k >= 0 else env.prompt
+            conds[key] = env.encode((CONTINUES if key[1] else "") + text)
+            if k >= 0:
+                ctx.note("Streaming", f"from {timed[k][0]:g} s the prompt is: {timed[k][1][:80]}")
+        return conds[key]
     commits = []
     spent = []                                                   # seconds each chunk took, the commit pass included
     done, sounds, pics = [], [], []
