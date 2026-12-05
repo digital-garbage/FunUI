@@ -652,6 +652,9 @@ class Server:
 
         async def started(app):
             self.loop = asyncio.get_running_loop()
+            from .stall_watch import StallWatch
+            self.stall_watch = StallWatch()
+            self.stall_watch.start(self.loop)
 
         app.on_startup.append(started)
         return app
