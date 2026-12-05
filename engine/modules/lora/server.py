@@ -52,7 +52,12 @@ def load(run) -> None:
                 applied[component] += 1
                 continue
             scale = strength * (pair.alpha / pair.down.shape[0] if pair.alpha is not None else 1.0)
-            run.hooks.additions.add(layers[component][layer_name], _addition(layers[component][layer_name], pair, scale, stage))
+            layer = layers[component][layer_name]
+            made = _addition(layer, pair, scale, stage)
+            if s.get("merge") and component == "denoiser" and stage is None and hasattr(layer, "merge_low_rank"):
+                run.hooks.merges.setdefault(layer, []).append(made)        # folded into the int8 weights when the model runs (or beside the layer if it cannot be)
+            else:
+                run.hooks.additions.add(layer, made)
             applied[component] += 1
         parts = [f"{applied['denoiser']} model weights at {strengths['denoiser']}"]
         if applied["text_encoder"] or any(c == "text_encoder" for c, _n, _p in found.found):
