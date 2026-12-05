@@ -122,9 +122,9 @@ def stream_file(src, dst, upscale, interrupted=lambda: None, fps_factor=1, part=
                 cmd = [exe, "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
                        "-s", f"{ow}x{oh}", "-r", scaled_fps(fps, fps_factor), "-i", "-"]
                 if has_sound:
-                    cmd += ["-i", src, "-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-b:a", "192k"]
+                    cmd += ["-i", src, "-map", "0:v:0", "-map", "1:a:0", *(["-c:a", "pcm_s16le"] if part else ["-c:a", "aac", "-b:a", "192k"])]
                 cmd += ["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-crf", "16", *(["-bf", "0"] if part else []),
-                        "-pix_fmt", "yuv420p", "-movflags", "+faststart", dst]
+                        "-pix_fmt", "yuv420p", *(["-f", "mov"] if part else ["-movflags", "+faststart"]), dst]
                 enc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
             try:
                 enc.stdin.write(y.tobytes())
@@ -273,17 +273,26 @@ def parts_of(video_file: str) -> list:
 
 
 def join_files(files: list, dest, folder) -> None:
-    """Pieces of one video put end to end as they are (no re-encoding), into `dest`. Raises ClipError when ffmpeg refuses."""
-    listing = os.path.join(str(folder), f".join-{uuid.uuid4().hex[:8]}.txt")
+    """Pieces of one video put end to end as they are (no re-encoding of the picture), into the MP4 `dest`. The pieces carry their sound as plain
+    samples, so they join without a gap or an overlap, and the sound is turned into AAC once, over the whole: one start, one clock for picture
+    and sound. Raises ClipError when ffmpeg refuses."""
+    token = uuid.uuid4().hex[:8]
+    listing = os.path.join(str(folder), f".join-{token}.txt")
+    whole = os.path.join(str(folder), f".join-{token}.mov")
     try:
         with open(listing, "w", encoding="utf-8") as fh:
             fh.write("".join("file '" + os.path.abspath(str(f)).replace("'", "'\\''") + "'\n" for f in files))
-        done = subprocess.run([ffmpeg(), "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", listing, "-c", "copy",
-                               "-f", "mp4", "-movflags", "+faststart", str(dest)], capture_output=True)
+        first = subprocess.run([ffmpeg(), "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", listing, "-c", "copy", "-f", "mov", whole],
+                               capture_output=True)
+        if first.returncode != 0 or not os.path.isfile(whole):
+            raise ClipError("the pieces of the video could not be joined here: " + first.stderr.decode(errors="replace")[-300:])
+        done = subprocess.run([ffmpeg(), "-loglevel", "error", "-y", "-i", whole, "-map", "0:v:0", "-c:v", "copy", "-map", "0:a:0?", "-c:a", "aac",
+                               "-b:a", "192k", "-movflags", "+faststart", "-f", "mp4", str(dest)], capture_output=True)
+        if done.returncode != 0 or not os.path.isfile(str(dest)):
+            raise ClipError("the video could not be finished here: " + done.stderr.decode(errors="replace")[-300:])
     finally:
-        try:
-            os.remove(listing)
-        except OSError:
-            pass
-    if done.returncode != 0 or not os.path.isfile(str(dest)):
-        raise ClipError("the pieces of the video could not be joined here: " + done.stderr.decode(errors="replace")[-300:])
+        for f in (listing, whole):
+            try:
+                os.remove(f)
+            except OSError:
+                pass
