@@ -251,7 +251,9 @@ def run(env: Env) -> dict:
                         commits.append(time.perf_counter() - t_commit)
                 spent.append(time.perf_counter() - began)
                 video.add(frames)                                   # encoded beside the next chunk's steps
-                pics.append(frames.detach().cpu())
+                pics.append(frames.detach().cpu().half())            # half the host memory while the clip grows (an 8-bit picture needs far less than this)
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()                       # the next chunk may be another size: no fragments held between chunks
                 if hasattr(ctx, "partial"):
                     t_snd = time.perf_counter()
                     with ctx.memory.use(env.names["h3.audio"]):
@@ -290,7 +292,7 @@ def run(env: Env) -> dict:
                                   + (f"; moving model parts on and off the card took {moves:.1f} s in all" if moves >= 0.5 else ""))
         ctx.note("Streaming", f"{len(done)} chunks, {video.frames} frames, the longer video was sent {pushed} time(s) while it grew")
         # From here the clip is finished like any other: post-processing, then the save station, then the file.
-        post = {"pictures": torch.cat(pics), "fps": env.fps, "sound": sound, "sample_rate": rate, "encode": None}
+        post = {"pictures": _whole(pics), "fps": env.fps, "sound": sound, "sample_rate": rate, "encode": None}
         ctx.join("post", model=model, values=post)
         ctx.join("save", model=model)
         wav = S.wav_bytes(post["sound"], rate)
@@ -318,6 +320,17 @@ def _commit(env, cache, done, nxt, history, anchor, lat_h, lat_w, a_len, S, cond
                               keyframes=history_blocks(done, nxt, history, anchor, cf, sound, first_in), sampling=env.sample_values.get("sampling"))
     finally:
         cache.capturing = False
+
+
+def _whole(pics):
+    """The finished clip's pictures as float32, filled piece by piece so only one full-size copy exists beside the halves."""
+    out = torch.empty(sum(p.shape[0] for p in pics), *pics[0].shape[1:], dtype=torch.float32)
+    at = 0
+    for k in range(len(pics)):
+        out[at:at + pics[k].shape[0]] = pics[k]
+        at += pics[k].shape[0]
+        pics[k] = None
+    return out
 
 
 def window_sound(model, previous, current):
