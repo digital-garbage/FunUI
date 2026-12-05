@@ -28,21 +28,48 @@ MODELS = (
 _state, _lock = {}, threading.Lock()
 
 
-def slow_int8_build():
-    """Why int8 models sample slowly on this torch build, or None. Measured on a Blackwell card: torch built for CUDA 12 samples an
-    int8 model about 2x slower than bf16; the CUDA 13 build makes it faster."""
+def _card_capability():
+    """The card's compute capability major (12 for a Blackwell card): torch's own answer, else nvidia-smi's when torch cannot start CUDA."""
+    import torch
+    try:
+        if torch.cuda.is_available():
+            return torch.cuda.get_device_capability()[0], "torch"
+    except (RuntimeError, AssertionError):
+        pass
+    try:
+        import subprocess
+        out = subprocess.run(["nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader"], capture_output=True, text=True, timeout=20).stdout
+        return int(out.strip().splitlines()[0].split(".")[0]), "nvidia-smi"
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None, "none"
+
+
+def slow_int8_check():
+    """(warning or None, the reason in a sentence). Measured on a Blackwell card: torch built for CUDA 12 samples an int8 model about 2x
+    slower than bf16; the CUDA 13 build makes it faster."""
     import torch
     cuda = getattr(torch.version, "cuda", None)
+    if not cuda:
+        return None, "torch has no CUDA (a CPU build)"
+    major, how = _card_capability()
+    if major is None:
+        return None, "no NVIDIA card could be read"
+    if major < 10:
+        return None, f"the card is not a Blackwell (compute capability {major}, read by {how})"
     try:
-        if not cuda or not torch.cuda.is_available() or torch.cuda.get_device_capability()[0] < 10:
-            return None
         if int(cuda.split(".")[0]) >= 13:
-            return None
-    except (RuntimeError, ValueError):
-        return None
+            return None, f"torch is built for CUDA {cuda} already"
+    except ValueError:
+        return None, f"torch's CUDA version {cuda!r} is not readable"
     return (f"torch is built for CUDA {cuda}: on this Blackwell GPU int8 models sample about 2x slower than on a CUDA 13 build. "
-            "Stop the backend and reinstall torch, torchvision and torchaudio (same versions) with --force-reinstall "
-            "--index-url https://download.pytorch.org/whl/cu130")
+            "Use the Switch button to move to the newest CUDA build this driver can run."), f"torch CUDA {cuda} on a Blackwell card (read by {how})"
+
+
+def slow_int8_build():
+    """Why int8 models sample slowly on this torch build, or None."""
+    warning, why = slow_int8_check()
+    log.info("Torch build check: %s.", why)
+    return warning
 
 
 def folder() -> Path:
