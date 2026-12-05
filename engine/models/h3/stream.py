@@ -191,6 +191,7 @@ def run(env: Env) -> dict:
     sent_parts = []                                              # the parts sent, in order
     stopped = False
     per_chunk = None
+    last_picture, seams = None, []
     try:
         for i in range(n):
             try:
@@ -235,6 +236,15 @@ def run(env: Env) -> dict:
                 with ctx.memory.use(decoder_part):
                     frames, per_chunk = window_frames(model, done[-1]["video"] if done and joint else None, v, station["video_decoder"], per_chunk)
                 phase["decode"] += time.perf_counter() - t_dec
+                if frames.shape[0] > 1:
+                    # How far the first picture of this chunk is from the last one of the chunk before, against how far neighbouring pictures
+                    # inside the chunk are from each other: a seam that is many times larger than that is a chunk that did not continue.
+                    inside = (frames[1:] - frames[:-1]).abs().mean().item()
+                    if last_picture is not None:
+                        gap = (frames[0] - last_picture.to(frames.device)).abs().mean().item()
+                        seams.append(gap / max(inside, 1e-6))
+                        ctx.note("Streaming", f"chunk {i + 1} starts {seams[-1]:.1f} times as far from the chunk before as its own neighbouring pictures are")
+                    last_picture = frames[-1].detach().cpu()
                 done.append({"video": v, "audio": a})
                 if mix is not None:
                     mix.live = False
