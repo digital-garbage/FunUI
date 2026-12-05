@@ -223,3 +223,10 @@ def test_with_the_cache_each_chunk_leaves_the_history_out_and_one_commit_follows
     assert steps == [[], [(-17, 5, True)], [], [(-34, 5, True), (-17, 5, True)], []]
     assert not cache.blocks and not cache.live and not cache.capturing, "the cache is emptied when the run ends"
     assert any("a chunk on average" in n for k, n in saved if k == "note")
+
+
+def test_continue_wording_leads_every_chunk_after_the_first(monkeypatch):
+    Ctx, pushed, saved = setup(monkeypatch, extra={"streaming": {"history": 2, "anchor": True, "every": 1, "continue_wording": True, "timed": [(1.5, "last")]}})
+    server.run(manifest(85), Ctx())
+    lead = stream.CONTINUES
+    assert [s["cond"] for s in Fake.seen] == ["enc:p", "enc:" + lead + "p", "enc:" + lead + "p", "enc:" + lead + "last", "enc:" + lead + "last"]

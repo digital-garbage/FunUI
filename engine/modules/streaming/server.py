@@ -131,7 +131,7 @@ def sample(run) -> None:
     if not sha and s.get("camera", "static") != "static":
         run.note("The camera move needs the SparkStreamer adapter, so it is ignored.")
     want_cache = s.get("cache", "auto")
-    cached = want_cache != "off"
+    cached = want_cache == "on" or (want_cache == "auto" and bool(sha))
     if cached and run.values.get("camera") is not None:
         cached = False
         run.note("The history cache is off: it does not go with a camera move yet.")
@@ -145,5 +145,6 @@ def sample(run) -> None:
     if timed:
         run.note(f"{len(timed)} timed prompt(s), from {timed[0][0]:g} s")
     run.values["streaming"] = {"timed": timed, "history": history, "anchor": bool(s.get("anchor", True)), "every": every,
-                               "camera": run.values.get("camera"), "cache": run.values.get("history_cache")}
+                               "camera": run.values.get("camera"), "cache": run.values.get("history_cache"),
+                               "continue_wording": bool(s.get("continue_wording", True))}
     run.note(f"{history} past chunk(s) in view{', first frame kept' if s.get('anchor', True) else ''}, video sent every {every} chunk(s)")
