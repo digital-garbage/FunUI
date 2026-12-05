@@ -130,3 +130,16 @@ def test_a_gguf_layer_repacked_to_mxfp8_matches_its_unpacked_weight():
     want = layer.dequantized(torch.float32)
     got = quant.dequantize_mxfp8(holder.lin.weight, holder.lin.weight_scale)[:64, :128]
     assert torch.allclose(got, want, atol=0.15, rtol=0.1)                 # mxfp8's own rounding on top of Q8_0's
+
+
+def test_a_merge_made_in_comfyui_loads_although_it_carries_attention_config_tensors(tmp_path):
+    from safetensors.torch import save_file
+    from engine.models.h3.server import load_denoiser
+    from engine.modules.block_map.tests.test_block_map import tiny_h3
+    sd = {k: v.contiguous() for k, v in tiny_h3(blocks=2).denoiser.state_dict().items()}
+    sd["blocks.0.attn.comfy_attention.config"] = torch.tensor(list(b"{}"), dtype=torch.uint8)
+    sd["token_refiner.blocks.0.attn.comfy_attention.config"] = torch.tensor(list(b"{}"), dtype=torch.uint8)
+    path = tmp_path / "merge.safetensors"
+    save_file(sd, str(path))
+    net = load_denoiser(path)
+    assert not [k for k in net.state_dict() if "comfy_attention" in k]
