@@ -215,6 +215,10 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
     if "cfg" in model.traits:
         sampling["cfg"] = d.get("cfg", 7.0)
         roles_sampling.append({"at": "generation.sampling", "input": "cfg", "label": "CFG"})
+    if "flow_shift" in model.traits:
+        sampling["shift"], sampling["audio_shift"] = 0.0, 0.0
+        roles_sampling += [{"at": "generation.sampling", "input": "shift", "label": "Video flow shift"},
+                           {"at": "generation.sampling", "input": "audio_shift", "label": "Audio flow shift"}]
     if "text_encoder" in model.components:
         sampling["text_precision"] = "fp32"
 
@@ -314,6 +318,10 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
                    combo("sampler", SAMPLERS.get(family or "", DEFAULT_SAMPLERS)), combo("schedule", schedules)]
         if model is None or "cfg" in model.traits:
             widgets.append(number("cfg", "FLOAT", 7.0, 0.0, 30.0, 0.1))
+        if model is None or "flow_shift" in model.traits:
+            tip = "0 uses the model's own (12 for video, 3 for audio). Higher spends more steps on the noisy end."
+            widgets.append(number("shift", "FLOAT", 0.0, 0.0, 100.0, 0.5, tooltip="Video flow shift. " + tip))
+            widgets.append(number("audio_shift", "FLOAT", 0.0, 0.0, 100.0, 0.5, tooltip="Audio flow shift. " + tip))
         if model is None or "text_encoder" in model.components:
             widgets.append(combo("text_precision", TEXT_PRECISIONS, required=False,
                                  tooltip="fp32 is the most exact; bf16 and fp16 use less memory."))
@@ -541,7 +549,7 @@ def project_of(slots: List[dict], caps: dict) -> dict:
             hit = next((f for f in _files_for(part, caps, model) if f.get("name") == name), None)
             if hit and hit.get("sha256"):
                 files[part] = {"name": name, "sha256": hit["sha256"]}
-    sampling = {k: g[k] for k in ("steps", "sampler", "schedule", "cfg") if k in g}
+    sampling = {k: g[k] for k in ("steps", "sampler", "schedule", "cfg", "shift", "audio_shift") if k in g}
     providers = {k: m[k] for k in ("attention", "precision") if m.get(k) in provider_choices(k, caps)}
     return {
         **({"providers": providers} if providers else {}),
@@ -649,7 +657,8 @@ def plan(slots: List[dict], caps: dict, scene_prompt: bool = False) -> dict:
     manifest = p.manifest if p.ok and not missing else None
     if manifest is not None:
         # The baseline-only sampling keys a model takes; others stay out of the frozen request.
-        allowed = {"steps", "sampler", "schedule"} | ({"cfg"} if "cfg" in fams[project["model"]["family"]].traits else set())
+        allowed = {"steps", "sampler", "schedule"} | ({"cfg"} if "cfg" in fams[project["model"]["family"]].traits else set()) \
+            | ({"shift", "audio_shift"} if "flow_shift" in fams[project["model"]["family"]].traits else set())
         manifest["sampling"] = {k: v for k, v in manifest["sampling"].items() if k in allowed}
     chosen = taste_of(slots)
     if manifest is not None and chosen is not None:
