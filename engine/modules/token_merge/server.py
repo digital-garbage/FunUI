@@ -8,6 +8,7 @@ import torch.nn.functional as F
 from engine.models.h3 import dit
 
 KEEP_FIRST, KEEP_LAST = 2, 3
+ALIGN = 128                  # rows the matrix kernels handle in one tile: an uneven count is where fast kernels go wrong
 
 
 class Merge:
@@ -79,6 +80,8 @@ def plan(h, layout, amount, temporal, turn=0):
     feats = F.normalize(h[va:vb].float(), dim=-1)
     sim = (feats[others - va] * feats[dst - va].unsqueeze(1)).sum(-1)           # [W, size-1]
     want = min(int(amount * (vb - va)), others.numel())
+    if h.shape[0] >= 8 * ALIGN:
+        want -= (want - h.shape[0]) % ALIGN                         # the merged rows stay a whole number of GPU tiles
     if want <= 0:
         return None
     top = sim.flatten().topk(want).indices

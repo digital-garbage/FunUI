@@ -83,3 +83,13 @@ def test_it_combines_with_the_streaming_history_and_another_block_hook():
                          steppers.STEPPERS["euler"], hooks.stepper(), torch.device("cpu"), wrap=hooks.wrap, state=hooks.state,
                          run_hooks=hooks, keyframes=[past])
     assert torch.isfinite(v).all() and len(seen) == 2 * 7
+
+
+def test_the_merged_rows_are_whole_tiles():
+    """The layers see a row count that is a multiple of 128, whatever the amount."""
+    from types import SimpleNamespace
+    layout = SimpleNamespace(segments=[(0, 10, "text"), (10, 10 + 4 * 16 * 16, "video")], signature=(10, 4, 32, 32, 0))
+    h = torch.randn(10 + 4 * 16 * 16, 8)          # 1034 rows: aligned (a tiny sequence is not)
+    for amount in (0.1, 0.2, 0.3, 0.5):
+        m = server.plan(h, layout, amount, True)
+        assert m.keep.numel() % server.ALIGN == 0 and m.src.numel() > 0
