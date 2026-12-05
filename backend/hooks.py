@@ -118,7 +118,7 @@ class RunHooks:
         finds them in place (the result is negative: how many layers it did not touch). The files' weights stay where they were, untouched, for
         `merge_restore`. Without them, `merge_out` undoes the merge at the end of the run."""
         pending, self.merges = self.merges, {}
-        key = tuple(sorted(self.merge_key))
+        key = tuple(sorted(set(self.merge_key)))
         if state is not None and room and pending and state.get("key") == key and state.get("layers") and all(l.merge_holds() for l in state["layers"]):
             return -len(state["layers"])
         if state is not None:
