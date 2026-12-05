@@ -284,3 +284,10 @@ def test_the_sound_in_view_is_all_the_tail_or_nothing():
     assert [("latent" in b, "audio_latent" in b) for b in tail] == [(True, False), (True, False), (False, True)]
     assert tail[-1]["audio_latent"].shape[-1] == stream.SOUND_TAIL and torch.equal(tail[-1]["audio_latent"], done[1]["audio"][..., -stream.SOUND_TAIL:])
     assert abs(tail[-1]["index"] * stream.FRAME_RESCALE - (-17 * stream.FRAME_RESCALE + 28 - stream.SOUND_TAIL)) < 1e-9
+
+
+def test_by_default_every_chunk_reads_only_the_jobs_own_prompt_and_the_timed_lines():
+    Ctx, pushed, saved = setup(monkeypatch=pytest.MonkeyPatch(), extra={"streaming": {"history": 2, "anchor": True, "every": 1, "timed": [(0.5, "later")]}})
+    server.run(manifest(60), Ctx())
+    assert [s["cond"] for s in Fake.seen][0] != "enc:later" and all(not str(s["cond"]).startswith("enc:The video continues") for s in Fake.seen)
+    assert [s["cond"] for s in Fake.seen] == ["enc:p", "enc:later", "enc:later", "enc:later"]

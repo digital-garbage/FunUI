@@ -61,9 +61,10 @@ SETTINGS = {
                       "where the sound ends; none makes each chunk's sound on its own.", "when": _PLAIN},
     "anchor": {"type": "bool", "default": True, "label": "Keep the first frame in view",
                "hint": "Once the first chunk is out of view, its first frame stays as a reference, so the look does not drift.", "when": _PLAIN},
-    "continue_wording": {"type": "bool", "default": True, "label": "Continue wording",
-                         "hint": "Every chunk after the first reads the prompt with a short lead-in saying the video continues without a cut. Without it "
-                                 "each chunk may play the whole prompt from its start again.", "when": _PLAIN},
+    "continue_wording": {"type": "bool", "default": False, "label": "Continue wording",
+                         "hint": "Adds words of its own to the prompt: every chunk after the first reads it with a short lead-in saying the video continues "
+                                 "without a cut. Off, the model reads only your prompt (prefixes, global prompt and postfixes). Without the lead-in each chunk "
+                                 "may play the whole prompt from its start again.", "when": _PLAIN},
     "cache": {"type": "enum", "default": "off", "options": [{"value": "on", "label": "On"}, {"value": "off", "label": "Off"}], "label": "History cache",
               "hint": "Reads each finished chunk once and keeps its keys and values, so every step only works on the new chunk: much faster. Finished "
                       "chunks do not see the new one. Off sends the finished chunks as condition rows every step.", "when": _PLAIN},
