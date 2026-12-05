@@ -3,9 +3,13 @@
 import { composer as c } from "../../composer/composer.js";
 import { viewUrl } from "../../shell/run.js";
 
-/** Where a swapped-in longer file should resume: the old position, and whether it was playing. */
+/** Where a swapped-in longer file should resume: the old position, and whether it was playing. A viewer that had played to the end of the
+ *  shorter file carries on into the new part, so a chunk is never shown twice. */
 export function resumeAt(video) {
-  return { time: video ? video.currentTime || 0 : 0, playing: Boolean(video) && !video.paused && !video.ended };
+  if (!video) return { time: 0, playing: false };
+  const time = video.currentTime || 0;
+  const atEnd = video.ended || (Number.isFinite(video.duration) && video.duration > 0 && time >= video.duration - 0.1);
+  return { time, playing: atEnd || !video.paused };
 }
 
 export default {
@@ -24,10 +28,11 @@ export default {
       const keep = resumeAt(viewer.element);
       viewer.setSource(`${viewUrl(live)}&n=${live.n}`, "video");
       const el = viewer.element;
-      if (el) el.addEventListener("loadedmetadata", () => {
-        try { if (keep.time) el.currentTime = keep.time; } catch { /* not seekable yet: starts from the beginning */ }
-        if (keep.playing || !seen) el.play().catch(() => {});
-      }, { once: true });
+      if (el) {
+        const place = () => { try { if (keep.time && Math.abs(el.currentTime - keep.time) > 0.25) el.currentTime = keep.time; } catch { /* not seekable yet */ } };
+        el.addEventListener("loadedmetadata", () => { place(); if (keep.playing || !seen) el.play().catch(() => {}); }, { once: true });
+        el.addEventListener("canplay", place, { once: true });
+      }
       if (note) note.setText(`${live.frames} of ${live.total} frames so far`);
       seen = live.n;
     }

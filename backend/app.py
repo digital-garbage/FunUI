@@ -30,48 +30,7 @@ from .assets import MAX_CHUNK, AssetError
 from .jobs import Paused, Queue
 from .modules import UNAVAILABLE
 
-COOKIE = "funui_key"
-PROXY_HEADERS = ("cf-connecting-ip", "x-forwarded-for", "x-forwarded-host", "forwarded", "x-real-ip", "cf-ray")
-LOCAL_NAMES = {"localhost", "127.0.0.1", "[::1]", "::1"}
-
-
-def load_key(state: Path) -> str:
-    path = Path(state) / "key"
-    try:
-        key = path.read_text().strip()
-        if len(key) >= 32:
-            return key
-    except OSError:
-        pass
-    key = secrets.token_urlsafe(32)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name("key.tmp")
-    try:
-        tmp.unlink()
-    except OSError:
-        pass
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)     # never readable by others, not even briefly
-    with os.fdopen(fd, "w") as f:
-        f.write(key)
-    os.replace(tmp, path)
-    return key
-
-
-def _loopback(addr: Optional[str]) -> bool:
-    try:
-        return ipaddress.ip_address((addr or "").split("%")[0]).is_loopback
-    except ValueError:
-        return False
-
-
-def is_local(request: web.Request) -> bool:
-    """Came from this machine, straight, not through a proxy."""
-    if not _loopback(request.remote):
-        return False
-    if any(h in request.headers for h in PROXY_HEADERS):
-        return False
-    host = (request.host or "").rsplit(":", 1)[0] if not (request.host or "").startswith("[") else request.host.split("]")[0] + "]"
-    return host.lower() in LOCAL_NAMES
+from .access import COOKIE, LOCAL_NAMES, PROXY_HEADERS, _loopback, is_local, load_key  # noqa: F401
 
 
 def _started_commit() -> str:
@@ -120,27 +79,7 @@ def _code_state() -> dict:
         return {}
 
 
-def move_code(branch: str, commit: str = "") -> dict:
-    """Checkout and pull `branch`, then take `commit` exactly when it differs and origin has it."""
-    from core import update as u
-    before = u._current_commit()
-    u._run_git("fetch", "--prune", "origin")          # a branch made since the last fetch is known here too
-    if branch != u._current_branch():
-        result = u.checkout(branch, pull_after=True, install_deps=True)
-    else:
-        result = u.pull(branch, install_deps=True)
-    if commit and not u._current_commit().startswith(commit):
-        known = u._run_git("cat-file", "-e", f"{commit}^{{commit}}")
-        if known.returncode != 0:
-            raise u.GitUpdateError(f"The server cannot find commit {commit[:8]} on origin: push it first.")
-        if u._is_dirty(untracked=False):
-            raise u.GitUpdateError("The server's copy has local changes; it was left as it is.")
-        reset = u._run_git("reset", "--hard", commit)
-        if reset.returncode != 0:
-            raise u.GitUpdateError((reset.stderr or "git reset failed").strip())
-    after = u._current_commit()
-    return {"branch": branch, "before": before, "after": after, "moved": before != after,
-            "requirements": result.get("requirements")}
+from .codemove import move_code  # noqa: F401
 
 
 class Server:

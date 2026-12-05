@@ -67,18 +67,18 @@ def test_url_mode_takes_the_printed_link(tmp_path):
 def test_local_restart_brings_a_fresh_server(tmp_path):
     s = launch.local(tmp_path, extra=["--no-comfy-search", "--device", "cpu"], wait=120)
     try:
-        first = s.child.pid
+        first = s.conn.health()["boot"]               # the control process stays; the server behind it is the one replaced
         r = s.conn._json("POST", "/api/restart", {"mode": "clean"}, ok=(202,))
         assert r["restarting"] is True
         end = time.time() + 120
         while time.time() < end:
             try:
-                if s.child.pid != first and s.conn.health():
+                if s.conn.health().get("boot") != first:
                     break
             except Exception:
                 pass
             time.sleep(0.3)
-        assert s.child.pid != first and s.restarts == 1
+        assert s.conn.health()["boot"] != first and s.restarts == 0
         assert s.conn.health()["busy"] is False
     finally:
         s.close()
