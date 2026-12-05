@@ -41,6 +41,19 @@ class Merge:
 _WINDOWS = {}
 
 
+def _same_level(mod_segments, va, vb, device):
+    """Each picture row's modulation row (its noise level), or None when all picture rows share one."""
+    ids = None
+    for a, b, row in mod_segments or ():
+        if b <= va or a >= vb or not torch.is_tensor(row) or row.numel() <= 1:
+            continue
+        if ids is None:
+            ids = torch.full((vb - va,), -1, dtype=torch.long, device=device)
+        lo, hi = max(a, va), min(b, vb)
+        ids[lo - va:hi - va] = row.reshape(-1)[lo - a:hi - a].to(device=device, dtype=torch.long)
+    return ids
+
+
 def windows_on(t, hp, wp, temporal, device):
     """windows(), made once per picture size and device: a size change (the second stage) makes it once more, not per block."""
     key = (t, hp, wp, bool(temporal), str(device))
@@ -52,15 +65,17 @@ def windows_on(t, hp, wp, temporal, device):
 
 
 def windows(t, hp, wp, temporal):
-    """Video row indices (relative to the segment start) as [windows, size]: 2x2 (x2 frames when `temporal`) blocks of whole windows only."""
-    tw = 2 if temporal and t >= 2 else 1
-    t2, h2, w2 = t // tw * tw, hp // 2 * 2, wp // 2 * 2
-    idx = torch.arange(t * hp * wp).reshape(t, hp, wp)[:t2, :h2, :w2]
+    """Video row indices (relative to the segment start) as [windows, size]: 2x2 (x2 frames when `temporal`) blocks of whole windows only.
+    Across frames, the first latent frame is left out: it is one picture alone (the others hold four each), so it is never paired."""
+    first = 1 if temporal and t >= 3 else 0
+    tw = 2 if temporal and t - first >= 2 else 1
+    t2, h2, w2 = (t - first) // tw * tw, hp // 2 * 2, wp // 2 * 2
+    idx = torch.arange(t * hp * wp).reshape(t, hp, wp)[first:first + t2, :h2, :w2]
     idx = idx.reshape(t2 // tw, tw, h2 // 2, 2, w2 // 2, 2).permute(0, 2, 4, 1, 3, 5)
     return idx.reshape(-1, tw * 4)
 
 
-def plan(h, layout, amount, temporal, turn=0):
+def plan(h, layout, amount, temporal, turn=0, mod_segments=None):
     """A Merge for the hidden rows `h` [S, D], or None when the picture rows are not whole frames."""
     seg = next(((a, b) for a, b, kind in layout.segments if kind == "video"), None)
     if seg is None:
@@ -79,7 +94,14 @@ def plan(h, layout, amount, temporal, turn=0):
     others = torch.cat([win[:, :keeper], win[:, keeper + 1:]], dim=1) + va      # [W, size-1]
     feats = F.normalize(h[va:vb].float(), dim=-1)
     sim = (feats[others - va] * feats[dst - va].unsqueeze(1)).sum(-1)           # [W, size-1]
-    want = min(int(amount * (vb - va)), others.numel())
+    same = _same_level(mod_segments, va, vb, h.device)
+    if same is not None:                                            # rows at another noise level (a kept first frame, a pinned key frame) never merge
+        ok = same[others - va] == same[dst - va].unsqueeze(1)
+        sim = sim.masked_fill(~ok, float("-inf"))
+        others_ok = int(ok.sum())
+    else:
+        others_ok = others.numel()
+    want = min(int(amount * (vb - va)), others_ok)
     if h.shape[0] >= 8 * ALIGN:
         want -= (want - h.shape[0]) % ALIGN                         # the merged rows stay a whole number of GPU tiles
     if want <= 0:
@@ -100,7 +122,7 @@ def run_block(blk, x, st, amount, temporal, turn):
     t_emb, mod_segments, rope, attend, info = st["t_emb"], st["mod_segments"], st["rope"], st["attend"], st["info"]
     shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp = blk.adaln_proj(t_emb)
     h = dit._mod_scale_shift(blk.norm1(x), shift_msa, scale_msa, mod_segments)
-    m = plan(h, st["layout"], amount, temporal, turn)
+    m = plan(h, st["layout"], amount, temporal, turn, mod_segments)
     if m is None:
         return None, None
     a = blk.attn

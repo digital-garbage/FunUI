@@ -93,3 +93,14 @@ def test_the_merged_rows_are_whole_tiles():
     for amount in (0.1, 0.2, 0.3, 0.5):
         m = server.plan(h, layout, amount, True)
         assert m.keep.numel() % server.ALIGN == 0 and m.src.numel() > 0
+
+
+def test_rows_at_another_noise_level_never_merge():
+    """A first frame kept clean (its own modulation row) is never merged with the noisy frames after it."""
+    from types import SimpleNamespace
+    layout = SimpleNamespace(segments=[(0, 2, "text"), (2, 2 + 2 * 2 * 2, "video")], signature=(2, 2, 4, 4, 0))
+    h = torch.ones(10, 4)                                           # every row alike: only the levels can stop a merge
+    level = torch.tensor([5] * 4 + [8] * 4)                         # frame 0 clean, frame 1 noisy
+    m = server.plan(h, layout, 0.75, True, mod_segments=[(0, 2, 0), (2, 10, level)])
+    frame = lambda r: (r - 2) // 4
+    assert m is not None and all(frame(int(s)) == frame(int(m.keep[d])) for s, d in zip(m.src, m.dst_pos))
