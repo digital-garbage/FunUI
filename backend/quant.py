@@ -249,6 +249,10 @@ class Int8RotLinear(nn.Module):
             self.draft = None
             self.add_fp4_draft(device)
 
+    def merge_holds(self) -> bool:
+        """Whether the merged weights are still the ones in this layer (the memory manager puts its own copies back when a part goes home)."""
+        return self._unmerged is not None and self.weight is self._unmerged[4]
+
     def restore_merge(self) -> None:
         """The weights as they were before `merge_low_rank` (nothing to do when the memory manager already put its own copies back)."""
         kept, self._unmerged = self._unmerged, None

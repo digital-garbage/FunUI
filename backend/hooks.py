@@ -60,6 +60,7 @@ class RunHooks:
         self.text_edits: List[Callable] = []                 # fn(embeds [1, S, C]) -> embeds: changes the words the model reads, each model call
         self.additions = WeightAdditions()
         self.merged: List[torch.nn.Module] = []
+        self.merge_key: List[tuple] = []                              # (file, strength) of every change that may be folded in: what the merged weights are made of
         self.merges: Dict[torch.nn.Module, List["Addition"]] = {}     # changes that may be folded into an int8 layer's weights while the model runs
 
     # --- registering ---------------------------------------------------------------------------------------
@@ -108,20 +109,36 @@ class RunHooks:
     def wrap_block(self, i: int, inner: Callable) -> Callable:
         return _chain(list(self.blocks.get(None, ())) + list(self.blocks.get(i, ())), inner, i)
 
-    def merge_in(self, device, room: bool = True) -> int:
+    def merge_in(self, device, room: bool = True, state: Optional[dict] = None) -> int:
         """Fold the pending changes into their layers' weights (how many layers); where `room` is False (the model is only partly on the card) they
-        ride beside the layers as before. Call `merge_out` when the sampling is over."""
+        ride beside the layers as before. With `state` (a dict that outlives the run, kept on the model) the merge stays after the run and a later run
+        with the same files and strengths uses it as it is; `merge_restore` puts the weights back. Without it, `merge_out` undoes the merge."""
         pending, self.merges = self.merges, {}
+        key = tuple(sorted(self.merge_key))
+        if state is not None and room and pending and state.get("key") == key and state.get("layers") and all(l.merge_holds() for l in state["layers"]):
+            return -len(state["layers"])                              # the merge of the last run is still in the weights
+        if state is not None:
+            self.merge_restore(state)
         done = 0
+        kept = []
         for layer, items in pending.items():
             if room and hasattr(layer, "merge_low_rank"):
                 layer.merge_low_rank([(a.down, a.up * a.scale, a.rows) for a in items], device)
-                self.merged.append(layer)
+                (kept if state is not None else self.merged).append(layer)
                 done += 1
             else:
                 for a in items:
                     self.additions.add(layer, a)
+        if state is not None:
+            state["key"], state["layers"] = key, kept
         return done
+
+    @staticmethod
+    def merge_restore(state: dict) -> None:
+        """The weights as the files hold them: any merge a run left in the model is taken out."""
+        for layer in state.get("layers") or []:
+            layer.restore_merge()
+        state["key"], state["layers"] = None, []
 
     def merge_out(self) -> None:
         for layer in self.merged:
