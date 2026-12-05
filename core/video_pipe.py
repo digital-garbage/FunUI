@@ -90,9 +90,10 @@ def scaled_fps(fps, k):
     return f"{int(num) * k}/{den or 1}"
 
 
-def stream_file(src, dst, upscale, interrupted=lambda: None, fps_factor=1):
+def stream_file(src, dst, upscale, interrupted=lambda: None, fps_factor=1, part=False):
     """Stream `src` through `upscale` ([B,H,W,3] float 0-1 -> same, larger, or more frames when `fps_factor` > 1)
-    into `dst`, played at `fps_factor` times the source's frame rate so the length and the sound stay in step.
+    into `dst` (`part`: one piece of a longer video, made so that pieces put end to end as they are keep picture and sound together),
+    played at `fps_factor` times the source's frame rate so the length and the sound stay in step.
     Returns the frames written. `interrupted()` raises to stop between chunks."""
     import numpy as np
     import torch
@@ -122,7 +123,7 @@ def stream_file(src, dst, upscale, interrupted=lambda: None, fps_factor=1):
                        "-s", f"{ow}x{oh}", "-r", scaled_fps(fps, fps_factor), "-i", "-"]
                 if has_sound:
                     cmd += ["-i", src, "-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-b:a", "192k"]
-                cmd += ["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-crf", "16",
+                cmd += ["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-crf", "16", *(["-bf", "0"] if part else []),
                         "-pix_fmt", "yuv420p", "-movflags", "+faststart", dst]
                 enc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
             try:
@@ -242,3 +243,47 @@ def free_name(out_dir, filename, model):
     while os.path.exists(os.path.join(out_dir, name)):
         name = f"{stem}_{tag}_{uuid.uuid4().hex[:8]}.mp4"
     return name
+
+
+def parts_name(video_file: str) -> str:
+    return "funui_parts_" + os.path.splitext(os.path.basename(video_file))[0] + ".json"
+
+
+def note_parts(video_file: str, shas: list) -> None:
+    """A video made of pieces the backend still holds remembers them (under its name in the temp folder), so a tool can work on the pieces
+    where they are instead of sending the whole video again. Nothing to note, or no temp folder: nothing happens."""
+    try:
+        folder = comfy_dir("temp")
+        if folder and shas:
+            with open(os.path.join(folder, parts_name(video_file)), "w", encoding="utf-8") as fh:
+                json.dump(list(shas), fh)
+    except OSError:
+        pass
+
+
+def parts_of(video_file: str) -> list:
+    """The pieces `note_parts` kept for this file ([] when there are none)."""
+    try:
+        folder = comfy_dir("temp")
+        with open(os.path.join(folder or "", parts_name(video_file)), encoding="utf-8") as fh:
+            got = json.load(fh)
+        return [x for x in got if isinstance(x, str)] if isinstance(got, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def join_files(files: list, dest, folder) -> None:
+    """Pieces of one video put end to end as they are (no re-encoding), into `dest`. Raises ClipError when ffmpeg refuses."""
+    listing = os.path.join(str(folder), f".join-{uuid.uuid4().hex[:8]}.txt")
+    try:
+        with open(listing, "w", encoding="utf-8") as fh:
+            fh.write("".join("file '" + os.path.abspath(str(f)).replace("'", "'\\''") + "'\n" for f in files))
+        done = subprocess.run([ffmpeg(), "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", listing, "-c", "copy",
+                               "-f", "mp4", "-movflags", "+faststart", str(dest)], capture_output=True)
+    finally:
+        try:
+            os.remove(listing)
+        except OSError:
+            pass
+    if done.returncode != 0 or not os.path.isfile(str(dest)):
+        raise ClipError("the pieces of the video could not be joined here: " + done.stderr.decode(errors="replace")[-300:])

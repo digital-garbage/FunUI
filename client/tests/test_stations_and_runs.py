@@ -589,9 +589,9 @@ def test_a_growing_video_is_copied_over_itself_and_dropped_when_the_run_ends(tmp
         r.close()
     lives = [e["data"]["live"] for e in events if e["data"].get("live")]
     assert [l["n"] for l in lives][0] == 1 and lives[-1]["n"] == 2 and lives[-1]["frames"] == 40
-    assert lives[-1]["filename"] == f"{jid}-live.mp4"
+    assert lives[-1]["filename"] == f"{jid}-live-2.mp4"
     assert done["state"] == "done" and done["live"] is None
-    assert r.file(f"{jid}-live.mp4") is None              # the finished clip replaces it
+    assert r.file(f"{jid}-live-2.mp4") is None              # the finished clip replaces it
     assert r.file("c" * 64 + ".mp4").read_bytes() == b"final"
 
 
@@ -636,7 +636,7 @@ def test_the_growing_video_is_joined_here_from_the_parts_the_backend_sends(tmp_p
         assert r._fetch_live("j", {"kind": "video", "parts": ["a" * 64, "b" * 64], "frames": 24, "total": 24, "n": 2})
         assert Conn.got == ["a" * 64, "b" * 64], "each part is fetched once"
         count = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0",
-                                str(cache / "j-live.mp4")], capture_output=True, text=True).stdout.strip()
+                                str(cache / "j-live-2.mp4")], capture_output=True, text=True).stdout.strip()
         assert count == "24"
     finally:
         r.close()

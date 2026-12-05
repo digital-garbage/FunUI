@@ -167,7 +167,7 @@ class Runs:
         session = self.session_of()
         if session is None:
             return False
-        name = f"{job_id}-live{EXT.get(partial.get('kind'), '')}"
+        name = f"{job_id}-live-{partial.get('n')}{EXT.get(partial.get('kind'), '')}"       # a file that has been shown is never written over: a player still reading it would get the new bytes at the old offsets
         path = self.cache / name
         tmp = path.with_suffix(path.suffix + ".part")
         try:
@@ -180,15 +180,18 @@ class Runs:
             tmp.unlink(missing_ok=True)
             return False                            # tried again on the next beat, if the run has not moved on
         with self.lock:
+            older = (self.jobs.get(job_id, {}).get("live") or {}).get("filename")
             if job_id in self.jobs:
                 self.jobs[job_id]["live"] = {"filename": name, "subfolder": "", "type": "temp", "kind": partial.get("kind"),
                                              "frames": partial.get("frames"), "total": partial.get("total"), "n": partial.get("n")}
+        for stale in self.cache.glob(f"{job_id}-live-*"):               # the version before this one may still be playing: it stays until the next one is in
+            if stale.name not in (name, older):
+                stale.unlink(missing_ok=True)
         return True
 
     def _join_parts(self, session, job_id: str, shas: list, path: Path, tmp: Path) -> None:
         """The growing video is joined here, on this computer: each part the backend made is fetched once, and all of them are put end to end
         as they are (no re-encoding)."""
-        import subprocess
         from core import video_pipe
         have = []
         for k, sha in enumerate(shas):
@@ -201,13 +204,10 @@ class Runs:
         for stale in self.cache.glob(f"{job_id}-part-*.mp4"):
             if stale not in have:
                 stale.unlink(missing_ok=True)
-        listing = self.cache / f"{job_id}-parts.txt"
-        listing.write_text("".join(f"file '{p.name}'\n" for p in have))
-        done = subprocess.run([video_pipe.ffmpeg(), "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", listing.name, "-c", "copy",
-                               "-f", "mp4", "-movflags", "+faststart", tmp.name], cwd=self.cache, capture_output=True)
-        listing.unlink(missing_ok=True)
-        if done.returncode != 0 or not tmp.is_file():
-            raise ValueError("the parts of the growing video could not be joined here: " + done.stderr.decode(errors="replace")[-300:])
+        try:
+            video_pipe.join_files(have, tmp, self.cache)
+        except video_pipe.ClipError as exc:
+            raise ValueError(str(exc)) from None
         tmp.replace(path)
 
     def _drop_live(self, job_id: str, keep_parts: bool = False) -> None:
@@ -216,8 +216,8 @@ class Runs:
             live = entry.pop("live", None) if entry else None
         for piece in ([] if keep_parts else self.cache.glob(f"{job_id}-part*.mp4*")):          # a finished run's parts are joined into its result next
             piece.unlink(missing_ok=True)
-        if live:
-            (self.cache / live["filename"]).unlink(missing_ok=True)
+        for old in self.cache.glob(f"{job_id}-live-*"):
+            old.unlink(missing_ok=True)
 
     def _fetch(self, job_id: str, job: dict) -> None:
         session = self.session_of()
@@ -238,6 +238,8 @@ class Runs:
                     continue
                 for piece in self.cache.glob(f"{job_id}-part*.mp4*"):
                     piece.unlink(missing_ok=True)
+                from core import video_pipe
+                video_pipe.note_parts(name, list(shas))              # Upscale and Interpolate work on these pieces where the backend holds them
                 outputs["video"].append({"filename": name, "subfolder": "", "type": "temp", "kind": "video"})
                 continue
             for sha in shas:
