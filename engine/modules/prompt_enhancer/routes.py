@@ -108,10 +108,20 @@ def _routes(table, base, web):
         args = chat_args(body)
         from . import jobs
         loop, queue = asyncio.get_running_loop(), asyncio.Queue()
-        try:
-            job = jobs.start(body["conversation"], body["message"]) if isinstance(body.get("helper"), dict) else None     # a helper request outlives the page that asked it
-        except jobs.Busy as exc:
-            return web.json_response({"ok": False, "reply": "", "status": str(exc)}, status=409)
+        job = None
+        if isinstance(body.get("helper"), dict):                                   # a helper request outlives the page that asked it
+            for attempt in range(40):
+                try:
+                    job = jobs.start(body["conversation"], body["message"])
+                    break
+                except jobs.Busy as exc:
+                    # A new message sent while the helper still works interrupts it: the old request is told to stop and ends within moments.
+                    if attempt == 0:
+                        from . import nodes
+                        nodes.stop_chat(body["conversation"])
+                    if attempt == 39:
+                        return web.json_response({"ok": False, "reply": "", "status": str(exc)}, status=409)
+                    await asyncio.sleep(0.25)
         if job is not None:
             job.attach(loop, queue)
             push = job.push
