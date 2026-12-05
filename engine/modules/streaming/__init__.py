@@ -59,6 +59,9 @@ SETTINGS = {
         {"value": "tail", "label": "Last half second"}, {"value": "all", "label": "All past chunks"}, {"value": "none", "label": "None"}],
               "hint": "With the whole sound of the past chunks in view the model tends to play it again. The last half second lets it carry on from "
                       "where the sound ends; none makes each chunk's sound on its own.", "when": _PLAIN},
+    "past_first": {"type": "bool", "default": False, "label": "Start picture of past chunks in view",
+                   "hint": "Each past chunk's own first latent frame (a single start picture) is left out of what the new chunk sees, so the new chunk "
+                           "cannot fall back to it. The rest of the past chunk stays, in its place.", "when": _PLAIN},
     "anchor": {"type": "bool", "default": True, "label": "Keep the first frame in view",
                "hint": "Once the first chunk is out of view, its first frame stays as a reference, so the look does not drift.", "when": _PLAIN},
     "continue_wording": {"type": "bool", "default": False, "label": "Continue wording",

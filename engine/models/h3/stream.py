@@ -99,7 +99,7 @@ def audio_lengths(chunks: int, frames: int = CHUNK_FRAMES) -> list:
 SOUND_TAIL = 20                       # audio latent frames (half a second) of the chunk before that the sound-tail setting lays in view
 
 
-def history_blocks(done, i, history, anchor, frames=CHUNK_FRAMES, sound="all"):
+def history_blocks(done, i, history, anchor, frames=CHUNK_FRAMES, sound="all", first=True):
     """Condition blocks for chunk `i`: the last `history` finished chunks, nearest last, each with its sound, at the pixel frame
     they start at relative to this chunk; plus the very first latent frame when chunk 0 is out of view."""
     blocks = []
@@ -107,7 +107,12 @@ def history_blocks(done, i, history, anchor, frames=CHUNK_FRAMES, sound="all"):
         blocks.append({"index": -frames * i, "latent": done[0]["video"][:, :, :1]})
     for j in range(min(history, i), 0, -1):
         c = done[i - j]
-        blocks.append({"index": -frames * j, "latent": c["video"], **({"audio_latent": c["audio"]} if sound == "all" else {})})
+        if first:
+            blocks.append({"index": -frames * j, "latent": c["video"], **({"audio_latent": c["audio"]} if sound == "all" else {})})
+        else:                                                   # the chunk's start picture left out: its other latent frames, placed where they were
+            blocks.append({"index": -frames * j + 1, "latent": c["video"][:, :, 1:], "phase": 1})
+            if sound == "all":
+                blocks.append({"index": -frames * j, "audio_latent": c["audio"]})
     if sound == "tail" and i > 0:
         rt = int(done[i - 1]["audio"].shape[-1])
         t = min(SOUND_TAIL, rt)
@@ -132,6 +137,7 @@ def run(env: Env) -> dict:
     history = max(1, min(MAX_HISTORY, int(cfg.get("history", 2))))
     anchor = bool(cfg.get("anchor", True))
     every = max(1, int(cfg.get("every", 1)))
+    first_in = bool(cfg.get("past_first", True))               # the start picture of each past chunk stays in view
     sound = cfg.get("sound", "all")                               # how much of the sound before each chunk it hears: all, the tail, none
     joint = cfg.get("seam", "alone") == "joint"                 # decode a chunk with the one before it as context (else on its own, as the model made it)
     lat_n = max(2, min(128, int(cfg.get("chunk", CHUNK_LATENTS))))
@@ -200,7 +206,7 @@ def run(env: Env) -> dict:
                 elif cache is not None and cache.blocks:
                     cache.live = True                              # the finished chunks are in the stored keys and values, not in the layout
                 else:
-                    kfs += history_blocks(done, i, history, anchor, cf, sound)
+                    kfs += history_blocks(done, i, history, anchor, cf, sound, first_in)
                 refs_here = env.refs and (i == 0 or mix is not None or bool(cfg.get("refs_each", True)))      # the reference picture stays in view of every chunk
                 env.offset[0] = i * steps
                 if cfg.get("camera") is not None:
@@ -241,7 +247,7 @@ def run(env: Env) -> dict:
                     cache.live = False
                     if i < n - 1:
                         t_commit = time.perf_counter()
-                        _commit(env, cache, done, i + 1, history, anchor, lat_h, lat_w, a_len[i + 1], S, cond_of(i + 1), lat_n, cf, sound)
+                        _commit(env, cache, done, i + 1, history, anchor, lat_h, lat_w, a_len[i + 1], S, cond_of(i + 1), lat_n, cf, sound, first_in)
                         commits.append(time.perf_counter() - t_commit)
                 spent.append(time.perf_counter() - began)
                 video.add(frames)                                   # encoded beside the next chunk's steps
@@ -299,7 +305,7 @@ def run(env: Env) -> dict:
         video.close()
 
 
-def _commit(env, cache, done, nxt, history, anchor, lat_h, lat_w, a_len, S, cond, lat_n=CHUNK_LATENTS, cf=CHUNK_FRAMES, sound="all"):
+def _commit(env, cache, done, nxt, history, anchor, lat_h, lat_w, a_len, S, cond, lat_n=CHUNK_LATENTS, cf=CHUNK_FRAMES, sound="all", first_in=True):
     """One forward over the blocks chunk `nxt` will see (laid as they are in an ordinary step), keeping every block's keys and values of those rows."""
     from backend.sampling import steppers
     ctx = env.ctx
@@ -309,7 +315,7 @@ def _commit(env, cache, done, nxt, history, anchor, lat_h, lat_w, a_len, S, cond
         with ctx.memory.use(env.names["h3.dit"], working_bytes=S.denoise_working(shapes)):
             env.model.denoise(cond, shapes, env.seed + 104729 * nxt, torch.tensor([1.0, 0.0]), steppers.STEPPERS["euler"],
                               env.hooks.stepper(), ctx.device, state=env.hooks.state, run_hooks=env.hooks,
-                              keyframes=history_blocks(done, nxt, history, anchor, cf, sound), sampling=env.sample_values.get("sampling"))
+                              keyframes=history_blocks(done, nxt, history, anchor, cf, sound, first_in), sampling=env.sample_values.get("sampling"))
     finally:
         cache.capturing = False
 

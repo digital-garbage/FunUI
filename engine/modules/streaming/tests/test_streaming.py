@@ -291,3 +291,12 @@ def test_by_default_every_chunk_reads_only_the_jobs_own_prompt_and_the_timed_lin
     server.run(manifest(60), Ctx())
     assert [s["cond"] for s in Fake.seen][0] != "enc:later" and all(not str(s["cond"]).startswith("enc:The video continues") for s in Fake.seen)
     assert [s["cond"] for s in Fake.seen] == ["enc:p", "enc:later", "enc:later", "enc:later"]
+
+
+def test_the_start_picture_of_past_chunks_can_be_left_out_and_the_rest_keeps_its_place():
+    from engine.models.h3 import dit
+    done = [{"video": torch.zeros(1, 24, 5, 4, 6), "audio": torch.zeros(1, 32, 2, 28)}]
+    cut = stream.history_blocks(done, 1, 1, False, 17, "all", first=False)
+    assert [(b["index"], b.get("latent", torch.zeros(1, 1, 0)).shape[2], "audio_latent" in b, b.get("phase", 0)) for b in cut] == [(-16, 4, False, 1), (-17, 0, True, 0)]
+    whole = dit._video_t_grid(5, 0.0)
+    assert torch.equal(dit._video_t_grid(4, 0.0 + float(whole[1]), 1), whole[1:]), "the four latent frames start where they did in the whole chunk"
