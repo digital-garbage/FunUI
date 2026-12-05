@@ -47,11 +47,11 @@ const stage = {
     const ghostActions = (g) => [{ label: "✕", title: "Remove from the timeline",
       onClick: () => edit((pr) => { pr.scene_ghosts = (pr.scene_ghosts || []).filter((x) => x.id !== g.id); return true; }) }];
 
-    // A removed scene whose render was still to come leaves a ghost with no video; once no run is going to fill it, it is no clip: gone at once.
+    // A removed scene leaves no ghost; any left in a project from before are gone at once.
     const sweep = () => {
-      const open = p.project, run = app.generate && app.generate.state && app.generate.state();
-      if (!open || (run && (run.phase === "queued" || run.phase === "running"))) return;
-      if ((open.scene_ghosts || []).some((g) => !g.media)) edit((pr) => edits.dropEmptyGhosts(pr));
+      const open = p.project;
+      if (!open) return;
+      if ((open.scene_ghosts || []).length) edit((pr) => edits.dropEmptyGhosts(pr));
     };
     const draw = () => { sweep(); const open = p.project; view.setLanes(open ? [videoLane(open, sel.ids, sel.focus, clipActions, ghostActions, (sc) => (app.clipTags || []).flatMap((f) => { try { return f(sc); } catch { return []; } })), audioLane(open, sel.ids), ...extra.flatMap((e) => { try { return e.lanes(open); } catch { return []; } })].filter(Boolean) : []); };       // a feature's lanes failing must not stop the baseline's
     const setZoom = (z) => { zoom = Math.min(ZOOM.length - 1, Math.max(0, z)); view.setZoom(ZOOM[zoom]); };

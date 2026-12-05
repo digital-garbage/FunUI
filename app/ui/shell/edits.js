@@ -31,28 +31,19 @@ export function clearReferences(p) {
   return n;
 }
 
-// A scene that had a render leaves a ghost clip behind; one that never rendered just goes.
-function ghostOrDrop(p, sc, afterId, pending) {
+// A removed scene leaves nothing on the timeline: no clip, and no ghost of its prompt either (a ghost with no scene behind it is a stale thing to look at).
+function ghostOrDrop(p, sc) {
   const renders = p.scene_renders || (p.scene_renders = {});
-  const r = renders[sc.id];
   delete renders[sc.id];
-  if (sc.reused) return;                                   // a reused copy is a copy: nothing to regenerate, so nothing to leave behind
   p.scene_ghosts = (p.scene_ghosts || []).filter((g) => g.id !== sc.id);
-  if (!(r && r.media) && !pending) return;
-  p.scene_ghosts.push({
-    id: sc.id, afterSceneId: afterId || null, gen_unit_id: genUnitId(sc), text: sc.text || "",
-    frames: sc.frames, frames_mode: sc.frames_mode, fps: sc.fps, fps_mode: sc.fps_mode,
-    effects: clone(sc.effects || {}), audio_volume: sc.audio_volume,
-    media: (r && r.media) || null, inSec: (r && r.inSec) || 0, pendingGen: Boolean(pending && !(r && r.media)),
-  });
 }
 
-/** Ghosts that never got a rendered video (the run they waited for failed, stopped or never came) are no clip at all: they go. -> whether any went. */
+/** Ghosts left in a project from before (or by anything else) are no clip at all: they all go. -> whether any went. */
 export function dropEmptyGhosts(p) {
   const before = (p.scene_ghosts || []).length;
   if (!before) return false;
-  p.scene_ghosts = p.scene_ghosts.filter((g) => g.media);
-  return p.scene_ghosts.length !== before;
+  p.scene_ghosts = [];
+  return true;
 }
 
 /** Remove one scene. A root that owned a cut unit hands its prompt, source and offset to the next cut. */
@@ -76,7 +67,7 @@ export function removeScene(p, id, { pending = false } = {}) {
   p.audio_tracks = (p.audio_tracks || []).filter((t) => !(t.kind === "separated" && t.scene_id === id));       // its sound goes with it: a lane with no clip could not be reached
   const anchor = at > 0 ? p.scenes[at - 1].id : null;
   p.scene_ghosts = (p.scene_ghosts || []).map((g) => (g.afterSceneId === id ? { ...g, afterSceneId: anchor } : g));
-  ghostOrDrop(p, sc, anchor, pending);
+  ghostOrDrop(p, sc);
   p.scenes = p.scenes.filter((s) => s.id !== id);
   if (p.timeline_order) p.timeline_order = p.timeline_order.filter((x) => x !== id);
   return true;
