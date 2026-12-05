@@ -34,9 +34,21 @@ export default {
       onClick: () => app.openSettings?.("engine") }).node;
     ptd.hidden = true;
     host.append(chip, plain, keyless, twice, slow, rough, ptd);
-    Promise.resolve().then(() => app.api?.torchBuild?.()).then((r) => {
-      if (r && r.slow_int8) { slow.title = r.slow_int8; slow.hidden = false; }
-    }).catch(() => {});      // unknown build: the loader still says it in the log when an int8 model loads
+    // Asked until the backend answers: a page opened before the backend was up (or while it was busy) asked once, got nothing and never asked again,
+    // so the warning only showed after a reload hours later. A backend that answers "fine" ends the asking.
+    let gone = false, retry = null, wait = 5000;
+    const askBuild = () => {
+      Promise.resolve().then(() => app.api?.torchBuild?.()).then((r) => {
+        if (r && typeof r === "object" && "slow_int8" in r) { if (r.slow_int8) { slow.title = r.slow_int8; slow.hidden = false; } return; }
+        throw new Error("no answer");
+      }).catch(() => {
+        if (gone || !app.api?.torchBuild) return;
+        retry = setTimeout(askBuild, wait);
+        if (retry && retry.unref) retry.unref();
+        wait = Math.min(wait * 2, 120000);
+      });       // unknown build: the loader still says it in the log when an int8 model loads
+    };
+    askBuild();
     const draw = (slots) => { chip.hidden = !(slots && !slots.some((s) => (s.roles || []).some((r) => r.at === "generation.prompt"))); };
     const drawTwice = (slots) => {
       const native = (slots || []).some((s) => /SparseAttention/.test(String(s.node || "")));
@@ -69,6 +81,7 @@ export default {
     drawRough();
     draw(app.pipeline.slots());
     drawTwice(app.pipeline.slots());
-    return app.pipeline.subscribe ? app.pipeline.subscribe(() => { draw(app.pipeline.slots()); drawTwice(app.pipeline.slots()); drawPlain(); drawPtd(); drawRough(); }) : undefined;
+    const off = app.pipeline.subscribe ? app.pipeline.subscribe(() => { draw(app.pipeline.slots()); drawTwice(app.pipeline.slots()); drawPlain(); drawPtd(); drawRough(); }) : undefined;
+    return () => { gone = true; clearTimeout(retry); if (typeof off === "function") off(); };
   },
 };
