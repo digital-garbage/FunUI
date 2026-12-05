@@ -178,6 +178,10 @@ def run(env: Env) -> dict:
     spent = []                                                   # seconds each chunk took, the commit pass included
     heard = []                                                   # each chunk's sound as a wave, for the growing video only                                                   # seconds each chunk took, the commit pass included
     done, sounds, pics = [], [], []
+    stations = getattr(ctx, "stations", None)
+    # With no module at the post or save station, the clip is already finished: its segments joined as they are (no second encode of the
+    # whole clip, no copy of every picture kept in memory). A module there works on the pictures, so they are kept for it.
+    plain = stations is not None and hasattr(stations, "has") and not stations.has("post", "save")
     try:
         ctx.control.soft_ok = True                                  # a soft Stop ends this run with the finished chunks
     except AttributeError:
@@ -251,7 +255,8 @@ def run(env: Env) -> dict:
                         commits.append(time.perf_counter() - t_commit)
                 spent.append(time.perf_counter() - began)
                 video.add(frames)                                   # encoded beside the next chunk's steps
-                pics.append(frames.detach().cpu().half())            # half the host memory while the clip grows (an 8-bit picture needs far less than this)
+                if not plain:
+                    pics.append(frames.detach().cpu().half())            # half the host memory while the clip grows (an 8-bit picture needs far less than this)
                 if torch.cuda.is_available():
                     torch.cuda.empty_cache()                       # the next chunk may be another size: no fragments held between chunks
                 if hasattr(ctx, "partial"):
@@ -273,8 +278,11 @@ def run(env: Env) -> dict:
                 pushed += 1
         if not done:
             raise Cancelled()
-        with ctx.memory.use(env.names["h3.audio"]):
-            sound = model.decode_sound(torch.cat(sounds, dim=-1))
+        if heard and len(heard) == len(sounds):
+            sound = torch.cat(heard, dim=-1)                          # every chunk's sound was decoded once, as it was made: no second pass over all of it
+        else:
+            with ctx.memory.use(env.names["h3.audio"]):
+                sound = model.decode_sound(torch.cat(sounds, dim=-1))
         wav = S.wav_bytes(sound, rate)
         ctx.save(wav, "audio/wav")                                   # kept even if the video cannot be written
         if stopped:
@@ -291,6 +299,8 @@ def run(env: Env) -> dict:
                                   f"sound {phase['sound'] / k:.1f} s, sending the longer video {phase['send'] / max(pushed, 1):.1f} s a time"
                                   + (f"; moving model parts on and off the card took {moves:.1f} s in all" if moves >= 0.5 else ""))
         ctx.note("Streaming", f"{len(done)} chunks, {video.frames} frames, the longer video was sent {pushed} time(s) while it grew")
+        if plain:
+            return {"video": [ctx.save(video.snapshot(wav), "video/mp4")]}
         # From here the clip is finished like any other: post-processing, then the save station, then the file.
         post = {"pictures": _whole(pics), "fps": env.fps, "sound": sound, "sample_rate": rate, "encode": None}
         ctx.join("post", model=model, values=post)

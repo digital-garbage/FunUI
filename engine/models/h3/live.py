@@ -4,12 +4,21 @@ joined (no re-encoding) with the sound made so far into one MP4 the app can swap
 Segments use one set of encoder settings, so they join without a seam in the picture; the join itself costs a copy.
 """
 
+import os
 import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import torch
+
+
+def _gently():
+    """The encoder of a growing video yields to the server's own threads (the page's health checks), so a busy machine does not look gone."""
+    try:
+        os.nice(10)
+    except (AttributeError, OSError):
+        pass
 
 
 class LiveVideo:
@@ -36,7 +45,7 @@ class LiveVideo:
 
         def encode():
             data = (pictures.clamp(0, 1) * 255.0).round_().to(torch.uint8).contiguous().numpy().tobytes()
-            done = subprocess.run(cmd, input=data, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            done = subprocess.run(cmd, input=data, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, preexec_fn=_gently)
             if done.returncode != 0 or not target.is_file():
                 raise ValueError("ffmpeg could not encode a part of the growing video: " + done.stderr.decode(errors="replace")[-400:])
         self.pending.append(self.pool.submit(encode))
@@ -65,7 +74,7 @@ class LiveVideo:
             sound.write_bytes(wav)
             cmd += ["-i", str(sound), "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "192k", "-t", f"{self.frames / self.fps:.4f}"]
         cmd += ["-c:v", "copy", "-metadata", f"comment=funui_job={self.job}", "-movflags", "+faststart", str(out)]
-        done = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=root)
+        done = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=root, preexec_fn=_gently)
         if done.returncode != 0 or not out.is_file():
             raise ValueError("ffmpeg could not join the growing video: " + done.stderr.decode(errors="replace")[-400:])
         return out.read_bytes()

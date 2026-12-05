@@ -300,3 +300,16 @@ def test_the_start_picture_of_past_chunks_can_be_left_out_and_the_rest_keeps_its
     assert [(b["index"], b.get("latent", torch.zeros(1, 1, 0)).shape[2], "audio_latent" in b, b.get("phase", 0)) for b in cut] == [(-16, 4, False, 1), (-17, 0, True, 0)]
     whole = dit._video_t_grid(5, 0.0)
     assert torch.equal(dit._video_t_grid(4, 0.0 + float(whole[1]), 1), whole[1:]), "the four latent frames start where they did in the whole chunk"
+
+
+def test_with_no_post_or_save_module_the_joined_segments_are_the_clip_and_no_pictures_are_kept(monkeypatch, tmp_path):
+    for has, whole in ((False, True), (True, False)):
+        Ctx, pushed, saved = setup(monkeypatch)
+        c = Ctx()
+        c.stations = types.SimpleNamespace(has=lambda *names, has=has: has)
+        out = server.run(manifest(40), c)
+        assert out == {"video": ["video/mp4"]}
+        final = [d for k, d in saved if k == "video/mp4"][0]
+        got = probe(final, tmp_path)
+        assert int(got["video"]["nb_read_frames"]) == 51 and "audio" in got
+        assert ("post" not in [v for k, v in saved if k == "station"]) is whole

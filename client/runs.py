@@ -83,6 +83,11 @@ class Runs:
         self._update(job_id, job)
         return job.get("state") == "cancelled"
 
+    def working(self) -> bool:
+        """A run is on the backend, or a finished one's result is still on its way back: the backend is busy then, and slow to answer checks."""
+        with self.lock:
+            return any(j["seen"].get("state") in LIVE or (j["seen"].get("state") == "done" and j["outputs"] is None) for j in self.jobs.values())
+
     def queue(self) -> dict:
         """What is still going, oldest first, with what each belongs to."""
         with self.lock:
