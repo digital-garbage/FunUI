@@ -265,7 +265,19 @@ class H3:
             self.denoiser(video.to(device), audio.to(device), 0.0, text, payload, sigma_shift_video=ms.shift, sigma_shift_audio=ms.audio_shift, **extra)
 
     def denoise(self, cond, shapes, seed: int, sigmas: torch.Tensor, stepper, hooks, device, wrap=None, state=None,
-                run_hooks=None, stages=None, note=None, keyframes=None, noise_edit=None, seed_search=None, stepper_wrap=None, refs=None, refs_first=None, sampling=None, layout_extra=None):
+                run_hooks=None, stages=None, note=None, keyframes=None, noise_edit=None, seed_search=None, stepper_wrap=None, refs=None, refs_first=None, sampling=None, layout_extra=None,
+                cancel=None):
+        """`cancel`: a callable that raises when the run is stopped, called between two blocks of the model."""
+        self.denoiser.cancel_check = cancel
+        try:
+            return self._denoise(cond, shapes, seed, sigmas, stepper, hooks, device, wrap=wrap, state=state, run_hooks=run_hooks, stages=stages, note=note,
+                                 keyframes=keyframes, noise_edit=noise_edit, seed_search=seed_search, stepper_wrap=stepper_wrap, refs=refs, refs_first=refs_first,
+                                 sampling=sampling, layout_extra=layout_extra)
+        finally:
+            self.denoiser.cancel_check = None
+
+    def _denoise(self, cond, shapes, seed: int, sigmas: torch.Tensor, stepper, hooks, device, wrap=None, state=None,
+                 run_hooks=None, stages=None, note=None, keyframes=None, noise_edit=None, seed_search=None, stepper_wrap=None, refs=None, refs_first=None, sampling=None, layout_extra=None):
         """Flow sampling of the packed video+audio latent; returns (video, audio) latents.
 
         `stages` (from the Two stages module): the first steps on a smaller grid, the clean guess enlarged, the rest at
@@ -723,6 +735,7 @@ def _run(manifest, ctx) -> dict:
                                      note=lambda text: ctx.note("Two stages", text), keyframes=keyframes,
                                      noise_edit=sample_values["noise_edit"], seed_search=sample_values["seed_search"],
                                      stepper_wrap=sample_values["stepper_wrap"], sampling=sample_values["sampling"],
+                                     cancel=ctx.check_cancel,
                                      **({"refs": refs} if refs else {}), **({"refs_first": refs_first} if refs_first else {}))
     ctx.check_cancel()
     ctx.memory.release(names["h3.dit"])

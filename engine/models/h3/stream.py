@@ -226,7 +226,8 @@ def run(env: Env) -> dict:
                         noise_edit=env.sample_values.get("noise_edit"), stepper_wrap=env.sample_values.get("stepper_wrap"),
                         sampling=env.sample_values.get("sampling"),
                         **({"refs": env.refs} if refs_here else {}), **({"refs_first": env.refs_first} if env.refs_first and i == 0 else {}),
-                        **({"layout_extra": extra} if extra else {}))
+                        cancel=ctx.check_cancel, **({"layout_extra": extra} if extra else {}))
+                ctx.check_cancel()                                   # a hard Stop: nothing after the steps (decode, sound, join) runs
                 phase["steps"] += time.perf_counter() - began
                 if not (torch.isfinite(v).all() and torch.isfinite(a).all()):
                     raise FloatingPointError(f"Chunk {i + 1} came out as NaN or infinity.")
@@ -254,6 +255,7 @@ def run(env: Env) -> dict:
                         t_commit = time.perf_counter()
                         _commit(env, cache, done, i + 1, history, anchor, lat_h, lat_w, a_len[i + 1], S, cond_of(i + 1), lat_n, cf, sound, first_in)
                         commits.append(time.perf_counter() - t_commit)
+                ctx.check_cancel()
                 spent.append(time.perf_counter() - began)
                 piece = b""
                 if hasattr(ctx, "partial"):
