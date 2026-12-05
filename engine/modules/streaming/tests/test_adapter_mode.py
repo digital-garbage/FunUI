@@ -65,7 +65,7 @@ def test_the_adapter_loads_from_a_torch_archive_and_changes_the_run_until_the_ho
     model = tiny_h3(blocks=2)
     path = tiny_adapter(model, tmp_path / "adapter.pt")
     hooks = RunHooks()
-    run = ModuleRun("streaming", {"enabled": True, "adapter": "x", "history": 2}, hooks, ctx_for(path), model=model)
+    run = ModuleRun("streaming", {"enabled": True, "mode": "spark", "adapter": "x", "history": 2}, hooks, ctx_for(path), model=model)
     plain = chunk(model, RunHooks(), {})
     server.sample(run)
     assert run.values["streaming"]["history"] == 5, "the adapter was trained to see five finished chunks"
@@ -83,7 +83,7 @@ def test_a_finished_chunk_in_view_is_read_by_the_context_set(tmp_path):
     model = tiny_h3(blocks=2)
     path = tiny_adapter(model, tmp_path / "adapter.pt")
     hooks = RunHooks()
-    run = ModuleRun("streaming", {"enabled": True, "adapter": "x"}, hooks, ctx_for(path), model=model)
+    run = ModuleRun("streaming", {"enabled": True, "mode": "spark", "adapter": "x"}, hooks, ctx_for(path), model=model)
     server.sample(run)
     v0, a0 = chunk(model, hooks, run.values)
     past = {"index": -17, "latent": v0, "audio_latent": a0}
@@ -110,7 +110,7 @@ def test_a_camera_move_changes_the_chunk_and_static_does_not(tmp_path):
     outs = {}
     for move in ("static", "pan"):
         hooks = RunHooks()
-        run = ModuleRun("streaming", {"enabled": True, "adapter": "x", "camera": move, "camera_amount": 2.0}, hooks, ctx_for(path), model=model)
+        run = ModuleRun("streaming", {"enabled": True, "mode": "spark", "adapter": "x", "camera": move, "camera_amount": 2.0}, hooks, ctx_for(path), model=model)
         server.sample(run)
         assert (run.values["streaming"]["camera"] is None) == (move == "static")
         if move == "pan":
@@ -121,10 +121,12 @@ def test_a_camera_move_changes_the_chunk_and_static_does_not(tmp_path):
     assert not torch.allclose(outs["static"], outs["pan"])
 
 
-def test_a_camera_move_without_the_adapter_is_ignored_with_a_note():
-    run = ModuleRun("streaming", {"enabled": True, "camera": "orbit"}, RunHooks(), ctx_for(None), model=tiny_h3(blocks=2))
+def test_settings_of_another_mode_are_not_used():
+    run = ModuleRun("streaming", {"enabled": True, "camera": "orbit", "adapter": "x"}, RunHooks(), ctx_for(None), model=tiny_h3(blocks=2))
     server.sample(run)
-    assert run.values["streaming"]["camera"] is None and any("needs the SparkStreamer adapter" in n for n in run.notes)
+    assert run.values["streaming"]["camera"] is None and "stepper_wrap" not in run.values, "plain mode: the adapter and its camera are left out"
+    with pytest.raises(ValueError, match="needs its adapter file"):
+        server.sample(ModuleRun("streaming", {"enabled": True, "mode": "spark"}, RunHooks(), ctx_for(None), model=tiny_h3(blocks=2)))
 
 
 def test_steps_per_chunk_without_the_adapter_thin_the_schedule_and_zero_keeps_it():
@@ -141,7 +143,7 @@ def test_the_cache_with_the_adapter_commits_then_steps_on_the_new_chunk_only(tmp
     model = tiny_h3(blocks=2)
     path = tiny_adapter(model, tmp_path / "adapter.pt")
     hooks = RunHooks()
-    run = ModuleRun("streaming", {"enabled": True, "adapter": "x"}, hooks, ctx_for(path), model=model)
+    run = ModuleRun("streaming", {"enabled": True, "mode": "spark", "adapter": "x"}, hooks, ctx_for(path), model=model)
     server.sample(run)
     cache = run.values["streaming"]["cache"]
     assert cache is not None, "auto means on with the adapter"
@@ -153,6 +155,6 @@ def test_the_cache_with_the_adapter_commits_then_steps_on_the_new_chunk_only(tmp
     cache.live = True
     video, audio = chunk(model, hooks, run.values)
     assert torch.isfinite(video).all() and torch.isfinite(audio).all()
-    off = ModuleRun("streaming", {"enabled": True, "adapter": "x", "cache": "off"}, RunHooks(), ctx_for(path), model=model)
-    server.sample(off)
-    assert off.values["streaming"]["cache"] is None
+    plain = ModuleRun("streaming", {"enabled": True, "mode": "plain", "cache": "on"}, RunHooks(), ctx_for(path), model=model)
+    server.sample(plain)
+    assert plain.values["streaming"]["cache"] is not None, "plain mode keeps its own cache switch"

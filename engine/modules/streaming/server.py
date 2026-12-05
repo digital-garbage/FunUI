@@ -93,10 +93,13 @@ def sample(run) -> None:
         raise ValueError("Streaming keeps 1 to 5 past chunks in view.")
     if every < 1:
         raise ValueError("Streaming sends the video every 1 or more chunks.")
-    sha = s.get("adapter") or ""
-    mix = bool(s.get("mix_forcing", False))
-    if mix and sha:
-        raise ValueError("Streaming: pick either the SparkStreamer adapter or Mix Forcing, not both.")
+    mode = s.get("mode", "plain")
+    if mode not in ("plain", "spark", "mix"):
+        raise ValueError("Streaming's mode is plain, spark or mix.")
+    mix = mode == "mix"
+    sha = (s.get("adapter") or "") if mode == "spark" else ""      # a file picked in another mode is not used
+    if mode == "spark" and not sha:
+        raise ValueError("Streaming: the SparkStreamer mode needs its adapter file. Pick it, or choose another mode.")
     if sha:
         install_adapter(run, Path(run.ctx.model_file(sha)), float(s.get("strength", 1.0)),
                         s.get("camera", "static"), float(s.get("camera_amount", 1.0)))
@@ -111,10 +114,7 @@ def sample(run) -> None:
                 return sigmas[idx]
             run.hooks.add("schedule", fewer)
             run.note(f"{want} steps per chunk")
-    if not sha and s.get("camera", "static") != "static":
-        run.note("The camera move needs the SparkStreamer adapter, so it is ignored.")
-    want_cache = s.get("cache", "auto")
-    cached = not mix and (want_cache == "on" or (want_cache == "auto" and bool(sha)))
+    cached = bool(sha) or (mode == "plain" and s.get("cache", "off") == "on")
     mix_cache = None
     if mix:
         from engine.models.h3 import mixforcing
@@ -138,8 +138,8 @@ def sample(run) -> None:
     timed = _stream.parse_timed(s.get("timed", ""))
     if timed:
         run.note(f"{len(timed)} timed prompt(s), from {timed[0][0]:g} s")
-    run.values["streaming"] = {"timed": timed, "history": history, "anchor": bool(s.get("anchor", True)), "every": every,
+    run.values["streaming"] = {"timed": timed, "history": history, "anchor": mode == "plain" and bool(s.get("anchor", True)), "every": every,
                                "camera": run.values.get("camera"), "cache": run.values.get("history_cache"),
-                               "continue_wording": bool(s.get("continue_wording", True)), "mix": mix_cache}
+                               "continue_wording": mode == "plain" and bool(s.get("continue_wording", True)), "mix": mix_cache}
     if not mix:
         run.note(f"{history} past chunk(s) in view{', first frame kept' if s.get('anchor', True) else ''}, video sent every {every} chunk(s)")
