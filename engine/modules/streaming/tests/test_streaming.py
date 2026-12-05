@@ -35,12 +35,13 @@ class Fake:
         return "enc:" + prompt
 
     def denoise(self, cond, shapes, seed, sigmas, stepper, hooks, device, wrap=None, state=None, run_hooks=None, keyframes=None, **kw):
-        Fake.seen.append({"cond": cond, "shapes": [tuple(s) for s in shapes], "seed": seed, "refs": kw.get("refs"), "blocks": [(k["index"], k["latent"].shape[2], k.get("audio_latent") is not None) for k in (keyframes or [])]})
+        Fake.seen.append({"cond": cond, "shapes": [tuple(s) for s in shapes], "seed": seed, "refs": kw.get("refs"), "blocks": [(k["index"], k["latent"].shape[2], k.get("audio_latent") is not None) for k in (keyframes or []) if k.get("latent") is not None],
+                     "tails": [k["audio_latent"].shape[-1] for k in (keyframes or []) if k.get("latent") is None]})
         g = torch.Generator().manual_seed(seed)
         return torch.randn(shapes[0], generator=g), torch.randn(shapes[1], generator=g)
 
     def decode_video(self, z, decoder=None, pixels=None):
-        return torch.rand(4 * z.shape[2] - 3, 32, 48, 3)
+        return torch.rand(4 * z.shape[2] - 3 * -(-z.shape[2] // 5), 32, 48, 3)
 
     def decode_sound(self, audio):
         return torch.zeros(2, audio.shape[-1] * 800)
@@ -251,6 +252,7 @@ def test_the_chunk_length_setting_changes_the_latent_frames_and_the_pixel_stride
     Ctx, pushed, saved = setup(monkeypatch, extra={"streaming": {"history": 1, "anchor": False, "every": 1, "chunk": 3}})
     server.run(manifest(36), Ctx())
     assert stream.chunk_frames(3) == 9 and stream.chunk_frames(5) == 17
+    assert [stream.chunk_frames(n) for n in (8, 10, 32, 37)] == [26, 34, 107, 124], "a block of 5 latent frames is 17 frames, whatever the chunk length"
     assert [s["shapes"][0] for s in Fake.seen] == [(1, 24, 3, 4, 6)] * 4
     assert Fake.seen[1]["blocks"] == [(-9, 3, True)]
     assert [(f, t) for f, t, _ in pushed] == [(9, 36), (18, 36), (27, 36), (36, 36)]
@@ -271,3 +273,14 @@ def test_each_chunk_is_decoded_alone_unless_the_seam_is_decoded_jointly(monkeypa
     finally:
         Fake.decode_video = real
 
+
+
+def test_the_sound_in_view_is_all_the_tail_or_nothing():
+    done = [{"video": torch.zeros(1, 24, 5, 4, 6), "audio": torch.randn(1, 32, 2, 28)} for _ in range(2)]
+    blocks = lambda sound: stream.history_blocks(done, 2, 2, False, 17, sound)
+    assert [(b["index"], "audio_latent" in b) for b in blocks("all")] == [(-34, True), (-17, True)]
+    assert [(b["index"], "audio_latent" in b) for b in blocks("none")] == [(-34, False), (-17, False)]
+    tail = blocks("tail")
+    assert [("latent" in b, "audio_latent" in b) for b in tail] == [(True, False), (True, False), (False, True)]
+    assert tail[-1]["audio_latent"].shape[-1] == stream.SOUND_TAIL and torch.equal(tail[-1]["audio_latent"], done[1]["audio"][..., -stream.SOUND_TAIL:])
+    assert abs(tail[-1]["index"] * stream.FRAME_RESCALE - (-17 * stream.FRAME_RESCALE + 28 - stream.SOUND_TAIL)) < 1e-9

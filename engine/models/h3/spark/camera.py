@@ -20,9 +20,9 @@ PRESETS = ("static", "pan", "dolly", "orbit")
 
 
 def latent_pixel_frame(k, chunk=5):
-    """The pixel frame latent frame `k` of a clip stands at, when it is made in chunks of `chunk` latent frames (a chunk is 4 * chunk - 3
-    frames, its latent frames four frames apart)."""
-    return (4 * chunk - 3) * (k // chunk) + 4 * (k % chunk)
+    """The pixel frame latent frame `k` of a clip stands at, when it is made in chunks of `chunk` latent frames (a chunk is 17 frames a block of 5)."""
+    j = k % chunk
+    return (4 * chunk - 3 * -(-chunk // 5)) * (k // chunk) + 17 * (j // 5) + 4 * (j % 5)
 
 
 def intrinsics():
@@ -86,7 +86,7 @@ class Camera:
             self.cache.clear()
             frames = max(1, int(layout.signature[1]))
             lo = max(self.origin, 0)
-            need = lo + (4 * self.chunk - 3) * (frames // self.chunk + 2)
+            need = lo + (4 * self.chunk - 3 * -(-self.chunk // 5)) * (frames // self.chunk + 2)
             P_all = projections(self._poses(need + 400))
             rows = identity_rows(layout.seq_len)
             va, vb, _ = next(s for s in layout.segments if s[2] == "video")
