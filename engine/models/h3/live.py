@@ -26,6 +26,8 @@ class LiveVideo:
         from . import server
         self.fps, self.job = int(fps), job
         self.video_args = video_args or server.video_codec_args("h264", False, "high")
+        if "libx264" in self.video_args and "-bf" not in self.video_args:
+            self.video_args = [*self.video_args, "-bf", "0"]          # no reordered frames: every segment starts at time 0, so joined ones keep picture and sound together
         self.dir = tempfile.TemporaryDirectory(prefix="funui-live-")
         self.segments = []
         self.frames = 0
