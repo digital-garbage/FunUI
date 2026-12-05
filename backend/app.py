@@ -85,7 +85,19 @@ def _started_commit() -> str:
 STARTED_COMMIT = _started_commit()          # the commit this process was loaded from (the folder may have moved since)
 
 
+_CODE_STATE = {"at": 0.0, "value": {}}
+
+
 def code_state() -> dict:
+    """`_code_state` kept for a few seconds: the health check asks often and a busy machine is slow to run git."""
+    import time
+    now = time.monotonic()
+    if now - _CODE_STATE["at"] > 5.0:
+        _CODE_STATE["value"], _CODE_STATE["at"] = _code_state(), now
+    return _CODE_STATE["value"]
+
+
+def _code_state() -> dict:
     """Where this server's code is: {repo, branch, commit, running, dirty}, or {} without git. `running` is the commit
     this process started on: it differs from `commit` when the folder was updated but the server not restarted."""
     try:

@@ -239,6 +239,8 @@ def _remote_from(body: dict) -> dict:
 
 
 MISSES = 3                                  # missed checks in a row before the link is given up
+BUSY_MISSES = 40                            # while a run is on (or its result is on the way back) the backend is busy, not gone: far more patience
+BUSY_WAIT = 30                              # seconds a check may take then
 NO_BACKEND = "No backend is connected. FunUI looked on this computer and for the last remote one; connect one in Settings."
 
 
@@ -682,12 +684,13 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
     async def _status(_req):
         session = backend.session
         if session is not None and session.conn is not None:
+            busy = await off(runs.working)
             try:
-                await asyncio.wait_for(off(session.conn.health), 10)
+                await asyncio.wait_for(off(session.conn.health), BUSY_WAIT if busy else 10)
                 backend.misses = 0
             except Exception:  # noqa: BLE001  any failure means the same thing here: it did not answer
                 backend.misses += 1                      # a busy backend or a slow line misses a check now and then
-                if backend.session is session and backend.misses >= MISSES:
+                if backend.session is session and backend.misses >= (BUSY_MISSES if busy else MISSES):
                     backend.misses = 0
                     with backend.lock:
                         backend._set(None, "", ["The backend stopped answering. Looking again."])

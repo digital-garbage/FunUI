@@ -136,6 +136,10 @@ class Stations:
         self.learned: Dict[str, Any] = dict(manifest.get("learned") or {})
         self.captures: Dict[str, Dict[str, dict]] = {}
 
+    def has(self, *stations: str) -> bool:
+        """Whether the plan has a module that joins any of these stations."""
+        return any(at in stations for at, *_rest in self.steps)
+
     def join(self, station: str, ctx, hooks, **values) -> None:
         for at, module_id, fn, settings in self.steps:
             if at != station:

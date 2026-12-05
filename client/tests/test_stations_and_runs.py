@@ -592,3 +592,14 @@ def test_a_growing_video_is_copied_over_itself_and_dropped_when_the_run_ends(tmp
     assert done["state"] == "done" and done["live"] is None
     assert r.file(f"{jid}-live.mp4") is None              # the finished clip replaces it
     assert r.file("c" * 64 + ".mp4").read_bytes() == b"final"
+
+
+def test_the_app_knows_the_backend_is_busy_while_a_run_or_its_result_is_on_the_way(tmp_path):
+    r = runs_mod.Runs(tmp_path, lambda: None, lambda e: None)
+    assert not r.working()
+    r.jobs["a"] = {"seen": {"state": "running"}, "outputs": None}
+    assert r.working()
+    r.jobs["a"] = {"seen": {"state": "done"}, "outputs": None}
+    assert r.working(), "a finished run whose result has not come back yet"
+    r.jobs["a"] = {"seen": {"state": "done"}, "outputs": {"video": []}}
+    assert not r.working()
