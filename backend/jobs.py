@@ -127,11 +127,17 @@ class RunControl:
         self._job.briefing = question
         self._queue._emit({"type": "briefing", "job": self._job.id})
 
-    def partial(self, kind: str, sha: str, frames: int, total: int) -> Optional[str]:
+    def partial(self, kind: str, sha: str, frames: int, total: int, part: bool = False) -> Optional[str]:
         """The run has more of its result than before: `sha` is the longer file (`frames` of `total`). Returns the sha it replaced, so the
-        run (which knows whether anything else holds it) can drop that file."""
-        before = (self._job.partial or {}).get("sha")
-        n = int((self._job.partial or {}).get("n", 0)) + 1
+        run (which knows whether anything else holds it) can drop that file. With `part`, `sha` is one more piece of the whole instead
+        (`parts` lists them in order; the app joins them) and nothing is replaced."""
+        held = self._job.partial or {}
+        before = held.get("sha")
+        n = int(held.get("n", 0)) + 1
+        if part:
+            self._job.partial = {"kind": kind, "parts": [*(held.get("parts") or []), sha], "frames": int(frames), "total": int(total), "n": n}
+            self._queue._emit({"type": "partial", "job": self._job.id, **self._job.partial})
+            return None
         self._job.partial = {"kind": kind, "sha": sha, "frames": int(frames), "total": int(total), "n": n}
         self._queue._emit({"type": "partial", "job": self._job.id, **self._job.partial})
         return before if before != sha else None

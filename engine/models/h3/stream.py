@@ -188,6 +188,7 @@ def run(env: Env) -> dict:
         pass
     rate = model.audio_vae.sample_rate
     pushed = 0
+    sent_parts = []                                              # the parts sent, in order
     stopped = False
     per_chunk = None
     try:
@@ -254,16 +255,18 @@ def run(env: Env) -> dict:
                         _commit(env, cache, done, i + 1, history, anchor, lat_h, lat_w, a_len[i + 1], S, cond_of(i + 1), lat_n, cf, sound, first_in)
                         commits.append(time.perf_counter() - t_commit)
                 spent.append(time.perf_counter() - began)
-                video.add(frames)                                   # encoded beside the next chunk's steps
-                if not plain:
-                    pics.append(frames.detach().cpu().half())            # half the host memory while the clip grows (an 8-bit picture needs far less than this)
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()                       # the next chunk may be another size: no fragments held between chunks
+                piece = b""
                 if hasattr(ctx, "partial"):
                     t_snd = time.perf_counter()
                     with ctx.memory.use(env.names["h3.audio"]):
                         heard.append(window_sound(model, sounds[-1] if sounds else None, a))
+                    piece = S.wav_bytes(heard[-1], rate)
                     phase["sound"] += time.perf_counter() - t_snd
+                video.add(frames, piece)                            # encoded beside the next chunk's steps, with its own sound
+                if not plain:
+                    pics.append(frames.detach().cpu().half())            # half the host memory while the clip grows (an 8-bit picture needs far less than this)
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()                       # the next chunk may be another size: no fragments held between chunks
                 sounds.append(a)
             except Cancelled:
                 if ctx.control.cancel.is_set() if hasattr(getattr(ctx, "control", None), "cancel") else False:
@@ -273,7 +276,7 @@ def run(env: Env) -> dict:
             last = i == n - 1
             if (len(done) % every == 0 or last) and done:
                 t_send = time.perf_counter()
-                _push(ctx, video, heard, rate, n * cf, S)
+                _push(ctx, video, heard, rate, n * cf, S, sent_parts)
                 phase["send"] += time.perf_counter() - t_send
                 pushed += 1
         if not done:
@@ -299,6 +302,9 @@ def run(env: Env) -> dict:
                                   f"sound {phase['sound'] / k:.1f} s, sending the longer video {phase['send'] / max(pushed, 1):.1f} s a time"
                                   + (f"; moving model parts on and off the card took {moves:.1f} s in all" if moves >= 0.5 else ""))
         ctx.note("Streaming", f"{len(done)} chunks, {video.frames} frames, the longer video was sent {pushed} time(s) while it grew")
+        if plain and hasattr(ctx, "partial"):
+            _push(ctx, video, heard, rate, n * cf, S, sent_parts)      # what is left unsent
+            return {"video_parts": list(sent_parts)}                  # the app joins the parts on its own computer: nothing is decoded or joined here
         if plain:
             return {"video": [ctx.save(video.snapshot(wav), "video/mp4")]}
         # From here the clip is finished like any other: post-processing, then the save station, then the file.
@@ -358,8 +364,12 @@ def _moved(ctx):
     return float(getattr(report, "load_seconds", 0.0) + getattr(report, "offload_seconds", 0.0)) if report is not None else 0.0
 
 
-def _push(ctx, video, heard, rate, total, S):
-    """The video so far, with the sound so far, to the app."""
+def _push(ctx, video, heard, rate, total, S, sent=None):
+    """The chunks made since the last push, as one small part of the video: the app joins the parts on its own computer."""
     if not hasattr(ctx, "partial") or not heard:
         return
-    ctx.partial(video.snapshot(S.wav_bytes(torch.cat(heard, dim=-1), rate)), "video", video.frames, total)
+    data = video.part()
+    if data:
+        sha = ctx.partial(data, "video", video.frames, total, part=True)
+        if sent is not None:
+            sent.append(sha)

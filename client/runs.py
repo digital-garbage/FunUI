@@ -141,7 +141,7 @@ class Runs:
         if job.get("state") in LIVE and job.get("partial"):
             changed = self._fetch_live(job_id, job["partial"]) or changed
         if job.get("state") not in LIVE and self.jobs[job_id].get("live"):
-            self._drop_live(job_id)
+            self._drop_live(job_id, keep_parts=job.get("state") == "done")
             changed = True
         if job.get("state") == "done" and self.jobs[job_id]["outputs"] is None:
             self._fetch(job_id, job)
@@ -169,9 +169,12 @@ class Runs:
         path = self.cache / name
         tmp = path.with_suffix(path.suffix + ".part")
         try:
-            session.conn.download(partial["sha"], tmp)
-            tmp.replace(path)                       # a player reading the old file keeps it until it reloads; the name stays the same
-        except (OSError, RuntimeError, ServerError):
+            if partial.get("parts"):
+                self._join_parts(session, job_id, partial["parts"], path, tmp)
+            else:
+                session.conn.download(partial["sha"], tmp)
+                tmp.replace(path)                   # a player reading the old file keeps it until it reloads; the name stays the same
+        except (OSError, RuntimeError, ServerError, ValueError):
             tmp.unlink(missing_ok=True)
             return False                            # tried again on the next beat, if the run has not moved on
         with self.lock:
@@ -180,10 +183,34 @@ class Runs:
                                              "frames": partial.get("frames"), "total": partial.get("total"), "n": partial.get("n")}
         return True
 
-    def _drop_live(self, job_id: str) -> None:
+    def _join_parts(self, session, job_id: str, shas: list, path: Path, tmp: Path) -> None:
+        """The growing video is joined here, on this computer: each part the backend made is fetched once, and all of them are put end to end
+        as they are (no re-encoding)."""
+        import subprocess
+        from core import video_pipe
+        have = []
+        for k, sha in enumerate(shas):
+            piece = self.cache / f"{job_id}-part{k:05d}.mp4"
+            if not piece.is_file():
+                got = piece.with_suffix(".mp4.part")
+                session.conn.download(sha, got)
+                got.replace(piece)
+            have.append(piece)
+        listing = self.cache / f"{job_id}-parts.txt"
+        listing.write_text("".join(f"file '{p.name}'\n" for p in have))
+        done = subprocess.run([video_pipe.ffmpeg(), "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", listing.name, "-c", "copy",
+                               "-f", "mp4", "-movflags", "+faststart", tmp.name], cwd=self.cache, capture_output=True)
+        listing.unlink(missing_ok=True)
+        if done.returncode != 0 or not tmp.is_file():
+            raise ValueError("the parts of the growing video could not be joined here: " + done.stderr.decode(errors="replace")[-300:])
+        tmp.replace(path)
+
+    def _drop_live(self, job_id: str, keep_parts: bool = False) -> None:
         with self.lock:
             entry = self.jobs.get(job_id)
             live = entry.pop("live", None) if entry else None
+        for piece in ([] if keep_parts else self.cache.glob(f"{job_id}-part*.mp4*")):          # a finished run's parts are joined into its result next
+            piece.unlink(missing_ok=True)
         if live:
             (self.cache / live["filename"]).unlink(missing_ok=True)
 
@@ -192,6 +219,22 @@ class Runs:
         outputs = {"images": [], "video": [], "audio": []}
         failed = None
         for kind, shas in (job.get("results") or {}).items():
+            if kind == "video_parts":                  # a streamed video: the parts it was made in, joined here
+                name = f"{job_id}-whole.mp4"
+                try:
+                    if session is None:
+                        raise RuntimeError("the backend went away before the result came back")
+                    path = self.cache / name
+                    self._join_parts(session, job_id, list(shas), path, path.with_suffix(".mp4.part"))
+                except (OSError, RuntimeError, ServerError, ValueError) as exc:
+                    if self._line_down(exc, job_id):
+                        return
+                    failed = f"The result could not be brought to this computer: {exc}"
+                    continue
+                for piece in self.cache.glob(f"{job_id}-part*.mp4*"):
+                    piece.unlink(missing_ok=True)
+                outputs["video"].append({"filename": name, "subfolder": "", "type": "temp", "kind": "video"})
+                continue
             for sha in shas:
                 name = sha + EXT.get(kind, "")
                 path = self.cache / name

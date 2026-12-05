@@ -1,6 +1,7 @@
 """The station pipeline and the run follower, with no torch and no backend: capabilities and the backend are fakes."""
 
 import json
+import types
 import threading
 import time
 
@@ -603,3 +604,72 @@ def test_the_app_knows_the_backend_is_busy_while_a_run_or_its_result_is_on_the_w
     assert r.working(), "a finished run whose result has not come back yet"
     r.jobs["a"] = {"seen": {"state": "done"}, "outputs": {"video": []}}
     assert not r.working()
+
+
+def test_the_growing_video_is_joined_here_from_the_parts_the_backend_sends(tmp_path, monkeypatch):
+    import shutil
+    import subprocess
+    if not shutil.which("ffmpeg"):
+        import pytest
+        pytest.skip("no ffmpeg")
+    parts = {}
+    for k in range(2):
+        out = tmp_path / f"src{k}.mp4"
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=64x48:rate=24:duration=0.5",
+                        "-f", "lavfi", "-i", "sine=duration=0.5", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(out)], check=True)
+        parts[chr(97 + k) * 64] = out.read_bytes()
+
+    class Conn:
+        got = []
+
+        def download(self, sha, dest):
+            Conn.got.append(sha)
+            dest.write_bytes(parts[sha])
+            return dest
+
+    session = types.SimpleNamespace(conn=Conn())
+    cache = tmp_path / "cache"
+    r = runs_mod.Runs(cache, lambda: session, lambda e: None)
+    try:
+        r.jobs["j"] = {"seen": {}, "outputs": None, "extra": {}, "client": ""}
+        assert r._fetch_live("j", {"kind": "video", "parts": ["a" * 64], "frames": 12, "total": 24, "n": 1})
+        assert r._fetch_live("j", {"kind": "video", "parts": ["a" * 64, "b" * 64], "frames": 24, "total": 24, "n": 2})
+        assert Conn.got == ["a" * 64, "b" * 64], "each part is fetched once"
+        count = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0",
+                                str(cache / "j-live.mp4")], capture_output=True, text=True).stdout.strip()
+        assert count == "24"
+    finally:
+        r.close()
+
+
+def test_a_finished_streamed_run_is_joined_here_from_its_parts(tmp_path):
+    import shutil
+    import subprocess
+    if not shutil.which("ffmpeg"):
+        import pytest
+        pytest.skip("no ffmpeg")
+    parts = {}
+    for k in range(3):
+        out = tmp_path / f"src{k}.mp4"
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=64x48:rate=24:duration=0.5", "-f", "lavfi", "-i", "sine=duration=0.5",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(out)], check=True)
+        parts[chr(97 + k) * 64] = out.read_bytes()
+
+    class Conn:
+        def download(self, sha, dest):
+            dest.write_bytes(parts[sha])
+            return dest
+
+    session = types.SimpleNamespace(conn=Conn())
+    cache = tmp_path / "cache"
+    r = runs_mod.Runs(cache, lambda: session, lambda e: None)
+    try:
+        r.jobs["j"] = {"seen": {}, "outputs": None, "extra": {}, "client": ""}
+        r._fetch("j", {"state": "done", "results": {"video_parts": list(parts)}})
+        got = r.jobs["j"]["outputs"]
+        assert got["video"] == [{"filename": "j-whole.mp4", "subfolder": "", "type": "temp", "kind": "video"}]
+        count = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0",
+                                str(cache / "j-whole.mp4")], capture_output=True, text=True).stdout.strip()
+        assert count == "36" and not list(cache.glob("j-part*"))
+    finally:
+        r.close()

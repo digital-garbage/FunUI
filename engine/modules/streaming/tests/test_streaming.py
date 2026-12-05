@@ -72,7 +72,7 @@ def setup(monkeypatch, cancel_after=None, extra=None):
             saved.append((kind, data))
             return kind
 
-        def partial(self, data, kind, frames, total):
+        def partial(self, data, kind, frames, total, part=False):
             pushed.append((frames, total, data))
             return "sha"
 
@@ -302,14 +302,48 @@ def test_the_start_picture_of_past_chunks_can_be_left_out_and_the_rest_keeps_its
     assert torch.equal(dit._video_t_grid(4, 0.0 + float(whole[1]), 1), whole[1:]), "the four latent frames start where they did in the whole chunk"
 
 
-def test_with_no_post_or_save_module_the_joined_segments_are_the_clip_and_no_pictures_are_kept(monkeypatch, tmp_path):
-    for has, whole in ((False, True), (True, False)):
-        Ctx, pushed, saved = setup(monkeypatch)
-        c = Ctx()
-        c.stations = types.SimpleNamespace(has=lambda *names, has=has: has)
-        out = server.run(manifest(40), c)
-        assert out == {"video": ["video/mp4"]}
-        final = [d for k, d in saved if k == "video/mp4"][0]
-        got = probe(final, tmp_path)
-        assert int(got["video"]["nb_read_frames"]) == 51 and "audio" in got
-        assert ("post" not in [v for k, v in saved if k == "station"]) is whole
+def test_with_no_post_or_save_module_the_run_ends_with_its_parts_for_the_app_to_join(monkeypatch, tmp_path):
+    Ctx, pushed, saved = setup(monkeypatch)
+    c = Ctx()
+    c.stations = types.SimpleNamespace(has=lambda *names: False)
+    out = server.run(manifest(40), c)
+    assert out == {"video_parts": ["sha"] * 3} and not [v for k, v in saved if k == "station" and v == "post"]
+    assert [f for f, _t, _d in pushed] == [17, 34, 51]
+    listing = tmp_path / "list.txt"
+    names = []
+    for k, (_f, _t, data) in enumerate(pushed):
+        (tmp_path / f"p{k}.mp4").write_bytes(data)
+        names.append(f"file 'p{k}.mp4'\n")
+    listing.write_text("".join(names))
+    joined = tmp_path / "all.mp4"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(joined)], check=True)
+    got = probe(joined.read_bytes(), tmp_path)
+    assert int(got["video"]["nb_read_frames"]) == 51 and "audio" in got
+    Ctx, pushed, saved = setup(monkeypatch)
+    c = Ctx()
+    c.stations = types.SimpleNamespace(has=lambda *names: True)
+    assert server.run(manifest(40), c) == {"video": ["video/mp4"]}, "a module at post or save works on the pictures: the old finish"
+
+
+def test_the_parts_the_backend_sends_are_each_playable_and_join_to_the_whole_clip(tmp_path):
+    from engine.models.h3 import live, server as h3
+    import wave
+    import io
+    video = live.LiveVideo(24, "j")
+    try:
+        def wav(frames):
+            buf = io.BytesIO()
+            with wave.open(buf, "wb") as w:
+                w.setnchannels(2), w.setsampwidth(2), w.setframerate(32000)
+                w.writeframes(b"\x00\x00" * 2 * int(32000 * frames / 24))
+            return buf.getvalue()
+        for _ in range(3):
+            video.add(torch.rand(17, 32, 48, 3), wav(17))
+        first = video.part()
+        video.add(torch.rand(17, 32, 48, 3), wav(17))
+        second = video.part()
+        assert video.part() == b"" and video.sent == 4
+        a, b = probe(first, tmp_path), probe(second, tmp_path)
+        assert int(a["video"]["nb_read_frames"]) == 51 and "audio" in a and int(b["video"]["nb_read_frames"]) == 17 and "audio" in b
+    finally:
+        video.close()
