@@ -695,3 +695,23 @@ def test_a_download_cut_short_asks_again_and_keeps_what_it_has(tmp_path, monkeyp
     monkeypatch.setattr(conn, "_request", fake)
     out = conn.download(sha, tmp_path / "out.bin")
     assert out.read_bytes() == data and calls[1] == calls[2] == "bytes=3000-5999"
+
+
+def test_a_surprise_in_bringing_a_result_back_does_not_stop_the_follower(tmp_path, monkeypatch):
+    monkeypatch.setattr(runs_mod, "POLL", 0.02)
+    session = FakeSession()
+    real, tries = session.conn.download, []
+
+    def odd(sha, tmp):
+        tries.append(1)
+        if len(tries) == 1:
+            raise KeyError("not what the code expected")
+        return real(sha, tmp)
+
+    session.conn.download = odd
+    r = runs_mod.Runs(tmp_path, lambda: session, lambda e: None)
+    try:
+        done = r.wait(r.submit({"x": 1}, "c1"), 5)
+    finally:
+        r.close()
+    assert done["state"] == "done" and done["outputs"]["images"]

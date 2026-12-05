@@ -278,24 +278,45 @@ class Runs:
 
     def _follow(self) -> None:
         while not self.stop.wait(POLL):
-            with self.lock:
-                live = [jid for jid, j in self.jobs.items() if j["seen"].get("state") in LIVE
-                        or (j["seen"].get("state") == "done" and j["outputs"] is None)]
-            if not live:
+            try:
+                self._beat()
+            except Exception:  # noqa: BLE001 -- the follower is the only thing that brings a finished run back: it must outlive any one failure
+                import logging
+                logging.getLogger(__name__).exception("Following the runs failed once; going on.")
+
+    def _beat(self) -> None:
+        with self.lock:
+            live = [jid for jid, j in self.jobs.items() if j["seen"].get("state") in LIVE
+                    or (j["seen"].get("state") == "done" and j["outputs"] is None)]
+        if not live:
+            return
+        session = self.session_of()
+        if session is None:
+            return
+        for jid in live:
+            try:
+                job = session.conn.job(jid)
+            except ServerError as exc:
+                if exc.status == 404:
+                    self._update(jid, {"state": "failed", "error": {"message": "The backend no longer knows this run."}})
                 continue
-            session = self.session_of()
-            if session is None:
-                continue
-            for jid in live:
-                try:
-                    job = session.conn.job(jid)
-                except ServerError as exc:
-                    if exc.status == 404:
-                        self._update(jid, {"state": "failed", "error": {"message": "The backend no longer knows this run."}})
-                    continue
-                except OSError:
-                    break                              # the line is down; try again on the next beat
+            except OSError:
+                break                              # the line is down; try again on the next beat
+            try:
                 self._update(jid, job)
+            except Exception as exc:  # noqa: BLE001 -- one run's trouble must not stop the others; after a few tries the run says why it is stuck
+                import logging
+                logging.getLogger(__name__).exception("Run %s could not be followed", jid)
+                with self.lock:
+                    entry = self.jobs.get(jid)
+                    if entry is None:
+                        continue
+                    entry["follow_errors"] = entry.get("follow_errors", 0) + 1
+                    give_up = entry["follow_errors"] >= 5
+                if give_up:
+                    with self.lock:
+                        self.jobs[jid]["seen"] = dict(job, state="failed", error={"message": f"The run finished, but this computer could not follow it: {type(exc).__name__}: {exc}"})
+                    self._say(jid)
 
     def close(self) -> None:
         self.stop.set()
