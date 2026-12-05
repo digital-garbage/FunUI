@@ -942,6 +942,7 @@ def layer_speeds(source: nn.Module, device, tokens: int = 16384, reps: int = 5) 
     if mxfp8_fast(device) and k % 32 == 0:
         made["mxfp8"] = lambda: MXFP8Linear.from_linear(SimpleNamespace(in_features=k, out_features=n, weight=w, bias=None), device=device)
     if fp8_rot_fast(device):
+        made["fp8 plain"] = lambda: FP8RotLinear.from_layer(plain, 0, device)
         made["fp8_rot"] = lambda: FP8RotLinear.from_layer(plain, 256 if k % 256 == 0 else 0, device)
         if fp4_fast(device):
             made["fp4 draft"] = lambda: FP8RotLinear.from_layer(plain, 256 if k % 256 == 0 else 0, device, draft_rank=32)
