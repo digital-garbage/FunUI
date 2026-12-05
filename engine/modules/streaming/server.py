@@ -94,6 +94,9 @@ def sample(run) -> None:
     if every < 1:
         raise ValueError("Streaming sends the video every 1 or more chunks.")
     sha = s.get("adapter") or ""
+    mix = bool(s.get("mix_forcing", False))
+    if mix and sha:
+        raise ValueError("Streaming: pick either the SparkStreamer adapter or Mix Forcing, not both.")
     if sha:
         install_adapter(run, Path(run.ctx.model_file(sha)), float(s.get("strength", 1.0)),
                         s.get("camera", "static"), float(s.get("camera_amount", 1.0)))
@@ -111,7 +114,18 @@ def sample(run) -> None:
     if not sha and s.get("camera", "static") != "static":
         run.note("The camera move needs the SparkStreamer adapter, so it is ignored.")
     want_cache = s.get("cache", "auto")
-    cached = want_cache == "on" or (want_cache == "auto" and bool(sha))
+    cached = not mix and (want_cache == "on" or (want_cache == "auto" and bool(sha)))
+    mix_cache = None
+    if mix:
+        from engine.models.h3 import mixforcing
+        keep = int(s.get("mix_history", mixforcing.MAX_CHUNKS))
+        if not 1 <= keep <= mixforcing.MAX_CHUNKS:
+            raise ValueError(f"Mix Forcing keeps 1 to {mixforcing.MAX_CHUNKS} past chunks in view.")
+        mix_cache = mixforcing.MixCache(keep, rotate=mixforcing.time_rotation(run.model.denoiser))
+        run.hooks.add("attention", mixforcing.attention(mix_cache))
+        history = keep
+        run.note(f"Mix Forcing: {keep} past chunk(s) kept as stored keys and values, one prompt per chunk, the reference picture in every "
+                 "chunk; load the Mix Forcing LoRA in the LoRA list. Attention here is plain (the sparse kernels are not used)")
     if cached and run.values.get("camera") is not None:
         cached = False
         run.note("The history cache is off: it does not go with a camera move yet.")
@@ -126,5 +140,6 @@ def sample(run) -> None:
         run.note(f"{len(timed)} timed prompt(s), from {timed[0][0]:g} s")
     run.values["streaming"] = {"timed": timed, "history": history, "anchor": bool(s.get("anchor", True)), "every": every,
                                "camera": run.values.get("camera"), "cache": run.values.get("history_cache"),
-                               "continue_wording": bool(s.get("continue_wording", True))}
-    run.note(f"{history} past chunk(s) in view{', first frame kept' if s.get('anchor', True) else ''}, video sent every {every} chunk(s)")
+                               "continue_wording": bool(s.get("continue_wording", True)), "mix": mix_cache}
+    if not mix:
+        run.note(f"{history} past chunk(s) in view{', first frame kept' if s.get('anchor', True) else ''}, video sent every {every} chunk(s)")

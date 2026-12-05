@@ -447,7 +447,7 @@ def _pdd_head(head, h, grid, start, stop):
 class PackedLayout:
     """Static packed-sequence structure for one shape/conditioning signature."""
 
-    def __init__(self, text_len, latent_t, latent_h, latent_w, audio_t, keyframes=None, refs=None):
+    def __init__(self, text_len, latent_t, latent_h, latent_w, audio_t, keyframes=None, refs=None, shift=0):
         frame, w_grid = _frame_grid(latent_h, latent_w)
         frame_rows = frame.shape[0]
 
@@ -535,7 +535,9 @@ class PackedLayout:
                     row += n
                     cursor += max(float(rt), sum(_video_t_spans(vt)))
 
-        # target audio (none for the image model) then target video, always last
+        # target audio (none for the image model) then target video, always last; `shift` pixel frames later on the timeline when a
+        # streamed chunk is placed after the finished ones (Mix Forcing), which then sit at keyframe indices from 0 up to it
+        cursor += FRAME_RESCALE * float(shift)
         if audio_t:
             segments.append(("audio", audio_t * 2))
             pos.append(_audio_grid(cursor, audio_t, *target_audio_w))
@@ -789,7 +791,7 @@ class MiniMaxH3Model(nn.Module):
         layout = payload.get("layout")
         if layout is None or layout.signature != (text_len, latent_t, lat_h, lat_w, audio_t):
             layout = PackedLayout(text_len, latent_t, lat_h, lat_w, audio_t,
-                                  keyframes=payload.get("keyframes"), refs=payload.get("refs"))
+                                  keyframes=payload.get("keyframes"), refs=payload.get("refs"), shift=payload.get("target_shift", 0))
             payload["layout"] = layout                     # kept for the next call, and for hooks that need to know which rows are the picture
         self.layout_now = layout                           # the rows of the call that is running, for layer hooks that treat parts of the stream alike (SparkStreamer's roles)
 
@@ -802,6 +804,8 @@ class MiniMaxH3Model(nn.Module):
         seg_t = {"text": t_v, "video": t_v, "audio": t_a,
                  "cond": max(t_v, vis_aug), "ref_img": max(t_v, vis_aug),
                  "cond_audio": max(t_a, aud_aug), "ref_audio": max(t_a, aud_aug)}
+        if payload.get("fix_t"):                           # Mix Forcing's timing: text and finished chunks clean, the reference picture just under
+            seg_t.update(text=1.0, cond=1.0, cond_audio=1.0, ref_img=vis_aug, ref_audio=1.0)
 
         # masked rows run at their own strength: mask value m puts a row at sigma = m * sigma_stream,
         # so its label is 1 - m * sigma, clamped at the cond timestep for fully preserved rows

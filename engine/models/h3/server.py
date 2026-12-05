@@ -248,8 +248,24 @@ class H3:
         with torch.no_grad():
             return self.video_vae.encode(x.to(device), device).cpu()
 
+    def read_clean(self, cond, video, audio, device, run_hooks=None, state=None, refs=None, sampling=None, layout_extra=None):
+        """One model call on a finished chunk at the clean end (Mix Forcing's commit): what matters is what the attention hooks keep."""
+        ms = sampling or self.sampling
+        text = self.denoiser.preprocess_text_embeds(cond.embeds.to(device=device, dtype=self.denoiser.dtype or torch.float32))
+        held_refs = [{k: (v.to(device, dtype=torch.float32) if torch.is_tensor(v) else v) for k, v in r.items()} for r in (refs or [])]
+        payload = dit.make_payload(refs=held_refs or None, text_token_tags=cond.token_tags.to(device), seed=0, audio_scale=ms.audio_scale)
+        payload.update(layout_extra or {})
+        extra = {}
+        if run_hooks is not None and run_hooks.has("attention"):
+            from backend import attention as attention_providers
+            extra["attend"] = run_hooks.wrap("attention", attention_providers.function("sdpa"))
+        if state is not None:
+            state.payload = payload
+        with torch.no_grad():
+            self.denoiser(video.to(device), audio.to(device), 0.0, text, payload, sigma_shift_video=ms.shift, sigma_shift_audio=ms.audio_shift, **extra)
+
     def denoise(self, cond, shapes, seed: int, sigmas: torch.Tensor, stepper, hooks, device, wrap=None, state=None,
-                run_hooks=None, stages=None, note=None, keyframes=None, noise_edit=None, seed_search=None, stepper_wrap=None, refs=None, refs_first=None, sampling=None):
+                run_hooks=None, stages=None, note=None, keyframes=None, noise_edit=None, seed_search=None, stepper_wrap=None, refs=None, refs_first=None, sampling=None, layout_extra=None):
         """Flow sampling of the packed video+audio latent; returns (video, audio) latents.
 
         `stages` (from the Two stages module): the first steps on a smaller grid, the clean guess enlarged, the rest at
@@ -267,6 +283,7 @@ class H3:
                  **({"audio_latent": k["audio_latent"].to(device, dtype=torch.float32)} if k.get("audio_latent") is not None else {})} for k in (keyframes or [])]
         held_refs = [{k: (v.to(device, dtype=torch.float32) if torch.is_tensor(v) else v) for k, v in r.items()} for r in (refs or [])]
         payload = dit.make_payload(keyframes=pins or None, refs=held_refs or None, text_token_tags=cond.token_tags.to(device), seed=seed, audio_scale=scale)
+        payload.update(layout_extra or {})                              # Mix Forcing streaming: the chunk's place on the timeline, fixed reference times
 
         extra = {}
         provider = getattr(state, "attention", "sdpa")
