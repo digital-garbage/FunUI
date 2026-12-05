@@ -38,6 +38,14 @@ export const readiness = (api) => function mount() {
       ...[...rows].sort((a, b) => ORDER[a.level] - ORDER[b.level]).map((r) => c.settingsRow.default({ label: r.text, control: c.chip[TONE[r.level]]({ label: MARK[r.level] }) }))]);
   };
   const check = c.button.sm({ label: "Check this machine", tone: "ghost", title: "Look for what a first run on a new GPU box trips over", onClick: run });
-  body.set([c.hint.default({ text: "Run this on a new rental before the first generation: it checks ffmpeg, the GPU, model files, installed nodes and loaded modules." }), check]);
+  // Times the card on the three things a sampling step is made of, so two torch builds (or two cards) can be compared without a full run.
+  const time = async () => {
+    body.set([c.hint.default({ text: "Timing the card (a few seconds)…" })]);
+    let rows;
+    try { rows = (await api.kernelSpeed()).rows; } catch (err) { return body.set([c.banner.warn({ text: `Could not time it: ${err.message}` }), check, timing]); }
+    body.set([check, timing, ...rows.map((r) => c.settingsRow.default({ label: r.text, control: c.chip[TONE[r.level]]({ label: MARK[r.level] }) }))]);
+  };
+  const timing = c.button.sm({ label: "Time the card", tone: "ghost", title: "Times an int8 matmul, a bf16 matmul and attention at the size of a short and a long clip", onClick: time });
+  body.set([c.hint.default({ text: "Run this on a new rental before the first generation: it checks ffmpeg, the GPU, model files, installed nodes and loaded modules." }), check, timing]);
   return body;
 };
