@@ -47,17 +47,24 @@ const stage = {
     const ghostActions = (g) => [{ label: "✕", title: "Remove from the timeline",
       onClick: () => edit((pr) => { pr.scene_ghosts = (pr.scene_ghosts || []).filter((x) => x.id !== g.id); return true; }) }];
 
-    const draw = () => { const open = p.project; view.setLanes(open ? [videoLane(open, sel.ids, sel.focus, clipActions, ghostActions, (sc) => (app.clipTags || []).flatMap((f) => { try { return f(sc); } catch { return []; } })), audioLane(open, sel.ids), ...extra.flatMap((e) => { try { return e.lanes(open); } catch { return []; } })].filter(Boolean) : []); };       // a feature's lanes failing must not stop the baseline's
+    // A removed scene whose render was still to come leaves a ghost with no video; once no run is going to fill it, it is no clip: gone at once.
+    const sweep = () => {
+      const open = p.project, run = app.generate && app.generate.state && app.generate.state();
+      if (!open || (run && (run.phase === "queued" || run.phase === "running"))) return;
+      if ((open.scene_ghosts || []).some((g) => !g.media)) edit((pr) => edits.dropEmptyGhosts(pr));
+    };
+    const draw = () => { sweep(); const open = p.project; view.setLanes(open ? [videoLane(open, sel.ids, sel.focus, clipActions, ghostActions, (sc) => (app.clipTags || []).flatMap((f) => { try { return f(sc); } catch { return []; } })), audioLane(open, sel.ids), ...extra.flatMap((e) => { try { return e.lanes(open); } catch { return []; } })].filter(Boolean) : []); };       // a feature's lanes failing must not stop the baseline's
     const setZoom = (z) => { zoom = Math.min(ZOOM.length - 1, Math.max(0, z)); view.setZoom(ZOOM[zoom]); };
     host.append(view.node);
     if (app.timelineView) app.timelineView.timeAt = view.timeAt;       // so a drop can say where on the timeline it landed
+    const offRun = app.generate && app.generate.subscribe ? app.generate.subscribe(draw) : null;
     const off = [app.on((what) => {
       if (what === "zoom.in") setZoom(zoom + 1); else if (what === "zoom.out") setZoom(zoom - 1);
       else if (what === "zoom.fit") { const total = p.project ? totalSeconds(p.project) : 0; const fit = ZOOM.filter((z) => z * (total + 2) <= view.node.clientWidth); setZoom(fit.length ? ZOOM.indexOf(fit[fit.length - 1]) : 0); }
       else draw();
     }), head.on((sec) => view.setPlayhead(sec, true))];
     draw();
-    return () => { off.forEach((f) => f()); view.destroy(); };
+    return () => { off.forEach((f) => f()); if (typeof offRun === "function") offRun(); view.destroy(); };
   },
 };
 

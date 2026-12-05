@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addScene, removeScene, removeFromPlan, restoreToPlan, reorder, resize, trimLeft, slip, split, nudge } from "../edits.js";
+import { addScene, removeScene, removeFromPlan, restoreToPlan, reorder, resize, trimLeft, slip, split, nudge, dropEmptyGhosts } from "../edits.js";
 import { seconds, segments } from "../scenes.js";
 
 const mk = (extra = {}) => ({
@@ -107,4 +107,12 @@ test("nudge: a clip dropped later leaves a pause before it, dropped back it clos
   assert.equal(nudge(p, "b", 1), true);                     // cannot start before the clip in front of it ends
   assert.equal(p.scenes[0].gap_after_sec, 0);
   assert.equal(nudge(p, "a", 4), false);                    // the first clip has nothing before it to hold a pause
+});
+
+test("a ghost with no rendered video is swept away; one with a video stays", () => {
+  const p = { scene_ghosts: [{ id: "a", media: null, pendingGen: true }, { id: "b", media: { filename: "b.mp4" } }] };
+  assert.equal(dropEmptyGhosts(p), true);
+  assert.deepEqual(p.scene_ghosts.map((g) => g.id), ["b"]);
+  assert.equal(dropEmptyGhosts(p), false);
+  assert.equal(dropEmptyGhosts({}), false);
 });
