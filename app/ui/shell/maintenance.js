@@ -154,13 +154,17 @@ export function createMaintenance({ api, flush }) {
       if (!(await ask("Roll back", `Roll back to ${String(target.commit).slice(0, 8)}${target.subject ? ` ("${target.subject}")` : ""}? If that update changed requirements.txt, dependencies are not reinstalled: run pip by hand afterwards if things do not load.`))) return;
       return run(`Rolling back to ${String(target.commit).slice(0, 8)}…`, () => api.git("rollback"), (r) => `Rolled back ${r.before} → ${r.after}.${far(r)}`);
     },
-    /** Switch torch to its CUDA 13 build (same versions), then restart. `why` is the warning that offered it. */
+    /** Switch torch to the newest CUDA build of the same versions that this card's driver can run, then restart. `why` is the warning that offered it. */
     async cuda13(why) {
-      if (!(await ask("Switch torch to CUDA 13", `${why || ""}\n\nDownload the CUDA 13 build of the same torch, torchvision and torchaudio versions (several GB), install it, check it imports, and restart the backend. If it fails, the old build is put back. This can take 10+ minutes.`.trim()))) return;
+      let plan = null; try { plan = await api.torchPlan(); } catch { /* the plan could not be asked: the switch decides for itself */ }
+      if (plan && !plan.tag) return tell(plan.why || "There is no better torch build to switch to.");
+      const risk = plan && plan.at_risk && plan.at_risk.length ? `\n\nBuilt for the current torch or CUDA and possibly in need of a reinstall afterwards: ${plan.at_risk.join(", ")}.` : "";
+      const head = plan ? `${plan.why}\nNow: torch ${plan.version}+${plan.current || "?"}.` : (why || "");
+      if (!(await ask("Switch torch to a newer CUDA build", `${head}${risk}\n\nDownload that build of the same torch, torchvision and torchaudio versions (several GB), install it, check it imports, and restart the backend. If it fails, the old build is put back. This can take 10+ minutes.`.trim()))) return;
       // Started, then polled: the download outlives one request through a rental's proxy. A server that comes back
       // with no job and no result has restarted on its own after a success -- run() then waits for it and reloads.
       const action = async (card) => {
-        await api.torchSwap();
+        await api.torchSwap(plan && plan.tag);
         for (;;) {
           await wait(1000);
           let s; try { s = await api.torchSwapState(); } catch { continue; }         // down while restarting: keep asking
@@ -169,7 +173,7 @@ export function createMaintenance({ api, flush }) {
           if (!s.running) return { restarting: true };
         }
       };
-      return run("Switching torch to CUDA 13…", action, (r) => r.message || "");
+      return run("Switching torch…", action, (r) => r.message || "");
     },
     async restart() {
       let waiting = []; try { waiting = (await api.addons()).filter((a) => a.state === "pending").map((a) => a.title); } catch { /* not knowing is not a reason to refuse */ }

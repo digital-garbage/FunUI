@@ -174,3 +174,36 @@ def test_a_pin_pip_names_in_a_conflict_is_released_and_the_download_retried(fake
     monkeypatch.setattr(torch_swap, "_pip", flaky)
     r = torch_swap.swap()
     assert r["installed"] is True and len(seen) == 2 and "scipy" not in seen[1] and "numpy" in seen[1]
+
+
+# --- choosing the build -----------------------------------------------------------------------
+
+def test_the_driver_and_the_index_are_read_and_the_newest_runnable_build_is_chosen(monkeypatch):
+    import types
+    import torch
+    from core import torch_swap as ts
+    assert ts.tag_cuda("cu130") == (13, 0) and ts.tag_cuda("cu126") == (12, 6) and ts.tag_cuda("cpu") is None
+    smi = types.SimpleNamespace(stdout="| NVIDIA-SMI 595.99.02   Driver Version: 595.99.02   CUDA Version: 13.2 |")
+    assert ts.driver_cuda(lambda *a, **k: smi) == (13, 2)
+    assert ts.driver_cuda(lambda *a, **k: (_ for _ in ()).throw(OSError())) is None
+    py = f"cp{ts.sys.version_info.major}{ts.sys.version_info.minor}"
+    pages = {"https://download.pytorch.org/whl/": '<a href="cu126/">cu126</a><a href="cu128/">cu128</a><a href="cu130/">cu130</a><a href="cu132/">cu132</a><a href="cpu/">cpu</a>',
+             "https://download.pytorch.org/whl/cu130/torch/": f'<a href="torch-2.10.0%2Bcu130-{py}-x.whl">x</a>',
+             "https://download.pytorch.org/whl/cu132/torch/": f'<a href="torch-2.11.0%2Bcu132-{py}-x.whl">x</a>'}   # cu132 has no wheel of 2.10.0
+    fetch = lambda url, timeout=20: pages[url]
+    assert ts.index_tags(fetch) == ["cu132", "cu130", "cu128", "cu126"]
+    monkeypatch.setattr(ts, "_version", lambda name: "2.10.0+cu128" if name == "torch" else None)
+    monkeypatch.setattr(torch.version, "cuda", "12.8")
+    monkeypatch.setattr(ts, "_capability_major", lambda: 12)
+    got = ts.plan(fetch, lambda: (13, 2))
+    assert got["tag"] == "cu130" and "13.2" in got["why"]                      # the driver allows 13.2, but only cu130 has this torch version
+    assert ts.plan(fetch, lambda: (12, 9))["tag"] is None                       # a driver that stops at 12.9 has nothing newer than cu128 to take
+    monkeypatch.setattr(ts, "_version", lambda name: "2.10.0+cu130" if name == "torch" else None)
+    assert ts.plan(fetch, lambda: (13, 2))["tag"] is None                       # already the newest it can run
+
+
+def test_packages_that_may_break_with_another_cuda_are_named():
+    import types
+    from core import torch_swap as ts
+    dist = lambda n: types.SimpleNamespace(metadata={"Name": n})
+    assert ts.at_risk([dist("xformers"), dist("cupy-cuda12x"), dist("numpy"), dist("nvidia-cublas-cu12"), dist("flash_attn")]) == ["cupy-cuda12x", "flash_attn", "xformers"]
