@@ -195,13 +195,13 @@ class Runs:
         from core import video_pipe
         have = []
         for k, sha in enumerate(shas):
-            piece = self.cache / f"{job_id}-part-{sha[:20]}.mp4"          # named by what is in it: a part of an earlier run is never taken for this one's
+            piece = self.cache / f"{job_id}-part-{sha[:20]}.mov"          # named by what is in it: a part of an earlier run is never taken for this one's
             if not piece.is_file():
-                got = piece.with_suffix(".mp4.part")
+                got = piece.with_suffix(".mov.part")
                 session.conn.download(sha, got)
                 got.replace(piece)
             have.append(piece)
-        for stale in self.cache.glob(f"{job_id}-part-*.mp4"):
+        for stale in self.cache.glob(f"{job_id}-part-*.mov"):
             if stale not in have:
                 stale.unlink(missing_ok=True)
         try:
@@ -214,7 +214,7 @@ class Runs:
         with self.lock:
             entry = self.jobs.get(job_id)
             live = entry.pop("live", None) if entry else None
-        for piece in ([] if keep_parts else self.cache.glob(f"{job_id}-part*.mp4*")):          # a finished run's parts are joined into its result next
+        for piece in ([] if keep_parts else self.cache.glob(f"{job_id}-part*.mov*")):          # a finished run's parts are joined into its result next
             piece.unlink(missing_ok=True)
         for old in self.cache.glob(f"{job_id}-live-*"):
             old.unlink(missing_ok=True)
@@ -236,7 +236,7 @@ class Runs:
                         return
                     failed = f"The result could not be brought to this computer: {exc}"
                     continue
-                for piece in self.cache.glob(f"{job_id}-part*.mp4*"):
+                for piece in self.cache.glob(f"{job_id}-part*.mov*"):
                     piece.unlink(missing_ok=True)
                 from core import video_pipe
                 video_pipe.note_parts(name, list(shas))              # Upscale and Interpolate work on these pieces where the backend holds them

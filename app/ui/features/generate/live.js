@@ -18,7 +18,8 @@ export default {
   needs: ["generate"],
   setup({ host, app }) {
     const g = app.generate;
-    let seen = 0, win = null, viewer = null, note = null;
+    let seen = 0, win = null, viewer = null, note = null, lastSwap = 0, later = null;
+    const SETTLE = 4000;              // a longer file replaces the shown one at most this often: a player that reloads every second never gets to play
     const watch = c.button.sm({ label: "Watch live", tone: "ghost", title: "Watch the video while it is being made. It gets longer as chunks finish.", onClick: () => open() });
     watch.node.hidden = true;
     host.append(watch.node);
@@ -39,6 +40,7 @@ export default {
       }
       if (note) note.setText(`${live.frames} of ${live.total} frames so far`);
       seen = live.n;
+      lastSwap = Date.now();
     }
     function open() {
       const live = g.state().live;
@@ -47,14 +49,19 @@ export default {
       viewer.setLook({ fit: "contain" });
       note = c.hint.default({ text: "" });
       win = c.modal.generic({ title: "Live", size: "xl", body: c.region.stack({ gap: "sm", children: [viewer, note] }),
-        onClose: () => { win = null; viewer = null; note = null; seen = 0; } });
+        onClose: () => { win = null; viewer = null; note = null; seen = 0; clearTimeout(later); later = null; } });
       win.setFooter({ actions: [c.button.sm({ label: "Close", tone: "ghost", onClick: () => win.close("done") })] });
       swap(live);
     }
     const draw = () => {
       const live = g.state().live;
       watch.node.hidden = !live;
-      if (live && win && live.n !== seen) swap(live);
+      if (live && win && live.n !== seen) {
+        const wait = SETTLE - (Date.now() - lastSwap);
+        const el = viewer && viewer.element;
+        if (!el || wait <= 0 || el.ended) swap(live);
+        else if (!later) later = setTimeout(() => { later = null; const now = g.state().live; if (now && win && now.n !== seen) swap(now); }, wait);
+      }
       if (!live && win) { win.close("done"); }
     };
     const off = g.subscribe(draw);

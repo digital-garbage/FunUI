@@ -41,16 +41,16 @@ class LiveVideo:
         n, h, w, _ = pictures.shape
         if n == 0:
             return
-        target = Path(self.dir.name) / f"seg{len(self.segments):05d}.mp4"
+        target = Path(self.dir.name) / f"seg{len(self.segments):05d}.mov"
         sound = target.with_suffix(".wav")
         if wav:
             sound.write_bytes(wav)
             cmd = [server.ffmpeg_path(), "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
                    "-r", str(self.fps), "-i", "-", "-i", str(sound), "-map", "0:v", "-map", "1:a", *self.video_args,
-                   "-c:a", "aac", "-b:a", "192k", "-af", "apad", "-t", f"{n / self.fps:.5f}", str(target)]
+                   "-c:a", "pcm_s16le", "-af", "apad", "-t", f"{n / self.fps:.5f}", "-f", "mov", str(target)]
         else:
             cmd = [server.ffmpeg_path(), "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
-                   "-r", str(self.fps), "-i", "-", *self.video_args, "-an", str(target)]
+                   "-r", str(self.fps), "-i", "-", *self.video_args, "-an", "-f", "mov", str(target)]
         pictures = pictures.detach().cpu()
 
         def encode():
@@ -73,9 +73,9 @@ class LiveVideo:
         root = Path(self.dir.name)
         listing = root / f"part{self.sent}.txt"
         listing.write_text("".join(f"file '{p.name}'\n" for p in fresh))
-        out = root / f"part{self.sent}.mp4"
+        out = root / f"part{self.sent}.mov"
         cmd = [server.ffmpeg_path(), "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy",
-               "-movflags", "+faststart", str(out)]
+               "-f", "mov", str(out)]
         done = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=root, preexec_fn=_gently)
         if done.returncode != 0 or not out.is_file():
             raise ValueError("ffmpeg could not join a part of the growing video: " + done.stderr.decode(errors="replace")[-400:])
