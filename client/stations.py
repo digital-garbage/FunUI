@@ -285,7 +285,8 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
         if model is not None and len(weight_choices(family, caps)) > 1:
             widgets.append(combo("weights", weight_choices(family, caps), required=False,
                                  tooltip="int8: the big layers are stored as int8 with rotation, about half the memory. fp8: the same layers as plain float8, also about half. mxfp8: the middle blocks run in FP8 on the "
-                                         "tensor cores of a Blackwell card (about twice as fast there). Both approximate the file; stored keeps it exact."))
+                                         "tensor cores of a Blackwell card (about twice as fast there). fp8_rot: the middle blocks in plain FP8 with one scale per tensor after a rotation, the fastest FP8 product on a Blackwell card. "
+                                         "fp8_rot_fp4: the same, and the small first stage of Two stages in FP4 with a small exact helper part (faster, a little less exact; the full-size stage stays FP8). All approximate the file; stored keeps it exact."))
         for kind, words in (("attention", "How attention is computed. sdpa is PyTorch's own and always right; sage and flash are faster where installed, with small differences."),
                             ("precision", "The numbers the model computes in. bf16 is the usual choice; fp16 can be a little more exact on cards without bf16; fp32 is slow and large.")):
             if model is not None and len(provider_choices(kind, caps)) > 1:
