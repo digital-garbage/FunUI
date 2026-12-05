@@ -270,3 +270,4 @@ def test_each_chunk_is_decoded_alone_unless_the_seam_is_decoded_jointly(monkeypa
         assert sizes == [5, 10, 10]
     finally:
         Fake.decode_video = real
+
