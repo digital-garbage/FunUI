@@ -62,6 +62,24 @@ test("the slow-torch chip shows the server's sentence when this build runs int8 
   assert.equal(slowChip(host).hidden, true, "an unreadable build is not a claim");
 });
 
+test("the slow-torch warning is asked again until the backend answers, not once at page load", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pipeline = { slots: () => [], allOff: () => false, modulesById: () => ({}), activeModules: () => [], useful: () => false,
+    currentValues: () => ({}), subscribe: () => () => {} };
+  const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
+  let calls = 0;
+  const host = document.createElement("div");
+  const stop = warn.setup({ host, app: { pipeline, api: { torchBuild: async () => { calls += 1; if (calls < 3) throw new Error("backend not up"); return { slow_int8: "torch is built for CUDA 12.8: reinstall" }; } } } });
+  const chip = () => [...host.querySelectorAll("button")].find((b) => /Slow torch/.test(b.textContent));
+  await flush();
+  assert.equal(chip().hidden, true);
+  t.mock.timers.tick(5000); await flush();
+  t.mock.timers.tick(10000); await flush();
+  assert.equal(calls, 3);
+  assert.equal(chip().hidden, false, "shown as soon as the backend answered, with no reload");
+  stop();
+});
+
 test("the rougher-camera chip shows only while shot camera is active and the camera add-on is not installed", async () => {
   const cam = { id: "conditioning_shot_camera" };
   let active = [cam], listener;
