@@ -233,6 +233,8 @@ def test_the_fp4_draft_runs_only_in_the_draft_stage_and_its_low_rank_part_helps(
     e = lambda y: float((y - want).norm() / want.norm())
     assert e(drafted) < 0.15 and e(drafted) <= e(rough) + 1e-6
     assert with_lr.lr_down.dtype == torch.bfloat16 and with_lr.lr_up.shape == (64, 8)
+    held = dict(with_lr.named_buffers())                         # buffers: moving the model to the GPU moves them too
+    assert "lr_down" in held and "lr_up" in held and "draft.weight" in held
 
 
 def test_to_fp8_rot_and_to_mxfp8_take_int8_layers():
