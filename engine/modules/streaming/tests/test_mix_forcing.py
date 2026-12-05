@@ -63,7 +63,7 @@ def test_prompt_and_reference_rows_see_only_their_own_kind():
 def test_a_tiny_h3_streams_two_chunks_with_the_kept_first_one():
     model = tiny_h3(blocks=2)
     hooks = RunHooks()
-    run = ModuleRun("streaming", {"enabled": True, "mix_forcing": True, "mix_history": 12}, hooks, types.SimpleNamespace(), model=model)
+    run = ModuleRun("streaming", {"enabled": True, "mode": "mix", "mix_history": 12}, hooks, types.SimpleNamespace(), model=model)
     server.sample(run)
     cache = run.values["streaming"]["mix"]
     assert cache is not None and run.values["streaming"]["cache"] is None
