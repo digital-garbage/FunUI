@@ -446,3 +446,19 @@ def test_the_sync_checks_the_server_again_after_it_restarts(tmp_path, monkeypatc
     sync_done = lambda: bool(done)
     backend._resume_sync(sync)
     assert checks == ["a", "b"] and len(scans) >= 3
+
+
+def test_backend_lag_counts_as_an_update():
+    """Settings ▸ Updates shows an update when only the backend runs older code (this app's copy is up to date)."""
+    from types import SimpleNamespace
+    from client import code_sync
+
+    def with_code(code, mode="ssh"):
+        conn = SimpleNamespace(health=lambda: {"code": code})
+        return SimpleNamespace(session=SimpleNamespace(conn=conn, mode=mode))
+
+    assert code_sync.lag(with_code({"branch": "milestone", "commit": "a", "running": "a"}), "milestone", "b")["behind"]
+    assert "stable" in code_sync.lag(with_code({"branch": "stable", "commit": "b"}), "milestone", "b")["say"]
+    assert not code_sync.lag(with_code({"branch": "milestone", "commit": "b", "running": "b"}), "milestone", "b")["behind"]
+    assert code_sync.lag(with_code({"branch": "milestone", "commit": "b", "running": "a"}), "milestone", "b")["behind"]
+    assert not code_sync.lag(SimpleNamespace(session=None), "milestone", "b")["behind"]

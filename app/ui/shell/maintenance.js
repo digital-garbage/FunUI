@@ -112,10 +112,13 @@ export function createMaintenance({ api, flush }) {
   return {
     /** What each action would do right now: {update, branch, rollback, ok} for the cards' hints. */
     async hints() {
-      let gs; try { gs = await api.gitFull(); } catch { gs = null; }
+      const [gs, far] = await Promise.all([api.gitFull().catch(() => null), api.gitBackend ? api.gitBackend().catch(() => null) : null]);
       if (!gs || !gs.ok) return { ok: false, update: "Git unavailable for this install", branch: "Git unavailable for this install", rollback: "Git unavailable for this install" };
-      return { ok: true,
-        update: gs.fetch_ok === false ? "Could not reach origin: update status unknown" : gs.dirty ? "Local changes — commit first" : gs.behind > 0 ? `${gs.behind} commit(s) behind origin/${gs.branch}` : `origin/${gs.branch} up to date`,
+      // The backend's own lag counts too: this copy can be up to date while a rented backend still runs older code.
+      const here = gs.fetch_ok === false ? "Could not reach origin: update status unknown" : gs.dirty ? "Local changes — commit first" : gs.behind > 0 ? `${gs.behind} commit(s) behind origin/${gs.branch}` : `origin/${gs.branch} up to date`;
+      const there = far && far.behind && !gs.dirty ? ` · Update available for the backend: ${far.say}` : "";
+      return { ok: true, backendBehind: Boolean(there),
+        update: gs.behind > 0 || !there ? `${here}${there}` : `Update available for the backend: ${far.say} (this app: origin/${gs.branch} up to date)`,
         branch: `On ${gs.branch}${gs.dirty ? " · local changes — commit first" : " · pick another"}`,
         rollbackOk: Boolean(gs.rollback_target),
         rollback: gs.rollback_target ? `Undo last update — back to ${String(gs.rollback_target.commit).slice(0, 8)}` : "Nothing to undo yet" };
