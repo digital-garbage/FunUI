@@ -6,6 +6,7 @@ Segments use one set of encoder settings, so they join without a seam in the pic
 
 import subprocess
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import torch
@@ -19,6 +20,8 @@ class LiveVideo:
         self.dir = tempfile.TemporaryDirectory(prefix="funui-live-")
         self.segments = []
         self.frames = 0
+        self.pending = []                 # segments still being encoded: the encoder runs beside the next chunk's steps
+        self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="funui-live")
 
     def add(self, pictures: torch.Tensor) -> None:
         """Append frames ([n, H, W, 3], 0..1)."""
@@ -29,18 +32,29 @@ class LiveVideo:
         target = Path(self.dir.name) / f"seg{len(self.segments):05d}.mp4"
         cmd = [server.ffmpeg_path(), "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
                "-r", str(self.fps), "-i", "-", *self.video_args, "-an", str(target)]
-        data = (pictures.detach().clamp(0, 1) * 255.0).round_().to(torch.uint8).cpu().contiguous().numpy().tobytes()
-        done = subprocess.run(cmd, input=data, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        if done.returncode != 0 or not target.is_file():
-            raise ValueError("ffmpeg could not encode a part of the growing video: " + done.stderr.decode(errors="replace")[-400:])
+        pictures = pictures.detach().cpu()
+
+        def encode():
+            data = (pictures.clamp(0, 1) * 255.0).round_().to(torch.uint8).contiguous().numpy().tobytes()
+            done = subprocess.run(cmd, input=data, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            if done.returncode != 0 or not target.is_file():
+                raise ValueError("ffmpeg could not encode a part of the growing video: " + done.stderr.decode(errors="replace")[-400:])
+        self.pending.append(self.pool.submit(encode))
         self.segments.append(target)
         self.frames += n
+
+    def wait(self) -> None:
+        """Every segment added so far is encoded (an encoder failure is raised here)."""
+        pending, self.pending = self.pending, []
+        for job in pending:
+            job.result()
 
     def snapshot(self, wav: bytes = b"") -> bytes:
         """The whole video so far as one MP4, with `wav` as its sound (trimmed to the picture's length) when given."""
         from . import server
         if not self.segments:
             raise ValueError("Nothing has been made yet.")
+        self.wait()
         root = Path(self.dir.name)
         listing = root / "list.txt"
         listing.write_text("".join(f"file '{p.name}'\n" for p in self.segments))
@@ -57,4 +71,5 @@ class LiveVideo:
         return out.read_bytes()
 
     def close(self) -> None:
+        self.pool.shutdown(wait=True, cancel_futures=True)
         self.dir.cleanup()
