@@ -177,7 +177,7 @@ def int8_fp4_denoiser(denoiser, device=None) -> str:
         for part in ("attn.qkv_proj", "attn.out_proj", "mlp.fc1", "mlp.fc2"):
             layer = denoiser.get_submodule(f"blocks.{i}.{part}")
             if isinstance(layer, Int8RotLinear) and layer.in_features % 16 == 0:
-                layer.add_fp4_draft()
+                layer.add_fp4_draft(device)
                 done += 1
     denoiser.fp4_draft = bool(done)
     return (f"{first}; {done} layers in blocks {MX_KEEP_FIRST}-{count - MX_KEEP_LAST - 1} also hold a plain fp4 copy, used only in the "
