@@ -93,7 +93,31 @@ def _dflow(order: int, ramp: bool) -> Callable:
     return sample
 
 
-STEPPERS: Dict[str, Callable] = {"euler": euler, "dpmpp_2m": dpmpp_2m,
+def consistency(denoise, x, sigmas, hooks=None):
+    """Few-step consistency sampling: each step takes the clean guess, then noises it back to the next level with fresh noise
+    (from a seeded generator, moved to x's device and dtype). The model's own noise scaling is needed, so a model whose run does not
+    hand it over cannot use this sampler. Idea: consistency models (Song et al., arXiv 2303.01469); the four-level use follows SparkStreamer."""
+    ms = (hooks or {}).get("sampling")
+    if ms is None:
+        raise ValueError("The consistency sampler needs the model's own noise scaling, which this model does not offer.")
+    gen = torch.Generator("cpu").manual_seed(int((hooks or {}).get("seed") or 0) + 4099)
+    s_in = x.new_ones([x.shape[0]])
+    for i in range(len(sigmas) - 1):
+        for hook in (hooks or {}).get("step_before") or []:
+            changed = hook(i, sigmas[i], x)
+            x = changed if changed is not None else x
+        d0 = denoise(x, sigmas[i] * s_in)
+        for hook in (hooks or {}).get("step_after") or []:
+            hook(i, x, d0)
+        nxt = sigmas[i + 1]
+        if float(nxt) <= 0.0:
+            x = d0
+        else:
+            noise = torch.randn(x.shape, generator=gen, dtype=torch.float32).to(device=x.device, dtype=x.dtype)
+            x = ms.noise_scaling(nxt.reshape(1).to(x.device), noise, d0)
+    return x
+
+STEPPERS: Dict[str, Callable] = {"consistency": consistency, "euler": euler, "dpmpp_2m": dpmpp_2m,
                                  "dflow_ord1": _dflow(1, False), "dflow_ord2": _dflow(2, False), "dflow_ord2_ab2": _dflow(2, True)}
 
 

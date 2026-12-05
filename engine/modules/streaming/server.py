@@ -6,6 +6,7 @@ from pathlib import Path
 
 import torch
 
+from backend.sampling.steppers import consistency
 from engine.models.h3 import sampling as S
 from engine.models.h3.spark import adapter as A
 from engine.models.h3.spark.apply import RoleLora
@@ -30,27 +31,6 @@ def parsed(path):
 def grid(shift=S.SHIFT_VIDEO, steps=STEPS):
     """The adapter's own four noise levels: the uniform grid under the video's flow shift, then the clean end."""
     return torch.tensor([S.time_snr_shift(shift, 1.0 - k / steps) for k in range(steps)] + [0.0], dtype=torch.float32)
-
-
-def consistency(denoise, x, sigmas, hooks=None):
-    """Few-step consistency sampling: each step takes the clean guess, then noises it back to the next level with fresh noise."""
-    ms = (hooks or {}).get("sampling")
-    gen = torch.Generator("cpu").manual_seed(int((hooks or {}).get("seed") or 0) + 4099)
-    s_in = x.new_ones([x.shape[0]])
-    for i in range(len(sigmas) - 1):
-        for hook in (hooks or {}).get("step_before") or []:
-            changed = hook(i, sigmas[i], x)
-            x = changed if changed is not None else x
-        d0 = denoise(x, sigmas[i] * s_in)
-        for hook in (hooks or {}).get("step_after") or []:
-            hook(i, x, d0)
-        nxt = sigmas[i + 1]
-        if float(nxt) <= 0.0:
-            x = d0
-        else:
-            noise = torch.randn(x.shape, generator=gen, dtype=torch.float32).to(device=x.device, dtype=x.dtype)
-            x = ms.noise_scaling(nxt.reshape(1).to(x.device), noise, d0)
-    return x
 
 
 def attention_with(run, rola=None, camera=None):
