@@ -202,5 +202,18 @@ export async function buildInputs({ project, scene, slots, expand, nodeInfo, fra
   // Judged on what is SENT (a carried frame counts; a picture t2v blanks, or one this pipeline has no input for, does not).
   const picture = (source && (raw[source.slot.id] || {}).media_id) || Object.keys(overrides).length;
   if (prompt && !String((raw[prompt.slot.id] || {})[prompt.role.input] ?? "").trim() && !picture) notes.push("This shot has no text and no start picture, so the model makes whatever it likes.");
+  // Streaming's timed prompts are prompts too: each line's words get what the scene's prompt gets (anchor and prefix, shortcuts,
+  // $variables, postfix). The "30:" in front of a line stays as it is.
+  for (const slot of (slots || []).filter((x) => x.module === "streaming")) {
+    const typed = String((raw[slot.id] || {}).timed ?? (slot.inputs || {}).timed ?? "");
+    if (!typed.trim()) continue;
+    const lines = await Promise.all(typed.split("\n").map(async (line) => {
+      const m = /^(\s*(?:\d+:\d{1,2}(?:\.\d+)?|\d+(?:\.\d+)?\s*s?)\s*:\s*)(\S.*)$/.exec(line);
+      if (!m) return line;
+      const got = await Promise.resolve().then(() => expand({ text: m[2], anchor: [...prefix, anchorOf(scene, project)].filter((x) => x && String(x).trim()).join(" "), postfix: project.postfix, postfix_enabled: project.postfix_enabled, variables: project.variables })).catch(() => null);      // the line goes as typed
+      return got && typeof got.text === "string" ? `${m[1]}${got.text.replace(/\s*\n\s*/g, " ")}` : line;
+    }));
+    put(slot, "timed", lines.join("\n"));
+  }
   return { inputs: raw, unwired: unwired + (ignored && !source ? 1 : 0), unusedPicture: ignored && source ? scene.source_image : null, left, noPrompt: !prompt, notes, placed };
 }
