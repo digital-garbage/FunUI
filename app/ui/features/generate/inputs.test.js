@@ -464,3 +464,12 @@ test("a first and a last frame go to their own slots, apart from the aspect sour
   const none = await buildInputs({ project: {}, scene: { text: "a cat" }, slots: withFrames, expand: async ({ text }) => ({ text }) });
   assert.equal(none.inputs.ff.media_id, "");
 });
+
+test("Streaming's timed prompts get what the scene's prompt gets, line by line, with their times kept", async () => {
+  const withStream = [...slots, { id: "st", module: "streaming", inputs: { timed: "5: a dog runs\n1:30: it sleeps\n\nnot a timed line" }, roles: [] }];
+  const { inputs } = await buildInputs({ project: { postfix: "film" }, scene: { text: "a cat" }, slots: withStream,
+    expand: async ({ text, postfix }) => ({ text: `<${text}> ${postfix}` }) });
+  assert.equal(inputs.st.timed, "5: <a dog runs> film\n1:30: <it sleeps> film\n\nnot a timed line");
+  const down = await buildInputs({ project: {}, scene: { text: "x" }, slots: withStream, expand: async () => { throw new Error("down"); } });
+  assert.equal(down.inputs.st.timed, "5: a dog runs\n1:30: it sleeps\n\nnot a timed line");
+});
