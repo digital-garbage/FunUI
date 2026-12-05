@@ -60,14 +60,14 @@ def attention_with(run, rola=None, camera=None):
     return attention
 
 
-def install_adapter(run, path, strength, move="static", amount=1.0, fps=24.0):
+def install_adapter(run, path, strength, move="static", amount=1.0, fps=24.0, chunk=5):
     denoiser = run.model.denoiser
     ad = parsed(path)
     A.verify(ad, denoiser)
     lora = RoleLora(ad, strength, layout_of=lambda: getattr(denoiser, "layout_now", None))
     lora.role = None                                           # follow the rows: finished chunks use the context set
     layers = lora.install(denoiser, run.hooks.additions.handles)
-    rola = Rola(ad.rola["main"], chunk_latents=5, dense_chunks=int(ad.rola_config.get("dense_chunks", 2)),
+    rola = Rola(ad.rola["main"], chunk_latents=int(chunk), dense_chunks=int(ad.rola_config.get("dense_chunks", 2)),
                 ratio=float(ad.rola_config.get("topk_ratio", 0.1)), block=int(ad.rola_config.get("block_size", 64)))
 
     camera = None
@@ -102,7 +102,7 @@ def sample(run) -> None:
         raise ValueError("Streaming: the SparkStreamer mode needs its adapter file. Pick it, or choose another mode.")
     if sha:
         install_adapter(run, Path(run.ctx.model_file(sha)), float(s.get("strength", 1.0)),
-                        s.get("camera", "static"), float(s.get("camera_amount", 1.0)))
+                        s.get("camera", "static"), float(s.get("camera_amount", 1.0)), chunk=int(s.get("chunk", 5)))
         history = KEEP_CHUNKS
     else:
         want = int(s.get("steps", 0) or 0)
@@ -121,7 +121,7 @@ def sample(run) -> None:
         keep = int(s.get("mix_history", mixforcing.MAX_CHUNKS))
         if not 1 <= keep <= mixforcing.MAX_CHUNKS:
             raise ValueError(f"Mix Forcing keeps 1 to {mixforcing.MAX_CHUNKS} past chunks in view.")
-        mix_cache = mixforcing.MixCache(keep, rotate=mixforcing.time_rotation(run.model.denoiser))
+        mix_cache = mixforcing.MixCache(keep, rotate=mixforcing.time_rotation(run.model.denoiser), frames=4 * int(s.get("chunk", 5)) - 3)
         run.hooks.add("attention", mixforcing.attention(mix_cache))
         history = keep
         run.note(f"Mix Forcing: {keep} past chunk(s) kept as stored keys and values, one prompt per chunk, the reference picture in every "
@@ -141,6 +141,6 @@ def sample(run) -> None:
     run.values["streaming"] = {"timed": timed, "history": history, "anchor": mode == "plain" and bool(s.get("anchor", True)), "every": every,
                                "camera": run.values.get("camera"), "cache": run.values.get("history_cache"),
                                "continue_wording": mode == "plain" and bool(s.get("continue_wording", True)), "mix": mix_cache,
-                               "chunk": int(s.get("chunk", 5)) if mode == "plain" else 5}
+                               "chunk": int(s.get("chunk", 5))}
     if not mix:
         run.note(f"{history} past chunk(s) in view{', first frame kept' if s.get('anchor', True) else ''}, video sent every {every} chunk(s)")

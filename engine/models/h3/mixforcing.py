@@ -21,16 +21,17 @@ MAX_CHUNKS = 12                  # the history window the LoRA was trained with
 MARGIN = 12 << 30                # room kept free for the next chunk's steps and its decode beside the kept chunks
 
 
-def place(i: int, keep: int) -> int:
-    """The pixel frame chunk `i` starts at on its own window's timeline."""
-    return stream.CHUNK_FRAMES * min(i, keep)
+def place(i: int, keep: int, frames: int = stream.CHUNK_FRAMES) -> int:
+    """The pixel frame chunk `i` starts at on its own window's timeline (`frames` a chunk)."""
+    return frames * min(i, keep)
 
 
 class MixCache:
     """Per block, the keys and values (rotary already applied) of each kept finished chunk's sound and picture rows, oldest first."""
 
-    def __init__(self, keep: int = MAX_CHUNKS, rotate=None):
+    def __init__(self, keep: int = MAX_CHUNKS, rotate=None, frames: int = stream.CHUNK_FRAMES):
         self.keep = max(1, min(MAX_CHUNKS, int(keep)))
+        self.frames = int(frames)         # pixel frames one chunk spans
         self.rotate = rotate             # (keys [1, H, rows, D], frames) -> keys turned `frames` later on the time axis
         self.blocks = {}                 # block index -> [(chunk index, k, v)]
         self.at = {}                     # chunk index -> the frame its keys are turned to now
@@ -56,9 +57,9 @@ class MixCache:
             del self.at[c]
         for b in self.blocks:
             self.blocks[b] = [e for e in self.blocks[b] if e[0] in self.at]
-        start = place(i, self.keep)
+        start = place(i, self.keep, self.frames)
         for c in list(self.at):
-            want = start - stream.CHUNK_FRAMES * (i - c)
+            want = start - self.frames * (i - c)
             moved = want - self.at[c]
             if moved and self.rotate is not None:
                 for b in self.blocks:

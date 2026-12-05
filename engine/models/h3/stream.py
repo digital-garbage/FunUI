@@ -123,8 +123,7 @@ def run(env: Env) -> dict:
     history = max(1, min(MAX_HISTORY, int(cfg.get("history", 2))))
     anchor = bool(cfg.get("anchor", True))
     every = max(1, int(cfg.get("every", 1)))
-    mixing = cfg.get("mix") is not None
-    lat_n = CHUNK_LATENTS if mixing else max(2, min(128, int(cfg.get("chunk", CHUNK_LATENTS))))       # Mix Forcing was trained on 5
+    lat_n = max(2, min(128, int(cfg.get("chunk", CHUNK_LATENTS))))
     cf = chunk_frames(lat_n)
     n = chunk_count(env.length, cf)
     lat_h, lat_w = int(env.shapes[0][-2]), int(env.shapes[0][-1])
@@ -186,7 +185,7 @@ def run(env: Env) -> dict:
                     from .mixforcing import place
                     mix.ready_for(i)
                     mix.live = bool(mix.at)
-                    extra = {"target_shift": place(i, mix.keep), "fix_t": True}
+                    extra = {"target_shift": place(i, mix.keep, cf), "fix_t": True}
                 elif cache is not None and cache.blocks:
                     cache.live = True                              # the finished chunks are in the stored keys and values, not in the layout
                 else:
@@ -195,6 +194,7 @@ def run(env: Env) -> dict:
                 env.offset[0] = i * steps
                 if cfg.get("camera") is not None:
                     cfg["camera"].origin = cf * i
+                    cfg["camera"].chunk = lat_n
                 env.hooks.state.step, env.hooks.state.steps = 0, steps
                 with ctx.memory.use(env.names["h3.dit"], working_bytes=S.denoise_working(shapes)):
                     v, a = env.model.denoise(

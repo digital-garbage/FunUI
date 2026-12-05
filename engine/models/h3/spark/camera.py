@@ -19,9 +19,10 @@ BLOCK_FRAMES = 17
 PRESETS = ("static", "pan", "dolly", "orbit")
 
 
-def latent_pixel_frame(k):
-    """The pixel frame latent frame `k` of a clip stands at."""
-    return BLOCK_FRAMES * (k // 5) + LATENT_FRAME_AT[k % 5]
+def latent_pixel_frame(k, chunk=5):
+    """The pixel frame latent frame `k` of a clip stands at, when it is made in chunks of `chunk` latent frames (a chunk is 4 * chunk - 3
+    frames, its latent frames four frames apart)."""
+    return (4 * chunk - 3) * (k // chunk) + 4 * (k % chunk)
 
 
 def intrinsics():
@@ -73,6 +74,7 @@ class Camera:
 
     def __init__(self, poses):
         self.poses = poses                  # c2w for pixel frames 0.. of the whole clip (long enough for every chunk)
+        self.chunk = 5                      # latent frames in a streamed chunk
         self.origin = 0                     # the pixel frame the video rows of the call start at (a streamed chunk's place in the clip)
         self.cache = {}
 
@@ -84,17 +86,17 @@ class Camera:
             self.cache.clear()
             frames = max(1, int(layout.signature[1]))
             lo = max(self.origin, 0)
-            need = lo + BLOCK_FRAMES * (frames // 5 + 2)
+            need = lo + (4 * self.chunk - 3) * (frames // self.chunk + 2)
             P_all = projections(self._poses(need + 400))
             rows = identity_rows(layout.seq_len)
             va, vb, _ = next(s for s in layout.segments if s[2] == "video")
             per_frame = (vb - va) // frames
             for k in range(frames):
-                rows[va + k * per_frame:va + (k + 1) * per_frame] = P_all[lo + latent_pixel_frame(k)]
+                rows[va + k * per_frame:va + (k + 1) * per_frame] = P_all[lo + latent_pixel_frame(k, self.chunk)]
             for a, b, idx, vt in getattr(layout, "cond_frames", ()):
                 step = (b - a) // max(vt, 1)
                 for k in range(vt):
-                    f = min(max(lo + idx + latent_pixel_frame(k), 0), P_all.shape[0] - 1)
+                    f = min(max(lo + idx + latent_pixel_frame(k, self.chunk), 0), P_all.shape[0] - 1)
                     rows[a + k * step:a + (k + 1) * step] = P_all[f]
             got = rows.to(device=device, dtype=torch.float32)
             self.cache[key] = got

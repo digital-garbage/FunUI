@@ -158,3 +158,9 @@ def test_the_cache_with_the_adapter_commits_then_steps_on_the_new_chunk_only(tmp
     plain = ModuleRun("streaming", {"enabled": True, "mode": "plain", "cache": "on"}, RunHooks(), ctx_for(path), model=model)
     server.sample(plain)
     assert plain.values["streaming"]["cache"] is not None, "plain mode keeps its own cache switch"
+
+
+def test_the_camera_follows_the_chunk_length():
+    from engine.models.h3.spark import camera
+    assert [camera.latent_pixel_frame(k) for k in range(7)] == [0, 4, 8, 12, 16, 17, 21]
+    assert [camera.latent_pixel_frame(k, 3) for k in range(7)] == [0, 4, 8, 9, 13, 17, 18]

@@ -127,3 +127,9 @@ def test_a_full_card_lets_the_oldest_kept_chunks_go_first():
     cache.pending = {0: (torch.zeros(1, 1, 4, 1), torch.zeros(1, 1, 4, 1))}
     cache.commit(3, M.place(3, cache.keep))
     assert cache.chunks == [3] and cache.dropped == 3, "the newest one always stays"
+
+
+def test_the_window_follows_the_chunk_length():
+    assert M.place(3, 12, 9) == 27 and M.place(20, 4, 9) == 36
+    cache = M.MixCache(2, rotate=lambda k, frames: k + frames, frames=9)
+    assert cache.frames == 9
