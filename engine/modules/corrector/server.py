@@ -21,13 +21,19 @@ def interval(sigma, sigmas):
     return float(values[at + 1])
 
 
-def load(path):
+def load(path, fast=False, big=1 << 20):
+    """The network. `fast`: its big layers take the same int8 path as the model's (rotated int8 weights and the fused int8 kernels): about a
+    quarter of the memory and the quick matrix product, the weights rounded to 8 bits."""
     from safetensors import safe_open
     from safetensors.torch import load_file
     with safe_open(str(path), "pt") as handle:
         config = Config.from_metadata(handle.metadata())
     net = Corrector(config)
     net.load_state_dict(load_file(str(path), device="cpu"), strict=True)
+    if fast:
+        from backend.quant import to_int8_rot
+        names = [n for n, m in net.named_modules() if isinstance(m, torch.nn.Linear) and m.in_features % 256 == 0 and m.in_features * m.out_features >= big]
+        to_int8_rot(net, names, 256, "cuda" if torch.cuda.is_available() else None)
     return net.eval().requires_grad_(False)
 
 
@@ -53,7 +59,8 @@ def sample(run) -> None:
         run.note("strength 0: nothing to do")
         return
     path = Path(run.ctx.model_file(sha))
-    net, parts = run.ctx.extra(("corrector", sha), lambda: load(path), lambda n: {"corrector.net": n})
+    fast = bool(s.get("fast", True))
+    net, parts = run.ctx.extra(("corrector", sha, fast), lambda: load(path, fast), lambda n: {"corrector.net": n})
     name = parts["corrector.net"]
     state = run.hooks.state
     seen = {"off": False}
@@ -75,4 +82,4 @@ def sample(run) -> None:
         return rebuild(fixed)
 
     run.hooks.add("model_call", model_call)
-    run.note(f"{path.name}, strength {strength:g}, fix capped at {budget:g} of the prediction")
+    run.note(f"{path.name}, strength {strength:g}, fix capped at {budget:g} of the prediction" + (", int8 fast path" if fast else ""))
