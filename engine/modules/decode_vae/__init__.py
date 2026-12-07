@@ -17,6 +17,6 @@ REQUIRES = ["video_stream"]
 
 SETTINGS = {
     "file": {"type": "model", "kind": "vae", "default": "", "label": "Decode-only VAE",
-             "hint": "A separate VAE used only for the final decode, such as Sol-H3-VAE (about 2.5 times faster). "
+             "hint": "A separate VAE used only for the final decode, such as Sol-H3-VAE, which decodes faster than the model's own. "
                      "None decodes with the model's own VAE."},
 }

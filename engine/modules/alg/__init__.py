@@ -21,7 +21,7 @@ SWITCH = "enabled"
 
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Loosen the starting image",
-                "hint": "Stops a still first frame from holding the whole clip still."},
+                "hint": "Stops a pinned start (or last) picture from holding the whole clip still: while the noise is high the model sees a blurred copy of it."},
     "strength": {"type": "float", "default": 4.0, "min": 1.0, "max": 16.0, "step": 0.5, "label": "How much", "ui": "slider",
                  "hint": "Higher frees up more motion and keeps less of the original detail.", "when": {"enabled": True}},
     "until_sigma": {"type": "float", "default": 0.6, "min": 0.0, "max": 1.0, "step": 0.05, "label": "Sharp again at noise", "ui": "slider",

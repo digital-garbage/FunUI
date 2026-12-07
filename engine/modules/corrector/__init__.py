@@ -29,5 +29,5 @@ SETTINGS = {
     "fast": {"type": "bool", "default": True, "label": "Fast int8 path",
              "hint": "Runs the corrector's big layers the way the model's are run: rotated int8 weights and the fused int8 kernels. Quicker and uses a quarter of the memory; its weights are rounded to 8 bits. Applies when the file is loaded.", "when": {"enabled": True}},
     "budget": {"type": "float", "default": 0.5, "min": 0.05, "max": 1.0, "step": 0.05, "label": "Largest fix", "ui": "slider",
-               "hint": "The fix is cut to this share of the prediction, before Strength. Sulphur was trained at 0.5.", "when": {"enabled": True}},
+               "hint": "The fix is softly capped at this share of the prediction's own size, before Strength is applied. Sulphur was trained at 0.5.", "when": {"enabled": True}},
 }

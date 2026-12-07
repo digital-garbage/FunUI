@@ -44,7 +44,7 @@ SETTINGS = {
     "focus_infusion_chance": {"type": "float", "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.05, "label": "Chance of focus infusion",
                               "hint": "0: never. 1: camera focus always aims at a word your prompts keep returning to. Needs camera moves on and a few prompts seen."},
     "shot_views": {"type": "bool", "default": False, "label": "Shot views",
-                   "hint": "Later shots open on a view (side, from above, POV…), never the same twice in a row."},
+                   "hint": "Shots after the first (or a prompt's only shot) that state no view open on one (side, from above, POV…), never the same as the shot before."},
     "shot_views_chance": {"type": "float", "default": 0.4, "min": 0.0, "max": 1.0, "step": 0.05, "label": "Chance a shot gets a view",
                           "hint": "1 = every shot after the first that states no view gets one, 0 = none. Ratings change which views come up, not how often.",
                           "when": {"shot_views": True}},

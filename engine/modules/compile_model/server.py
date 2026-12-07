@@ -74,5 +74,5 @@ def load(run) -> None:
             return call(x, sigma, *rest)
 
     run.hooks.add("model_call", model_call)
-    run.note(("on: the norm, rope and modulation steps of every block compile on first use at each picture size, so the first steps are slow"
+    run.note(("on: the norm, rope and modulation steps of every block compile on first use, so the first steps are slow"
               if fresh else "on: those steps are compiled already"))

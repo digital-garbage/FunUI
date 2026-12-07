@@ -52,7 +52,7 @@ export default {
         run: async () => { p().edit(clearReferences); say("References cleared for every scene"); } }),
       offer(app, { id: "fix-seed", optIn: true, icon: "⚄", get label() { return p().pref("random_seed", true) === false ? "Fresh seed each run" : "Fix the seed"; },
         when: () => Boolean(p() && p().pref),
-        run: () => { const fix = p().pref("random_seed", true) !== false; p().setPref("random_seed", !fix); say(fix ? "Seed fixed: the seed node's own number is used" : "A fresh seed on every Generate"); } }),
+        run: () => { const fix = p().pref("random_seed", true) !== false; p().setPref("random_seed", !fix); say(fix ? "Seed fixed: the Seed in the Sampler window is used" : "A fresh seed on every Generate"); } }),
     ];
     const onDown = (e) => {
       if (e.button !== 1 || wheel || app.dom.dialogOpen()) return;       // nothing behind a dialog
