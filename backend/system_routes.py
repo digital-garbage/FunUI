@@ -65,9 +65,13 @@ def slow_int8_check():
             "Use the Switch button to move to the newest CUDA build this driver can run."), f"torch CUDA {cuda} on a Blackwell card (read by {how})"
 
 
+_last_check: dict = {}
+
+
 def slow_int8_build():
     """Why int8 models sample slowly on this torch build, or None."""
     warning, why = slow_int8_check()
+    _last_check["unread"] = why.startswith(("no NVIDIA card could be read", "torch's CUDA version"))
     log.info("Torch build check: %s.", why)
     return warning
 
@@ -132,7 +136,9 @@ def routes(busy=None, restart=None):
     """`busy()` -> {"running", "waiting"} counts of the job queue; `restart()` starts the server again (both from the server, None in a test)."""
     async def torch_build(_req):
         import asyncio
-        return web.json_response({"slow_int8": await asyncio.to_thread(slow_int8_build), **await asyncio.to_thread(_build_facts)})      # imports torch and asks the card: not on the event loop
+        warning = await asyncio.to_thread(slow_int8_build)
+        unread = not warning and bool(_last_check.get("unread"))      # the card could not be read just now: the page asks again instead of taking silence for "fine"
+        return web.json_response({"slow_int8": warning, "unread": unread, **await asyncio.to_thread(_build_facts)})      # imports torch and asks the card: not on the event loop
 
     async def torch_plan(_req):
         import asyncio
