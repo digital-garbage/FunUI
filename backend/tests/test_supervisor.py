@@ -130,3 +130,68 @@ def test_down_worker_gives_503_and_peers_are_named():
     assert out["X-Forwarded-For"] == "203.0.113.5" and out["Host"] == "x.example" and out["Origin"] == "https://x.example"
     Req.remote = "127.0.0.1"
     assert "X-Forwarded-For" not in sup.forward_headers(Req())
+
+
+def test_a_slow_update_is_waited_for_not_cut_off_like_a_hung_worker(front, monkeypatch):
+    """An update is git and pip: it takes longer than the few seconds a stop or restart is given. The worker is answering health the whole
+    time, so the control process waits for it instead of calling it hung (the old way ended it halfway through the install)."""
+    import backend.supervisor as sv
+    monkeypatch.setattr(sv, "ASK_SECONDS", 1.0)
+    monkeypatch.setenv("FAKE_UPDATE_SECONDS", "2.5")
+
+    async def go():
+        sup, base = await front()
+        await until_up(base)
+        old = sup.proc.pid
+        async with ClientSession() as s:
+            async with s.post(base + "/api/update", json={"branch": "milestone", "commit": "abc123", "drop_queue": True}) as r:
+                said = await r.json()
+                assert r.status == 202 and said["moved"] is True and "forced" not in said      # the worker's own answer, not the control process's
+            for _ in range(100):                                                              # and it comes back as a new process
+                if sup.proc.pid != old and sup.proc.poll() is None:
+                    break
+                await asyncio.sleep(0.1)
+            assert sup.proc.pid != old
+        sup.exiting = True
+        sup.kill()
+    asyncio.run(go())
+
+
+def test_a_forced_update_keeps_the_worker_down_until_the_code_has_moved(front, monkeypatch):
+    """When the worker really is hung, the control process ends it and moves the code itself. A worker started again halfway through
+    the move would run half old, half new files, so none is started until the move is over."""
+    import time
+    import backend.supervisor as sv
+    import backend.codemove as cm
+    monkeypatch.setattr(sv, "ASK_SECONDS", 1.0)
+    monkeypatch.setattr(sv, "HEALTH_SECONDS", 1.0)
+    seen = {}
+
+    def slow_move(branch, commit):
+        time.sleep(4.0)                                      # longer than the pause before a worker is started again
+        seen["worker_alive_at_the_end"] = seen["sup"].proc.poll() is None
+        return {"branch": branch, "before": "a", "after": "b", "moved": True}
+    monkeypatch.setattr(cm, "move_code", slow_move)
+
+    async def go():
+        sup, base = await front("hang")
+        seen["sup"] = sup
+        for _ in range(100):
+            if sup.proc is not None:
+                break
+            await asyncio.sleep(0.1)
+        sup.last_health = {"boot": "b0"}
+        await asyncio.sleep(1.5)
+        old = sup.proc.pid
+        async with ClientSession() as s:
+            async with s.post(base + "/api/update", json={"branch": "milestone", "drop_queue": True}) as r:
+                assert r.status == 202 and (await r.json())["forced"] is True
+        assert seen["worker_alive_at_the_end"] is False, "a worker was started before the code finished moving"
+        for _ in range(100):                                 # and once the move is over a new worker comes up
+            if sup.proc.pid != old and sup.proc.poll() is None:
+                break
+            await asyncio.sleep(0.1)
+        assert sup.proc.pid != old
+        sup.exiting = True
+        sup.kill()
+    asyncio.run(go())

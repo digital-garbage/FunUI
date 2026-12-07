@@ -14,6 +14,7 @@ from aiohttp import web
 from .connection import ServerError
 
 log = logging.getLogger(__name__)
+UPDATE_SECONDS = 900      # a backend that moves its own code runs git and pip before it answers: that takes longer than an ordinary call
 
 
 def follow(backend, local_branch: str, local_commit: str, moved: bool, force: bool = True) -> dict:
@@ -56,7 +57,7 @@ def follow(backend, local_branch: str, local_commit: str, moved: bool, force: bo
             return {"connected": True, "how": "elsewhere", "error": str(exc),
                     "say": f"The backend runs old code and could not restart: {exc}"}
     try:
-        got = conn._json("POST", "/api/update", {"branch": local_branch, "commit": local_commit, "drop_queue": True}, ok=(200, 202))
+        got = conn._json("POST", "/api/update", {"branch": local_branch, "commit": local_commit, "drop_queue": True}, ok=(200, 202), timeout=UPDATE_SECONDS)
     except ServerError as exc:
         return {"connected": True, "how": "elsewhere", "error": str(exc),
                 "say": f"The backend was not updated: {exc}"}
@@ -103,7 +104,7 @@ def align(conn, local_branch: str, local_commit: str, wait: float = 240.0, poll=
     if code.get("dirty"):
         return f"The backend runs {code.get('branch')} with local changes, so it was left on its own code (this app is on {local_branch})."
     try:
-        got = conn._json("POST", "/api/update", {"branch": local_branch, "commit": local_commit, "drop_queue": False}, ok=(200, 202))
+        got = conn._json("POST", "/api/update", {"branch": local_branch, "commit": local_commit, "drop_queue": False}, ok=(200, 202), timeout=UPDATE_SECONDS)
     except ServerError as exc:
         return f"The backend runs {code.get('branch') or 'other code'} but this app is on {local_branch}; it was not moved: {exc}"
     if not got.get("restarting"):
