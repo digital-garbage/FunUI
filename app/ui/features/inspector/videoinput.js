@@ -10,7 +10,7 @@ function settingsCard(use, save, size) {
   const set = (key) => (v) => save({ ...use, [key]: v });
   const n = (label, key, { min = 0, max = 100000, hint, step = 1 } = {}) => c.field.default({ label, hint, control: c.number.md({ label, min, max, step, precision: 0, value: use[key], onChange: set(key) }) });
   return card(
-    c.toggle.default({ label: "Prepare video inputs", hint: "Size, crop, frame rate and which frames a picked reference video gives the model. Off: the video loads whole at 24 fps.", checked: use.on, onChange: set("on") }),
+    c.toggle.default({ label: "Prepare video inputs", hint: "Size, crop, frame rate and which frames a picked reference video gives the model. Off: the video loads whole. Reference videos are always read at 24 fps, whatever the settings here say.", checked: use.on, onChange: set("on") }),
     ...(use.on ? [
       c.label.section({ text: "Frames" }),
       c.field.row({ fields: [n("Skip first", "skip_first", { hint: "Frames dropped from the start." }), n("Cut last", "cut_last", { hint: "Frames dropped from the end." })] }),
