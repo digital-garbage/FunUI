@@ -39,7 +39,7 @@ export default {
     let gone = false, retry = null, wait = 5000;
     const askBuild = () => {
       Promise.resolve().then(() => app.api?.torchBuild?.()).then((r) => {
-        if (r && typeof r === "object" && "slow_int8" in r) { if (r.slow_int8) { slow.title = r.slow_int8; slow.hidden = false; } return; }
+        if (r && typeof r === "object" && "slow_int8" in r) { if (r.slow_int8) { slow.title = r.slow_int8; slow.hidden = false; return; } if (!r.unread) return; }
         throw new Error("no answer");
       }).catch(() => {
         if (gone || !app.api?.torchBuild) return;

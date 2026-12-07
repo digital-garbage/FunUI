@@ -120,3 +120,20 @@ test("the PTD chip names what else is on, and only while PTD itself is on", () =
   values = { few_step: { enabled: true, mode: "anyflow" }, sharpness: { enabled: true } }; listener();
   assert.equal(chipOf().hidden, true, "another few-step kind: the warning is about PTD only");
 });
+
+test("an unreadable card is asked about again, and the chip shows once the build can be read", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pipeline = { slots: () => [], allOff: () => false, modulesById: () => ({}), activeModules: () => [], useful: () => false,
+    currentValues: () => ({}), subscribe: () => () => {} };
+  const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
+  let calls = 0;
+  const host = document.createElement("div");
+  const stop = warn.setup({ host, app: { pipeline, api: { torchBuild: async () => { calls += 1; return calls < 2 ? { slow_int8: null, unread: true } : { slow_int8: "torch is built for CUDA 12.8", unread: false }; } } } });
+  const chip = () => [...host.querySelectorAll("button")].find((b) => /Slow torch/.test(b.textContent));
+  await flush();
+  assert.equal(chip().hidden, true);
+  t.mock.timers.tick(5000); await flush();
+  assert.equal(calls, 2);
+  assert.equal(chip().hidden, false);
+  stop();
+});
