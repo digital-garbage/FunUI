@@ -20,7 +20,7 @@ SWITCH = "enabled"
 
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Taste prompt nudge",
-                "hint": "Shifts the prompt toward what your liked prompts share. Needs 3 liked clips. Free: no extra passes."},
+                "hint": "Over the last half of the steps, shifts the prompt toward what your liked prompts share. Needs 3 liked clips. Free: no extra passes."},
     "strength": {"type": "float", "default": 0.02, "min": 0.0, "max": 0.1, "step": 0.005, "label": "How much", "ui": "slider",
                  "hint": "Small is plenty: it adds up over the steps. 0 = only learn.", "when": {"enabled": True}},
     "similar": {"type": "bool", "default": False, "label": "Similar prompts only",

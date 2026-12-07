@@ -27,7 +27,7 @@ SETTINGS = {
     "mode": {"type": "enum", "default": "learned", "options": [
         {"value": "learned", "label": "Learn from ratings"}, {"value": "manual", "label": "My value"}],
         "label": "How hard", "ui": "segmented",
-        "hint": "Learn from ratings: each rating nudges how much it commits toward what you liked. My value: you set it below.",
+        "hint": "Learn from ratings (needs a Taste key): each rating nudges how much it commits toward what you liked. My value: you set it below.",
         "when": {"enabled": True}},
     "level": {"type": "float", "default": 0.0, "min": -10.0, "max": 10.0, "step": 0.5, "label": "Commitment", "ui": "slider",
               "hint": "Above 0 commits harder, below 0 loosens. 0 is off. -10 and +10 push about equally hard.",

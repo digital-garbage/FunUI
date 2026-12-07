@@ -22,5 +22,5 @@ SWITCH = "enabled"
 
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Phrase probe",
-                "hint": "Measures where the model reads each weighted phrase and where it matters (research data; one extra pass per phrase per step). Needs a (word:1.5) in the prompt."},
+                "hint": "Measures where the model reads each weighted phrase and where it matters (research data; one extra model pass per phrase per model call). Needs Prompt markup on and a (word:1.5) in the prompt."},
 }

@@ -25,7 +25,7 @@ SWITCH = "enabled"
 
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Avoid what I disliked",
-                "hint": "Steers away from clips you rated down, and toward ones you liked. Needs a Taste key."},
+                "hint": "Over the last half of the steps, steers away from clips you rated down (and toward ones you liked, once there are at least two liked and two disliked clips of this size). Needs a Taste key."},
     "strength": {"type": "float", "default": 0.3, "min": 0.0, "max": 2.0, "step": 0.05, "label": "Strength", "ui": "slider",
                  "hint": "0 = only learn.", "when": {"enabled": True}},
     "threshold": {"type": "float", "default": 0.6, "min": 0.3, "max": 0.95, "step": 0.05, "label": "How alike before it acts", "ui": "slider",
