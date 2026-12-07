@@ -7,22 +7,4 @@ changed) and runs Euler over the file's hop times, whatever sampler and steps ar
 Loads the EPFL fl2va releases and the taobao-content-ai Ref2VA releases, as bf16 or as the smaller int8 files.
 Block arithmetic is the model's own fused one (the v5 "fast" blocks); only the rounding differs from the training arithmetic.
 """
-
-CONTRACT = 2
-ID = "ptd"
-TITLE = "PTD few-step"
-SIDE = "server"
-STATION = "sample"
-MOUNT = "generation.sampling"
-CATEGORY = "sampling"
-STATUS = "experimental"
-REQUIRES = ["audio_stream"]
-HOOKS = ["schedule", "model_call"]
-SWITCH = "enabled"
-
-SETTINGS = {
-    "enabled": {"type": "bool", "default": False, "label": "Few-step PTD",
-                "hint": "Renders in the adapter's own 4 to 8 steps without CFG. Use the base it was trained on, with turbo LoRAs off."},
-    "adapter": {"type": "model", "kind": "ptd_adapter", "default": "", "label": "PTD adapter file",
-                "hint": "A PTD file from the ptd folder.", "when": {"enabled": True}},
-}
+from . import server  # noqa: F401

@@ -1,0 +1,18 @@
+"""Few-step on the run: the picked kind of adapter does the work; each kind keeps its own folder."""
+
+from . import anyflow, pi_h3, ptd
+
+_KINDS = {
+    "pi_h3": (pi_h3.server.sample, {"adapter": "pi_adapter", "strength": "pi_strength", "sound_strength": "pi_sound_strength", "steps": "pi_steps"}),
+    "ptd": (ptd.server.sample, {"adapter": "ptd_adapter"}),
+    "anyflow": (anyflow.server.sample, {"adapter": "anyflow_adapter", "strength": "anyflow_strength"}),
+}
+
+
+def sample(run) -> None:
+    mode = run.settings.get("mode", "pi_h3")
+    if mode not in _KINDS:
+        raise ValueError("Few-step's adapter kind is pi_h3, ptd or anyflow.")
+    fn, names = _KINDS[mode]
+    run.settings = {new: run.settings[old] for new, old in names.items() if old in run.settings}
+    fn(run)

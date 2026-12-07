@@ -11,15 +11,15 @@ from backend.modules import ModuleRun
 from backend.sampling import steppers
 from engine.models.h3.text_encoder import H3Conditioning
 from engine.modules.block_map.tests.test_block_map import tiny_h3
-from engine.modules.pi_h3 import adapter as ad
-from engine.modules.pi_h3 import server
+from engine.modules.few_step.pi_h3 import adapter as ad
+from engine.modules.few_step.pi_h3 import server
 
 POLICY = json.dumps({"image": {"type": "DX", "mode": "grid"}, "audio": {"type": "DX", "mode": "grid"}})
 
 
 def dwd_tensors():
     """A one-layer pixel head for the tiny denoiser (hidden 64, time embedding 40)."""
-    from engine.modules.pi_h3.dwd import SolHead, NormOut
+    from engine.modules.few_step.pi_h3.dwd import SolHead, NormOut
     g = torch.Generator().manual_seed(9)
     out = {}
     norm = NormOut(64, 40, 1e-5)
