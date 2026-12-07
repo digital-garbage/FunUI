@@ -635,7 +635,7 @@ def _missing_on_backend(inactive, caps: dict) -> List[str]:
             continue
         title = (catalog.module_decls().get(module_id) or {}).get("title", module_id)
         if module_id in unavailable:
-            out.append(f"{title} is not available on the backend ({unavailable[module_id]}). If it comes with an add-on, switch the add-on on in Settings > Modules and restart the backend to install it.")
+            out.append(f"{title} is not available on the backend ({unavailable[module_id]}). If it comes with an add-on, switch the add-on on in Settings > Modules: the backend installs it, restarts by itself, and the page reloads.")
         else:
             out.append(f"{title} is missing on the backend, which runs older code than this app: update the backend (Settings > Updates).")
     return out

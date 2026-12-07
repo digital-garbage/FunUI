@@ -228,7 +228,7 @@ def collect(speed: bool = False) -> List[dict]:
             elif a["id"] in failed:
                 rows.append(_row("fail", f"Add-on {a['title']} could not be installed: {failed[a['id']]}"))
             else:
-                rows.append(_row("warn", f"Add-on {a['title']} is switched on but not installed yet: restart the backend to install it."))
+                rows.append(_row("warn", f"Add-on {a['title']} is switched on and is being installed now. The backend restarts by itself when the install is finished."))
     except Exception:  # noqa: BLE001
         pass
     if cuda:

@@ -44,6 +44,15 @@ async def restart(request):
     return web.json_response({"restarting": True}, status=202)
 
 
+async def update(request):
+    """A slow update (git and pip take a while): answers after `slow_update` seconds, then leaves the way a restarting worker does."""
+    if mode == "hang":
+        await asyncio.sleep(3600)
+    await asyncio.sleep(float(os.environ.get("FAKE_UPDATE_SECONDS", "0")))
+    asyncio.get_running_loop().call_later(0.3, os._exit, 75)
+    return web.json_response({"restarting": True, "moved": True}, status=202)
+
+
 async def busy(request):
     return web.json_response({"error": "Jobs are running"}, status=409)
 
@@ -53,5 +62,6 @@ app.router.add_get("/api/big", big)
 app.router.add_post("/api/echo", echo)
 app.router.add_get("/api/events", sock)
 app.router.add_post("/api/restart", restart)
+app.router.add_post("/api/update", update)
 app.router.add_post("/api/stop", busy)
 web.run_app(app, host="127.0.0.1", port=port, print=None)

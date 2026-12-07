@@ -1,7 +1,7 @@
 // A project that used a module this machine does not have yet (a new rental) says so, with a way to Settings ▸ Modules.
 import { composer as c } from "../../composer/composer.js";
 
-export const RESTART_HINT = "Enabling this module requires installation of its dependencies, and will be performed on the next backend restart.";
+export const RESTART_HINT = "This module is being installed now. The backend restarts by itself when the install is finished, and this page reloads then.";
 
 export default {
   id: "addons",

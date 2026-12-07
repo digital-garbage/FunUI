@@ -255,6 +255,11 @@ class Tools:
         return {"upscale": {"models": sorted(set(models)), "rtx": None if gap else {"name": VSR_NAME, "qualities": list(VSR_QUALITIES)}, "rtx_why": gap},
                 "interpolate": {"rtx": None if fg_gap else {"name": FG_NAME, "modes": list(FG_MODES), "max_multiplier": FG_MAX}, "rtx_why": fg_gap}}
 
+    def busy(self) -> int:
+        """How many tool jobs are queued or running. A restart waits for these like it waits for generations."""
+        with self.lock:
+            return sum(1 for j in self.jobs.values() if j.get("state") in ("queued", "running"))
+
     # -- jobs
     def start(self, tool: str, sha: str, name: str, options: dict, model: str = "", shas=None) -> str:
         """`shas`: the pieces of a video the server already holds, each worked on by itself (and sent back as pieces), in place of one clip."""

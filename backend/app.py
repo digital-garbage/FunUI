@@ -482,7 +482,8 @@ class Server:
             counts = self.queue.counts()
             if not isinstance(counts.get("running"), int) or not isinstance(counts.get("waiting"), int):
                 raise ValueError(counts)
-            return counts
+            tools = self.tools.busy()                    # an upscale or interpolation job is not in the queue but is just as much a running job
+            return {**counts, "running": counts["running"] + tools} if tools else counts
         except Exception:
             return {"running": 1, "waiting": 1, "unknown": True}
 

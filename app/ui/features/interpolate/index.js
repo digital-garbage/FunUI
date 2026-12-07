@@ -27,7 +27,7 @@ export default {
       const fg = all.find((a) => a.id === "nvidia_framegen");
       if (!fg) return void c.toast.warn({ text: `${RTX} needs an NVIDIA RTX card on Windows or Linux, so it is not available here.` });
       const pick = await c.modal.choice({ title: "Nothing to interpolate with yet", items: [fg.state === "pending"
-        ? { id: "modules", label: `${RTX} is switched on`, hint: "Restart the backend to install it." }
+        ? { id: "modules", label: `${RTX} is switched on`, hint: "Being installed now. The backend restarts by itself when it is finished and the page reloads." }
         : { id: "modules", label: `Install ${RTX}`, hint: "Switch it on in Settings ▸ Modules. It needs nvidia-vfx 0.2 or newer and moves an older one up." }] }).result;
       if (pick) app.openSettings(pick);
     }

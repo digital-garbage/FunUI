@@ -364,7 +364,7 @@ def test_a_backend_on_another_branch_is_moved_to_the_apps_branch_when_connected(
         def health(self):
             return {"code": dict(state["code"])}
 
-        def _json(self, method, path, body=None, ok=()):
+        def _json(self, method, path, body=None, ok=(), timeout=None):
             calls.append((method, path, body))
             state["code"] = {"branch": body["branch"], "commit": body["commit"], "running": body["commit"], "dirty": False}
             return {"restarting": True}

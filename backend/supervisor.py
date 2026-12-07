@@ -29,6 +29,7 @@ from . import access
 log = logging.getLogger("funui.control")
 
 RESTART_CODE = 75
+UPDATE_SECONDS = 900.0               # an update is git and pip: it gets this long while the worker still answers health
 ASK_SECONDS = 10.0                  # how long the worker has to answer stop, restart or update before it is ended
 HEALTH_SECONDS = 3.0
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding", "upgrade",
@@ -47,6 +48,7 @@ class Supervisor:
         self.always_key = always_key
         self.key = access.load_key(self.root / "state")
         self.proc: Optional[subprocess.Popen] = None
+        self.holding = False                 # the code is being moved by this process: no worker starts until it is done
         self.session: Optional[ClientSession] = None
         self.last_health: Optional[dict] = None
         self.exiting = False
@@ -85,6 +87,10 @@ class Supervisor:
     async def keep_worker(self) -> None:
         """Starts the worker and starts it again whenever it leaves, except when it asks to stop (exit code 0)."""
         while not self.exiting:
+            while self.holding and not self.exiting:
+                await asyncio.sleep(0.2)
+            if self.exiting:
+                break
             self.spawn()
             while self.proc.poll() is None and not self.exiting:
                 await asyncio.sleep(0.3)
@@ -222,13 +228,26 @@ class Supervisor:
         except ValueError:
             body = None
         drop = isinstance(body, dict) and body.get("drop_queue") is True
+        action = request.path.rsplit("/", 1)[-1]
+        wait = UPDATE_SECONDS if action == "update" and await self.answers() else ASK_SECONDS    # a slow update is not a hung worker
         try:
-            return await self.proxy(request, body=raw, timeout=ASK_SECONDS)
+            return await self.proxy(request, body=raw, timeout=wait)
         except asyncio.TimeoutError:
             if not drop:
                 return web.json_response({"error": "The server is busy and did not answer. Choose to drop what runs to force it."}, status=504)
-        action = request.path.rsplit("/", 1)[-1]
         return await self.force(action, body)
+
+    async def answers(self) -> bool:
+        """Whether the worker answers its health call now."""
+        try:
+            up = await self.session.get(self.target_of("/api/health"), timeout=ClientTimeout(total=HEALTH_SECONDS))
+            async with up:
+                return up.status == 200
+        except (client_exceptions.ClientError, ConnectionError, asyncio.TimeoutError, OSError):
+            return False
+
+    def target_of(self, path: str) -> str:
+        return f"http://127.0.0.1:{self.worker_port}{path}"
 
     async def force(self, action: str, body) -> web.Response:
         log.warning("The worker did not answer %s: doing it from the control process.", action)
@@ -249,12 +268,16 @@ class Supervisor:
                 return web.json_response({"error": "Say which branch."}, status=400)
             if commit and not all(ch in "0123456789abcdef" for ch in commit.lower()):
                 return web.json_response({"error": "That is not a commit."}, status=400)
-            await asyncio.to_thread(self.kill)
+            self.holding = True                       # the worker that starts after this one is ended must see the moved code, whole
             try:
-                from .codemove import move_code
-                result = await asyncio.to_thread(move_code, branch, commit)
-            except Exception as exc:  # noqa: BLE001 -- git names what to do
-                return web.json_response({"error": str(exc) or type(exc).__name__}, status=400)
+                await asyncio.to_thread(self.kill)
+                try:
+                    from .codemove import move_code
+                    result = await asyncio.to_thread(move_code, branch, commit)
+                except Exception as exc:  # noqa: BLE001 -- git names what to do
+                    return web.json_response({"error": str(exc) or type(exc).__name__}, status=400)
+            finally:
+                self.holding = False
             return web.json_response({"restarting": True, "forced": True, **result}, status=202)
         return web.json_response({"error": "Unknown action."}, status=400)
 
