@@ -14,5 +14,6 @@ def sample(run) -> None:
     if mode not in _KINDS:
         raise ValueError("Few-step's adapter kind is pi_h3, ptd or anyflow.")
     fn, names = _KINDS[mode]
+    run.values["few_step"] = True                  # Two stages reads this: it splits the adapter's steps instead of using its own counts
     run.settings = {new: run.settings[old] for new, old in names.items() if old in run.settings}
     fn(run)

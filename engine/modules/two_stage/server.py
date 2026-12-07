@@ -16,6 +16,7 @@ class Stages:
         self.method = s.get("resize") if s.get("resize") in R.METHODS else "bicubic"
         self.sampler2, self.scheduler2 = s.get("sampler2") or "", s.get("scheduler2") or ""
         self.note, self.upscaler, self.use = note, upscaler, use
+        self.values = {}                      # the run's shared values: Few-step marks itself there, and the first and second stage then share its steps
         self.shrink_refs = bool(s.get("shrink_references", True))
 
     def small_ratio(self, h, w) -> float:
@@ -25,18 +26,26 @@ class Stages:
 
     def plan(self, sigmas, h, w, sampling=None):
         """-> {first, second, cut, grid} or a sentence saying why the run is not staged."""
-        if self.refine and not self.finish:
+        follows = bool(self.values.get("few_step"))
+        if follows:
+            # Few-step brought its own few steps: they are split between the stages in the ratio set here, not stretched to this module's own counts.
+            total = len(sigmas) - 1
+            cut = min(max(1, round(total * self.steps / max(1, self.steps + self.refine))), max(1, total - 1))
+            self.note(f"Few-step is on: its {total} step(s) are split into {cut} at the small size and {total - cut} at the full size. "
+                      "The schedule is cut by these settings and is not the one the adapter was trained for.")
+        elif self.refine and not self.finish:
             sigmas = R.whole_range(sigmas, self.steps + self.refine)
         elif self.refine and self.finish and self.refine >= len(sigmas) - 1:
             sigmas = R.whole_range(sigmas, self.refine + 1)
         total = len(sigmas) - 1
-        cut = max(1, total - self.refine) if self.refine and self.finish else self.steps
+        if not follows:
+            cut = max(1, total - self.refine) if self.refine and self.finish else self.steps
         if total < 2 or cut >= total:
             return f"the run has {total} step(s), too few to cut after {cut}"
         grid = R.small_grid(h, w, self.size)
         if grid == (h, w):
             return "the first stage would be as large as the full picture"
-        first = R.whole_range(sigmas, self.steps) if self.finish and self.refine else sigmas[:cut + 1]
+        first = R.whole_range(sigmas, self.steps) if self.finish and self.refine and not follows else sigmas[:cut + 1]
         second = R.backed_up(sigmas, cut, self.back_up, self.start)
         if self.start and abs(float(second[0]) - self.start) > 1e-4:
             stop = float(sigmas[cut])
@@ -103,6 +112,7 @@ def sample(run) -> None:
         name = parts["two_stage.upscaler"]
         use = lambda: run.ctx.memory.use(name)
     stages = Stages(s, run.note, upscaler, use)
+    stages.values = run.values
     run.values["stages"] = stages
     how = f"enlarged by {Path(run.ctx.model_file(s['upscaler'])).name}" if upscaler is not None else f"enlarged by {stages.method}"
     run.note(f"{'the whole schedule in ' if stages.finish else 'first '}{stages.steps} step(s) at {stages.size:.0%} of "

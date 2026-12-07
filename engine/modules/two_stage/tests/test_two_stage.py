@@ -196,3 +196,19 @@ def test_int8_fp4_weights_on_a_tiny_h3_add_fp4_copies_to_the_middle_blocks_only(
     layer = model.denoiser.blocks[2].mlp.fc1
     with draft_stage(True):
         assert torch.isfinite(layer(torch.randn(4, layer.in_features))).all()
+
+
+def test_few_steps_are_split_between_the_stages_not_stretched():
+    import torch
+    notes = []
+    st = Stages({"steps": 2, "refine_steps": 2, "size": 0.7}, notes.append)
+    st.values = {"few_step": True}
+    sig = torch.tensor([1.0, 0.75, 0.5, 0.25, 0.0])
+    plan = st.plan(sig, 64, 64)
+    assert plan["cut"] == 2 and len(plan["first"]) == 3, "the adapter's four steps: two small, two full"
+    assert any("not the one the adapter was trained for" in n for n in notes)
+    plain = Stages({"steps": 2, "refine_steps": 2, "size": 0.7}, notes.append)
+    assert len(plain.plan(sig, 64, 64)["first"]) == 3
+    st3 = Stages({"steps": 2, "refine_steps": 3, "size": 0.7}, notes.append)
+    st3.values = {"few_step": True}
+    assert st3.plan(sig, 64, 64)["cut"] == 2, "four steps split in the ratio 2 to 3 stay whole steps"
