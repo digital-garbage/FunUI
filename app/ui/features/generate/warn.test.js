@@ -137,3 +137,16 @@ test("an unreadable card is asked about again, and the chip shows once the build
   assert.equal(chip().hidden, false);
   stop();
 });
+
+test("the mixed chip shows only while Few-step and Two stages are both on", () => {
+  const fs = { id: "few_step" }, ts = { id: "two_stage" };
+  let values = { few_step: { enabled: true }, two_stage: { enabled: true } }, listener;
+  const pipeline = { slots: () => [], allOff: () => false, modulesById: () => ({ few_step: fs, two_stage: ts }), activeModules: () => [fs, ts],
+    useful: () => true, currentValues: () => values, subscribe: (fn) => { listener = fn; return () => {}; } };
+  const host = document.createElement("div");
+  warn.setup({ host, app: { pipeline, api: {} } });
+  const mixed = () => [...host.querySelectorAll("button")].find((b) => /Few-step with Two stages/.test(b.textContent));
+  assert.equal(mixed().hidden, false);
+  values = { few_step: { enabled: true }, two_stage: { enabled: false } }; listener();
+  assert.equal(mixed().hidden, true);
+});
