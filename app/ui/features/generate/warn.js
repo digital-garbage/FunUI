@@ -61,9 +61,9 @@ export default {
       keyless.hidden = !(taste && ps.activeModules().includes(taste) && ps.useful(taste) && !String((ps.currentValues().taste || {}).key || "").trim());
     };
     const drawPtd = () => {
-      const ps = app.pipeline, values = ps.currentValues(), mod = ps.modulesById?.().ptd;
-      if (!mod || ps.allOff?.() || !ps.activeModules().includes(mod) || (values.ptd || {}).enabled !== true) { ptd.hidden = true; return; }
-      const others = ps.activeModules().filter((m) => m.id !== "ptd" && (values[m.id] || {}).enabled === true && ps.useful(m)).map((m) => m.title || m.id);
+      const ps = app.pipeline, values = ps.currentValues(), mod = ps.modulesById?.().few_step;
+      if (!mod || ps.allOff?.() || !ps.activeModules().includes(mod) || (values.few_step || {}).enabled !== true || (values.few_step || {}).mode !== "ptd") { ptd.hidden = true; return; }
+      const others = ps.activeModules().filter((m) => m.id !== "few_step" && (values[m.id] || {}).enabled === true && ps.useful(m)).map((m) => m.title || m.id);
       if ((ps.slots() || []).some((s) => (s.inputs || {}).sla === true)) others.unshift("SLA attention");
       ptd.hidden = !others.length;
       ptd.title = `PTD was trained without these, and they can spoil its pictures: ${others.join(", ")}. Switch them off if the result looks wrong.`;

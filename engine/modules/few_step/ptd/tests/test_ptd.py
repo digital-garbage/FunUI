@@ -11,7 +11,7 @@ from backend.modules import ModuleRun
 from backend.sampling import steppers
 from engine.models.h3.text_encoder import H3Conditioning
 from engine.modules.block_map.tests.test_block_map import tiny_h3
-from engine.modules.ptd import adapters, schedule, server
+from engine.modules.few_step.ptd import adapters, schedule, server
 
 RANK = 2
 

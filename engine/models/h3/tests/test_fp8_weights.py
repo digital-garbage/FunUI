@@ -4,7 +4,7 @@ import torch
 
 from engine.models.h3.server import fp8_denoiser
 from engine.modules.block_map.tests.test_block_map import tiny_h3
-from engine.modules.pi_h3.tests.test_pi_h3 import forward
+from engine.modules.few_step.pi_h3.tests.test_pi_h3 import forward
 
 
 def test_projections_become_float8_and_the_answer_stays_close():
