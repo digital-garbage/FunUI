@@ -28,7 +28,7 @@ START = "FunUI Start Picture"       # where a shot's own start picture goes (the
 MODULE = "FunUI Module "          # + module id: the card of one feature module
 SETTINGS = "FunUI Settings"        # holds the settings of every feature that lives in the Engine and Sampler menus, as one JSON tree
 # Modules the screens already know by a node name of their own (the Enhance panel, the Chat tab and the Helper look for it).
-NODE_NAMES = {"prompt_enhancer": "FunUIEnhancePrompt", "shot_camera": "FunUIShotCamera"}
+NODE_NAMES = {"prompt_enhancer": "FunUIEnhancePrompt"}
 
 
 #: The names the screens call the backend's modules by (a gate: a screen shows only when its module is there).

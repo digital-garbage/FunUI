@@ -794,3 +794,14 @@ def test_the_live_stats_chip_is_answered_by_the_connected_backend():
             await c.close()
     status, got = asyncio.run(go(pathlib.Path(tempfile.mkdtemp())))
     assert status == 409 and got["cpu"] == 12.0
+
+
+def test_shot_camera_lives_in_the_engine_menu_not_as_a_station():
+    from shared.contract import read, validate
+    import engine.modules.shot_camera as sc
+    decl = validate(read(sc))
+    caps = dict(CAPS, modules=["shot_camera"], module_decls={"shot_camera": decl.to_public()})
+    assert not stations.is_station(decl)
+    assert not [s for s in stations.slots_for("sd15", caps) if s.get("module") == "shot_camera"]
+    card = [m for m in stations.ui_manifest(caps)["modules"] if m["id"] == "conditioning_shot_camera"][0]
+    assert card["nodes"] == [] and "camera_moves" in card["settings"]
