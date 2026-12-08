@@ -514,6 +514,15 @@ def denoise_working(shapes) -> int:
     return WORKING_BASE + t * (h // 2) * (w // 2) * WORKING_PER_TOKEN
 
 
+def _host(label: str) -> str:
+    """This process's memory in host RAM and what the machine still has free, as a short phrase for the log ('' where it cannot be read)."""
+    try:
+        import psutil
+        return f" ({label}: this process {psutil.Process().memory_info().rss / 2 ** 30:.0f} GiB, {psutil.virtual_memory().available / 2 ** 30:.0f} GiB free)"
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _say(ctx, text: str) -> None:
     """A line for the backend's log (a context that has no log line is fine: tests). Each line also marks where a stage began."""
     getattr(ctx, "say", lambda _t: None)(text)
@@ -748,7 +757,7 @@ def _run(manifest, ctx) -> dict:
         if folded < 0:
             _say(ctx, f"LoRA merge from the last run kept ({-folded} layers)")
         elif folded:
-            _say(ctx, f"LoRA merged into {folded} layers in {time.perf_counter() - began:.1f} s")
+            _say(ctx, f"LoRA merged into {folded} layers in {time.perf_counter() - began:.1f} s{_host('host memory')}")
     else:
         hooks.merge_restore(state)                                   # a run without a merge starts from the files' weights
     if streaming is not None:
@@ -779,7 +788,7 @@ def _run(manifest, ctx) -> dict:
     from backend import attention as attention_providers
     for name, why in attention_providers.WHY.items():
         ctx.note("Attention", f"{name} attention did not run on this card ({why}); PyTorch's attention ran instead")
-    _say(ctx, "decoding sound" if made is not None else "decoding picture and sound")
+    _say(ctx, ("decoding sound" if made is not None else "decoding picture and sound") + _host("host memory"))
     with (contextlib.nullcontext() if made is not None else ctx.memory.use(decoder_part)), ctx.memory.use(names["h3.audio"]):
         pictures, sound = model.decode(video, audio, decoder=station["video_decoder"], pixels=made)
     if not (torch.isfinite(pictures).all() and torch.isfinite(sound).all()):
