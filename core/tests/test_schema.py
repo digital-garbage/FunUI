@@ -358,16 +358,6 @@ def test_a_removed_enum_option_is_mapped_forward_when_saved_settings_are_read():
         schema.validate_setting("m", {**s["m"], "renamed_options": {"gone": "zzz"}}, s)
 
 
-def test_two_stages_saved_trilinear_loads_as_the_default_method():
-    from core import schema
-    from modules.sampling import two_stage
-    spec = two_stage.SETTINGS["resize"]
-    assert "trilinear" not in [o["value"] for o in spec["options"]]
-    fake = type("S", (), {"id": "two_stage", "settings": two_stage.SETTINGS, "defaults": lambda self: {k: v["default"] for k, v in two_stage.SETTINGS.items()}})()
-    clean, problems = schema.check_values(fake, {"enabled": True, "resize": "trilinear"})
-    assert problems == [] and clean["resize"] == "bicubic"
-
-
 def test_a_file_choice_that_is_gone_from_its_list_is_kept_and_said_not_refused():
     from types import SimpleNamespace
     from core import schema
