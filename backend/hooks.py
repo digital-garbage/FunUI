@@ -109,27 +109,6 @@ class RunHooks:
     def wrap_block(self, i: int, inner: Callable) -> Callable:
         return _chain(list(self.blocks.get(None, ())) + list(self.blocks.get(i, ())), inner, i)
 
-    def merge_cost(self) -> int:
-        """Host bytes a merge of the pending changes would add: the merged copies of those layers' weights (and fp4 drafts) become the part's home."""
-        total = 0
-        for layer in self.merges:
-            if not hasattr(layer, "merge_low_rank"):
-                continue
-            for t in (getattr(layer, "weight", None), getattr(layer, "weight_scale", None)):
-                total += t.numel() * t.element_size() if torch.is_tensor(t) else 0
-            d = getattr(layer, "draft", None)
-            for n in ("weight", "weight_scale", "weight_scale_2"):
-                t = getattr(d, n, None) if d is not None else None
-                total += t.numel() * t.element_size() if torch.is_tensor(t) else 0
-        return total
-
-    def merge_off(self) -> None:
-        """Give up the merge: the pending changes ride beside their layers instead."""
-        pending, self.merges = self.merges, {}
-        for layer, items in pending.items():
-            for a in items:
-                self.additions.add(layer, a)
-
     def merge_in(self, device, room: bool = True, state: Optional[dict] = None, part=None) -> int:
         """Fold the pending changes into their layers' weights (how many layers); where `room` is False (the model is only partly on the card) they
         ride beside the layers as before.
