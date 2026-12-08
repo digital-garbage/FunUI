@@ -175,6 +175,16 @@ export function createMaintenance({ api, flush }) {
       };
       return run("Switching torch…", action, (r) => r.message || "");
     },
+    /** The connected backend runs other code than this app. Only after a yes: it moves to this app's branch and commit and restarts once. `say` is what differs. */
+    async alignBackend(say) {
+      if (!(await ask("Switch the backend's code", `${say || "The backend runs other code than this app."}\n\nSwitch it to this app's branch and commit and restart it? It is down for a minute. If a generation is running there, nothing changes.`))) return;
+      const action = async () => {
+        const got = await api.gitBackendSwitch();
+        return got.restarting ? { restarting: true, ...got } : { restarting: false, blocked: got.blocked ? got.say : "", ...got };
+      };
+      action.dropsConnection = true;
+      return run("Switching the backend's code…", action, (r) => r.say || "");
+    },
     async restart() {
       let waiting = []; try { waiting = (await api.addons()).filter((a) => a.state === "pending").map((a) => a.title); } catch { /* not knowing is not a reason to refuse */ }
       const installs = waiting.length ? `\n\nOn the way up it will also download and install: ${waiting.join(", ")}. That can take a few minutes more.` : "";

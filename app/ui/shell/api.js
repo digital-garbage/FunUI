@@ -246,6 +246,7 @@ export const api = {
   torchSwapState: () => call("GET", "/api/m/loader_diffusion_model/torch/swap"),
   gitFull: () => call("GET", "/api/git/status"),
   gitBackend: () => call("GET", "/api/git/backend"),
+  gitBackendSwitch: () => call("POST", "/api/git/backend/switch", {}),
   gitStatus: () => call("GET", "/api/git/status?remote=0"),
   media: () => call("GET", "/api/media"),
   mediaSyncRun: () => call("POST", "/api/media/sync/run"),

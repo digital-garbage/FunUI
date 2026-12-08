@@ -150,3 +150,17 @@ test("the mixed chip shows only while Few-step and Two stages are both on", () =
   values = { few_step: { enabled: true }, two_stage: { enabled: false } }; listener();
   assert.equal(mixed().hidden, true);
 });
+
+test("the other-code chip shows the backend's sentence while it lags, and a click asks to switch it", async () => {
+  const pipeline = { slots: () => [], allOff: () => false, modulesById: () => ({}), activeModules: () => [], useful: () => false, currentValues: () => ({}) };
+  let lag = { behind: true, say: "The backend is on stable, this app on milestone." }, asked = null;
+  const host = document.createElement("div");
+  const off = warn.setup({ host, app: { pipeline, api: { gitBackend: async () => lag }, maintenance: { alignBackend: (say) => { asked = say; } } } });
+  await new Promise((r) => setTimeout(r, 0));
+  const other = [...host.querySelectorAll("button")].find((b) => /Backend on other code/.test(b.textContent));
+  assert.equal(other.hidden, false);
+  assert.equal(other.title, lag.say);
+  other.click();
+  assert.equal(asked, lag.say, "the click hands the sentence to the confirm step; nothing moves before it");
+  if (typeof off === "function") off();
+});

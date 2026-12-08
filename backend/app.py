@@ -90,6 +90,7 @@ class Server:
         self.backend_version = backend_version
         self.always_key = always_key
         self.installing = set()               # add-ons being installed now
+        self._pip_lock = __import__("threading").Lock()     # pip runs one install at a time: two at once change the same packages under each other
         self.maint = {"phase": "idle", "what": [], "detail": "", "since": 0.0, "error": ""}       # what the pages show while an install or restart blocks the queue
         self._maint_msg = ""                  # the refusal text this install set on the queue (cleared only if it is still the one set)
         self.boot = __import__("uuid").uuid4().hex     # names this run of the process: a page that sees it change knows the server restarted
@@ -294,7 +295,10 @@ class Server:
         def work():
             try:
                 log.info("Installing the add-on %s (%s)...", a["title"], ", ".join(a["requires"]))
-                result = update.install_lines(a["requires"], upgrade=tuple(a.get("floors") or ()), on_line=lambda t: self.maint.update(detail=t[:200]))
+                with self._pip_lock:                      # the next one waits for this one, and finds what it brought already there
+                    importlib.invalidate_caches()
+                    result = ({"ran": False, "ok": True} if addons._present(a) else
+                              update.install_lines(a["requires"], upgrade=tuple(a.get("floors") or ()), on_line=lambda t: self.maint.update(detail=t[:200])))
                 importlib.invalidate_caches()
                 landed = addons._present(a) or bool(result.get("ran") and result.get("ok"))       # pip finished: the next process sees it, even if this one cannot yet
                 if not landed:
