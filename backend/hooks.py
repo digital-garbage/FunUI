@@ -154,7 +154,7 @@ class RunHooks:
             names = {id(m): path for path, m in part.module.named_modules()}
             for layer in state.get("layers") or []:
                 path = names.get(id(layer))
-                if path is None or (path, "b", "weight") not in homes:
+                if path is None or (path, "b", "weight") not in homes or getattr(layer, "_source", None) is not None:
                     continue
                 d = layer.draft
                 again = None if d is None else tuple(homes.get((path + ".draft", "b", n)) for n in ("weight", "weight_scale", "weight_scale_2"))
@@ -237,6 +237,8 @@ def _rehome(state: dict, part, layers) -> None:
     names = {id(m): path for path, m in part.module.named_modules()}
     homes = state.setdefault("homes", {})
     for layer in layers:
+        if getattr(layer, "_source", None) is not None:
+            continue                                       # made from the file's weight: nothing of an earlier weight is kept, and the part's home copies are taken again afterwards
         path = names.get(id(layer))
         if path is None:
             continue

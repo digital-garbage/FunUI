@@ -226,6 +226,9 @@ class Int8RotLinear(nn.Module):
         draft, which is made again from the result), so the layer needs no extra work per call. The int8 rounding is done again, so the result is
         close to riding the changes beside the layer, not identical. `keep`: the earlier weights are copied to host memory for `restore_merge`
         (False when the caller holds them, as the memory manager's home copies do)."""
+        if getattr(self, "_source", None) is not None:
+            self.rebuild(changes, device)                    # made from the file's own weight: no earlier weight is copied or kept
+            return
         w = self.dequantized(device)
         for down, up, rows in changes:
             delta = up.to(w.device, torch.float32) @ down.to(w.device, torch.float32)
@@ -250,6 +253,36 @@ class Int8RotLinear(nn.Module):
             home = self.weight.device
             self.draft.weight, self.draft.weight_scale, self.draft.weight_scale_2 = packed.to(home), blocks.to(home), tensor_scale.to(home)
 
+    def build_from_source(self, changes=(), device=None) -> None:
+        """The int8 weight made from the file's own weight (`_source`) with the changes folded in, float32 one layer at a time."""
+        dev = device if device is not None else self._source.device
+        self._built_on = device
+        w = self._source.to(dev, torch.float32, copy=True)               # a copy: the file's weight is never written to
+        for down, up, rows in changes:
+            delta = up.to(w.device, torch.float32) @ down.to(w.device, torch.float32)
+            if rows is None:
+                w += delta
+            else:
+                w[rows[0]:rows[0] + rows[1]] += delta
+        o, i = w.shape
+        if self.group:
+            w = (w.reshape(o, i // self.group, self.group) @ hadamard(self.group, w.device, torch.float32)).reshape(o, i)
+        scale = (w.abs().amax(dim=1, keepdim=True) / 127.0).clamp(min=1e-30)
+        q = (w / scale).round_().clamp_(-128.0, 127.0).to(torch.int8)
+        del w
+        for name in ("weight", "weight_scale"):
+            self._buffers.pop(name, None)
+        self.register_buffer("weight", q.cpu())
+        self.register_buffer("weight_scale", scale.cpu())
+        self._merged = bool(changes)
+        if self.draft is not None:
+            self.draft = None
+            self.add_fp4_draft(device)                     # made again from the new weight
+
+    def rebuild(self, changes=(), device=None) -> None:
+        """The weight again from the file with other changes (no copy of an earlier weight is ever kept)."""
+        self.build_from_source(changes, device)
+
     def merge_holds(self) -> bool:
         return self._merged
 
@@ -263,6 +296,9 @@ class Int8RotLinear(nn.Module):
 
     def restore_merge(self) -> None:
         """The weights as they were before `merge_low_rank` (when it kept them)."""
+        if getattr(self, "_source", None) is not None:
+            self.rebuild((), self._built_on)
+            return
         kept, self._original = self._original, None
         if kept is not None:
             self.put_back(*kept)
@@ -604,7 +640,35 @@ def int8_rot_from_linear(old: nn.Linear, group: int = 256, device=None) -> "Int8
     return layer
 
 
-def to_int8_rot(model: nn.Module, names, group: int = 256, device=None):
+class LazyInt8Linear(nn.Linear):
+    """A Linear that becomes int8 + rotation (the same layer, in place) once the run knows the changes to fold into it.
+
+    Until then it is the plain layer over the file's own weight (file-backed: no copy in host memory), so a run that never gets that far still
+    works. `become` makes the int8 weight straight from the file's weight with the changes added in float32, once, and keeps no copy of the
+    original: the file's weight stays the source for a rebuild with other changes."""
+
+    group = 256
+
+    def merge_low_rank(self, changes, device=None, keep: bool = True) -> None:
+        self.become(changes, device)
+
+    def merge_holds(self) -> bool:
+        return False
+
+    def become(self, changes=(), device=None) -> None:
+        source = self.weight.detach()
+        self._parameters.pop("weight")
+        self.__class__ = Int8RotLinear
+        self.__dict__.pop("group", None)
+        self.group = LazyInt8Linear.group
+        self.draft = None
+        self._source = source
+        self._merged = False
+        self.build_from_source(changes, device)
+        if self.__dict__.pop("draft_wanted", False):
+            self.add_fp4_draft(device)
+
+def to_int8_rot(model: nn.Module, names, group: int = 256, device=None, lazy: bool = False):
     """Swap the named Linear layers for int8 + rotation ones made from their weights. -> (converted, left out: width not a multiple of
     the group, or not float). `device`: where the rounding is done, not where it stays."""
     done, odd = 0, 0
@@ -613,6 +677,10 @@ def to_int8_rot(model: nn.Module, names, group: int = 256, device=None):
         old = getattr(parent, attr)
         if not isinstance(old, nn.Linear) or not old.weight.dtype.is_floating_point or old.in_features % group:
             odd += 1
+            continue
+        if lazy:
+            old.__class__ = LazyInt8Linear                  # the same layer object: hooks and changes placed on it stay valid
+            done += 1
             continue
         setattr(parent, attr, int8_rot_from_linear(old, group, device))
         done += 1
