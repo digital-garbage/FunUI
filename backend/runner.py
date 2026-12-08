@@ -165,6 +165,7 @@ class Runner:
             torch.backends.cuda.matmul.allow_tf32 = True
             torch.backends.cudnn.allow_tf32 = True
         self.memory = Memory(device=str(self.device))
+        self.memory.settle_headroom = 8 << 30        # a part that fits on the card beside this much room for the others' work makes the card its home
         self.library, self.assets = library, assets
         self.families = model_families()
         self.modules = feature_modules()

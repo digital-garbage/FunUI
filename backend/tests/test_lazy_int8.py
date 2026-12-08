@@ -88,3 +88,19 @@ def test_the_fp4_draft_is_made_with_the_weight():
         import pytest
         pytest.skip(f"fp4 packing not available here: {exc}")
     assert m.l0.draft is not None
+
+
+
+def test_the_card_becomes_a_parts_home_and_gives_it_back_only_when_the_room_is_needed():
+    from backend.memory import Memory
+    mem = Memory("cpu", reserve_bytes=0, free_bytes=lambda d: free["v"])
+    free = {"v": 10 ** 12}
+    a, b = _model(), _model()
+    pa, pb = mem.register("a", a), mem.register("b", b)
+    mem.settle("a")
+    assert pa.settled and pa.on_device and pa.home == mem.device
+    mem.release("a")                                           # sending it home does nothing: the card is its home
+    assert pa.on_device and pa.settled
+    free["v"] = 0                                              # another part needs the room: now it goes back to the host
+    mem._make_room(1, keep="b")
+    assert not pa.settled and not pa.on_device and pa.home == mem.home

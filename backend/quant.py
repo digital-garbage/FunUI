@@ -272,8 +272,9 @@ class Int8RotLinear(nn.Module):
         del w
         for name in ("weight", "weight_scale"):
             self._buffers.pop(name, None)
-        self.register_buffer("weight", q.cpu())
-        self.register_buffer("weight_scale", scale.cpu())
+        store = self.__dict__.get("store_on")                # the card, when it is this layer's home: the block is never held in host memory
+        self.register_buffer("weight", q.to(store) if store is not None else q.cpu())
+        self.register_buffer("weight_scale", scale.to(store) if store is not None else scale.cpu())
         self._merged = bool(changes)
         if self.draft is not None:
             self.draft = None
