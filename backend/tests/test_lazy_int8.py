@@ -104,3 +104,16 @@ def test_the_card_becomes_a_parts_home_and_gives_it_back_only_when_the_room_is_n
     free["v"] = 0                                              # another part needs the room: now it goes back to the host
     mem._make_room(1, keep="b")
     assert not pa.settled and not pa.on_device and pa.home == mem.home
+
+
+def test_a_clip_tool_gets_room_by_a_settled_part_going_home_only_when_short():
+    from backend.memory import Memory
+    free = {"v": 10 ** 12}
+    mem = Memory("cpu", reserve_bytes=0, free_bytes=lambda d: free["v"])
+    part = mem.register("a", _model())
+    mem.settle("a")
+    mem.room_for_outside(10)
+    assert part.settled, "room enough: it stays"
+    free["v"] = 0
+    mem.room_for_outside(10)
+    assert not part.settled and part.home == mem.home

@@ -177,3 +177,36 @@ def test_a_tool_that_runs_out_of_memory_ends_its_own_job_only(tmp_path, monkeypa
     job = t.start("interpolate", sha, "in.mp4", {"multiplier": 2})
     got = wait(t, job)
     assert got["state"] == "error" and "memory" in got["error"].lower()
+
+
+def test_a_generation_says_it_waited_for_a_clip_tool_that_held_the_card():
+    import threading
+    import time
+    import types
+    from backend.runner import Runner
+    from backend.jobs import Cancelled
+    lock = threading.RLock()
+    me = types.SimpleNamespace(exclusive=lock)
+    notes = []
+    job = types.SimpleNamespace(id="abcdef123456")
+    control = types.SimpleNamespace(check_cancel=lambda: None)
+    stations = types.SimpleNamespace(notes=notes)
+    free = threading.Thread(target=lambda: (lock.acquire(), time.sleep(0.8), lock.release()))
+    free.start()
+    time.sleep(0.2)
+    Runner._take_the_card(me, job, control, stations)
+    lock.release()
+    free.join()
+    assert notes and "Waited" in notes[0]
+    notes.clear()
+    Runner._take_the_card(me, job, control, stations)                      # nothing holds it: nothing to say
+    lock.release()
+    assert notes == []
+    stopped = types.SimpleNamespace(check_cancel=lambda: (_ for _ in ()).throw(Cancelled()))
+    holder = threading.Thread(target=lambda: (lock.acquire(), time.sleep(1.2), lock.release()))
+    holder.start()
+    time.sleep(0.2)
+    import pytest
+    with pytest.raises(Cancelled):
+        Runner._take_the_card(me, job, stopped, stations)
+    holder.join()

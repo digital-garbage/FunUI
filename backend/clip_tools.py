@@ -236,6 +236,9 @@ def make_model(path, device, interrupted=lambda: None):
     return run
 
 
+TOOL_ROOM = 10 << 30                # card room a clip tool (RTX upscale or frame generation) is given before it starts
+
+
 class Tools:
     """The tool jobs of this server: started with a clip asset, polled, stopped, their result an asset."""
 
@@ -321,6 +324,7 @@ class Tools:
             try:
                 try:
                     runner.memory.release_all()
+                    runner.memory.room_for_outside(TOOL_ROOM)          # a part that has the card as its home gives it up only if the tool would not fit beside it
                 except Exception:  # noqa: BLE001 -- freeing is a courtesy; the tool still runs
                     log.warning("could not free the card before a clip tool", exc_info=True)
                 yield
