@@ -445,6 +445,17 @@ def _pdd_head(head, h, grid, start, stop):
                     brows[0] + torch.einsum("n,no->o", w[first - start:], brows[first:stop]))
 
 
+def _keep_of(blk, n):
+    """The block's codec-pruning mask as a flat bool vector over its `n` rows (token frame, row, column), or None when every row stays."""
+    keep = blk.get("keep")
+    if keep is None:
+        return None
+    keep = torch.as_tensor(keep).reshape(-1).bool().cpu()
+    if keep.numel() != n:
+        raise ValueError(f"the codec pruning mask of a reference has {keep.numel()} tokens, its picture has {n}")
+    return None if bool(keep.all()) else keep
+
+
 class PackedLayout:
     """Static packed-sequence structure for one shape/conditioning signature."""
 
@@ -492,6 +503,7 @@ class PackedLayout:
                     audio_update.append(torch.zeros(rt * 2, dtype=torch.bool))
                     row += rt * 2
 
+        self.ref_start = self.ref_end = row    # the rows of the references: the CodecOPSD LoRA acts on these only
         if refs:
             cursor = float(text_len)
             for blk in refs:
@@ -502,6 +514,9 @@ class PackedLayout:
                     g = torch.empty(n, 3, dtype=torch.float64)
                     g[:, 0] = cursor
                     g[:, 1:] = r_frame
+                    keep = _keep_of(blk, n)
+                    if keep is not None:               # codec pruning: the dropped rows are left out, the kept ones keep their places
+                        g, n = g[keep], int(keep.sum())
                     segments.append(("ref_img", n))
                     pos.append(g)
                     img_pos.append(torch.arange(row, row + n))
@@ -529,13 +544,18 @@ class PackedLayout:
                         audio_update.append(torch.zeros(rt * 2, dtype=torch.bool))
                         row += rt * 2
                     n = vt * r_frame.shape[0]
+                    grid = _video_grid(vt, r_frame, cursor)
+                    keep = _keep_of(blk, n)
+                    if keep is not None:
+                        grid, n = grid[keep], int(keep.sum())
                     segments.append(("ref_img", n))
-                    pos.append(_video_grid(vt, r_frame, cursor))
+                    pos.append(grid)
                     img_pos.append(torch.arange(row, row + n))
                     img_update.append(torch.zeros(n, dtype=torch.bool))
                     row += n
                     cursor += max(float(rt), sum(_video_t_spans(vt)))
 
+        self.ref_end = row
         # target audio (none for the image model) then target video, always last; `shift` pixel frames later on the timeline when a
         # streamed chunk is placed after the finished ones (Mix Forcing), which then sit at keyframe indices from 0 up to it
         cursor += FRAME_RESCALE * float(shift)
@@ -583,6 +603,9 @@ def make_payload(keyframes=None, refs=None, text_token_tags=None, seed=0, audio_
         payload["refs"] = refs
     # condition latents in packed-layout order: keyframes, then references
     payload["cond_video_latents"] = [kf["latent"] for kf in keyframes if kf.get("latent") is not None] + [r["latent"] for r in refs_ if "latent" in r]
+    kept = [None for kf in keyframes if kf.get("latent") is not None] + [r.get("keep") for r in refs_ if "latent" in r]
+    if any(k is not None for k in kept):
+        payload["cond_video_keep"] = kept                  # codec pruning: which rows of each condition stay
     payload["cond_audio_latents"] = [kf["audio_latent"] for kf in keyframes if kf.get("audio_latent") is not None] + [r["audio_latent"] for r in refs_ if r.get("audio_latent") is not None]
     if visual_cond_noise_aug is not None:
         payload["visual_cond_noise_aug"] = visual_cond_noise_aug
@@ -664,15 +687,19 @@ class MiniMaxH3Model(nn.Module):
         half = torch.cat((t_f, h_f, w_f), dim=-1)
         return torch.cat((half, half), dim=-1)
 
-    def _cond_rows(self, latents, pack, aug, seed, device):
-        # condition latents -> rows, with condition noise augmentation (every condition restarts the same RNG stream)
+    def _cond_rows(self, latents, pack, aug, seed, device, keeps=None):
+        # condition latents -> rows, with condition noise augmentation (every condition restarts the same RNG stream);
+        # `keeps`: per latent a bool mask of the rows that stay (codec pruning), applied after the noise so the kept rows get the noise they would have had
         rows = []
-        for z in latents:
+        for i, z in enumerate(latents):
             r = pack(z.to(torch.float32))
             if aug < 1.0:
                 gen = torch.Generator("cpu").manual_seed(seed)
                 noise = torch.randn(r.shape, generator=gen, dtype=torch.float32)
                 r = aug * r + (1.0 - aug) * noise.to(r.device)
+            keep = keeps[i] if keeps and i < len(keeps) else None
+            if keep is not None:
+                r = r[torch.as_tensor(keep).reshape(-1).bool().to(r.device)]
             rows.append(r.to(device))
         return torch.cat(rows, dim=0) if rows else None
 
@@ -684,7 +711,7 @@ class MiniMaxH3Model(nn.Module):
         video_rows = patchify_video(video_x.to(torch.float32), self.patch_size)
         cond_video_rows = self._cond_rows(
             payload.get("cond_video_latents", []), lambda z: patchify_video(z, self.patch_size),
-            payload.get("visual_cond_noise_aug", VISUAL_COND_TIMESTEP), int(payload.get("seed", 0)), device)
+            payload.get("visual_cond_noise_aug", VISUAL_COND_TIMESTEP), int(payload.get("seed", 0)), device, keeps=payload.get("cond_video_keep"))
 
         all_video_rows = video_rows
         if cond_video_rows is not None:
@@ -798,6 +825,9 @@ class MiniMaxH3Model(nn.Module):
             layout = PackedLayout(text_len, latent_t, lat_h, lat_w, audio_t,
                                   keyframes=payload.get("keyframes"), refs=payload.get("refs"), shift=payload.get("target_shift", 0))
             payload["layout"] = layout                     # kept for the next call, and for hooks that need to know which rows are the picture
+        holder = getattr(self, "ref_rows", None)
+        if holder is not None:                             # the CodecOPSD LoRA acts on the reference rows only
+            holder.start, holder.end = layout.ref_start, layout.ref_end
         self.layout_now = layout                           # the rows of the call that is running, for layer hooks that treat parts of the stream alike (SparkStreamer's roles)
 
         t_v = float(1.0 - sigma_v)
