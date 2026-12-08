@@ -31,6 +31,7 @@ export default [
   "./features/tour/index.js",
   "./features/wheel/index.js",
   "./features/status/index.js",
+  "./features/stats/index.js",
   "./features/audio/index.js",
   "./features/audio/tracks.js",
   "./features/imports/index.js",

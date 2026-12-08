@@ -664,6 +664,7 @@ def _run(manifest, ctx) -> dict:
     pictures_in = _pictures(manifest, ctx, width, height)
     prepared = {"prompt": manifest["inputs"]["prompt"], "seconds": frames_out / FPS, "frames": frames_out, "fps": FPS, "width": width, "height": height,
                 "media": (manifest.get("inputs") or {}).get("media") or {}}                 # the prompt enhancer may rewrite it here
+    _say(ctx, "preparing the prompt and pictures (the prompt enhancer works here)")
     ctx.join("prepare", model=model, values=prepared)
     _say(ctx, "encoding the prompt" + (f" with {len(pictures_in)} picture(s)" if pictures_in else ""))
     markup, spoken = None, prepared["prompt"]
@@ -750,6 +751,7 @@ def _run(manifest, ctx) -> dict:
 
     sample_values = {"streaming": None, "stages": None, "noise_edit": None, "seed_search": None, "stepper_wrap": None, "sampling": own_flow, "negative": negative, "options": prepared.get("options"), "placed": prepared.get("placed"),
                      "text_tags": getattr(cond, "token_tags", None), "prompt": getattr(cond, "embeds", None)}       # Two stages may hand its plan here; the prompt is read-only
+    _say(ctx, "setting up the run's modules (attention, adapters, schedule)")
     ctx.join("sample", model=model, values=sample_values)
     sigmas = hooks.schedule(base_sigmas)                              # the modules that bend the schedule have registered by now
     hooks.state.steps = len(sigmas) - 1
@@ -785,6 +787,7 @@ def _run(manifest, ctx) -> dict:
             tokens = lambda rs: sum(int(r["latent_h"]) * int(r["latent_w"]) for r in rs if r["kind"] == "image")
             ctx.note("MiniMax H3", f"reference pictures at the first stage's size: {len(small)} picture(s), {tokens(refs_first)} picture positions a frame "
                                    f"instead of {tokens(refs)} at the full size")
+    _say(ctx, "placing the weights" + _host("host memory"))
     state = model.__dict__.setdefault("merge_state", {})              # what an earlier run left folded into the weights (kept on the model)
     settle = False
     if hasattr(model, "denoiser") and names["h3.dit"] in ctx.memory.parts:
