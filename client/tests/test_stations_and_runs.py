@@ -732,3 +732,33 @@ def test_a_taste_key_set_in_engine_settings_is_the_key_the_run_teaches():
     slots[1]["inputs"]["key"] = "style"
     assert stations.taste_of(slots)["key"] == "style", "the Sampler's own field still wins when it is filled"
     assert stations.taste_of([slots[1]]) == {"key": "style", "freeze": False}
+
+
+def test_big_learned_goes_once_by_content():
+    import hashlib
+    import json
+    from client import runs as runs_mod
+
+    class Conn:
+        def __init__(self):
+            self.held, self.sent = set(), 0
+
+        def has(self, sha):
+            return sha in self.held, 0
+
+        def upload(self, path, sha):
+            assert hashlib.sha256(path.read_bytes()).hexdigest() == sha
+            self.held.add(sha)
+            self.sent += 1
+
+    conn = Conn()
+    bank = {"neg": ["x" * (runs_mod.BIG_LEARNED + 1)], "pos": []}
+    made = []
+    for _ in range(2):
+        manifest = {"learned": {"echoshift": {"bank": json.loads(json.dumps(bank))}, "small": {"v": [1]}}}
+        runs_mod.Runs._send_learned(conn, manifest)
+        made.append(manifest)
+    assert conn.sent == 1
+    assert made[0]["learned"]["echoshift"]["bank"] == made[1]["learned"]["echoshift"]["bank"]
+    assert set(made[0]["learned"]["echoshift"]["bank"]) == {"asset"}
+    assert made[0]["learned"]["small"] == {"v": [1]}

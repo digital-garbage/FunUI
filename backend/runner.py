@@ -179,6 +179,23 @@ class Runner:
             return torch.float32           # the CPU path stays in float32 (half precision there is slow and lossy)
         return PRECISIONS.get((manifest.get("providers") or {}).get("precision", "bf16"), torch.bfloat16)
 
+    def _open_learned(self, manifest: dict) -> dict:
+        """Big things the client drew from its ratings arrive as files named by content ({"asset": sha}); read them back in."""
+        import json
+        learned = manifest.get("learned") or {}
+        if not any(isinstance(v, dict) and set(v) == {"asset"} for got in learned.values() for v in got.values()):
+            return manifest
+        opened = {}
+        for module, got in learned.items():
+            opened[module] = {}
+            for key, value in got.items():
+                if isinstance(value, dict) and set(value) == {"asset"}:
+                    if not self.assets.has(value["asset"]):
+                        raise JobFailed("The clips this run was sent with are no longer on the backend. Send the run again.", stage="load")
+                    value = json.loads(self.assets.path(value["asset"]).read_bytes())
+                opened[module][key] = value
+        return {**manifest, "learned": opened}
+
     def missing_assets(self, manifest) -> List[str]:
         out = []
         for items in (manifest.get("inputs", {}).get("media") or {}).values():
@@ -218,7 +235,7 @@ class Runner:
         if family not in self.families:
             raise JobFailed(f"This server cannot run the model family {family!r}.", stage="load")
         try:
-            stations = Stations(manifest, self.modules)
+            stations = Stations(self._open_learned(manifest), self.modules)
         except LookupError as exc:
             module, station = exc.args
             raise JobFailed(f"The module {module} is not on this server.", stage=station, module=module) from None
