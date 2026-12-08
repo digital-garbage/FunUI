@@ -715,3 +715,20 @@ def test_a_surprise_in_bringing_a_result_back_does_not_stop_the_follower(tmp_pat
     finally:
         r.close()
     assert done["state"] == "done" and done["outputs"]["images"]
+
+
+def test_the_taste_key_is_a_setting_of_the_local_taste_module_so_a_saved_key_is_kept_and_shown():
+    listed = stations.ui_manifest({}, local=("taste", "render"))["modules"]
+    taste = next(m for m in listed if m["id"] == "taste")
+    assert set(taste["settings"]) == {"key", "freeze"} and taste["category"] == "system"
+    assert next(m for m in listed if m["id"] == "render")["settings"] == {}
+
+
+def test_a_taste_key_set_in_engine_settings_is_the_key_the_run_teaches():
+    import json
+    slots = [{"id": "settings", "node": stations.SETTINGS, "inputs": {"settings": json.dumps({"taste": {"key": "default", "freeze": True}})}},
+             {"id": "taste", "node": stations.TASTE, "inputs": {"key": "", "freeze": False}}]
+    assert stations.taste_of(slots) == {"key": "default", "freeze": True}
+    slots[1]["inputs"]["key"] = "style"
+    assert stations.taste_of(slots)["key"] == "style", "the Sampler's own field still wins when it is filled"
+    assert stations.taste_of([slots[1]]) == {"key": "style", "freeze": False}
