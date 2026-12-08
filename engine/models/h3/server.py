@@ -158,27 +158,47 @@ def fp8_rot_denoiser(denoiser, device=None, draft: bool = False, rotate: bool = 
             + (f". Speed of {speeds}" if speeds else ""))
 
 
-def int8_denoiser(denoiser, device=None) -> str:
+def finish_lazy(denoiser, device, part=None) -> int:
+    """Layers still waiting for their changes become int8 now (from the file's weight, nothing to fold in), and the part's home copies and size
+    are taken again from what the layers hold now. -> how many were made."""
+    from backend.quant import LazyInt8Linear
+    from backend.memory import _home_copies, size_of
+    made, sourced = 0, False
+    for layer in list(denoiser.modules()):
+        if isinstance(layer, LazyInt8Linear):
+            layer.become((), device)
+            made += 1
+        sourced = sourced or getattr(layer, "_source", None) is not None
+    if part is not None and (made or sourced):
+        part.home_tensors, part.bytes = _home_copies(part.module), size_of(part.module)
+    return made
+
+
+def int8_denoiser(denoiser, device=None, lazy=False) -> str:
     """The attention and MLP projections of every block as int8 with rotation (the layout Comfy-Org ships H3 in); the timestep
     modulation, embeddings, output layers and the text refiner stay as they are."""
     from backend.quant import to_int8_rot
     names = [f"blocks.{i}.{part}" for i in range(len(denoiser.blocks)) for part in ("attn.qkv_proj", "attn.out_proj", "mlp.fc1", "mlp.fc2")]
-    done, left = to_int8_rot(denoiser, names, 256, device=device)
+    done, left = to_int8_rot(denoiser, names, 256, device=device, lazy=lazy)
     if not done:
         return "int8: nothing to convert (the file is already quantized); loaded as stored"
     return f"int8: {done} layers stored as int8 with rotation" + (f"; {left} left as they were (already quantized, or width not a multiple of 256)" if left else "")
 
 
-def int8_fp4_denoiser(denoiser, device=None) -> str:
+def int8_fp4_denoiser(denoiser, device=None, lazy=False) -> str:
     """int8 everywhere (as the int8 option), and the middle blocks also hold a plain fp4 copy (no rotation, no helper part) that serves only
     the small first stage of Two stages: the full-size steps stay exactly the int8 ones."""
     from backend.quant import Int8RotLinear
-    first = int8_denoiser(denoiser, device)
+    from backend.quant import LazyInt8Linear
+    first = int8_denoiser(denoiser, device, lazy)
     count, done = len(denoiser.blocks), 0
     for i in range(MX_KEEP_FIRST, count - MX_KEEP_LAST):
         for part in ("attn.qkv_proj", "attn.out_proj", "mlp.fc1", "mlp.fc2"):
             layer = denoiser.get_submodule(f"blocks.{i}.{part}")
-            if isinstance(layer, Int8RotLinear) and layer.in_features % 16 == 0:
+            if isinstance(layer, LazyInt8Linear) and layer.in_features % 16 == 0:
+                layer.draft_wanted = True                      # made with the weight, once the changes are known
+                done += 1
+            elif isinstance(layer, Int8RotLinear) and layer.in_features % 16 == 0:
                 layer.add_fp4_draft(device)
                 done += 1
     denoiser.fp4_draft = bool(done)
@@ -197,8 +217,8 @@ class H3:
         self.tokenizer = H3Tokenizer()
         self.denoiser = load_denoiser(files["denoiser"], dtype)
         self.weights_note = (mxfp8_denoiser(self.denoiser, device) if weights == "mxfp8"
-                             else int8_denoiser(self.denoiser, device) if weights == "int8"
-                             else int8_fp4_denoiser(self.denoiser, device) if weights == "int8_fp4"
+                             else int8_denoiser(self.denoiser, device, lazy=True) if weights == "int8"
+                             else int8_fp4_denoiser(self.denoiser, device, lazy=True) if weights == "int8_fp4"
                              else fp8_denoiser(self.denoiser) if weights == "fp8"
                              else fp8_rot_denoiser(self.denoiser, device, draft=weights == "fp8_rot_fp4") if weights.startswith("fp8_rot")
                              else fp8_rot_denoiser(self.denoiser, device, rotate=False) if weights == "fp8_fast" else "")
@@ -752,6 +772,10 @@ def _run(manifest, ctx) -> dict:
             _say(ctx, f"LoRA merged into {folded} layers in {time.perf_counter() - began:.1f} s{_host('host memory')}")
     else:
         hooks.merge_restore(state)                                   # a run without a merge starts from the files' weights
+    began = time.perf_counter()
+    lazy = finish_lazy(model.denoiser, ctx.device, ctx.memory.parts.get(names["h3.dit"])) if hasattr(model, "denoiser") else 0
+    if lazy:
+        _say(ctx, f"{lazy} layers made int8 from the file's weights in {time.perf_counter() - began:.1f} s{_host('host memory')}")
     if streaming is not None:
         from . import stream
         return stream.run(stream.Env(
