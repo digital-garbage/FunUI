@@ -385,6 +385,18 @@ class Memory:
         if self.device.type == "cuda":
             torch.cuda.empty_cache()
 
+    def room_for_outside(self, needed: int) -> None:
+        """Someone outside the manager (a clip tool) needs `needed` bytes of the card: settled parts go back to the host, least recently used first,
+        only while the room is still short."""
+        free = self.free_bytes(self.device)
+        if free is None:
+            return
+        for part in sorted((p for p in self.parts.values() if p.settled and not p.users), key=lambda p: p.last_used):
+            if free - self.reserve >= needed:
+                break
+            self.unsettle(part)
+            free = self.free_bytes(self.device)
+
     def _total_bytes(self, device: torch.device) -> int:
         return torch.cuda.get_device_properties(device).total_memory
 

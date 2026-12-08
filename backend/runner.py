@@ -11,6 +11,7 @@ import logging
 import os
 import pkgutil
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List
 
@@ -198,6 +199,19 @@ class Runner:
                 if older and older not in kept:
                     self.assets.discard(older)
 
+    def _take_the_card(self, job, control, stations) -> None:
+        """Take the card's turn (the caller then holds it once more with its own `with`, and gives this one back). When another run or a clip tool
+        (upscale, interpolation) holds it, say so in the log and on the run's notes, and wait in short turns so Stop still works."""
+        if self.exclusive.acquire(blocking=False):
+            return
+        waited = time.monotonic()
+        log.info("job %s: waiting for the card, which another run or a clip tool (upscale, interpolation) is using", job.id[:8])
+        while not self.exclusive.acquire(timeout=0.5):
+            control.check_cancel()
+        took = time.monotonic() - waited
+        stations.notes.append(f"Waited {took:.0f} s for the card, which another run or a clip tool was using.")
+        log.info("job %s: the card is free after %.0f s", job.id[:8], took)
+
     def _call(self, job: Job, control: RunControl) -> Dict[str, List[str]]:
         manifest = job.manifest
         family = manifest["model"]["family"]
@@ -222,7 +236,9 @@ class Runner:
         asked = (manifest.get("providers") or {}).get("attention") or "sdpa"
         hooks.state.attention = asked if asked in attention.available(self.device) else "sdpa"
         try:
+            self._take_the_card(job, control, stations)
             with self.exclusive, torch.inference_mode():
+                self.exclusive.release()                              # the turn taken above; the with-block holds its own
                 self.memory.new_job()                  # inside the lock: a queued job must not reset the report of a training run that holds the card
                 try:
                     results = model_server.run(manifest, ctx)

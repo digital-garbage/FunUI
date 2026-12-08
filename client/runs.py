@@ -35,11 +35,16 @@ class Runs:
         if session is None:
             raise RuntimeError("No backend is connected.")
         from . import learning
+        began = time.perf_counter()
         manifest, pending, notes = learning.prepare(manifest, self.titles())
         _log_notes(notes)
+        prepared = time.perf_counter()
         self._send_media(session.conn, manifest)
+        sent = time.perf_counter()
         answer = session.conn.submit(manifest)
         job = answer["job"]
+        _log_notes([f"Run: handed to the backend in {time.perf_counter() - began:.1f} s ({prepared - began:.1f} s preparing on this computer, "
+                    f"{sent - prepared:.1f} s sending pictures and clips, {time.perf_counter() - sent:.1f} s for the backend to accept)"])
         with self.lock:
             self.jobs[job["id"]] = {"client": client_id, "extra": dict(extra or {}), "seen": job, "outputs": None,
                                     "learning": pending}
