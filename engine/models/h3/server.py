@@ -158,6 +158,26 @@ def fp8_rot_denoiser(denoiser, device=None, draft: bool = False, rotate: bool = 
             + (f". Speed of {speeds}" if speeds else ""))
 
 
+SETTLE_HEADROOM = 16 << 30            # left on the card for the other parts' work (the decoders) when the denoiser makes the card its home
+
+
+def finished_bytes(denoiser) -> int:
+    """What the denoiser holds once its layers are int8 (and their fp4 copies, where asked for): the size to fit on the card."""
+    from backend.quant import LazyInt8Linear
+    total = 0
+    for m in denoiser.modules():
+        if isinstance(m, LazyInt8Linear):
+            n = m.out_features * m.in_features
+            total += n + m.out_features * 4 + (n * 9 // 16 if m.__dict__.get("draft_wanted") else 0)
+            if m.bias is not None:
+                total += m.bias.numel() * m.bias.element_size()
+            continue
+        for t in list(m._parameters.values()) + list(m._buffers.values()):
+            if t is not None:
+                total += t.numel() * t.element_size()
+    return total
+
+
 def finish_lazy(denoiser, device, part=None) -> int:
     """Layers still waiting for their changes become int8 now (from the file's weight, nothing to fold in), and the part's home copies and size
     are taken again from what the layers hold now. -> how many were made."""
@@ -759,6 +779,15 @@ def _run(manifest, ctx) -> dict:
             ctx.note("MiniMax H3", f"reference pictures at the first stage's size: {len(small)} picture(s), {tokens(refs_first)} picture positions a frame "
                                    f"instead of {tokens(refs)} at the full size")
     state = model.__dict__.setdefault("merge_state", {})              # what an earlier run left folded into the weights (kept on the model)
+    settle = False
+    if hasattr(model, "denoiser") and names["h3.dit"] in ctx.memory.parts:
+        dit = ctx.memory.parts[names["h3.dit"]]
+        settle = dit.settled or ctx.memory.can_settle(names["h3.dit"], finished_bytes(model.denoiser), SETTLE_HEADROOM, denoise_working(shapes))
+        if settle:                                                    # each block is made on the card and stays there: no copy in host memory
+            from backend.quant import Int8RotLinear, LazyInt8Linear
+            for layer in model.denoiser.modules():
+                if isinstance(layer, (LazyInt8Linear, Int8RotLinear)):
+                    layer.store_on = ctx.device
     if hooks.merges:
         part = ctx.memory.parts[names["h3.dit"]]
         kept = state.get("key") == tuple(sorted(set(hooks.merge_key))) and bool(state.get("layers"))
@@ -776,6 +805,9 @@ def _run(manifest, ctx) -> dict:
     lazy = finish_lazy(model.denoiser, ctx.device, ctx.memory.parts.get(names["h3.dit"])) if hasattr(model, "denoiser") else 0
     if lazy:
         _say(ctx, f"{lazy} layers made int8 from the file's weights in {time.perf_counter() - began:.1f} s{_host('host memory')}")
+    if settle:
+        ctx.memory.settle(names["h3.dit"])
+        _say(ctx, f"the denoiser lives on the card ({ctx.memory.parts[names['h3.dit']].bytes / 2**30:.0f} GiB), with no copy in host memory{_host('host memory')}")
     if streaming is not None:
         from . import stream
         return stream.run(stream.Env(
