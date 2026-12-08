@@ -16,6 +16,7 @@ from .connection import ServerError
 EXT = {"picture": ".png", "video": ".mp4", "audio": ".wav"}
 LIVE = ("queued", "running")
 POLL = 1.0
+BIG_LEARNED = 1 << 20          # bytes: what a module drew from the ratings beyond this travels as a file the backend keeps
 
 
 class Runs:
@@ -40,6 +41,7 @@ class Runs:
         _log_notes(notes)
         prepared = time.perf_counter()
         self._send_media(session.conn, manifest)
+        self._send_learned(session.conn, manifest)
         sent = time.perf_counter()
         answer = session.conn.submit(manifest)
         job = answer["job"]
@@ -50,6 +52,29 @@ class Runs:
                                     "learning": pending}
         self._say(job["id"])
         return job["id"]
+
+    @staticmethod
+    def _send_learned(conn, manifest: dict) -> None:
+        """What a module drew from the ratings, when it is big (EchoShift's clips), goes to the backend once as a file named by its content.
+        A run whose clips did not change since the last one sends only the name."""
+        import hashlib
+        import json
+        import tempfile
+        from pathlib import Path
+        for got in (manifest.get("learned") or {}).values():
+            for key, value in list(got.items()):
+                if not isinstance(value, (dict, list)):
+                    continue
+                data = json.dumps(value, separators=(",", ":"), sort_keys=True).encode("utf-8")
+                if len(data) < BIG_LEARNED:
+                    continue
+                sha = hashlib.sha256(data).hexdigest()
+                if not conn.has(sha)[0]:
+                    with tempfile.TemporaryDirectory() as folder:
+                        path = Path(folder) / "learned"
+                        path.write_bytes(data)
+                        conn.upload(path, sha)
+                got[key] = {"asset": sha}
 
     @staticmethod
     def _send_media(conn, manifest: dict) -> None:
