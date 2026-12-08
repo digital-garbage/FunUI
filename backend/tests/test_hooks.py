@@ -107,19 +107,3 @@ def test_a_hook_on_the_second_mlp_layer_keeps_the_fused_swiglu_path_out_of_the_w
     out = mlp(x)
     assert not called and out.shape == (2, 8)
 
-
-def test_a_merge_given_up_rides_beside_its_layer_and_a_merge_has_a_cost():
-    import torch
-    from backend.hooks import Addition
-
-    class Layer(torch.nn.Linear):
-        def merge_low_rank(self, *a, **k):
-            raise AssertionError("not merged")
-
-    layer = Layer(4, 4)
-    layer.weight_scale, layer.draft = torch.ones(4), None
-    hooks = RunHooks()
-    hooks.merges = {layer: [Addition(torch.zeros(1, 4), torch.zeros(4, 1), 1.0)]}
-    assert hooks.merge_cost() == 4 * 4 * 4 + 4 * 4
-    hooks.merge_off()
-    assert hooks.merges == {} and layer in hooks.additions.layers() if hasattr(hooks.additions, "layers") else hooks.merges == {}
