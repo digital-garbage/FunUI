@@ -188,3 +188,27 @@ def test_fastvideo_h3_names_from_the_mix_forcing_lora_reach_the_native_layers():
     assert sorted(p.rows for c, n, p in m.found if n == "blocks.0.attn.qkv_proj") == [(0, 8), (8, 8), (16, 8)]
     fc1 = next(p for c, n, p in m.found if n == "blocks.0.mlp.fc1")
     assert torch.equal(fc1.up, torch.cat((up[16:], up[:16])))
+
+
+def test_a_codec_opsd_file_acts_on_the_reference_rows_only(tmp_path):
+    """A file noted gazer = codec: its addition touches the rows the model names (the references) and no others, is never merged, and takes its alpha from the notes."""
+    from safetensors.torch import save_file
+    up, down = pair(8, 8, rank=4)
+    save_file({"blocks.0.attn.out_proj.lora_B.weight": up.contiguous(), "blocks.0.attn.out_proj.lora_A.weight": down.contiguous()},
+              str(tmp_path / "codec.safetensors"), metadata={"gazer": "codec", "lora_alpha": "2"})
+    ctx = type("C", (), {"model_file": staticmethod(lambda sha: tmp_path / "codec.safetensors")})()
+    model, hooks = FakeModel(), RunHooks()
+    run = ModuleRun("lora", {"count": 1, "file_1": "a" * 64, "merge": True}, hooks, ctx, model=model)
+    lora_server.load(run)
+    assert "acts on the reference tokens only" in run.notes[0]
+    layer = model.dit.blocks[0].attn.out_proj
+    x = torch.randn(1, 6, 8)
+    plain = layer(x)
+    span = model.dit.ref_rows
+    assert layer(x).equal(plain)                                   # no rows named for this call: nothing added
+    span.start, span.end = 2, 5
+    got = layer(x)
+    assert got[:, :2].equal(plain[:, :2]) and got[:, 5:].equal(plain[:, 5:])
+    expect = plain[:, 2:5] + 0.5 * torch.nn.functional.linear(torch.nn.functional.linear(x[:, 2:5], down), up)   # alpha 2 over rank 4
+    assert torch.allclose(got[:, 2:5], expect, atol=1e-5)
+    hooks.close()

@@ -195,6 +195,7 @@ class Addition:
     scale: float
     rows: Optional[tuple] = None           # (start, length)
     stage: Optional[int] = None            # None: always. 1 or 2: only while that stage of Two stages runs
+    seq: Any = None                        # a holder with .start and .end: acts on those rows of the sequence only (the CodecOPSD LoRA: the reference rows)
     cache: Dict[Any, tuple] = field(default_factory=dict)
 
     def tensors(self, like: torch.Tensor):
@@ -205,6 +206,13 @@ class Addition:
             self.cache.clear()                 # one copy per run: the device or dtype a layer works in does not change
             self.cache[key] = got
         return got
+
+
+class RowSpan:
+    """The rows of the sequence a row-limited addition acts on, set by the model for each call (start None: none this call)."""
+
+    def __init__(self):
+        self.start = self.end = None
 
 
 class WeightAdditions:
@@ -264,6 +272,14 @@ def _make_hook(layer, additions: List[Addition], owner=None):
                 out = a.apply(x, out, layer.bias) if getattr(a, "needs_bias", False) else a.apply(x, out)
                 continue
             down, up = a.tensors(x if x.is_floating_point() else out)
+            if getattr(a, "seq", None) is not None:             # only the rows the holder names; none named (no references this call): nothing to add
+                start, end = a.seq.start, a.seq.end
+                if start is None or end is None or end <= start or x.dim() != 3 or start >= x.shape[1]:
+                    continue
+                h = torch.nn.functional.linear(torch.nn.functional.linear(x[:, start:end].to(down.dtype), down), up).to(out.dtype)
+                out = out.clone() if out.requires_grad else out
+                out[:, start:end] += h
+                continue
             xin = x.to(down.dtype)
             if conv:
                 dims = down.dim() - 2

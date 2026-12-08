@@ -719,6 +719,9 @@ def _run(manifest, ctx) -> dict:
         from . import references
         has_video = any(b["kind"] in ("image", "video") for b in ref_plan["blocks"])
         has_sound = any(b.get("sound") is not None for b in ref_plan["blocks"])
+        pruning = prepared.get("ref_prune")
+        if pruning:
+            pruning["start"](ref_plan["blocks"])                   # Codec pruning: the masks are made on the CPU while the card encodes the same references
         with contextlib.ExitStack() as held_vaes:
             if has_video:
                 held_vaes.enter_context(ctx.memory.use(names["h3.vae"]))
@@ -727,6 +730,8 @@ def _run(manifest, ctx) -> dict:
             refs = references.encode_blocks(ref_plan["blocks"], (lambda f: model.encode_video_frames(f, ctx.device)) if has_video else None,
                                             (lambda w: model.encode_sound(w, ctx.device)) if has_sound else None)
         _say(ctx, f"{len(refs)} reference(s) encoded in {time.perf_counter() - ref_began:.1f} s")
+        if pruning:
+            ctx.note("Codec pruning", _pruned_note(refs))
     frames, shapes = latent_shapes(width, height, length)
     steps = settings["steps"]
     own_flow = None
@@ -780,6 +785,8 @@ def _run(manifest, ctx) -> dict:
         if ratio < 1.0:
             from . import references
             small_blocks = references.shrink_blocks(ref_plan["blocks"], ratio)
+            if prepared.get("ref_prune"):
+                prepared["ref_prune"]["start"](small_blocks)              # the small pictures are pruned at their own size
             with ctx.memory.use(names["h3.vae"]):
                 small = references.encode_blocks(small_blocks, lambda f: model.encode_video_frames(f, ctx.device), None)
             it = iter(small)
@@ -878,6 +885,22 @@ def _pictures(manifest, ctx, width: int, height: int) -> list:
         for item in (media.get(role) or [])[:1]:
             out.append({"index": index, "image": pictures.load(ctx.assets.path(item["sha256"]), width, height, stretch=True)})
     return out
+
+
+def _pruned_note(refs) -> str:
+    """What Codec pruning left of the references: kept of all tokens, per reference."""
+    parts, kept, total = [], 0, 0
+    for i, r in enumerate(refs, 1):
+        if r["kind"] not in ("image", "video", "video_audio"):
+            continue
+        n = int(r["latent"].shape[2]) * (int(r["latent_h"]) // 2) * (int(r["latent_w"]) // 2)
+        k = int(r["keep"].sum()) if r.get("keep") is not None else n
+        kept, total = kept + k, total + n
+        parts.append(f"{'picture' if r['kind'] == 'image' else 'clip'} {i}: {k} of {n}")
+    if not total:
+        return "there is no reference picture or clip to prune"
+    return (f"kept {kept} of {total} reference tokens ({100 * kept / total:.0f}%): " + ", ".join(parts)
+            + ". The text encoder still reads every reference token; the paper's LoRA was trained with some of them left out there too.")
 
 
 def _reference_plan(manifest, ctx, width: int, height: int, frames_out: int) -> dict:
