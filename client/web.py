@@ -566,6 +566,17 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
         except Exception as exc:  # noqa: BLE001  the reason is the answer
             return web.json_response({"error": str(exc)}, status=502)
 
+    @table.get(P + "/api/stats")
+    async def _stats(_req):
+        """The menubar's live chip: what the machine the BACKEND runs on is doing now, asked of it."""
+        session = backend.session
+        if session is None or session.conn is None:
+            return web.json_response({"error": NO_BACKEND}, status=409)
+        try:
+            return web.json_response(await off(lambda: session.conn._json("GET", "/api/stats", timeout=5)))
+        except Exception as exc:  # noqa: BLE001  the chip hides itself when it gets no answer
+            return web.json_response({"error": str(exc)}, status=502)
+
     @table.get(P + "/api/readiness")
     async def _readiness(_req):
         """Ready to generate?: plain checks, asked of the connected backend."""

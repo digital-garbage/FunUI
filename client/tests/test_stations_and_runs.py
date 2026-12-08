@@ -762,3 +762,35 @@ def test_big_learned_goes_once_by_content():
     assert made[0]["learned"]["echoshift"]["bank"] == made[1]["learned"]["echoshift"]["bank"]
     assert set(made[0]["learned"]["echoshift"]["bank"]) == {"asset"}
     assert made[0]["learned"]["small"] == {"v": [1]}
+
+
+def test_the_live_stats_chip_is_answered_by_the_connected_backend():
+    import asyncio
+    import pathlib
+    import tempfile
+    from aiohttp.test_utils import TestClient, TestServer
+    from client import web as cw
+
+    class Conn:
+        base = "http://x"
+        def _json(self, method, path, *a, **k):
+            assert (method, path) == ("GET", "/api/stats")
+            return {"cpu": 12.0, "ram": {"used_gb": 3, "total_gb": 40}}
+    class S:
+        conn = Conn(); mode = "remote"
+        def close(self): pass
+
+    async def go(tmp):
+        backend = cw.Backend(tmp / "s", tmp / "i.json", finder=lambda *a, **k: type('F', (), {'session': None, 'how': '', 'tried': []})())
+        c = TestClient(TestServer(cw.build_app(backend)))
+        await c.start_server()
+        await asyncio.sleep(0.3)
+        try:
+            none = await c.get("/fun/api/stats")
+            backend.session = S()
+            got = await (await c.get("/fun/api/stats")).json()
+            return none.status, got
+        finally:
+            await c.close()
+    status, got = asyncio.run(go(pathlib.Path(tempfile.mkdtemp())))
+    assert status == 409 and got["cpu"] == 12.0
