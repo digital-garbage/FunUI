@@ -236,7 +236,7 @@ export default {
       if (key === drawn) return;          // progress ticks must not rebuild the buttons
       drawn = key;
       const why = blocked();
-      const working = busy || held || g.state().phase === QUEUED || g.state().phase === RUNNING;     // also a run this page did not start
+      const working = busy || held || jobsRunning() > 0 || g.state().phase === QUEUED || g.state().phase === RUNNING;     // also a run this page did not start; an Upscale or Interpolate holds the card too, so Generate stays on "Generating…" until it ends or is stopped
       const go = c.button.sm({ label: working ? "Generating…" : "▶ Generate", tone: "primary", disabled: working || Boolean(why) || !open, title: why || "Generate every scene on the timeline, except left-out scenes and video clips. An earlier render of a scene stays as a take.",
         onClick: () => runUnits(unitsOf(p.scenes)) });
       const one = c.button.sm({ label: picked > 1 ? `Selected (${picked})` : "Selected", disabled: working || Boolean(why) || !picked, title: why || "Generate only the picked scenes", onClick: () => runUnits(unitsOf(pickedScenes())) });

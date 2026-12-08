@@ -337,3 +337,22 @@ test("a project opened while the backend's queue is being asked about is not run
   await app.runner.units(["a"], 1);
   assert.equal(queued, 0);
 });
+
+test("Generate stays on Generating and unusable while an Upscale or Interpolate runs, and comes back when it ends", async () => {
+  const { waitJob } = await import("../../shell/renders.js");
+  const { host } = rig("idle");
+  const go = () => host.querySelector("button");
+  assert.match(go().textContent, /Generate/);
+  assert.equal(go().disabled, false);
+  let state = "running";
+  const job = waitJob(async () => ({ state, media: { filename: "up.mp4" } }), "job-1", () => new Promise((r) => setTimeout(r, 5)));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.match(go().textContent, /Generating/);
+  assert.equal(go().disabled, true);
+  state = "done";
+  await job;
+  await new Promise((r) => setTimeout(r, 20));
+  assert.match(go().textContent, /Generate/);
+  assert.doesNotMatch(go().textContent, /Generating/);
+  assert.equal(go().disabled, false);
+});
