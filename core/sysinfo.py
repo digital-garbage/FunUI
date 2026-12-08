@@ -214,3 +214,62 @@ def memory_line() -> str:
     except Exception:  # noqa: BLE001
         pass
     return "; ".join(parts) or "memory not readable here"
+
+
+# --- live numbers, polled by the app's menubar while it is open ---------------------------------------------------------------
+
+_CGROUP = (("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.current"),
+           ("/sys/fs/cgroup/memory/memory.limit_in_bytes", "/sys/fs/cgroup/memory/memory.usage_in_bytes"))
+_cpu_seen: dict = {}
+
+
+def _ram_now() -> dict:
+    """RAM against the limit this process really lives under: a container's own limit when it has one, else the machine's."""
+    for limit_file, used_file in _CGROUP:
+        try:
+            with open(limit_file) as lf, open(used_file) as uf:
+                raw = lf.read().strip()
+                used = int(uf.read().strip())
+            if raw.isdigit() and int(raw) < 1 << 50:
+                return {"used_gb": _bytes_gb(used), "total_gb": _bytes_gb(int(raw)), "of": "container"}
+        except (OSError, ValueError):
+            continue
+    mem = _memory()
+    if mem and "total_gb" in mem and "available_gb" in mem:
+        return {"used_gb": round(mem["total_gb"] - mem["available_gb"], 1), "total_gb": mem["total_gb"], "of": "machine"}
+    return {}
+
+
+def _gpu_now() -> dict:
+    """The card's load and memory: from NVML when it is there, else nvidia-smi. {} without a card."""
+    out = {}
+    try:
+        import torch
+        if torch.cuda.is_available():
+            free, total = torch.cuda.mem_get_info()
+            out = {"vram_used_gb": _bytes_gb(total - free), "vram_total_gb": _bytes_gb(total)}
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        import subprocess
+        got = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=5).stdout.strip().splitlines()[0].split(",")
+        out["util"] = int(got[0])
+        if "vram_total_gb" not in out:
+            out.update(vram_used_gb=round(int(got[1]) / 1024, 1), vram_total_gb=round(int(got[2]) / 1024, 1))
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+def live() -> dict:
+    """{"cpu": percent, "ram": {used_gb, total_gb, of}, "gpu": {util, vram_used_gb, vram_total_gb}}: what the machine is doing right now. Never raises."""
+    out = {}
+    try:
+        import psutil
+        out["cpu"] = round(psutil.cpu_percent(interval=None), 0)
+    except Exception:  # noqa: BLE001
+        pass
+    out["ram"] = _ram_now()
+    out["gpu"] = _gpu_now()
+    return out

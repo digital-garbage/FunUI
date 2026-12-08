@@ -379,6 +379,11 @@ class Server:
         from core import sysinfo
         return web.json_response(await asyncio.to_thread(sysinfo.collect))
 
+    async def stats(self, request):
+        """What the machine is doing right now (CPU, RAM against its limit, card load and memory), for the menubar's live chip."""
+        from core import sysinfo
+        return web.json_response(await asyncio.to_thread(sysinfo.live))
+
     async def readiness(self, request):
         """Real checks of this machine (ffmpeg and its encoders, torch and the GPU, packages, add-ons), run now."""
         from . import readiness
@@ -620,6 +625,7 @@ class Server:
         r.add_get("/api/health", self.health)
         r.add_get("/api/capabilities", self.capabilities)
         r.add_get("/api/system", self.system)
+        r.add_get("/api/stats", self.stats)
         r.add_get("/api/readiness", self.readiness)
         r.add_get("/api/log", self.log)
         from backend import modules as _modules

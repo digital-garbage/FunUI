@@ -89,6 +89,7 @@ export const api = {
   },
   describeNodes: (classes, fresh) => call("GET", `/api/nodes?classes=${encodeURIComponent(classes.join(","))}${fresh ? "&fresh=1" : ""}`),
   system: () => call("GET", "/api/system"),
+  stats: () => call("GET", "/api/stats"),
   storyMarkers: () => call("GET", "/api/story/markers"),
   saveStoryMarkers: (markers) => call("POST", "/api/story/markers", { markers }),
   storySplit: (text) => call("POST", "/api/story/split", { text }),
