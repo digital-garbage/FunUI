@@ -80,7 +80,7 @@ def load(run) -> None:
 
 def _addition(layer, pair, scale, stage=None) -> Addition:
     import torch
-    down, up = pair.down.float(), pair.up.float()
+    down, up = pair.down, pair.up                          # kept in the file's own precision: the layer's dtype is made on the card, and a merge works in float32 one layer at a time
     if isinstance(layer, torch.nn.modules.conv._ConvNd):
         dims = len(layer.kernel_size)
         if down.dim() == 2:

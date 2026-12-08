@@ -127,7 +127,7 @@ class RunHooks:
         kept = []
         for layer, items in pending.items():
             if room and hasattr(layer, "merge_low_rank"):
-                layer.merge_low_rank([(a.down, a.up * a.scale, a.rows) for a in items], device, keep=part is None)
+                layer.merge_low_rank([(a.down, a.up.float() * a.scale, a.rows) for a in items], device, keep=part is None)
                 (kept if state is not None else self.merged).append(layer)
                 done += 1
             else:
@@ -201,7 +201,7 @@ class Addition:
         key = (like.device, like.dtype)
         got = self.cache.get(key)
         if got is None:
-            got = (self.down.to(device=like.device, dtype=like.dtype), (self.up * self.scale).to(device=like.device, dtype=like.dtype))   # the strength is folded into `up` once, not multiplied into a full-size tensor each step
+            got = (self.down.to(device=like.device, dtype=like.dtype), (self.up.to(device=like.device).float() * self.scale).to(dtype=like.dtype))   # the strength is folded into `up` once, not multiplied into a full-size tensor each step
             self.cache.clear()                 # one copy per run: the device or dtype a layer works in does not change
             self.cache[key] = got
         return got
