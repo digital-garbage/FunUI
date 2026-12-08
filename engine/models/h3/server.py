@@ -713,6 +713,7 @@ def _run(manifest, ctx) -> dict:
                 keyframes.append({"index": p["index"] if p["index"] >= 0 else frames_out - 1, "latent": model.encode_picture(p["image"], ctx.device)})
 
     refs = []
+    ref_began = time.perf_counter()
     if ref_plan["blocks"]:
         from . import references
         has_video = any(b["kind"] in ("image", "video") for b in ref_plan["blocks"])
@@ -724,7 +725,7 @@ def _run(manifest, ctx) -> dict:
                 held_vaes.enter_context(ctx.memory.use(names["h3.audio"]))
             refs = references.encode_blocks(ref_plan["blocks"], (lambda f: model.encode_video_frames(f, ctx.device)) if has_video else None,
                                             (lambda w: model.encode_sound(w, ctx.device)) if has_sound else None)
-        _say(ctx, f"{len(refs)} reference(s) encoded")
+        _say(ctx, f"{len(refs)} reference(s) encoded in {time.perf_counter() - ref_began:.1f} s")
     frames, shapes = latent_shapes(width, height, length)
     steps = settings["steps"]
     own_flow = None
