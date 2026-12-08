@@ -28,6 +28,7 @@
 }
 .cx-check-input:focus-visible + .cx-check-face .cx-check-box { border-color: var(--accent); box-shadow: var(--focus-ring); }
 .cx-check-input:disabled + .cx-check-face .cx-check-box { opacity: var(--disabled-opacity); }
+.cx-toggle-input:disabled + .cx-check-face { opacity: var(--disabled-opacity); cursor: default; }
 
 /* The input sits alongside its label, not inside it -- see choice.js. The row
  * is the positioning context; the .cx-check-face label is what you click. */
