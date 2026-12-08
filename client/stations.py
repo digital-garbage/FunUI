@@ -50,6 +50,16 @@ def _spec_for_screens(spec: dict, caps: dict) -> dict:
     return out
 
 
+# Modules that live on this computer and still keep settings in the project: the key a run teaches is one of them.
+LOCAL_TITLES = {"taste": "Taste key"}
+LOCAL_CATEGORY = {"taste": "system"}
+LOCAL_SETTINGS = {"taste": {
+    "key": {"type": "text", "default": "", "label": "Taste key",
+            "hint": "Names what your ratings teach, for example a style or a character. Empty: the features that learn stay off."},
+    "freeze": {"type": "bool", "default": False, "label": "Freeze learning",
+               "hint": "Stops learning and exploring: features use the best values they know, with no random tries, and new ratings change nothing. Ratings are still kept."}}}
+
+
 def ui_manifest(caps: dict, local=()) -> dict:
     """The module list the screens ask for. A feature that lives in the Engine and Sampler menus brings its settings and is switched
     on and off there; a station (a loader, the Enhance node) brings its own card and no menu entry."""
@@ -69,8 +79,8 @@ def ui_manifest(caps: dict, local=()) -> dict:
                     "nodes": [NODE_NAMES.get(module_id, MODULE + module_id)] if station else []})
         if decl is not None and not station and decl.joins_jobs and decl.settings:
             control[ui_id] = {"controllable": True}
-    out += [{"id": m, "title": m.capitalize(), "mount": "", "settings": {}, "requires": [], "uses": [], "uses_when": {}, "roles": [],
-             "after": [], "before": [], "stage": "", "category": "", "status": "experimental", "nodes": []} for m in local]
+    out += [{"id": m, "title": LOCAL_TITLES.get(m, m.capitalize()), "mount": "", "settings": dict(LOCAL_SETTINGS.get(m, {})), "requires": [], "uses": [], "uses_when": {}, "roles": [],
+             "after": [], "before": [], "stage": "", "category": LOCAL_CATEGORY.get(m, ""), "status": "proven" if m in LOCAL_SETTINGS else "experimental", "nodes": []} for m in local]
     return {"contract": 1, "installed": [m["id"] for m in out], "modules": out, "failed": [], "incompatible": [],
             "control": control, "sinks": [{"node": SETTINGS, "input": "settings"}]}
 
@@ -598,8 +608,9 @@ def _media_of(slots: List[dict]) -> Dict[str, list]:
 def taste_of(slots: List[dict]) -> Optional[dict]:
     """The Taste key the run teaches, as {"key", "freeze"}, or None when none is named."""
     t = _by_id(slots).get("taste") or {}
-    key = str(t.get("key") or "").strip()
-    return {"key": key, "freeze": bool(t.get("freeze"))} if key else None
+    kept = tree_of(slots).get("taste") or {}                  # the Taste key setting of Settings ▸ Engine is kept in the settings tree
+    key = str(t.get("key") or kept.get("key") or "").strip()
+    return {"key": key, "freeze": bool(t.get("freeze") or kept.get("freeze"))} if key else None
 
 
 def regroup(slots: List[dict], caps: dict) -> List[dict]:
