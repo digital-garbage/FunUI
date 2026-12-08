@@ -7,7 +7,7 @@ let hub;
 test.before(async () => { setupDom(); hub = (await import("./index.js")).default; });
 test.after(() => teardownDom());
 
-const rig = (phase, extra = {}) => {
+const rig = (phase, extra = {}, api = {}) => {
   const handlers = {};
   const doc = { id: "P", num_frames_per_scene: 97, frame_rate: 25, scenes: [{ id: "a", text: "x" }, { id: "b", gen_unit_id: "a", cut_offset_frames: 49 }] };
   const g = { DONE: "done", FAILED: "failed", CANCELLED: "cancelled", run: { state: { phase, images: [{ filename: "a.mp4" }] } },
@@ -15,7 +15,7 @@ const rig = (phase, extra = {}) => {
     waitForTerminal: () => Object.assign(Promise.resolve("done"), { cancel() {} }), ...extra };
   const project = { project: doc, get scenes() { return doc.scenes; }, selected: null,
     edit: (fn) => fn(doc), editFor: async (_id, fn) => fn(doc), pref: (k, d) => ((doc.editor_settings || {})[k] ?? d) };
-  const app = { dom: createDom(), project, selection: { ids: [] }, lastRun: { n: 0 }, runner: {}, pipeline: { slots: () => [{ id: "s", roles: [{ at: "generation.seed", input: "seed" }], inputs: {} }] }, generate: g, api: { newTasteGeneration: () => Promise.resolve({}) }, on: () => () => {} };
+  const app = { dom: createDom(), project, selection: { ids: [] }, lastRun: { n: 0 }, runner: {}, pipeline: { slots: () => [{ id: "s", roles: [{ at: "generation.seed", input: "seed" }], inputs: {} }] }, generate: g, api: { newTasteGeneration: () => Promise.resolve({}), ...api }, on: () => () => {} };
   const host = document.createElement("div");
   hub.setup({ host, app });
   return { handlers, doc, host, app };
@@ -355,4 +355,12 @@ test("Generate stays on Generating and unusable while an Upscale or Interpolate 
   assert.match(go().textContent, /Generate/);
   assert.doesNotMatch(go().textContent, /Generating/);
   assert.equal(go().disabled, false);
+});
+
+test("after a page reload Generate keeps saying Generating while the client still runs an Upscale or Interpolate", async () => {
+  const { host } = rig("idle", {}, { toolJobs: async () => ({ running: ["j1"] }) });
+  const go = () => host.querySelector("button");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.match(go().textContent, /Generating/);
+  assert.equal(go().disabled, true);
 });
