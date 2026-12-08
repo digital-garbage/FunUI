@@ -731,6 +731,14 @@ def _run(manifest, ctx) -> dict:
                                    f"instead of {tokens(refs)} at the full size")
     state = model.__dict__.setdefault("merge_state", {})              # what an earlier run left folded into the weights (kept on the model)
     if hooks.merges:
+        from core import sysinfo
+        free = (sysinfo._memory() or {}).get("available_gb")
+        need = hooks.merge_cost() / 2 ** 30
+        kept_now = model.__dict__.get("merge_state", {}).get("key") == tuple(sorted(set(hooks.merge_key)))
+        if free is not None and not kept_now and need + 12 > free:           # 12 GiB stay for the picture and sound decoders
+            hooks.merge_off()
+            _say(ctx, f"LoRA merge skipped: it would add {need:.0f} GiB in host memory and only {free:.0f} GiB are free, so the LoRA rides beside the layers")
+    if hooks.merges:
         part = ctx.memory.parts[names["h3.dit"]]
         kept = state.get("key") == tuple(sorted(set(hooks.merge_key))) and bool(state.get("layers"))
         if not kept and not part.users:
