@@ -431,6 +431,7 @@ class H3:
             if run_hooks is not None:
                 run_hooks.additions.current = n
         n1 = len(first) - 1
+        self.denoiser.probes, self.denoiser._probe_sig = None, None          # the first call at each size of this run is timed part by part
         if state is not None:
             state.steps = n1 + len(second) - 1
         small = [torch.Size([*shapes[0][:3], h1, w1]), shapes[1]]
@@ -483,6 +484,8 @@ class H3:
                 gaps = [b - a for a, b in zip(ends, ends[1:])]
                 rest = sorted(gaps[1:])[len(gaps[1:]) // 2]
                 note(f"first step at the full size took {gaps[0]:.1f} s, the others about {rest:.1f} s (the difference is shape-specific set-up: kernels, plans)")
+            for probe in getattr(self.denoiser, "probes", None) or []:
+                note(_probe_line(probe))
         finally:
             stage_to(None)
         v, a = S.unpack_latents(x.cpu(), shapes)
@@ -885,6 +888,17 @@ def _pictures(manifest, ctx, width: int, height: int) -> list:
         for item in (media.get(role) or [])[:1]:
             out.append({"index": index, "image": pictures.load(ctx.assets.path(item["sha256"]), width, height, stretch=True)})
     return out
+
+
+def _probe_line(p) -> str:
+    """Where the first model call at one size spent its time: the layout, the embedding, and the blocks (the first, the slowest and the typical one)."""
+    blocks = p.get("blocks") or []
+    if not blocks:
+        return f"first call at {p['rows']} rows: layout {p['layout']:.2f} s, embedding {p['embed']:.2f} s"
+    typical = sorted(blocks[1:] or blocks)[len(blocks[1:] or blocks) // 2]
+    slow = max(range(len(blocks)), key=lambda i: blocks[i])
+    return (f"first call at {p['rows']} rows: layout {p['layout']:.2f} s, embedding {p['embed']:.2f} s, blocks {sum(blocks):.2f} s in all "
+            f"(block 0 {blocks[0]:.2f} s, typical block {typical:.3f} s, slowest block {slow} {blocks[slow]:.2f} s)")
 
 
 def _pruned_note(refs) -> str:

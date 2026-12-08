@@ -46,6 +46,7 @@ import contextlib
 import functools
 import json
 import math
+import time
 
 import torch
 import torch.nn as nn
@@ -622,6 +623,9 @@ def _as_scalar(sigma, device):
 
 class MiniMaxH3Model(nn.Module):
     cancel_check = None                                   # a callable that raises when the run is stopped; called between two blocks
+    probes = None                                         # one record per shape the model ran at: where the first call at it spent its time (the run reads and clears it)
+    _probe_sig = None
+    _probe_now = None
 
     def __init__(self, hidden_size=5376, num_layers=50, token_refiner_num_layers=2,
                  num_attention_heads=56, attention_head_dim=128, ffn_hidden_size=14336,
@@ -760,9 +764,19 @@ class MiniMaxH3Model(nn.Module):
             return torch.lerp(table[i0], table[i0 + 1], (pos - i0).unsqueeze(1))
         return self.time_embedder(t_vals).to(dtype)
 
+    @staticmethod
+    def _probe_clock(device):
+        """The time after the card has finished what was queued (only asked for on the first call at a shape)."""
+        if getattr(device, "type", "") == "cuda":
+            torch.cuda.synchronize(device)
+        return time.perf_counter()
+
     def _run_blocks(self, h, t_emb, mod_segments, layout, block=None, attend=None):
         rope = rope_rotation(self.rope_freqs(layout.position_ids, h.device), h.dtype)
+        probe, stamps = self._probe_now, []
         for i, blk in enumerate(self.blocks):
+            if probe is not None:
+                stamps.append(self._probe_clock(h.device))
             if self.cancel_check is not None:
                 self.cancel_check()                           # a hard Stop ends the step here, between two blocks, not at the end of the step
             info = {"heads": blk.attn.heads, "head_dim": blk.attn.head_dim, "block_index": i, "layout": layout, "rope": rope}
@@ -776,6 +790,9 @@ class MiniMaxH3Model(nn.Module):
             for hook in reversed(block):
                 fn = functools.partial(lambda hook, inner, x, i=i: hook(i, x, inner), hook, fn)
             h = fn(h)
+        if probe is not None:
+            stamps.append(self._probe_clock(h.device))
+            probe["blocks"] = [b - a for a, b in zip(stamps, stamps[1:])]
         return h
 
     def forward(self, video, audio, sigma, text_states, payload=None, denoise_mask=None, audio_denoise_mask=None,
@@ -821,10 +838,22 @@ class MiniMaxH3Model(nn.Module):
         audio_t = audio_x.shape[-1]
         text_len = text_states.shape[1]
         layout = payload.get("layout")
+        built = 0.0
         if layout is None or layout.signature != (text_len, latent_t, lat_h, lat_w, audio_t):
+            began = time.perf_counter()
             layout = PackedLayout(text_len, latent_t, lat_h, lat_w, audio_t,
                                   keyframes=payload.get("keyframes"), refs=payload.get("refs"), shift=payload.get("target_shift", 0))
+            built = time.perf_counter() - began
             payload["layout"] = layout                     # kept for the next call, and for hooks that need to know which rows are the picture
+        probing = self._probe_sig != layout.signature      # the first call at a shape: where its time goes is kept in `probes` (shape-specific set-up shows there)
+        if probing:
+            if self.probes is None:
+                self.probes = []
+            self._probe_sig = layout.signature
+            self._probe_now = {"signature": layout.signature, "rows": layout.seq_len, "layout": built, "embed": 0.0, "blocks": []}
+            self.probes.append(self._probe_now)
+        else:
+            self._probe_now = None
         holder = getattr(self, "ref_rows", None)
         if holder is not None:                             # the CodecOPSD LoRA acts on the reference rows only
             holder.start, holder.end = layout.ref_start, layout.ref_end
@@ -891,8 +920,11 @@ class MiniMaxH3Model(nn.Module):
             else:
                 mod_segments.append((a, b, row_base + SEG_TAG[kind]))
 
+        began = self._probe_clock(device)
         h = self._embed_and_pack(video_x, audio_x, text_states, layout, payload)
         t_emb = self._time_embedding(unique_t, device, text_states.dtype)
+        if self._probe_now is not None:
+            self._probe_now["embed"] = self._probe_clock(device) - began
         h = self._run_blocks(h, t_emb, mod_segments, layout, block, attend)
 
         # target streams are single contiguous segments (audio then video, last two)
