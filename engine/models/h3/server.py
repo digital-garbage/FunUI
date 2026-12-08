@@ -675,8 +675,14 @@ def _run(manifest, ctx) -> dict:
     images_in = [p["image"] for p in pictures_in]
     ref_plan = _reference_plan(manifest, ctx, width, height, frames_out)
     ref_items = ([{"type": "image", "data": im} for im in images_in] + ref_plan["items"]) if ref_plan["items"] else None
+    report = getattr(ctx.memory, "report", None)
+    began, moving = time.perf_counter(), getattr(report, "load_seconds", 0.0)
     with ctx.memory.use(names["h3.text"], working_bytes=TEXT_WORKING):
+        moved = getattr(report, "load_seconds", 0.0) - moving                # the weights' trip to the card, apart from the reading itself
+        asked = time.perf_counter()
         cond = model.encode(spoken, precision, images=images_in, **({"ref_items": ref_items} if ref_items else {}))
+    _say(ctx, f"prompt encoded in {time.perf_counter() - began:.1f} s: {moved:.1f} s to bring the text model to the card, "
+              f"{time.perf_counter() - asked:.1f} s reading {int(getattr(getattr(cond, 'embeds', None), 'shape', (0, 0))[1])} tokens{_host('host memory')}")
     if markup is not None:
         from . import placing
         found = placing.spans_of(model.tokenizer, spoken, markup["weighted"], cond.embeds.shape[1]) if (markup["weighted"] or markup["variants"]) else None
