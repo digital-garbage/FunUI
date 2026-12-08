@@ -805,3 +805,29 @@ def test_shot_camera_lives_in_the_engine_menu_not_as_a_station():
     assert not [s for s in stations.slots_for("sd15", caps) if s.get("module") == "shot_camera"]
     card = [m for m in stations.ui_manifest(caps)["modules"] if m["id"] == "conditioning_shot_camera"][0]
     assert card["nodes"] == [] and "camera_moves" in card["settings"]
+
+
+def test_the_client_lists_and_stops_the_tool_jobs_it_still_runs_so_a_reloaded_page_knows():
+    import asyncio
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+    from client import clip_tools
+
+    async def go():
+        table = web.RouteTableDef()
+        clip_tools.register(table, "", object())
+        app = web.Application()
+        app.add_routes(table)
+        c = TestClient(TestServer(app))
+        await c.start_server()
+        try:
+            clip_tools.TOOL_JOBS.add("job-x")
+            seen = await (await c.get("/api/m/render/tool_jobs")).json()
+            stopped = await (await c.post("/api/m/render/tool_jobs/stop")).json()
+            return seen, stopped
+        finally:
+            clip_tools.TOOL_JOBS.discard("job-x")
+            await c.close()
+    seen, stopped = asyncio.run(go())
+    assert seen == {"running": ["job-x"]}
+    assert stopped == {"stopped": []}          # not a live job here: nothing to stop, and no error
