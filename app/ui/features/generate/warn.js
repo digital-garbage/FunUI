@@ -37,7 +37,11 @@ export default {
     const mixed = c.button.sm({ label: "⚠ Few-step with Two stages", tone: "ghost", disabled: true,
       title: "With Two stages the schedule is cut by your Two stages settings: the adapter's steps are split between the small and the full size. That is not the schedule the adapter was trained for." }).node;
     mixed.hidden = true;
-    host.append(chip, plain, keyless, twice, slow, rough, ptd, mixed);
+    // The connected backend runs other code than this app. Never moved on its own: a click asks, then moves it once.
+    const other = c.button.sm({ label: "⚠ Backend on other code", tone: "ghost", title: "",
+      onClick: () => app.maintenance?.alignBackend(other.title) }).node;
+    other.hidden = true;
+    host.append(chip, plain, keyless, twice, slow, rough, ptd, mixed, other);
     // Asked until the backend answers: a page opened before the backend was up (or while it was busy) asked once, got nothing and never asked again,
     // so the warning only showed after a reload hours later. A backend that answers "fine" ends the asking.
     let gone = false, retry = null, wait = 5000;
@@ -53,6 +57,16 @@ export default {
       });       // unknown build: the loader still says it in the log when an int8 model loads
     };
     askBuild();
+    const askCode = () => {
+      Promise.resolve().then(() => app.api?.gitBackend?.()).then((r) => {
+        if (gone) return;
+        other.hidden = !(r && r.behind);
+        if (r && r.behind) other.title = r.say || "The backend runs other code than this app.";
+      }).catch(() => {});                                   // no answer: say nothing
+    };
+    askCode();
+    const codeTimer = setInterval(askCode, 30000);          // the backend may connect after the page opened, or be switched by hand
+    if (codeTimer && codeTimer.unref) codeTimer.unref();
     const draw = (slots) => { chip.hidden = !(slots && !slots.some((s) => (s.roles || []).some((r) => r.at === "generation.prompt"))); };
     const drawTwice = (slots) => {
       const native = (slots || []).some((s) => /SparseAttention/.test(String(s.node || "")));
@@ -91,6 +105,6 @@ export default {
     draw(app.pipeline.slots());
     drawTwice(app.pipeline.slots());
     const off = app.pipeline.subscribe ? app.pipeline.subscribe(() => { draw(app.pipeline.slots()); drawTwice(app.pipeline.slots()); drawPlain(); drawPtd(); drawMixed(); drawRough(); }) : undefined;
-    return () => { gone = true; clearTimeout(retry); if (typeof off === "function") off(); };
+    return () => { gone = true; clearTimeout(retry); clearInterval(codeTimer); if (typeof off === "function") off(); };
   },
 };

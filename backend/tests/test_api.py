@@ -594,3 +594,31 @@ def test_compat_rows_name_a_package_that_does_not_load(monkeypatch):
     monkeypatch.setattr(readiness, "_import_probe", lambda name: (False, "undefined symbol: _ZN3c10"))
     rows = readiness.compat_rows()
     assert any(r["level"] == "fail" and "json" in r["text"] and "undefined symbol" in r["text"] for r in rows)
+
+
+def test_two_installs_never_run_pip_at_once_and_the_restart_waits_for_the_last(tmp_path, monkeypatch):
+    import threading
+    from core import addons, update
+    one = {"id": "one", "title": "One", "hint": "", "requires": ("a",), "modules": ("no_such_module_xyz",), "offered": lambda: True}
+    two = {"id": "two", "title": "Two", "hint": "", "requires": ("b",), "modules": ("no_such_module_xyz",), "offered": lambda: True}
+    monkeypatch.setattr(addons, "_BY_ID", {"one": one, "two": two})
+    monkeypatch.setattr(addons, "_present", lambda a: False)
+    monkeypatch.setattr(addons, "_write", lambda *a, **k: None)
+    active, worst, gate = [], [0], threading.Event()
+
+    def install(lines, upgrade=(), on_line=None, **k):
+        active.append(lines)
+        worst[0] = max(worst[0], len(active))
+        gate.wait(0.2)
+        active.pop()
+        return {"ran": True, "ok": True, "changed": ["x"]}
+    monkeypatch.setattr(update, "install_lines", install)
+    server = make(tmp_path / "srv")
+    restarts = []
+    server.restart_fn = lambda: restarts.append(1)
+    monkeypatch.setattr(server, "_busy_now", lambda: {"running": 0, "waiting": 0})
+    server._install_addon("one")
+    server._install_addon("two")
+    assert _wait(lambda: restarts == [1], limit=10)
+    assert worst[0] == 1, "pip ran two installs at the same time"
+    assert server.maint["what"] == ["One", "Two"]

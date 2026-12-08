@@ -356,7 +356,7 @@ def test_the_media_bin_goes_up_when_a_backend_is_connected(served, tmp_path, mon
         backend._sync_to(None)
 
 
-def test_a_backend_on_another_branch_is_moved_to_the_apps_branch_when_connected():
+def test_a_backend_on_another_branch_is_moved_to_the_apps_branch_when_the_person_says_so():
     from client import code_sync
     calls, state = [], {"code": {"branch": "stable", "commit": "aaa", "running": "aaa", "dirty": False}}
 
@@ -373,6 +373,9 @@ def test_a_backend_on_another_branch_is_moved_to_the_apps_branch_when_connected(
     assert "moved from stable to milestone" in say
     assert code_sync.align(Conn(), "milestone", "bbb", wait=1, poll=0.01) == ""          # already the same: nothing sent
     assert len(calls) == 1
+    state["code"] = {"branch": "stable", "commit": "aaa", "running": "aaa", "dirty": False}
+    got = code_sync.switch(Conn(), "milestone", "bbb", wait=5, poll=0.01)
+    assert got["restarting"] is True and got["blocked"] is False and "restarted" in got["say"]
 
 
 def test_a_backend_with_local_changes_or_a_refusal_is_left_alone_and_says_so():
@@ -391,6 +394,7 @@ def test_a_backend_with_local_changes_or_a_refusal_is_left_alone_and_says_so():
         def _json(self, *a, **k):
             raise ServerError(409, "Jobs are running or waiting on the server.")
     assert "was not moved" in code_sync.align(Busy(), "milestone", "b", wait=1, poll=0.01)
+    assert code_sync.switch(Busy(), "milestone", "b", wait=1, poll=0.01)["blocked"] is True
 
 
 def test_the_sync_line_reports_its_progress_and_resumes_on_its_own(tmp_path):
