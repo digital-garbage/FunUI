@@ -827,39 +827,25 @@ class MiniMaxH3VideoVAE(nn.Module):
         return out + (f" No room for the decoder on {', '.join(left)}." if left else "")
 
     def _decode_across(self, slices, batch, peers):
-        """One row of tiles decoded on every card at once: each card takes a share of `batch` tiles a round; yields them in order."""
-        import threading
+        """One row of tiles decoded on every card at once: each card takes a share of `batch` tiles a round; yields them in order.
+        One thread starts every card's share (a card's work is queued and runs while the next card's is started), so nothing here
+        depends on per-thread state of the kernel libraries."""
         main = slices[0].device
         n = 1 + len(peers)
-        grad = torch.is_grad_enabled()
         for k in range(0, len(slices), n * batch):
             group = slices[k:k + n * batch]
             shares = [group[c * batch:(c + 1) * batch] for c in range(n)]
-            results, errors = [None] * n, [None] * n
-
-            def work(c):
-                try:
+            results = [None] * n
+            for c in range(1, n):                              # the other cards first, so they run while the first card works
+                if shares[c]:
                     dev, parts = peers[c - 1]
-                    with torch.set_grad_enabled(grad), (torch.cuda.device(dev) if dev.type == "cuda" else contextlib.nullcontext()):
-                        x = torch.cat([t.to(dev) for t in shares[c]])
-                        out = parts[0](parts[1](x))
-                    results[c] = out.to(main)
-                except BaseException as exc:                  # noqa: BLE001 -- handed to the caller below
-                    errors[c] = exc
-
-            threads = [threading.Thread(target=work, args=(c,), daemon=True) for c in range(1, n) if shares[c]]
-            for th in threads:
-                th.start()
+                    with (torch.cuda.device(dev) if dev.type == "cuda" else contextlib.nullcontext()):
+                        results[c] = parts[0](parts[1](torch.cat([t.to(dev, non_blocking=True) for t in shares[c]])))
             if shares[0]:
                 results[0] = self._decode_pixels(torch.cat(shares[0]))
-            for th in threads:
-                th.join()
-            for e in errors:
-                if e is not None:
-                    raise e
             for c in range(n):
                 if shares[c]:
-                    yield from results[c].chunk(len(shares[c]))
+                    yield from (results[c].to(main) if c else results[c]).chunk(len(shares[c]))
 
     def tiled_decode(self, z, frames=slice(None)):
         height, width = z.shape[-2] * self.vae_ratio, z.shape[-1] * self.vae_ratio
