@@ -622,3 +622,33 @@ def test_two_installs_never_run_pip_at_once_and_the_restart_waits_for_the_last(t
     assert _wait(lambda: restarts == [1], limit=10)
     assert worst[0] == 1, "pip ran two installs at the same time"
     assert server.maint["what"] == ["One", "Two"]
+
+
+def test_a_restarted_backend_can_take_the_port_while_the_old_connections_linger():
+    """A backend that updated itself from an older server (no control process) restarts in place; the connections the old process closed sit in
+    TIME_WAIT on its port for a minute, and a plain bind then says "in use" until the wait for the port gave up and the backend ended."""
+    import socket
+    import time
+    from backend.__main__ import _hold_port
+    server = socket.socket()
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server.bind(("127.0.0.1", 0))
+    server.listen()
+    port = server.getsockname()[1]
+    client = socket.create_connection(("127.0.0.1", port))
+    served, _ = server.accept()
+    served.close()                       # the server side closes first: the port now has a connection in TIME_WAIT
+    client.close()
+    server.close()
+    plain = socket.socket()
+    try:
+        try:
+            plain.bind(("127.0.0.1", port))
+            lingering = False
+        except OSError:
+            lingering = True             # what the old wait ran into (only where the system keeps TIME_WAIT sockets this way)
+    finally:
+        plain.close()
+    began = time.monotonic()
+    _hold_port("127.0.0.1", port)
+    assert time.monotonic() - began < 3, f"waited for the port ({'lingering' if lingering else 'free'})"

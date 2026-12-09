@@ -153,6 +153,10 @@ def _hold_port(host: str, port: int) -> None:
     import socket
     for attempt in range(40):
         with socket.socket() as s:
+            if os.name != "nt":
+                # As the server's own socket does (aiohttp sets it): without it, the connections the replaced process left in TIME_WAIT keep
+                # the port "in use" for a minute, longer than this waits, and a backend that updated itself ended with this message.
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 s.bind((host, port))
                 return
