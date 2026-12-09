@@ -148,7 +148,8 @@ def _ck_attention(state, cfg, qb, kb, vb, keep, refs, scale, topk_ratio):
     S = kb.shape[1]
     nk = (S + _CK_BLOCK - 1) // _CK_BLOCK
     light = cfg["references"] == "light"
-    cached = state["order"]
+    orders = state["order"] if isinstance(state["order"], dict) else {}          # one order per card: its index tensor lives on the card that made it
+    cached = orders.get(kb.device)
     if cached and cached[0] == S and cached[1] == keep and not light:
         _, _, idx, sink = cached
     else:
@@ -172,7 +173,7 @@ def _ck_attention(state, cfg, qb, kb, vb, keep, refs, scale, topk_ratio):
                                  for i in blocks])
             sink = [0, len(first)]
         if not light:
-            state["order"] = (S, keep, idx, sink)
+            state["order"] = {**orders, kb.device: (S, keep, idx, sink)}
     if idx is not None:
         kb, vb = kb.index_select(1, idx), vb.index_select(1, idx)
     cast = qb.dtype != torch.bfloat16           # the compiled kernel takes bf16 only
