@@ -173,3 +173,47 @@ def test_notes_wait_for_a_job_and_are_sent_once():
     c.flush()
     c.say("two")
     assert got == ["one", "two"]
+
+
+def test_a_card_without_room_takes_its_blocks_in_turns_and_gives_the_same_numbers():
+    from engine.models.h3 import cards
+    from backend.streaming import block_bytes
+    model = tiny_model()
+    want = step(model)
+    one = block_bytes(model.blocks[0])
+    model.cards = cards.Cards(["cpu", "cpu"], budgets=[None, 2 * one + 10])         # room for the blocks in flight and a few more
+    got = step(model)
+    assert model.cards.steps == 1, model.cards.notes
+    sup = model.cards.supplies[1]
+    assert sup is not None and sup.streamer.copies >= 1
+    assert any("visit in turns" in n for n in model.cards.notes)
+    for a, b in zip(want, got):
+        assert torch.allclose(a, b, atol=1e-4, rtol=1e-4), (a - b).abs().max()
+    again = step(model)                                                             # the second step reuses the set-up
+    assert model.cards.steps == 2
+    for a, b in zip(want, again):
+        assert torch.allclose(a, b, atol=1e-4, rtol=1e-4)
+
+
+def test_the_first_card_offloading_its_own_blocks_still_takes_part():
+    from engine.models.h3 import cards
+    from backend.streaming import Streamer
+    model = tiny_model()
+    want = step(model)
+    streamer = Streamer(list(model.blocks), torch.device("cpu"), resident=[0])
+    streamer.install()                                   # blocks 1 and 2 visit in turns, as the memory manager sets it up
+    model.cards = cards.Cards(["cpu", "cpu", "cpu"])
+    got = step(model)
+    assert model.cards.steps == 1, model.cards.notes
+    assert model.cards.supplies[0] is not None and model.cards.supplies[0].streamer.copies >= 1
+    for a, b in zip(want, got):
+        assert torch.allclose(a, b, atol=1e-4, rtol=1e-4), (a - b).abs().max()
+    streamer.remove()
+
+
+def test_a_card_that_cannot_hold_even_two_blocks_sits_the_job_out():
+    from engine.models.h3 import cards
+    model = tiny_model()
+    model.cards = cards.Cards(["cpu", "cpu"], budgets=[None, 10])
+    step(model)
+    assert model.cards.steps == 0 and any("sits this job out" in n for n in model.cards.notes)
