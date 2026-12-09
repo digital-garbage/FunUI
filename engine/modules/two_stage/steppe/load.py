@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import replace
+from pathlib import Path
 
 import torch
 from safetensors import safe_open
@@ -17,11 +18,18 @@ BASE_STEPS = (30, 2.0)
 DISTILLED_STEPS = (4, 1.0)
 
 
+# The released files carry the research code's metadata (architecture, vae, model_config) rather than steppe.* keys; both are read.
+RESEARCH_ARCHITECTURES = {"H3VideoUpscalerTransformer": KIND_FLOW, "H3VideoMultistepStudentTransformer": KIND_DISTILLED}
+
+
 def read_info(path) -> dict | None:
     """-> {name, kind, latent_space, config} from the file's metadata, or None when it is no Steppe file."""
     with safe_open(str(path), framework="pt") as f:
         meta = dict(f.metadata() or {})
     if FORMAT_KEY not in meta:
+        if "model_config" in meta and meta.get("architecture") in RESEARCH_ARCHITECTURES or "model_config" in meta and meta.get("vae"):
+            kind = RESEARCH_ARCHITECTURES.get(meta.get("architecture", ""), "")
+            return {"name": Path(str(path)).stem, "kind": kind, "latent_space": meta.get("vae", ""), "config": json.loads(meta["model_config"])}
         return None
     return {"name": meta.get("steppe.name", ""), "kind": meta.get("steppe.kind", ""), "latent_space": meta.get("steppe.latent_space", ""),
             "config": json.loads(meta.get("steppe.model_config", "{}"))}
