@@ -602,6 +602,20 @@ def card_devices(ctx, wanted="auto") -> list:
     return every if wanted in ("auto", None, True) else every[:max(1, int(wanted))]
 
 
+# Attention hooks whose code was read for several cards: each card calls them with its own share of the heads (info["head_offset"]) over the
+# whole sequence, so a hook may not assume all heads, and a tensor it keeps must be kept per device. Any other attention hook keeps the step on one card.
+CARD_SAFE_ATTENTION = (".sla.", ".prompt_markup.", ".block_map.", ".attention_bandit.", ".attention_temperature.")
+
+
+def cards_unsafe_attention(hooks) -> str:
+    """"" when every attention hook of the run is known to work on several cards, else a sentence naming the first that is not."""
+    for fn in getattr(hooks, "points", {}).get("attention", ()):
+        where = getattr(fn, "__module__", "") + "."
+        if not any(name in where for name in CARD_SAFE_ATTENTION):
+            return f"the attention hook of {getattr(fn, '__module__', '?').replace('engine.modules.', '')} has not been made to work on several cards"
+    return ""
+
+
 def _attach_cards(model, ctx, manifest) -> None:
     """Sets the denoiser up to run its blocks on every card there is (`model.cards` in the manifest: "auto", 1, or a count)."""
     from .cards import Cards
@@ -892,6 +906,7 @@ def _run(manifest, ctx) -> dict:
     cards = getattr(getattr(model, "denoiser", None), "cards", None)
     if cards is not None:
         cards.plan_for(denoise_working(shapes))                         # how much room each card keeps for its share of the step
+        cards.hold_back = cards_unsafe_attention(hooks)
     with ctx.memory.use(names["h3.dit"], working_bytes=denoise_working(shapes)):
         video, audio = model.denoise(cond, shapes, manifest["seed"], sigmas, steppers.STEPPERS[settings["sampler"]],
                                      hooks.stepper(before, after), ctx.device, wrap=hooks.wrap, state=hooks.state,

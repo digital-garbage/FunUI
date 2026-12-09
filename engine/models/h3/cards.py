@@ -128,6 +128,7 @@ class Cards:
         self.hook_sig, self.hook_handles = None, []
         self.working = RESERVE_BYTES          # what a card needs besides its blocks for its share of a step (plan_for sets it from the job's size)
         self.planned = 0                      # the working room the copies were planned with
+        self.hold_back = ""                    # a sentence when something in this job keeps the step on one card
         self.notes: List[str] = []
         self.said = set()
         self.off = False
@@ -217,6 +218,9 @@ class Cards:
 
     def ready(self, blocks) -> bool:
         if self.off:
+            return False
+        if self.hold_back:
+            self.say(f"This job runs on one card: {self.hold_back}.")
             return False
         reason = _why_not(blocks)
         if reason:

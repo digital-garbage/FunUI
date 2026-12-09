@@ -383,3 +383,45 @@ def test_a_failed_step_gives_the_blocks_back_and_says_how_much_each_card_has():
     assert model.cards.supplies[1] is not None                               # the streaming set-up survived the error
     step(model)                                                              # and the next step runs
     assert model.cards.steps == 1
+
+
+def test_an_attention_hook_not_made_for_several_cards_keeps_the_job_on_one():
+    import types
+    from engine.models.h3 import cards, server
+    def hook(call, q, k, v, info):
+        return call(q, k, v, info)
+    hook.__module__ = "engine.modules.q_steer.server"
+    hooks = types.SimpleNamespace(points={"attention": [hook]})
+    why = server.cards_unsafe_attention(hooks)
+    assert "q_steer" in why
+    hook.__module__ = "engine.modules.sla.server"
+    assert server.cards_unsafe_attention(hooks) == ""
+    model = tiny_model()
+    model.cards = cards.Cards(["cpu", "cpu"])
+    model.cards.hold_back = why
+    step(model)
+    assert model.cards.steps == 0 and "q_steer" in model.cards.notes[0]
+
+
+
+def test_sla_keeps_its_key_order_for_each_card(monkeypatch):
+    import sys
+    import types
+    from engine.modules.sla import core
+    calls = []
+    fake = types.ModuleType("comfy_kitchen")
+    fake.sol_attn = lambda q, k, v, **kw: (calls.append(k.shape), q)[1]
+    monkeypatch.setitem(sys.modules, "comfy_kitchen", fake)
+    cfg = {"references": "heavy", "method": "sol-attn", "tau": 1.2}
+    state = {"order": None}
+    S = 64 * 6
+    q = torch.randn(1, S, 2, 128, dtype=torch.bfloat16)
+    keep = ((0, 64), (192, 256))                                             # two separate runs: the keys are put in another order
+    core._ck_attention(state, cfg, q, q, q, keep, (), 1.0, 0.5)
+    assert isinstance(state["order"], dict) and list(state["order"]) == [q.device]
+    first = state["order"][q.device]
+    core._ck_attention(state, cfg, q, q, q, keep, (), 1.0, 0.5)
+    assert state["order"][q.device] is first                                 # the same card finds its order again
+    state["order"] = {torch.device("meta"): first}                           # an order another card made is never used here
+    core._ck_attention(state, cfg, q, q, q, keep, (), 1.0, 0.5)
+    assert q.device in state["order"] and state["order"][q.device] is not first
