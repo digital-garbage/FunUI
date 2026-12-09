@@ -160,3 +160,9 @@ def test_a_clips_soundtrack_is_cut_to_the_frames_kept_and_the_store_names_are_sn
     _png(tmp_path / "hash", 40, 40)                               # the store names a file by its hash: no suffix to go by
     assert R.sniff(tmp_path / "hash") == "image"
     assert R.kind_of("abc", None) is None and R.kind_of("a.png", None) == "image"
+
+
+def test_the_first_call_at_a_size_is_timed_part_by_part_in_one_line():
+    from engine.models.h3.server import _probe_line
+    line = _probe_line({"rows": 5000, "layout": 0.05, "embed": 0.2, "blocks": [4.0, 0.1, 0.1, 0.12, 0.1]})
+    assert "5000 rows" in line and "block 0 4.00 s" in line and "typical block 0.100 s" in line and "slowest block 0 4.00 s" in line

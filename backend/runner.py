@@ -8,8 +8,10 @@ a plain sentence, never a crash of the server.
 
 import importlib
 import logging
+import os
 import pkgutil
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List
 
@@ -139,6 +141,15 @@ class JobContext:
     def briefing(self, question) -> None:
         self.control.briefing(question)
 
+    def partial(self, data: bytes, kind: str, frames: int, total: int, part: bool = False) -> str:
+        """More of a result the run is still making, stored and announced to the app. A longer version replaces the shorter one (which is
+        dropped); a part is one more piece of the whole, kept until the run ends, and the app joins the pieces."""
+        sha = self.assets.put(data, kind)
+        older = self.control.partial(kind, sha, frames, total, part=part)
+        if older:
+            self.assets.discard(older)
+        return sha
+
     def save(self, data: bytes, kind: str) -> str:
         return self.assets.put(data, kind)
 
@@ -151,7 +162,11 @@ class Runner:
         if device == "auto":
             device = "cuda" if torch.cuda.is_available() else "cpu"
         self.device = resolve_device(device)
+        if self.device.type == "cuda":                 # fp32 matmuls (the output heads, norms) run on tensor cores, as ComfyUI lets them
+            torch.backends.cuda.matmul.allow_tf32 = True
+            torch.backends.cudnn.allow_tf32 = True
         self.memory = Memory(device=str(self.device))
+        self.memory.settle_headroom = 8 << 30        # a part that fits on the card beside this much room for the others' work makes the card its home
         self.library, self.assets = library, assets
         self.families = model_families()
         self.modules = feature_modules()
@@ -164,6 +179,23 @@ class Runner:
             return torch.float32           # the CPU path stays in float32 (half precision there is slow and lossy)
         return PRECISIONS.get((manifest.get("providers") or {}).get("precision", "bf16"), torch.bfloat16)
 
+    def _open_learned(self, manifest: dict) -> dict:
+        """Big things the client drew from its ratings arrive as files named by content ({"asset": sha}); read them back in."""
+        import json
+        learned = manifest.get("learned") or {}
+        if not any(isinstance(v, dict) and set(v) == {"asset"} for got in learned.values() for v in got.values()):
+            return manifest
+        opened = {}
+        for module, got in learned.items():
+            opened[module] = {}
+            for key, value in got.items():
+                if isinstance(value, dict) and set(value) == {"asset"}:
+                    if not self.assets.has(value["asset"]):
+                        raise JobFailed("The clips this run was sent with are no longer on the backend. Send the run again.", stage="load")
+                    value = json.loads(self.assets.path(value["asset"]).read_bytes())
+                opened[module][key] = value
+        return {**manifest, "learned": opened}
+
     def missing_assets(self, manifest) -> List[str]:
         out = []
         for items in (manifest.get("inputs", {}).get("media") or {}).values():
@@ -173,12 +205,37 @@ class Runner:
         return out
 
     def __call__(self, job: Job, control: RunControl) -> Dict[str, List[str]]:
+        results = None
+        try:
+            results = self._call(job, control)
+            return results
+        finally:
+            held = job.partial or {}
+            kept = {sha for shas in (results or {}).values() for sha in shas}        # the parts of a video the app joins itself are the result
+            for older in [held.get("sha"), *(held.get("parts") or [])]:         # a growing result's last version and its parts: the finished job holds the whole one (or none)
+                if older and older not in kept:
+                    self.assets.discard(older)
+
+    def _take_the_card(self, job, control, stations) -> None:
+        """Take the card's turn (the caller then holds it once more with its own `with`, and gives this one back). When another run or a clip tool
+        (upscale, interpolation) holds it, say so in the log and on the run's notes, and wait in short turns so Stop still works."""
+        if self.exclusive.acquire(blocking=False):
+            return
+        waited = time.monotonic()
+        log.info("job %s: waiting for the card, which another run or a clip tool (upscale, interpolation) is using", job.id[:8])
+        while not self.exclusive.acquire(timeout=0.5):
+            control.check_cancel()
+        took = time.monotonic() - waited
+        stations.notes.append(f"Waited {took:.0f} s for the card, which another run or a clip tool was using.")
+        log.info("job %s: the card is free after %.0f s", job.id[:8], took)
+
+    def _call(self, job: Job, control: RunControl) -> Dict[str, List[str]]:
         manifest = job.manifest
         family = manifest["model"]["family"]
         if family not in self.families:
             raise JobFailed(f"This server cannot run the model family {family!r}.", stage="load")
         try:
-            stations = Stations(manifest, self.modules)
+            stations = Stations(self._open_learned(manifest), self.modules)
         except LookupError as exc:
             module, station = exc.args
             raise JobFailed(f"The module {module} is not on this server.", stage=station, module=module) from None
@@ -196,9 +253,21 @@ class Runner:
         asked = (manifest.get("providers") or {}).get("attention") or "sdpa"
         hooks.state.attention = asked if asked in attention.available(self.device) else "sdpa"
         try:
+            self._take_the_card(job, control, stations)
             with self.exclusive, torch.inference_mode():
+                self.exclusive.release()                              # the turn taken above; the with-block holds its own
                 self.memory.new_job()                  # inside the lock: a queued job must not reset the report of a training run that holds the card
-                results = model_server.run(manifest, ctx)
+                try:
+                    results = model_server.run(manifest, ctx)
+                except torch.OutOfMemoryError:
+                    # Someone outside the manager (the enhancer's model) may hold the card: when it lets go, the run goes again once.
+                    self.memory.release_all()
+                    killed = self.memory.kill()
+                    if not (self.memory._yield() or killed):
+                        raise
+                    log.warning("out of memory: the enhancer was stopped, running again")
+                    stations.notes.append("The card ran out of memory: the enhancer was stopped and the run went again.")
+                    results = model_server.run(manifest, ctx)
             skipped = [f"{s}:{m}" for s, m, _fn, _v in stations.steps if f"{s}:{m}" not in stations.done]
             if skipped:
                 station, module = skipped[0].split(":")
@@ -210,6 +279,7 @@ class Runner:
         except OutOfMemory as exc:
             raise JobFailed(str(exc), stage="load") from None
         except torch.OutOfMemoryError as exc:
+            self.memory.kill()                  # whatever happens next, the enhancer does not keep holding the card
             self.memory.release_all()
             if self.device.type == "cuda":
                 torch.cuda.empty_cache()
@@ -218,12 +288,28 @@ class Runner:
             try:
                 if self.device.type == "cuda":
                     free, total = torch.cuda.mem_get_info(self.device)
-                    other = (total - free - torch.cuda.memory_reserved(self.device)) / 2**30 - 0.6       # ~0.6 GiB is this process's own context
-                    if other > 2.0:
-                        elsewhere = f" About {other:.0f} GiB of the card is held by other programs, not by this run (see nvidia-smi)."
+                    mine = torch.cuda.memory_reserved(self.device)
+                    used = total - free
+                    others = 0
+                    try:
+                        import pynvml
+                        pynvml.nvmlInit()
+                        handle = pynvml.nvmlDeviceGetHandleByIndex(self.device.index or 0)
+                        procs = pynvml.nvmlDeviceGetComputeRunningProcesses(handle)
+                        others = sum(int(p.usedGpuMemory or 0) for p in procs if p.pid != os.getpid())
+                    except Exception:             # noqa: BLE001 -- without NVML only the split inside this process is known
+                        others = 0
+                    inside = max(0, used - mine - others) / 2 ** 30 - 0.6          # ~0.6 GiB is this process's own context
+                    if inside > 2.0:
+                        elsewhere += f" About {inside:.0f} GiB of the card is held inside this backend but outside PyTorch's own memory, most likely a loaded enhancer model."
+                    if others / 2 ** 30 > 2.0:
+                        elsewhere += f" About {others / 2 ** 30:.0f} GiB is held by other programs (see nvidia-smi)."
             except Exception:                     # noqa: BLE001 -- the hint is optional
                 pass
-            raise JobFailed(f"The {self.device} ran out of memory during the run. Try a smaller size or fewer frames.{elsewhere}",
+            import re
+            named = re.search(r"GPU (\d+) has a total capacity", str(exc))       # the card that ran out (several cards can share a job)
+            where = f"cuda:{named.group(1)}" if named else self.device
+            raise JobFailed(f"The {where} ran out of memory during the run. Try a smaller size or fewer frames.{elsewhere}",
                             stage=getattr(control, "stage", "") or "sample") from exc
         except FloatingPointError as exc:
             raise JobFailed(str(exc), stage="sample") from None

@@ -67,18 +67,29 @@ def test_url_mode_takes_the_printed_link(tmp_path):
 def test_local_restart_brings_a_fresh_server(tmp_path):
     s = launch.local(tmp_path, extra=["--no-comfy-search", "--device", "cpu"], wait=120)
     try:
-        first = s.child.pid
+        first = s.conn.health()["boot"]               # the control process stays; the server behind it is the one replaced
         r = s.conn._json("POST", "/api/restart", {"mode": "clean"}, ok=(202,))
         assert r["restarting"] is True
         end = time.time() + 120
         while time.time() < end:
             try:
-                if s.child.pid != first and s.conn.health():
+                if s.conn.health().get("boot") != first:
                     break
             except Exception:
                 pass
             time.sleep(0.3)
-        assert s.child.pid != first and s.restarts == 1
+        assert s.conn.health()["boot"] != first and s.restarts == 0
         assert s.conn.health()["busy"] is False
     finally:
         s.close()
+
+
+def test_the_tunnel_watcher_gives_up_on_a_dead_machine(monkeypatch):
+    from client import tunnel
+    t = object.__new__(tunnel.Tunnel)
+    import threading
+    t._stop, t.proc, calls = threading.Event(), None, []
+    t._stop.wait = lambda timeout=None: False            # no real waiting
+    monkeypatch.setattr(tunnel.Tunnel, "_spawn", lambda self, wait: calls.append(1) or (_ for _ in ()).throw(tunnel.TunnelError("down")), raising=False)
+    t._keep()
+    assert len(calls) == tunnel.Tunnel.MAX_TRIES and t.gave_up is True

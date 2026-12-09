@@ -12,7 +12,7 @@ import { clampBlocks } from "../../shell/blocks.js";
 const NODE = "FunUIEnhancePrompt";
 const PHRASES = ["Pondering", "Mulling it over", "Reading the project", "Weighing the options", "Working it out", "Sketching a plan", "Thinking it through", "Checking the scenes"];
 const DOING = { read_prompt: "Reading prompts", edit_prompt: "Editing prompts", find_shortcuts: "Finding shortcuts", save_shortcut: "Editing shortcuts", edit_shortcuts: "Editing shortcuts", remove_shortcut: "Editing shortcuts",
-  find_settings: "Finding a setting", set_setting: "Changing a setting", find_node_inputs: "Finding a pipeline input", set_node_inputs: "Changing the pipeline", apply_preset: "Switching the pipeline",
+  find_settings: "Finding a setting", change_many: "Changing several things", set_setting: "Changing a setting", find_node_inputs: "Finding a pipeline input", set_node_inputs: "Changing the pipeline", apply_preset: "Switching the pipeline",
   edit_scene: "Editing a scene", add_scene: "Adding a scene", copy_reference: "Copying references", share_reference: "Sharing references", set_clip_length: "Setting the clip length", set_story: "Rewriting the global prompt",
   cut_scene: "Cutting a scene", set_cut_words: "Setting the cut words", set_project_text: "Editing project text", set_variable: "Editing variables", remove_variable: "Editing variables", run_action: "Running an action",
   plan: "Writing the checklist", read_chat_log: "Reading the chat log", check_item: "Checking the list" };
@@ -47,6 +47,16 @@ function remember(id, list) {
   } catch { /* lasts until the page is closed */ }
 }
 let draft = "";
+/** What the Helper is doing, for whoever shows it while its window is closed (the button, the tab title): turns still working, questions waiting for Allow. */
+export const helperState = {
+  working: 0, waiting: 0, subs: new Set(),
+  set(next) { Object.assign(this, next); this.subs.forEach((f) => { try { f(this); } catch { /* one listener must not stop the rest */ } }); },
+  on(fn) { this.subs.add(fn); return () => this.subs.delete(fn); },
+};
+const waited = async (question) => {
+  helperState.set({ waiting: helperState.waiting + 1 });
+  try { return await question; } finally { helperState.set({ waiting: Math.max(0, helperState.waiting - 1) }); }
+};
 const watchers = new Map();     // project id -> windows that wait for a running turn to end (a window closed and opened again while the helper works)
 
 /** The pictures a scene works from, as ids the model can compare: ", references: ab12 cd34, aspect source: ef56". */
@@ -103,6 +113,16 @@ export function actionFailed(result) {
 }
 
 export function applyAction(project, ev, ps, api, app) {
+  if (ev.tool === "change_many") {            // one question, many changes: each is made as if it had been asked alone, in order
+    return (async () => {
+      const list = (ev.args && ev.args.changes) || [], seen = [];
+      for (const c of list) {
+        try { seen.push(String(await applyAction(project, { tool: c.tool, args: c.args }, ps, api, app))); } catch (err) { seen.push(`not done: ${(err && err.message) || "it failed"}`); }
+      }
+      const bad = seen.filter((r) => actionFailed(r));
+      return bad.length ? `changed ${list.length - bad.length} of ${list.length}: ${bad[0]}` : `${list.length} changes made`;
+    })();
+  }
   const a = ev.args || {}, n = (project.project.scenes || []).length;
   const secs = (pr, sc, s) => snapFrames(s * effFps(sc, pr));
   if (ev.tool === "edit_scene") {
@@ -304,6 +324,7 @@ export function openHelper(app, origin) {
     if (!paintTimer) paintTimer = setTimeout(() => { paintTimer = 0; lastPaint = Date.now(); paintNow(); }, wait);
   };
   const paintNow = () => {
+    if (helperState.working !== active) helperState.set({ working: active });
     if (held) { dirty = true; return; }
     const sc = scrollParent(history.node);
     follow = pin || !sc || sc.scrollHeight - sc.scrollTop - sc.clientHeight < 160;
@@ -358,7 +379,7 @@ export function openHelper(app, origin) {
       if (ev.kind === "plan") turn.plan = ev.items; else if (ev.kind === "discard") { turn.live = dropEnd(turn.live, ev.answer); turn.thinking = dropEnd(turn.thinking, ev.thinking); } else if (ev.kind === "doing") { turn.doing = ev.tool || ""; if (p.pref("helper_comments", false) === true && turn.live.trim()) { turn.done.push(turn.live.trim()); turn.live = ""; } } else if (ev.kind === "answer") turn.live += ev.text; else if (ev.kind === "thinking") turn.thinking += ev.text; else if (ev.kind === "status") turn.status = ev.text;
       else if (ev.kind === "edit_request") (async () => {          // a change to one of the enhancer's own system prompts: the same Allow as in the Chat tab
         turn.waiting = true; paint();
-        const answer = turn.stopped ? false : await askEdit(ev, turn.abort.signal), yes = answer === true && !turn.stopped && !elsewhere(), sl = slot();
+        const answer = turn.stopped ? false : await waited(askEdit(ev, turn.abort.signal)), yes = answer === true && !turn.stopped && !elsewhere(), sl = slot();
         turn.waiting = false;
         let saved = yes, why = "";
         try {
@@ -378,7 +399,7 @@ export function openHelper(app, origin) {
       })();
       else if (ev.kind === "action_request") (async () => {
         turn.waiting = true; paint();
-        const answer = turn.stopped ? false : await askAction(ev, turn.abort.signal), yes = answer === true && !turn.stopped && !elsewhere();
+        const answer = turn.stopped ? false : await waited(askAction(ev, turn.abort.signal)), yes = answer === true && !turn.stopped && !elsewhere();
         turn.waiting = false;
         if (ev.tool === "apply_preset") ev.preset = presets.find((x) => x.id === ev.args.preset);
         let result;

@@ -8,6 +8,7 @@ Nothing here imports torch or transformers until a model is asked for, so a mach
 """
 
 import copy
+import logging
 import os
 import random
 import re
@@ -502,6 +503,15 @@ class Job:
         self.lenient = False               # a download takes whatever was picked; only a load needs a model file among them
 
 
+REASONING_START = re.compile(r"\s*(\W{0,4}(let me|let's|okay[,.]|ok[,.]|first,|wait[,.]|hmm|alright|so,? the user|the user( wants| is asking| asked| has)|user'?s request|thinking process|thinking:|analy[sz]e|deconstruct|step 1|1\.\s*\*{0,2}(analy[sz]e|deconstruct|understand|identify|review)))", re.IGNORECASE)
+UNTAGGED_THOUGHT_CAP = 1024            # tokens a model that reasons in the answer may spend before the app closes the thought for it
+
+
+def reasons_aloud(text) -> bool:
+    """Whether a rewrite's first words are a model thinking out loud, not the rewrite itself."""
+    return bool(REASONING_START.match(str(text or "")[:160]))
+
+
 def repeating(text, times=3):
     """True when the text ends in one stretch (40 to 1200 characters) written `times` times in a row: a thought that goes round in circles.
     (A line that is only quoted again and again, as a model does with its instructions, is not a loop.)"""
@@ -602,8 +612,10 @@ class Engine:
             wanted, extra = picked[0], picked[1:]
         target = local_dir(repo) + (("__" + re.sub(r"[^\w.\-]+", "_", os.path.splitext(wanted)[0])) if wanted else "")
         job.dir = target
-        if os.path.exists(os.path.join(target, ".complete")) and all(os.path.isfile(os.path.join(target, f)) for f in [wanted, *extra] if f.lower().endswith(".gguf")):
-            return self._cached(target)                              # everything picked is there already
+        picked_ggufs = [f for f in [wanted, *extra] if f.lower().endswith(".gguf")]
+        here = picked_ggufs and all(os.path.isfile(os.path.join(target, f)) for f in picked_ggufs)
+        if here or (os.path.exists(os.path.join(target, ".complete")) and all(os.path.isfile(os.path.join(target, f)) for f in picked_ggufs)):
+            return self._cached(target)                              # everything picked is there already: no call to the network
         info = HfApi().model_info(repo, files_metadata=True)
         files = {s.rfilename: s.size or 0 for s in info.siblings}
         parts = shard_set(wanted, files)                             # one part of a split model names them all
@@ -879,14 +891,53 @@ class Engine:
         finally:
             self.lock.release()
 
+    def yield_card(self) -> bool:
+        """Give the graphics card back when the backend needs it for a model: unload now if nothing is writing or loading. -> whether it freed anything."""
+        if self.model is None or self.turns.waiting() or not self.lock.acquire(blocking=False):
+            return False
+        self.lock.release()
+        try:
+            self.unload()
+        except ValueError:                                           # a load started in between
+            return False
+        return True
+
+    def kill(self) -> bool:
+        """After an out-of-memory: end the model and its llama-server now, even in the middle of a request (that request fails). -> whether one was loaded."""
+        had = self.model is not None
+        try:
+            from . import prism
+            prism.stop_all()
+        except Exception:                                           # noqa: BLE001
+            logging.getLogger(__name__).warning("could not stop the enhancer's server", exc_info=True)
+        closer = getattr(self.model, "close", None)
+        if callable(closer):
+            try:
+                closer()
+            except Exception:                                       # noqa: BLE001
+                pass
+        self.model = self.tok = self._snap = None
+        self.phase, self.message = "idle", ""
+        import gc
+        gc.collect()
+        return had
+
     def unload(self):
         # The load holds the lock for its whole download and then waits for a turn: waiting here for a turn first would wait for each other for ever.
         if not self.lock.acquire(blocking=False):
             raise ValueError("A model is being loaded right now. Unload it when that has finished.")
         try:
             with self.turns.exclusive("unloading the model"):
+                closer = getattr(self.model, "close", None)
+                if callable(closer):                                # a llama-server is ended here, not left to the garbage collector
+                    try:
+                        closer()
+                    except Exception:                               # noqa: BLE001
+                        logging.getLogger(__name__).warning("the enhancer's server did not close cleanly", exc_info=True)
                 self.model = self.tok = self._snap = None
                 self.phase, self.message = "idle", ""
+                import gc
+                gc.collect()                                        # a llama.cpp context lets go of the card when its object is collected
                 try:
                     import torch
                     if torch.cuda.is_available():
@@ -929,7 +980,7 @@ class Engine:
         tok, model = self.tok, self.model
         if getattr(model, "gguf", False):
             yield from self._stream_gguf(messages, thinking=thinking, tools=tools, max_new_tokens=max_new_tokens, temperature=temperature, top_p=top_p, top_k=top_k,
-                                         min_p=min_p, repetition_penalty=repetition_penalty, presence_penalty=presence_penalty, seed=seed, greedy=greedy, image=image, interruptible=interruptible)
+                                         min_p=min_p, repetition_penalty=repetition_penalty, presence_penalty=presence_penalty, seed=seed, greedy=greedy, image=image, interruptible=interruptible, lookup=lookup)
             return
         kwargs = {"tools": tools} if tools else {}
         try:
@@ -1039,13 +1090,15 @@ class Engine:
         _say(f"engine: wrote {stats['tokens']} tokens in {took:.1f}s ({stats['tokens'] / took:.1f} tokens/s" + (f", {stats['cached']} prompt tokens reused)" if stats["cached"] else ")"))
         yield {"kind": "end", "calls": calls, "tokens": stats["tokens"], "seconds": round(took, 2), "tps": round(stats["tokens"] / took, 2), "cached": stats["cached"]}
 
-    def _stream_gguf(self, messages, *, thinking, tools, max_new_tokens, temperature, top_p, top_k, min_p, repetition_penalty, presence_penalty, seed, greedy, image=None, interruptible=False):
+    def _stream_gguf(self, messages, *, thinking, tools, max_new_tokens, temperature, top_p, top_k, min_p, repetition_penalty, presence_penalty, seed, greedy, image=None, interruptible=False, lookup=0):
         """The same events as `_stream`, from a GGUF model run by llama.cpp (which reuses the unchanged start of the prompt by itself)."""
         model = self.model
         picture = model.pngs(image)[:MAX_PICTURES] if image is not None and model.projector else None
         text = model.render(messages, tools=tools, thinking=thinking, picture=len(picture) if picture else False)
         dialect = dialect_for({}, model.chat_template)
         text = close_thinking(text, dialect, thinking)
+        if not thinking:
+            _say(f"engine: thinking is off: the prompt ends with {text[-48:]!r}" + ("; the opening of a thought is also forbidden to the model" if getattr(model, "can_forbid", False) and dialect.think_open else ""))
         ends = ["<turn|>", "<|turn>", "<|im_end|>", "<end_of_turn>", "<|tool_response>", "<tool_response|>"] if dialect.name == "gemma4" else ["<|im_end|>", "<end_of_turn>", "<|eot_id|>"]
         drops = [model.bos, model.eos, *ends]
         opened = bool(dialect.think_open) and not dialect.label and text.rstrip().endswith(dialect.think_open)
@@ -1060,14 +1113,39 @@ class Engine:
         def run(prompt, room, into):
             return model.text_stream(prompt, max_new_tokens=room, temperature=temperature, top_p=top_p, top_k=top_k, min_p=min_p,
                                      repetition_penalty=repetition_penalty, presence_penalty=presence_penalty, seed=seed, greedy=greedy,
-                                     stops=ends, cancel=cancel, stats=into, picture=picture)
+                                     stops=ends, cancel=cancel, stats=into, picture=picture,
+                                     **({"forbid": [dialect.think_open]} if not thinking and dialect.think_open and getattr(model, "can_forbid", False) else {}),
+                                     **({"lookup": lookup} if getattr(model, "funui_lookup", False) else {}))
 
         def chunks():
+            nonlocal budget
             written, spent, over, thought, seen = "", 0, False, "", 0
             stream = run(text, int(max_new_tokens), stats)
+            # With thinking off, a model that thinks by default may move its reasoning into the answer. The first words tell: held back
+            # until they can be read, then the text is the model's thought (shown as thinking, under the Thinking budget) and not the rewrite.
+            deciding = not thinking and bool(dialect.think_close)
+            held = []
+            untagged = False
+
+            def settle():
+                nonlocal deciding, untagged, budget
+                deciding = False
+                if reasons_aloud(written):
+                    untagged = True
+                    split.mode = "thinking"
+                    budget = budget or UNTAGGED_THOUGHT_CAP
+                    stats["why"] = "the model wrote its reasoning as plain text with thinking off, so it was treated as thinking"
+                    _say("engine: the model reasons in its answer even with thinking off: handled as a thought (capped at %d tokens)" % budget)
             for piece in stream:
                 me.activity.update(stage="writing", tokens=stats["steps"], prompt=stats["prompt"])
                 written += piece
+                if deciding:
+                    held.append(piece)
+                    if len(written) < 120:
+                        continue
+                    settle()
+                    piece = "".join(held)
+                    held = []
                 yield piece
                 if dialect.think_close and split.mode == "thinking":
                     spent += 1
@@ -1081,6 +1159,9 @@ class Engine:
                         if repeating(thought):               # it says the same thing again and again: the thought is closed for it and it answers
                             over = "the thought went round in circles, so it was closed there"
                             break
+            if deciding and held:                                    # the whole answer was shorter than the reading window
+                settle()
+                yield "".join(held)
             if not over:
                 return
             stream.close()
@@ -1092,7 +1173,10 @@ class Engine:
             if int(max_new_tokens) and room <= 0:
                 stats["tokens"] = first
                 return
-            for piece in run(text + written + dialect.think_close + ("" if dialect.name == "gemma4" else "\n\n"), room, more):
+            base = text
+            if untagged and text.rstrip().endswith(dialect.think_close):        # the empty closed thought is opened again around what it wrote, so the answer follows its own thought
+                base = text.rstrip()[:-len(dialect.think_close)].rstrip() + "\n"
+            for piece in run(base + written.lstrip() + dialect.think_close + ("" if dialect.name == "gemma4" else "\n\n"), room, more):
                 me.activity.update(stage="writing", tokens=first + more.get("steps", 0), prompt=stats["prompt"])
                 yield piece
             stats["steps"] = stats["tokens"] = first + more.get("steps", 0)
@@ -1304,7 +1388,7 @@ class EngineClip:
             note += "; the answer was cut because the model's context window was full (shorten the conversation or the prompts)"
         elif why.startswith("the answer reached its length limit"):
             note += "; the answer reached its length limit and may be cut (raise the length setting)"
-        elif why.startswith(("the thinking budget", "the thought went round")):
+        elif why.startswith(("the thinking budget", "the thought went round", "the model wrote its reasoning")):
             note += "; " + why
         elif why.startswith("it repeated the same text"):
             note += "; the model kept repeating itself, so the answer was stopped there (asked again twice already)"

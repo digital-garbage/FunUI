@@ -118,3 +118,97 @@ def test_h3_runs_both_stages_as_one_run():
     m2 = h3_model()                       # too few steps: one plain run, and the Log says why
     m2.denoise(cond, shapes, 1, torch.linspace(1, 0, 3), steppers.euler, hooks.stepper(), torch.device("cpu"),
                stages=Stages({"steps": 5, "refine_steps": 1, "finish_first": True}, notes.append), note=notes.append)
+
+
+def test_the_first_stage_gets_its_own_smaller_reference_pictures():
+    from backend.hooks import RunHooks
+    seen = []
+
+    class Recording(FakeDenoiser):
+        def __call__(self, xv, xa, sigma, text, payload, **kw):
+            seen.append((tuple(xv.shape[-2:]), [tuple(r["latent"].shape[-2:]) for r in payload.get("refs", [])]))
+            return super().__call__(xv, xa, sigma, text, payload, **kw)
+
+    m = object.__new__(h3.H3)
+    m.denoiser, m.sampling = Recording(), S.ModelSamplingAV()
+    hooks = RunHooks()
+    shapes = [torch.Size([1, 24, 2, 8, 12]), torch.Size([1, 32, 2, 5])]
+    cond = types.SimpleNamespace(embeds=torch.zeros(1, 4, 8), token_tags=torch.zeros(1, 4, dtype=torch.long))
+    full = [{"kind": "image", "latent_h": 8, "latent_w": 12, "latent": torch.zeros(1, 24, 1, 8, 12)}]
+    small = [{"kind": "image", "latent_h": 4, "latent_w": 6, "latent": torch.zeros(1, 24, 1, 4, 6)}]
+    st = Stages({"steps": 2, "refine_steps": 2, "size": 0.5}, print)
+    m.denoise(cond, shapes, 1, torch.linspace(1, 0, 5), steppers.euler, hooks.stepper(), torch.device("cpu"), wrap=hooks.wrap,
+              state=hooks.state, run_hooks=hooks, stages=st, note=print, refs=full, refs_first=small)
+    assert seen[0][1] == [(4, 6)] and seen[1][1] == [(4, 6)] and seen[2][1] == [(8, 12)] and seen[3][1] == [(8, 12)]
+    assert st.small_ratio(8, 12) == 0.5 and Stages({"size": 0.95}, print).small_ratio(2, 2) == 1.0
+
+
+def test_shrinking_reference_blocks_keeps_pictures_only_at_the_stage_size():
+    from engine.models.h3 import references
+    blocks = [{"kind": "image", "frames": torch.rand(1, 128, 192, 3), "latent_h": 8, "latent_w": 12},
+              {"kind": "audio", "sound": torch.zeros(1, 2, 10)}]
+    out = references.shrink_blocks(blocks, 0.5)
+    assert len(out) == 1 and out[0]["frames"].shape[1:3] == (64, 96) and (out[0]["latent_h"], out[0]["latent_w"]) == (4, 6)
+
+
+def test_the_fp4_draft_is_on_in_the_first_stage_only():
+    from backend import quant
+    from backend.hooks import RunHooks
+    m, hooks = h3_model(), RunHooks()
+    m.denoiser.fp4_draft = True
+    seen = []
+    hooks.add("step_before", lambda i, *a: seen.append(quant._DRAFT["on"]))
+    shapes = [torch.Size([1, 24, 2, 8, 12]), torch.Size([1, 32, 2, 5])]
+    cond = types.SimpleNamespace(embeds=torch.zeros(1, 4, 8), token_tags=torch.zeros(1, 4, dtype=torch.long))
+    m.denoise(cond, shapes, 1, torch.linspace(1, 0, 5), steppers.euler, hooks.stepper(), torch.device("cpu"), wrap=hooks.wrap,
+              state=hooks.state, run_hooks=hooks, stages=Stages({"steps": 2, "refine_steps": 2, "size": 0.5}, lambda t: None))
+    assert seen == [True, True, False, False] and quant._DRAFT["on"] is False
+
+
+def test_fp8_rot_weights_on_a_tiny_h3_keep_the_first_and_last_blocks_and_build_drafts():
+    from backend.quant import FP8RotLinear, draft_stage
+    from engine.modules.block_map.tests.test_block_map import tiny_h3
+    model = tiny_h3(blocks=7)
+    note = h3.fp8_rot_denoiser(model.denoiser, "cpu", draft=True)
+    kinds = [type(b.attn.qkv_proj).__name__ for b in model.denoiser.blocks]
+    assert kinds[:2] != ["FP8RotLinear"] * 2 and kinds[2] == "FP8RotLinear" and kinds[-1] != "FP8RotLinear"
+    assert model.denoiser.fp4_draft and "fp4 draft" in note
+    layer = model.denoiser.blocks[2].mlp.fc1
+    assert isinstance(layer, FP8RotLinear) and layer.draft is not None
+    x = torch.randn(4, layer.in_features)
+    with draft_stage(True):
+        assert torch.isfinite(layer(x)).all()
+
+
+def test_int8_fp4_weights_on_a_tiny_h3_add_fp4_copies_to_the_middle_blocks_only():
+    from engine.models.h3 import server as h3
+    from backend.quant import Int8RotLinear, draft_stage
+    from engine.modules.block_map.tests.test_block_map import tiny_h3
+    from backend.quant import to_int8_rot
+    model = tiny_h3(blocks=7)
+    names = [f"blocks.{i}.{p}" for i in range(7) for p in ("attn.qkv_proj", "attn.out_proj", "mlp.fc1", "mlp.fc2")]
+    to_int8_rot(model.denoiser, names, 16)                          # an int8 file (the tiny widths do not split into groups of 256)
+    note = h3.int8_fp4_denoiser(model.denoiser, "cpu")
+    assert isinstance(model.denoiser.blocks[2].mlp.fc1, Int8RotLinear)
+    drafts = [b.mlp.fc1.draft is not None for b in model.denoiser.blocks]
+    assert drafts[:2] == [False, False] and drafts[2] and not drafts[-1]
+    assert model.denoiser.fp4_draft and "fp4 copy" in note
+    layer = model.denoiser.blocks[2].mlp.fc1
+    with draft_stage(True):
+        assert torch.isfinite(layer(torch.randn(4, layer.in_features))).all()
+
+
+def test_few_steps_are_split_between_the_stages_not_stretched():
+    import torch
+    notes = []
+    st = Stages({"steps": 2, "refine_steps": 2, "size": 0.7}, notes.append)
+    st.values = {"few_step": True}
+    sig = torch.tensor([1.0, 0.75, 0.5, 0.25, 0.0])
+    plan = st.plan(sig, 64, 64)
+    assert plan["cut"] == 2 and len(plan["first"]) == 3, "the adapter's four steps: two small, two full"
+    assert any("not the one the adapter was trained for" in n for n in notes)
+    plain = Stages({"steps": 2, "refine_steps": 2, "size": 0.7}, notes.append)
+    assert len(plain.plan(sig, 64, 64)["first"]) == 3
+    st3 = Stages({"steps": 2, "refine_steps": 3, "size": 0.7}, notes.append)
+    st3.values = {"few_step": True}
+    assert st3.plan(sig, 64, 64)["cut"] == 2, "four steps split in the ratio 2 to 3 stay whole steps"

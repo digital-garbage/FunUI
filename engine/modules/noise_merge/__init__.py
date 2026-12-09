@@ -58,7 +58,7 @@ SETTINGS = {
     "strength": {
         "type": "float", "default": 0.5, "min": 0.0, "max": 1.0, "step": 0.05,
         "label": "Merge strength", "ui": "slider",
-        "hint": "0 keeps your own result untouched, 1 replaces it with the second seed's. For starting noise, 0.5 is an even mix.",
+        "hint": "0 keeps the base (set by Merge order) untouched, 1 replaces it with the other picture. For starting noise, 0.5 is an even mix.",
         "when": {"enabled": True},
     },
     "fresh": {

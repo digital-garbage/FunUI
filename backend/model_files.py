@@ -19,9 +19,10 @@ from . import weights
 COMFY_FOLDERS = {
     "checkpoints": "checkpoint", "diffusion_models": "denoiser", "unet": "denoiser",
     "text_encoders": "text_encoder", "clip": "text_encoder", "vae": "vae", "loras": "lora",
-    "upscale_models": "upscaler", "latent_upscale_models": "upscaler", "h3_correctors": "corrector", "pi_h3": "pi_adapter", "ptd": "ptd_adapter", "veda": "veda_predictor",
+    "upscale_models": "upscaler", "latent_upscale_models": "upscaler", "h3_correctors": "corrector", "pi_h3": "pi_adapter", "ptd": "ptd_adapter", "veda": "veda_predictor", "spark": "spark_adapter",
 }
 SUFFIXES = (".safetensors", ".sft", ".gguf")
+TORCH_ARCHIVES = (".pt",)        # SparkStreamer's adapter: read only with weights_only, listed for the Streaming module (a LoRA picker never takes it)
 MAX_FILES = 20000            # a folder list pointing at a whole disk must not make every scan endless
 GUESSES = ("~/ComfyUI", "~/comfy/ComfyUI", "~/Documents/ComfyUI", "/workspace/ComfyUI", "/opt/ComfyUI", "/ComfyUI")
 
@@ -151,7 +152,12 @@ class Library:
                 if len(found) >= MAX_FILES:
                     break
                 for name in sorted(names):
-                    if not name.lower().endswith(SUFFIXES) or (name.lower().endswith(".gguf") and kind != "denoiser"):
+                    low, file_kind = name.lower(), kind
+                    if low.endswith(TORCH_ARCHIVES):
+                        if kind not in ("lora", "spark_adapter"):
+                            continue
+                        file_kind = "spark_adapter"       # a .pt in the loras or spark folder is an adapter of that kind, never a LoRA
+                    elif not low.endswith(SUFFIXES) or (low.endswith(".gguf") and kind != "denoiser"):
                         continue                         # a .gguf is read for the denoiser only
                     path = Path(root) / name
                     try:
@@ -164,7 +170,7 @@ class Library:
                     old = self.files.get(real)
                     same = old is not None and old.size == st.st_size and old.mtime_ns == st.st_mtime_ns
                     # shown under the name it has in the folder (a link keeps its own name)
-                    found[real] = ModelFile(real, kind, source, st.st_size, old.sha256 if same else None,
+                    found[real] = ModelFile(real, file_kind, source, st.st_size, old.sha256 if same else None,
                                             st.st_mtime_ns, name=path.name)
         with self._lock:
             self.files = found
@@ -211,6 +217,8 @@ class Library:
         """Hash every file not hashed yet (run in the background, so listings gain names over time)."""
         with self._lock:
             files = [f for f in self.files.values() if f.sha256 is None]
+        big = ("checkpoint", "denoiser", "text_encoder", "vae")
+        files.sort(key=lambda f: (f.kind in big, f.size))              # what a picker waits on (adapters, LoRAs, small files) is named before the big checkpoints
         for f in files:
             if stop is not None and stop.is_set():
                 return

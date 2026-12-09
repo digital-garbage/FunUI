@@ -1,0 +1,6 @@
+Codec pruning is ported from CodecOPSD, "On-Policy Codec Distillation for Efficient All-in-One Video Generation"
+(Boyang Wang, Kevin Blackburn-Matzen, Oindrila Saha, Matheus Gadelha, Zezhou Cheng; arXiv 2611.31184),
+code https://github.com/Kiteretsu77/CodecOPSD, Copyright (c) 2026 The CodecOPSD Authors, research use only (their LICENSE).
+The settings and the decision are theirs, unchanged; their LoRA students were trained on exactly these masks.
+The codec reader (package codecopsd-codec) is theirs, with FFmpeg 5.1 under the LGPL 2.1 or later; it is installed by the add-on.
+The model and the CodecOPSD LoRA keep the MiniMax H3 Community licence.

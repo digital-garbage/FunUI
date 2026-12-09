@@ -44,6 +44,7 @@ def prepare(run) -> None:
     nodes.SEND = send
     run.values["_pictures"] = None
     try:
+        settings = {k: v for k, v in settings.items() if k != "use_comfy"}       # v6 has no pipeline text generation to hand over: a v5 project's switch means nothing here
         out, status = enhance_prompt(text, **settings, **_pictures(run))
     except Exception as exc:                                      # noqa: BLE001 -- the prompt must still go through
         from backend.jobs import Cancelled

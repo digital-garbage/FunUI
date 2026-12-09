@@ -34,6 +34,22 @@ BRANCH = "prism"
 NAMES = re.compile(r"pq2_0|ptq1_0|tq1_0|tq2_0|(?<![a-z0-9])q2_0(?![a-z0-9])", re.IGNORECASE)
 FAMILY = re.compile(r"ternary|bonsai", re.IGNORECASE)                  # a family name routes a file whose name gives no format, unless the name gives an ordinary one
 ORDINARY = re.compile(r"(?<![a-z0-9])(i?q[1-8]_[a-z0-9_]+|f16|f32|bf16)(?![a-z0-9])", re.IGNORECASE)
+def clean_text(text: str) -> str:
+    """The prompt as the server can read it: no NUL, no half of a surrogate pair (a cut emoji), which the server fails to tokenize."""
+    return str(text).replace("\x00", "").encode("utf-8", "replace").decode("utf-8", "replace")
+
+
+def balance_markers(text: str, pictures: list, marker: str):
+    """A multimodal prompt needs exactly as many markers as pictures. Extra markers (a marker left in an earlier turn) are taken out,
+    oldest first; pictures with no marker to stand at are left out. -> (text, pictures)."""
+    have = text.count(marker)
+    if have > len(pictures):
+        text = text.replace(marker, "", have - len(pictures))
+    elif have < len(pictures):
+        pictures = pictures[:have]
+    return text, pictures
+
+
 MARKER = "<__media__>"             # what llama-server's multimodal prompts mark a picture with
 
 _RUNNING = []                      # the servers this process started
@@ -237,13 +253,35 @@ def _get(port, path, timeout=5):
         return json.loads(answer.read().decode("utf-8") or "{}")
 
 
-def start(exe, path, projector, cuda, context, say):
-    """-> (process, port) once the server answers: the model is loaded then."""
+_HELP = {}
+
+
+def speculation_args(exe, lookup) -> list:
+    """The server's own n-gram guessing (the model's text is guessed from what is already in the prompt and checked in one pass), as start flags:
+    [] when it is off or this build does not offer it. The flag names are read from the build's own --help (the draft length is spelled two ways)."""
+    lookup = int(lookup or 0)
+    if lookup <= 0:
+        return []
+    if exe not in _HELP:
+        try:
+            _HELP[exe] = subprocess.run([exe, "--help"], capture_output=True, text=True, timeout=30).stdout or ""
+        except (OSError, subprocess.TimeoutExpired):
+            _HELP[exe] = ""
+    text = _HELP[exe]
+    if "--spec-type" not in text:
+        return []
+    draft = "--spec-draft-n-max" if "--spec-draft-n-max" in text else "--draft-max"
+    return ["--spec-type", "ngram-simple", "--spec-ngram-size-n", "3", "--spec-ngram-size-m", str(lookup), draft, str(lookup)]
+
+
+def start(exe, path, projector, cuda, context, say, lookup=0):
+    """-> (process, port) once the server answers: the model is loaded then. `lookup`: words the server may guess ahead (0 = off)."""
     port = _free_port()
     args = [exe, "-m", str(path), "--host", "127.0.0.1", "--port", str(port), "-c", str(int(context) or gguf.WORKING_WINDOW + gguf.ANSWER_HEADROOM),
             "--jinja", "--no-webui", "-np", "1", "-ngl", "99" if cuda else "0"]
     if projector:
         args += ["--mmproj", projector]
+    args += speculation_args(exe, lookup)
     reap(say)                                              # a server an earlier backend left behind holds the card: end it before this one loads
     say(f"loading {os.path.basename(str(path))} in PrismML's llama.cpp")
     proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -303,9 +341,11 @@ class ServerBackend(Backend):
     """A model held by the fork's llama-server. The engine uses it like the in-process one: the same chat template, pictures and streaming."""
 
     funui_precision = "llama.cpp (Prism)"
+    funui_lookup = True                    # text_stream takes `lookup`: the server is started with the guessing flags
 
     def __init__(self, proc, port, path, projector=""):
         self.proc, self.port, self.path = proc, port, str(path)
+        self.spec, self.launch, self.spec_refused = 0, None, False
         props = _get(port, "/props", 30)
         self.chat_template = props.get("chat_template", "") or ""
         self.name = os.path.basename(self.path)
@@ -330,6 +370,50 @@ class ServerBackend(Backend):
     def can_trim(self) -> bool:
         return True                    # the server keeps its own cache of the start of the prompt
 
+    def set_lookup(self, lookup, say=None) -> None:
+        """The server takes its guessing flags at start: another number than the one it runs with means a restart of the server (the file is in
+        the page cache, so it is quick). A build that refuses the flags is started plain once, and Guess ahead is then said not to work."""
+        lookup = max(0, int(lookup or 0))
+        if self.launch is None or lookup == self.spec or (self.spec_refused and lookup):
+            return
+        exe, projector, cuda, context = self.launch
+        say = say or (lambda _t: None)
+        if lookup and not speculation_args(exe, lookup):
+            self.spec_refused = True
+            say("Guess ahead is not offered by this llama.cpp build: it runs without")
+            return
+        say(f"restarting the enhancer server for Guess ahead {lookup}" if lookup else "restarting the enhancer server without Guess ahead")
+        old = self.proc
+        if old.poll() is None:
+            old.terminate()
+            try:
+                old.wait(10)
+            except subprocess.TimeoutExpired:
+                old.kill()
+        if old in _RUNNING:
+            _RUNNING.remove(old)
+        _forget(old.pid)
+        try:
+            self.proc, self.port = start(exe, self.path, projector, cuda, context, say, lookup)
+            self.spec = lookup
+            self._reread()
+        except RuntimeError as exc:
+            say(f"the server did not start with Guess ahead ({str(exc)[:200]}): it runs without")
+            self.spec_refused = True
+            self.proc, self.port = start(exe, self.path, projector, cuda, context, say, 0)
+            self.spec = 0
+            self._reread()
+
+    def _reread(self) -> None:
+        """A new server answers for itself: its own special tokens and marker, and none of the old one's token ids."""
+        self.__dict__.pop("_ids", None)
+        try:
+            props = _get(self.port, "/props", 30)
+        except Exception:              # noqa: BLE001 -- the old values stay when it cannot be read
+            return
+        self._bos, self._eos = props.get("bos_token", "") or self._bos, props.get("eos_token", "") or self._eos
+        self._marker = props.get("media_marker") or self._marker
+
     def close(self):
         if self.proc.poll() is None:
             self.proc.terminate()
@@ -353,24 +437,58 @@ class ServerBackend(Backend):
         state = f"stopped (exit code {code})" if code is not None else "does not answer"
         return f"PrismML's llama-server {state} ({exc}), so {self.name} cannot write. Load the model again (Enhance > Load)."
 
+    can_forbid = True
+
+    def token_ids(self, piece):
+        """The token id of a special marker such as `<think>`, or None when it is not one single token (a banned fragment would ban ordinary text)."""
+        cache = self.__dict__.setdefault("_ids", {})
+        if piece not in cache:
+            try:
+                request = urllib.request.Request(f"http://127.0.0.1:{self.port}/tokenize", data=json.dumps({"content": piece, "parse_special": True}).encode("utf-8"),
+                                                 headers={"Content-Type": "application/json"})
+                with urllib.request.urlopen(request, timeout=30) as answer:
+                    ids = json.loads(answer.read().decode("utf-8") or "{}").get("tokens") or []
+                cache[piece] = int(ids[0]) if len(ids) == 1 else None
+            except (urllib.error.URLError, OSError, ValueError, TypeError, http.client.HTTPException):
+                cache[piece] = None
+        return cache[piece]
+
     def text_stream(self, text, *, max_new_tokens, temperature, top_p, top_k, min_p, repetition_penalty, presence_penalty, seed, greedy,
-                    stops=(), cancel=None, stats=None, picture=None):
-        """Yield the model's text as it forms."""
-        prompt = {"prompt_string": text, "multimodal_data": [base64.b64encode(p).decode("ascii") for p in
-                                                             ([picture] if isinstance(picture, (bytes, bytearray)) else list(picture))]} if picture else text
+                    stops=(), cancel=None, stats=None, picture=None, forbid=(), lookup=0):
+        """Yield the model's text as it forms. `forbid`: markers (a thought's opening) this answer must not start. `lookup`: words to guess ahead."""
+        self.set_lookup(lookup, getattr(self, "say", None))
+        text = clean_text(text)
+        pictures = ([picture] if isinstance(picture, (bytes, bytearray)) else list(picture)) if picture else []
+        text, pictures = balance_markers(text, pictures, self._marker)       # the server refuses a prompt whose markers and pictures differ in number
+        prompt = {"prompt_string": text, "multimodal_data": [base64.b64encode(p).decode("ascii") for p in pictures]} if pictures else text
         body = {"prompt": prompt, "stream": True, "cache_prompt": True, "n_predict": int(max_new_tokens) if int(max_new_tokens) > 0 else -1,
                 "temperature": 0.0 if greedy or float(temperature) <= 0 else float(temperature), "top_p": float(top_p), "top_k": int(top_k),
                 "min_p": float(min_p), "repeat_penalty": float(repetition_penalty), "presence_penalty": float(presence_penalty),
                 "stop": list(stops), "seed": int(seed) if seed else -1, "special": True}
+        banned = [i for i in (self.token_ids(m) for m in forbid) if i is not None]
+        if banned:
+            body["logit_bias"] = [[i, False] for i in banned]            # false: never chosen
         request = urllib.request.Request(f"http://127.0.0.1:{self.port}/completion", data=json.dumps(body).encode("utf-8"),
                                          headers={"Content-Type": "application/json"})
         count = 0
         written = ""
         decoder = codecs.getincrementaldecoder("utf-8")("ignore")
         try:
-            answer = urllib.request.urlopen(request, timeout=3600)
+            try:
+                answer = urllib.request.urlopen(request, timeout=3600)
+            except urllib.error.HTTPError as first:
+                if not self.spec or self.launch is None:
+                    raise
+                # A build can refuse a prompt (often one with a picture) while it guesses ahead: once, the server restarts plain and the same request goes again.
+                say = getattr(self, "say", None) or (lambda _t: None)
+                say(f"the server refused the prompt with Guess ahead on ({first.read().decode('utf-8', 'ignore')[:120]}): trying again without it")
+                self.spec_refused = True
+                self.set_lookup(0, say)
+                request = urllib.request.Request(f"http://127.0.0.1:{self.port}/completion", data=request.data, headers=request.headers)
+                answer = urllib.request.urlopen(request, timeout=3600)
         except urllib.error.HTTPError as exc:
-            raise ValueError(f"PrismML's llama-server refused the request: {exc.read().decode('utf-8', 'ignore')[:300]}") from exc
+            raise ValueError(f"PrismML's llama-server refused the request: {exc.read().decode('utf-8', 'ignore')[:300]} "
+                             f"(the prompt was {len(text)} characters with {len(pictures)} picture(s) and {text.count(self._marker)} marker(s))") from exc
         except (urllib.error.URLError, ConnectionError, OSError) as exc:
             raise RuntimeError(self._gone(exc)) from exc
         try:
@@ -404,6 +522,9 @@ class ServerBackend(Backend):
                     if stats is not None:
                         stats["prompt"] = int(chunk.get("tokens_evaluated") or 0)
                         stats["cached"] = int(chunk.get("tokens_cached") or 0)
+                        timings = chunk.get("timings") or {}
+                        if timings.get("draft_n"):
+                            stats["drafted"], stats["accepted"] = int(timings["draft_n"]), int(timings.get("draft_n_accepted") or 0)
                         if not count:
                             stats["why"] = "the model ended its turn at once"
                         elif chunk.get("truncated"):
@@ -428,6 +549,7 @@ def load(path, *, cuda, context=0, say=lambda text: None):
     proc, port = start(exe, path, projector, cuda, context, say)
     try:
         backend = ServerBackend(proc, port, path, projector)
+        backend.launch, backend.say = (exe, projector, cuda, context), say
     except Exception:
         proc.terminate()
         _forget(proc.pid)

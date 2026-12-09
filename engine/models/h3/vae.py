@@ -11,6 +11,7 @@ ops they compute, attention uses scaled_dot_product_attention, and the int8
 quantized decoder is not supported.
 """
 
+import contextlib
 import math
 from dataclasses import dataclass
 from typing import Callable
@@ -795,9 +796,56 @@ class MiniMaxH3VideoVAE(nn.Module):
         free = free_memory(z_row.device)
         batch = int(max(1, min(4, free // (128 * 2**20 * z_row.shape[0]))))
         slices = [z_row[..., j_pos // self.vae_ratio:(j_pos + j_len) // self.vae_ratio] for j_pos, j_len in zip(x_idx, x_len)]
+        peers = self.__dict__.get("_peers")
+        if peers and len(slices) > 1:
+            yield from self._decode_across(slices, batch, peers)
+            return
         for k in range(0, len(slices), batch):
             group = slices[k:k + batch]
             yield from self._decode_pixels(torch.cat(group)).chunk(len(group))
+
+    def spread(self, devices):
+        """Gives every other card in `devices` its own copy of the decoder, so the tiles of a row decode on all cards at once.
+        The first device is the one the VAE already runs on. Returns a sentence about what was done, or "" when nothing was."""
+        import copy
+        if self.noncausal or not self.tiling or len(devices) < 2:
+            self.__dict__.pop("_peers", None)
+            return ""
+        have = self.__dict__.get("_peers")
+        if have is not None and [d for d, _ in have] == list(devices[1:]):
+            return ""
+        size = sum(t.numel() * t.element_size() for t in (*self.decoder.parameters(), *self.decoder.buffers(),
+                                                           *self.post_quant_conv.parameters()))
+        peers, left = [], []
+        for dev in devices[1:]:
+            if dev.type == "cuda" and torch.cuda.mem_get_info(dev)[0] < size + (2 << 30):
+                left.append(str(dev))
+                continue
+            peers.append((dev, nn.ModuleList([copy.deepcopy(self.decoder).to(dev), copy.deepcopy(self.post_quant_conv).to(dev)])))
+        self.__dict__["_peers"] = peers
+        out = f"The video decoder tiles also decode on {len(peers)} more card(s)." if peers else ""
+        return out + (f" No room for the decoder on {', '.join(left)}." if left else "")
+
+    def _decode_across(self, slices, batch, peers):
+        """One row of tiles decoded on every card at once: each card takes a share of `batch` tiles a round; yields them in order.
+        One thread starts every card's share (a card's work is queued and runs while the next card's is started), so nothing here
+        depends on per-thread state of the kernel libraries."""
+        main = slices[0].device
+        n = 1 + len(peers)
+        for k in range(0, len(slices), n * batch):
+            group = slices[k:k + n * batch]
+            shares = [group[c * batch:(c + 1) * batch] for c in range(n)]
+            results = [None] * n
+            for c in range(1, n):                              # the other cards first, so they run while the first card works
+                if shares[c]:
+                    dev, parts = peers[c - 1]
+                    with (torch.cuda.device(dev) if dev.type == "cuda" else contextlib.nullcontext()):
+                        results[c] = parts[0](parts[1](torch.cat([t.to(dev, non_blocking=True) for t in shares[c]])))
+            if shares[0]:
+                results[0] = self._decode_pixels(torch.cat(shares[0]))
+            for c in range(n):
+                if shares[c]:
+                    yield from (results[c].to(main) if c else results[c]).chunk(len(shares[c]))
 
     def tiled_decode(self, z, frames=slice(None)):
         height, width = z.shape[-2] * self.vae_ratio, z.shape[-1] * self.vae_ratio

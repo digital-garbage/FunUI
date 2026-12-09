@@ -71,7 +71,7 @@ function plainPost(url, form, onFraction) {
 export const api = {
   pipeline: () => call("GET", "/api/pipeline"),
   editPipeline: (body) => call("POST", "/api/pipeline", body),
-  modules: (traits) => call("GET", `/api/modules${traits != null ? `?traits=${encodeURIComponent(traits)}` : ""}`),
+  modules: (traits, fresh) => call("GET", `/api/modules${traits != null || fresh ? `?${[traits != null ? `traits=${encodeURIComponent(traits)}` : "", fresh ? "fresh=1" : ""].filter(Boolean).join("&")}` : ""}`),
   releaseModule: (id) => call("POST", "/api/control/release", { id }),
   addons: () => call("GET", "/api/addons").then((d) => d.addons || []),
   setAddon: (id, enabled) => call("POST", "/api/addons", { id, enabled }).then((d) => d.addons || []),
@@ -80,14 +80,16 @@ export const api = {
   pipelinePresets: () => call("GET", "/api/pipeline/presets"),
   setMediaSubject: (id, subject) => call("PATCH", `/api/media/${encodeURIComponent(id)}`, { subject }),
   readiness: () => call("GET", "/api/readiness"),
+  kernelSpeed: () => call("GET", "/api/readiness?speed=1"),
   /** The pipeline as a PNG (loaders, typed-in values, host torch/CUDA). -> a Blob. */
   async settingsCard(slots, projectName, theme) {
     const res = await fetch(`${BASE}/api/settings-card`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slots, project_name: projectName || null, theme: theme || "dark" }) });
     if (!res.ok) throw new Error(why(res, await res.json().catch(() => null)));
     return res.blob();
   },
-  describeNodes: (classes) => call("GET", `/api/nodes?classes=${encodeURIComponent(classes.join(","))}`),
+  describeNodes: (classes, fresh) => call("GET", `/api/nodes?classes=${encodeURIComponent(classes.join(","))}${fresh ? "&fresh=1" : ""}`),
   system: () => call("GET", "/api/system"),
+  stats: () => call("GET", "/api/stats"),
   storyMarkers: () => call("GET", "/api/story/markers"),
   saveStoryMarkers: (markers) => call("POST", "/api/story/markers", { markers }),
   storySplit: (text) => call("POST", "/api/story/split", { text }),
@@ -203,6 +205,8 @@ export const api = {
   /** The upscale is a background job of FunUI, not a ComfyUI prompt (that would make ComfyUI drop the workflow's loaded models). -> {job_id}. */
   upscale: (media, model, rtx) => call("POST", "/api/m/render/upscale", { media: { filename: media.filename, subfolder: media.subfolder || "", type: media.type === "temp" ? "temp" : "output" }, model, ...(rtx ? { rtx_options: rtx } : {}) }),
   upscaleBusy: () => call("GET", "/api/m/render/upscale_busy"),
+  toolJobs: () => call("GET", "/api/m/render/tool_jobs"),
+  stopToolJobs: () => call("POST", "/api/m/render/tool_jobs/stop", {}),
   upscaleJob: (id) => call("GET", `/api/m/render/upscale/${encodeURIComponent(id)}`),
   /** The Stop button for Upscale and Interpolate jobs (Upscale's route; Interpolate has its own below). -> {stopped} */
   stopJob: (id) => call("POST", `/api/m/render/jobs/${encodeURIComponent(id)}/stop`),
@@ -234,14 +238,20 @@ export const api = {
   backendConnectCancel: () => call("POST", "/api/backend/connect/cancel", {}),
   backendDisconnect: () => call("DELETE", "/api/backend"),
   backendSearch: () => call("POST", "/api/backend/search"),
+  backendReconnect: () => call("POST", "/api/backend", { reconnect: true }),
+  backendForget: () => call("POST", "/api/backend/forget"),
   backendStop: (dropQueue = false) => call("POST", "/api/backend/stop", { drop_queue: dropQueue }),
   quit: () => call("POST", "/api/quit"),
   requirements: () => call("POST", "/api/requirements"),
-  torchSwap: () => call("POST", "/api/torch/cuda13"),
-  torchSwapState: () => call("GET", "/api/torch/cuda13"),
+  torchPlan: () => call("GET", "/api/m/loader_diffusion_model/torch/plan"),
+  torchSwap: (tag) => call("POST", "/api/m/loader_diffusion_model/torch/swap", tag ? { tag } : {}),
+  torchSwapState: () => call("GET", "/api/m/loader_diffusion_model/torch/swap"),
   gitFull: () => call("GET", "/api/git/status"),
+  gitBackend: () => call("GET", "/api/git/backend"),
+  gitBackendSwitch: () => call("POST", "/api/git/backend/switch", {}),
   gitStatus: () => call("GET", "/api/git/status?remote=0"),
   media: () => call("GET", "/api/media"),
+  mediaSyncRun: () => call("POST", "/api/media/sync/run"),
   mediaSync: () => call("GET", "/api/media/sync"),          // where each bin file is: only here, on both, only on the backend
   renameMedia: (id, name) => call("PATCH", `/api/media/${encodeURIComponent(id)}`, { name }),
   deleteMedia: (id) => call("DELETE", `/api/media/${encodeURIComponent(id)}`),

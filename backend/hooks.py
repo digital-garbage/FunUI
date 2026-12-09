@@ -13,6 +13,8 @@ Two kinds of point (contract section 7):
   calls `call(*args)` for the rest of the chain. The first registered is the outermost.
 """
 
+import contextlib
+import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
@@ -41,7 +43,6 @@ class RunState:
     video_of: Callable = field(default=lambda x: (x, lambda v: v))
     payload: Any = None              # the model's own per-run inputs (H3: text token tags, and `layout`, the rows of each part of the stream), for hooks that need them
     pinned: bool = False             # a module forces which words the model reads for this call (Step merging's simultaneous actions): nothing else swaps them
-    later_pass: bool = False         # a Second pass is sampling the finished clip again: what a rating teaches from is the first pass, unless a module asks for the finished clip
     probing: bool = False            # an extra model call a measuring feature makes on its own: other measurements and nudges stand aside
     sigmas: Any = None               # the run's final noise levels, after every schedule hook
     dwd: bool = False                # a module makes the picture itself: the VAE decode must find `pixels`
@@ -60,6 +61,9 @@ class RunHooks:
         self.state = RunState()
         self.text_edits: List[Callable] = []                 # fn(embeds [1, S, C]) -> embeds: changes the words the model reads, each model call
         self.additions = WeightAdditions()
+        self.merged: List[torch.nn.Module] = []
+        self.merge_key: List[tuple] = []                              # (file, strength) of every change that may be folded in: what the merged weights are made of
+        self.merges: Dict[torch.nn.Module, List["Addition"]] = {}     # changes that may be folded into an int8 layer's weights while the model runs
 
     # --- registering ---------------------------------------------------------------------------------------
     def add(self, point: str, fn: Callable, block: Optional[int] = None) -> None:
@@ -107,8 +111,71 @@ class RunHooks:
     def wrap_block(self, i: int, inner: Callable) -> Callable:
         return _chain(list(self.blocks.get(None, ())) + list(self.blocks.get(i, ())), inner, i)
 
+    def merge_in(self, device, room: bool = True, state: Optional[dict] = None, part=None) -> int:
+        """Fold the pending changes into their layers' weights (how many layers); where `room` is False (the model is only partly on the card) they
+        ride beside the layers as before.
+
+        With `state` (a dict kept on the model) and `part` (the memory manager's entry of the model part) the merge becomes the part's home copy: the
+        part goes to and from the card as before, carrying the merged weights, so a later run with the same files and strengths (the same `merge_key`)
+        finds them in place (the result is negative: how many layers it did not touch). The files' weights stay where they were, untouched, for
+        `merge_restore`. Without them, `merge_out` undoes the merge at the end of the run."""
+        pending, self.merges = self.merges, {}
+        WEIGHTS["epoch"] += 1
+        key = tuple(sorted(set(self.merge_key)))
+        if state is not None and room and pending and state.get("key") == key and state.get("layers") and all(l.merge_holds() for l in state["layers"]):
+            return -len(state["layers"])
+        if state is not None:
+            self.merge_restore(state)
+        done = 0
+        kept = []
+        for layer, items in pending.items():
+            if room and hasattr(layer, "merge_low_rank"):
+                layer.merge_low_rank([(a.down, a.up.float() * a.scale, a.rows) for a in items], device, keep=part is None)
+                (kept if state is not None else self.merged).append(layer)
+                done += 1
+            else:
+                for a in items:
+                    self.additions.add(layer, a)
+        if state is not None:
+            state["key"], state["layers"], state["part"] = key, kept, part
+            if part is not None and kept:
+                _rehome(state, part, kept)
+        return done
+
+    @staticmethod
+    def merge_restore(state: dict) -> None:
+        """The weights as the files hold them: any merge a run left in the model is taken out."""
+        WEIGHTS["epoch"] += 1
+        part, homes = state.get("part"), state.get("homes") or {}
+        for layer in state.get("layers") or []:
+            layer.restore_merge()
+        if part is not None and homes:
+            for entry, original in homes.items():
+                if original is None:
+                    part.home_tensors.pop(entry, None)
+                else:
+                    part.home_tensors[entry] = original
+            names = {id(m): path for path, m in part.module.named_modules()}
+            for layer in state.get("layers") or []:
+                path = names.get(id(layer))
+                if path is None or (path, "b", "weight") not in homes or getattr(layer, "_source", None) is not None:
+                    continue
+                d = layer.draft
+                again = None if d is None else tuple(homes.get((path + ".draft", "b", n)) for n in ("weight", "weight_scale", "weight_scale_2"))
+                layer.put_back(homes[(path, "b", "weight")], homes[(path, "b", "weight_scale")], None if again is None or None in again else again)
+                if again is not None and None in again:
+                    layer.add_fp4_draft(layer.weight.device)          # the draft was not kept at home: made again from the file's weights
+        state["key"], state["layers"], state["part"], state["homes"] = None, [], None, {}
+
+    def merge_out(self) -> None:
+        WEIGHTS["epoch"] += 1
+        for layer in self.merged:
+            layer.restore_merge()
+        self.merged.clear()
+
     def close(self) -> None:
         """The end of the run: every hook and every weight addition is gone."""
+        self.merge_out()
         self.additions.detach()
         self.points.clear()
         self.blocks.clear()
@@ -133,16 +200,41 @@ class Addition:
     scale: float
     rows: Optional[tuple] = None           # (start, length)
     stage: Optional[int] = None            # None: always. 1 or 2: only while that stage of Two stages runs
+    seq: Any = None                        # a holder with .start and .end: acts on those rows of the sequence only (the CodecOPSD LoRA: the reference rows)
     cache: Dict[Any, tuple] = field(default_factory=dict)
 
     def tensors(self, like: torch.Tensor):
         key = (like.device, like.dtype)
         got = self.cache.get(key)
         if got is None:
-            got = (self.down.to(device=like.device, dtype=like.dtype), self.up.to(device=like.device, dtype=like.dtype))
-            self.cache.clear()                 # one copy per run: the device or dtype a layer works in does not change
+            got = (self.down.to(device=like.device, dtype=like.dtype), (self.up.to(device=like.device).float() * self.scale).to(dtype=like.dtype))   # the strength is folded into `up` once, not multiplied into a full-size tensor each step
+            if len(self.cache) >= 8:
+                self.cache.clear()             # a copy for each card and type in use; more than that is a layer that changed type, and the old ones go
             self.cache[key] = got
         return got
+
+
+WEIGHTS = {"epoch": 0}              # raised whenever a merge writes into or takes out of layer weights: a copy of the weights made before is out of date
+
+
+ROWS = threading.local()            # offset: the first row of the sequence the calling thread holds (several cards each hold a part)
+
+
+@contextlib.contextmanager
+def row_offset(first: int):
+    before = getattr(ROWS, "offset", 0)
+    ROWS.offset = first
+    try:
+        yield
+    finally:
+        ROWS.offset = before
+
+
+class RowSpan:
+    """The rows of the sequence a row-limited addition acts on, set by the model for each call (start None: none this call)."""
+
+    def __init__(self):
+        self.start = self.end = None
 
 
 class WeightAdditions:
@@ -170,6 +262,25 @@ class WeightAdditions:
         self.by_layer.clear()
 
 
+def _rehome(state: dict, part, layers) -> None:
+    """The merged tensors become the part's home copies (in host memory); the files' tensors are kept in `state` to give back."""
+    names = {id(m): path for path, m in part.module.named_modules()}
+    homes = state.setdefault("homes", {})
+    for layer in layers:
+        if getattr(layer, "_source", None) is not None:
+            continue                                       # made from the file's weight: nothing of an earlier weight is kept, and the part's home copies are taken again afterwards
+        path = names.get(id(layer))
+        if path is None:
+            continue
+        entries = {(path, "b", "weight"): layer.weight, (path, "b", "weight_scale"): layer.weight_scale}
+        if layer.draft is not None:
+            for n in ("weight", "weight_scale", "weight_scale_2"):
+                entries[(path + ".draft", "b", n)] = getattr(layer.draft, n)
+        for entry, tensor in entries.items():
+            homes.setdefault(entry, part.home_tensors.get(entry))
+            part.home_tensors[entry] = tensor.detach().to(part.home)
+
+
 def _make_hook(layer, additions: List[Addition], owner=None):
     conv = isinstance(layer, torch.nn.modules.conv._ConvNd)
 
@@ -183,6 +294,19 @@ def _make_hook(layer, additions: List[Addition], owner=None):
                 out = a.apply(x, out, layer.bias) if getattr(a, "needs_bias", False) else a.apply(x, out)
                 continue
             down, up = a.tensors(x if x.is_floating_point() else out)
+            if getattr(a, "seq", None) is not None:             # only the rows the holder names; none named (no references this call): nothing to add
+                start, end = a.seq.start, a.seq.end
+                if start is None or end is None or x.dim() not in (2, 3):
+                    continue
+                dim = 0 if x.dim() == 2 else 1                  # H3 keeps its stream as [rows, features]; a batched model as [batch, rows, features]
+                shift = getattr(ROWS, "offset", 0)              # a card that holds only a part of the sequence starts at this row
+                start, end = max(start - shift, 0), min(end - shift, x.shape[dim])
+                if end <= start:
+                    continue
+                h = torch.nn.functional.linear(torch.nn.functional.linear(x.narrow(dim, start, end - start).to(down.dtype), down), up).to(out.dtype)
+                out = out.clone() if out.requires_grad else out
+                out.narrow(dim, start, end - start).add_(h)
+                continue
             xin = x.to(down.dtype)
             if conv:
                 dims = down.dim() - 2
@@ -191,13 +315,15 @@ def _make_hook(layer, additions: List[Addition], owner=None):
                 h = fn(h, up)
             else:
                 h = torch.nn.functional.linear(torch.nn.functional.linear(xin, down), up)
-            h = (h * a.scale).to(out.dtype)
+            h = h.to(out.dtype)
             if a.rows is None:
                 out = out + h
             else:
                 start, length = a.rows
                 dim = 1 if conv else -1
-                out = out.clone()
+                if out.requires_grad:
+                    out = out.clone()
                 out.narrow(dim, start, length).add_(h)
         return out
+    hook.addition_of = (layer, additions, owner)        # what a copy of the layer on another card needs to carry the same additions
     return hook

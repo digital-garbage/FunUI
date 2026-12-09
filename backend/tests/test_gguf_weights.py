@@ -110,3 +110,36 @@ def test_a_tensor_listed_flat_is_given_its_recorded_shape_and_small_float32_stay
     sd = gguf_weights.load(path)
     assert sd["adaln_t_table"].shape == (8, 5) and sd["adaln_t_table"].dtype == torch.float32
     assert torch.equal(sd["adaln_t_table"].flatten(), torch.from_numpy(table))
+
+
+def test_a_gguf_layer_repacked_to_mxfp8_matches_its_unpacked_weight():
+    from backend import quant
+    g = np.random.default_rng(3)
+    dense = g.standard_normal((64, 128)).astype(np.float32)
+    packed = gguf.quants.quantize(dense, gguf.GGMLQuantizationType.Q8_0)
+    layer = quant.GGUFLinear(128, 64, False, "Q8_0", packed.shape[1], device="cpu")
+    layer.weight = torch.from_numpy(np.ascontiguousarray(packed)).clone()
+
+    class Holder(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.lin = layer
+    holder = Holder()
+    done, left = quant.to_mxfp8(holder, ["lin"])
+    assert (done, left) == (1, 0) and isinstance(holder.lin, quant.MXFP8Linear)
+    want = layer.dequantized(torch.float32)
+    got = quant.dequantize_mxfp8(holder.lin.weight, holder.lin.weight_scale)[:64, :128]
+    assert torch.allclose(got, want, atol=0.15, rtol=0.1)                 # mxfp8's own rounding on top of Q8_0's
+
+
+def test_a_merge_made_in_comfyui_loads_although_it_carries_attention_config_tensors(tmp_path):
+    from safetensors.torch import save_file
+    from engine.models.h3.server import load_denoiser
+    from engine.modules.block_map.tests.test_block_map import tiny_h3
+    sd = {k: v.contiguous() for k, v in tiny_h3(blocks=2).denoiser.state_dict().items()}
+    sd["blocks.0.attn.comfy_attention.config"] = torch.tensor(list(b"{}"), dtype=torch.uint8)
+    sd["token_refiner.blocks.0.attn.comfy_attention.config"] = torch.tensor(list(b"{}"), dtype=torch.uint8)
+    path = tmp_path / "merge.safetensors"
+    save_file(sd, str(path))
+    net = load_denoiser(path)
+    assert not [k for k in net.state_dict() if "comfy_attention" in k]

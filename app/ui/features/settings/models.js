@@ -43,10 +43,14 @@ export const models = (app) => function mount() {
   const say = (text) => { note = text; draw(); };
   const label = (slot) => labelOf(slot, specs, slotsNow());
 
+  let again = true;             // the page was just opened: the files each station picks from are asked of the backend once more
   async function describe() {
+    if (again) { specs = {}; }
     const missing = [...new Set(slotsNow().map((s) => s.node))].filter((n) => !(n in specs));
+    const fresh = again;
     if (!missing.length) return;
-    try { Object.assign(specs, (await api.describeNodes(missing)).nodes || {}); } catch (err) { note = err.message; }
+    again = false;
+    try { Object.assign(specs, (await api.describeNodes(missing, fresh)).nodes || {}); } catch (err) { note = err.message; }
     missing.forEach((n) => { if (!(n in specs)) specs[n] = null; });
   }
   const setInput = (slot, name) => async (value) => {

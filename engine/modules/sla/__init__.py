@@ -58,7 +58,7 @@ SETTINGS = {
                          "hint": "Runs the last N steps with normal attention for a cleaner finish. Costs extra time; 0 is fine for most runs."},
     "min_seq_len": {"type": "int", "default": 8192, "min": 0, "max": 10_000_000, "label": "Shortest input sped up", "when": _ON,
                     "hint": "Short inputs below this length skip the speed-up, because it would not pay off there. Leave at the default."},
-    "references": {"type": "enum", "default": "off", "label": "Reference pictures", "when": _ON,
+    "references": {"type": "enum", "default": "off", "label": "Reference pictures", "when": {"enabled": True, "method": ["sla", "sol-attn"]},
                    "options": [{"value": "off", "label": "off"}, {"value": "light", "label": "light"}, {"value": "heavy", "label": "heavy"}],
                    "hint": "off: skipped like the video. light: keeps the most relevant parts. heavy: kept exact, but slow with big references."},
     "veda_predictor": {"type": "model", "kind": "veda_predictor", "default": "", "label": "Veda predictor", "when": {"enabled": True, "method": "veda"},

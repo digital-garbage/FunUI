@@ -28,7 +28,7 @@ START = "FunUI Start Picture"       # where a shot's own start picture goes (the
 MODULE = "FunUI Module "          # + module id: the card of one feature module
 SETTINGS = "FunUI Settings"        # holds the settings of every feature that lives in the Engine and Sampler menus, as one JSON tree
 # Modules the screens already know by a node name of their own (the Enhance panel, the Chat tab and the Helper look for it).
-NODE_NAMES = {"prompt_enhancer": "FunUIEnhancePrompt", "shot_camera": "FunUIShotCamera"}
+NODE_NAMES = {"prompt_enhancer": "FunUIEnhancePrompt"}
 
 
 #: The names the screens call the backend's modules by (a gate: a screen shows only when its module is there).
@@ -50,6 +50,16 @@ def _spec_for_screens(spec: dict, caps: dict) -> dict:
     return out
 
 
+# Modules that live on this computer and still keep settings in the project: the key a run teaches is one of them.
+LOCAL_TITLES = {"taste": "Taste key"}
+LOCAL_CATEGORY = {"taste": "system"}
+LOCAL_SETTINGS = {"taste": {
+    "key": {"type": "text", "default": "", "label": "Taste key",
+            "hint": "Names what your ratings teach, for example a style or a character. Empty: the features that learn stay off."},
+    "freeze": {"type": "bool", "default": False, "label": "Freeze learning",
+               "hint": "Stops learning and exploring: features use the best values they know, with no random tries, and new ratings change nothing. Ratings are still kept."}}}
+
+
 def ui_manifest(caps: dict, local=()) -> dict:
     """The module list the screens ask for. A feature that lives in the Engine and Sampler menus brings its settings and is switched
     on and off there; a station (a loader, the Enhance node) brings its own card and no menu entry."""
@@ -69,8 +79,8 @@ def ui_manifest(caps: dict, local=()) -> dict:
                     "nodes": [NODE_NAMES.get(module_id, MODULE + module_id)] if station else []})
         if decl is not None and not station and decl.joins_jobs and decl.settings:
             control[ui_id] = {"controllable": True}
-    out += [{"id": m, "title": m.capitalize(), "mount": "", "settings": {}, "requires": [], "uses": [], "uses_when": {}, "roles": [],
-             "after": [], "before": [], "stage": "", "category": "", "status": "experimental", "nodes": []} for m in local]
+    out += [{"id": m, "title": LOCAL_TITLES.get(m, m.capitalize()), "mount": "", "settings": dict(LOCAL_SETTINGS.get(m, {})), "requires": [], "uses": [], "uses_when": {}, "roles": [],
+             "after": [], "before": [], "stage": "", "category": LOCAL_CATEGORY.get(m, ""), "status": "proven" if m in LOCAL_SETTINGS else "experimental", "nodes": []} for m in local]
     return {"contract": 1, "installed": [m["id"] for m in out], "modules": out, "failed": [], "incompatible": [],
             "control": control, "sinks": [{"node": SETTINGS, "input": "settings"}]}
 
@@ -193,8 +203,12 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
     if old_model.get("family") == family:
         model_inputs.update({k: old_model.get(k, v) for k, v in files.items()})
         model_inputs.update({k: old_model[k] for k in ("attention", "precision") if k in model_inputs and old_model.get(k) in provider_choices(k, caps)})
+        if not caps.get("providers"):                                # the backend has not said what it offers (it is restarting): the choices wait
+            model_inputs.update({k: old_model[k] for k in ("attention", "precision") if old_model.get(k)})
         if "weights" in model_inputs and old_model.get("weights") in weight_choices(family, caps):
             model_inputs["weights"] = old_model["weights"]
+        elif old_model.get("weights") and not (caps.get("providers") or {}).get("weights"):
+            model_inputs["weights"] = old_model["weights"]          # the backend has not said what it offers yet (it is restarting after an update): the choice waits
 
     prompt_inputs = {"text": ""}
     roles_prompt = [{"at": "generation.prompt", "input": "text", "label": "Prompt"}]
@@ -211,6 +225,10 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
     if "cfg" in model.traits:
         sampling["cfg"] = d.get("cfg", 7.0)
         roles_sampling.append({"at": "generation.sampling", "input": "cfg", "label": "CFG"})
+    if "flow_shift" in model.traits:
+        sampling["shift"], sampling["audio_shift"] = 0.0, 0.0
+        roles_sampling += [{"at": "generation.sampling", "input": "shift", "label": "Video flow shift"},
+                           {"at": "generation.sampling", "input": "audio_shift", "label": "Audio flow shift"}]
     if "text_encoder" in model.components:
         sampling["text_precision"] = "fp32"
 
@@ -285,8 +303,9 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
         if model is not None and len(weight_choices(family, caps)) > 1:
             widgets.append(combo("weights", weight_choices(family, caps), required=False,
                                  tooltip="int8: the big layers are stored as int8 with rotation, about half the memory. fp8: the same layers as plain float8, also about half. mxfp8: the middle blocks run in FP8 on the "
-                                         "tensor cores of a Blackwell card (about twice as fast there). Both approximate the file; stored keeps it exact."))
-        for kind, words in (("attention", "How attention is computed. sdpa is PyTorch's own and always right; sage and flash are faster where installed, with small differences."),
+                                         "tensor cores of a Blackwell card. fp8_rot: the middle blocks in plain FP8 with one scale per tensor after a rotation. "
+                                         "fp8_fast: the same without the rotation, a little less exact. fp8_rot_fp4: the fp8_rot layers, and the small first stage of Two stages in FP4 with a small exact helper part (a little less exact; the full-size stage stays FP8). int8_fp4: int8, and the small first stage of Two stages in plain FP4 (least exact there; the full-size stage is exactly int8). All approximate the file; stored keeps it exact."))
+        for kind, words in (("attention", "How attention is computed. sdpa is PyTorch's own and always right; sage and flash are other attention kernels, used where installed, with small differences."),
                             ("precision", "The numbers the model computes in. bf16 is the usual choice; fp16 can be a little more exact on cards without bf16; fp32 is slow and large.")):
             if model is not None and len(provider_choices(kind, caps)) > 1:
                 widgets.append(combo(kind, provider_choices(kind, caps), required=False, tooltip=words))
@@ -309,9 +328,13 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
                    combo("sampler", SAMPLERS.get(family or "", DEFAULT_SAMPLERS)), combo("schedule", schedules)]
         if model is None or "cfg" in model.traits:
             widgets.append(number("cfg", "FLOAT", 7.0, 0.0, 30.0, 0.1))
+        if model is None or "flow_shift" in model.traits:
+            tip = "0 uses the model's own (12 for video, 3 for audio). Higher spends more steps on the noisy end."
+            widgets.append(number("shift", "FLOAT", 0.0, 0.0, 100.0, 0.5, tooltip="Video flow shift. " + tip))
+            widgets.append(number("audio_shift", "FLOAT", 0.0, 0.0, 100.0, 0.5, tooltip="Audio flow shift. " + tip))
         if model is None or "text_encoder" in model.components:
             widgets.append(combo("text_precision", TEXT_PRECISIONS, required=False,
-                                 tooltip="fp32 matches ComfyUI exactly; bf16 and fp16 use less memory."))
+                                 tooltip="fp32 is the most exact; bf16 and fp16 use less memory."))
         title = "Sampling"
     elif node == START:
         widgets = [{"name": "media_id", "type": "STRING", "multiline": False, "default": "", "required": False,
@@ -381,6 +404,22 @@ def _file_value(value, spec, caps, where, decl, problems):
     return hit["sha256"]
 
 
+def _shown(spec: dict, decl, raw: dict) -> bool:
+    """Whether a setting applies given the module's other values (its `when`): a file picked for something that is switched off must not
+    block the run, even when the file is gone."""
+    for key, want in (spec.get("when") or {}).items():
+        own = decl.settings.get(key)
+        if key in raw:
+            have = raw[key]
+        elif own is not None:
+            have = own.get("default")
+        else:
+            continue                                  # not a setting of this module: not judged here
+        if have not in (want if isinstance(want, list) else [want]):
+            return False
+    return True
+
+
 def tree_of(slots: List[dict]) -> dict:
     """The settings tree the menus keep, {module id: {setting: value}, "_off": {...}}; {} when there is none or it is not readable."""
     import json
@@ -423,7 +462,10 @@ def module_settings(slots: List[dict], caps: dict) -> Tuple[Dict[str, dict], Lis
             spec = decl.settings.get(key)
             if spec is None:
                 continue
-            values[key] = _file_value(value, spec, caps, slot["id"], decl, problems) if spec["type"] == "model" else value
+            if spec["type"] == "model":
+                values[key] = _file_value(value, spec, caps, slot["id"], decl, problems) if _shown(spec, decl, slot.get("inputs") or {}) else ""
+            else:
+                values[key] = value
         out[module_id] = values
     tree = tree_of(slots)
     for module_id, own in tree.items():
@@ -435,7 +477,10 @@ def module_settings(slots: List[dict], caps: dict) -> Tuple[Dict[str, dict], Lis
             spec = decl.settings.get(key)
             if spec is None:
                 continue
-            values[key] = _file_value(value, spec, caps, "settings", decl, problems) if spec["type"] == "model" else value
+            if spec["type"] == "model":
+                values[key] = _file_value(value, spec, caps, "settings", decl, problems) if _shown(spec, decl, own) else ""
+            else:
+                values[key] = value
         out[module_id] = values
     return out, problems
 
@@ -514,7 +559,7 @@ def project_of(slots: List[dict], caps: dict) -> dict:
             hit = next((f for f in _files_for(part, caps, model) if f.get("name") == name), None)
             if hit and hit.get("sha256"):
                 files[part] = {"name": name, "sha256": hit["sha256"]}
-    sampling = {k: g[k] for k in ("steps", "sampler", "schedule", "cfg") if k in g}
+    sampling = {k: g[k] for k in ("steps", "sampler", "schedule", "cfg", "shift", "audio_shift") if k in g}
     providers = {k: m[k] for k in ("attention", "precision") if m.get(k) in provider_choices(k, caps)}
     return {
         **({"providers": providers} if providers else {}),
@@ -563,8 +608,9 @@ def _media_of(slots: List[dict]) -> Dict[str, list]:
 def taste_of(slots: List[dict]) -> Optional[dict]:
     """The Taste key the run teaches, as {"key", "freeze"}, or None when none is named."""
     t = _by_id(slots).get("taste") or {}
-    key = str(t.get("key") or "").strip()
-    return {"key": key, "freeze": bool(t.get("freeze"))} if key else None
+    kept = tree_of(slots).get("taste") or {}                  # the Taste key setting of Settings ▸ Engine is kept in the settings tree
+    key = str(t.get("key") or kept.get("key") or "").strip()
+    return {"key": key, "freeze": bool(t.get("freeze") or kept.get("freeze"))} if key else None
 
 
 def regroup(slots: List[dict], caps: dict) -> List[dict]:
@@ -600,7 +646,7 @@ def _missing_on_backend(inactive, caps: dict) -> List[str]:
             continue
         title = (catalog.module_decls().get(module_id) or {}).get("title", module_id)
         if module_id in unavailable:
-            out.append(f"{title} is not available on the backend ({unavailable[module_id]}). If it comes with an add-on, switch the add-on on in Settings > Modules and restart the backend to install it.")
+            out.append(f"{title} is not available on the backend ({unavailable[module_id]}). If it comes with an add-on, switch the add-on on in Settings > Modules: the backend installs it, restarts by itself, and the page reloads.")
         else:
             out.append(f"{title} is missing on the backend, which runs older code than this app: update the backend (Settings > Updates).")
     return out
@@ -622,7 +668,8 @@ def plan(slots: List[dict], caps: dict, scene_prompt: bool = False) -> dict:
     manifest = p.manifest if p.ok and not missing else None
     if manifest is not None:
         # The baseline-only sampling keys a model takes; others stay out of the frozen request.
-        allowed = {"steps", "sampler", "schedule"} | ({"cfg"} if "cfg" in fams[project["model"]["family"]].traits else set())
+        allowed = {"steps", "sampler", "schedule"} | ({"cfg"} if "cfg" in fams[project["model"]["family"]].traits else set()) \
+            | ({"shift", "audio_shift"} if "flow_shift" in fams[project["model"]["family"]].traits else set())
         manifest["sampling"] = {k: v for k, v in manifest["sampling"].items() if k in allowed}
     chosen = taste_of(slots)
     if manifest is not None and chosen is not None:

@@ -91,6 +91,24 @@ def test_a_failing_kernel_gives_way_to_full_attention_and_says_so(monkeypatch):
     assert any("failed once" in n and "no room" in n for n in sink)
 
 
+def test_one_out_of_memory_is_retried_and_does_not_make_the_run_dense(monkeypatch):
+    import torch
+    calls = []
+    real = core._ck_attention
+
+    def once(*a):
+        calls.append(1)
+        if len(calls) == 1:
+            raise torch.OutOfMemoryError("workspace")
+        return real(*a)
+    monkeypatch.setattr(core, "_ck_attention", once)
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: None)
+    monkeypatch.setattr(core, "spans", lambda payload: (None, [], []))
+    hooks, sink = install(monkeypatch, min_seq_len=32, dense_steps="")
+    out = step(hooks, 0, 1, [qkv(), qkv()])
+    assert len(calls) >= 3 and out[0][0] != "dense"
+
+
 def test_h3_passes_attention_and_block_hooks_into_the_model():
     from engine.models.h3 import dit
     import inspect

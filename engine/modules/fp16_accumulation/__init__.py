@@ -17,5 +17,5 @@ SWITCH = "enabled"
 
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "fp16 accumulation",
-                "hint": "Speeds up half-precision maths slightly, with a small quality trade-off. Needs a recent PyTorch and a GPU that supports it."},
+                "hint": "Speeds up half-precision maths slightly, with a small quality trade-off. Only does anything when the model computes in fp16 (pick fp16 precision on the Model card). Needs a recent PyTorch and a GPU that supports it."},
 }

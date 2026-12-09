@@ -30,48 +30,7 @@ from .assets import MAX_CHUNK, AssetError
 from .jobs import Paused, Queue
 from .modules import UNAVAILABLE
 
-COOKIE = "funui_key"
-PROXY_HEADERS = ("cf-connecting-ip", "x-forwarded-for", "x-forwarded-host", "forwarded", "x-real-ip", "cf-ray")
-LOCAL_NAMES = {"localhost", "127.0.0.1", "[::1]", "::1"}
-
-
-def load_key(state: Path) -> str:
-    path = Path(state) / "key"
-    try:
-        key = path.read_text().strip()
-        if len(key) >= 32:
-            return key
-    except OSError:
-        pass
-    key = secrets.token_urlsafe(32)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name("key.tmp")
-    try:
-        tmp.unlink()
-    except OSError:
-        pass
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)     # never readable by others, not even briefly
-    with os.fdopen(fd, "w") as f:
-        f.write(key)
-    os.replace(tmp, path)
-    return key
-
-
-def _loopback(addr: Optional[str]) -> bool:
-    try:
-        return ipaddress.ip_address((addr or "").split("%")[0]).is_loopback
-    except ValueError:
-        return False
-
-
-def is_local(request: web.Request) -> bool:
-    """Came from this machine, straight, not through a proxy."""
-    if not _loopback(request.remote):
-        return False
-    if any(h in request.headers for h in PROXY_HEADERS):
-        return False
-    host = (request.host or "").rsplit(":", 1)[0] if not (request.host or "").startswith("[") else request.host.split("]")[0] + "]"
-    return host.lower() in LOCAL_NAMES
+from .access import COOKIE, LOCAL_NAMES, PROXY_HEADERS, _loopback, is_local, load_key  # noqa: F401
 
 
 def _started_commit() -> str:
@@ -85,7 +44,31 @@ def _started_commit() -> str:
 STARTED_COMMIT = _started_commit()          # the commit this process was loaded from (the folder may have moved since)
 
 
+_CODE_STATE = {"at": 0.0, "value": {}}
+
+
 def code_state() -> dict:
+    """The last known `_code_state`, at once. It is refreshed in the background (git is slow on a busy machine), so the health check
+    never waits for it, nor for a free worker thread."""
+    import threading
+    import time
+    now = time.monotonic()
+    if now - _CODE_STATE["at"] > 5.0 and not _CODE_STATE.get("busy"):
+        _CODE_STATE["busy"] = True
+
+        def refresh():
+            try:
+                _CODE_STATE["value"] = _code_state()
+            finally:
+                _CODE_STATE["at"], _CODE_STATE["busy"] = time.monotonic(), False
+        if _CODE_STATE["at"] == 0.0:
+            refresh()                                         # the first answer is real
+        else:
+            threading.Thread(target=refresh, daemon=True, name="funui-code-state").start()
+    return _CODE_STATE["value"]
+
+
+def _code_state() -> dict:
     """Where this server's code is: {repo, branch, commit, running, dirty}, or {} without git. `running` is the commit
     this process started on: it differs from `commit` when the folder was updated but the server not restarted."""
     try:
@@ -96,27 +79,7 @@ def code_state() -> dict:
         return {}
 
 
-def move_code(branch: str, commit: str = "") -> dict:
-    """Checkout and pull `branch`, then take `commit` exactly when it differs and origin has it."""
-    from core import update as u
-    before = u._current_commit()
-    u._run_git("fetch", "--prune", "origin")          # a branch made since the last fetch is known here too
-    if branch != u._current_branch():
-        result = u.checkout(branch, pull_after=True, install_deps=True)
-    else:
-        result = u.pull(branch, install_deps=True)
-    if commit and not u._current_commit().startswith(commit):
-        known = u._run_git("cat-file", "-e", f"{commit}^{{commit}}")
-        if known.returncode != 0:
-            raise u.GitUpdateError(f"The server cannot find commit {commit[:8]} on origin: push it first.")
-        if u._is_dirty(untracked=False):
-            raise u.GitUpdateError("The server's copy has local changes; it was left as it is.")
-        reset = u._run_git("reset", "--hard", commit)
-        if reset.returncode != 0:
-            raise u.GitUpdateError((reset.stderr or "git reset failed").strip())
-    after = u._current_commit()
-    return {"branch": branch, "before": before, "after": after, "moved": before != after,
-            "requirements": result.get("requirements")}
+from .codemove import move_code  # noqa: F401
 
 
 class Server:
@@ -127,6 +90,9 @@ class Server:
         self.backend_version = backend_version
         self.always_key = always_key
         self.installing = set()               # add-ons being installed now
+        self._pip_lock = __import__("threading").Lock()     # pip runs one install at a time: two at once change the same packages under each other
+        self.maint = {"phase": "idle", "what": [], "detail": "", "since": 0.0, "error": ""}       # what the pages show while an install or restart blocks the queue
+        self._maint_msg = ""                  # the refusal text this install set on the queue (cleared only if it is still the one set)
         self.boot = __import__("uuid").uuid4().hex     # names this run of the process: a page that sees it change knows the server restarted
         self.addon_restart = False            # an add-on changed: a restart makes it count
         self.restart_fn = restart_fn          # replaces this process with a fresh one; set by __main__
@@ -134,7 +100,7 @@ class Server:
         self.loop: Optional[asyncio.AbstractEventLoop] = None
         queue.listeners.append(self._from_worker)
         from .clip_tools import Tools
-        self.tools = Tools(assets, library, assets.temp / "tools", runner.device)
+        self.tools = Tools(assets, library, assets.temp / "tools", runner.device, runner)
         from .training.trainer import Trainer
         self.trainer = Trainer(runner, assets, library, state)
 
@@ -218,10 +184,11 @@ class Server:
         return web.json_response({"boot": self.boot, "backend_version": self.backend_version, "platform": platform.platform(),
                                   "python": platform.python_version(), "torch": torch.__version__,
                                   "device": str(self.runner.device), "busy": self.queue.busy(),
-                                  "code": await asyncio.to_thread(code_state)})
+                                  "maintenance": dict(self.maint),
+                                  "code": code_state()})
 
     async def capabilities(self, request):
-        from .quant import mxfp8_fast
+        from .quant import fp4_fast, fp8_rot_fast, mxfp8_fast
         return web.json_response({
             "backend_version": self.backend_version,
             "families": {f: d.to_public() for f, (d, _pkg) in self.runner.families.items()},
@@ -229,7 +196,10 @@ class Server:
             "module_decls": {m: d.to_public() for m, (d, _pkg) in sorted(self.runner.modules.items())},
             "modules_unavailable": dict(sorted(UNAVAILABLE.items())),
             "providers": {"attention": attention.available(self.runner.device), "engine": ["native"], "precision": ["bf16", "fp16", "fp32"],
-                          "weights": ["stored", "int8", "fp8"] + (["mxfp8"] if mxfp8_fast(self.runner.device) else [])},
+                          "weights": ["stored", "int8", "fp8"] + (["mxfp8"] if mxfp8_fast(self.runner.device) else [])
+                                     + (["fp8_fast", "fp8_rot"] if fp8_rot_fast(self.runner.device) else [])
+                                     + (["fp8_rot_fp4"] if fp8_rot_fast(self.runner.device) and fp4_fast(self.runner.device) else [])
+                                     + (["int8_fp4"] if fp4_fast(self.runner.device) else [])},
             "models": self._models_now(),
             "training": {f: {"title": m["title"], "step": m["step"], "algorithms": m["algorithms"]} for f, m in self.trainer.info()["families"].items()},
         })
@@ -287,6 +257,28 @@ class Server:
             self._install_addon(aid)
         return todo
 
+    def _maintenance(self, phase: str, detail: str = "", error: str = "") -> None:
+        """What the pages show: idle, installing, restart_pending, restarting or failed. While an install or restart is under way the queue
+        refuses new jobs with the same words (a job already running finishes first); a failed install gives the queue back."""
+        import time
+        from core import addons
+        what = sorted(addons._BY_ID[i]["title"] for i in self.installing if i in addons._BY_ID) or list(self.maint.get("what") or [])
+        if phase != self.maint["phase"]:
+            self.maint["since"] = time.time()
+        self.maint.update(phase=phase, detail=detail, error=error, what=what if phase != "idle" else [])
+        names = ", ".join(what)
+        if phase in ("installing", "restart_pending", "restarting"):
+            text = (f"Installing {names}. The backend restarts afterwards; Generate is back when it is ready." if phase == "installing"
+                    else f"{names} is installed. The backend restarts when the running job ends; Generate is back when it is ready." if phase == "restart_pending"
+                    else f"The backend is restarting for {names}. Generate is back when it is ready.")
+            self._maint_msg = self.queue.paused = text
+            self.maint["message"] = text
+        else:
+            self.maint.pop("message", None)
+            if self._maint_msg and self.queue.paused == self._maint_msg:
+                self.queue.paused = ""
+            self._maint_msg = ""
+
     def _install_addon(self, aid: str) -> None:
         import importlib
         import threading
@@ -296,34 +288,86 @@ class Server:
             self.addon_restart = True
             return
         self.installing.add(aid)
+        self._maintenance("installing", "Starting the install.")
         import logging
         log = logging.getLogger(__name__)
 
         def work():
             try:
                 log.info("Installing the add-on %s (%s)...", a["title"], ", ".join(a["requires"]))
-                result = update.install_lines(a["requires"], upgrade=tuple(a.get("floors") or ()))
+                with self._pip_lock:                      # the next one waits for this one, and finds what it brought already there
+                    importlib.invalidate_caches()
+                    result = ({"ran": False, "ok": True} if addons._present(a) else
+                              update.install_lines(a["requires"], upgrade=tuple(a.get("floors") or ()), on_line=lambda t: self.maint.update(detail=t[:200])))
                 importlib.invalidate_caches()
-                if not addons._present(a):
+                landed = addons._present(a) or bool(result.get("ran") and result.get("ok"))       # pip finished: the next process sees it, even if this one cannot yet
+                if not landed:
                     log.warning("The add-on %s could not be installed: %s", a["title"], (result.get("detail") or "the install did not finish")[-400:])
                     with addons._lock:
                         data = addons._read() or {}
                         failed = dict(data.get("failed") or {})
                         failed[aid] = (result.get("detail") or "the install did not finish")[-400:]
                         addons._write({"wanted": data.get("wanted", []), "failed": failed})
+                    self.installing.discard(aid)
+                    if not self.installing and not getattr(self, "_restart_pending", False):
+                        self._maintenance("failed", error=f"{a['title']} could not be installed: {((result.get('detail') or 'the install did not finish').strip().splitlines() or [''])[-1][:300]}")
                 else:
                     log.info("The add-on %s is installed.", a["title"])
                     self.addon_restart = True
-                    busy = self._busy_now()
-                    if self.restart_fn is not None and not (busy["running"] or busy["waiting"]):
-                        self.queue.paused = "The server is restarting to use a new add-on. Send the job again in a moment."
-                        self._do_restart()
+                    self.installing.discard(aid)
+                    self.maint["what"] = sorted(set(self.maint.get("what") or []) | {a["title"]})
+                    if self.installing:
+                        pass                                  # another install still runs: the restart waits for the last one
+                    else:
+                        self._maintenance("restart_pending")
+                        self.restart_when_idle(f"to use the add-on {a['title']}")
             except Exception as exc:  # noqa: BLE001 -- the reason is shown with the add-on
                 import logging
                 logging.getLogger(__name__).warning("add-on %s: %s", aid, exc)
+                self.installing.discard(aid)
+                if not self.installing and self.maint["phase"] == "installing":
+                    self._maintenance("failed", error=f"{a['title']} could not be installed: {exc}")
             finally:
                 self.installing.discard(aid)
         threading.Thread(target=work, daemon=True, name=f"funui-addon-{aid}").start()
+
+    def restart_when_idle(self, why: str, poll: float = 3.0, limit: float = 6 * 3600.0) -> None:
+        """Restart now when nothing runs or waits, else as soon as that is so (a running job is never dropped for this). The restart is logged,
+        and a restart that could not be done is logged too."""
+        import logging
+        import threading
+        import time
+        log = logging.getLogger(__name__)
+        if self.restart_fn is None:
+            log.warning("The server needs a restart %s, but it was not started in a way that can restart itself: restart it by hand.", why)
+            if self.maint["phase"] in ("installing", "restart_pending"):
+                self._maintenance("failed", error="The add-on is installed, but this server cannot restart itself: restart the backend by hand.")
+            return
+        if getattr(self, "_restart_pending", False):
+            return
+        self._restart_pending = True
+
+        def work():
+            try:
+                end = time.monotonic() + limit
+                told = False
+                while time.monotonic() < end:
+                    busy = self._busy_now()
+                    if not (busy["running"] or busy["waiting"]):
+                        log.info("Restarting the server %s.", why)
+                        if self.maint["phase"] in ("installing", "restart_pending"):
+                            self._maintenance("restarting")
+                        else:
+                            self.queue.paused = f"The server is restarting {why}. Send the job again in a moment."
+                        self._do_restart()
+                        return
+                    if not told:
+                        log.info("The server restarts %s as soon as the running job ends.", why)
+                        told = True
+                    time.sleep(poll)
+            finally:
+                self._restart_pending = False
+        threading.Thread(target=work, daemon=True, name="funui-restart-when-idle").start()
 
     async def log(self, request):
         """The end of this backend's own log (`?previous=1`: the run before)."""
@@ -339,10 +383,15 @@ class Server:
         from core import sysinfo
         return web.json_response(await asyncio.to_thread(sysinfo.collect))
 
+    async def stats(self, request):
+        """What the machine is doing right now (CPU, RAM against its limit, card load and memory), for the menubar's live chip."""
+        from core import sysinfo
+        return web.json_response(await asyncio.to_thread(sysinfo.live))
+
     async def readiness(self, request):
         """Real checks of this machine (ffmpeg and its encoders, torch and the GPU, packages, add-ons), run now."""
         from . import readiness
-        return web.json_response({"rows": await asyncio.to_thread(readiness.collect)})
+        return web.json_response({"rows": await asyncio.to_thread(readiness.collect, request.query.get("speed") == "1")})
 
     async def models_rescan(self, request):
         await asyncio.to_thread(self.library.scan)
@@ -424,7 +473,7 @@ class Server:
 
     async def job_delete(self, request):
         try:
-            job = self.queue.cancel(request.match_info["id"])
+            job = self.queue.cancel(request.match_info["id"], soft=request.query.get("soft") == "1")
         except KeyError:
             return web.json_response({"error": "No such job."}, status=404)
         return web.json_response(job.to_public())
@@ -442,7 +491,8 @@ class Server:
             counts = self.queue.counts()
             if not isinstance(counts.get("running"), int) or not isinstance(counts.get("waiting"), int):
                 raise ValueError(counts)
-            return counts
+            tools = self.tools.busy()                    # an upscale or interpolation job is not in the queue but is just as much a running job
+            return {**counts, "running": counts["running"] + tools} if tools else counts
         except Exception:
             return {"running": 1, "waiting": 1, "unknown": True}
 
@@ -560,7 +610,15 @@ class Server:
             self.queue._stop = False
             self.queue.paused = ""
             self.queue.start()
-            self._broadcast({"type": "restart_failed", "reason": f"{type(exc).__name__}: {exc}"})
+            __import__("logging").getLogger(__name__).error("The restart failed: %s: %s", type(exc).__name__, exc)
+            if self.maint["phase"] in ("restarting", "restart_pending"):
+                self._maintenance("failed", error=f"The restart failed ({type(exc).__name__}: {exc}). Restart the backend by hand.")
+            loop = getattr(self, "loop", None)
+            event = {"type": "restart_failed", "reason": f"{type(exc).__name__}: {exc}"}
+            if loop is not None:
+                loop.call_soon_threadsafe(self._broadcast, event)         # this runs on a worker thread: the sockets belong to the loop
+            else:
+                self._broadcast(event)
 
     async def page(self, request):
         return web.Response(text=PAGE, content_type="text/html")
@@ -571,6 +629,7 @@ class Server:
         r.add_get("/api/health", self.health)
         r.add_get("/api/capabilities", self.capabilities)
         r.add_get("/api/system", self.system)
+        r.add_get("/api/stats", self.stats)
         r.add_get("/api/readiness", self.readiness)
         r.add_get("/api/log", self.log)
         from backend import modules as _modules
@@ -579,7 +638,7 @@ class Server:
         from .clip_tools import routes as tool_routes
         from .system_routes import routes as system_routes
         from .training.routes import routes as train_routes
-        for method, path, handler in tool_routes(self.tools) + system_routes() + train_routes(self.trainer):
+        for method, path, handler in tool_routes(self.tools) + system_routes(self._busy_now, lambda: self._do_restart()) + train_routes(self.trainer):
             r.add_route(method, path, handler)
         r.add_get("/api/addons", self.addons_get)
         r.add_post("/api/addons", self.addons_set)
@@ -604,6 +663,9 @@ class Server:
 
         async def started(app):
             self.loop = asyncio.get_running_loop()
+            from .stall_watch import StallWatch
+            self.stall_watch = StallWatch()
+            self.stall_watch.start(self.loop)
 
         app.on_startup.append(started)
         return app

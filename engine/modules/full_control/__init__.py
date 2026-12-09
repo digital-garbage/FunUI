@@ -17,5 +17,5 @@ SWITCH = "enabled"
 
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Full control",
-                "hint": "Stop refusing settings that look wrong, and let failures surface. Anything that breaks from here is yours to keep."},
+                "hint": "Stop refusing settings that look wrong, and let failures surface. A clip that needs more than the machine's whole memory is still refused. Anything that breaks from here is yours to keep."},
 }

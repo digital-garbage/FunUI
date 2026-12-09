@@ -188,3 +188,30 @@ def test_a_file_put_in_a_model_folder_after_the_start_is_listed_on_the_next_look
     assert lib.refresh(max_age=0) is True
     assert [f["name"] for f in lib.listing()] == ["h3-q4.gguf"] and lib.listing()[0]["kind"] == "denoiser"
     assert lib.refresh(max_age=3600) is False             # a look a moment ago is not repeated for every request
+
+
+def test_a_torch_adapter_is_listed_as_a_spark_adapter_and_never_as_a_lora(tmp_path):
+    (tmp_path / "models" / "loras").mkdir(parents=True)
+    (tmp_path / "models" / "spark").mkdir(parents=True)
+    (tmp_path / "models" / "loras" / "adapter.pt").write_bytes(b"a")
+    (tmp_path / "models" / "spark" / "second.pt").write_bytes(b"b")
+    (tmp_path / "models" / "loras" / "plain.safetensors").write_bytes(b"c")
+    (tmp_path / "models" / "vae").mkdir()
+    (tmp_path / "models" / "vae" / "not_a_vae.pt").write_bytes(b"d")
+    lib = Library(tmp_path / "models", tmp_path / "state", guess_comfy=False)
+    got = {f.name: f.kind for f in lib.scan()}
+    assert got == {"adapter.pt": "spark_adapter", "second.pt": "spark_adapter", "plain.safetensors": "lora"}
+
+
+def test_small_pickable_files_are_hashed_before_the_big_checkpoints(tmp_path):
+    from backend.model_files import Library
+    (tmp_path / "models" / "checkpoints").mkdir(parents=True)
+    (tmp_path / "models" / "spark").mkdir(parents=True)
+    (tmp_path / "models" / "checkpoints" / "base.safetensors").write_bytes(b"x" * 100)
+    (tmp_path / "models" / "spark" / "adapter.pt").write_bytes(b"y" * 500)
+    lib = Library(tmp_path / "models", tmp_path / "state", guess_comfy=False)
+    lib.scan()
+    order = []
+    lib.hash = lambda f: order.append(f.path.name)
+    lib.hash_all()
+    assert order == ["adapter.pt", "base.safetensors"]

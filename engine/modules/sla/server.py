@@ -1,6 +1,7 @@
 """SLA on the attention hook. One state per run: which step this is, whether it is dense, what the kernel kept."""
 
 import logging
+import time
 from pathlib import Path
 
 from . import core, veda, vsa
@@ -56,6 +57,16 @@ def resolve(settings, notes):
     return cfg
 
 
+def _engines() -> str:
+    """What the backend has, for the run note: comfy-kitchen's version and whether its sol_attn runs here, and Triton."""
+    from importlib import metadata
+    try:
+        ck = f"comfy-kitchen {metadata.version('comfy-kitchen')}, sol_attn {'works' if core.ck_available() else 'not usable'}"
+    except Exception:  # noqa: BLE001
+        ck = "comfy-kitchen not installed"
+    return f"{ck}; Triton {'present' if core.triton_available() else 'missing'}"
+
+
 def new_state():
     return {"calls": 0, "dense": 0, "seq": 0, "kept": 0, "blocks": 0, "pinned": 0, "failed": None, "layer": 0,
             "history": {}, "order": None, "sparsity": None, "dense_now": False, "dense_at": set(), "spans": None}
@@ -78,33 +89,62 @@ def sample(run) -> None:
             st["dense_at"].add(step)
         st["sparsity"] = core.step_sparsity(cfg, step, n)
         st["layer"], st["spans"] = 0, None
+        began = time.perf_counter()
         try:
-            return call(x, sigma, *rest)
+            out = call(x, sigma, *rest)
+            if getattr(x, "is_cuda", False):
+                import torch
+                torch.cuda.synchronize(x.device)
+            took = time.perf_counter() - began
+            st.setdefault("times", []).append((step, st["dense_now"], took))
+            events, st["attn_events"] = st.get("attn_events") or [], []
+            if events:
+                attn = sum(a.elapsed_time(b) for a, b in events) / 1000.0
+                st.setdefault("attn_share", []).append((attn, took))
+            return out
         except Exception:
             st["history"].clear()                 # an out-of-memory must not leave the next try less room
             raise
 
     hooks.add("model_call", model_call)
+    add_attention = hooks.add
+
+    def add_attention(point, fn):
+        """The attention hook, timed with CUDA events: how much of each model call the attention took (named in the note at the end)."""
+        if point != "attention":
+            return hooks.add(point, fn)
+
+        def timed(call, q, k, v, info):
+            import torch
+            if not getattr(q, "is_cuda", False):
+                return fn(call, q, k, v, info)
+            a, b = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+            a.record()
+            out = fn(call, q, k, v, info)
+            b.record()
+            st.setdefault("attn_events", []).append((a, b))
+            return out
+        return hooks.add(point, timed)
     if cfg["method"] == "veda":
         bundle = _veda_bundle(run)
         st["veda"] = veda.new_veda()
         st["veda"]["kernel"] = "triton-int8" if veda.STAND_IN is None else "stand-in kernel"
-        hooks.add("attention", veda.make_attention(st, rs, bundle, cfg["min_seq_len"], attend=getattr(veda.STAND_IN, "attend", None)))
-        hooks.add("step_after", lambda i, x, d: veda.summary(run, st, cfg, bundle) if i + 1 >= rs.steps else None)
+        add_attention("attention", veda.make_attention(st, rs, bundle, cfg["min_seq_len"], attend=getattr(veda.STAND_IN, "attend", None)))
+        hooks.add("step_after", lambda i, x, d: (veda.summary(run, st, cfg, bundle), attention_share_note(run, st)) if i + 1 >= rs.steps else None)
         run.note(f"on: veda, {veda.core.describe_bundle(bundle)}, trained budget {veda.core.describe_budget(bundle.generated)}, full attention on steps "
                  f"{core._runs(i + 1 for i in cfg['dense_steps']) or 'none'} and the last {cfg['dense_last_steps']}")
         return
     if cfg["method"] == "vsa":
-        hooks.add("attention", vsa.make_attention(st, cfg, rs, vsa.ck_module()))
-        hooks.add("step_after", lambda i, x, d: _vsa_summary(run, st, cfg, rs) if i + 1 >= rs.steps else None)
+        add_attention("attention", vsa.make_attention(st, cfg, rs, vsa.ck_module()))
+        hooks.add("step_after", lambda i, x, d: (_vsa_summary(run, st, cfg, rs), attention_share_note(run, st)) if i + 1 >= rs.steps else None)
         run.note(f"on: vsa, keeps {1 - cfg['sparsity_ratio']:.0%} of the video cubes, the first {vsa.DENSE_SHARE:.0%} of the steps with normal attention")
         return
-    hooks.add("attention", make_attention(st, cfg, rs))
+    add_attention("attention", make_attention(st, cfg, rs, getattr(run.ctx, "memory", None)))
     hooks.add("step_after", lambda i, x, d: _summary(run, st, cfg, rs) if i + 1 >= rs.steps else None)
     how = f"tau={cfg['tau']:.2f}" if cfg["method"] == "sol-attn" else f"sparsity={cfg['sparsity_ratio']:.2f}"
     if cfg["method"] == "sla" and core.step_sparsity(cfg, 1, 2) != cfg["sparsity_ratio"]:
         how = f"sparsity={cfg['sparsity_start']:.2f} rising to {cfg['sparsity_ratio']:.2f}"
-    run.note(f"on: {cfg['method']} on {cfg['engine']}, {how}, full attention on steps "
+    run.note(f"on: {cfg['method']} on {cfg['engine']} (asked for {run.settings.get('engine', 'comfy_kitchen')}; {_engines()}), {how}, full attention on steps "
              f"{core._runs(i + 1 for i in cfg['dense_steps']) or 'none'} and the last {cfg['dense_last_steps']}")
 
 
@@ -133,6 +173,14 @@ def _vsa_summary(run, st, cfg, rs):
         run.note(f"the VSA kernel failed once and that run went on with normal attention: {st['failed']}")
 
 
+def attention_share_note(run, st):
+    """"attention took 6.1 s of 9.4 s per model call (65%)": where the time of a step goes, whichever attention ran."""
+    shares = st.get("attn_share") or []
+    if shares:
+        attn, total = sum(a for a, _t in shares) / len(shares), sum(t for _a, t in shares) / len(shares)
+        run.note(f"attention took {attn:.1f} s of {total:.1f} s per model call on average ({attn / total:.0%}); the rest is the matrix products and small steps")
+
+
 def _summary(run, st, cfg, rs):
     if st["calls"] == 0:
         run.note(f"never sparsified: {st['dense']} attention calls ran dense (inputs shorter than "
@@ -141,12 +189,18 @@ def _summary(run, st, cfg, rs):
         real = 1.0 - st["kept"] / st["blocks"] if st["blocks"] else 0.0
         run.note(f"{st['calls']} sparse calls, {st['kept']}/{st['blocks']} key blocks kept in the last step "
                  f"({real:.0%} skipped), {st['dense']} dense calls")
+    attention_share_note(run, st)
+    times = st.get("times") or []
+    if times:                                  # step 1 often pays for kernel compiling and warm-up: it is named on its own
+        rest = [t for _s, _d, t in times[1:]]
+        run.note(f"seconds per model call: first {times[0][2]:.1f} s" +
+                 (f", the other {len(rest)} average {sum(rest) / len(rest):.1f} s ({', '.join(f'{t:.1f}' for t in rest)})" if rest else ""))
     if st["failed"]:
         run.note(f"the {cfg['engine']} kernel failed once and that run went on with full attention: {st['failed']}")
     st["history"].clear()
 
 
-def make_attention(st, cfg, rs):
+def make_attention(st, cfg, rs, memory=None):
     """attention(call, q, k, v, info): q, k, v [1, H, S, D]; the sparse kernel where it applies, else the rest."""
     import torch
     ok = (torch.bfloat16, torch.float16)
@@ -164,6 +218,28 @@ def make_attention(st, cfg, rs):
                 or st["dense_now"]):
             return dense()
         try:
+            return sparse(q, k, v, info)
+        except torch.OutOfMemoryError:                       # one allocation that did not fit must not turn the rest of the run dense: end the enhancer, free the cache, once more
+            mem = memory
+            if callable(getattr(mem, "kill", None)):
+                mem.kill()
+            torch.cuda.empty_cache()
+            try:
+                return sparse(q, k, v, info)
+            except torch.OutOfMemoryError as exc:
+                st["failed"] = f"out of memory twice in step {st.get('step', '?')}: {exc}"
+                log.warning("SLA %s ran out of memory twice, full attention from here this run", cfg["engine"])
+                st["dense_now"] = True
+                return dense()
+        except Exception as exc:  # noqa: BLE001 -- a bad kernel must not end the run
+            if st["failed"] is None:
+                st["failed"] = f"{type(exc).__name__}: {exc}"
+                log.warning("SLA %s kernel failed, full attention from here this run", cfg["engine"], exc_info=True)
+            st["dense_now"] = True
+            return dense()
+
+    def sparse(q, k, v, info):
+        if True:
             B, H, S, D = q.shape
             topk = 1.0 - (cfg["sparsity_ratio"] if st["sparsity"] is None else st["sparsity"])
             layer = st["layer"]
@@ -196,11 +272,5 @@ def make_attention(st, cfg, rs):
             st["calls"] += 1
             st.update(seq=S, kept=min(int(kept), blocks), blocks=blocks, pinned=pinned)
             return out.transpose(1, 2)
-        except Exception as exc:  # noqa: BLE001 -- a bad kernel must not end the run
-            if st["failed"] is None:
-                st["failed"] = f"{type(exc).__name__}: {exc}"
-                log.warning("SLA %s kernel failed, full attention from here this run", cfg["engine"], exc_info=True)
-            st["dense_now"] = True
-            return dense()
 
     return attention

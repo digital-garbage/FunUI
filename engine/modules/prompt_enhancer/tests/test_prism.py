@@ -27,9 +27,15 @@ FAKE = textwrap.dedent('''\
             self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
         def do_POST(self):
             n = int(self.headers["Content-Length"]); req = json.loads(self.rfile.read(n))
+            if self.path == "/completion" and "--spec-type" in args and isinstance(req["prompt"], dict):
+                body = json.dumps({{"error": {{"code": 400, "message": "Failed to tokenize prompt"}}}}).encode()
+                self.send_response(400); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body); return
+            if self.path == "/tokenize":
+                body = json.dumps({{"tokens": [7] if req.get("parse_special") else [1, 2, 3]}}).encode()
+                self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body); return
             self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
             text = req["prompt"] if isinstance(req["prompt"], str) else req["prompt"]["prompt_string"]
-            for word in ("one ", "two ", "three"):
+            for word in (("bias" + json.dumps(req["logit_bias"]),) if "logit_bias" in req else ("one ", "two ", "three")):
                 self.wfile.write(("data: " + json.dumps({{"content": word, "stop": False}}) + "\\n\\n").encode()); self.wfile.flush()
             self.wfile.write(("data: " + json.dumps({{"content": "", "stop": True, "tokens_evaluated": len(text), "stop_type": "eos"}}) + "\\n\\n").encode())
 
@@ -220,3 +226,144 @@ def test_a_start_that_fails_leaves_no_server_running(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="stop waiting"):
         prism.start("llama-server", tmp_path / "m.gguf", None, False, 0, lambda _m: None)
     assert started[1].poll() is not None
+
+
+def test_a_forbidden_thought_opening_is_banned_by_its_token_id(fake_server, tmp_path):
+    model = tmp_path / "Ternary-Bonsai-8B-Q2_0.gguf"
+    model.write_bytes(b"GGUF")
+    backend = fake_server.load(str(model), cuda=False)
+    try:
+        said = "".join(backend.text_stream("hi", max_new_tokens=8, temperature=0.7, top_p=1, top_k=0, min_p=0, repetition_penalty=1, presence_penalty=0,
+                                           seed=1, greedy=False, forbid=["<think>"]))
+        assert said == "bias[[7, false]]"                                  # the one token of the marker, never a fragment of it
+        plain = "".join(backend.text_stream("hi", max_new_tokens=8, temperature=0.7, top_p=1, top_k=0, min_p=0, repetition_penalty=1, presence_penalty=0, seed=1, greedy=False))
+        assert plain == "one two three"
+    finally:
+        backend.close()
+
+
+REASONER = FAKE.replace(
+    '        for word in (("bias" + json.dumps(req["logit_bias"]),) if "logit_bias" in req else ("one ", "two ", "three")):',
+    '        reasoned = "Let me deconstruct the request. " in text\n'
+    '        words = ("A fox runs.",) if reasoned else tuple(["Let me deconstruct the request. "] + ["Subject one, detail. "] * 1500)\n'
+    '        for word in words:')
+
+
+def test_a_model_that_reasons_in_its_answer_with_thinking_off_is_cut_off_and_answers(tmp_path, monkeypatch):
+    """A closed empty thought in the prompt, and a model that ignores it: its text is treated as thinking, the thought is closed at the cap, the answer follows."""
+    import stat
+    from engine.modules.prompt_enhancer import engine as eng, prism as pm
+    exe = tmp_path / "llama-server"
+    exe.write_text(REASONER.format(python=sys.executable))
+    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setattr(pm, "ensure_server", lambda say=None, cuda=False: str(exe))
+    model = tmp_path / "Ternary-Bonsai-8B-Q2_0.gguf"
+    model.write_bytes(b"GGUF")
+    backend = pm.load(str(model), cuda=False)
+    backend.chat_template = ("{% for m in messages %}{{ m.content }}{% endfor %}"
+                             "{% if add_generation_prompt %}<|im_start|>assistant\n{% if enable_thinking is defined and enable_thinking is false %}<think>\n\n</think>\n\n{% else %}<think>\n{% endif %}{% endif %}")
+    old = eng.ENGINE.model, eng.ENGINE.tok
+    eng.ENGINE.model = eng.ENGINE.tok = backend
+    try:
+        events = list(eng.ENGINE._stream_gguf([{"role": "user", "content": "a fox"}], thinking=False, tools=None, max_new_tokens=0, temperature=0.7, top_p=1,
+                                              top_k=0, min_p=0, repetition_penalty=1, presence_penalty=0, seed=1, greedy=False))
+    finally:
+        eng.ENGINE.model, eng.ENGINE.tok = old
+        backend.close()
+    thought = "".join(e["text"] for e in events if e["kind"] == "thinking")
+    answer = "".join(e["text"] for e in events if e["kind"] == "answer")
+    assert thought.startswith("Let me deconstruct") and answer.strip() == "A fox runs."
+    assert len(thought) < 40000                               # cut at the cap, not after the 1500 lines it would have written
+
+
+def test_guess_ahead_becomes_the_servers_own_flags_spelled_as_the_build_spells_them(monkeypatch):
+    import subprocess
+    from engine.modules.prompt_enhancer import prism
+    prism._HELP.clear()
+    helps = {"/old": "--draft-max N\n--spec-type TYPE", "/new": "--spec-draft-n-max N\n--spec-type TYPE", "/none": "--draft-max N"}
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **k: type("R", (), {"stdout": helps[cmd[0]]})())
+    assert prism.speculation_args("/old", 0) == []
+    old = prism.speculation_args("/old", 24)
+    assert old[:2] == ["--spec-type", "ngram-simple"] and old[-2:] == ["--draft-max", "24"] and "--spec-ngram-size-m" in old
+    assert prism.speculation_args("/new", 24)[-2:] == ["--spec-draft-n-max", "24"]
+    assert prism.speculation_args("/none", 24) == []                        # a build with no n-gram guessing: nothing is passed
+
+
+def test_a_server_gets_restarted_for_another_guess_ahead_number_and_a_refusing_build_runs_plain(fake_server, tmp_path, monkeypatch):
+    from engine.modules.prompt_enhancer import prism
+    started, said = [], []
+    real = prism.start
+
+    def spy(exe, path, projector, cuda, context, say, lookup=0):
+        started.append(lookup)
+        return real(exe, path, projector, cuda, context, say, 0)
+    monkeypatch.setattr(prism, "start", spy)
+    monkeypatch.setattr(prism, "speculation_args", lambda exe, lookup: ["--spec-type", "ngram-simple"] if lookup else [])
+    model = tmp_path / "m.gguf"
+    model.write_bytes(b"x")
+    backend = prism.load(model, cuda=False, context=0, say=said.append)
+    started.clear()                                                           # the first start is the load itself
+    try:
+        backend.set_lookup(0, said.append)
+        assert started == []                                                  # same as now: no restart
+        backend.set_lookup(24, said.append)
+        assert started == [24] and backend.spec == 24 and any("Guess ahead 24" in s for s in said)
+        backend.set_lookup(24, said.append)
+        assert started == [24]
+    finally:
+        backend.close()
+
+
+def test_the_in_process_model_gets_prompt_lookup_set_per_request_and_removed_at_zero(monkeypatch):
+    import sys
+    import types
+    from engine.modules.prompt_enhancer import gguf
+    made = []
+
+    class Lookup:
+        def __init__(self, max_ngram_size, num_pred_tokens):
+            made.append(num_pred_tokens)
+    fake = types.ModuleType("llama_cpp.llama_speculative")
+    fake.LlamaPromptLookupDecoding = Lookup
+    monkeypatch.setitem(sys.modules, "llama_cpp", types.ModuleType("llama_cpp"))
+    monkeypatch.setitem(sys.modules, "llama_cpp.llama_speculative", fake)
+    llm = types.SimpleNamespace(draft_model=None)
+    gguf.Backend._guess(llm, 12)
+    assert made == [12] and llm.draft_model.funui_lookup == 12
+    gguf.Backend._guess(llm, 12)
+    assert made == [12]                                                       # the same number: kept
+    gguf.Backend._guess(llm, 0)
+    assert llm.draft_model is None
+
+
+def test_a_prompt_is_made_readable_for_the_server():
+    from engine.modules.prompt_enhancer import prism
+    assert prism.clean_text("a\x00b\ud83dc") == "ab?c"
+    m = prism.MARKER
+    assert prism.balance_markers(f"{m}\nold {m}\nnew", [b"1"], m) == (f"\nold {m}\nnew", [b"1"])        # the older turn's leftover marker goes
+    assert prism.balance_markers(f"{m}\nask", [b"1", b"2"], m) == (f"{m}\nask", [b"1"])                    # a picture with no place in the text is left out
+    assert prism.balance_markers("text", [b"1"], m) == ("text", [])
+    assert prism.balance_markers(f"{m} x", [b"1"], m) == (f"{m} x", [b"1"])
+
+
+def test_a_prompt_the_server_refuses_with_guess_ahead_on_goes_again_without_it(fake_server, tmp_path, monkeypatch):
+    from engine.modules.prompt_enhancer import prism
+    real, said = prism.start, []
+
+    monkeypatch.setattr(prism, "speculation_args", lambda exe, lookup: ["--spec-type", "ngram-simple"] if lookup else [])
+    model = tmp_path / "m.gguf"
+    model.write_bytes(b"x")
+    backend = prism.load(model, cuda=False, context=0, say=said.append)
+    backend.say = said.append
+    try:
+        backend.set_lookup(24, said.append)
+        assert backend.spec == 24
+        calls = []
+        orig = backend.set_lookup
+        backend.set_lookup = lambda n, say=None: (calls.append(n), orig(n, say))[1]
+        args = dict(max_new_tokens=8, temperature=0.5, top_p=1, top_k=40, min_p=0, repetition_penalty=1, presence_penalty=0, seed=1, greedy=False)
+        out = "".join(backend.text_stream("hi <__media__>", picture=b"png", lookup=24, **args))
+        assert out and backend.spec == 0 and backend.spec_refused and 0 in calls
+        assert any("trying again without it" in t for t in said)
+    finally:
+        backend.close()

@@ -3,7 +3,7 @@ them for this run only."""
 
 from pathlib import Path
 
-from backend.hooks import Addition
+from backend.hooks import Addition, RowSpan
 
 from . import MAX
 from .keys import Spec, match
@@ -12,6 +12,16 @@ from .keys import Spec, match
 def _read(path):
     from safetensors.torch import load_file
     return load_file(str(path), device="cpu")
+
+
+def _meta(path) -> dict:
+    """The file's own notes (safetensors metadata): a CodecOPSD LoRA says gazer = codec and its alpha."""
+    try:
+        from safetensors import safe_open
+        with safe_open(str(path), framework="pt") as f:
+            return dict(f.metadata() or {})
+    except Exception:                                      # noqa: BLE001 -- a file with no readable notes is an ordinary LoRA
+        return {}
 
 
 def load(run) -> None:
@@ -39,6 +49,14 @@ def load(run) -> None:
             run.note(f"{name} matched NOTHING in this model, so it does nothing: {why}")
             continue
         stage = {"First": 1, "Second": 2}.get(str(s.get(f"stage_{n}") or "Both"))
+        notes = _meta(path)
+        codec = notes.get("gazer") == "codec"                  # CodecOPSD: trained to act on the reference rows only, beside codec pruning
+        file_alpha = float(notes["lora_alpha"]) if codec and notes.get("lora_alpha") else None
+        span = None
+        if codec and components.get("denoiser") is not None:
+            span = getattr(components["denoiser"], "ref_rows", None)
+            if span is None:
+                span = components["denoiser"].ref_rows = RowSpan()
         layers = {c: dict(m.named_modules()) for c, m in components.items() if m is not None}
         applied = {"denoiser": 0, "text_encoder": 0}
         for component, layer_name, pair in found.found:
@@ -51,8 +69,18 @@ def load(run) -> None:
                 run.hooks.additions.add(layers[component][layer_name], made)
                 applied[component] += 1
                 continue
-            scale = strength * (pair.alpha / pair.down.shape[0] if pair.alpha is not None else 1.0)
-            run.hooks.additions.add(layers[component][layer_name], _addition(layers[component][layer_name], pair, scale, stage))
+            alpha = pair.alpha if pair.alpha is not None else file_alpha
+            scale = strength * (alpha / pair.down.shape[0] if alpha is not None else 1.0)
+            layer = layers[component][layer_name]
+            made = _addition(layer, pair, scale, stage)
+            if span is not None and component == "denoiser":
+                made.seq = span                                 # only the reference rows: never merged into the weights
+                run.hooks.additions.add(layer, made)
+            elif s.get("merge") and component == "denoiser" and stage is None and hasattr(layer, "merge_low_rank"):
+                run.hooks.merges.setdefault(layer, []).append(made)        # folded into the int8 weights when the model runs (or beside the layer if it cannot be)
+                run.hooks.merge_key.append((sha, strength, component))
+            else:
+                run.hooks.additions.add(layer, made)
             applied[component] += 1
         parts = [f"{applied['denoiser']} model weights at {strengths['denoiser']}"]
         if applied["text_encoder"] or any(c == "text_encoder" for c, _n, _p in found.found):
@@ -65,6 +93,8 @@ def load(run) -> None:
             parts.append(f"{found.unplaced} without a place in this model, so it is only partly applied")
         if found.other:
             parts.append(f"{found.other} of an adapter kind not applied yet")
+        if span is not None:
+            parts.append("a CodecOPSD file: it acts on the reference tokens only and is meant for Codec pruning")
         if stage:
             parts.append(f"only in the {'first' if stage == 1 else 'second'} stage of Two stages")
         run.note(f"{name} applied ({'; '.join(parts)})")
@@ -74,7 +104,7 @@ def load(run) -> None:
 
 def _addition(layer, pair, scale, stage=None) -> Addition:
     import torch
-    down, up = pair.down.float(), pair.up.float()
+    down, up = pair.down, pair.up                          # kept in the file's own precision: the layer's dtype is made on the card, and a merge works in float32 one layer at a time
     if isinstance(layer, torch.nn.modules.conv._ConvNd):
         dims = len(layer.kernel_size)
         if down.dim() == 2:

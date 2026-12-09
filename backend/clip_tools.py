@@ -236,11 +236,15 @@ def make_model(path, device, interrupted=lambda: None):
     return run
 
 
+TOOL_ROOM = 10 << 30                # card room a clip tool (RTX upscale or frame generation) is given before it starts
+
+
 class Tools:
     """The tool jobs of this server: started with a clip asset, polled, stopped, their result an asset."""
 
-    def __init__(self, assets, library, temp: Path, device):
+    def __init__(self, assets, library, temp: Path, device, runner=None):
         self.assets, self.library, self.temp, self.device = assets, library, Path(temp), device
+        self.runner = runner                       # a tool takes the card's turn like a generation does, and frees what generation keeps there first
         self.jobs: Dict[str, dict] = {}
         self.stops: Dict[str, threading.Event] = {}
         self.turn = threading.Lock()
@@ -254,13 +258,22 @@ class Tools:
         return {"upscale": {"models": sorted(set(models)), "rtx": None if gap else {"name": VSR_NAME, "qualities": list(VSR_QUALITIES)}, "rtx_why": gap},
                 "interpolate": {"rtx": None if fg_gap else {"name": FG_NAME, "modes": list(FG_MODES), "max_multiplier": FG_MAX}, "rtx_why": fg_gap}}
 
+    def busy(self) -> int:
+        """How many tool jobs are queued or running. A restart waits for these like it waits for generations."""
+        with self.lock:
+            return sum(1 for j in self.jobs.values() if j.get("state") in ("queued", "running"))
+
     # -- jobs
-    def start(self, tool: str, sha: str, name: str, options: dict, model: str = "") -> str:
+    def start(self, tool: str, sha: str, name: str, options: dict, model: str = "", shas=None) -> str:
+        """`shas`: the pieces of a video the server already holds, each worked on by itself (and sent back as pieces), in place of one clip."""
         if tool not in ("upscale", "interpolate"):
             raise ValueError(f"There is no clip tool {tool!r}.")
-        self.assets.check_name(sha)
-        if not self.assets.has(sha):
-            raise ValueError("The server does not hold that clip (upload it first).")
+        pieces = [str(x) for x in (shas or [])]
+        for one in (pieces or [sha]):
+            self.assets.check_name(one)
+            if not self.assets.has(one):
+                raise ValueError("The server does not hold that clip (upload it first)." if not pieces else
+                                 "The server no longer holds all the pieces of that video (send the whole video instead).")
         if tool == "interpolate":
             options = frame_options(options)
         elif model == VSR_NAME:
@@ -274,7 +287,7 @@ class Tools:
             for old in [k for k, v in self.jobs.items() if v["state"] in ("done", "error", "stopped")][:max(0, len(self.jobs) - KEEP_JOBS)]:
                 self.jobs.pop(old, None)
                 self.stops.pop(old, None)
-        threading.Thread(target=self._work, args=(job, tool, sha, name, options, model), daemon=True, name=f"funui-tool-{tool}").start()
+        threading.Thread(target=self._work, args=(job, tool, sha, name, options, model, pieces), daemon=True, name=f"funui-tool-{tool}").start()
         return job
 
     def get(self, job: str) -> Optional[dict]:
@@ -294,7 +307,38 @@ class Tools:
         with self.lock:
             self.jobs[job] = state
 
-    def _work(self, job, tool, sha, name, options, model):
+    def _card(self, job, interrupted):
+        """The card's turn (the runner's lock) taken in short waits, so Stop still works while a generation holds it; what the runner keeps
+        on the card is let go of before the tool uses it, and the next generation loads what it needs again."""
+        import contextlib
+        runner = self.runner
+        lock = getattr(runner, "exclusive", None)
+        if lock is None:
+            return contextlib.nullcontext()
+
+        @contextlib.contextmanager
+        def held():
+            self._set(job, state="queued", waiting="A generation or training run is using the card: this starts after it.")
+            while not lock.acquire(timeout=0.5):
+                interrupted()
+            try:
+                try:
+                    runner.memory.release_all()
+                    runner.memory.room_for_outside(TOOL_ROOM)          # a part that has the card as its home gives it up only if the tool would not fit beside it
+                except Exception:  # noqa: BLE001 -- freeing is a courtesy; the tool still runs
+                    log.warning("could not free the card before a clip tool", exc_info=True)
+                yield
+            finally:
+                lock.release()
+                try:
+                    import torch
+                    if torch.cuda.is_available():
+                        torch.cuda.empty_cache()
+                except Exception:  # noqa: BLE001
+                    pass
+        return held()
+
+    def _work(self, job, tool, sha, name, options, model, pieces=()):
         stop = self.stops[job]
 
         def interrupted():
@@ -302,10 +346,9 @@ class Tools:
                 raise Stopped()
         dst = None
         try:
-            with self.turn:                                        # one tool at a time
+            with self.turn, self._card(job, interrupted):          # one tool at a time, and never beside a generation or a training run
                 interrupted()
                 self._set(job, state="running")
-                src = str(self.assets.path(sha))
                 self.temp.mkdir(parents=True, exist_ok=True)
                 if tool == "interpolate":
                     fn, tag, factor = make_frames(options), f"x{options['multiplier']}", options["multiplier"]
@@ -317,11 +360,19 @@ class Tools:
                         raise ToolError(f"{model} is not among this server's upscale models.")
                     fn, tag, factor = make_model(found.path, self.device, interrupted), Path(model).stem, 1
                 out = video_pipe.free_name(str(self.temp), name or "clip.mp4", tag)
-                dst = os.path.join(str(self.temp), out)
-                frames = video_pipe.stream_file(src, dst, fn, interrupted, factor)
-                result = self.assets.put_file(dst, "video")
-            self._set(job, state="done", result={"sha": result, "name": out, "frames": frames})
-            log.info("%s of %s: %s frames -> %s", tool, name, frames, result[:12])
+                frames, made = 0, []
+                for k, one in enumerate(pieces or [sha]):
+                    if pieces:                                             # each piece of a streamed video by itself: no whole video is sent, joined or encoded again
+                        self._set(job, state="running", done=k, of=len(pieces))
+                    dst = os.path.join(str(self.temp), f"{k:05d}-{out}")
+                    frames += video_pipe.stream_file(str(self.assets.path(one)), dst, fn, interrupted, factor, part=bool(pieces))
+                    made.append(self.assets.put_file(dst, "video"))
+                    dst = None
+            result = {"sha": made[-1], "name": out, "frames": frames}
+            if pieces:
+                result["shas"] = made
+            self._set(job, state="done", result=result)
+            log.info("%s of %s: %s frames -> %s", tool, name, frames, made[-1][:12])
         except Stopped:
             self._set(job, state="stopped")
         except video_pipe.ClipError as exc:
@@ -353,8 +404,9 @@ def routes(tools: "Tools") -> List[tuple]:
         if not isinstance(body, dict):
             return bad("Send {tool, sha, name, options, model}.")
         try:
+            shas = body.get("shas")
             job = tools.start(str(body.get("tool") or ""), str(body.get("sha") or ""), str(body.get("name") or ""),
-                              body.get("options") or {}, str(body.get("model") or ""))
+                              body.get("options") or {}, str(body.get("model") or ""), shas if isinstance(shas, list) else None)
         except ValueError as exc:
             return bad(str(exc))
         return web.json_response({"job_id": job})

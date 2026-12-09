@@ -224,3 +224,13 @@ test("the start video of a video-in run is numbered but not sent: the other vide
   assert.equal(r.overrides.r2v["ref_videos.ref_video_1"][0], "ref_source_2", "vb is video 2 although va is not sent");
   assert.equal(r.overrides.r2v["ref_videos.ref_video_0"], undefined);
 });
+
+test("a reference slot with no wire of its own takes a clip or a sound as it is", () => {
+  const slot = (n) => ({ id: `reference_${n}`, roles: [{ at: `assets.reference_${n}`, input: "media_id", label: `Reference ${n}` }] });
+  const kinds = { clip: "video", pic: "image", snd: "audio" };
+  const { overrides, unwired } = wireReferences(["clip", "pic", "snd"], [slot(1), slot(2), slot(3)], [], {}, (id) => kinds[id], () => null);
+  assert.equal(unwired, 0);
+  assert.deepEqual(overrides.reference_1, { media_id: "clip", full: true });
+  assert.deepEqual(overrides.reference_2, { media_id: "pic" });
+  assert.deepEqual(overrides.reference_3, { media_id: "snd", full: true });
+});
