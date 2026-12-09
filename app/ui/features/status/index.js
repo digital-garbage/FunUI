@@ -27,6 +27,7 @@ export default {
       try { state = await app.api.backend(); } catch { state = { phase: "none" }; }
       const now = state.phase === "connected" ? state.where : null;
       if (was && !now) c.toast.warn({ text: "The backend is gone. Projects and media still work; generating waits for a backend (Settings ▸ Backend)." });
+      if (now && !was && app.pipeline && app.pipeline.recheck) app.pipeline.recheck().catch(() => {});          // the pipeline's "No backend is connected" is out of date now
       was = now;
       draw();
     };

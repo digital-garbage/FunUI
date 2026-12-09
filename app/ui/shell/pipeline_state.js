@@ -790,8 +790,17 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
     return (adoptedOk = false);
   }
 
+  /** The pipeline checked again against the backend as it is now: a backend that was not there when the page loaded (or went and came back)
+   *  would otherwise leave "No backend is connected" standing until the next edit. */
+  async function recheck() {
+    if (slots === null || saving || loading) return false;
+    lastProbedFile = null;                                // the model's traits are probed again too: they could not be read without a backend
+    const done = await save({});
+    return !(done.refused && done.refused.length);
+  }
+
   return {
-    ensureLoaded, reloadModules, writeRefusals: () => writeRefusals, save, edit, restore, snapshot, setGroup, setBypass, adopt, settled, readyToRun, subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, valuesAlreadyPlaced, currentValues, setModuleValue,
+    ensureLoaded, reloadModules, recheck, writeRefusals: () => writeRefusals, save, edit, restore, snapshot, setGroup, setBypass, adopt, settled, readyToRun, subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, valuesAlreadyPlaced, currentValues, setModuleValue,
     modulesById: () => modulesById,
     setEditGuard: (fn) => { editGuard = fn; }, adoptedOk: () => adoptedOk, unreachable: () => slots === null || unreachableLast, refusal: () => refusalLast, activeModules, useful, usefulness, isOff, setOff, allOff, setAllOff, cameraOff, setCameraOff, guidanceOff, setGuidanceOff, refreshControl, control: () => controlState,
     removedIds: () => [...removed],
