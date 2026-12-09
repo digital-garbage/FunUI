@@ -305,7 +305,10 @@ def _make_hook(layer, additions: List[Addition], owner=None):
                     continue
                 h = torch.nn.functional.linear(torch.nn.functional.linear(x.narrow(dim, start, end - start).to(down.dtype), down), up).to(out.dtype)
                 out = out.clone() if out.requires_grad else out
-                out.narrow(dim, start, end - start).add_(h)
+                target = out.narrow(dim, start, end - start)
+                if a.rows is not None:                           # a LoRA of q, k or v alone on a fused q/k/v layer: its own columns only
+                    target = target.narrow(-1, a.rows[0], a.rows[1])
+                target.add_(h)
                 continue
             xin = x.to(down.dtype)
             if conv:
