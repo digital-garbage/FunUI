@@ -365,3 +365,21 @@ def test_a_bigger_job_makes_the_copies_again_with_more_room_kept_for_the_work():
     c.plan_for(10 * cards.RESERVE_BYTES)                                   # a larger job needs more working room than the copies were planned with
     step(model)
     assert c.copies is not first and c.working > cards.RESERVE_BYTES
+
+
+def test_a_failed_step_gives_the_blocks_back_and_says_how_much_each_card_has():
+    from engine.models.h3 import cards
+    from backend.streaming import block_bytes
+    model = tiny_model()
+    one = block_bytes(model.blocks[0])
+    model.cards = cards.Cards(["cpu", "cpu"], budgets=[None, 2 * one + 10])
+    real = parallel_run = cards.parallel.run_blocks
+    cards.parallel.run_blocks = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
+    try:
+        with pytest.raises(RuntimeError, match="boom"):
+            step(model)
+    finally:
+        cards.parallel.run_blocks = real
+    assert model.cards.supplies[1] is not None                               # the streaming set-up survived the error
+    step(model)                                                              # and the next step runs
+    assert model.cards.steps == 1

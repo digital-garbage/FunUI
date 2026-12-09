@@ -15,6 +15,7 @@ so no collective library is needed and the same code runs on CPU "cards" in the 
 
 import contextlib
 import threading
+import traceback
 from typing import List, Sequence, Tuple
 
 import torch
@@ -77,6 +78,7 @@ def _rank_loop(rank, n, devices, blocks, h, t_emb, mod_segments, rope, attend, b
         with torch.set_grad_enabled(grad), _on(devices[rank]), row_offset(bounds[rank][0]):             # both are per thread: a new thread starts with grad on and the default card
             _rank_work(rank, n, devices, blocks, h, t_emb, mod_segments, rope, attend, base_info, bounds, heads_cut, ex, out, check, supply)
     except BaseException as exc:                                           # noqa: BLE001 -- handed to the caller; the barrier is broken so the other cards stop too
+        traceback.clear_frames(exc.__traceback__)                          # the frames hold this card's big tensors; the error must not keep them alive
         errors[rank] = exc
         ex.barrier.abort()
 
