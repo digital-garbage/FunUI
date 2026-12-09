@@ -78,3 +78,98 @@ def test_more_cards_than_heads_is_refused():
     h, t_emb, segments, rope = setup()
     with pytest.raises(ValueError):
         parallel.run_blocks([blocks] * 7, h, t_emb, segments, rope)
+
+
+def test_threads_keep_the_callers_grad_mode():
+    blocks = make_blocks(1)
+    h, t_emb, segments, rope = setup()
+    with torch.no_grad():
+        got = parallel.run_blocks([blocks] * 2, h, t_emb, segments, rope)
+    assert not got.requires_grad
+
+
+TINY = dict(hidden_size=48, num_layers=3, token_refiner_num_layers=1, num_attention_heads=3,
+            attention_head_dim=16, ffn_hidden_size=64, latents_dim=8, audio_latents_dim=6, text_dim=24,
+            timestep_input_dim=16, time_embed_hidden_size=24, time_embed_dim=20, rope_inv_freq_len=2)
+
+
+def tiny_model(seed=0):
+    model = dit.MiniMaxH3Model(**TINY)
+    g = torch.Generator().manual_seed(seed)
+    for name, p in list(model.named_parameters()) + list(model.named_buffers()):
+        if name.endswith("inv_freq"):
+            val = torch.rand(p.shape, generator=g) * 0.9 + 0.05
+        elif "norm" in name:
+            val = 1.0 + 0.1 * torch.randn(p.shape, generator=g)
+        else:
+            val = 0.15 * torch.randn(p.shape, generator=g)
+        p.data = val.to(p.dtype)
+    return model.requires_grad_(False).eval()
+
+
+def step(model, sigma=0.7):
+    g = torch.Generator().manual_seed(5)
+    video = torch.randn(1, 8, 3, 4, 4, generator=g)
+    audio = torch.randn(1, 6, 2, 5, generator=g)
+    text = torch.randn(1, 4, 24, generator=g)
+    with torch.no_grad():
+        return model(video, audio, sigma, text)
+
+
+def test_whole_model_step_matches_with_two_and_three_cards():
+    from engine.models.h3 import cards
+    model = tiny_model()
+    want = step(model)
+    for n in (2, 3):
+        model.cards = cards.Cards(["cpu"] * n)
+        got = step(model)
+        assert model.cards.steps == 1, model.cards.notes
+        for a, b in zip(want, got):
+            assert torch.allclose(a, b, atol=1e-4, rtol=1e-4), (a - b).abs().max()
+
+
+def test_a_step_with_a_hook_on_the_blocks_stays_on_one_card():
+    from engine.models.h3 import cards
+    model = tiny_model()
+    model.blocks[1].mlp.register_forward_hook(lambda m, i, o: o)
+    model.cards = cards.Cards(["cpu", "cpu"])
+    step(model)
+    assert model.cards.steps == 0 and "hook" in model.cards.notes[0]
+
+
+def test_copies_are_made_again_after_the_weights_change():
+    from engine.models.h3 import cards
+    model = tiny_model()
+    model.cards = cards.Cards(["cpu", "cpu"])
+    step(model)
+    first = model.cards.copies
+    step(model)
+    assert model.cards.copies is first
+    with torch.no_grad():
+        model.blocks[0].mlp.fc1.weight.mul_(1.01)                          # a merge writes into the weights
+    step(model)
+    assert model.cards.copies is not first
+
+
+def test_card_devices_follow_what_the_machine_has(monkeypatch):
+    import types
+    from engine.models.h3 import server
+    cpu = types.SimpleNamespace(device=torch.device("cpu"))
+    assert server.card_devices(cpu) == [torch.device("cpu")]
+    gpu = types.SimpleNamespace(device=torch.device("cuda", 1))
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 4)
+    assert [d.index for d in server.card_devices(gpu)] == [1, 0, 2, 3]
+    assert [d.index for d in server.card_devices(gpu, 2)] == [1, 0]
+    assert [d.index for d in server.card_devices(gpu, 1)] == [1]
+
+
+def test_notes_wait_for_a_job_and_are_sent_once():
+    from engine.models.h3 import cards
+    c = cards.Cards(["cpu", "cpu"])
+    c.say("one")
+    got = []
+    c.sink = got.append
+    c.flush()
+    c.flush()
+    c.say("two")
+    assert got == ["one", "two"]

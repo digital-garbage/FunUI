@@ -626,6 +626,7 @@ class MiniMaxH3Model(nn.Module):
     probes = None                                         # one record per shape the model ran at: where the first call at it spent its time (the run reads and clears it)
     _probe_sig = None
     _probe_now = None
+    cards = None                                          # a cards.Cards: the blocks run on several cards at once (None: one card)
 
     def __init__(self, hidden_size=5376, num_layers=50, token_refiner_num_layers=2,
                  num_attention_heads=56, attention_head_dim=128, ffn_hidden_size=14336,
@@ -773,6 +774,10 @@ class MiniMaxH3Model(nn.Module):
 
     def _run_blocks(self, h, t_emb, mod_segments, layout, block=None, attend=None):
         rope = rope_rotation(self.rope_freqs(layout.position_ids, h.device), h.dtype)
+        if self.cards is not None and not block:           # a block hook works on the whole stream inside a block, so it keeps to one card
+            done = self.cards.run(self, h, t_emb, mod_segments, rope, attend, {"layout": layout, "rope": rope}, self.cancel_check)
+            if done is not None:
+                return done
         probe, stamps = self._probe_now, []
         for i, blk in enumerate(self.blocks):
             if probe is not None:
