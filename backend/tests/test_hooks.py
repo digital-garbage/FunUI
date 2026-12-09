@@ -107,3 +107,22 @@ def test_a_hook_on_the_second_mlp_layer_keeps_the_fused_swiglu_path_out_of_the_w
     out = mlp(x)
     assert not called and out.shape == (2, 8)
 
+
+
+def test_reference_row_lora_on_one_part_of_a_fused_qkv_layer_adds_to_its_own_columns_only():
+    """A CodecOPSD LoRA of q alone on H3's fused q/k/v layer: only the named rows of the sequence, and only q's columns."""
+    import torch
+    from backend.hooks import Addition, RowSpan, _make_hook
+    torch.manual_seed(0)
+    layer = torch.nn.Linear(4, 12, bias=False)
+    span = RowSpan()
+    span.start, span.end = 1, 3
+    down, up = torch.randn(2, 4), torch.randn(4, 2)
+    add = Addition(down=down, up=up, scale=1.0, rows=(4, 4), seq=span)
+    layer.register_forward_hook(_make_hook(layer, [add]))
+    x = torch.randn(5, 4)                                 # H3: [rows, features]
+    with torch.no_grad():
+        got, plain = layer(x), x @ layer.weight.T
+        want = plain.clone()
+        want[1:3, 4:8] += x[1:3] @ down.T @ up.T
+    assert torch.allclose(got, want, atol=1e-5)
