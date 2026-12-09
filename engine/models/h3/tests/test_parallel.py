@@ -332,3 +332,21 @@ def test_a_row_limited_addition_gives_the_same_numbers_on_several_cards():
         got = parallel.run_blocks([blocks] * cards, h, t_emb, segments, rope)
         assert torch.allclose(got, want, atol=1e-4, rtol=1e-4), (cards, (got - want).abs().max())
     adds.detach()
+
+
+def test_weights_made_under_inference_mode_can_be_copied_and_a_merge_makes_new_copies():
+    from engine.models.h3 import cards
+    from backend.hooks import WEIGHTS
+    model = tiny_model()
+    with torch.inference_mode():
+        for p in model.parameters():
+            p.data = p.data.clone()                                       # inference tensors, as a model loaded in inference mode has
+    model.cards = cards.Cards(["cpu", "cpu"])
+    step(model)
+    first = model.cards.copies
+    assert model.cards.steps == 1 and not model.cards.off, model.cards.notes
+    step(model)
+    assert model.cards.copies is first
+    WEIGHTS["epoch"] += 1                                                 # a merge ran
+    step(model)
+    assert model.cards.copies is not first

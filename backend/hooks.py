@@ -120,6 +120,7 @@ class RunHooks:
         finds them in place (the result is negative: how many layers it did not touch). The files' weights stay where they were, untouched, for
         `merge_restore`. Without them, `merge_out` undoes the merge at the end of the run."""
         pending, self.merges = self.merges, {}
+        WEIGHTS["epoch"] += 1
         key = tuple(sorted(set(self.merge_key)))
         if state is not None and room and pending and state.get("key") == key and state.get("layers") and all(l.merge_holds() for l in state["layers"]):
             return -len(state["layers"])
@@ -144,6 +145,7 @@ class RunHooks:
     @staticmethod
     def merge_restore(state: dict) -> None:
         """The weights as the files hold them: any merge a run left in the model is taken out."""
+        WEIGHTS["epoch"] += 1
         part, homes = state.get("part"), state.get("homes") or {}
         for layer in state.get("layers") or []:
             layer.restore_merge()
@@ -166,6 +168,7 @@ class RunHooks:
         state["key"], state["layers"], state["part"], state["homes"] = None, [], None, {}
 
     def merge_out(self) -> None:
+        WEIGHTS["epoch"] += 1
         for layer in self.merged:
             layer.restore_merge()
         self.merged.clear()
@@ -209,6 +212,9 @@ class Addition:
                 self.cache.clear()             # a copy for each card and type in use; more than that is a layer that changed type, and the old ones go
             self.cache[key] = got
         return got
+
+
+WEIGHTS = {"epoch": 0}              # raised whenever a merge writes into or takes out of layer weights: a copy of the weights made before is out of date
 
 
 ROWS = threading.local()            # offset: the first row of the sequence the calling thread holds (several cards each hold a part)

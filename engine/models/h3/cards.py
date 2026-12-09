@@ -33,9 +33,18 @@ def _bytes(module) -> int:
     return total
 
 
+def _written(t) -> int:
+    try:
+        return t._version
+    except RuntimeError:                      # a tensor made under inference mode keeps no count of its writes
+        return -1
+
+
 def _fingerprint(blocks) -> tuple:
-    """Where every weight is and how often it was written: the same value means the copies are still the same weights."""
-    return tuple((t.data_ptr(), t._version) for t in _tensors(blocks))
+    """Where every weight is, how often it was written, and how many merges have touched weights: the same value means the copies are
+    still the same weights."""
+    from backend.hooks import WEIGHTS
+    return (WEIGHTS["epoch"], *((t.data_ptr(), _written(t)) for t in _tensors(blocks)))
 
 
 def _own_hook(fn) -> bool:
