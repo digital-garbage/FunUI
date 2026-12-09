@@ -13,6 +13,8 @@ Two kinds of point (contract section 7):
   calls `call(*args)` for the rest of the chain. The first registered is the outermost.
 """
 
+import contextlib
+import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
@@ -209,6 +211,19 @@ class Addition:
         return got
 
 
+ROWS = threading.local()            # offset: the first row of the sequence the calling thread holds (several cards each hold a part)
+
+
+@contextlib.contextmanager
+def row_offset(first: int):
+    before = getattr(ROWS, "offset", 0)
+    ROWS.offset = first
+    try:
+        yield
+    finally:
+        ROWS.offset = before
+
+
 class RowSpan:
     """The rows of the sequence a row-limited addition acts on, set by the model for each call (start None: none this call)."""
 
@@ -275,11 +290,16 @@ def _make_hook(layer, additions: List[Addition], owner=None):
             down, up = a.tensors(x if x.is_floating_point() else out)
             if getattr(a, "seq", None) is not None:             # only the rows the holder names; none named (no references this call): nothing to add
                 start, end = a.seq.start, a.seq.end
-                if start is None or end is None or end <= start or x.dim() != 3 or start >= x.shape[1]:
+                if start is None or end is None or x.dim() not in (2, 3):
                     continue
-                h = torch.nn.functional.linear(torch.nn.functional.linear(x[:, start:end].to(down.dtype), down), up).to(out.dtype)
+                dim = 0 if x.dim() == 2 else 1                  # H3 keeps its stream as [rows, features]; a batched model as [batch, rows, features]
+                shift = getattr(ROWS, "offset", 0)              # a card that holds only a part of the sequence starts at this row
+                start, end = max(start - shift, 0), min(end - shift, x.shape[dim])
+                if end <= start:
+                    continue
+                h = torch.nn.functional.linear(torch.nn.functional.linear(x.narrow(dim, start, end - start).to(down.dtype), down), up).to(out.dtype)
                 out = out.clone() if out.requires_grad else out
-                out[:, start:end] += h
+                out.narrow(dim, start, end - start).add_(h)
                 continue
             xin = x.to(down.dtype)
             if conv:

@@ -20,6 +20,8 @@ from typing import List, Sequence, Tuple
 import torch
 import torch.nn.functional as F
 
+from backend.hooks import row_offset
+
 from . import dit
 
 __all__ = ["split_evenly", "local_segments", "run_blocks", "device_of"]
@@ -72,7 +74,7 @@ class _Exchange:
 
 def _rank_loop(rank, n, devices, blocks, h, t_emb, mod_segments, rope, attend, base_info, bounds, heads_cut, ex, out, errors, check, grad, supply):
     try:
-        with torch.set_grad_enabled(grad), _on(devices[rank]):             # both are per thread: a new thread starts with grad on and the default card
+        with torch.set_grad_enabled(grad), _on(devices[rank]), row_offset(bounds[rank][0]):             # both are per thread: a new thread starts with grad on and the default card
             _rank_work(rank, n, devices, blocks, h, t_emb, mod_segments, rope, attend, base_info, bounds, heads_cut, ex, out, check, supply)
     except BaseException as exc:                                           # noqa: BLE001 -- handed to the caller; the barrier is broken so the other cards stop too
         errors[rank] = exc

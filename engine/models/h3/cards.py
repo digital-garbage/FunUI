@@ -59,9 +59,6 @@ def _why_not(blocks) -> Optional[str]:
             hooks = [*m._forward_hooks.values(), *m._forward_pre_hooks.values(), *m._backward_hooks.values()]
             if any(not _own_hook(h) and getattr(h, "addition_of", None) is None for h in hooks):
                 return "a hook of a module sits on the blocks, and it could not follow the weights to the other cards"
-            for h in _addition_hooks(m):
-                if any(getattr(a, "seq", None) is not None for a in h.addition_of[1]):
-                    return "a LoRA that acts on the reference rows only is on the blocks, and it counts rows of the whole sequence"
             if type(m).__name__.startswith("Lazy"):
                 return "the weights are not converted yet"
     return None
