@@ -13,6 +13,7 @@ The cards are driven by one thread each in this process; the exchanges are plain
 so no collective library is needed and the same code runs on CPU "cards" in the tests.
 """
 
+import contextlib
 import threading
 from typing import List, Sequence, Tuple
 
@@ -21,7 +22,7 @@ import torch.nn.functional as F
 
 from . import dit
 
-__all__ = ["split_evenly", "local_segments", "run_blocks"]
+__all__ = ["split_evenly", "local_segments", "run_blocks", "device_of"]
 
 
 def split_evenly(total: int, parts: int) -> List[Tuple[int, int]]:
@@ -64,55 +65,70 @@ class _Exchange:
         got = [self.box[(j, rank)] for j in range(self.n)]
         got = [g if g.device == pieces[rank].device else g.to(pieces[rank].device, non_blocking=True) for g in got]
         self.barrier.wait()
-        if rank == 0:
-            self.box.clear()
+        for j in range(self.n):                                  # each card takes back its own entries, after every card has read: a card
+            del self.box[(rank, j)]                              # that runs ahead into the next trade never meets a clear
         return got
 
 
-def _rank_loop(rank, n, devices, blocks, h, t_emb, mod_segments, rope, attend, base_info, bounds, heads_cut, ex, out, errors, check):
+def _rank_loop(rank, n, devices, blocks, h, t_emb, mod_segments, rope, attend, base_info, bounds, heads_cut, ex, out, errors, check, grad):
     try:
-        dev = devices[rank]
-        lo, hi = bounds[rank]
-        x = h[lo:hi].to(dev).clone()
-        t = t_emb.to(dev)
-        segs = [(a, b, row.to(dev) if torch.is_tensor(row) else row) for a, b, row in local_segments(mod_segments, lo, hi)]
-        c, s = rope
-        local_rope = (c[:, lo:hi].to(dev), s[:, lo:hi].to(dev))
-        h0, h1 = heads_cut[rank]
-        for i, blk in enumerate(blocks):
-            if rank == 0 and check is not None:
-                check()
-            att = blk.attn
-            heads, hd = att.heads, att.head_dim
-            shift_a, scale_a, gate_a, shift_m, scale_m, gate_m = blk.adaln_proj(t)
-            y = dit._mod_scale_shift(blk.norm1(x), shift_a, scale_a, segs)
-            q, k, v = att.qkv_proj(y).split(heads * hd, dim=-1)
-            sl = x.shape[0]
-            q = dit._rms_rope(q.reshape(1, sl, heads, hd), att.q_norm.weight, att.q_norm.eps, local_rope)[0]
-            k = dit._rms_rope(k.reshape(1, sl, heads, hd), att.k_norm.weight, att.k_norm.eps, local_rope)[0]
-            v = v.reshape(sl, heads, hd)
-            qkv = torch.stack((q, k, v))                                  # [3, S_r, heads, hd]
-            got = ex.trade(rank, [qkv[:, :, a:b].contiguous() for a, b in heads_cut])
-            full = torch.cat(got, dim=1)                                  # [3, S, heads_r, hd], tokens in card order
-            qq, kk, vv = (full[j].transpose(0, 1).unsqueeze(0) for j in range(3))     # [1, heads_r, S, hd]
-            if attend is None:
-                o = F.scaled_dot_product_attention(qq, kk, vv)
-            else:
-                info = dict(base_info, heads=h1 - h0, head_offset=h0, all_heads=heads, head_dim=hd, block_index=i, attn=att, x=None)
-                o = attend(qq, kk, vv, info)
-            o = o[0].transpose(0, 1)                                      # [S, heads_r, hd]
-            back = ex.trade(rank, [o[a:b].contiguous() for a, b in bounds])
-            o = torch.cat(back, dim=1).reshape(sl, heads * hd)            # [S_r, heads*hd], heads in card order
-            x = dit._mod_gate(x, gate_a, att.out_proj(o), segs)
-            y = dit._mod_scale_shift(blk.norm2(x), shift_m, scale_m, segs)
-            x = dit._mod_gate(x, gate_m, blk.mlp(y), segs)
-        out[rank] = x
+        with torch.set_grad_enabled(grad), _on(devices[rank]):             # both are per thread: a new thread starts with grad on and the default card
+            _rank_work(rank, n, devices, blocks, h, t_emb, mod_segments, rope, attend, base_info, bounds, heads_cut, ex, out, check)
     except BaseException as exc:                                           # noqa: BLE001 -- handed to the caller; the barrier is broken so the other cards stop too
         errors[rank] = exc
         ex.barrier.abort()
 
 
-def run_blocks(replicas: Sequence, h, t_emb, mod_segments, rope, attend=None, base_info=None, check=None):
+def _on(device):
+    return torch.cuda.device(device) if device.type == "cuda" else contextlib.nullcontext()
+
+
+def _rank_work(rank, n, devices, blocks, h, t_emb, mod_segments, rope, attend, base_info, bounds, heads_cut, ex, out, check):
+    dev = devices[rank]
+    lo, hi = bounds[rank]
+    x = h[lo:hi].to(dev).clone()
+    t = t_emb.to(dev)
+    segs = [(a, b, row.to(dev) if torch.is_tensor(row) else row) for a, b, row in local_segments(mod_segments, lo, hi)]
+    c, s = rope
+    local_rope = (c[:, lo:hi].to(dev), s[:, lo:hi].to(dev))
+    h0, h1 = heads_cut[rank]
+    for i, blk in enumerate(blocks):
+        if rank == 0 and check is not None:
+            check()
+        att = blk.attn
+        heads, hd = att.heads, att.head_dim
+        shift_a, scale_a, gate_a, shift_m, scale_m, gate_m = blk.adaln_proj(t)
+        y = dit._mod_scale_shift(blk.norm1(x), shift_a, scale_a, segs)
+        q, k, v = att.qkv_proj(y).split(heads * hd, dim=-1)
+        sl = x.shape[0]
+        q = dit._rms_rope(q.reshape(1, sl, heads, hd), att.q_norm.weight, att.q_norm.eps, local_rope)[0]
+        k = dit._rms_rope(k.reshape(1, sl, heads, hd), att.k_norm.weight, att.k_norm.eps, local_rope)[0]
+        v = v.reshape(sl, heads, hd)
+        qkv = torch.stack((q, k, v))                                  # [3, S_r, heads, hd]
+        got = ex.trade(rank, [qkv[:, :, a:b].contiguous() for a, b in heads_cut])
+        full = torch.cat(got, dim=1)                                  # [3, S, heads_r, hd], tokens in card order
+        qq, kk, vv = (full[j].transpose(0, 1).unsqueeze(0) for j in range(3))     # [1, heads_r, S, hd]
+        if attend is None:
+            o = F.scaled_dot_product_attention(qq, kk, vv)
+        else:
+            info = dict(base_info, heads=h1 - h0, head_offset=h0, all_heads=heads, head_dim=hd, block_index=i, attn=att, x=None)
+            o = attend(qq, kk, vv, info)
+        o = o[0].transpose(0, 1)                                      # [S, heads_r, hd]
+        back = ex.trade(rank, [o[a:b].contiguous() for a, b in bounds])
+        o = torch.cat(back, dim=1).reshape(sl, heads * hd)            # [S_r, heads*hd], heads in card order
+        x = dit._mod_gate(x, gate_a, att.out_proj(o), segs)
+        y = dit._mod_scale_shift(blk.norm2(x), shift_m, scale_m, segs)
+        x = dit._mod_gate(x, gate_m, blk.mlp(y), segs)
+    out[rank] = x
+
+
+def device_of(module):
+    for t in (*module.parameters(), *module.buffers()):
+        return t.device
+    raise ValueError("a block with no tensors")
+
+
+def run_blocks(replicas: Sequence, h, t_emb, mod_segments, rope, attend=None, base_info=None, check=None, devices=None):
     """Runs the blocks over the packed sequence `h` [S, hidden] on every card at once and returns the result on h's device.
 
     replicas: one block list per card (each already on its card); the first card's list is the model's own.
@@ -120,7 +136,7 @@ def run_blocks(replicas: Sequence, h, t_emb, mod_segments, rope, attend=None, ba
     with that card's heads (info["head_offset"], info["heads"], info["all_heads"]) over the whole sequence.
     """
     n = len(replicas)
-    devices = [next(iter(r[0].parameters())).device for r in replicas]
+    devices = list(devices) if devices is not None else [device_of(r[0]) for r in replicas]
     heads = replicas[0][0].attn.heads
     if n > heads:
         raise ValueError(f"{n} cards for {heads} attention heads")
@@ -130,7 +146,7 @@ def run_blocks(replicas: Sequence, h, t_emb, mod_segments, rope, attend=None, ba
     out, errors = [None] * n, [None] * n
     threads = [threading.Thread(target=_rank_loop, daemon=True,
                                 args=(r, n, devices, replicas[r], h, t_emb, mod_segments, rope, attend, base_info or {}, bounds,
-                                      heads_cut, ex, out, errors, check))
+                                      heads_cut, ex, out, errors, check, torch.is_grad_enabled()))
                for r in range(n)]
     for th in threads:
         th.start()

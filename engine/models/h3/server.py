@@ -590,6 +590,46 @@ def timing_line(marks, end) -> str:
     return "; ".join(parts)
 
 
+def card_devices(ctx, wanted="auto") -> list:
+    """The devices one job spreads over: the card the backend runs on first, then every other CUDA card the process sees.
+    `wanted` is "auto" (all of them), 1 (this card alone) or a number of cards."""
+    if ctx.device.type != "cuda" or wanted == 1 or wanted is False:
+        return [ctx.device]
+    count = torch.cuda.device_count()
+    first = ctx.device.index if ctx.device.index is not None else torch.cuda.current_device()
+    others = [torch.device("cuda", i) for i in range(count) if i != first]
+    every = [torch.device("cuda", first), *others]
+    return every if wanted in ("auto", None, True) else every[:max(1, int(wanted))]
+
+
+def _attach_cards(model, ctx, manifest) -> None:
+    """Sets the denoiser up to run its blocks on every card there is (`model.cards` in the manifest: "auto", 1, or a count)."""
+    from .cards import Cards
+    wanted = (manifest.get("model") or {}).get("cards", "auto")
+    devices = card_devices(ctx, wanted)
+    denoiser = getattr(model, "denoiser", None)
+    if denoiser is None:
+        return
+    if len(devices) < 2:
+        denoiser.cards = None
+        return
+    if denoiser.cards is None or denoiser.cards.devices != devices:
+        denoiser.cards = Cards(devices)
+        ctx.note("Cards", f"one job on {len(devices)} cards: " + ", ".join(torch.cuda.get_device_name(d) for d in devices))
+    denoiser.cards.sink = lambda text: ctx.note("Cards", text)
+    denoiser.cards.flush()
+
+
+def _report_cards(model, ctx) -> None:
+    cards = getattr(getattr(model, "denoiser", None), "cards", None)
+    if cards is None:
+        return
+    cards.flush()
+    if cards.steps:
+        ctx.note("Cards", f"{cards.steps} step(s) on {len(cards.devices)} cards, {cards.seconds / cards.steps:.2f} s a step in the blocks")
+    cards.steps, cards.seconds = 0, 0.0
+
+
 def run(manifest, ctx) -> dict:
     """The stages of one job, timed: the seconds each took go on the job as a note (so a slow run shows where the time went)."""
     marks = []
@@ -666,6 +706,7 @@ def _run(manifest, ctx) -> dict:
         model, names = hit
         _say(ctx, "the model is already loaded")
     hooks = ctx.hooks
+    _attach_cards(model, ctx, manifest)
     ctx.join("load", model=model)
 
     ctx.check_cancel()
@@ -869,6 +910,7 @@ def _run(manifest, ctx) -> dict:
     made = hooks.state.pixels
     if hooks.state.dwd and made is None:
         raise ValueError("The picture comes from the pi-H3 DWD adapter's last step, which was never reached.")
+    _report_cards(model, ctx)
     from backend import attention as attention_providers
     for name, why in attention_providers.WHY.items():
         ctx.note("Attention", f"{name} attention did not run on this card ({why}); PyTorch's attention ran instead")
