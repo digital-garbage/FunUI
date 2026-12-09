@@ -1,0 +1,47 @@
+// Inset groups: the one way settings are laid out (v6 redesign).
+//
+// `group` is a titled card of rows with seams between them, the macOS Settings
+// look, usable anywhere (a window, a docked panel, the Sampler card) instead of
+// only inside the Settings window. `fold` is the same card behind a header that
+// opens and closes and says in one short line what is inside it, so a long list
+// of features reads as a short list of headings until one is opened.
+
+import { define } from "../internals/register.js";
+import { el } from "../internals/el.js";
+
+function rowNodes(rows, where) {
+  return rows.map((r) => {
+    if (r && r.node && r.node.nodeType === 1) return r.node;
+    throw new TypeError(`${where} takes Composer element handles as rows.`);
+  });
+}
+
+/** Title above, one card of rows, optional footnote beneath. */
+define("inset", "group", ({ label, rows = [], footnote } = {}) => {
+  const node = el("section", { cls: "cx-inset", children: [
+    label ? el("h3", { cls: "cx-inset-title", text: label }) : null,
+    el("div", { cls: "cx-inset-rows", children: rowNodes(rows, "inset.group") }),
+    footnote ? el("p", { cls: ["cx-hint", "cx-inset-foot"], text: footnote }) : null,
+  ].filter(Boolean) });
+  return { node, destroy: () => node.remove() };
+});
+
+/** A group behind a header: label on the left, a short summary and a chevron on the right. */
+define("inset", "fold", ({ label, summary, on = false, open = false, rows = [], onToggle } = {}) => {
+  const node = el("details", { cls: ["cx-inset", "cx-inset-fold", on ? "cx-on" : null], attrs: { open: open || undefined } });
+  const sum = el("span", { cls: "cx-inset-sum", text: summary || "" });
+  node.append(
+    el("summary", { cls: ["cx-inset-head", "cx-focusable"], children: [
+      el("span", { cls: "cx-inset-name", text: label }), sum,
+    ] }),
+    el("div", { cls: "cx-inset-rows", children: rowNodes(rows, "inset.fold") }),
+  );
+  if (onToggle) node.addEventListener("toggle", () => onToggle(node.open));
+  return {
+    node,
+    get value() { return node.open; },
+    setValue: (v) => { node.open = Boolean(v); },
+    setSummary: (t) => { sum.textContent = t; },
+    destroy: () => node.remove(),
+  };
+});

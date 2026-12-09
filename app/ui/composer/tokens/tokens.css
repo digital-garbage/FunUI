@@ -77,6 +77,8 @@
      its widest OPTION, so one row holding a list of checkpoint filenames was
      264px wide among four that were 140. */
   --control-col: 180px;
+  /* Inset groups (Sampler, Scene): a narrower control column, so a row stays one line in a docked panel. */
+  --inset-control-col: 148px;
 
   /* ── responsive system ───────────────────────────────────────────────
      Breakpoints. A custom property cannot sit in a @media query, so these are

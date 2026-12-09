@@ -23,4 +23,5 @@ import "./wheel.js";
 import "./stage.js";
 import "./chart.js";
 import "./tags.js";
+import "./inset.js";
 import "./captioned.js";
