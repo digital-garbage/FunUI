@@ -122,6 +122,8 @@ class Cards:
         self.supplies: List = []              # per card None or a Supply
         self.print = None                     # the fingerprint the copies were made from
         self.hook_sig, self.hook_handles = None, []
+        self.working = RESERVE_BYTES          # what a card needs besides its blocks for its share of a step (plan_for sets it from the job's size)
+        self.planned = 0                      # the working room the copies were planned with
         self.notes: List[str] = []
         self.said = set()
         self.off = False
@@ -146,6 +148,11 @@ class Cards:
                 self.sink(self.notes[self.sent])
                 self.sent += 1
 
+    def plan_for(self, total_working: int) -> None:
+        """The working memory a single card would need for this job's step (the estimate the memory manager uses). Each card here holds
+        1/n of the tokens, and the traded q, k and v and their copies take about half as much again."""
+        self.working = max(RESERVE_BYTES, int(total_working * 1.5 / len(self.devices)))
+
     # --- the blocks on each card ----------------------------------------------------------------
 
     def _budget(self, rank) -> Optional[int]:
@@ -154,7 +161,7 @@ class Cards:
             return self.budgets[self.slots[rank]]
         if dev.type != "cuda":
             return None
-        return torch.cuda.mem_get_info(dev)[0] - RESERVE_BYTES
+        return torch.cuda.mem_get_info(dev)[0] - self.working
 
     def _make(self, blocks) -> bool:
         from backend.streaming import block_bytes, plan_resident
@@ -196,6 +203,7 @@ class Cards:
             if supply is not None:
                 notes.append(f"{dev}: {len(resident)} of {len(blocks)} blocks stay, {len(blocks) - len(resident)} visit in turns on every step")
         self.copies, self.supplies = lists, supplies
+        self.planned = self.working
         self.print = _fingerprint(blocks)
         self._speed()
         for text in notes:
@@ -210,7 +218,7 @@ class Cards:
         if reason:
             self.say(f"This step runs on one card: {reason}.")
             return False
-        if self.print == _fingerprint(blocks) and self.copies:
+        if self.print == _fingerprint(blocks) and self.copies and self.working <= self.planned:
             return True
         self.copies, self.supplies, self.print = [], [], None
         self._forget_hooks()
