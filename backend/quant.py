@@ -479,7 +479,8 @@ def kitchen():
         _KITCHEN["tried"] = True
         try:
             import comfy_kitchen
-            _KITCHEN["mod"] = comfy_kitchen
+            from backend.card_threads import Routed
+            _KITCHEN["mod"] = Routed(comfy_kitchen)          # its cuBLASLt handle is per thread, not per card: calls on another card go to that card's thread
         except Exception:                                   # noqa: BLE001 -- not installed, or built for another card
             _KITCHEN["mod"] = None
     return _KITCHEN["mod"]

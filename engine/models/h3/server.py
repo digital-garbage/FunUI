@@ -645,7 +645,9 @@ def _report_cards(model, ctx) -> None:
         return
     cards.flush()
     if cards.steps:
-        ctx.note("Cards", f"{cards.steps} step(s) on {len(cards.devices)} cards, {cards.seconds / cards.steps:.2f} s a step in the blocks")
+        peak = ", ".join(f"{d} {p / 2**30:.1f} GB" for d, p in zip(cards.active, cards.peak))
+        ctx.note("Cards", f"{cards.steps} step(s) on {len(cards.active)} cards, {cards.seconds / cards.steps:.2f} s a step in the blocks"
+                          + (f", most held in a step: {peak}" if peak and any(cards.peak) else ""))
     cards.steps, cards.seconds = 0, 0.0
 
 
