@@ -263,6 +263,24 @@ class Cards:
                     self.hook_handles.append(twin.register_forward_hook(_make_hook(twin, adds, owner)))
         self.hook_sig = sig
 
+    def _after_error(self, exc) -> None:
+        """A step that failed leaves memory behind on every card (cached blocks of the allocator, buffers of the trade): give it back, and say
+        how much each card has free, so the next job's loading is not starved and a report shows where the memory went."""
+        import gc
+        for supply in self.supplies:
+            if supply is not None:
+                for i in supply.streamed:                    # a block that was on its card when the step stopped goes back to its home copy
+                    supply.streamer._leave(i)
+        gc.collect()
+        left = []
+        for dev in self.active:
+            if dev.type == "cuda":
+                torch.cuda.empty_cache()
+                free, total = torch.cuda.mem_get_info(dev)
+                left.append(f"{dev} {free / 2**30:.1f} of {total / 2**30:.1f} GB free")
+        if left:
+            self.say(f"A step on {len(self.active)} cards failed ({type(exc).__name__}); after it: " + ", ".join(left) + ".")
+
     def _speed(self) -> None:
         """The measured speed of a card-to-card copy, said once: the number to read when a rental is slower than expected."""
         a = self.active[0]
@@ -291,8 +309,12 @@ class Cards:
             return None
         self.sync(model.blocks)
         began = time.perf_counter()
-        out = parallel.run_blocks(self.copies, h, t_emb, mod_segments, rope, attend=attend, base_info=base_info,
-                                  check=check, devices=self.active, supplies=self.supplies)
+        try:
+            out = parallel.run_blocks(self.copies, h, t_emb, mod_segments, rope, attend=attend, base_info=base_info,
+                                      check=check, devices=self.active, supplies=self.supplies)
+        except BaseException as exc:
+            self._after_error(exc)
+            raise
         self.steps += 1
         self.seconds += time.perf_counter() - began
         return out
