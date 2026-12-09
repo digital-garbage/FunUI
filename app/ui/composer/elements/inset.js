@@ -45,3 +45,13 @@ define("inset", "fold", ({ label, summary, on = false, open = false, rows = [], 
     destroy: () => node.remove(),
   };
 });
+
+/** A list of keyboard shortcuts: a key cap on the left, what it does on the right. rows: [[key, what], ...]; "A / B" shows two caps. */
+define("keys", "list", ({ label, rows = [] } = {}) => {
+  const caps = (key) => el("span", { cls: "cx-keys-caps", children: String(key).split(" / ").map((k) => el("kbd", { cls: "cx-keycap", text: k })) });
+  const node = el("section", { cls: "cx-keys", children: [
+    label ? el("h3", { cls: "cx-inset-title", text: label }) : null,
+    el("div", { cls: "cx-keys-rows", children: rows.map(([key, what]) => el("div", { cls: "cx-keys-row", children: [caps(key), el("span", { cls: "cx-keys-what", text: what })] })) }),
+  ].filter(Boolean) });
+  return { node, destroy: () => node.remove() };
+});

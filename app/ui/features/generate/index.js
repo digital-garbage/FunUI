@@ -230,8 +230,8 @@ export default {
 
     const put = inPlace(host);
     let drawn = "";
-    // The full sentence stays in the button's tooltip; beside the buttons it is a few words (the install card has the details).
-    const shortWhy = (why) => { const ph = app.installs && app.installs.state && app.installs.state.phase; return ph === "installing" ? "Backend is installing add-ons" : ph === "restart_pending" || ph === "restarting" ? "Backend is restarting" : why; };
+    // While the install card shows the details nothing is written beside the buttons (the tooltip keeps the sentence); a backend that never came back still says so.
+    const cardShows = () => { const ph = app.installs && app.installs.state && app.installs.state.phase; return ph === "installing" || ph === "restart_pending" || ph === "restarting"; };
     function draw() {
       const open = p.project;
       const picked = open ? pickedScenes().length : 0, key = `${busy}|${held}|${blocked()}|${g.state().phase}|${Boolean(open)}|${picked}|${jobsRunning()}|${tools}`;
@@ -250,7 +250,7 @@ export default {
         if (working) { stopped = true; g.cancel(twice); }
       } });
       stop.node.hidden = !working && !jobsRunning() && !tools;
-      put(go.node, one.node, stop.node, ...(why ? [c.text.sm({ text: shortWhy(why) }).node] : []));
+      put(go.node, one.node, stop.node, ...(why && !cardShows() ? [c.text.sm({ text: why }).node] : []));
     }
     // A run found after a reload belongs to this page's last session: its result still goes on its clips.
     const claim = ({ sceneId, projectId }) => {

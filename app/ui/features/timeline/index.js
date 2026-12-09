@@ -104,7 +104,7 @@ const tools = {
 };
 
 // The shortcut help (a "?" that opens a pop-up) and the zoom controls, at the end of the same row.
-const KEYS = [["J", "Back 1 s"], ["K", "Pause"], ["L", "Play"], ["S", "Split at the playhead"], ["I / O", "Jump to clip start / end"], ["+ −", "Zoom"]];
+const KEYS = [["J", "Back 1 s"], ["K", "Pause"], ["L", "Play"], ["S", "Split at the playhead"], ["I / O", "Jump to clip start / end"], ["+ / −", "Zoom"]];
 const zoom = {
   id: "timeline-zoom",
   mount: "timeline.toolbar.end",
@@ -115,7 +115,7 @@ const zoom = {
     const help = c.iconButton.sm({ icon: "?", label: "Keyboard shortcuts", onClick: () => {
       if (pop) return pop.close();
       pop = c.popover.anchored({ anchor: help, side: "top", align: "end", onClose: () => { pop = null; },
-        body: c.code.block({ label: "Timeline keys", text: KEYS.map(([key, what]) => `${key.padEnd(8)}${what}`).join("\n") }) });
+        body: c.keys.list({ label: "Timeline keys", rows: KEYS }) });
     } });
     host.append(help.node,
       b("−", "zoom.out", "Zoom out"), b("＋", "zoom.in", "Zoom in"), b("fit", "zoom.fit", "Fit the cut to the window"));
