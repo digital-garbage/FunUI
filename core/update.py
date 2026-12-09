@@ -541,8 +541,9 @@ def _pip_run(cmd, timeout, on_line):
 
     def read():
         for raw in proc.stdout:
-            lines.append(raw)
             text = raw.strip()
+            if not text.startswith("Progress "):               # byte counts are not part of the report kept for a failure
+                lines.append(raw)
             if text:
                 try:
                     on_line(text)
@@ -564,6 +565,8 @@ def _install_each(status, constraints_path, before, floor_note, timeout, model_b
     failed, done = [], []
     for line in status.get("install", []):
         cmd = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "-c", constraints_path, line]
+        if on_line is not None:
+            cmd[5:5] = ["--progress-bar", "raw"]                 # byte counts on a pipe: the page shows the file and its speed
         try:
             proc = _pip_run(cmd, timeout, on_line)
         except subprocess.TimeoutExpired:

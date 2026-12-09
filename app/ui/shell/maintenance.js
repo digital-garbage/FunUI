@@ -19,7 +19,7 @@ export async function hardReload({ win = globalThis } = {}) {
 
 /** The open page follows restarts it did not start itself (an update from a terminal, an add-on install, a crash and relaunch):
  *  when the app or the backend it talks to comes back as a new run, the page saves and reloads once. A server that is down says nothing. */
-export function watchRestarts({ api, flush, reload = () => hardReload(), every = 4000, timers = { set: (f, ms) => setInterval(f, ms) }, onBlock = null, now = () => Date.now(), giveUp = 180000, onFailed = null }) {
+export function watchRestarts({ api, flush, reload = () => hardReload(), every = 4000, timers = { set: (f, ms) => setInterval(f, ms) }, onBlock = null, now = () => Date.now(), giveUp = 180000, onFailed = null, onState = null }) {
   let boot = null, backend = null, going = false;
   const mem = { active: false, text: "", seen: 0, failed: "" };
   /** The backend installs an add-on or restarts for one: Generate is held with the reason until it answers again as a new run. */
@@ -43,6 +43,7 @@ export function watchRestarts({ api, flush, reload = () => hardReload(), every =
     if (going) return;
     let h; try { h = await api.health(); } catch { if (mem.active && now() - mem.seen > giveUp) follow({ backend: "" }); return; }
     if (!h || !h.boot) return;
+    if (onState) onState(h.maintenance || null);
     follow(h);
     const changed = (boot !== null && h.boot !== boot) || (h.backend && backend && h.backend !== backend);
     if (boot === null) boot = h.boot;
