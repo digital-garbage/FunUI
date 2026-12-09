@@ -889,6 +889,9 @@ def _run(manifest, ctx) -> dict:
             sample_values=sample_values, seed=manifest["seed"], length=length, fps=FPS, config=streaming, prompt=spoken,
             encode=lambda text: _encode_timed(ctx, model, names, text, precision, images_in, ref_items)))
     _say(ctx, f"sampling {hooks.state.steps} steps at {width}x{height}, {length} frames")
+    cards = getattr(getattr(model, "denoiser", None), "cards", None)
+    if cards is not None:
+        cards.plan_for(denoise_working(shapes))                         # how much room each card keeps for its share of the step
     with ctx.memory.use(names["h3.dit"], working_bytes=denoise_working(shapes)):
         video, audio = model.denoise(cond, shapes, manifest["seed"], sigmas, steppers.STEPPERS[settings["sampler"]],
                                      hooks.stepper(before, after), ctx.device, wrap=hooks.wrap, state=hooks.state,

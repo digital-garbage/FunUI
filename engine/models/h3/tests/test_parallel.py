@@ -350,3 +350,18 @@ def test_weights_made_under_inference_mode_can_be_copied_and_a_merge_makes_new_c
     WEIGHTS["epoch"] += 1                                                 # a merge ran
     step(model)
     assert model.cards.copies is not first
+
+
+def test_a_bigger_job_makes_the_copies_again_with_more_room_kept_for_the_work():
+    from engine.models.h3 import cards
+    from backend.streaming import block_bytes
+    model = tiny_model()
+    one = block_bytes(model.blocks[0])
+    c = model.cards = cards.Cards(["cpu", "cpu"], budgets=[None, 100 * one])
+    c.plan_for(1)
+    step(model)
+    first = c.copies
+    assert c.supplies[1] is None and c.working == cards.RESERVE_BYTES
+    c.plan_for(10 * cards.RESERVE_BYTES)                                   # a larger job needs more working room than the copies were planned with
+    step(model)
+    assert c.copies is not first and c.working > cards.RESERVE_BYTES
