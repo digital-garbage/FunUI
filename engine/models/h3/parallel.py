@@ -82,7 +82,16 @@ def _on(device):
     return torch.cuda.device(device) if device.type == "cuda" else contextlib.nullcontext()
 
 
-def run_blocks(replicas: Sequence, h, t_emb, mod_segments, rope, attend=None, base_info=None, check=None, devices=None, supplies=None):
+def _verified(on: bool, i: int, phase: str, card):
+    """After a phase on `card`: wait for the card when this block is being verified, and say where an error came from."""
+    if on and card.dev.type == "cuda":
+        try:
+            torch.cuda.synchronize(card.dev)
+        except Exception as exc:                              # noqa: BLE001 -- re-raised with its place
+            raise RuntimeError(f"CUDA error in block {i}, {phase}, on {card.dev}: {exc}") from exc
+
+
+def run_blocks(replicas: Sequence, h, t_emb, mod_segments, rope, attend=None, base_info=None, check=None, devices=None, supplies=None, verify=0):
     """Runs the blocks over the packed sequence `h` [S, hidden] on every card at once and returns the result on h's device.
 
     replicas: one block list per card (each already on its card); the first card's list is the model's own.
@@ -123,6 +132,7 @@ def run_blocks(replicas: Sequence, h, t_emb, mod_segments, rope, attend=None, ba
                 q = dit._rms_rope(q.reshape(1, sl, hds, hd), att.q_norm.weight, att.q_norm.eps, card.rope)[0]
                 k = dit._rms_rope(k.reshape(1, sl, hds, hd), att.k_norm.weight, att.k_norm.eps, card.rope)[0]
                 card.qkv = torch.stack((q, k, v.reshape(sl, hds, hd)))        # [3, S_r, heads, hd]
+            _verified(i < verify, i, "norm, projections and rope", card)
         # 2. trade: every card gets all tokens for its share of the heads
         pieces = [[card.qkv[:, :, a:b].contiguous() for a, b in heads_cut] for card in cards]
         # 3. attention over the whole sequence for this card's heads
@@ -142,6 +152,7 @@ def run_blocks(replicas: Sequence, h, t_emb, mod_segments, rope, attend=None, ba
                     o = attend(qq, kk, vv, info)
                 card.o = o[0].transpose(0, 1)                             # [S, heads_r, hd]
                 card.qkv = None
+            _verified(i < verify, i, "trade and attention", card)
         # 4. trade back: every card gets its own tokens for all heads
         back = [[card.o[a:b].contiguous() for a, b in bounds] for card in cards]
         # 5. out projection, the residual, and the feed-forward on each card's own tokens
@@ -159,4 +170,5 @@ def run_blocks(replicas: Sequence, h, t_emb, mod_segments, rope, attend=None, ba
                 card.o = card.mods = None
                 if card.supply is not None:
                     card.supply.leave(i)
+            _verified(i < verify, i, "output projection and feed-forward", card)
     return torch.cat([card.x.to(h.device) for card in cards])

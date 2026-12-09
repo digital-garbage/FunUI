@@ -91,7 +91,7 @@ def _gpus():
         if not torch.cuda.is_available():
             return out
         for i in range(torch.cuda.device_count()):
-            entry = {"name": None, "vram_gb": None, "capability": None}
+            entry = {"device": f"cuda:{i}", "name": None, "vram_gb": None, "capability": None}
             try:
                 entry["name"] = torch.cuda.get_device_name(i)
             except Exception:

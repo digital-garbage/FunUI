@@ -128,6 +128,7 @@ class Cards:
         self.hook_sig, self.hook_handles = None, []
         self.working = RESERVE_BYTES          # what a card needs besides its blocks for its share of a step (plan_for sets it from the job's size)
         self.planned = 0                      # the working room the copies were planned with
+        self.verified = False                 # the first step of a process waits for every phase of its first blocks, to name the place of a CUDA error
         self.hold_back = ""                    # a sentence when something in this job keeps the step on one card
         self.notes: List[str] = []
         self.said = set()
@@ -319,7 +320,8 @@ class Cards:
         began = time.perf_counter()
         try:
             out = parallel.run_blocks(self.copies, h, t_emb, mod_segments, rope, attend=attend, base_info=base_info,
-                                      check=check, devices=self.active, supplies=self.supplies)
+                                      check=check, devices=self.active, supplies=self.supplies, verify=0 if self.verified else 2)
+            self.verified = True
         except BaseException as exc:
             self._after_error(exc)
             raise
