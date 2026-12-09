@@ -41,3 +41,15 @@
   .cx-inset-rows .cx-settings-row { flex-direction: row; align-items: center; gap: var(--sp-4); }
   .cx-inset-rows .cx-settings-control { flex: 0 0 var(--inset-control-col); justify-content: flex-end; }
 }
+
+/* keys.list */
+.cx-keys { display: flex; flex-direction: column; gap: var(--sp-4); min-inline-size: max-content; padding: var(--sp-2); }
+.cx-keys-rows { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-3) var(--sp-7); align-items: center; }
+.cx-keys-row { display: contents; }
+.cx-keys-caps { display: flex; gap: var(--sp-2); justify-content: flex-end; }
+.cx-keycap {
+  min-inline-size: var(--ctl-h-md); padding: var(--sp-1) var(--sp-3); text-align: center;
+  font-family: var(--font-ui); font-weight: var(--fw-medium); font-size: var(--fs-5); line-height: var(--lh-5); color: var(--text);
+  background: var(--elev-3); border: var(--bw) solid var(--line); border-radius: var(--r-3); box-shadow: var(--shadow-1);
+}
+.cx-keys-what { font-size: var(--fs-4); line-height: var(--lh-4); color: var(--muted); white-space: nowrap; }
