@@ -17,6 +17,7 @@ import torch
 from . import parallel
 
 log = logging.getLogger(__name__)
+CODE = 7                                     # said in the set-up note, so a log shows which version of this code ran
 RESERVE_BYTES = 3 << 30                      # kept free on a card besides its blocks: its share of the step's own work
 
 
@@ -128,7 +129,7 @@ class Cards:
         self.hook_sig, self.hook_handles = None, []
         self.working = RESERVE_BYTES          # what a card needs besides its blocks for its share of a step (plan_for sets it from the job's size)
         self.planned = 0                      # the working room the copies were planned with
-        self.verified = False                 # the first step of a process waits for every phase of its first blocks, to name the place of a CUDA error
+        self.verified = False                 # the first step of a process waits for every phase of every block, to name the place of a CUDA error
         self.hold_back = ""                    # a sentence when something in this job keeps the step on one card
         self.notes: List[str] = []
         self.said = set()
@@ -214,7 +215,7 @@ class Cards:
         self._speed()
         for text in notes:
             self.say(text)
-        self.say(f"Set up the {len(blocks)} blocks ({sum(sizes) / 2**30:.1f} GB) on {len(self.active)} cards in {time.perf_counter() - began:.1f} s.")
+        self.say(f"Set up the {len(blocks)} blocks ({sum(sizes) / 2**30:.1f} GB) on {len(self.active)} cards in {time.perf_counter() - began:.1f} s (cards code {CODE}).")
         return True
 
     def ready(self, blocks) -> bool:
@@ -317,10 +318,17 @@ class Cards:
         if not self.ready(model.blocks):
             return None
         self.sync(model.blocks)
+        if not self.verified:
+            for dev in self.active:                       # an error from the set-up (copies, the speed test) is named as such, not blamed on block 0
+                if dev.type == "cuda":
+                    try:
+                        torch.cuda.synchronize(dev)
+                    except Exception as exc:              # noqa: BLE001 -- re-raised with its place
+                        raise RuntimeError(f"CUDA error while setting up the cards, on {dev}: {exc}") from exc
         began = time.perf_counter()
         try:
             out = parallel.run_blocks(self.copies, h, t_emb, mod_segments, rope, attend=attend, base_info=base_info,
-                                      check=check, devices=self.active, supplies=self.supplies, verify=0 if self.verified else 2)
+                                      check=check, devices=self.active, supplies=self.supplies, verify=0 if self.verified else len(model.blocks))
             self.verified = True
         except BaseException as exc:
             self._after_error(exc)

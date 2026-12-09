@@ -41,3 +41,18 @@ test("no backend and finding a backend say so, with no load", async () => {
   assert.match(finding.host.textContent, /Finding backend/);
   finding.off();
 });
+
+test("when a backend appears the pipeline is checked again, once", async () => {
+  let rechecks = 0;
+  const host = document.createElement("div");
+  let phase = "none";
+  const app = { project: { unsaved: false }, pipeline: { recheck: async () => { rechecks++; } },
+    api: { backend: async () => (phase === "connected" ? { phase, how: "remote", where: "x" } : { phase }), stats: async () => { throw new Error("no"); } }, on: () => () => {} };
+  const off = status.setup({ host, app });
+  await wait();
+  assert.equal(rechecks, 0);
+  phase = "connected";
+  await new Promise((r) => setTimeout(r, 5200));
+  assert.equal(rechecks, 1);
+  off();
+});
