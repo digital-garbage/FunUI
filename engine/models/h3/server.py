@@ -426,6 +426,7 @@ class H3:
             return v, S.scale_audio(a, 1.0 / scale)
 
         first, second, (h1, w1) = plan["first"], plan["second"], plan["grid"]
+        steppe = bool(plan.get("steppe"))                     # the whole schedule runs small and a Steppe network enlarges it: no second stage
 
         def stage_to(n):                                    # a LoRA set for one stage rides only while that stage runs
             if run_hooks is not None:
@@ -433,7 +434,7 @@ class H3:
         n1 = len(first) - 1
         self.denoiser.probes, self.denoiser._probe_sig = None, None          # the first call at each size of this run is timed part by part
         if state is not None:
-            state.steps = n1 + len(second) - 1
+            state.steps = n1 + (0 if steppe else len(second) - 1)
         small = [torch.Size([*shapes[0][:3], h1, w1]), shapes[1]]
         # A crop of the full noise keeps its statistics (a resize would smooth them) and is fixed by the seed.
         small_noise, _ = S.pack_latents([noise[0][..., :h1, :w1].contiguous(), noise[1]])
@@ -441,14 +442,14 @@ class H3:
 
         def keep(i, x, d0):
             seen["x0"] = d0
-        total = n1 + len(second) - 1
-        hooks1 = {"video_of": (hooks or {}).get("video_of"), "state": (hooks or {}).get("state"), "stage": (0, total, False),
+        total = n1 + (0 if steppe else len(second) - 1)
+        hooks1 = {"video_of": (hooks or {}).get("video_of"), "state": (hooks or {}).get("state"), "stage": (0, total, steppe),
                   "step_before": list((hooks or {}).get("step_before", ())),
                   "step_after": list((hooks or {}).get("step_after", ())) + [keep]}
         x = ms.noise_scaling(first[:1], small_noise, torch.zeros_like(small_noise)).to(device)
         if note:
             note(f"first {n1} step(s) at latent {h1}x{w1} instead of {shapes[0][-2]}x{shapes[0][-1]}, "
-                 f"then {len(second) - 1} at the full size")
+                 + ("then a Steppe network enlarges it" if steppe else f"then {len(second) - 1} at the full size"))
         small_payload = payload
         if pins or refs_first:                     # a pin is packed as rows of its own grid: it follows the stage's grid; the pictures of the references shrink with it
             held_small = [{k: (v.to(device, dtype=torch.float32) if torch.is_tensor(v) else v) for k, v in r.items()} for r in (refs_first or refs or [])]
@@ -456,8 +457,12 @@ class H3:
                                              text_token_tags=cond.token_tags.to(device), seed=seed, audio_scale=scale)
         stage_to(1)
         from backend.quant import draft_stage
-        with draft_stage(getattr(self.denoiser, "fp4_draft", False)):      # the fp4 draft weights, if loaded, serve the small first stage only
-            run_stage(small, x, first, wrap_stepper(stepper), hooks1, small_payload)
+        with draft_stage(getattr(self.denoiser, "fp4_draft", False) and not steppe):      # the fp4 draft weights, if loaded, serve the small first stage only (not when it is the whole run)
+            got = run_stage(small, x, first, wrap_stepper(stepper), hooks1, small_payload)
+        if steppe:
+            stage_to(None)
+            v, a = S.unpack_latents(got.cpu(), small)
+            return v, S.scale_audio(a, 1.0 / scale)
         if "x0" not in seen:
             raise RuntimeError("The first stage gave no clean guess to hand over.")
         import time as _time
@@ -828,6 +833,8 @@ def _run(manifest, ctx) -> dict:
     if settle:
         ctx.memory.settle(names["h3.dit"])
         _say(ctx, f"the denoiser lives on the card ({ctx.memory.parts[names['h3.dit']].bytes / 2**30:.0f} GiB), with no copy in host memory{_host('host memory')}")
+    if streaming is not None and stages_in is not None and getattr(stages_in, "steppe", None) is not None:
+        raise ValueError("Two stages with the Steppe upscaler does not work with Streaming. Turn one off.")
     if streaming is not None:
         from . import stream
         return stream.run(stream.Env(
@@ -847,6 +854,15 @@ def _run(manifest, ctx) -> dict:
                                      **({"refs": refs} if refs else {}), **({"refs_first": refs_first} if refs_first else {}))
     ctx.check_cancel()
     ctx.memory.release(names["h3.dit"])
+    steppe_frames = False
+    if stages_in is not None and getattr(stages_in, "steppe", None) is not None:        # the clip was drawn small: a Steppe network makes it big (and fast), then the VAE decodes it
+        _say(ctx, "enlarging the clip with the Steppe network" + _host("host memory"))
+        began = time.perf_counter()
+        small_size = tuple(video.shape[-2:])
+        video, steppe_frames = stages_in.steppe_finish(video, shapes[0][-2], shapes[0][-1], seed=manifest["seed"])
+        ctx.note("Two stages", f"Steppe made latent {small_size[0]}x{small_size[1]} into {video.shape[-2]}x{video.shape[-1]} with "
+                               f"{video.shape[2]} latent frames in {time.perf_counter() - began:.1f} s")
+        ctx.check_cancel()
     station = {"video_decoder": None, "video_decoder_part": None}      # a module may pick another decoder here
     ctx.join("decode", model=model, values=station)
     decoder_part = station["video_decoder_part"] or names["h3.vae"]
@@ -861,8 +877,9 @@ def _run(manifest, ctx) -> dict:
         pictures, sound = model.decode(video, audio, decoder=station["video_decoder"], pixels=made)
     if not (torch.isfinite(pictures).all() and torch.isfinite(sound).all()):
         raise FloatingPointError("The decoders returned NaN or infinity.")
-    pictures = pictures[:frames]
-    station = {"pictures": pictures, "fps": FPS, "sound": sound, "sample_rate": model.audio_vae.sample_rate, "encode": None}       # a module may add or cut frames here (and raise the rate), or finish the look
+    if not steppe_frames:
+        pictures = pictures[:frames]                                  # a doubled frame rate has about twice the frames: all of them stay
+    station = {"pictures": pictures, "fps": FPS * 2 if steppe_frames else FPS, "sound": sound, "sample_rate": model.audio_vae.sample_rate, "encode": None}       # a module may add or cut frames here (and raise the rate), or finish the look
     ctx.join("post", model=model, values=station)
     pictures, fps, sound = station["pictures"], station["fps"], station["sound"]
     ctx.join("save", model=model)
