@@ -122,7 +122,15 @@ if [ "$ROLE" != ui ] && ! "$VPY" -c 'import torch' 2>/dev/null; then
   INDEX="${FUNUI_TORCH_INDEX:-}"
   if [ -z "$INDEX" ]; then
     if [ "$(uname -s)" = Darwin ]; then INDEX="";                                   # macOS: the default build has Metal
-    elif command -v nvidia-smi >/dev/null && nvidia-smi >/dev/null 2>&1; then INDEX="https://download.pytorch.org/whl/cu128"
+    elif command -v nvidia-smi >/dev/null && nvidia-smi >/dev/null 2>&1; then
+      # Blackwell (compute capability 10 and up) needs the CUDA 13 build: on CUDA 12.8 int8 models sample about 2x slower. It needs a driver that runs CUDA 13.
+      CAP="$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -1 | tr -d ' ')"
+      DRV="$(nvidia-smi 2>/dev/null | sed -n 's/.*CUDA Version: *\([0-9]*\)\..*/\1/p' | head -1)"
+      if [ "${CAP%%.*}" -ge 10 ] 2>/dev/null && [ "${DRV:-0}" -ge 13 ] 2>/dev/null; then INDEX="https://download.pytorch.org/whl/cu130"
+      else
+        INDEX="https://download.pytorch.org/whl/cu128"
+        [ "${CAP%%.*}" -ge 10 ] 2>/dev/null && say "This Blackwell card's driver cannot run CUDA 13, so torch for CUDA 12.8 is installed: int8 models will sample slower. Update the NVIDIA driver (580 or newer), then switch in the app (Settings > Updates)."
+      fi
     else INDEX="https://download.pytorch.org/whl/cpu"; say "No NVIDIA GPU found: installing the CPU build of torch (slow generation)."
     fi
   fi
