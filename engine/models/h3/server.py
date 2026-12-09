@@ -610,6 +610,11 @@ def _attach_cards(model, ctx, manifest) -> None:
     denoiser = getattr(model, "denoiser", None)
     if denoiser is None:
         return
+    spread = getattr(getattr(model, "video_vae", None), "spread", None)
+    if spread is not None:
+        text = spread(devices)                                  # the video decoder's tiles use every card too
+        if text:
+            ctx.note("Cards", text)
     if len(devices) < 2:
         denoiser.cards = None
         return
