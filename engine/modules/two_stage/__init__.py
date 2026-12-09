@@ -28,14 +28,14 @@ SETTINGS = {
     "finish_by": {"type": "enum", "default": "sampling", "options": [
         {"value": "sampling", "label": "More sampling steps"}, {"value": "steppe", "label": "Steppe upscaler"}],
         "label": "Finish at full size by",
-        "hint": "More sampling steps: the model draws the last steps at full size. Steppe upscaler: the model draws the whole clip small, "
-                "and a small Steppe network makes it twice as big (and, if you want, twice the frame rate) with no second sampling.",
+        "hint": "More sampling steps: the last steps run at full size. Steppe upscaler: the whole clip is drawn at half the project size and "
+                "Steppe brings it to the project size (and, if you want, twice the frame rate), with no second sampling.",
         "when": _ON},
     "steppe_file": {"type": "model", "kind": "upscaler", "default": "", "label": "Steppe model file",
                     "hint": "steppe_h3_video_259M_4step (fast) or _base (best quality) from TensorForger/Steppe-H3-Video, in latent_upscale_models.",
                     "when": _STEPPE},
-    "steppe_size": {"type": "bool", "default": True, "label": "Double the picture size",
-                    "hint": "The clip is drawn at half the width and height and made twice as big. Off: it keeps its size.", "when": _STEPPE},
+    "steppe_size": {"type": "bool", "default": True, "label": "Draw at half size, Steppe doubles it",
+                    "hint": "The project's size is the final size: the clip is drawn at half of it and Steppe brings it to that size, not twice it.", "when": _STEPPE},
     "steppe_frames": {"type": "bool", "default": False, "label": "Double the frame rate",
                       "hint": "Makes twice as many frames and saves at twice the rate (48 a second), instead of an interpolation pass. "
                               "Needs a clip of at least 22 frames.", "when": _STEPPE},
