@@ -176,3 +176,23 @@ def test_the_settings_show_only_what_the_chosen_finish_uses():
     for key in ("steppe_file", "steppe_size", "steppe_frames", "steppe_sharpness", "steppe_steps"):
         assert ts.SETTINGS[key]["when"]["finish_by"] == "steppe", key
     assert ts.SETTINGS["finish_by"]["default"] == "sampling"           # a run saved before this setting finishes as it always did
+
+
+def test_the_released_files_with_the_research_metadata_are_read_too(tmp_path):
+    """The Hugging Face files carry architecture / vae / model_config, not steppe.* keys (read from the real header)."""
+    torch.manual_seed(0)
+    model = N.H3VideoUpscalerTransformer(N.H3VideoConfig(**TINY), guided=True)
+    meta = {"architecture": "H3VideoMultistepStudentTransformer", "weights": "raw", "vae": "h3_video", "model_config": json.dumps(TINY), "step": "1090"}
+    path = tmp_path / "steppe_h3_video_259M_4step.safetensors"
+    save_file({k: v.contiguous() for k, v in model.state_dict().items()}, str(path), metadata=meta)
+    assert L.is_h3_video_upscaler(path) == ""
+    assert L.read_info(path)["kind"] == "multistep_student"
+    up = L.load(path, torch.float32)
+    assert up.distilled and up.upscale(torch.randn(1, 24, 2, 4, 4), SS.UpscaleSettings()).shape == (1, 24, 2, 8, 8)
+    base = dict(meta, architecture="H3VideoUpscalerTransformer")
+    path2 = tmp_path / "base.safetensors"
+    save_file({k: v.contiguous() for k, v in N.H3VideoUpscalerTransformer(N.H3VideoConfig(**TINY), guided=False).state_dict().items()}, str(path2), metadata=base)
+    assert L.read_info(path2)["kind"] == "flow"
+    other = tmp_path / "wan.safetensors"
+    save_file({"a": torch.zeros(1)}, str(other), metadata=dict(meta, vae="wan_2_1"))
+    assert "another VAE" in L.is_h3_video_upscaler(other)
