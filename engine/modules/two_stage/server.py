@@ -8,8 +8,10 @@ from . import resize as R
 class Stages:
     """What a model that runs in stages asks: `plan(sigmas, h, w, sampling)` and `enlarge(video, h, w)`."""
 
-    def __init__(self, settings, note, upscaler=None, use=None):
+    def __init__(self, settings, note, upscaler=None, use=None, steppe=None):
         s = settings
+        self.steppe = steppe                  # a Steppe upscaler (and its memory context) that finishes the run instead of more sampling, or None
+        self.steppe_size, self.steppe_frames = bool(s.get("steppe_size", True)), bool(s.get("steppe_frames", False))
         self.size, self.steps = float(s.get("size", 0.7)), int(s.get("steps", 2))
         self.refine, self.finish = int(s.get("refine_steps", 3)), bool(s.get("finish_first", False))
         self.back_up, self.start = float(s.get("back_up", 0.5)), float(s.get("start_sigma", 0.0))
@@ -17,7 +19,7 @@ class Stages:
         self.sampler2, self.scheduler2 = s.get("sampler2") or "", s.get("scheduler2") or ""
         self.note, self.upscaler, self.use = note, upscaler, use
         self.values = {}                      # the run's shared values: Few-step marks itself there, and the first and second stage then share its steps
-        self.shrink_refs = bool(s.get("shrink_references", True))
+        self.shrink_refs = bool(s.get("shrink_references", True)) or steppe is not None      # the whole Steppe run is small: its pictures are too
 
     def small_ratio(self, h, w) -> float:
         """How much smaller (per side) the first stage's picture is than the full one: 1.0 when the run is not staged."""
@@ -26,6 +28,8 @@ class Stages:
 
     def plan(self, sigmas, h, w, sampling=None):
         """-> {first, second, cut, grid} or a sentence saying why the run is not staged."""
+        if self.steppe is not None:
+            return self._steppe_plan(sigmas, h, w)
         follows = bool(self.values.get("few_step"))
         if follows:
             # Few-step brought its own few steps: they are split between the stages in the ratio set here, not stretched to this module's own counts.
@@ -64,6 +68,42 @@ class Stages:
                 second = got
         return {"first": first, "second": second, "cut": cut, "grid": grid}
 
+    def _steppe_plan(self, sigmas, h, w):
+        """The whole schedule at half the width and height (the grid Steppe doubles back, kept even for H3's 2x2 patches); None when only
+        the frame rate is doubled: the run keeps its size and is plain."""
+        if not self.steppe_size:
+            return None
+        grid = (-(-h // 2) + (-(-h // 2)) % 2, -(-w // 2) + (-(-w // 2)) % 2)
+        if grid[0] >= h and grid[1] >= w:
+            return "the picture is too small to draw at half the size"
+        return {"first": sigmas, "second": None, "cut": len(sigmas) - 1, "grid": grid, "steppe": True}
+
+    def steppe_finish(self, video, h, w, seed=0):
+        """The Steppe step: the run's finished video latent [1, 24, T, h1, w1] -> (the latent made twice as big and/or twice the frame rate,
+        cropped to the full grid h x w, whether the frame rate doubled). The caller decodes it."""
+        import torch
+        from .steppe.sampling import UpscaleSettings
+        net, use = self.steppe
+        spatial = self.steppe_size and tuple(video.shape[-2:]) != (h, w)
+        temporal = self.steppe_frames
+        if not spatial and not temporal:
+            return video, False
+        frames = video.shape[2]
+        if temporal and (frames < 7 or (frames - 2) % 5):
+            self.note(f"Steppe: the frame rate was not doubled, the clip has {frames} latent frames and Steppe needs 2 + 5n, at least 7 (22 frames)")
+            temporal = False
+            if not spatial:
+                return video, False
+        sharp = float(self.values.get("steppe_sharpness", -1.0))
+        settings = UpscaleSettings(spatial=spatial, temporal=temporal, hff=sharp if sharp >= 0 else None,
+                                   steps=int(self.values.get("steppe_steps", 0)) or None, seed=int(seed))
+        with use(), torch.inference_mode():
+            device = next(net.model.parameters()).device
+            up = net.upscale(video.float(), settings, device)
+        if spatial:
+            up = up[..., :h, :w].contiguous()
+        return up.to(video.dtype), temporal
+
     def stepper(self, default):
         if not self.sampler2:
             return default
@@ -99,6 +139,23 @@ def _load_upscaler(path):
     return from_state_dict(sd, dtype=torch.float32)
 
 
+def _load_steppe(run):
+    """-> (the loaded Steppe upscaler, a function giving its memory context)."""
+    from .steppe import load as L
+    sha = run.settings.get("steppe_file") or ""
+    if not sha:
+        raise ValueError("Two stages: the Steppe upscaler is chosen but no file is picked.")
+    path = Path(run.ctx.model_file(sha))
+    why = L.is_h3_video_upscaler(path)
+    if why:
+        raise ValueError(f"Two stages: {path.name}: {why}.")
+    import torch
+    net, parts = run.ctx.extra(("two_stage", "steppe", sha), lambda: L.load(path, torch.bfloat16 if torch.cuda.is_available() else torch.float32),
+                               lambda net: {"two_stage.steppe": net.model})
+    name = parts["two_stage.steppe"]
+    return net, (lambda: run.ctx.memory.use(name))
+
+
 def sample(run) -> None:
     s = run.settings
     upscaler, use = None, None
@@ -111,8 +168,17 @@ def sample(run) -> None:
         upscaler, parts = run.ctx.extra(key, lambda: _load_upscaler(path), lambda net: {"two_stage.upscaler": net})
         name = parts["two_stage.upscaler"]
         use = lambda: run.ctx.memory.use(name)
-    stages = Stages(s, run.note, upscaler, use)
+    steppe = None
+    if s.get("finish_by") == "steppe":
+        steppe = _load_steppe(run)
+    stages = Stages(s, run.note, upscaler, use, steppe)
     stages.values = run.values
+    if steppe is not None:
+        stages.values.update({"steppe_sharpness": s.get("steppe_sharpness", -1.0), "steppe_steps": s.get("steppe_steps", 0)})
+        run.values["stages"] = stages
+        what = " and ".join(x for x, on in (("twice the size", stages.steppe_size), ("twice the frame rate", stages.steppe_frames)) if on) or "nothing"
+        run.note(f"the whole schedule is drawn{' at half the size' if stages.steppe_size else ''}, then Steppe ({steppe[0].info['name'] or 'upscaler'}) makes it {what}; no second sampling")
+        return
     run.values["stages"] = stages
     how = f"enlarged by {Path(run.ctx.model_file(s['upscaler'])).name}" if upscaler is not None else f"enlarged by {stages.method}"
     run.note(f"{'the whole schedule in ' if stages.finish else 'first '}{stages.steps} step(s) at {stages.size:.0%} of "

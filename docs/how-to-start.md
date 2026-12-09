@@ -66,4 +66,4 @@ Rate a result with **Rate scene...** in the timeline header, next to **Takes ×N
 
 - LTX is tested with the two presets above (LTX 2.3, and LTX 2.5 by hand); most other enhancements have not been tried on LTX yet and are hidden there until they have.
 - In the H3 preset the scene picture sets the video's shape only; it is not a start frame.
-- For first steps on a smaller picture and the rest at full size, use **Two stages** in Settings > Engine > Sampling. It works on H3 and is marked experimental.
+- For first steps on a smaller picture and the rest at full size, use **Two stages** in Settings > Engine > Sampling. It works on H3 and is marked experimental. "Finish at full size by: Steppe upscaler" draws the whole clip at half the size and lets a small Steppe network (a file from TensorForger/Steppe-H3-Video in `latent_upscale_models`) make it twice as big, and optionally twice the frame rate (48 a second), with no second sampling.

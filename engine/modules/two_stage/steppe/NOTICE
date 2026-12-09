@@ -1,0 +1,7 @@
+The MiniMax-H3 video upscaler in this folder (network.py, and sampling.py adapted) comes from ComfyUI-Steppe 1.4.1
+by TensorForger (https://github.com/TensorForger/ComfyUI-Steppe), MIT licence (LICENSE here).
+Changes: the Wan and FLUX parts and the latent-space bookkeeping are dropped, the network helpers it took from the Wan
+file are placed in network.py, and the file loader is rewritten (load.py).
+
+The model files (Steppe-H3-Video on Hugging Face) are not part of FunUI. They are under the MiniMax H3 Community
+License Agreement, stay with their owner, and are downloaded by the user.
