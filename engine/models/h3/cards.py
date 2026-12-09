@@ -1,8 +1,10 @@
-"""The cards a denoiser may spread one step over, and the copies of its blocks they hold.
+"""The cards a denoiser may spread one step over, and the blocks each of them holds.
 
-`Cards(devices)` is set on the denoiser (`denoiser.cards = Cards([...])`). Its first device is the one the model already runs on;
-every other device gets a full copy of the blocks the first time a step runs, kept until the weights change (a LoRA merge, a new
-precision) and then made again. A step that cannot be split goes on one card as before, and the reason is said once in `notes`.
+`Cards(devices)` is set on the denoiser (`denoiser.cards = Cards([...])`). Its first device is the one the model already runs on.
+Every other card gets the blocks it has room for, kept until the weights change (a LoRA merge, a new precision); the blocks it has
+no room for visit it in turns on every step, from the one host copy the model already keeps (the same way the first card's offloaded
+blocks visit it), so a card that cannot hold the model still takes part. A step that cannot be split goes on one card as before, and
+the reason is said once in `notes`.
 """
 
 import copy
@@ -15,7 +17,7 @@ import torch
 from . import parallel
 
 log = logging.getLogger(__name__)
-RESERVE_BYTES = 3 << 30                      # kept free on a card besides the blocks: its share of the step's own work
+RESERVE_BYTES = 3 << 30                      # kept free on a card besides its blocks: its share of the step's own work
 
 
 def _tensors(module):
@@ -36,27 +38,68 @@ def _fingerprint(blocks) -> tuple:
     return tuple((t.data_ptr(), t._version) for t in _tensors(blocks))
 
 
+def _own_hook(fn) -> bool:
+    return getattr(fn, "__qualname__", "").startswith("Streamer.install")
+
+
 def _why_not(blocks) -> Optional[str]:
-    """A sentence when these blocks cannot be copied to other cards, else None."""
-    main = parallel.device_of(blocks[0])
+    """A sentence when these blocks cannot be copied to other cards, else None. The offload streamer's own hooks are no reason."""
     for blk in blocks:
         for m in blk.modules():
-            if m._forward_hooks or m._forward_pre_hooks or m._backward_hooks:
+            hooks = [*m._forward_hooks.values(), *m._forward_pre_hooks.values(), *m._backward_hooks.values()]
+            if any(not _own_hook(h) for h in hooks):
                 return "a hook sits on the blocks (an unmerged LoRA or a module that reads them), and it could not follow the weights to the other cards"
             if type(m).__name__.startswith("Lazy"):
                 return "the weights are not converted yet"
-        if any(t.device != main for t in _tensors(blk)):
-            return "some blocks are away from the first card (offloaded), and a copy of them would not be the same weights"
     return None
 
 
+def _alias(blk):
+    """A copy of the block's structure whose tensors are new objects over the same storage: moving the copy leaves the block alone."""
+    memo = {}
+    streamer = blk.__dict__.get("_streamer")
+    if streamer is not None:
+        memo[id(streamer)] = streamer                               # shared, not copied
+    for t in _tensors(blk):
+        memo[id(t)] = torch.nn.Parameter(t.data, requires_grad=False) if isinstance(t, torch.nn.Parameter) else t.detach()
+    twin = copy.deepcopy(blk, memo)
+    for m in twin.modules():
+        for table in (m._forward_hooks, m._forward_pre_hooks, m._backward_hooks):
+            for key in [k for k, h in table.items() if _own_hook(h)]:
+                del table[key]
+    twin.__dict__.pop("_streamer", None)
+    return twin
+
+
+class Supply:
+    """One card's blocks when some of them visit in turns: enter(i) brings block i to the card, leave(i) lets it go."""
+
+    def __init__(self, blocks, device, resident):
+        from backend.streaming import Streamer
+        self.streamer = Streamer(blocks, device, resident, pin=False)
+        self.streamed = set(self.streamer.streamed)
+
+    def enter(self, i: int) -> None:
+        if i in self.streamed:
+            self.streamer._arrive(i)
+            nxt = self.streamer._next_after(i)
+            if nxt is not None:
+                self.streamer._fetch(nxt)                           # the next one is copied while this one works
+
+    def leave(self, i: int) -> None:
+        if i in self.streamed:
+            self.streamer._leave(i)
+
+
 class Cards:
-    def __init__(self, devices):
+    def __init__(self, devices, budgets=None):
         devices = [torch.device(d) for d in devices]
         if len(devices) < 2:
             raise ValueError("Cards needs at least two devices")
         self.devices: List[torch.device] = devices
-        self.copies: List = []                # one ModuleList per extra device
+        self.budgets = budgets                # bytes each card may give its blocks (tests; None asks the card)
+        self.copies: List = []                # one ModuleList per card (the first card's own list when it holds the blocks as they are)
+        self.supplies: List = []              # per card None or a Supply
         self.print = None                     # the fingerprint the copies were made from
         self.notes: List[str] = []
         self.said = set()
@@ -78,29 +121,61 @@ class Cards:
                 self.sink(self.notes[self.sent])
                 self.sent += 1
 
-    # --- the copies -----------------------------------------------------------------------------
+    # --- the blocks on each card ----------------------------------------------------------------
+
+    def _budget(self, rank) -> Optional[int]:
+        if self.budgets is not None:
+            return self.budgets[rank]
+        dev = self.devices[rank]
+        if dev.type != "cuda":
+            return None
+        return torch.cuda.mem_get_info(dev)[0] - RESERVE_BYTES
 
     def _make(self, blocks) -> bool:
-        size = _bytes(blocks)
-        for dev in self.devices[1:]:
-            if dev.type == "cuda":
-                free = torch.cuda.mem_get_info(dev)[0]
-                if free < size + RESERVE_BYTES:
-                    self.say(f"{dev} has {free / 2**30:.1f} GB free and the blocks are {size / 2**30:.1f} GB: the step stays on one card.")
-                    return False
+        from backend.streaming import block_bytes, plan_resident
         began = time.perf_counter()
-        made = []
-        for dev in self.devices[1:]:
-            out = torch.nn.ModuleList()
-            for blk in blocks:
-                twin = copy.deepcopy(blk)          # one block at a time, so the first card never holds more than a block extra
-                twin.to(dev)
-                out.append(twin)
-            made.append(out)
-        self.copies = made
+        sizes = [block_bytes(b) for b in blocks]
+        streamer = next((b.__dict__["_streamer"] for b in blocks if "_streamer" in b.__dict__), None)
+        away = set(streamer.streamed) if streamer is not None else set()            # offloaded on the first card
+        lists, supplies, notes = [], [], []
+        for rank, dev in enumerate(self.devices):
+            if rank == 0 and not away:
+                lists.append(blocks)
+                supplies.append(None)
+                continue
+            budget = self._budget(rank)
+            if rank == 0:
+                resident = [i for i in range(len(blocks)) if i not in away]
+            elif budget is None or budget >= sum(sizes):
+                resident = list(range(len(blocks)))
+            else:
+                if budget < 2 * max(sizes):
+                    self.say(f"{dev} has room for {max(0, budget) / 2**30:.1f} GB of blocks and one block is {max(sizes) / 2**30:.1f} GB: it sits this job out "
+                             "and the step stays on one card.")
+                    return False
+                resident = plan_resident(sizes, budget)
+            twins = torch.nn.ModuleList()
+            for i, blk in enumerate(blocks):
+                twin = _alias(blk)
+                if rank != 0 and i in resident:
+                    twin.to(dev)                                     # a real copy on the card
+                twins.append(twin)
+            for i in range(len(blocks)):
+                if i not in resident and rank != 0:                  # a streamed block must wait on the host: a block that is on the first card is brought over
+                    for t in _tensors(twins[i]):
+                        if t.device.type != "cpu":
+                            t.data = t.data.cpu()
+            supply = Supply(twins, dev, resident) if len(resident) < len(blocks) else None
+            lists.append(twins)
+            supplies.append(supply)
+            if supply is not None:
+                notes.append(f"{dev}: {len(resident)} of {len(blocks)} blocks stay, {len(blocks) - len(resident)} visit in turns on every step")
+        self.copies, self.supplies = lists, supplies
         self.print = _fingerprint(blocks)
         self._speed()
-        self.say(f"Copied the {len(blocks)} blocks ({size / 2**30:.1f} GB) to {len(self.devices) - 1} more card(s) in {time.perf_counter() - began:.1f} s.")
+        for text in notes:
+            self.say(text)
+        self.say(f"Set up the {len(blocks)} blocks ({sum(sizes) / 2**30:.1f} GB) on {len(self.devices)} cards in {time.perf_counter() - began:.1f} s.")
         return True
 
     def ready(self, blocks) -> bool:
@@ -112,14 +187,14 @@ class Cards:
             return False
         if self.print == _fingerprint(blocks) and self.copies:
             return True
-        self.copies, self.print = [], None
+        self.copies, self.supplies, self.print = [], [], None
         for dev in self.devices[1:]:
             if dev.type == "cuda":
                 torch.cuda.empty_cache()
         try:
             return self._make(blocks)
         except Exception as exc:                  # noqa: BLE001 -- a card out of memory or a weight type that cannot be copied costs speed, not the run
-            self.copies, self.print = [], None
+            self.copies, self.supplies, self.print = [], [], None
             self.off = True
             self.say(f"The other cards could not take the blocks ({type(exc).__name__}: {exc}): every step stays on one card.")
             return False
@@ -151,8 +226,8 @@ class Cards:
         if not self.ready(model.blocks):
             return None
         began = time.perf_counter()
-        out = parallel.run_blocks([model.blocks, *self.copies], h, t_emb, mod_segments, rope, attend=attend, base_info=base_info,
-                                  check=check, devices=self.devices)
+        out = parallel.run_blocks(self.copies, h, t_emb, mod_segments, rope, attend=attend, base_info=base_info,
+                                  check=check, devices=self.devices, supplies=self.supplies)
         self.steps += 1
         self.seconds += time.perf_counter() - began
         return out

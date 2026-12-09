@@ -111,11 +111,14 @@ class Streamer:
 
             self.handles.append(block.register_forward_pre_hook(before))
             self.handles.append(block.register_forward_hook(after))
+            block._streamer = self                  # a caller that runs the block's parts itself (several cards) finds the way here
 
     def remove(self) -> None:
         for h in self.handles:
             h.remove()
         self.handles = []
+        for block in self.blocks:
+            block.__dict__.pop("_streamer", None)
         for i in list(self.ready):
             self._leave(i)
         for i in self.streamed:

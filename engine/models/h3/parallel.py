@@ -70,10 +70,10 @@ class _Exchange:
         return got
 
 
-def _rank_loop(rank, n, devices, blocks, h, t_emb, mod_segments, rope, attend, base_info, bounds, heads_cut, ex, out, errors, check, grad):
+def _rank_loop(rank, n, devices, blocks, h, t_emb, mod_segments, rope, attend, base_info, bounds, heads_cut, ex, out, errors, check, grad, supply):
     try:
         with torch.set_grad_enabled(grad), _on(devices[rank]):             # both are per thread: a new thread starts with grad on and the default card
-            _rank_work(rank, n, devices, blocks, h, t_emb, mod_segments, rope, attend, base_info, bounds, heads_cut, ex, out, check)
+            _rank_work(rank, n, devices, blocks, h, t_emb, mod_segments, rope, attend, base_info, bounds, heads_cut, ex, out, check, supply)
     except BaseException as exc:                                           # noqa: BLE001 -- handed to the caller; the barrier is broken so the other cards stop too
         errors[rank] = exc
         ex.barrier.abort()
@@ -83,7 +83,7 @@ def _on(device):
     return torch.cuda.device(device) if device.type == "cuda" else contextlib.nullcontext()
 
 
-def _rank_work(rank, n, devices, blocks, h, t_emb, mod_segments, rope, attend, base_info, bounds, heads_cut, ex, out, check):
+def _rank_work(rank, n, devices, blocks, h, t_emb, mod_segments, rope, attend, base_info, bounds, heads_cut, ex, out, check, supply):
     dev = devices[rank]
     lo, hi = bounds[rank]
     x = h[lo:hi].to(dev).clone()
@@ -95,6 +95,8 @@ def _rank_work(rank, n, devices, blocks, h, t_emb, mod_segments, rope, attend, b
     for i, blk in enumerate(blocks):
         if rank == 0 and check is not None:
             check()
+        if supply is not None:
+            supply.enter(i)                                           # an offloaded block arrives on this card here
         att = blk.attn
         heads, hd = att.heads, att.head_dim
         shift_a, scale_a, gate_a, shift_m, scale_m, gate_m = blk.adaln_proj(t)
@@ -119,6 +121,8 @@ def _rank_work(rank, n, devices, blocks, h, t_emb, mod_segments, rope, attend, b
         x = dit._mod_gate(x, gate_a, att.out_proj(o), segs)
         y = dit._mod_scale_shift(blk.norm2(x), shift_m, scale_m, segs)
         x = dit._mod_gate(x, gate_m, blk.mlp(y), segs)
+        if supply is not None:
+            supply.leave(i)
     out[rank] = x
 
 
@@ -128,12 +132,13 @@ def device_of(module):
     raise ValueError("a block with no tensors")
 
 
-def run_blocks(replicas: Sequence, h, t_emb, mod_segments, rope, attend=None, base_info=None, check=None, devices=None):
+def run_blocks(replicas: Sequence, h, t_emb, mod_segments, rope, attend=None, base_info=None, check=None, devices=None, supplies=None):
     """Runs the blocks over the packed sequence `h` [S, hidden] on every card at once and returns the result on h's device.
 
     replicas: one block list per card (each already on its card); the first card's list is the model's own.
     rope: (cos, sin) for the whole sequence, [1, S, 1, half]. attend: the usual attention hook, called once per block per card
     with that card's heads (info["head_offset"], info["heads"], info["all_heads"]) over the whole sequence.
+    supplies: per card None or an object with enter(i) and leave(i), called around block i (how offloaded blocks reach the card).
     """
     n = len(replicas)
     devices = list(devices) if devices is not None else [device_of(r[0]) for r in replicas]
@@ -146,7 +151,8 @@ def run_blocks(replicas: Sequence, h, t_emb, mod_segments, rope, attend=None, ba
     out, errors = [None] * n, [None] * n
     threads = [threading.Thread(target=_rank_loop, daemon=True,
                                 args=(r, n, devices, replicas[r], h, t_emb, mod_segments, rope, attend, base_info or {}, bounds,
-                                      heads_cut, ex, out, errors, check, torch.is_grad_enabled()))
+                                      heads_cut, ex, out, errors, check, torch.is_grad_enabled(),
+                                      supplies[r] if supplies else None))
                for r in range(n)]
     for th in threads:
         th.start()
