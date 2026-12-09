@@ -217,3 +217,41 @@ def test_a_card_that_cannot_hold_even_two_blocks_sits_the_job_out():
     model.cards = cards.Cards(["cpu", "cpu"], budgets=[None, 10])
     step(model)
     assert model.cards.steps == 0 and any("sits this job out" in n for n in model.cards.notes)
+
+
+def test_the_other_cards_go_on_without_the_one_that_dropped_out():
+    from engine.models.h3 import cards
+    model = tiny_model()
+    want = step(model)
+    model.cards = cards.Cards(["cpu", "cpu", "cpu"], budgets=[None, 10, None])
+    got = step(model)
+    assert model.cards.steps == 1 and len(model.cards.active) == 2, model.cards.notes
+    for a, b in zip(want, got):
+        assert torch.allclose(a, b, atol=1e-4, rtol=1e-4)
+
+
+def tiny_vae():
+    from engine.models.h3 import vae as PV
+    m = PV.MiniMaxH3VideoVAE(ch=32, ch_mult=(1, 1, 2, 2, 2, 2), num_res_blocks=2, tile_size=64, tile_overlap_min=32,
+                             num_layers=2, decoder_kwargs=dict(heads=2, dim_head=16))
+    g = torch.Generator().manual_seed(3)
+    with torch.no_grad():
+        for key, t in m.state_dict().items():
+            if key.endswith("filter") or key.endswith("latents_std"):
+                continue
+            t.copy_(0.1 * torch.randn(t.shape, generator=g))
+    return m.eval()
+
+
+def test_the_decoder_tiles_on_two_cards_match_one_card():
+    m = tiny_vae()
+    z = torch.randn(1, 24, 5, 8, 10, generator=torch.Generator().manual_seed(4))      # 128 x 160 pixels: 2 x 3 tiles of 64
+    with torch.no_grad():
+        want = m.decode(z)
+        assert m.spread([torch.device("cpu")] * 3)
+        calls = []
+        real = m._decode_across
+        m._decode_across = lambda *a, **k: (calls.append(1), real(*a, **k))[1]
+        got = m.decode(z)
+    assert calls, "the tiles were not spread"
+    assert torch.allclose(want, got, atol=1e-5), (want - got).abs().max()

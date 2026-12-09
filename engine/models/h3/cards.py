@@ -97,6 +97,7 @@ class Cards:
         if len(devices) < 2:
             raise ValueError("Cards needs at least two devices")
         self.devices: List[torch.device] = devices
+        self.slots = list(range(len(devices)))             # the cards this set-up uses: a card with no room for two blocks drops out
         self.budgets = budgets                # bytes each card may give its blocks (tests; None asks the card)
         self.copies: List = []                # one ModuleList per card (the first card's own list when it holds the blocks as they are)
         self.supplies: List = []              # per card None or a Supply
@@ -107,6 +108,10 @@ class Cards:
         self.sink = None                      # where notes go (the job's notes); the ones said before it was set wait in `notes`
         self.sent = 0
         self.steps, self.seconds = 0, 0.0
+
+    @property
+    def active(self) -> List[torch.device]:
+        return [self.devices[i] for i in self.slots]
 
     def say(self, text: str) -> None:
         if text not in self.said:
@@ -124,9 +129,9 @@ class Cards:
     # --- the blocks on each card ----------------------------------------------------------------
 
     def _budget(self, rank) -> Optional[int]:
+        dev = self.active[rank]
         if self.budgets is not None:
-            return self.budgets[rank]
-        dev = self.devices[rank]
+            return self.budgets[self.slots[rank]]
         if dev.type != "cuda":
             return None
         return torch.cuda.mem_get_info(dev)[0] - RESERVE_BYTES
@@ -138,7 +143,7 @@ class Cards:
         streamer = next((b.__dict__["_streamer"] for b in blocks if "_streamer" in b.__dict__), None)
         away = set(streamer.streamed) if streamer is not None else set()            # offloaded on the first card
         lists, supplies, notes = [], [], []
-        for rank, dev in enumerate(self.devices):
+        for rank, dev in enumerate(self.active):
             if rank == 0 and not away:
                 lists.append(blocks)
                 supplies.append(None)
@@ -150,9 +155,9 @@ class Cards:
                 resident = list(range(len(blocks)))
             else:
                 if budget < 2 * max(sizes):
-                    self.say(f"{dev} has room for {max(0, budget) / 2**30:.1f} GB of blocks and one block is {max(sizes) / 2**30:.1f} GB: it sits this job out "
-                             "and the step stays on one card.")
-                    return False
+                    self.say(f"{dev} has room for {max(0, budget) / 2**30:.1f} GB of blocks and one block is {max(sizes) / 2**30:.1f} GB: it sits this job out.")
+                    del self.slots[rank]
+                    return len(self.slots) >= 2 and self._make(blocks)
                 resident = plan_resident(sizes, budget)
             twins = torch.nn.ModuleList()
             for i, blk in enumerate(blocks):
@@ -175,7 +180,7 @@ class Cards:
         self._speed()
         for text in notes:
             self.say(text)
-        self.say(f"Set up the {len(blocks)} blocks ({sum(sizes) / 2**30:.1f} GB) on {len(self.devices)} cards in {time.perf_counter() - began:.1f} s.")
+        self.say(f"Set up the {len(blocks)} blocks ({sum(sizes) / 2**30:.1f} GB) on {len(self.active)} cards in {time.perf_counter() - began:.1f} s.")
         return True
 
     def ready(self, blocks) -> bool:
@@ -188,6 +193,7 @@ class Cards:
         if self.print == _fingerprint(blocks) and self.copies:
             return True
         self.copies, self.supplies, self.print = [], [], None
+        self.slots = list(range(len(self.devices)))
         for dev in self.devices[1:]:
             if dev.type == "cuda":
                 torch.cuda.empty_cache()
@@ -201,11 +207,11 @@ class Cards:
 
     def _speed(self) -> None:
         """The measured speed of a card-to-card copy, said once: the number to read when a rental is slower than expected."""
-        a = self.devices[0]
+        a = self.active[0]
         if a.type != "cuda":
             return
         size = 256 << 20
-        for b in self.devices[1:]:
+        for b in self.active[1:]:
             src = torch.empty(size, dtype=torch.uint8, device=a)
             dst = torch.empty(size, dtype=torch.uint8, device=b)
             dst.copy_(src)                                       # the first copy sets the link up
@@ -227,7 +233,7 @@ class Cards:
             return None
         began = time.perf_counter()
         out = parallel.run_blocks(self.copies, h, t_emb, mod_segments, rope, attend=attend, base_info=base_info,
-                                  check=check, devices=self.devices, supplies=self.supplies)
+                                  check=check, devices=self.active, supplies=self.supplies)
         self.steps += 1
         self.seconds += time.perf_counter() - began
         return out
