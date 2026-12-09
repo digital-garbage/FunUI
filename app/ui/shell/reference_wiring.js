@@ -41,8 +41,8 @@ export function wireReferences(mediaIds, slots, reservedSlotIds, pins, kindOf, r
     const role = slot.roles.find((r) => r.at === at);
     const k = kind(mediaId);
     const route = routeOf && routeOf(k, slot, role);
-    if (k !== "image" && !route) { unwired += 1; left.push({ id: mediaId, at, what, why: `this pipeline has no input for ${/^[aeiou]/.test(k) ? "an" : "a"} ${k}` }); return; }
-    const n = rank(i);
+    if (k !== "image" && !route && role.wireTo) { unwired += 1; left.push({ id: mediaId, at, what, why: `this pipeline has no input for ${/^[aeiou]/.test(k) ? "an" : "a"} ${k}` }); return; }
+    const n = rank(i);       // a slot with no wire of its own (a v6 reference) takes a picture, a clip or a sound as it is: the model reads what the file is
     if (route && n > route.names.length) { unwired += 1; left.push({ id: mediaId, at, what, why: `the model takes only ${route.names.length} ${k}${route.names.length > 1 ? "s" : ""}` }); return; }
     const wire = route ? { slot: route.slot, input: route.names[n - 1], output: route.output } : role.wireTo && { ...role.wireTo, output: 0 };
     // A destination can hold one value. Two references claiming the SAME slot or the SAME wire target are

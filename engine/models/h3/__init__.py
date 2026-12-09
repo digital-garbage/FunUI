@@ -7,7 +7,7 @@ the run itself live in `server.py`, imported only on the server.
 CONTRACT = 2
 FAMILY = "h3"
 TITLE = "MiniMax H3"
-TRAITS = ("video_stream", "audio_stream", "stages", "shot_prompts", "start_picture", "references", "negative_prompt")
+TRAITS = ("video_stream", "audio_stream", "stages", "shot_prompts", "start_picture", "references", "negative_prompt", "flow_shift")
 COMPONENTS = ("denoiser", "text_encoder", "video_vae", "audio_vae")
 OUTPUTS = ("video", "audio")
 # The floor as the model's own card gives it: 50 euler steps on the simple schedule,
@@ -15,6 +15,6 @@ OUTPUTS = ("video", "audio")
 BASELINE = {
     "needs": ["prompt", "size", "length"],
     "defaults": {"width": 1280, "height": 768, "length": 124, "fps": 24,
-                 "steps": 50, "sampler": "euler", "schedule": "simple"},
+                 "steps": 50, "sampler": "euler", "schedule": "simple", "shift": 0.0, "audio_shift": 0.0},
 }
 MODES = {}

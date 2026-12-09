@@ -1,9 +1,11 @@
 // The one list of UI features. Adding a feature is a folder under ./features and a line here.
 export default [
+  "./features/status/index.js",          // first: the chips are the leftmost of the menubar's right end, so the buttons after them keep their place whether a backend is connected or not
   "./features/log/index.js",
   "./features/projects/index.js",
   "./features/media/index.js",
   "./features/generate/progress.js",
+  "./features/generate/live.js",
   "./features/sampler/index.js",
   "./features/dock/index.js",
   "./features/peek/index.js",
@@ -29,7 +31,6 @@ export default [
   "./features/wizard/index.js",
   "./features/tour/index.js",
   "./features/wheel/index.js",
-  "./features/status/index.js",
   "./features/audio/index.js",
   "./features/audio/tracks.js",
   "./features/imports/index.js",

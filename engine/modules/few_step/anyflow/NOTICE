@@ -1,0 +1,9 @@
+AnyFlow 2.0 few-step support for MiniMax-H3 (engine/modules/few_step/anyflow)
+
+This folder is a port of existing Apache-2.0 work; the licence text is in LICENSE-Apache-2.0.txt.
+
+* AnyFlow 2.0 by NVIDIA (https://github.com/NVlabs/AnyFlow), Copyright 2026 NVIDIA CORPORATION & AFFILIATES: the curvature head and
+  its triangular basis weights (head.py), the step nodes and the Euler update, from the paper "AnyFlow 2.0: Large-Scale Video
+  Diffusion Distillation with Distributional Trajectory Regression" (arXiv:2612.05524).
+* AnyFlow2-H3-safetensors by sfumato-ai (https://huggingface.co/sfumato-ai/AnyFlow2-H3-safetensors): the .safetensors conversion of
+  the adapters whose key names and header this port reads.

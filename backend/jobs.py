@@ -73,12 +73,13 @@ class Job:
     notes: List[str] = field(default_factory=list)       # what the job's modules did, or why they did less
     captures: Dict[str, Dict[str, dict]] = field(default_factory=dict)    # module id -> what it kept of the run, for ratings
     briefing: Optional[Dict[str, str]] = None            # a question a module asks the person while the run waits: {id, question}
+    partial: Optional[Dict[str, Any]] = None             # a growing result while the run goes on (a streamed video): {kind, sha, frames, total, n}; the finished result replaces it
 
     def to_public(self, with_manifest: bool = False) -> dict:
         out = {"id": self.id, "state": self.state, "created": self.created, "started": self.started,
                "finished": self.finished, "progress": dict(self.progress), "results": dict(self.results),
                "error": self.error, "memory": dict(self.memory), "notes": list(self.notes),
-               "captures": self.captures, "briefing": self.briefing}
+               "captures": self.captures, "briefing": self.briefing, "partial": self.partial}
         if with_manifest:
             out["manifest"] = self.manifest
         return out
@@ -97,6 +98,8 @@ class RunControl:
     def __init__(self, queue: "Queue", job: Job):
         self._queue, self._job = queue, job
         self.cancel = threading.Event()
+        self.soft = threading.Event()        # Stop, softly: a run that can (a streamed one) ends now and keeps what is finished
+        self.soft_ok = False                 # set by a run that understands `soft`; for any other run a soft stop is a hard one
 
     def check_cancel(self) -> None:
         if self.cancel.is_set():
@@ -123,6 +126,21 @@ class RunControl:
         """Show the person a question the run waits on ({id, question}), or None once it is answered or gone."""
         self._job.briefing = question
         self._queue._emit({"type": "briefing", "job": self._job.id})
+
+    def partial(self, kind: str, sha: str, frames: int, total: int, part: bool = False) -> Optional[str]:
+        """The run has more of its result than before: `sha` is the longer file (`frames` of `total`). Returns the sha it replaced, so the
+        run (which knows whether anything else holds it) can drop that file. With `part`, `sha` is one more piece of the whole instead
+        (`parts` lists them in order; the app joins them) and nothing is replaced."""
+        held = self._job.partial or {}
+        before = held.get("sha")
+        n = int(held.get("n", 0)) + 1
+        if part:
+            self._job.partial = {"kind": kind, "parts": [*(held.get("parts") or []), sha], "frames": int(frames), "total": int(total), "n": n}
+            self._queue._emit({"type": "partial", "job": self._job.id, **self._job.partial})
+            return None
+        self._job.partial = {"kind": kind, "sha": sha, "frames": int(frames), "total": int(total), "n": n}
+        self._queue._emit({"type": "partial", "job": self._job.id, **self._job.partial})
+        return before if before != sha else None
 
     def progress(self, done: int, total: int, stage: str = "sample") -> None:
         self._job.progress = {"done": int(done), "total": int(total), "stage": stage}
@@ -261,7 +279,7 @@ class Queue:
             recent = sorted((j for j in self.jobs.values() if j.state in FINAL), key=lambda j: -(j.finished or 0))
             return {"running": running, "queued": queued, "recent": [j.to_public() for j in recent[:50]]}
 
-    def cancel(self, job_id: str) -> Job:
+    def cancel(self, job_id: str, soft: bool = False) -> Job:
         with self._lock:
             job = self.jobs.get(job_id)
             if job is None:
@@ -272,6 +290,9 @@ class Queue:
                 self._changed(job)
                 self._save_order()
             elif job.state == "running" and self._running is not None:
+                if soft and self._running.soft_ok:
+                    self._running.soft.set()         # the run ends at its next step with what it has finished
+                    return job
                 self._running.cancel.set()           # the run stops at its next step; the worker marks it
                 self._cancel_at = self._cancel_at or time.monotonic()
             return job
@@ -441,6 +462,7 @@ class Queue:
                          "trace": traceback.format_exc(limit=8)}
             with self._lock:
                 job.results = results or {}
+                job.partial = None                  # the finished result (if any) is the whole of it now
                 job.state, job.error, job.finished = state, error, time.time()
                 self._running = None
                 self._changed(job)

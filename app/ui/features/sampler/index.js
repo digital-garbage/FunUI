@@ -49,7 +49,7 @@ export default {
       if (!list.length || !p || !p.project) return [];
       const fresh = p.pref("random_seed", true) !== false, last = app.lastRun && app.lastRun.seed;
       const keep = () => { p.setPref("random_seed", false); Promise.all(list.map((x) => setter(x)(last))).then(draw); };
-      return [c.toggle.default({ label: "New seed every Generate", hint: fresh ? "Each Generate picks a random seed; the number on the seed node is not used." : "Every Generate uses the Seed below: same settings, same clip. Takes ×N still use fresh seeds.",
+      return [c.toggle.default({ label: "New seed every Generate", hint: fresh ? "Each Generate picks a random seed; the Seed below is not used." : "Every Generate uses the Seed below: same settings, same clip. Takes ×N still use fresh seeds.",
         checked: fresh, onChange: (v) => { p.setPref("random_seed", v); draw(); } }),
         ...(fresh ? [] : list.map(inputRow)),
         ...(Number.isInteger(last) ? [c.settingsRow.default({ label: "Last seed used", hint: "The seed of the last clip generated.", control: c.button.sm({ label: `Keep ${last}`, tone: "ghost", title: "Use this seed from now on", onClick: keep }) })] : [])];
@@ -89,6 +89,7 @@ export default {
 
     function open() {
       draw();
+      if (ps.reloadModules) ps.reloadModules().then((ok) => { if (ok && pop) draw(); });          // the files a setting picks from (an adapter) are asked of the backend now
       pop = c.popover.anchored({ anchor: button, body, side: "top", align: "end", onClose: () => { pop = null; } });
       describe().then(() => { if (pop) draw(); });
     }

@@ -1,0 +1,387 @@
+"""Streaming generation: the clip is made chunk by chunk, each chunk seeing the last few finished ones, and the growing video is
+announced to the app after every chunk (or every few).
+
+A chunk is 5 latent frames (17 video frames, the model's own decode block). Each one is an ordinary run of the sampler on a small
+latent, with the last K finished chunks (clean latents and their sound) laid in front of it as condition blocks, placed on the model's
+timeline just before the new chunk, and optionally the very first latent frame as an anchor. The model already reads condition blocks
+this way (keyframes, reference clips), so this needs no change inside it. Quality on stock weights is untested: the model was never
+trained to continue a clip this way, and the adapter made for it (SparkStreamer) needs its own cache and sampler.
+
+Stopping a streamed run keeps what is finished: the chunk being made is dropped and the video so far is the result.
+"""
+
+from dataclasses import dataclass, field
+import math
+import time
+from typing import Any
+
+import torch
+
+from . import dit, live
+from .sampling import FRAME_RESCALE
+
+CHUNK_LATENTS = 5
+CHUNK_FRAMES = 17                     # video frames one block of 5 latents decodes to (the model's 17k + 5 grid)
+MAX_HISTORY = 5
+
+
+@dataclass
+class Env:
+    ctx: Any
+    model: Any
+    names: dict
+    cond: Any
+    shapes: list
+    sigmas: Any
+    stepper: Any
+    hooks: Any
+    before: Any
+    after: Any
+    offset: list
+    total_steps: list
+    keyframes: list
+    refs: list
+    refs_first: Any
+    sample_values: dict
+    seed: int
+    length: int
+    fps: int
+    config: dict = field(default_factory=dict)
+    prompt: str = ""                         # the job's own prompt text
+    encode: Any = None                      # text -> conditioning, for the prompts that start later in the clip
+
+
+CONTINUES = "The video continues without a cut from the footage before it. Now: "
+
+
+def parse_timed(text):
+    """'30: a new scene' (seconds) or '1:30: a new scene' (minutes:seconds) per line -> [(seconds, prompt)] in time order."""
+    import re
+    out = []
+    for n, line in enumerate(str(text or "").splitlines(), 1):
+        if not line.strip():
+            continue
+        m = re.match(r"^\s*(\d+):(\d{1,2}(?:\.\d+)?)\s*:\s*(\S.*)$", line) or re.match(r"^\s*(\d+(?:\.\d+)?)\s*s?\s*:\s*(\S.*)$", line)
+        if m is None:
+            raise ValueError(f"Timed prompts: line {n} must look like '30: the new prompt' (seconds) or '1:30: the new prompt'.")
+        g = m.groups()
+        seconds = float(g[0]) * 60 + float(g[1]) if len(g) == 3 else float(g[0])
+        out.append((seconds, g[-1].strip()))
+    return sorted(out, key=lambda e: e[0])
+
+
+def prompt_at(timed, seconds):
+    """Index of the timed prompt that rules at `seconds` (-1: the job's own prompt)."""
+    at = -1
+    for k, (start, _text) in enumerate(timed):
+        if start <= seconds + 1e-6:
+            at = k
+    return at
+
+
+def chunk_frames(latents: int = CHUNK_LATENTS) -> int:
+    """Video frames a chunk of `latents` latent frames decodes to: every block of 5 latent frames is 17 frames (its first latent frame is one
+    picture, the others four), and a partial block at the end keeps the same pattern (the VAE's own rule)."""
+    n = int(latents)
+    return 4 * n - 3 * -(-n // 5)
+
+
+def chunk_count(length: int, frames: int = CHUNK_FRAMES) -> int:
+    return max(1, math.ceil(int(length) / frames))
+
+
+def audio_lengths(chunks: int, frames: int = CHUNK_FRAMES) -> list:
+    """Audio latent frames of each chunk: the running total follows the exact rate, so no sound is lost or doubled at a seam."""
+    edge = lambda n: round(n * frames * FRAME_RESCALE)
+    return [edge(i + 1) - edge(i) for i in range(chunks)]
+
+
+SOUND_TAIL = 20                       # audio latent frames (half a second) of the chunk before that the sound-tail setting lays in view
+
+
+def history_blocks(done, i, history, anchor, frames=CHUNK_FRAMES, sound="all", first=True):
+    """Condition blocks for chunk `i`: the last `history` finished chunks, nearest last, each with its sound, at the pixel frame
+    they start at relative to this chunk; plus the very first latent frame when chunk 0 is out of view."""
+    blocks = []
+    if anchor and i > history and done:
+        blocks.append({"index": -frames * i, "latent": done[0]["video"][:, :, :1]})
+    for j in range(min(history, i), 0, -1):
+        c = done[i - j]
+        if first:
+            blocks.append({"index": -frames * j, "latent": c["video"], **({"audio_latent": c["audio"]} if sound == "all" else {})})
+        else:                                                   # the chunk's start picture left out: its other latent frames, placed where they were
+            blocks.append({"index": -frames * j + 1, "latent": c["video"][:, :, 1:], "phase": 1})
+            if sound == "all":
+                blocks.append({"index": -frames * j, "audio_latent": c["audio"]})
+    if sound == "tail" and i > 0:
+        rt = int(done[i - 1]["audio"].shape[-1])
+        t = min(SOUND_TAIL, rt)
+        blocks.append({"index": (rt - t) / FRAME_RESCALE - frames, "audio_latent": done[i - 1]["audio"][..., -t:]})   # only the last bit of sound, where it ends
+    return blocks
+
+
+def window_frames(model, previous, current, decoder, per_chunk=None):
+    """The pixel frames of `current` (5 latents). With the chunk before it as context the seam is not a fresh start: the window is decoded
+    and only the last `per_chunk` frames (what one chunk decodes to on its own) are kept. Returns (frames, per_chunk)."""
+    if previous is None:
+        frames = model.decode_video(current, decoder=decoder)
+        return frames, frames.shape[0]
+    frames = model.decode_video(torch.cat([previous, current], dim=2), decoder=decoder)
+    return frames[-per_chunk:], per_chunk
+
+
+def run(env: Env) -> dict:
+    from backend.jobs import Cancelled
+    from . import server as S
+    ctx, model, cfg = env.ctx, env.model, env.config
+    history = max(1, min(MAX_HISTORY, int(cfg.get("history", 2))))
+    anchor = bool(cfg.get("anchor", True))
+    every = max(1, int(cfg.get("every", 1)))
+    first_in = bool(cfg.get("past_first", True))               # the start picture of each past chunk stays in view
+    sound = cfg.get("sound", "all")                               # how much of the sound before each chunk it hears: all, the tail, none
+    joint = cfg.get("seam", "alone") == "joint"                 # decode a chunk with the one before it as context (else on its own, as the model made it)
+    lat_n = max(2, min(128, int(cfg.get("chunk", CHUNK_LATENTS))))
+    cf = chunk_frames(lat_n)
+    n = chunk_count(env.length, cf)
+    lat_h, lat_w = int(env.shapes[0][-2]), int(env.shapes[0][-1])
+    a_len = audio_lengths(n, cf)
+    steps = len(env.sigmas) - 1
+    env.total_steps[0] = n * steps
+    station = {"video_decoder": None, "video_decoder_part": None}
+    ctx.join("decode", model=model, values=station)
+    decoder_part = station["video_decoder_part"] or env.names["h3.vae"]
+    S._say(ctx, f"streaming {n} chunks of {cf} frames ({lat_n} latent frames), {steps} steps each, {history} chunk(s) of history")
+    video = live.LiveVideo(env.fps, ctx.job_id)
+    cache = cfg.get("cache")
+    mix = cfg.get("mix")                                        # Mix Forcing: its own cache, attention rules and timeline (mixforcing.py)
+    if mix is not None:
+        cache = None
+    timed = list(cfg.get("timed") or [])
+    conds = {}
+
+    lead = bool(cfg.get("continue_wording", False)) and env.encode is not None and mix is None      # Mix Forcing reads one plain prompt per chunk
+
+    def cond_of(i):
+        k = prompt_at(timed, i * cf / env.fps)
+        key = (k, lead and i > 0)
+        if key not in conds:
+            if env.encode is None or (k < 0 and not key[1]):
+                return env.cond
+            text = timed[k][1] if k >= 0 else env.prompt
+            conds[key] = env.encode((CONTINUES if key[1] else "") + text)
+            if k >= 0:
+                ctx.note("Streaming", f"from {timed[k][0]:g} s the prompt is: {timed[k][1][:80]}")
+        return conds[key]
+    commits = []
+    phase = {"steps": 0.0, "decode": 0.0, "sound": 0.0, "send": 0.0}       # seconds per part of the loop, for the end note
+    moved = _moved(ctx)
+    spent = []                                                   # seconds each chunk took, the commit pass included
+    heard = []                                                   # each chunk's sound as a wave, for the growing video only                                                   # seconds each chunk took, the commit pass included
+    done, sounds, pics = [], [], []
+    stations = getattr(ctx, "stations", None)
+    # With no module at the post or save station, the clip is already finished: its segments joined as they are (no second encode of the
+    # whole clip, no copy of every picture kept in memory). A module there works on the pictures, so they are kept for it.
+    plain = stations is not None and hasattr(stations, "has") and not stations.has("post", "save")
+    try:
+        ctx.control.soft_ok = True                                  # a soft Stop ends this run with the finished chunks
+    except AttributeError:
+        pass
+    rate = model.audio_vae.sample_rate
+    pushed = 0
+    sent_parts = []                                              # the parts sent, in order
+    stopped = False
+    per_chunk = None
+    last_picture, seams = None, []
+    try:
+        for i in range(n):
+            try:
+                ctx.check_cancel()
+                shapes = [torch.Size([1, 24, lat_n, lat_h, lat_w]), torch.Size([env.shapes[1][0], env.shapes[1][1], env.shapes[1][2], a_len[i]])]
+                soft = getattr(getattr(ctx, "control", None), "soft", None)
+                if soft is not None and soft.is_set() and done:
+                    stopped = True
+                    break
+                kfs = list(env.keyframes) if i == 0 else []
+                began = time.perf_counter()
+                extra = None
+                if mix is not None:
+                    from .mixforcing import place
+                    mix.ready_for(i)
+                    mix.live = bool(mix.at)
+                    extra = {"target_shift": place(i, mix.keep, cf), "fix_t": True}
+                elif cache is not None and cache.blocks:
+                    cache.live = True                              # the finished chunks are in the stored keys and values, not in the layout
+                else:
+                    kfs += history_blocks(done, i, history, anchor, cf, sound, first_in)
+                refs_here = env.refs and (i == 0 or mix is not None or bool(cfg.get("refs_each", True)))      # the reference picture stays in view of every chunk
+                env.offset[0] = i * steps
+                if cfg.get("camera") is not None:
+                    cfg["camera"].origin = cf * i
+                    cfg["camera"].chunk = lat_n
+                env.hooks.state.step, env.hooks.state.steps = 0, steps
+                with ctx.memory.use(env.names["h3.dit"], working_bytes=S.denoise_working(shapes)):
+                    v, a = env.model.denoise(
+                        cond_of(i), shapes, env.seed + 7919 * i, env.sigmas, env.stepper, env.hooks.stepper(env.before, env.after), ctx.device,
+                        wrap=env.hooks.wrap, state=env.hooks.state, run_hooks=env.hooks, stages=env.sample_values.get("stages"),
+                        note=lambda text: ctx.note("Two stages", text) if i == 0 else None, keyframes=kfs,
+                        noise_edit=env.sample_values.get("noise_edit"), stepper_wrap=env.sample_values.get("stepper_wrap"),
+                        sampling=env.sample_values.get("sampling"),
+                        **({"refs": env.refs} if refs_here else {}), **({"refs_first": env.refs_first} if env.refs_first and i == 0 else {}),
+                        cancel=ctx.check_cancel, **({"layout_extra": extra} if extra else {}))
+                ctx.check_cancel()                                   # a hard Stop: nothing after the steps (decode, sound, join) runs
+                phase["steps"] += time.perf_counter() - began
+                if not (torch.isfinite(v).all() and torch.isfinite(a).all()):
+                    raise FloatingPointError(f"Chunk {i + 1} came out as NaN or infinity.")
+                t_dec = time.perf_counter()
+                with ctx.memory.use(decoder_part):
+                    frames, per_chunk = window_frames(model, done[-1]["video"] if done and joint else None, v, station["video_decoder"], per_chunk)
+                phase["decode"] += time.perf_counter() - t_dec
+                if frames.shape[0] > 1:
+                    # How far the first picture of this chunk is from the last one of the chunk before, against how far neighbouring pictures
+                    # inside the chunk are from each other: a seam that is many times larger than that is a chunk that did not continue.
+                    inside = (frames[1:] - frames[:-1]).abs().mean().item()
+                    if last_picture is not None:
+                        gap = (frames[0] - last_picture.to(frames.device)).abs().mean().item()
+                        seams.append(gap / max(inside, 1e-6))
+                        ctx.note("Streaming", f"chunk {i + 1} starts {seams[-1]:.1f} times as far from the chunk before as its own neighbouring pictures are")
+                    last_picture = frames[-1].detach().cpu()
+                done.append({"video": v, "audio": a})
+                if mix is not None:
+                    mix.live = False
+                    if i < n - 1:
+                        t_commit = time.perf_counter()
+                        mix.capturing = True
+                        try:
+                            with ctx.memory.use(env.names["h3.dit"], working_bytes=S.denoise_working(shapes)):
+                                model.read_clean(cond_of(i), v, a, ctx.device, run_hooks=env.hooks, state=env.hooks.state, refs=env.refs,
+                                                 sampling=env.sample_values.get("sampling"), layout_extra=extra)
+                        finally:
+                            mix.capturing = False
+                        mix.commit(i, extra["target_shift"])
+                        commits.append(time.perf_counter() - t_commit)
+                if cache is not None:
+                    cache.live = False
+                    if i < n - 1:
+                        t_commit = time.perf_counter()
+                        _commit(env, cache, done, i + 1, history, anchor, lat_h, lat_w, a_len[i + 1], S, cond_of(i + 1), lat_n, cf, sound, first_in)
+                        commits.append(time.perf_counter() - t_commit)
+                ctx.check_cancel()
+                spent.append(time.perf_counter() - began)
+                piece = b""
+                if hasattr(ctx, "partial"):
+                    t_snd = time.perf_counter()
+                    with ctx.memory.use(env.names["h3.audio"]):
+                        heard.append(window_sound(model, sounds[-1] if sounds else None, a))
+                    piece = S.wav_bytes(heard[-1], rate)
+                    phase["sound"] += time.perf_counter() - t_snd
+                video.add(frames, piece)                            # encoded beside the next chunk's steps, with its own sound
+                if not plain:
+                    pics.append(frames.detach().cpu().half())            # half the host memory while the clip grows (an 8-bit picture needs far less than this)
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()                       # the next chunk may be another size: no fragments held between chunks
+                sounds.append(a)
+            except Cancelled:
+                if ctx.control.cancel.is_set() if hasattr(getattr(ctx, "control", None), "cancel") else False:
+                    raise                                           # a hard Stop: nothing is kept
+                stopped = True
+                break
+            last = i == n - 1
+            if (len(done) % every == 0 or last) and done:
+                t_send = time.perf_counter()
+                _push(ctx, video, heard, rate, n * cf, S, sent_parts)
+                phase["send"] += time.perf_counter() - t_send
+                pushed += 1
+        if not done:
+            raise Cancelled()
+        if heard and len(heard) == len(sounds):
+            sound = torch.cat(heard, dim=-1)                          # every chunk's sound was decoded once, as it was made: no second pass over all of it
+        else:
+            with ctx.memory.use(env.names["h3.audio"]):
+                sound = model.decode_sound(torch.cat(sounds, dim=-1))
+        wav = S.wav_bytes(sound, rate)
+        ctx.save(wav, "audio/wav")                                   # kept even if the video cannot be written
+        if stopped:
+            ctx.note("Streaming", f"stopped after {len(done)} of {n} chunks; the video so far is the result")
+        if spent:
+            mean = sum(spent) / len(spent)
+            ctx.note("Streaming", f"{mean:.1f} s a chunk on average ({cf / mean:.1f} frames a second of video made)"
+                                  + (f", of which {sum(commits) / max(len(commits), 1):.1f} s reading the finished chunk for the cache, history cache {cache.bytes() / 2 ** 30:.2f} GiB" if cache is not None else "")
+                                  + (f", of which {sum(commits) / max(len(commits), 1):.1f} s reading the finished chunk (Mix Forcing), {mix.bytes() / 2 ** 30:.2f} GiB kept" if mix is not None and commits else "")
+                                  + (f"; the card had room for fewer past chunks than asked, so the oldest were let go early {mix.dropped} time(s)" if mix is not None and mix.dropped else ""))
+            k = len(spent)
+            moves = _moved(ctx) - moved
+            ctx.note("Streaming", f"per chunk: steps {phase['steps'] / k:.1f} s, picture decode {phase['decode'] / k:.1f} s, "
+                                  f"sound {phase['sound'] / k:.1f} s, sending the longer video {phase['send'] / max(pushed, 1):.1f} s a time"
+                                  + (f"; moving model parts on and off the card took {moves:.1f} s in all" if moves >= 0.5 else ""))
+        ctx.note("Streaming", f"{len(done)} chunks, {video.frames} frames, the longer video was sent {pushed} time(s) while it grew")
+        if plain and hasattr(ctx, "partial"):
+            _push(ctx, video, heard, rate, n * cf, S, sent_parts)      # what is left unsent
+            return {"video_parts": list(sent_parts)}                  # the app joins the parts on its own computer: nothing is decoded or joined here
+        if plain:
+            return {"video": [ctx.save(video.snapshot(wav), "video/mp4")]}
+        # From here the clip is finished like any other: post-processing, then the save station, then the file.
+        post = {"pictures": _whole(pics), "fps": env.fps, "sound": sound, "sample_rate": rate, "encode": None}
+        ctx.join("post", model=model, values=post)
+        ctx.join("save", model=model)
+        wav = S.wav_bytes(post["sound"], rate)
+        out = S.mp4_bytes(post["pictures"], wav, post["fps"], ctx.job_id,
+                          **({"encode": post["encode"], "note": lambda t: ctx.note("Save", t)} if post.get("encode") else {}))
+        return {"video": [ctx.save(out, "video/mp4")]}
+    finally:
+        if cache is not None:
+            cache.clear()
+        if mix is not None:
+            mix.clear()
+        video.close()
+
+
+def _commit(env, cache, done, nxt, history, anchor, lat_h, lat_w, a_len, S, cond, lat_n=CHUNK_LATENTS, cf=CHUNK_FRAMES, sound="all", first_in=True):
+    """One forward over the blocks chunk `nxt` will see (laid as they are in an ordinary step), keeping every block's keys and values of those rows."""
+    from backend.sampling import steppers
+    ctx = env.ctx
+    shapes = [torch.Size([1, 24, lat_n, lat_h, lat_w]), torch.Size([env.shapes[1][0], env.shapes[1][1], env.shapes[1][2], a_len])]
+    cache.capturing = True
+    try:
+        with ctx.memory.use(env.names["h3.dit"], working_bytes=S.denoise_working(shapes)):
+            env.model.denoise(cond, shapes, env.seed + 104729 * nxt, torch.tensor([1.0, 0.0]), steppers.STEPPERS["euler"],
+                              env.hooks.stepper(), ctx.device, state=env.hooks.state, run_hooks=env.hooks,
+                              keyframes=history_blocks(done, nxt, history, anchor, cf, sound, first_in), sampling=env.sample_values.get("sampling"))
+    finally:
+        cache.capturing = False
+
+
+def _whole(pics):
+    """The finished clip's pictures as float32, filled piece by piece so only one full-size copy exists beside the halves."""
+    out = torch.empty(sum(p.shape[0] for p in pics), *pics[0].shape[1:], dtype=torch.float32)
+    at = 0
+    for k in range(len(pics)):
+        out[at:at + pics[k].shape[0]] = pics[k]
+        at += pics[k].shape[0]
+        pics[k] = None
+    return out
+
+
+def window_sound(model, previous, current):
+    """The wave of `current` (one chunk's audio latents), decoded with the chunk before it as context and cut to its own share, so the
+    growing video's sound is made once per chunk instead of again from the start. The finished clip's sound is decoded whole."""
+    if previous is None:
+        return model.decode_sound(current)
+    wave = model.decode_sound(torch.cat([previous, current], dim=-1))
+    own = round(wave.shape[-1] * current.shape[-1] / (previous.shape[-1] + current.shape[-1]))
+    return wave[..., -own:] if own else wave[..., :0]
+
+
+def _moved(ctx):
+    report = getattr(getattr(ctx, "memory", None), "report", None)
+    return float(getattr(report, "load_seconds", 0.0) + getattr(report, "offload_seconds", 0.0)) if report is not None else 0.0
+
+
+def _push(ctx, video, heard, rate, total, S, sent=None):
+    """The chunks made since the last push, as one small part of the video: the app joins the parts on its own computer."""
+    if not hasattr(ctx, "partial") or not heard:
+        return
+    data = video.part()
+    if data:
+        sha = ctx.partial(data, "video", video.frames, total, part=True)
+        if sent is not None:
+            sent.append(sha)

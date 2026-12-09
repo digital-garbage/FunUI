@@ -47,7 +47,7 @@ def _routes(table, base, web):
     def speed_of(body):
         """The speed settings a request carries: precision, prefix cache, prompt-lookup count."""
         try:
-            look = max(0, min(10, int(body.get("lookup_tokens", 0))))
+            look = max(0, min(64, int(body.get("lookup_tokens", 0))))
         except (TypeError, ValueError):
             look = 0
         return dict(precision=str(body.get("precision") or "auto"), prefix_cache=body.get("prefix_cache") is not False, lookup_tokens=look, compile_decode=body.get("compile_decode") is True)
@@ -62,7 +62,7 @@ def _routes(table, base, web):
             sampling["seed"] = body["seed"]
         rules = {k: str(v) for k, v in (body.get("rules") or {}).items() if isinstance(v, str)} if isinstance(body.get("rules"), dict) else {}
         budget = body.get("thinking_budget")
-        return dict(thinking_budget=budget if isinstance(budget, int) and not isinstance(budget, bool) and budget > 0 else 0, rules=rules, self_edit=body.get("self_edit") is True, notes=str(body.get("notes") or ""), video_length=str(body.get("video_length") or "")[:200], aspect_ratio=str(body.get("aspect_ratio") or "")[:200], encoder_file=str(body.get("encoder_file") or ""), engine_model=str(body.get("engine_model") or "").strip(), speed=speed_of(body), use_comfy=body.get("use_comfy") is True,
+        return dict(thinking_budget=budget if isinstance(budget, int) and not isinstance(budget, bool) and budget > 0 else 0, rules=rules, self_edit=body.get("self_edit") is True, notes=str(body.get("notes") or ""), video_length=str(body.get("video_length") or "")[:200], aspect_ratio=str(body.get("aspect_ratio") or "")[:200], encoder_file=str(body.get("encoder_file") or ""), engine_model=str(body.get("engine_model") or "").strip(), speed=speed_of(body), use_comfy=False,
                     encoder_family=str(body.get("encoder_family") or "stable_diffusion"), prompts={k: body.get(k) for k in enhance.PROMPT_FIELDS},
                     comments=[str(x) for x in (body.get("comments") or []) if isinstance(x, str)], compact=body.get("compact") is not False,
                     helper=({"sheet": str((body.get("helper") or {}).get("sheet") or "")[:12000], "scenes": int((body.get("helper") or {}).get("scenes") or 0), "actions": [x for x in ((body.get("helper") or {}).get("actions") or [])[:100] if isinstance(x, dict)], "chat": str((body.get("helper") or {}).get("chat") or "")[:200], "rules": {str(k): str(v)[:8000] for k, v in list((((body.get("helper") or {}).get("rules")) or {}).items())[:40] if isinstance(v, str)} if isinstance((body.get("helper") or {}).get("rules"), dict) else {}, "inputs": [x for x in ((body.get("helper") or {}).get("inputs") or [])[:4000] if isinstance(x, dict)], "presets": [x for x in ((body.get("helper") or {}).get("presets") or [])[:100] if isinstance(x, dict)], "variables": [str(x)[:40] for x in ((body.get("helper") or {}).get("variables") or [])[:300]], "shortcuts": [x for x in ((body.get("helper") or {}).get("shortcuts") or [])[:3000] if isinstance(x, dict)], "settings": [x for x in ((body.get("helper") or {}).get("settings") or [])[:3000] if isinstance(x, dict)]} if isinstance(body.get("helper"), dict) else None), context_tokens=int(body.get("context_tokens") or 0), max_length=int(body.get("max_length") or 0), thinking=(body.get("thinking_helper") if isinstance(body.get("helper"), dict) else body.get("thinking_chat")) is not False, **sampling)
@@ -103,15 +103,25 @@ def _routes(table, base, web):
         import threading
         from . import engine as eng, nodes
         body = await chat_body(req)
-        if body is None or body.get("use_comfy") is True or not str(body.get("engine_model") or "").strip():
+        if body is None or not str(body.get("engine_model") or "").strip():
             return web.json_response({"ok": False, "reply": "", "status": "a conversation, a message and an engine model are needed"}, status=400)
         args = chat_args(body)
         from . import jobs
         loop, queue = asyncio.get_running_loop(), asyncio.Queue()
-        try:
-            job = jobs.start(body["conversation"], body["message"]) if isinstance(body.get("helper"), dict) else None     # a helper request outlives the page that asked it
-        except jobs.Busy as exc:
-            return web.json_response({"ok": False, "reply": "", "status": str(exc)}, status=409)
+        job = None
+        if isinstance(body.get("helper"), dict):                                   # a helper request outlives the page that asked it
+            for attempt in range(40):
+                try:
+                    job = jobs.start(body["conversation"], body["message"])
+                    break
+                except jobs.Busy as exc:
+                    # A new message sent while the helper still works interrupts it: the old request is told to stop and ends within moments.
+                    if attempt == 0:
+                        from . import nodes
+                        nodes.stop_chat(body["conversation"])
+                    if attempt == 39:
+                        return web.json_response({"ok": False, "reply": "", "status": str(exc)}, status=409)
+                    await asyncio.sleep(0.25)
         if job is not None:
             job.attach(loop, queue)
             push = job.push

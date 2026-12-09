@@ -11,6 +11,7 @@ import http.client
 import ipaddress
 import json
 import os
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -19,6 +20,7 @@ from typing import Callable, Optional, Tuple
 
 CHUNK = 32 * 1024 * 1024
 TIMEOUT = 60
+RETRIES = 12            # a download that loses its connection asks again (about two minutes in all) before it gives up
 
 
 class ServerError(RuntimeError):
@@ -83,9 +85,9 @@ class Connection:
         except urllib.error.URLError as exc:
             raise ServerError(0, f"The server cannot be reached: {exc.reason}.") from None
 
-    def _json(self, method: str, path: str, payload=None, ok=(200, 201)):
+    def _json(self, method: str, path: str, payload=None, ok=(200, 201), timeout: float = TIMEOUT):
         body = None if payload is None else json.dumps(payload).encode("utf-8")
-        status, _h, data = self._request(method, path, body, {"Content-Type": "application/json"} if body else None)
+        status, _h, data = self._request(method, path, body, {"Content-Type": "application/json"} if body else None, timeout=timeout)
         try:
             parsed = json.loads(data or b"null")
         except ValueError:
@@ -102,8 +104,8 @@ class Connection:
     def health(self) -> dict:
         return self._json("GET", "/api/health")
 
-    def capabilities(self) -> dict:
-        return self._json("GET", "/api/capabilities")
+    def capabilities(self, timeout: float = TIMEOUT) -> dict:
+        return self._json("GET", "/api/capabilities", timeout=timeout)
 
     def submit(self, manifest: dict) -> dict:
         return self._json("POST", "/api/jobs", manifest)
@@ -114,8 +116,8 @@ class Connection:
     def jobs(self) -> dict:
         return self._json("GET", "/api/jobs")
 
-    def cancel(self, job_id: str) -> dict:
-        return self._json("DELETE", f"/api/jobs/{job_id}")
+    def cancel(self, job_id: str, soft: bool = False) -> dict:
+        return self._json("DELETE", f"/api/jobs/{job_id}" + ("?soft=1" if soft else ""))
 
     def reorder(self, ids) -> dict:
         return self._json("PATCH", "/api/queue", {"order": list(ids)})
@@ -172,9 +174,20 @@ class Connection:
         dest = Path(dest)
         part = dest.with_name(f".{sha[:16]}.part")               # one partial file per asset, never another's
         have = part.stat().st_size if part.exists() else 0
+        tries = 0
         while True:
-            status, headers, data = self._request("GET", f"/api/assets/{sha}",
-                                                  headers={"Range": f"bytes={have}-{have + self.chunk - 1}"}, timeout=300)
+            try:
+                status, headers, data = self._request("GET", f"/api/assets/{sha}",
+                                                      headers={"Range": f"bytes={have}-{have + self.chunk - 1}"}, timeout=300)
+                if status in (502, 503, 504):
+                    raise ServerError(status, f"The server answered {status}.")
+            except ServerError as exc:
+                if exc.status not in (0, 502, 503, 504) or tries >= RETRIES:
+                    raise
+                tries += 1                                       # a busy or restarting server: what is already here is kept, the rest is asked for again
+                time.sleep(min(2.0 * tries, 10.0))
+                continue
+            tries = 0
             if status == 416:
                 if not part.exists():
                     part.touch()                                    # an empty file has no byte range to ask for

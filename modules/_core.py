@@ -12,7 +12,7 @@ leading underscore keeps it out of the module scan.
 
 import importlib
 
-NAMES = ("addons", "chain", "config", "contract", "control", "dit_hooks", "envelope_http", "fetch", "graph", "input_steer", "jobs", "latent_stats", "log", "media", "patching", "projects", "rated_dial", "registry", "relations", "run", "schema", "shortcuts", "streams", "sysinfo", "temp_files", "traits", "vae_tiles", "video_pipe", "nvidia")
+NAMES = ("addons", "config", "contract", "control", "envelope_http", "fetch", "graph", "jobs", "log", "media", "patching", "projects", "registry", "relations", "run", "schema", "shortcuts", "sysinfo", "temp_files", "traits", "video_pipe", "nvidia")
 
 
 def __getattr__(name):
@@ -30,4 +30,4 @@ def __getattr__(name):
     return module
 
 
-__all__ = ["addons", "chain", "config", "contract", "control", "dit_hooks", "envelope_http", "fetch", "graph", "input_steer", "jobs", "latent_stats", "log", "media", "patching", "projects", "rated_dial", "registry", "relations", "run", "schema", "shortcuts", "streams", "sysinfo", "temp_files", "traits", "vae_tiles", "video_pipe", "nvidia"]
+__all__ = ["addons", "config", "contract", "control", "envelope_http", "fetch", "graph", "jobs", "log", "media", "patching", "projects", "registry", "relations", "run", "schema", "shortcuts", "sysinfo", "temp_files", "traits", "video_pipe", "nvidia"]

@@ -43,6 +43,7 @@ def _plain(q, k, v) -> bool:
 
 
 _failed = set()
+WHY = {}                    # name -> why it gave way, for the run note
 
 
 def _guarded(name, fast):
@@ -54,6 +55,7 @@ def _guarded(name, fast):
             return fast(q, k, v)
         except Exception as exc:                          # noqa: BLE001 -- a kernel this card or build cannot run costs speed, not the run
             _failed.add(name)
+            WHY[name] = f"{type(exc).__name__}: {exc}"
             log.warning("%s attention failed (%s: %s); PyTorch's attention from here on", name, type(exc).__name__, exc)
             return sdpa(q, k, v)
     return run

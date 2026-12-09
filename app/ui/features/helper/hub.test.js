@@ -11,7 +11,7 @@ test("the Helper button leads the row, shows only when switched on, and leaves n
     document.body.append(host);
     let on = false;
     const heard = new Set();
-    const app = { project: { pref: () => on, setPref(k, v) { on = v; } }, on: (fn) => { heard.add(fn); return () => heard.delete(fn); }, editorSettings: [], hasModule: () => true, api: {} };
+    const app = { project: { pref: () => on, setPref(k, v) { on = v; } }, on: (fn) => { heard.add(fn); return () => heard.delete(fn); }, editorSettings: [], hasModule: () => true, api: {}, dom: { title: () => "" } };
     const later = document.createElement("button");
     later.textContent = "Later";
     host.append(later);
@@ -38,7 +38,7 @@ test("without the prompt enhancer module the feature is hidden", async () => {
     const { offer, _reset } = await import("../../shell/mounts.js");
     _reset();
     offer("timeline.status", document.createElement("div"));
-    const app = { project: {}, api: {}, editorSettings: [] };
+    const app = { project: {}, api: {}, editorSettings: [], dom: { title: () => "" } };
     const { mounted, hidden } = await loadFeatures(["x"], { load: async () => ({ default: feature }), app, has: (n) => n in app, modules: () => [] });
     assert.equal(mounted.length, 0);
     assert.equal(hidden.length, 1);

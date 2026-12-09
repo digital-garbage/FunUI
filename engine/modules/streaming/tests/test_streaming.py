@@ -1,0 +1,349 @@
+"""The chunk loop around the H3 run, with a stand-in model: what each chunk is shown, what is announced, what stopping keeps."""
+
+import contextlib
+import json
+import subprocess
+import types
+
+import pytest
+import torch
+
+from backend.jobs import Cancelled
+from engine.models.h3 import server, sampling as S, stream
+
+
+def probe(data, tmp_path):
+    f = tmp_path / "x.mp4"
+    f.write_bytes(data)
+    out = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-show_entries", "stream=codec_type,nb_read_frames", "-of", "json", str(f)],
+                         capture_output=True, text=True, check=True)
+    return {s["codec_type"]: s for s in json.loads(out.stdout)["streams"]}
+
+
+class Fake:
+    sampling = S.ModelSamplingAV()
+    audio_vae = types.SimpleNamespace(sample_rate=32000)
+    seen = []
+
+    def __init__(self, files, dtype, weights="stored", device=None):
+        self.weights_note = ""
+
+    def parts(self):
+        return {}
+
+    def encode(self, prompt, precision="fp32", images=(), **kw):
+        return "enc:" + prompt
+
+    def denoise(self, cond, shapes, seed, sigmas, stepper, hooks, device, wrap=None, state=None, run_hooks=None, keyframes=None, **kw):
+        Fake.seen.append({"cond": cond, "shapes": [tuple(s) for s in shapes], "seed": seed, "refs": kw.get("refs"), "blocks": [(k["index"], k["latent"].shape[2], k.get("audio_latent") is not None) for k in (keyframes or []) if k.get("latent") is not None],
+                     "tails": [k["audio_latent"].shape[-1] for k in (keyframes or []) if k.get("latent") is None]})
+        g = torch.Generator().manual_seed(seed)
+        return torch.randn(shapes[0], generator=g), torch.randn(shapes[1], generator=g)
+
+    def decode_video(self, z, decoder=None, pixels=None):
+        return torch.rand(4 * z.shape[2] - 3 * -(-z.shape[2] // 5), 32, 48, 3)
+
+    def decode_sound(self, audio):
+        return torch.zeros(2, audio.shape[-1] * 800)
+
+
+def setup(monkeypatch, cancel_after=None, extra=None):
+    Fake.seen = []
+    pushed, saved = [], []
+    ran = {"steps": 0}
+
+    class Ctx:
+        device, dtype, job_id = torch.device("cpu"), torch.float32, "j"
+        cache = types.SimpleNamespace(get=lambda k: None, add=lambda k, m, p, stream=None: {"h3.text": "t", "h3.dit": "d", "h3.vae": "v", "h3.audio": "a"})
+        memory = types.SimpleNamespace(use=lambda n, working_bytes=None: contextlib.nullcontext(), release=lambda n: None)
+        model_file = staticmethod(lambda sha: sha)
+        progress = staticmethod(lambda d, t, stage="sample": None)
+        note = staticmethod(lambda source, text: saved.append(("note", f"{source}: {text}")))
+
+        def __init__(self):
+            from backend.hooks import RunHooks
+            self.hooks = RunHooks()
+
+        def check_cancel(self):
+            if cancel_after is not None and len(Fake.seen) >= cancel_after:
+                raise Cancelled()
+
+        def save(self, data, kind):
+            saved.append((kind, data))
+            return kind
+
+        def partial(self, data, kind, frames, total, part=False):
+            pushed.append((frames, total, data))
+            return "sha"
+
+        def join(self, station, values=None, **kw):
+            saved.append(("station", station))
+            if station == "sample":
+                values.update(extra or {"streaming": {"history": 2, "anchor": True, "every": 1}})
+
+    monkeypatch.setattr(server, "H3", Fake)
+    return Ctx, pushed, saved
+
+
+def manifest(length=40):
+    files = {p: {"name": p, "sha256": "0" * 64} for p in ("denoiser", "text_encoder", "video_vae", "audio_vae")}
+    return {"model": {"files": files}, "inputs": {"prompt": "p"}, "seed": 5, "sampling": {"steps": 2}, "size": {"width": 96, "height": 64, "length": length, "fps": 24}}
+
+
+def test_each_chunk_sees_the_last_finished_ones_and_the_video_is_announced_as_it_grows(monkeypatch, tmp_path):
+    Ctx, pushed, saved = setup(monkeypatch)
+    out = server.run(manifest(40), Ctx())
+    assert out == {"video": ["video/mp4"]}
+    assert [s["shapes"][0] for s in Fake.seen] == [(1, 24, 5, 4, 6)] * 3
+    assert [s["shapes"][1][-1] for s in Fake.seen] == stream.audio_lengths(3) and sum(stream.audio_lengths(3)) == round(51 * 5 / 3)
+    assert Fake.seen[0]["blocks"] == []
+    assert Fake.seen[1]["blocks"] == [(-17, 5, True)]
+    assert Fake.seen[2]["blocks"] == [(-34, 5, True), (-17, 5, True)]           # the nearest chunk last
+    assert len({s["seed"] for s in Fake.seen}) == 3
+    assert [(f, t) for f, t, _ in pushed] == [(17, 51), (34, 51), (51, 51)]
+    final = [d for k, d in saved if k == "video/mp4"][0]
+    got = probe(final, tmp_path)
+    assert int(got["video"]["nb_read_frames"]) == 51 and "audio" in got
+
+
+def test_the_first_frame_stays_in_view_once_the_first_chunk_is_out_of_it(monkeypatch):
+    Ctx, pushed, saved = setup(monkeypatch, extra={"streaming": {"history": 1, "anchor": True, "every": 3}})
+    server.run(manifest(85), Ctx())
+    assert len(Fake.seen) == 5
+    assert Fake.seen[1]["blocks"] == [(-17, 5, True)]                           # chunk 0 is still in view: no anchor needed yet
+    assert Fake.seen[2]["blocks"] == [(-34, 1, False), (-17, 5, True)]          # chunk 0 just went out of view: its first latent frame stays
+    assert Fake.seen[3]["blocks"] == [(-51, 1, False), (-17, 5, True)]          # the anchor is one latent frame, with no sound
+    assert [f for f, _, _ in pushed] == [51, 85]                                # every 3 chunks, and at the end
+
+
+def test_stop_keeps_what_is_finished(monkeypatch, tmp_path):
+    Ctx, pushed, saved = setup(monkeypatch, cancel_after=3)          # the third chunk is stopped right after its steps: dropped, nothing after the steps runs for it
+    out = server.run(manifest(85), Ctx())
+    assert out == {"video": ["video/mp4"]} and len(Fake.seen) == 3
+    final = [d for k, d in saved if k == "video/mp4"][0]
+    assert int(probe(final, tmp_path)["video"]["nb_read_frames"]) == 34
+    assert any(k == "note" and "stopped after 2 of 5 chunks" in d for k, d in saved)
+
+
+def test_stop_before_any_chunk_is_a_plain_cancel(monkeypatch):
+    Ctx, pushed, saved = setup(monkeypatch, cancel_after=0)
+    with pytest.raises(Cancelled):
+        server.run(manifest(40), Ctx())
+
+
+def test_the_real_model_reads_the_history_blocks_and_their_sound():
+    from backend.hooks import RunHooks
+    from backend.sampling import steppers
+    from engine.models.h3.text_encoder import H3Conditioning
+    from engine.modules.block_map.tests.test_block_map import tiny_h3
+    model = tiny_h3(blocks=2)
+    cond = H3Conditioning(torch.randn(1, 4, 48, generator=torch.Generator().manual_seed(1)), torch.tensor([1, 1, 1, 1]))
+    shapes = [torch.Size([1, 8, 5, 6, 6]), torch.Size([1, 6, 2, 28])]
+    sigmas = torch.linspace(1.0, 0.0, 4)
+
+    def chunk(keyframes):
+        hooks = RunHooks()
+        hooks.state.steps = 3
+        return model.denoise(cond, shapes, 3, sigmas, steppers.STEPPERS["euler"], hooks.stepper(), torch.device("cpu"), wrap=hooks.wrap,
+                             state=hooks.state, run_hooks=hooks, keyframes=keyframes)
+
+    v0, a0 = chunk([])
+    assert v0.shape == shapes[0] and a0.shape == shapes[1] and torch.isfinite(v0).all()
+    past = {"index": -17, "latent": v0, "audio_latent": a0}
+    v1, a1 = chunk([past])
+    assert v1.shape == shapes[0] and torch.isfinite(v1).all() and torch.isfinite(a1).all()
+    assert not torch.allclose(v1, v0), "the past chunk must change what the next one is"
+    silent = chunk([{"index": -17, "latent": v0}])[0]
+    assert not torch.allclose(v1, silent), "its sound is read too"
+    far = chunk([{**past, "index": -170}])[0]
+    assert not torch.allclose(v1, far), "where the past sits on the timeline matters"
+
+
+def test_a_streamed_clip_goes_through_post_and_save_like_any_other(monkeypatch):
+    Ctx, pushed, saved = setup(monkeypatch)
+    server.run(manifest(40), Ctx())
+    stations = [v for k, v in saved if k == "station"]
+    assert stations[-2:] == ["post", "save"] and stations.index("post") > stations.index("decode")
+
+
+class Control:
+    def __init__(self, soft_after=None, hard_after=None, seen=None):
+        import threading
+        self.cancel, self.soft, self.soft_ok = threading.Event(), threading.Event(), False
+        self.soft_after, self.hard_after = soft_after, hard_after
+
+
+def test_a_soft_stop_keeps_the_finished_chunks_and_a_hard_stop_keeps_nothing(monkeypatch, tmp_path):
+    for level in ("soft", "hard"):
+        Ctx, pushed, saved = setup(monkeypatch)
+        ctx = Ctx()
+        ctx.control = Control()
+        real = Fake.denoise
+
+        def denoise(self, *a, _real=real, _ctx=ctx, _level=level, **kw):
+            if len(Fake.seen) == 1:                                   # the second chunk is asked for: Stop lands now
+                (_ctx.control.soft if _level == "soft" else _ctx.control.cancel).set()
+            return _real(self, *a, **kw)
+        monkeypatch.setattr(Fake, "denoise", denoise)
+
+        def check():
+            ctx.control.cancel.is_set() and (_ for _ in ()).throw(Cancelled())
+        ctx.check_cancel = check
+        if level == "soft":
+            out = server.run(manifest(51), ctx)
+            assert out == {"video": ["video/mp4"]} and ctx.control.soft_ok
+        else:
+            with pytest.raises(Cancelled):
+                server.run(manifest(51), ctx)
+            assert not [1 for k, _ in saved if k == "video/mp4"]
+        monkeypatch.setattr(Fake, "denoise", real)
+
+
+def test_timed_prompts_reach_the_chunks_that_start_after_them(monkeypatch):
+    Ctx, pushed, saved = setup(monkeypatch, extra={"streaming": {"history": 2, "anchor": True, "every": 1, "timed": [(0.8, "later"), (1.5, "last")]}})
+    server.run(manifest(85), Ctx())
+    assert [s["cond"] for s in Fake.seen] == ["enc:p", "enc:p", "enc:later", "enc:last", "enc:last"], Fake.seen
+    assert [n for k, n in saved if k == "note" and "the prompt is" in n] == ["Streaming: from 0.8 s the prompt is: later", "Streaming: from 1.5 s the prompt is: last"]
+
+
+def test_timed_prompts_are_read_and_checked():
+    assert stream.parse_timed("30: b\n1:30: c\n\n5s: a") == [(5.0, "a"), (30.0, "b"), (90.0, "c")]
+    with pytest.raises(ValueError, match="line 2"):
+        stream.parse_timed("30: b\nnonsense")
+    assert [stream.prompt_at([(5.0, "a"), (30.0, "b")], t) for t in (0, 4.9, 5, 29.9, 30, 99)] == [-1, -1, 0, 0, 1, 1]
+
+
+def test_with_the_cache_each_chunk_leaves_the_history_out_and_one_commit_follows_each_finished_chunk(monkeypatch):
+    from engine.models.h3.spark.cache import HistoryCache
+    cache = HistoryCache()
+    cache.blocks[0] = (torch.zeros(1, 1, 1, 1), torch.zeros(1, 1, 1, 1))
+    Ctx, pushed, saved = setup(monkeypatch, extra={"streaming": {"history": 2, "anchor": True, "every": 1, "cache": cache}})
+    server.run(manifest(40), Ctx())
+    steps = [s["blocks"] for s in Fake.seen]
+    # chunk 0, commit for chunk 1, chunk 1, commit for chunk 2, chunk 2
+    assert steps == [[], [(-17, 5, True)], [], [(-34, 5, True), (-17, 5, True)], []]
+    assert not cache.blocks and not cache.live and not cache.capturing, "the cache is emptied when the run ends"
+    assert any("a chunk on average" in n for k, n in saved if k == "note")
+
+
+def test_continue_wording_leads_every_chunk_after_the_first(monkeypatch):
+    Ctx, pushed, saved = setup(monkeypatch, extra={"streaming": {"history": 2, "anchor": True, "every": 1, "continue_wording": True, "timed": [(1.5, "last")]}})
+    server.run(manifest(85), Ctx())
+    lead = stream.CONTINUES
+    assert [s["cond"] for s in Fake.seen] == ["enc:p", "enc:" + lead + "p", "enc:" + lead + "p", "enc:" + lead + "last", "enc:" + lead + "last"]
+
+
+def test_the_growing_video_decodes_each_chunks_sound_once_with_the_chunk_before_as_context():
+    from engine.models.h3 import stream
+    calls = []
+
+    class M:
+        def decode_sound(self, audio):
+            calls.append(audio.shape[-1])
+            return torch.arange(audio.shape[-1] * 800, dtype=torch.float32).expand(2, -1)
+
+    first = stream.window_sound(M(), None, torch.zeros(1, 32, 2, 21))
+    second = stream.window_sound(M(), torch.zeros(1, 32, 2, 21), torch.zeros(1, 32, 2, 22))
+    assert calls == [21, 43] and first.shape[-1] == 21 * 800 and second.shape[-1] == 22 * 800
+    assert second[0, 0] == 21 * 800                     # the tail: the chunk's own share of the window
+
+
+def test_the_chunk_length_setting_changes_the_latent_frames_and_the_pixel_stride(monkeypatch):
+    Ctx, pushed, saved = setup(monkeypatch, extra={"streaming": {"history": 1, "anchor": False, "every": 1, "chunk": 3}})
+    server.run(manifest(36), Ctx())
+    assert stream.chunk_frames(3) == 9 and stream.chunk_frames(5) == 17
+    assert [stream.chunk_frames(n) for n in (8, 10, 32, 37)] == [26, 34, 107, 124], "a block of 5 latent frames is 17 frames, whatever the chunk length"
+    assert [s["shapes"][0] for s in Fake.seen] == [(1, 24, 3, 4, 6)] * 4
+    assert Fake.seen[1]["blocks"] == [(-9, 3, True)]
+    assert [(f, t) for f, t, _ in pushed] == [(9, 36), (18, 36), (27, 36), (36, 36)]
+
+
+def test_each_chunk_is_decoded_alone_unless_the_seam_is_decoded_jointly(monkeypatch):
+    sizes = []
+    real = Fake.decode_video
+    Fake.decode_video = lambda self, z, decoder=None, pixels=None: (sizes.append(z.shape[2]), real(self, z))[1]
+    try:
+        Ctx, pushed, saved = setup(monkeypatch)
+        server.run(manifest(40), Ctx())
+        assert sizes == [5, 5, 5]
+        sizes.clear()
+        Ctx, pushed, saved = setup(monkeypatch, extra={"streaming": {"history": 2, "anchor": True, "every": 1, "seam": "joint"}})
+        server.run(manifest(40), Ctx())
+        assert sizes == [5, 10, 10]
+    finally:
+        Fake.decode_video = real
+
+
+
+def test_the_sound_in_view_is_all_the_tail_or_nothing():
+    done = [{"video": torch.zeros(1, 24, 5, 4, 6), "audio": torch.randn(1, 32, 2, 28)} for _ in range(2)]
+    blocks = lambda sound: stream.history_blocks(done, 2, 2, False, 17, sound)
+    assert [(b["index"], "audio_latent" in b) for b in blocks("all")] == [(-34, True), (-17, True)]
+    assert [(b["index"], "audio_latent" in b) for b in blocks("none")] == [(-34, False), (-17, False)]
+    tail = blocks("tail")
+    assert [("latent" in b, "audio_latent" in b) for b in tail] == [(True, False), (True, False), (False, True)]
+    assert tail[-1]["audio_latent"].shape[-1] == stream.SOUND_TAIL and torch.equal(tail[-1]["audio_latent"], done[1]["audio"][..., -stream.SOUND_TAIL:])
+    assert abs(tail[-1]["index"] * stream.FRAME_RESCALE - (-17 * stream.FRAME_RESCALE + 28 - stream.SOUND_TAIL)) < 1e-9
+
+
+def test_by_default_every_chunk_reads_only_the_jobs_own_prompt_and_the_timed_lines(monkeypatch):
+    Ctx, pushed, saved = setup(monkeypatch, extra={"streaming": {"history": 2, "anchor": True, "every": 1, "timed": [(0.5, "later")]}})
+    server.run(manifest(60), Ctx())
+    assert [s["cond"] for s in Fake.seen][0] != "enc:later" and all(not str(s["cond"]).startswith("enc:The video continues") for s in Fake.seen)
+    assert [s["cond"] for s in Fake.seen] == ["enc:p", "enc:later", "enc:later", "enc:later"]
+
+
+def test_the_start_picture_of_past_chunks_can_be_left_out_and_the_rest_keeps_its_place():
+    from engine.models.h3 import dit
+    done = [{"video": torch.zeros(1, 24, 5, 4, 6), "audio": torch.zeros(1, 32, 2, 28)}]
+    cut = stream.history_blocks(done, 1, 1, False, 17, "all", first=False)
+    assert [(b["index"], b.get("latent", torch.zeros(1, 1, 0)).shape[2], "audio_latent" in b, b.get("phase", 0)) for b in cut] == [(-16, 4, False, 1), (-17, 0, True, 0)]
+    whole = dit._video_t_grid(5, 0.0)
+    assert torch.equal(dit._video_t_grid(4, 0.0 + float(whole[1]), 1), whole[1:]), "the four latent frames start where they did in the whole chunk"
+
+
+def test_with_no_post_or_save_module_the_run_ends_with_its_parts_for_the_app_to_join(monkeypatch, tmp_path):
+    Ctx, pushed, saved = setup(monkeypatch)
+    c = Ctx()
+    c.stations = types.SimpleNamespace(has=lambda *names: False)
+    out = server.run(manifest(40), c)
+    assert out == {"video_parts": ["sha"] * 3} and not [v for k, v in saved if k == "station" and v == "post"]
+    assert [f for f, _t, _d in pushed] == [17, 34, 51]
+    listing = tmp_path / "list.txt"
+    names = []
+    for k, (_f, _t, data) in enumerate(pushed):
+        (tmp_path / f"p{k}.mp4").write_bytes(data)
+        names.append(f"file 'p{k}.mp4'\n")
+    listing.write_text("".join(names))
+    joined = tmp_path / "all.mp4"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(joined)], check=True)
+    got = probe(joined.read_bytes(), tmp_path)
+    assert int(got["video"]["nb_read_frames"]) == 51 and "audio" in got
+    Ctx, pushed, saved = setup(monkeypatch)
+    c = Ctx()
+    c.stations = types.SimpleNamespace(has=lambda *names: True)
+    assert server.run(manifest(40), c) == {"video": ["video/mp4"]}, "a module at post or save works on the pictures: the old finish"
+
+
+def test_the_parts_the_backend_sends_are_each_playable_and_join_to_the_whole_clip(tmp_path):
+    from engine.models.h3 import live, server as h3
+    import wave
+    import io
+    video = live.LiveVideo(24, "j")
+    try:
+        def wav(frames):
+            buf = io.BytesIO()
+            with wave.open(buf, "wb") as w:
+                w.setnchannels(2), w.setsampwidth(2), w.setframerate(32000)
+                w.writeframes(b"\x00\x00" * 2 * int(32000 * frames / 24))
+            return buf.getvalue()
+        for _ in range(3):
+            video.add(torch.rand(17, 32, 48, 3), wav(17))
+        first = video.part()
+        video.add(torch.rand(17, 32, 48, 3), wav(17))
+        second = video.part()
+        assert video.part() == b"" and video.sent == 4
+        a, b = probe(first, tmp_path), probe(second, tmp_path)
+        assert int(a["video"]["nb_read_frames"]) == 51 and "audio" in a and int(b["video"]["nb_read_frames"]) == 17 and "audio" in b
+    finally:
+        video.close()

@@ -23,11 +23,11 @@ test("editing a scene's words keeps the scene (its id, so its render and anchor)
   assert.deepEqual(texts(p), ["a:one!", "b:two", "v:", "c:three"]);
 });
 
-test("a dropped part removes its scene (a rendered one leaves a ghost); the video clip stays", () => {
+test("a dropped part removes its scene and leaves no ghost", () => {
   const p = proj(); p.scene_renders.b = { media: { filename: "b.mp4" } };
   assert.equal(applyStory(p, ["one", "three"]), true);
   assert.deepEqual(texts(p), ["a:one", "v:", "c:three"]);
-  assert.deepEqual(p.scene_ghosts.map((g) => g.id), ["b"]);
+  assert.deepEqual(p.scene_ghosts || [], []);
 });
 
 test("a part nothing owns becomes a new scene at the end of the story", () => {

@@ -164,13 +164,45 @@ def plan(items, frame_count: int, width: int, height: int, mode: str = "match", 
     return {"items": presented, "blocks": blocks}
 
 
+def shrink_blocks(blocks, ratio: float):
+    """The picture blocks of a plan at `ratio` of their size per side (to the canvas multiple), for a first stage on a smaller picture; clips and sounds
+    are left out. -> [block] in the same order as the pictures."""
+    out = []
+    for b in blocks:
+        if b["kind"] != "image":
+            continue
+        h, w = b["frames"].shape[1], b["frames"].shape[2]
+        nw, nh = (max(CANVAS_MULTIPLE, round(w * ratio / CANVAS_MULTIPLE) * CANVAS_MULTIPLE),
+                  max(CANVAS_MULTIPLE, round(h * ratio / CANVAS_MULTIPLE) * CANVAS_MULTIPLE))
+        out.append({"kind": "image", "frames": resize(b["frames"], nw, nh), "latent_h": nh // 16, "latent_w": nw // 16})
+    return out
+
+
+def _mask(block, z):
+    """The block's codec-pruning mask (a finished mask or a future of one) as bool [token frames, rows, columns], checked against the latent `z`; None when it has none."""
+    keep = block.get("keep")
+    if keep is None:
+        return None
+    if hasattr(keep, "result"):
+        keep = keep.result()
+    want = (z.shape[2], z.shape[3] // 2, z.shape[4] // 2)
+    if tuple(keep.shape) != want:
+        raise ValueError(f"the codec pruning mask of a reference is {tuple(keep.shape)} tokens, its latent is {want}")
+    return keep
+
+
 def encode_blocks(blocks, encode_video, encode_audio) -> List[dict]:
-    """The DiT's reference blocks. encode_video([N,H,W,3]) -> latent [1,24,T,h,w]; encode_audio([1,2,L]) -> latent [1,32,2,T]; either may be None."""
+    """The DiT's reference blocks. encode_video([N,H,W,3]) -> latent [1,24,T,h,w]; encode_audio([1,2,L]) -> latent [1,32,2,T]; either may be None.
+    A block with a "keep" (a codec pruning mask, or a future of one) gives its block the same "keep"."""
     out = []
     for b in blocks:
         if b["kind"] == "image":
             if encode_video is not None:
-                out.append({"kind": "image", "latent_h": b["latent_h"], "latent_w": b["latent_w"], "latent": encode_video(b["frames"])})
+                z = encode_video(b["frames"])
+                made = {"kind": "image", "latent_h": b["latent_h"], "latent_w": b["latent_w"], "latent": z}
+                if _mask(b, z) is not None:
+                    made["keep"] = _mask(b, z)
+                out.append(made)
         elif b["kind"] == "video":
             if encode_video is None:
                 continue
@@ -179,8 +211,11 @@ def encode_blocks(blocks, encode_video, encode_audio) -> List[dict]:
             if b.get("sound") is not None and encode_audio is not None:
                 audio = encode_audio(b["sound"])
                 rt = audio.shape[-1]
-            out.append({"kind": "video_audio" if rt else "video", "latent_t": z.shape[2], "latent_h": b["latent_h"], "latent_w": b["latent_w"],
-                        "ref_audio_t": rt, "latent": z, "audio_latent": audio})
+            made = {"kind": "video_audio" if rt else "video", "latent_t": z.shape[2], "latent_h": b["latent_h"], "latent_w": b["latent_w"],
+                    "ref_audio_t": rt, "latent": z, "audio_latent": audio}
+            if _mask(b, z) is not None:
+                made["keep"] = _mask(b, z)
+            out.append(made)
         elif encode_audio is not None:
             audio = encode_audio(b["sound"])
             out.append({"kind": "audio", "ref_audio_t": audio.shape[-1], "audio_latent": audio})

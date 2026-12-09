@@ -21,7 +21,7 @@ SWITCH = "enabled"
 
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Camera move (Experimental)",
-                "hint": "Deforum-like motion. Please do not use if you don't need this effect."},
+                "hint": "Deforum-like motion: the running picture is panned and zoomed from the chosen step on. Not applied with a start picture or keyframes, or with samplers that call the model twice per step (use euler-style sampling)."},
     "pan_x": {"type": "float", "default": 0.0, "min": -1.0, "max": 1.0, "step": 0.05, "label": "Pan left / right", "ui": "slider",
               "hint": "Share of the frame the camera travels over the clip. Positive = right.", "when": {"enabled": True}},
     "pan_y": {"type": "float", "default": 0.0, "min": -1.0, "max": 1.0, "step": 0.05, "label": "Pan up / down", "ui": "slider",

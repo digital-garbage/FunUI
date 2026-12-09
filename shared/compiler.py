@@ -128,7 +128,7 @@ def _choose(project: dict, modules: Sequence[ModuleDecl], model: ModelDecl, serv
         if problems:
             plan.refusals.extend(problems)
             continue
-        files = [k for k, spec in decl.settings.items() if spec["type"] == "model" and _applies(spec, values)]
+        files = [k for k, spec in decl.settings.items() if spec["type"] == "model" and not spec.get("optional") and _applies(spec, values)]
         if files and not any(values.get(k) for k in files):
             plan.inactive.append((decl.id, "no file picked"))       # a module that applies files has nothing to read
             continue

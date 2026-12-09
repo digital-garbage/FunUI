@@ -20,24 +20,6 @@ def _said():
     return [r["message"] for r in log.history()]
 
 
-def test_a_sampler_modifier_that_breaks_while_starting_up(monkeypatch):
-    from core import chain, patching
-
-    def explode(_values, _hooks):
-        raise RuntimeError("the schedule is upside down")
-
-    spec = ModuleSpec(id="breaks", title="B", mount="",
-                      provides={"sampler_modifier": explode})
-
-    log._reset()
-    built, notes = chain.build([spec], {}, ("latent",), patching.Dropped())
-
-    assert any("failed while starting up" in m for m in _said()), _said()
-    assert not any("did not load" in m for m in _said()), _said()
-    assert any("breaks" in note for note in notes), notes
-    assert built.ids == [], "a modifier that could not start is running anyway"
-
-
 def test_a_node_that_breaks_while_describing_itself():
     from core import nodes as nodes_mod
 

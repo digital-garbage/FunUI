@@ -227,6 +227,20 @@ class MediaSync:
                 return False
             time.sleep(0.05)
 
+    def progress(self) -> dict:
+        """The line as a whole: {files, bytes, total, name} for what is still going up (nothing when it is empty). `total` is the size of the
+        batch since the line was last empty, so a bar can show a share."""
+        with self._lock:
+            todo = [e for e in self.entries.values() if e.where == LOCAL and e.path is not None and not e.error]
+            failed = sum(1 for e in self.entries.values() if e.where == LOCAL and e.error)
+            left = sum(max(0, e.size - e.sent) for e in todo)
+            if not todo:
+                self._batch = 0
+            self._batch = max(getattr(self, "_batch", 0), left)
+            first = self.entries.get(self.line[0]) if self.line else None
+            return {"files": len(todo), "bytes": left, "total": self._batch, "failed": failed,
+                    "name": first.path.name if first is not None and first.path is not None and first.where == LOCAL else ""}
+
     def listing(self) -> List[dict]:
         with self._lock:
             return [e.to_public() for e in self.entries.values()]

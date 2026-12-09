@@ -42,6 +42,19 @@ def _nvidia_gpu() -> bool:
         return False
 
 
+_CODEC_WHEEL = "https://github.com/Kiteretsu77/CodecOPSD/releases/download/v0.1.0/codecopsd_codec-0.1.0-cp310-abi3-linux_"
+
+
+def _codec_requires() -> tuple:
+    arch = "aarch64" if platform.machine().lower() in ("aarch64", "arm64") else "x86_64"
+    return ("imageio-ffmpeg==0.7.0", f"codecopsd-codec @ {_CODEC_WHEEL}{arch}.whl")
+
+
+def _codec_machine() -> bool:
+    """CodecOPSD's reader is a prebuilt Linux wheel for x86-64 and arm64."""
+    return sys.platform == "linux" and platform.machine().lower() in ("x86_64", "amd64", "aarch64", "arm64")
+
+
 ADDONS = (
     {"id": "nvidia_vsr", "title": "NVIDIA RTX Super Resolution",
      "hint": "Native upscaling for images and videos. Installs NVIDIA's own package, under its licence.",
@@ -52,6 +65,9 @@ ADDONS = (
     {"id": "camera", "title": "Automatic camera and focus",
      "hint": "Lets Shot camera aim camera moves, cuts, transitions and focus at the right things in your prompts, using spaCy.",
      "requires": ("spacy>=3.8,<3.9", PRESHED_PIN, _SPACY_MODEL), "modules": ("spacy", "en_core_web_sm"), "offered": lambda: True},
+    {"id": "codec_pruning", "title": "Codec pruning",
+     "hint": "Lets references reach the model with their static and flat tokens left out. Installs CodecOPSD's codec reader (research licence) and its x264 build.",
+     "requires": _codec_requires(), "modules": ("imageio_ffmpeg", "codecopsd_codec"), "offered": _codec_machine},
     {"id": "lora_training", "title": "LoRA training",
      "hint": "Train your own LoRA from your media and rated results. Installs onnxruntime for automatic tagging.",
      "requires": ("onnxruntime>=1.17",), "modules": ("onnxruntime",), "offered": lambda: True},

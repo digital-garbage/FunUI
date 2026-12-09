@@ -124,6 +124,7 @@ class Part:
     working_bytes: int = 0           # room the part needs for its own work (activations), beyond its weights
     streamer: object = None          # set while the part runs with some blocks streamed
     home_tensors: dict = None        # the tensors as they sit at home, pointed back to on the way out
+    settled: bool = False            # the card is this part's home: it has no copy in host memory and leaves only when something else needs the room
 
 
 @dataclass
@@ -162,11 +163,51 @@ class Memory:
         self.device = resolve_device(device)
         self.home = resolve_device(home)
         self.reserve = reserve_bytes
+        self.settle_headroom: Optional[int] = None              # set by the server: card room left for the work of other parts when one settles
         self.parts: Dict[str, Part] = {}
         self.report = Report()
         self._lock = threading.RLock()
+        self.killers = []                        # callables that end whatever holds card memory outside the parts (the enhancer's server), busy or not: asked after an out-of-memory
+        self.yielders = []                       # callables that give back card memory held outside the parts (the enhancer's model); each returns whether it freed anything
 
     # --- parts ----------------------------------------------------------------------------------
+
+    def add_yielder(self, fn) -> None:
+        """`fn()` frees card memory this manager does not own, if it can do so right now (not while it is busy). Asked when a part would otherwise not fit."""
+        self.yielders.append(fn)
+
+    def add_killer(self, fn) -> None:
+        """`fn()` ends the holder even if it is busy, and returns whether it freed anything. Used only after an out-of-memory."""
+        self.killers.append(fn)
+
+    def kill(self) -> bool:
+        """The first step after an out-of-memory: end the enhancer (the cheapest big memory to give back), then free the cache."""
+        freed = False
+        for fn in list(self.killers):
+            try:
+                freed = bool(fn()) or freed
+            except Exception:                    # noqa: BLE001
+                continue
+        if self.device.type == "cuda":
+            torch.cuda.empty_cache()
+        return freed
+
+    def _yield(self) -> bool:
+        freed = False
+        for fn in list(self.yielders):
+            try:
+                freed = bool(fn()) or freed
+            except Exception:                    # noqa: BLE001 -- a holder that cannot let go does not stop the others
+                continue
+        if freed and self.device.type == "cuda":
+            torch.cuda.empty_cache()
+        return freed
+
+    def _room_for(self, needed: int, keep: str = "") -> None:
+        """After the parts have gone home, whoever else holds the card gives way when `needed` still does not fit."""
+        free = self.free_bytes(self.device)
+        if free is not None and free - needed < self.reserve and self.yielders:
+            self._yield()
 
     def register(self, name: str, module: torch.nn.Module, stream: str = "", working_bytes: int = 0) -> Part:
         with self._lock:
@@ -210,6 +251,7 @@ class Memory:
                     self._send_home(part)                # re-plan with the new working room
                 part.working_bytes = working_bytes
             self._bring(part)
+            self._room_for(part.working_bytes, part.name)          # the weights are in: the working room for this use must fit too
             part.users += 1
         try:
             yield part.module
@@ -218,6 +260,9 @@ class Memory:
                 part.users -= 1
                 part.last_used = time.monotonic()
                 self._note_peak()
+                if not part.users and part.on_device and not part.settled and part.streamer is None and self.settle_headroom is not None \
+                        and self.can_settle(part.name, part.bytes, self.settle_headroom, part.working_bytes):
+                    self.settle(part.name)                 # it fits on the card beside the others: no host copy is kept
 
     def release(self, name: str) -> None:
         """Send a part home now (for example the denoiser before a large decode)."""
@@ -249,6 +294,7 @@ class Memory:
             return
         start = time.perf_counter()
         self._make_room(part.bytes + part.working_bytes, keep=part.name)
+        self._room_for(part.bytes + part.working_bytes, part.name)
         free = self.free_bytes(self.device)
         if part.stream and free is not None and free - self.reserve < part.bytes + part.working_bytes:
             self._bring_partial(part, free)
@@ -264,6 +310,11 @@ class Memory:
         except torch.OutOfMemoryError:
             _move(part.module, part.home)
             self.release_all(keep=(part.name,))
+            for other in list(self.parts.values()):
+                if other.settled and not other.users and other.name != part.name:
+                    self.unsettle(other)
+            self.kill()
+            self._yield()
             if self.device.type == "cuda":
                 torch.cuda.empty_cache()
             try:
@@ -299,14 +350,68 @@ class Memory:
             raise OutOfMemory(f"The {part.name} ran out of room on {self.device} while loading.") from None
         self.report.streamed.append(f"{part.name}: {len(blocks) - len(resident)} of {len(blocks)} blocks visit in turns")
 
+    def can_settle(self, name: str, need_bytes: int, headroom_bytes: int = 0, working_bytes: int = 0) -> bool:
+        """Whether the card can be this part's home: its finished size, its working room and `headroom_bytes` for the other parts' work fit
+        on the whole card beside what other parts keep there. Only a CUDA card is home to a part."""
+        with self._lock:
+            part = self.parts[name]
+            if self.device.type != "cuda" or part.users or part.streamer is not None:
+                return False
+            try:
+                total = int(self._total_bytes(self.device))
+            except Exception:                    # noqa: BLE001 -- the size of the card unknown: not settled
+                return False
+            kept = sum(p.bytes for p in self.parts.values() if p is not part and p.on_device and not p.users and not p.settled)      # a settled part gives way when the room is needed
+            return need_bytes + max(part.working_bytes, working_bytes) + headroom_bytes + self.reserve + kept <= total
+
+    def settle(self, name: str) -> None:
+        """The card becomes the part's home: everything moves over and no host copy stays. `_make_room` gives it back to the host only when
+        another part needs the room."""
+        with self._lock:
+            part = self.parts[name]
+            _move(part.module, self.device)
+            part.home, part.on_device, part.settled = self.device, True, True
+            part.home_tensors, part.bytes = _home_copies(part.module), size_of(part.module)
+            if self.device.type == "cuda":
+                torch.cuda.empty_cache()
+
+    def unsettle(self, part: Part) -> None:
+        """A settled part goes back to the host, so the card has the room."""
+        _move(part.module, self.home)
+        for m in part.module.modules():
+            m.__dict__.pop("store_on", None)               # a layer rebuilt from now on is kept in the host again
+        part.home, part.on_device, part.settled = self.home, False, False
+        part.home_tensors = _home_copies(part.module)
+        if self.device.type == "cuda":
+            torch.cuda.empty_cache()
+
+    def room_for_outside(self, needed: int) -> None:
+        """Someone outside the manager (a clip tool) needs `needed` bytes of the card: settled parts go back to the host, least recently used first,
+        only while the room is still short."""
+        free = self.free_bytes(self.device)
+        if free is None:
+            return
+        for part in sorted((p for p in self.parts.values() if p.settled and not p.users), key=lambda p: p.last_used):
+            if free - self.reserve >= needed:
+                break
+            self.unsettle(part)
+            free = self.free_bytes(self.device)
+
+    def _total_bytes(self, device: torch.device) -> int:
+        return torch.cuda.get_device_properties(device).total_memory
+
     def _make_room(self, needed: int, keep: str) -> None:
         free = self.free_bytes(self.device)
         if free is None:
             return
         for victim in sorted((p for p in self.parts.values() if p.on_device and not p.users and p.name != keep),
-                             key=lambda p: p.last_used):
+                             key=lambda p: (p.settled, p.last_used)):
             if free - needed >= self.reserve:
                 break
+            if victim.settled:
+                self.unsettle(victim)
+                free = self.free_bytes(self.device)
+                continue
             self._send_home(victim)
             if self.device.type == "cuda":
                 torch.cuda.empty_cache()

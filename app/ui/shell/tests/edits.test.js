@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addScene, removeScene, removeFromPlan, restoreToPlan, reorder, resize, trimLeft, slip, split, nudge } from "../edits.js";
+import { addScene, removeScene, removeFromPlan, restoreToPlan, reorder, resize, trimLeft, slip, split, nudge, dropEmptyGhosts } from "../edits.js";
 import { seconds, segments } from "../scenes.js";
 
 const mk = (extra = {}) => ({
@@ -15,13 +15,14 @@ test("a new scene goes on the end, empty", () => {
   assert.deepEqual([p.scenes.length, sc.text, sc.source.type], [3, "", "carry"]);
 });
 
-test("removing a scene with a render leaves a ghost where it was; one without just goes", () => {
+test("removing a scene leaves nothing behind: no clip, no render, no ghost", () => {
   const p = mk({ scene_renders: { b: { media: { filename: "x.mp4" }, inSec: 2 } } });
   removeScene(p, "b");
   assert.deepEqual(p.scenes.map((s) => s.id), ["a"]);
-  assert.deepEqual([p.scene_ghosts[0].id, p.scene_ghosts[0].afterSceneId, p.scene_ghosts[0].inSec], ["b", "a", 2]);
+  assert.deepEqual(p.scene_ghosts, []);
+  assert.equal(p.scene_renders.b, undefined);
   removeScene(p, "a");
-  assert.equal(p.scene_ghosts.length, 1, "a scene that never rendered leaves nothing");
+  assert.deepEqual(p.scene_ghosts, []);
 });
 
 test("removing the root of a cut hands its prompt and source to the next cut", () => {
@@ -107,4 +108,12 @@ test("nudge: a clip dropped later leaves a pause before it, dropped back it clos
   assert.equal(nudge(p, "b", 1), true);                     // cannot start before the clip in front of it ends
   assert.equal(p.scenes[0].gap_after_sec, 0);
   assert.equal(nudge(p, "a", 4), false);                    // the first clip has nothing before it to hold a pause
+});
+
+test("ghosts left in a project from before are all swept away", () => {
+  const p = { scene_ghosts: [{ id: "a", media: null, pendingGen: true }, { id: "b", media: { filename: "b.mp4" } }] };
+  assert.equal(dropEmptyGhosts(p), true);
+  assert.deepEqual(p.scene_ghosts, []);
+  assert.equal(dropEmptyGhosts(p), false);
+  assert.equal(dropEmptyGhosts({}), false);
 });

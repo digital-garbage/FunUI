@@ -96,6 +96,24 @@ class Int8RotLinear(nn.Module):
         self.register_buffer("weight", torch.empty(out_features, in_features, dtype=torch.int8, device=device))
         self.register_buffer("weight_scale", torch.empty(out_features, 1, dtype=torch.float32, device=device))
         self.bias = nn.Parameter(torch.empty(out_features, dtype=bias_dtype, device=device), requires_grad=False) if bias else None
+        self.draft = None                       # an NVFP4Linear of the same weight (original basis), used only inside draft_stage
+
+    def add_fp4_draft(self, device=None) -> None:
+        """An fp4 copy of this layer's weight, no rotation and no helper part: the cheapest product, used only in a draft stage.
+        `device`: where the copy is worked out (the GPU: on a CPU it takes minutes per model), not where it stays."""
+        home = self.weight.device
+        w = self.dequantized(device if device is not None else home)
+        packed, blocks, tensor_scale = quantize_nvfp4(w)
+        del w
+        draft = NVFP4Linear(self.in_features, self.out_features, False, False, device="meta")
+        draft.weight, draft.weight_scale, draft.weight_scale_2 = packed.to(home), blocks.to(home), tensor_scale.to(home)
+        self.draft = draft
+
+    def _drafted(self, x: torch.Tensor) -> torch.Tensor:
+        y = self.draft(x)
+        if self.bias is not None:
+            y = y + self.bias.to(y.dtype)
+        return y.to(x.dtype)
 
     def rotate(self, x: torch.Tensor) -> torch.Tensor:
         if not self.group:
@@ -105,6 +123,8 @@ class Int8RotLinear(nn.Module):
         return (x.reshape(-1, shape[-1] // self.group, self.group) @ h).reshape(shape)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if self.draft is not None and _DRAFT["on"]:
+            return self._drafted(x)
         if self.exact_input:
             dtype = torch.float32 if x.device.type == "cpu" or x.dtype not in (torch.bfloat16, torch.float16) else x.dtype
             xr = self.rotate(x.to(dtype))
@@ -113,6 +133,9 @@ class Int8RotLinear(nn.Module):
                 y = y + self.bias.to(dtype)
             return y.to(x.dtype)
         shape = x.shape
+        fused = self._fused(x)
+        if fused is not None:
+            return fused
         xr = self.rotate(x).reshape(-1, shape[-1])
         q, row_scale = quantize_rows(xr)
         acc = int8_matmul(q, self.weight.t().contiguous() if self.weight.device.type != "cpu" else self.weight.t())
@@ -127,13 +150,167 @@ class Int8RotLinear(nn.Module):
             y += self.bias.to(dtype=y.dtype).reshape(1, -1)
         return y.reshape(*shape[:-1], self.out_features)
 
-    def dequantized(self) -> torch.Tensor:
-        """The weight in the original basis (for checks; the forward never builds it)."""
-        r = self.weight.float() * self.weight_scale
+    def _plain(self, x: torch.Tensor) -> torch.Tensor:
+        """The same product through the plain steps below (the reference for the fused kernels' first-call check)."""
+        was, Int8RotLinear._fused_off = Int8RotLinear._fused_off, True
+        try:
+            return self.forward(x)
+        finally:
+            Int8RotLinear._fused_off = was
+
+    _fused_off = False
+
+    def forward_swiglu(self, h: torch.Tensor) -> torch.Tensor:
+        """The layer applied to silu(gate) * up of `h` = [gate | up]: the kitchen's fused kernel folds the activation into the quantizing
+        (the activated tensor is never written out); everywhere else the activation is made first, as before."""
+        def plain(v):
+            gate, up = v.chunk(2, dim=-1)
+            return self(F.silu(gate).mul_(up))
+        if (self.draft is not None and _DRAFT["on"]) or (Int8RotLinear._fused_off or "int8_swiglu" in _BROKEN or h.device.type != "cuda" or h.dtype not in (torch.bfloat16, torch.float16)
+                or self.group not in (0, 256) or not torch.cuda.is_available()):
+            return plain(h)
+        ck = kitchen()
+        if ck is None or not hasattr(ck, "int8_linear"):
+            return plain(h)
+        try:
+            def call(v):
+                return ck.int8_linear(v, self.weight, self.weight_scale, None if self.bias is None else self.bias.to(v.dtype),
+                                      out_dtype=v.dtype, convrot=bool(self.group), convrot_groupsize=self.group or 256, input_act="swiglu")
+            if "int8_swiglu" not in _CHECKED:
+                probe = h.reshape(-1, h.shape[-1])[:64]
+                got = call(probe).float()
+                was, Int8RotLinear._fused_off = Int8RotLinear._fused_off, True
+                try:
+                    want = plain(probe).float()
+                finally:
+                    Int8RotLinear._fused_off = was
+                if not torch.isfinite(got).all() or (got - want).abs().max() > 0.02 * max(1.0, want.abs().max().item()):
+                    _turn_off("int8_swiglu", "its answer differed from the plain steps")
+                    return plain(h)
+                _CHECKED.add("int8_swiglu")
+            return call(h)
+        except Exception as exc:                                    # noqa: BLE001
+            _turn_off("int8_swiglu", f"{type(exc).__name__}: {exc}")
+            return plain(h)
+
+    def _fused(self, x: torch.Tensor):
+        """comfy-kitchen's fused int8 linear (rotation, row quantizing, the matmul and the rescale in a few kernels: what ComfyUI runs), or None.
+        The first call on a card is compared with the plain steps; a kernel that fails or disagrees is turned off for the process."""
+        if (Int8RotLinear._fused_off or "int8_linear" in _BROKEN or x.device.type != "cuda" or x.dtype not in (torch.bfloat16, torch.float16)
+                or self.group not in (0, 256) or not torch.cuda.is_available()):
+            return None
+        ck = kitchen()
+        if ck is None or not hasattr(ck, "int8_linear"):
+            return None
+        try:
+            def call(v):
+                return ck.int8_linear(v, self.weight, self.weight_scale, None if self.bias is None else self.bias.to(v.dtype),
+                                      out_dtype=v.dtype, convrot=bool(self.group), convrot_groupsize=self.group or 256)
+            if "int8_linear" not in _CHECKED:
+                probe = x.reshape(-1, x.shape[-1])[:64]
+                got, want = call(probe).float(), self._plain(probe).float()
+                if not torch.isfinite(got).all() or (got - want).abs().max() > 0.02 * max(1.0, want.abs().max().item()):
+                    _turn_off("int8_linear", "its answer differed from the plain steps")
+                    return None
+                _CHECKED.add("int8_linear")
+            return call(x)
+        except Exception as exc:                                    # noqa: BLE001 -- a kernel this card or build cannot run costs speed, not the run
+            _turn_off("int8_linear", f"{type(exc).__name__}: {exc}")
+            return None
+
+    _original = None                            # (weight, weight_scale, draft buffers) in host memory, while changes are folded in and nobody else holds the originals
+    _merged = False
+
+    def merge_low_rank(self, changes, device=None, keep: bool = True) -> None:
+        """Fold low-rank changes ([(down [r, in], up [out or rows, r] with its strength in it, rows or None)]) into the int8 weight (and the fp4
+        draft, which is made again from the result), so the layer needs no extra work per call. The int8 rounding is done again, so the result is
+        close to riding the changes beside the layer, not identical. `keep`: the earlier weights are copied to host memory for `restore_merge`
+        (False when the caller holds them, as the memory manager's home copies do)."""
+        if getattr(self, "_source", None) is not None:
+            self.rebuild(changes, device)                    # made from the file's own weight: no earlier weight is copied or kept
+            return
+        w = self.dequantized(device)
+        for down, up, rows in changes:
+            delta = up.to(w.device, torch.float32) @ down.to(w.device, torch.float32)
+            if rows is None:
+                w += delta
+            else:
+                w[rows[0]:rows[0] + rows[1]] += delta
+        o, i = w.shape
+        if self.group:
+            w = (w.reshape(o, i // self.group, self.group) @ hadamard(self.group, w.device, torch.float32)).reshape(o, i)
+        scale = (w.abs().amax(dim=1, keepdim=True) / 127.0).clamp(min=1e-30)
+        q = (w / scale).round_().clamp_(-128.0, 127.0).to(torch.int8)
+        del w
+        if keep and self._original is None:
+            d = self.draft
+            self._original = (self.weight.cpu(), self.weight_scale.cpu(),
+                              None if d is None else (d.weight.cpu(), d.weight_scale.cpu(), d.weight_scale_2.cpu()))
+        self.weight, self.weight_scale = q.to(self.weight.device), scale.to(self.weight_scale.device)
+        self._merged = True
+        if self.draft is not None:
+            packed, blocks, tensor_scale = quantize_nvfp4(self.dequantized(device))
+            home = self.weight.device
+            self.draft.weight, self.draft.weight_scale, self.draft.weight_scale_2 = packed.to(home), blocks.to(home), tensor_scale.to(home)
+
+    def build_from_source(self, changes=(), device=None) -> None:
+        """The int8 weight made from the file's own weight (`_source`) with the changes folded in, float32 one layer at a time."""
+        dev = device if device is not None else self._source.device
+        self._built_on = device
+        w = self._source.to(dev, torch.float32, copy=True)               # a copy: the file's weight is never written to
+        for down, up, rows in changes:
+            delta = up.to(w.device, torch.float32) @ down.to(w.device, torch.float32)
+            if rows is None:
+                w += delta
+            else:
+                w[rows[0]:rows[0] + rows[1]] += delta
+        o, i = w.shape
+        if self.group:
+            w = (w.reshape(o, i // self.group, self.group) @ hadamard(self.group, w.device, torch.float32)).reshape(o, i)
+        scale = (w.abs().amax(dim=1, keepdim=True) / 127.0).clamp(min=1e-30)
+        q = (w / scale).round_().clamp_(-128.0, 127.0).to(torch.int8)
+        del w
+        for name in ("weight", "weight_scale"):
+            self._buffers.pop(name, None)
+        store = self.__dict__.get("store_on")                # the card, when it is this layer's home: the block is never held in host memory
+        self.register_buffer("weight", q.to(store) if store is not None else q.cpu())
+        self.register_buffer("weight_scale", scale.to(store) if store is not None else scale.cpu())
+        self._merged = bool(changes)
+        if self.draft is not None:
+            self.draft = None
+            self.add_fp4_draft(device)                     # made again from the new weight
+
+    def rebuild(self, changes=(), device=None) -> None:
+        """The weight again from the file with other changes (no copy of an earlier weight is ever kept)."""
+        self.build_from_source(changes, device)
+
+    def merge_holds(self) -> bool:
+        return self._merged
+
+    def put_back(self, weight, weight_scale, draft=None) -> None:
+        """The pre-merge tensors (anywhere) back into the layer, on the device it works on."""
+        where = self.weight.device
+        self.weight, self.weight_scale = weight.to(where), weight_scale.to(where)
+        if draft is not None and self.draft is not None:
+            self.draft.weight, self.draft.weight_scale, self.draft.weight_scale_2 = (t.to(where) for t in draft)
+        self._merged = False
+
+    def restore_merge(self) -> None:
+        """The weights as they were before `merge_low_rank` (when it kept them)."""
+        if getattr(self, "_source", None) is not None:
+            self.rebuild((), self._built_on)
+            return
+        kept, self._original = self._original, None
+        if kept is not None:
+            self.put_back(*kept)
+
+    def dequantized(self, device=None) -> torch.Tensor:
+        """The weight in the original basis (for checks and conversions; the forward never builds it), worked out on `device`."""
+        r = self.weight.to(device).float() * self.weight_scale.to(device).float()
         if not self.group:
             return r
         o, i = r.shape
-        return (r.reshape(o, i // self.group, self.group) @ hadamard(self.group).T).reshape(o, i)
+        return (r.reshape(o, i // self.group, self.group) @ hadamard(self.group, r.device).T).reshape(o, i)
 
 
 E2M1 = (0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, -0.0, -0.5, -1.0, -1.5, -2.0, -3.0, -4.0, -6.0)
@@ -191,11 +368,41 @@ class NVFP4Linear(nn.Module):
     def dequantized(self, dtype=torch.float32) -> torch.Tensor:
         return dequantize_nvfp4(self.weight, self.weight_scale_2, self.weight_scale, dtype)
 
+    F8_MAX, F4_MAX = 448.0, 6.0
+
+    def _fp4_matmul(self, ck, h: torch.Tensor):
+        """The product on the FP4 tensor cores through comfy-kitchen: the input is cut to nvfp4 too (one scale for the tensor, one per 16)."""
+        rows = h.shape[0]
+        top = h.abs().amax().float()
+        scale_a = (top / (self.F8_MAX * self.F4_MAX)).clamp(min=1e-30)
+        qa, block_a = ck.quantize_nvfp4(h, scale_a, 0.0, True)
+        y = ck.scaled_mm_nvfp4(qa, self.weight, scale_a, self.weight_scale_2, block_a, self.weight_scale,
+                               None if self.bias is None else self.bias.to(torch.bfloat16), h.dtype)
+        return y[:rows, : self.out_features]
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         dtype = torch.float32 if x.device.type == "cpu" or x.dtype not in (torch.bfloat16, torch.float16) else x.dtype
         h = x.to(dtype)
         if self.pre_quant_scale is not None:
             h = h * self.pre_quant_scale.to(dtype)
+        ck = _use_kitchen(x.device, "scaled_mm_nvfp4") if dtype != torch.float32 and self.in_features % 16 == 0 else None
+        if ck is not None and hasattr(ck, "quantize_nvfp4"):
+            shape = h.shape
+            flat = h.reshape(-1, shape[-1])
+            try:
+                y = self._fp4_matmul(ck, flat)
+                if "nvfp4-checked" not in _BROKEN:                # the first call is compared with the unpacked weight: a wrong answer turns the fast path off
+                    _BROKEN.add("nvfp4-checked")
+                    part = flat[: min(64, flat.shape[0])]
+                    want = F.linear(part, self.dequantized(dtype), None if self.bias is None else self.bias.to(dtype))
+                    err = (y[: part.shape[0]].float() - want.float()).norm() / want.float().norm().clamp(min=1e-12)
+                    if not bool(err < 0.2):
+                        _BROKEN.discard("nvfp4-checked")
+                        _turn_off("scaled_mm_nvfp4", f"it differs from the reference by {float(err):.2f}")
+                        return F.linear(h, self.dequantized(dtype), None if self.bias is None else self.bias.to(dtype)).to(x.dtype)
+                return y.reshape(*shape[:-1], self.out_features).to(x.dtype)
+            except Exception as exc:                              # noqa: BLE001 -- any failure: the unpacked path, said once
+                _turn_off("scaled_mm_nvfp4", f"{type(exc).__name__}: {exc}")
         y = F.linear(h, self.dequantized(dtype), None if self.bias is None else self.bias.to(dtype))
         return y.to(x.dtype)
 
@@ -261,6 +468,41 @@ def dequantize_mxfp8(data: torch.Tensor, scales: torch.Tensor, dtype=torch.float
     return (data.float().reshape(rows, cols // MX_BLOCK, MX_BLOCK) * table.unsqueeze(-1)).reshape(rows, cols).to(dtype)
 
 
+_KITCHEN = {"mod": None, "tried": False}
+_CHECKED: set = set()         # fast paths that passed their first-call check
+_BROKEN: set = set()          # fast paths that failed or disagreed with the reference once: they stay off for this process
+
+
+def kitchen():
+    """comfy-kitchen's fused CUDA kernels (the ones ComfyUI runs), or None where it is not installed."""
+    if not _KITCHEN["tried"]:
+        _KITCHEN["tried"] = True
+        try:
+            import comfy_kitchen
+            from backend.card_threads import Routed
+            _KITCHEN["mod"] = Routed(comfy_kitchen)          # its cuBLASLt handle is per thread, not per card: calls on another card go to that card's thread
+        except Exception:                                   # noqa: BLE001 -- not installed, or built for another card
+            _KITCHEN["mod"] = None
+    return _KITCHEN["mod"]
+
+
+def _use_kitchen(device, name: str):
+    """The kernel module when `name` may be used on `device` (a Blackwell-class card, installed, and not turned off by an earlier failure)."""
+    device = torch.device(device)
+    if name in _BROKEN or device.type != "cuda" or not torch.cuda.is_available():
+        return None
+    if torch.cuda.get_device_properties(device).major < 10:
+        return None
+    ck = kitchen()
+    return ck if ck is not None and hasattr(ck, name) else None
+
+
+def _turn_off(name: str, why: str) -> None:
+    import logging
+    _BROKEN.add(name)
+    logging.getLogger("funui.quant").warning("%s turned off for this run, the plain path is used instead (%s)", name, why)
+
+
 def mxfp8_fast(device) -> bool:
     """True where the FP8 tensor cores take block-scaled matmuls: NVIDIA compute 10.0+ and torch with scaled_mm."""
     device = torch.device(device)
@@ -295,11 +537,31 @@ class MXFP8Linear(nn.Module):
             new.bias = nn.Parameter(old.bias.detach().clone(), requires_grad=False)
         return new
 
+    def _quantize(self, h: torch.Tensor):
+        """The input cut to mxfp8: comfy-kitchen's one fused kernel where it can run, FunUI's own steps otherwise. The first call checks the
+        kernel gives the same bytes as the reference; a different answer turns it off."""
+        ck = _use_kitchen(h.device, "quantize_mxfp8")
+        if ck is None:
+            return quantize_mxfp8(h)
+        try:
+            qx, sx = ck.quantize_mxfp8(h, True)
+            if "mxfp8-checked" not in _BROKEN:
+                _BROKEN.add("mxfp8-checked")
+                ref, ref_scale = quantize_mxfp8(h[:64])
+                if not torch.equal(qx[: ref.shape[0]].view(torch.uint8), ref.view(torch.uint8)[: ref.shape[0]]) and not torch.equal(qx[:64].view(torch.uint8), ref.view(torch.uint8)[:64]):
+                    _BROKEN.discard("mxfp8-checked")
+                    _turn_off("quantize_mxfp8", "its result differs from the reference")
+                    return quantize_mxfp8(h)
+            return qx, sx
+        except Exception as exc:                            # noqa: BLE001 -- any failure: the plain path, said once
+            _turn_off("quantize_mxfp8", f"{type(exc).__name__}: {exc}")
+            return quantize_mxfp8(h)
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         shape = x.shape
         h = x.reshape(-1, shape[-1])
         rows = h.shape[0]
-        qx, sx = quantize_mxfp8(h)
+        qx, sx = self._quantize(h)
         bias = None if self.bias is None else self.bias
         if mxfp8_fast(x.device):
             y = F.scaled_mm(qx, self.weight.t(), scale_a=sx, scale_recipe_a=F.ScalingType.BlockWise1x32,
@@ -317,6 +579,22 @@ class MXFP8Linear(nn.Module):
         return y.reshape(*shape[:-1], self.out_features).to(x.dtype)
 
 
+def mxfp8_from_gguf(old: "GGUFLinear", device=None) -> MXFP8Linear:
+    """A GGUF layer repacked to mxfp8: unpacked to bf16 on `device` one layer at a time (the card does the rounding; only this layer is ever
+    held in bf16), then cut to mxfp8 blocks. The result stays where the packed bytes were."""
+    home = old.weight.device
+    where = device if device is not None else home
+    new = MXFP8Linear(old.in_features, old.out_features, old.bias is not None,
+                      bias_dtype=old.bias.dtype if old.bias is not None else torch.float32, out_dtype=torch.bfloat16, device="meta")
+    from .gguf_dequant import unpack
+    w = unpack(old.weight.to(where), old.kind, old.out_features, old.in_features, torch.bfloat16)
+    data, scales = quantize_mxfp8(w)
+    new.weight, new.weight_scale = data.to(home), scales.to(home)
+    if old.bias is not None:
+        new.bias = nn.Parameter(old.bias.detach().clone(), requires_grad=False)
+    return new
+
+
 def to_mxfp8(model: nn.Module, names, device=None):
     """Swap the named Linear layers for mxfp8 ones made from their weights. -> (converted, left out: width not a
     multiple of 32 or not float). `device`: where the rounding is done (a GPU is much faster), not where it stays."""
@@ -324,6 +602,22 @@ def to_mxfp8(model: nn.Module, names, device=None):
     for name in names:
         parent, attr = _parent(model, name)
         old = getattr(parent, attr)
+        if isinstance(old, Int8RotLinear) and old.in_features % MX_BLOCK == 0:   # an int8 file's layer: back to the original basis, then mxfp8
+            from types import SimpleNamespace
+            w = old.dequantized(device).to(torch.bfloat16)
+            shim = SimpleNamespace(in_features=old.in_features, out_features=old.out_features, weight=w, bias=old.bias)
+            new = MXFP8Linear.from_linear(shim, device=device)
+            new.weight, new.weight_scale = new.weight.to(old.weight.device), new.weight_scale.to(old.weight.device)
+            setattr(parent, attr, new)
+            done += 1
+            continue
+        if isinstance(old, GGUFLinear):                                   # a GGUF file's layer: repacked, so it runs on the FP8 tensor cores
+            if old.in_features % MX_BLOCK:
+                odd += 1
+                continue
+            setattr(parent, attr, mxfp8_from_gguf(old, device=device))
+            done += 1
+            continue
         if not isinstance(old, nn.Linear) or not old.weight.dtype.is_floating_point or old.in_features % MX_BLOCK:
             odd += 1
             continue
@@ -348,7 +642,35 @@ def int8_rot_from_linear(old: nn.Linear, group: int = 256, device=None) -> "Int8
     return layer
 
 
-def to_int8_rot(model: nn.Module, names, group: int = 256, device=None):
+class LazyInt8Linear(nn.Linear):
+    """A Linear that becomes int8 + rotation (the same layer, in place) once the run knows the changes to fold into it.
+
+    Until then it is the plain layer over the file's own weight (file-backed: no copy in host memory), so a run that never gets that far still
+    works. `become` makes the int8 weight straight from the file's weight with the changes added in float32, once, and keeps no copy of the
+    original: the file's weight stays the source for a rebuild with other changes."""
+
+    group = 256
+
+    def merge_low_rank(self, changes, device=None, keep: bool = True) -> None:
+        self.become(changes, device)
+
+    def merge_holds(self) -> bool:
+        return False
+
+    def become(self, changes=(), device=None) -> None:
+        source = self.weight.detach()
+        self._parameters.pop("weight")
+        self.__class__ = Int8RotLinear
+        self.__dict__.pop("group", None)
+        self.group = LazyInt8Linear.group
+        self.draft = None
+        self._source = source
+        self._merged = False
+        self.build_from_source(changes, device)
+        if self.__dict__.pop("draft_wanted", False):
+            self.add_fp4_draft(device)
+
+def to_int8_rot(model: nn.Module, names, group: int = 256, device=None, lazy: bool = False):
     """Swap the named Linear layers for int8 + rotation ones made from their weights. -> (converted, left out: width not a multiple of
     the group, or not float). `device`: where the rounding is done, not where it stays."""
     done, odd = 0, 0
@@ -357,6 +679,10 @@ def to_int8_rot(model: nn.Module, names, group: int = 256, device=None):
         old = getattr(parent, attr)
         if not isinstance(old, nn.Linear) or not old.weight.dtype.is_floating_point or old.in_features % group:
             odd += 1
+            continue
+        if lazy:
+            old.__class__ = LazyInt8Linear                  # the same layer object: hooks and changes placed on it stay valid
+            done += 1
             continue
         setattr(parent, attr, int8_rot_from_linear(old, group, device))
         done += 1
@@ -382,6 +708,61 @@ class GGUFLinear(nn.Module):
         dtype = x.dtype if x.dtype in (torch.bfloat16, torch.float16, torch.float32) else torch.float32
         h = x.to(dtype)
         return F.linear(h, self.dequantized(dtype), None if self.bias is None else self.bias.to(dtype)).to(x.dtype)
+
+
+class FP8TensorLinear(nn.Module):
+    """A Linear whose weight is float8 (e4m3) with ONE scale for the whole tensor (what ComfyUI's float8 files hold). On a card with float8 matrix
+    units the input is cut to float8 too (its own scale, or the file's) and the product is one scaled_mm; elsewhere, and if that ever fails or
+    disagrees on its first call, the weight is widened to the input's type and used as a plain Linear."""
+
+    def __init__(self, in_features: int, out_features: int, bias: bool, has_input_scale: bool = False,
+                 bias_dtype=torch.float32, device=None):
+        super().__init__()
+        self.in_features, self.out_features = in_features, out_features
+        self.register_buffer("weight", torch.empty(out_features, in_features, dtype=torch.float8_e4m3fn, device=device))
+        self.register_buffer("weight_scale", torch.ones((), dtype=torch.float32, device=device))
+        if has_input_scale:
+            self.register_buffer("input_scale", torch.ones((), dtype=torch.float32, device=device))
+        else:
+            self.input_scale = None
+        self.bias = nn.Parameter(torch.empty(out_features, dtype=bias_dtype, device=device), requires_grad=False) if bias else None
+
+    def dequantized(self, dtype=torch.float32) -> torch.Tensor:
+        return (self.weight.float() * self.weight_scale.float()).to(dtype)
+
+    def _plain(self, x: torch.Tensor) -> torch.Tensor:
+        dtype = x.dtype if x.dtype in (torch.bfloat16, torch.float16, torch.float32) else torch.float32
+        return F.linear(x.to(dtype), self.dequantized(dtype), None if self.bias is None else self.bias.to(dtype)).to(x.dtype)
+
+    def _matrix_units(self, x: torch.Tensor) -> bool:
+        return (x.device.type == "cuda" and "fp8_tensor" not in _BROKEN and hasattr(torch, "_scaled_mm") and torch.cuda.is_available()
+                and torch.cuda.get_device_capability(x.device) >= (8, 9) and x.dtype in (torch.bfloat16, torch.float16)
+                and self.in_features % 16 == 0 and self.out_features % 16 == 0)
+
+    def _fast(self, x: torch.Tensor) -> torch.Tensor:
+        limit = torch.finfo(torch.float8_e4m3fn).max
+        flat = x.reshape(-1, x.shape[-1])
+        scale = self.input_scale.float() if self.input_scale is not None else (flat.abs().amax().float() / limit).clamp(min=1e-12)
+        q = (flat.float() / scale).clamp(-limit, limit).to(torch.float8_e4m3fn)
+        out = torch._scaled_mm(q, self.weight.t(), scale_a=scale.reshape(()), scale_b=self.weight_scale.float().reshape(()),
+                               bias=None if self.bias is None else self.bias.to(x.dtype), out_dtype=x.dtype)
+        return out.reshape(*x.shape[:-1], self.out_features)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if not self._matrix_units(x):
+            return self._plain(x)
+        try:
+            if "fp8_tensor" not in _CHECKED:
+                probe = x.reshape(-1, x.shape[-1])[:32]
+                got, want = self._fast(probe).float(), self._plain(probe).float()
+                if not torch.isfinite(got).all() or (got - want).abs().max() > 0.1 * max(1.0, want.abs().max().item()):
+                    _turn_off("fp8_tensor", "its answer differed from the plain path")
+                    return self._plain(x)
+                _CHECKED.add("fp8_tensor")
+            return self._fast(x)
+        except Exception as exc:                                    # noqa: BLE001 -- a kernel this card or build cannot run costs speed, not the run
+            _turn_off("fp8_tensor", f"{type(exc).__name__}: {exc}")
+            return self._plain(x)
 
 
 def _parent(model: nn.Module, path: str):
@@ -452,11 +833,19 @@ def install_quantized(model: nn.Module, state: Dict[str, torch.Tensor], device=N
             out.pop(f"{layer}.input_scale", None)            # only used by 4-bit matrix units
             if f"{layer}.weight_scale_2" in out:
                 out[f"{layer}.weight_scale_2"] = out[f"{layer}.weight_scale_2"].reshape(())
+        elif fmt in ("float8_e4m3fn", "float8_e4m3fn_scaled", "float8_tensorwise"):
+            new = FP8TensorLinear(old.in_features, old.out_features, old.bias is not None, f"{layer}.input_scale" in out,
+                                  bias_dtype=old.bias.dtype if old.bias is not None else torch.float32, device=where)
+            if f"{layer}.weight_scale" in out:
+                out[f"{layer}.weight_scale"] = out[f"{layer}.weight_scale"].reshape(()).float()
+            if f"{layer}.input_scale" in out:
+                out[f"{layer}.input_scale"] = out[f"{layer}.input_scale"].reshape(()).float()
         elif fmt == "mxfp8":
             new = MXFP8Linear(old.in_features, old.out_features, old.bias is not None,
                               bias_dtype=old.bias.dtype if old.bias is not None else torch.float32, device=where)
         else:
-            raise ValueError(f"{layer} uses the weight format {fmt!r}, which this FunUI does not run yet.")
+            raise ValueError(f"{layer} uses the weight format {fmt!r}, which this FunUI does not run yet. It runs int8_tensorwise (with or without "
+                             "rotation), float8_e4m3fn (one scale for the tensor), mxfp8, nvfp4 and GGUF files.")
         setattr(parent, name, new)
     return out
 
@@ -467,3 +856,257 @@ def _row_scale(out: Dict[str, torch.Tensor], layer: str, rows: int) -> None:
         out[f"{layer}.weight_scale"] = scale.reshape(1, 1).float().expand(rows, 1).clone()
     elif scale is not None:
         out[f"{layer}.weight_scale"] = scale.reshape(rows, 1)
+
+
+# --- fp8 with rotation, and the fp4 draft --------------------------------------------------------------------------
+#
+# FP8RotLinear: the weight in the rotated basis (R = W H, Hadamard in groups of 256, as the int8 files use), stored as float8 (e4m3) with
+# ONE scale for the whole tensor. The rotation spreads the few very large channels over their group, so one scale fits. The input is
+# rotated the same way and cut to float8 with one scale too, and the product is one tensor-wise scaled_mm: the plainest and fastest FP8
+# product the card has (measured 533 TFLOPS on an RTX PRO 6000 against 264 for block-scaled mxfp8 and 178 for torch int8).
+#
+# The fp4 draft (optional): beside the fp8 weight, a 4-bit copy for the small first stage of Two stages only. As in SVDQuant (Li et al.,
+# arXiv 2411.05007; MIT HAN Lab's Nunchaku), the weight is split into a small low-rank part kept in bf16 (rank 32, from the largest singular
+# values) and the rest, which is what is cut to nvfp4. The low-rank part carries what 4 bits would lose most of; plain nvfp4 alone was too
+# lossy. The draft runs only while `draft_stage(True)` is on; everything else uses the fp8 weight.
+
+F4_MAX = 6.0
+_DRAFT = {"on": False}
+
+
+class draft_stage:
+    """`with draft_stage(True):` layers that hold an fp4 draft use it inside the block (the first stage of Two stages)."""
+
+    def __init__(self, on: bool):
+        self.on, self.was = bool(on), None
+
+    def __enter__(self):
+        self.was, _DRAFT["on"] = _DRAFT["on"], self.on
+        return self
+
+    def __exit__(self, *exc):
+        _DRAFT["on"] = self.was
+        return False
+
+
+def _e2m1_round(x: torch.Tensor) -> torch.Tensor:
+    """Each value to the nearest 4-bit float (E2M1) code 0..15 (sign in the high bit); a tie goes to the smaller magnitude."""
+    grid = torch.tensor(E2M1[:8], dtype=torch.float32, device=x.device)
+    mag = x.abs().clamp(max=F4_MAX)
+    idx = (mag.unsqueeze(-1) - grid).abs().argmin(dim=-1)
+    sign = (x < 0) & (idx > 0)
+    return (idx + sign.to(idx.dtype) * 8).to(torch.uint8)
+
+
+def quantize_nvfp4(w: torch.Tensor):
+    """[rows, cols] float (cols a multiple of 16) -> (packed uint8 [rows, cols/2] high nibble first, block scales fp8 in the tiled layout,
+    tensor scale float32): the layout dequantize_nvfp4 and the FP4 tensor cores read."""
+    rows, cols = w.shape
+    if cols % 16:
+        raise ValueError(f"{cols} columns do not split into blocks of 16.")
+    w = w.float()
+    tensor_scale = (w.abs().amax() / (F8_MAX * F4_MAX)).clamp(min=1e-30)
+    blocks = w.reshape(rows, cols // 16, 16)
+    need = blocks.abs().amax(dim=-1) / F4_MAX / tensor_scale
+    scale8 = need.clamp(max=F8_MAX).to(torch.float8_e4m3fn)
+    real = scale8.float() * tensor_scale
+    real = torch.where(real == 0, torch.ones_like(real), real)
+    codes = torch.empty(rows, cols, dtype=torch.uint8, device=w.device)
+    for i in range(0, rows, 512):                                   # in slices: the nearest-code search is 8 values wide
+        codes[i:i + 512] = _e2m1_round(blocks[i:i + 512] / real[i:i + 512].unsqueeze(-1)).reshape(-1, cols)
+    packed = (codes[:, 0::2] << 4) | codes[:, 1::2]
+    tiled = block_scales(scale8.float()).to(torch.float8_e4m3fn)
+    return packed.contiguous(), tiled, tensor_scale.reshape(()).float()
+
+
+def fp4_fast(device) -> bool:
+    return _use_kitchen(device, "scaled_mm_nvfp4") is not None
+
+
+def fp8_rot_fast(device) -> bool:
+    """True where the tensor-wise FP8 product is offered: a Blackwell-class card (compute 10.0 and up) with torch's scaled_mm."""
+    device = torch.device(device)
+    return (device.type == "cuda" and hasattr(torch, "_scaled_mm") and torch.cuda.is_available()
+            and torch.cuda.get_device_properties(device).major >= 10)
+
+
+class FP8RotLinear(nn.Module):
+    """A Linear run as float8 with one scale for the weight and one for the input, both in the rotated basis; optionally with an fp4 draft."""
+
+    def __init__(self, in_features: int, out_features: int, bias: bool, group: int = 256, bias_dtype=torch.float32,
+                 out_dtype=torch.bfloat16, device=None):
+        super().__init__()
+        if group and in_features % group:
+            raise ValueError(f"{in_features} input features do not split into groups of {group}.")
+        self.in_features, self.out_features, self.group, self.out_dtype = in_features, out_features, group, out_dtype
+        self.register_buffer("weight", torch.empty(out_features, in_features, dtype=torch.float8_e4m3fn, device=device))
+        self.register_buffer("weight_scale", torch.ones((), dtype=torch.float32, device=device))
+        self.bias = nn.Parameter(torch.empty(out_features, dtype=bias_dtype, device=device), requires_grad=False) if bias else None
+        self.draft = None                       # an NVFP4Linear of the rest after the low-rank part, in the rotated basis
+        self.register_buffer("lr_down", None)   # [rank, in], [out, rank] bf16 buffers, so moving the model moves them too
+        self.register_buffer("lr_up", None)     # the low-rank part: y += (xr @ down^T) @ up^T
+
+    rotate = Int8RotLinear.rotate
+
+    @staticmethod
+    def rotated_weight(old: nn.Module, group: int, device=None) -> torch.Tensor:
+        """The layer's weight in the rotated basis, float32 on `device`: an int8 + rotation layer already holds it; any other is rotated here."""
+        if isinstance(old, Int8RotLinear) and old.group == group:
+            return old.weight.to(device).float() * old.weight_scale.to(device).float()
+        if isinstance(old, Int8RotLinear):
+            w = old.dequantized(device)
+        elif hasattr(old, "dequantized"):
+            w = old.dequantized().to(device).float()
+        else:
+            w = old.weight.detach().to(device).float()
+        if not group:
+            return w
+        o, i = w.shape
+        return (w.reshape(o, i // group, group) @ hadamard(group, w.device, torch.float32)).reshape(o, i)
+
+    @classmethod
+    def from_layer(cls, old: nn.Module, group: int = 256, device=None, draft_rank: int = 0) -> "FP8RotLinear":
+        home = old.weight.device
+        where = device if device is not None else home
+        bias = getattr(old, "bias", None)
+        out_dtype = old.weight.dtype if old.weight.dtype in (torch.bfloat16, torch.float16) else torch.bfloat16
+        new = cls(old.in_features, old.out_features, bias is not None, group,
+                  bias_dtype=bias.dtype if bias is not None else torch.float32, out_dtype=out_dtype, device="meta")
+        r = cls.rotated_weight(old, group, where)
+        scale = (r.abs().amax() / F8_MAX).clamp(min=1e-12)
+        new.weight = (r / scale).clamp_(-F8_MAX, F8_MAX).to(torch.float8_e4m3fn).to(home)
+        new.weight_scale = scale.reshape(()).float().to(home)
+        if bias is not None:
+            new.bias = nn.Parameter(bias.detach().clone(), requires_grad=False)
+        if draft_rank and old.in_features % 16 == 0:
+            new.add_draft(r, draft_rank, home)
+        return new
+
+    def add_draft(self, r: torch.Tensor, rank: int, home) -> None:
+        rank = max(1, min(rank, min(r.shape) - 1))
+        u, s, v = torch.svd_lowrank(r, q=min(rank + 8, min(r.shape)), niter=2)
+        up, down = (u[:, :rank] * s[:rank]), v[:, :rank].t()
+        rest = r - up @ down
+        packed, blocks, tensor_scale = quantize_nvfp4(rest)
+        draft = NVFP4Linear(self.in_features, self.out_features, False, False, device="meta")
+        draft.weight, draft.weight_scale, draft.weight_scale_2 = packed.to(home), blocks.to(home), tensor_scale.to(home)
+        self.draft = draft
+        self.lr_down, self.lr_up = down.to(torch.bfloat16).to(home), up.to(torch.bfloat16).to(home)      # buffers (registered in __init__)
+
+    def dequantized(self, dtype=torch.float32) -> torch.Tensor:
+        """The weight in the original basis (for checks)."""
+        r = self.weight.float() * self.weight_scale.float()
+        if self.group:
+            o, i = r.shape
+            r = (r.reshape(o, i // self.group, self.group) @ hadamard(self.group, r.device).T).reshape(o, i)
+        return r.to(dtype)
+
+    def _plain(self, xr: torch.Tensor, dtype) -> torch.Tensor:
+        w = (self.weight.to(dtype) * self.weight_scale.to(dtype))
+        return F.linear(xr.to(dtype), w)
+
+    def _fast(self, xr: torch.Tensor) -> torch.Tensor:
+        scale = (xr.abs().amax().float() / F8_MAX).clamp(min=1e-12)
+        q = (xr / scale.to(xr.dtype)).clamp_(-F8_MAX, F8_MAX).to(torch.float8_e4m3fn)
+        return torch._scaled_mm(q, self.weight.t(), scale_a=scale.reshape(()), scale_b=self.weight_scale.reshape(()), out_dtype=xr.dtype)
+
+    def _fp8(self, xr: torch.Tensor) -> torch.Tensor:
+        if not (fp8_rot_fast(xr.device) and "fp8_rot" not in _BROKEN and xr.dtype in (torch.bfloat16, torch.float16)
+                and self.in_features % 16 == 0 and self.out_features % 16 == 0):
+            return self._plain(xr, torch.float32 if xr.device.type == "cpu" else xr.dtype)
+        try:
+            if "fp8_rot" not in _CHECKED:
+                probe = xr[:32]
+                got, want = self._fast(probe).float(), self._plain(probe, torch.float32)
+                if not torch.isfinite(got).all() or (got - want).norm() > 0.05 * want.norm().clamp(min=1e-6):
+                    _turn_off("fp8_rot", "its answer differed from the plain path")
+                    return self._plain(xr, xr.dtype)
+                _CHECKED.add("fp8_rot")
+            return self._fast(xr)
+        except Exception as exc:                                    # noqa: BLE001 -- a kernel this card or build cannot run costs speed, not the run
+            _turn_off("fp8_rot", f"{type(exc).__name__}: {exc}")
+            return self._plain(xr, xr.dtype)
+
+    def _fp4(self, xr: torch.Tensor) -> torch.Tensor:
+        y = self.draft(xr)
+        down, up = self.lr_down.to(xr.device), self.lr_up.to(xr.device)          # no-ops once they are where the input is
+        low = (xr.to(down.dtype) @ down.t()) @ up.t()
+        return y + low.to(y.dtype)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        shape = x.shape
+        xr = self.rotate(x).reshape(-1, shape[-1])
+        y = self._fp4(xr) if (_DRAFT["on"] and self.draft is not None) else self._fp8(xr)
+        if self.bias is not None:
+            y = y + self.bias.to(y.dtype)
+        return y.reshape(*shape[:-1], self.out_features).to(x.dtype)
+
+
+def to_fp8_rot(model: nn.Module, names, group: int = 256, device=None, draft_rank: int = 0):
+    """Swap the named layers (plain, int8 + rotation, GGUF or fp8) for FP8RotLinear ones. -> (converted, left out: a width not a multiple of 16)."""
+    done, odd = 0, 0
+    for name in names:
+        parent, attr = _parent(model, name)
+        old = getattr(parent, attr)
+        plain = isinstance(old, nn.Linear) and old.weight.dtype.is_floating_point
+        if not (plain or isinstance(old, (Int8RotLinear, GGUFLinear, FP8TensorLinear))) or old.in_features % 16 or old.out_features % 16:
+            odd += 1
+            continue
+        g = group if group and old.in_features % group == 0 else 0        # a width the rotation does not divide runs unrotated
+        setattr(parent, attr, FP8RotLinear.from_layer(old, g, device, draft_rank))
+        done += 1
+        if device is not None and torch.device(device).type == "cuda":
+            torch.cuda.empty_cache()
+    return done, odd
+
+
+def layer_speeds(source: nn.Module, device, tokens: int = 16384, reps: int = 5) -> str:
+    """The real speed of one layer in each format this card offers, at `tokens` rows: int8 (the fused kernel where it runs), mxfp8, fp8_rot
+    and the fp4 draft, in TFLOPS. A CUDA card only; '' elsewhere. Every copy is made on the card and dropped after."""
+    device = torch.device(device)
+    if device.type != "cuda" or not torch.cuda.is_available():
+        return ""
+    from types import SimpleNamespace
+    k, n = source.in_features, source.out_features
+    if isinstance(source, Int8RotLinear):
+        w = source.dequantized(device).to(torch.bfloat16)
+    elif hasattr(source, "dequantized"):
+        w = source.dequantized().to(device=device, dtype=torch.bfloat16)
+    else:
+        w = source.weight.detach().to(device=device, dtype=torch.bfloat16)
+    plain = nn.Linear(k, n, bias=False, device=device, dtype=torch.bfloat16)
+    plain.weight.data.copy_(w)
+    x = torch.randn(tokens, k, device=device, dtype=torch.bfloat16)
+    made = {"bf16": lambda: plain}
+    if k % 256 == 0:
+        made["int8"] = lambda: int8_rot_from_linear(plain, 256, device).to(device)
+    if mxfp8_fast(device) and k % 32 == 0:
+        made["mxfp8"] = lambda: MXFP8Linear.from_linear(SimpleNamespace(in_features=k, out_features=n, weight=w, bias=None), device=device)
+    if fp8_rot_fast(device):
+        made["fp8 plain"] = lambda: FP8RotLinear.from_layer(plain, 0, device)
+        made["fp8_rot"] = lambda: FP8RotLinear.from_layer(plain, 256 if k % 256 == 0 else 0, device)
+        if fp4_fast(device):
+            made["fp4 draft"] = lambda: FP8RotLinear.from_layer(plain, 256 if k % 256 == 0 else 0, device, draft_rank=32)
+    out = []
+    for name, make in made.items():
+        try:
+            layer = make()
+            ctx = draft_stage(name == "fp4 draft")
+            with torch.inference_mode(), ctx:
+                for _ in range(2):
+                    layer(x)
+                torch.cuda.synchronize(device)
+                start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+                start.record()
+                for _ in range(reps):
+                    layer(x)
+                end.record()
+                torch.cuda.synchronize(device)
+            ms = start.elapsed_time(end) / reps
+            out.append(f"{name} {2 * tokens * k * n / (ms * 1e-3) / 1e12:.0f}")
+            del layer
+        except Exception as exc:                                    # noqa: BLE001 -- a format this card cannot run is said, not fatal
+            out.append(f"{name} failed ({type(exc).__name__})")
+    del plain, x, w
+    torch.cuda.empty_cache()
+    return f"one {n}x{k} layer at {tokens} tokens, TFLOPS with rotation and input cutting included: " + ", ".join(out)

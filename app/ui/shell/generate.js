@@ -59,7 +59,7 @@ export function createGenerate({ pipeline }) {
       if (kind === "adopt" && lastAdopt) { try { fn(lastAdopt); } catch { /* as above */ } }
       return () => { listeners[kind] = (listeners[kind] || []).filter((f) => f !== fn); };
     },
-    cancel: () => run.cancel(),
+    cancel: (hard) => run.cancel(hard),
     waitForTerminal: () => waitForTerminal(run),
     ready: session.ready,
     /** Queue one run; resolves true once it is on ComfyUI's queue. */

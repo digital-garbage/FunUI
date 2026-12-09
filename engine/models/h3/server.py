@@ -9,7 +9,9 @@ import io
 import os
 import json
 import subprocess
+import re
 import tempfile
+import time
 import wave
 from pathlib import Path
 from typing import Dict
@@ -26,7 +28,7 @@ from . import sampling as S
 FPS = 24
 AUDIO_LATENT_FPS = 40
 MAX_SIDE = 2048
-SAMPLING_KEYS = {"steps": int, "sampler": str, "schedule": str}
+SAMPLING_KEYS = {"steps": int, "sampler": str, "schedule": str, "shift": (int, float), "audio_shift": (int, float)}   # shift 0: the model's own
 
 
 def frame_count(length: int) -> int:
@@ -57,6 +59,8 @@ def _cast_and_load(model, sd, keep_stored=()):
 def load_denoiser(path, dtype=torch.float32):
     sd = weights.mapped(path, packed=True)
     _, meta = weights.header(path)
+    for key in [k for k in sd if k.endswith(".comfy_attention.config")]:        # a merge made in ComfyUI carries each block's attention setting for ComfyUI's own attention; the model here has no such tensor
+        del sd[key]
     cfg = dit.config_from_state_dict(gguf_weights.logical_view(sd), meta)
     if cfg is None or cfg.pop("image_model") != "minimax_h3":
         raise ValueError(f"{Path(path).name} is not a MiniMax H3 video and sound denoiser.")
@@ -89,18 +93,27 @@ def load_audio_vae(path):
 # middle blocks only; the first two blocks, the last three, modulation, embeddings, the output layer and the text
 # refiner stay as stored (plain low-precision weights everywhere gave NaN sound).
 MX_KEEP_FIRST, MX_KEEP_LAST = 2, 3
-WEIGHTS = ("stored", "mxfp8", "int8", "fp8")
+WEIGHTS = ("stored", "mxfp8", "int8", "int8_fp4", "fp8", "fp8_rot", "fp8_rot_fp4", "fp8_fast")
+DRAFT_RANK = 32                # the low-rank part beside the fp4 draft weights (SVDQuant uses 32)
 
 
 def mxfp8_denoiser(denoiser, device=None) -> str:
-    from backend.quant import to_mxfp8
+    from backend.quant import GGUFLinear, to_mxfp8
     count = len(denoiser.blocks)
     names = [f"blocks.{i}.{part}" for i in range(MX_KEEP_FIRST, count - MX_KEEP_LAST)
              for part in ("attn.qkv_proj", "attn.out_proj", "mlp.fc1", "mlp.fc2")]
+    packed = [denoiser.get_submodule(n) for n in names]
+    packed = [m for m in packed if isinstance(m, GGUFLinear)]
+    before = sum(m.weight.numel() for m in packed)
+    kinds = sorted({m.kind for m in packed})
     done, left = to_mxfp8(denoiser, names, device=device)
     if not done:
-        return "mxfp8: nothing to convert (the file is already quantized, or has too few blocks); loaded as stored"
-    return (f"mxfp8: {done} layers in blocks {MX_KEEP_FIRST}-{count - MX_KEEP_LAST - 1} stored as MXFP8"
+        return "mxfp8 was asked for, but the file is already quantized (or has too few blocks), so it runs as the file stores it (an int8 file runs as int8, not on the fp8 tensor cores)"
+    after = sum(denoiser.get_submodule(n).weight.numel() + denoiser.get_submodule(n).weight_scale.numel() for n in names
+                if not isinstance(denoiser.get_submodule(n), GGUFLinear) and hasattr(denoiser.get_submodule(n), "weight_scale")) if packed else 0
+    repack = (f"; {len(packed)} GGUF layers ({', '.join(kinds)}) repacked to MXFP8 so they run on the FP8 tensor cores"
+              + (f" ({before / 2**30:.1f} GB packed, about {after / 2**30:.1f} GB as MXFP8 on the card)" if after > before * 1.15 else "")) if packed else ""
+    return (f"mxfp8: {done} layers in blocks {MX_KEEP_FIRST}-{count - MX_KEEP_LAST - 1} stored as MXFP8{repack}"
             + (f"; {left} left as they were (already quantized, or width not a multiple of 32)" if left else ""))
 
 
@@ -120,15 +133,97 @@ def fp8_denoiser(denoiser) -> str:
             else "fp8: nothing to convert (the file is already quantized, or has too few blocks); loaded as stored")
 
 
-def int8_denoiser(denoiser, device=None) -> str:
+def fp8_rot_denoiser(denoiser, device=None, draft: bool = False, rotate: bool = True) -> str:
+    """The attention and MLP projections of the middle blocks as float8 with one scale per tensor, after the Hadamard rotation (an int8 file's
+    layers are already rotated and are re-cut to float8 from it). With `draft`, each also gets an fp4 copy plus a rank-32 bf16 part, used only
+    in the small first stage of Two stages. The first and last blocks stay as stored, as in the MXFP8 recipe."""
+    from backend.quant import layer_speeds, to_fp8_rot
+    count = len(denoiser.blocks)
+    try:                                              # each format's real speed on this card, measured once at load on one middle layer
+        speeds = layer_speeds(denoiser.get_submodule(f"blocks.{count // 2}.mlp.fc1"), device) if device is not None and count > 6 else ""
+    except Exception as exc:                          # noqa: BLE001 -- the measurement is a note, never a failed load
+        speeds = f"layer speed not measured ({type(exc).__name__})"
+    names = [f"blocks.{i}.{part}" for i in range(MX_KEEP_FIRST, count - MX_KEEP_LAST)
+             for part in ("attn.qkv_proj", "attn.out_proj", "mlp.fc1", "mlp.fc2")]
+    done, left = to_fp8_rot(denoiser, names, 256 if rotate else 0, device=device, draft_rank=DRAFT_RANK if draft else 0)
+    denoiser.fp4_draft = bool(draft and done)
+    if not done:
+        return "fp8 (rotated): nothing could be converted; loaded as stored"
+    if not rotate:
+        return (f"fp8 (fast, no rotation): {done} layers in blocks {MX_KEEP_FIRST}-{count - MX_KEEP_LAST - 1} run as float8 with one scale per tensor"
+                + (f". Speed of {speeds}" if speeds else ""))
+    return (f"fp8 (rotated): {done} layers in blocks {MX_KEEP_FIRST}-{count - MX_KEEP_LAST - 1} run as float8 with one scale per tensor after a Hadamard rotation"
+            + (f"; each also holds an fp4 draft with a rank-{DRAFT_RANK} bf16 part, used only in the first stage of Two stages" if draft else "")
+            + (f"; {left} left as they were (width not a multiple of 16)" if left else "")
+            + (f". Speed of {speeds}" if speeds else ""))
+
+
+SETTLE_HEADROOM = 16 << 30            # left on the card for the other parts' work (the decoders) when the denoiser makes the card its home
+
+
+def finished_bytes(denoiser) -> int:
+    """What the denoiser holds once its layers are int8 (and their fp4 copies, where asked for): the size to fit on the card."""
+    from backend.quant import LazyInt8Linear
+    total = 0
+    for m in denoiser.modules():
+        if isinstance(m, LazyInt8Linear):
+            n = m.out_features * m.in_features
+            total += n + m.out_features * 4 + (n * 9 // 16 if m.__dict__.get("draft_wanted") else 0)
+            if m.bias is not None:
+                total += m.bias.numel() * m.bias.element_size()
+            continue
+        for t in list(m._parameters.values()) + list(m._buffers.values()):
+            if t is not None:
+                total += t.numel() * t.element_size()
+    return total
+
+
+def finish_lazy(denoiser, device, part=None) -> int:
+    """Layers still waiting for their changes become int8 now (from the file's weight, nothing to fold in), and the part's home copies and size
+    are taken again from what the layers hold now. -> how many were made."""
+    from backend.quant import LazyInt8Linear
+    from backend.memory import _home_copies, size_of
+    made, sourced = 0, False
+    for layer in list(denoiser.modules()):
+        if isinstance(layer, LazyInt8Linear):
+            layer.become((), device)
+            made += 1
+        sourced = sourced or getattr(layer, "_source", None) is not None
+    if part is not None and (made or sourced):
+        part.home_tensors, part.bytes = _home_copies(part.module), size_of(part.module)
+    return made
+
+
+def int8_denoiser(denoiser, device=None, lazy=False) -> str:
     """The attention and MLP projections of every block as int8 with rotation (the layout Comfy-Org ships H3 in); the timestep
     modulation, embeddings, output layers and the text refiner stay as they are."""
     from backend.quant import to_int8_rot
     names = [f"blocks.{i}.{part}" for i in range(len(denoiser.blocks)) for part in ("attn.qkv_proj", "attn.out_proj", "mlp.fc1", "mlp.fc2")]
-    done, left = to_int8_rot(denoiser, names, 256, device=device)
+    done, left = to_int8_rot(denoiser, names, 256, device=device, lazy=lazy)
     if not done:
         return "int8: nothing to convert (the file is already quantized); loaded as stored"
     return f"int8: {done} layers stored as int8 with rotation" + (f"; {left} left as they were (already quantized, or width not a multiple of 256)" if left else "")
+
+
+def int8_fp4_denoiser(denoiser, device=None, lazy=False) -> str:
+    """int8 everywhere (as the int8 option), and the middle blocks also hold a plain fp4 copy (no rotation, no helper part) that serves only
+    the small first stage of Two stages: the full-size steps stay exactly the int8 ones."""
+    from backend.quant import Int8RotLinear
+    from backend.quant import LazyInt8Linear
+    first = int8_denoiser(denoiser, device, lazy)
+    count, done = len(denoiser.blocks), 0
+    for i in range(MX_KEEP_FIRST, count - MX_KEEP_LAST):
+        for part in ("attn.qkv_proj", "attn.out_proj", "mlp.fc1", "mlp.fc2"):
+            layer = denoiser.get_submodule(f"blocks.{i}.{part}")
+            if isinstance(layer, LazyInt8Linear) and layer.in_features % 16 == 0:
+                layer.draft_wanted = True                      # made with the weight, once the changes are known
+                done += 1
+            elif isinstance(layer, Int8RotLinear) and layer.in_features % 16 == 0:
+                layer.add_fp4_draft(device)
+                done += 1
+    denoiser.fp4_draft = bool(done)
+    return (f"{first}; {done} layers in blocks {MX_KEEP_FIRST}-{count - MX_KEEP_LAST - 1} also hold a plain fp4 copy, used only in the "
+            "first stage of Two stages")
 
 
 class H3:
@@ -142,8 +237,11 @@ class H3:
         self.tokenizer = H3Tokenizer()
         self.denoiser = load_denoiser(files["denoiser"], dtype)
         self.weights_note = (mxfp8_denoiser(self.denoiser, device) if weights == "mxfp8"
-                             else int8_denoiser(self.denoiser, device) if weights == "int8"
-                             else fp8_denoiser(self.denoiser) if weights == "fp8" else "")
+                             else int8_denoiser(self.denoiser, device, lazy=True) if weights == "int8"
+                             else int8_fp4_denoiser(self.denoiser, device, lazy=True) if weights == "int8_fp4"
+                             else fp8_denoiser(self.denoiser) if weights == "fp8"
+                             else fp8_rot_denoiser(self.denoiser, device, draft=weights == "fp8_rot_fp4") if weights.startswith("fp8_rot")
+                             else fp8_rot_denoiser(self.denoiser, device, rotate=False) if weights == "fp8_fast" else "")
         # the video decoder works in float32 on a CPU and fp16 on a GPU, as ComfyUI picks
         self.video_vae, self.video_info = load_video_vae(
             files["video_vae"], torch.float32 if dtype == torch.float32 else torch.float16)
@@ -192,8 +290,36 @@ class H3:
         with torch.no_grad():
             return self.video_vae.encode(x.to(device), device).cpu()
 
+    def read_clean(self, cond, video, audio, device, run_hooks=None, state=None, refs=None, sampling=None, layout_extra=None):
+        """One model call on a finished chunk at the clean end (Mix Forcing's commit): what matters is what the attention hooks keep."""
+        ms = sampling or self.sampling
+        text = self.denoiser.preprocess_text_embeds(cond.embeds.to(device=device, dtype=self.denoiser.dtype or torch.float32))
+        held_refs = [{k: (v.to(device, dtype=torch.float32) if torch.is_tensor(v) else v) for k, v in r.items()} for r in (refs or [])]
+        payload = dit.make_payload(refs=held_refs or None, text_token_tags=cond.token_tags.to(device), seed=0, audio_scale=ms.audio_scale)
+        payload.update(layout_extra or {})
+        extra = {}
+        if run_hooks is not None and run_hooks.has("attention"):
+            from backend import attention as attention_providers
+            extra["attend"] = run_hooks.wrap("attention", attention_providers.function("sdpa"))
+        if state is not None:
+            state.payload = payload
+        with torch.no_grad():
+            self.denoiser(video.to(device), audio.to(device), 0.0, text, payload, sigma_shift_video=ms.shift, sigma_shift_audio=ms.audio_shift, **extra)
+
     def denoise(self, cond, shapes, seed: int, sigmas: torch.Tensor, stepper, hooks, device, wrap=None, state=None,
-                run_hooks=None, stages=None, note=None, keyframes=None, noise_edit=None, seed_search=None, stepper_wrap=None, start=None, refs=None, sampling=None):
+                run_hooks=None, stages=None, note=None, keyframes=None, noise_edit=None, seed_search=None, stepper_wrap=None, refs=None, refs_first=None, sampling=None, layout_extra=None,
+                cancel=None):
+        """`cancel`: a callable that raises when the run is stopped, called between two blocks of the model."""
+        self.denoiser.cancel_check = cancel
+        try:
+            return self._denoise(cond, shapes, seed, sigmas, stepper, hooks, device, wrap=wrap, state=state, run_hooks=run_hooks, stages=stages, note=note,
+                                 keyframes=keyframes, noise_edit=noise_edit, seed_search=seed_search, stepper_wrap=stepper_wrap, refs=refs, refs_first=refs_first,
+                                 sampling=sampling, layout_extra=layout_extra)
+        finally:
+            self.denoiser.cancel_check = None
+
+    def _denoise(self, cond, shapes, seed: int, sigmas: torch.Tensor, stepper, hooks, device, wrap=None, state=None,
+                 run_hooks=None, stages=None, note=None, keyframes=None, noise_edit=None, seed_search=None, stepper_wrap=None, refs=None, refs_first=None, sampling=None, layout_extra=None):
         """Flow sampling of the packed video+audio latent; returns (video, audio) latents.
 
         `stages` (from the Two stages module): the first steps on a smaller grid, the clean guess enlarged, the rest at
@@ -207,9 +333,13 @@ class H3:
         if noise_edit is not None:
             noise = noise_edit(noise)                                    # a module may start the run from another noise (Shot memory)
         text = self.denoiser.preprocess_text_embeds(cond.embeds.to(device=device, dtype=self.denoiser.dtype or torch.float32))
-        pins = [{"resolved_frame_index": k["index"], "latent": k["latent"].to(device, dtype=torch.float32)} for k in (keyframes or [])]
+        pins = [{"resolved_frame_index": k["index"],
+                 **({"latent": k["latent"].to(device, dtype=torch.float32)} if k.get("latent") is not None else {}),     # a pin may be sound only (Streaming)
+                 **({"phase": k["phase"]} if k.get("phase") else {}),                                                    # or a block cut after its first latent frame
+                 **({"audio_latent": k["audio_latent"].to(device, dtype=torch.float32)} if k.get("audio_latent") is not None else {})} for k in (keyframes or [])]
         held_refs = [{k: (v.to(device, dtype=torch.float32) if torch.is_tensor(v) else v) for k, v in r.items()} for r in (refs or [])]
         payload = dit.make_payload(keyframes=pins or None, refs=held_refs or None, text_token_tags=cond.token_tags.to(device), seed=seed, audio_scale=scale)
+        payload.update(layout_extra or {})                              # Mix Forcing streaming: the chunk's place on the timeline, fixed reference times
 
         extra = {}
         provider = getattr(state, "attention", "sdpa")
@@ -290,23 +420,21 @@ class H3:
             noise = seed_search(raw, noise_edit or (lambda n: n), probe)
         if plan is None:
             noise_p, _ = S.pack_latents(noise)
-            if start is None:
-                origin = torch.zeros_like(noise_p)
-            else:                                                       # a second pass: the finished clip, noised back to where this schedule starts
-                origin, _ = S.pack_latents([start[0].to(torch.float32), S.scale_audio(start[1].to(torch.float32), scale)])
-            x = ms.noise_scaling(sigmas[:1], noise_p, origin).to(device)
+            x = ms.noise_scaling(sigmas[:1], noise_p, torch.zeros_like(noise_p)).to(device)
             x = run_stage(shapes, x, sigmas, wrap_stepper(stepper), {**(hooks or {}), "stage": (0, len(sigmas) - 1, True)})
             v, a = S.unpack_latents(x.cpu(), shapes)
             return v, S.scale_audio(a, 1.0 / scale)
 
         first, second, (h1, w1) = plan["first"], plan["second"], plan["grid"]
+        steppe = bool(plan.get("steppe"))                     # the whole schedule runs small and a Steppe network enlarges it: no second stage
 
         def stage_to(n):                                    # a LoRA set for one stage rides only while that stage runs
             if run_hooks is not None:
                 run_hooks.additions.current = n
         n1 = len(first) - 1
+        self.denoiser.probes, self.denoiser._probe_sig = None, None          # the first call at each size of this run is timed part by part
         if state is not None:
-            state.steps = n1 + len(second) - 1
+            state.steps = n1 + (0 if steppe else len(second) - 1)
         small = [torch.Size([*shapes[0][:3], h1, w1]), shapes[1]]
         # A crop of the full noise keeps its statistics (a resize would smooth them) and is fixed by the seed.
         small_noise, _ = S.pack_latents([noise[0][..., :h1, :w1].contiguous(), noise[1]])
@@ -314,33 +442,55 @@ class H3:
 
         def keep(i, x, d0):
             seen["x0"] = d0
-        total = n1 + len(second) - 1
-        hooks1 = {"video_of": (hooks or {}).get("video_of"), "state": (hooks or {}).get("state"), "stage": (0, total, False),
+        total = n1 + (0 if steppe else len(second) - 1)
+        hooks1 = {"video_of": (hooks or {}).get("video_of"), "state": (hooks or {}).get("state"), "stage": (0, total, steppe),
                   "step_before": list((hooks or {}).get("step_before", ())),
                   "step_after": list((hooks or {}).get("step_after", ())) + [keep]}
         x = ms.noise_scaling(first[:1], small_noise, torch.zeros_like(small_noise)).to(device)
         if note:
             note(f"first {n1} step(s) at latent {h1}x{w1} instead of {shapes[0][-2]}x{shapes[0][-1]}, "
-                 f"then {len(second) - 1} at the full size")
+                 + ("then a Steppe network enlarges it" if steppe else f"then {len(second) - 1} at the full size"))
         small_payload = payload
-        if pins:                                   # a pin is packed as rows of its own grid: it follows the stage's grid
-            small_payload = dit.make_payload(keyframes=fit_pins(pins, h1, w1), text_token_tags=cond.token_tags.to(device), seed=seed, audio_scale=scale)
+        if pins or refs_first:                     # a pin is packed as rows of its own grid: it follows the stage's grid; the pictures of the references shrink with it
+            held_small = [{k: (v.to(device, dtype=torch.float32) if torch.is_tensor(v) else v) for k, v in r.items()} for r in (refs_first or refs or [])]
+            small_payload = dit.make_payload(keyframes=fit_pins(pins, h1, w1) if pins else None, refs=held_small or None,
+                                             text_token_tags=cond.token_tags.to(device), seed=seed, audio_scale=scale)
         stage_to(1)
-        run_stage(small, x, first, wrap_stepper(stepper), hooks1, small_payload)
+        from backend.quant import draft_stage
+        with draft_stage(getattr(self.denoiser, "fp4_draft", False) and not steppe):      # the fp4 draft weights, if loaded, serve the small first stage only (not when it is the whole run)
+            got = run_stage(small, x, first, wrap_stepper(stepper), hooks1, small_payload)
+        if steppe:
+            stage_to(None)
+            v, a = S.unpack_latents(got.cpu(), small)
+            return v, S.scale_audio(a, 1.0 / scale)
         if "x0" not in seen:
             raise RuntimeError("The first stage gave no clean guess to hand over.")
+        import time as _time
+        t0 = _time.perf_counter()
         video, audio = S.unpack_latents(seen.pop("x0").cpu(), small)
+        t1 = _time.perf_counter()
         enlarged = stages.enlarge(video.float(), shapes[0][-2], shapes[0][-1])
+        t2 = _time.perf_counter()
         handed, _ = S.pack_latents([enlarged.to(video.dtype), audio])
         noise_p, _ = S.pack_latents(noise)
         x = ms.noise_scaling(second[:1], noise_p, handed).to(device)
+        if note:
+            note(f"stage change: {_time.perf_counter() - t0:.1f} s in the hand-over (wait for the card and copy {t1 - t0:.1f} s, enlarge {t2 - t1:.1f} s)")
         shift = lambda fns: [(lambda f: (lambda i, *a: f(i + n1, *a)))(f) for f in fns]
         hooks2 = {k: shift((hooks or {}).get(k, ())) for k in ("step_before", "step_after")}
         hooks2["video_of"] = (hooks or {}).get("video_of")
         hooks2["state"], hooks2["stage"] = (hooks or {}).get("state"), (n1, total, True)
         stage_to(2)
+        ends = [_time.perf_counter()]
+        hooks2["step_after"] = list(hooks2["step_after"]) + [lambda i, x_, d_: ends.append(_time.perf_counter())]
         try:
             x = run_stage(shapes, x, second, wrap_stepper(stages.stepper(stepper)), hooks2)
+            if note and len(ends) > 2:
+                gaps = [b - a for a, b in zip(ends, ends[1:])]
+                rest = sorted(gaps[1:])[len(gaps[1:]) // 2]
+                note(f"first step at the full size took {gaps[0]:.1f} s, the others about {rest:.1f} s (the difference is shape-specific set-up: kernels, plans)")
+            for probe in getattr(self.denoiser, "probes", None) or []:
+                note(_probe_line(probe))
         finally:
             stage_to(None)
         v, a = S.unpack_latents(x.cpu(), shapes)
@@ -349,18 +499,28 @@ class H3:
     def decode(self, video, audio, decoder=None, pixels=None):
         """`decoder`: (vae, info) of a decode-only VAE (Sol-H3-VAE, say) used instead of the main one. `pixels`: [F, H, W, 3] a module made
         itself (DWD): the video VAE is skipped."""
+        frames = self.decode_video(video, decoder=decoder, pixels=pixels)
+        return frames, self.decode_sound(audio)
+
+    def decode_video(self, video, decoder=None, pixels=None):
+        """Latents [1, 24, T, h, w] as frames [F, H, W, 3] in 0..1 on the CPU."""
         from .vae import decode_latents
         vae, info = decoder or (self.video_vae, self.video_info)
         with torch.no_grad():
             frames = pixels if pixels is not None else decode_latents(vae, info, video.to(next(vae.parameters()).device))
+        return frames.reshape(-1, *frames.shape[-3:]).cpu()
+
+    def decode_sound(self, audio):
+        """Audio latents [1, 32, 2, A] as a stereo wave [2, L] in -1..1 on the CPU."""
+        with torch.no_grad():
             sound = self.audio_vae.decode(audio.float().to(next(self.audio_vae.parameters()).device))[0].clamp(-1, 1)
-        return frames.reshape(-1, *frames.shape[-3:]).cpu(), sound.cpu()
+        return sound.cpu()
 
 
 def fit_pins(pins, h, w):
     """The pinned frames' latents [1, C, 1, h0, w0] brought to the grid (h, w): a pin is packed as rows of its own grid."""
     import torch.nn.functional as F
-    return [{**k, "latent": F.interpolate(k["latent"].movedim(2, 1).reshape(-1, *k["latent"].shape[1:2], *k["latent"].shape[-2:]),
+    return [k if k.get("latent") is None else {**k, "latent": F.interpolate(k["latent"].movedim(2, 1).reshape(-1, *k["latent"].shape[1:2], *k["latent"].shape[-2:]),
                                           size=(h, w), mode="bicubic", align_corners=False)
              .reshape(k["latent"].shape[0], k["latent"].shape[2], k["latent"].shape[1], h, w).movedim(1, 2)} for k in pins]
 
@@ -377,6 +537,9 @@ def sampling_settings(manifest, free=False) -> dict:
     for key, kind in SAMPLING_KEYS.items():
         if isinstance(values[key], bool) or not isinstance(values[key], kind):
             raise ValueError(f"The sampling setting {key} has the wrong type.")
+    for key in ("shift", "audio_shift"):
+        if not (0 <= values[key] <= 100):
+            raise ValueError(f"The {key.replace('_', ' ')} must be 0 (the model's own) or a number up to 100.")
     if not (1 <= values["steps"] <= (10000 if free else 200)):
         raise ValueError(f"Steps must be between 1 and {10000 if free else 200}.")
     if values["sampler"] not in steppers.STEPPERS:
@@ -399,12 +562,111 @@ def denoise_working(shapes) -> int:
     return WORKING_BASE + t * (h // 2) * (w // 2) * WORKING_PER_TOKEN
 
 
+def _host(label: str) -> str:
+    """This process's memory in host RAM and what the machine still has free, as a short phrase for the log ('' where it cannot be read)."""
+    try:
+        import psutil
+        return f" ({label}: this process {psutil.Process().memory_info().rss / 2 ** 30:.0f} GiB, {psutil.virtual_memory().available / 2 ** 30:.0f} GiB free)"
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _say(ctx, text: str) -> None:
-    """A line for the backend's log (a context that has no log line is fine: tests)."""
+    """A line for the backend's log (a context that has no log line is fine: tests). Each line also marks where a stage began."""
     getattr(ctx, "say", lambda _t: None)(text)
+    marks = getattr(ctx, "stage_marks", None)
+    if isinstance(marks, list):
+        marks.append((text, time.perf_counter()))
+
+
+def timing_line(marks, end) -> str:
+    """"encoding the prompt 0.8 s, sampling 26 steps ... 52.3 s (2.0 s per step), ..." from the stage marks: each stage lasts until the next one began."""
+    parts = []
+    for i, (text, began) in enumerate(marks):
+        took = (marks[i + 1][1] if i + 1 < len(marks) else end) - began
+        label = text.split(" at ")[0].split(",")[0]
+        steps = re.match(r"sampling (\d+) steps", text)
+        parts.append(f"{label}: {took:.1f} s" + (f" ({took / int(steps.group(1)):.2f} s per step)" if steps and int(steps.group(1)) else ""))
+    return "; ".join(parts)
+
+
+def card_devices(ctx, wanted="auto") -> list:
+    """The devices one job spreads over: the card the backend runs on first, then every other CUDA card the process sees.
+    `wanted` is "auto" (all of them), 1 (this card alone) or a number of cards."""
+    if ctx.device.type != "cuda" or wanted == 1 or wanted is False:
+        return [ctx.device]
+    count = torch.cuda.device_count()
+    first = ctx.device.index if ctx.device.index is not None else torch.cuda.current_device()
+    others = [torch.device("cuda", i) for i in range(count) if i != first]
+    every = [torch.device("cuda", first), *others]
+    return every if wanted in ("auto", None, True) else every[:max(1, int(wanted))]
+
+
+# Attention hooks whose code was read for several cards: each card calls them with its own share of the heads (info["head_offset"]) over the
+# whole sequence, so a hook may not assume all heads, and a tensor it keeps must be kept per device. Any other attention hook keeps the step on one card.
+CARD_SAFE_ATTENTION = (".sla.", ".prompt_markup.", ".block_map.", ".attention_bandit.", ".attention_temperature.")
+
+
+def cards_unsafe_attention(hooks) -> str:
+    """"" when every attention hook of the run is known to work on several cards, else a sentence naming the first that is not."""
+    for fn in getattr(hooks, "points", {}).get("attention", ()):
+        where = getattr(fn, "__module__", "") + "."
+        if not any(name in where for name in CARD_SAFE_ATTENTION):
+            return f"the attention hook of {getattr(fn, '__module__', '?').replace('engine.modules.', '')} has not been made to work on several cards"
+    return ""
+
+
+def _attach_cards(model, ctx, manifest) -> None:
+    """Sets the denoiser up to run its blocks on every card there is (`model.cards` in the manifest: "auto", 1, or a count)."""
+    from .cards import Cards
+    wanted = (manifest.get("model") or {}).get("cards", "auto")
+    devices = card_devices(ctx, wanted)
+    denoiser = getattr(model, "denoiser", None)
+    if denoiser is None:
+        return
+    spread = getattr(getattr(model, "video_vae", None), "spread", None)
+    if spread is not None:
+        text = spread(devices)                                  # the video decoder's tiles use every card too
+        if text:
+            ctx.note("Cards", text)
+    if len(devices) < 2:
+        denoiser.cards = None
+        return
+    if denoiser.cards is None or denoiser.cards.devices != devices:
+        denoiser.cards = Cards(devices)
+        ctx.note("Cards", f"one job on {len(devices)} cards: " + ", ".join(torch.cuda.get_device_name(d) for d in devices))
+    denoiser.cards.sink = lambda text: ctx.note("Cards", text)
+    denoiser.cards.flush()
+
+
+def _report_cards(model, ctx) -> None:
+    cards = getattr(getattr(model, "denoiser", None), "cards", None)
+    if cards is None:
+        return
+    cards.flush()
+    if cards.steps:
+        peak = ", ".join(f"{d} {p / 2**30:.1f} GB" for d, p in zip(cards.active, cards.peak))
+        ctx.note("Cards", f"{cards.steps} step(s) on {len(cards.active)} cards, {cards.seconds / cards.steps:.2f} s a step in the blocks"
+                          + (f", most held in a step: {peak}" if peak and any(cards.peak) else ""))
+    cards.steps, cards.seconds = 0, 0.0
 
 
 def run(manifest, ctx) -> dict:
+    """The stages of one job, timed: the seconds each took go on the job as a note (so a slow run shows where the time went)."""
+    marks = []
+    try:
+        ctx.stage_marks = marks
+    except AttributeError:                                           # a context that takes no attributes (tests): nothing is timed
+        marks = None
+    result = _run(manifest, ctx)
+    if marks:
+        note = getattr(ctx, "note", None)
+        if callable(note):
+            note("Timing", timing_line(marks, time.perf_counter()))
+    return result
+
+
+def _run(manifest, ctx) -> dict:
     """The floor: prompt plus an empty video+audio latent, sampled, decoded, saved."""
     from backend.sampling import schedules, steppers
     size = manifest["size"]
@@ -435,6 +697,16 @@ def run(manifest, ctx) -> dict:
     weights = manifest["model"].get("weights", "stored")
     if weights not in WEIGHTS:
         raise ValueError(f"MiniMax H3 weights are {' or '.join(WEIGHTS)}; {weights!r} is not one of them.")
+    if weights.startswith("fp8_rot") or weights == "fp8_fast":
+        from backend.quant import fp4_fast, fp8_rot_fast
+        if not fp8_rot_fast(ctx.device):
+            raise ValueError(f"Rotated fp8 needs an NVIDIA card of the Blackwell generation; this backend runs on {ctx.device}. Pick weights as stored.")
+        if weights == "fp8_rot_fp4" and not fp4_fast(ctx.device):
+            raise ValueError("The fp4 draft needs comfy-kitchen's FP4 kernels on a Blackwell card, which this backend does not have. Pick fp8_rot.")
+    if weights == "int8_fp4":
+        from backend.quant import fp4_fast
+        if not fp4_fast(ctx.device):
+            raise ValueError("The fp4 first stage needs comfy-kitchen's FP4 kernels on a Blackwell card, which this backend does not have. Pick int8.")
     if weights == "mxfp8":
         from backend.quant import mxfp8_fast
         if not mxfp8_fast(ctx.device):
@@ -455,12 +727,14 @@ def run(manifest, ctx) -> dict:
         model, names = hit
         _say(ctx, "the model is already loaded")
     hooks = ctx.hooks
+    _attach_cards(model, ctx, manifest)
     ctx.join("load", model=model)
 
     ctx.check_cancel()
     pictures_in = _pictures(manifest, ctx, width, height)
     prepared = {"prompt": manifest["inputs"]["prompt"], "seconds": frames_out / FPS, "frames": frames_out, "fps": FPS, "width": width, "height": height,
                 "media": (manifest.get("inputs") or {}).get("media") or {}}                 # the prompt enhancer may rewrite it here
+    _say(ctx, "preparing the prompt and pictures (the prompt enhancer works here)")
     ctx.join("prepare", model=model, values=prepared)
     _say(ctx, "encoding the prompt" + (f" with {len(pictures_in)} picture(s)" if pictures_in else ""))
     markup, spoken = None, prepared["prompt"]
@@ -472,8 +746,14 @@ def run(manifest, ctx) -> dict:
     images_in = [p["image"] for p in pictures_in]
     ref_plan = _reference_plan(manifest, ctx, width, height, frames_out)
     ref_items = ([{"type": "image", "data": im} for im in images_in] + ref_plan["items"]) if ref_plan["items"] else None
+    report = getattr(ctx.memory, "report", None)
+    began, moving = time.perf_counter(), getattr(report, "load_seconds", 0.0)
     with ctx.memory.use(names["h3.text"], working_bytes=TEXT_WORKING):
+        moved = getattr(report, "load_seconds", 0.0) - moving                # the weights' trip to the card, apart from the reading itself
+        asked = time.perf_counter()
         cond = model.encode(spoken, precision, images=images_in, **({"ref_items": ref_items} if ref_items else {}))
+    _say(ctx, f"prompt encoded in {time.perf_counter() - began:.1f} s: {moved:.1f} s to bring the text model to the card, "
+              f"{time.perf_counter() - asked:.1f} s reading {int(getattr(getattr(cond, 'embeds', None), 'shape', (0, 0))[1])} tokens{_host('host memory')}")
     if markup is not None:
         from . import placing
         found = placing.spans_of(model.tokenizer, spoken, markup["weighted"], cond.embeds.shape[1]) if (markup["weighted"] or markup["variants"]) else None
@@ -504,10 +784,14 @@ def run(manifest, ctx) -> dict:
                 keyframes.append({"index": p["index"] if p["index"] >= 0 else frames_out - 1, "latent": model.encode_picture(p["image"], ctx.device)})
 
     refs = []
+    ref_began = time.perf_counter()
     if ref_plan["blocks"]:
         from . import references
         has_video = any(b["kind"] in ("image", "video") for b in ref_plan["blocks"])
         has_sound = any(b.get("sound") is not None for b in ref_plan["blocks"])
+        pruning = prepared.get("ref_prune")
+        if pruning:
+            pruning["start"](ref_plan["blocks"])                   # Codec pruning: the masks are made on the CPU while the card encodes the same references
         with contextlib.ExitStack() as held_vaes:
             if has_video:
                 held_vaes.enter_context(ctx.memory.use(names["h3.vae"]))
@@ -515,10 +799,16 @@ def run(manifest, ctx) -> dict:
                 held_vaes.enter_context(ctx.memory.use(names["h3.audio"]))
             refs = references.encode_blocks(ref_plan["blocks"], (lambda f: model.encode_video_frames(f, ctx.device)) if has_video else None,
                                             (lambda w: model.encode_sound(w, ctx.device)) if has_sound else None)
-        _say(ctx, f"{len(refs)} reference(s) encoded")
+        _say(ctx, f"{len(refs)} reference(s) encoded in {time.perf_counter() - ref_began:.1f} s")
+        if pruning:
+            ctx.note("Codec pruning", _pruned_note(refs))
     frames, shapes = latent_shapes(width, height, length)
     steps = settings["steps"]
-    base_sigmas = schedules.SCHEDULES[settings["schedule"]](model.sampling, steps)
+    own_flow = None
+    if settings["shift"] or settings["audio_shift"]:                # the person chose the flow shifts: the schedule and the model calls use them
+        own_flow = S.ModelSamplingAV(shift=settings["shift"] or model.sampling.shift, audio_shift=settings["audio_shift"] or model.sampling.audio_shift)
+        _say(ctx, f"flow shift {own_flow.shift:g} (video), {own_flow.audio_shift:g} (audio)")
+    base_sigmas = schedules.SCHEDULES[settings["schedule"]](own_flow or model.sampling, steps)
     hooks.state.steps = len(base_sigmas) - 1
     negative_text = str((manifest.get("inputs") or {}).get("negative") or "").strip()
     held = {}
@@ -534,61 +824,129 @@ def run(manifest, ctx) -> dict:
             held["got"] = (neg.embeds, neg.token_tags)
         return held["got"]
 
-    sample_values = {"stages": None, "noise_edit": None, "seed_search": None, "stepper_wrap": None, "sampling": None, "second_pass": None, "negative": negative, "options": prepared.get("options"), "placed": prepared.get("placed"),
+    sample_values = {"streaming": None, "stages": None, "noise_edit": None, "seed_search": None, "stepper_wrap": None, "sampling": own_flow, "negative": negative, "options": prepared.get("options"), "placed": prepared.get("placed"),
                      "text_tags": getattr(cond, "token_tags", None), "prompt": getattr(cond, "embeds", None)}       # Two stages may hand its plan here; the prompt is read-only
+    _say(ctx, "setting up the run's modules (attention, adapters, schedule)")
     ctx.join("sample", model=model, values=sample_values)
     sigmas = hooks.schedule(base_sigmas)                              # the modules that bend the schedule have registered by now
     hooks.state.steps = len(sigmas) - 1
 
-    second = sample_values["second_pass"]
-    first_steps = hooks.state.steps
-    offset, total_steps = [0], [0]
+    streaming = sample_values.get("streaming")
+    offset, total_steps, shown = [0], [0], [0]
 
     def before(i, sigma, x):
         ctx.check_cancel()
+        if streaming is not None and getattr(getattr(ctx, "control", None), "soft", None) is not None and ctx.control.soft.is_set():
+            from backend.jobs import Cancelled
+            raise Cancelled()                      # a soft Stop: the chunk in progress is dropped, the finished ones are the result
 
     def after(i, x, denoised):
         if not torch.isfinite(denoised).all():
             raise FloatingPointError(f"The denoiser returned NaN or infinity at step {offset[0] + i + 1}.")
-        ctx.progress(offset[0] + i + 1, total_steps[0] or hooks.state.steps or steps)
+        total = total_steps[0] or hooks.state.steps or steps
+        done_now = min(total, max(shown[0], offset[0] + i + 1))             # the bar only moves forward (a stage plan restarts its own step count)
+        shown[0] = done_now
+        ctx.progress(done_now, total)
 
-    sigmas2 = None
-    if second is not None:
-        sigmas2 = schedules.SCHEDULES[second["schedule"]](model.sampling, max(second["steps"], int(round(second["steps"] / second["denoise"]))))[-(second["steps"] + 1):]
-        total_steps[0] = first_steps + len(sigmas2) - 1
+    refs_first = None
+    stages_in = sample_values.get("stages")
+    if refs and stages_in is not None and getattr(stages_in, "shrink_refs", False) and any(b["kind"] == "image" for b in ref_plan["blocks"]):
+        ratio = stages_in.small_ratio(shapes[0][-2], shapes[0][-1])
+        if ratio < 1.0:
+            from . import references
+            small_blocks = references.shrink_blocks(ref_plan["blocks"], ratio)
+            if prepared.get("ref_prune"):
+                prepared["ref_prune"]["start"](small_blocks)              # the small pictures are pruned at their own size
+            with ctx.memory.use(names["h3.vae"]):
+                small = references.encode_blocks(small_blocks, lambda f: model.encode_video_frames(f, ctx.device), None)
+            it = iter(small)
+            refs_first = [next(it) if r["kind"] == "image" else r for r in refs]
+            tokens = lambda rs: sum(int(r["latent_h"]) * int(r["latent_w"]) for r in rs if r["kind"] == "image")
+            ctx.note("MiniMax H3", f"reference pictures at the first stage's size: {len(small)} picture(s), {tokens(refs_first)} picture positions a frame "
+                                   f"instead of {tokens(refs)} at the full size")
+    _say(ctx, "placing the weights" + _host("host memory"))
+    state = model.__dict__.setdefault("merge_state", {})              # what an earlier run left folded into the weights (kept on the model)
+    settle = False
+    if hasattr(model, "denoiser") and names["h3.dit"] in ctx.memory.parts:
+        dit = ctx.memory.parts[names["h3.dit"]]
+        settle = dit.settled or ctx.memory.can_settle(names["h3.dit"], finished_bytes(model.denoiser), SETTLE_HEADROOM, denoise_working(shapes))
+        if settle:                                                    # each block is made on the card and stays there: no copy in host memory
+            from backend.quant import Int8RotLinear, LazyInt8Linear
+            for layer in model.denoiser.modules():
+                if isinstance(layer, (LazyInt8Linear, Int8RotLinear)):
+                    layer.store_on = ctx.device
+    if hooks.merges:
+        part = ctx.memory.parts[names["h3.dit"]]
+        kept = state.get("key") == tuple(sorted(set(hooks.merge_key))) and bool(state.get("layers"))
+        if not kept and not part.users:
+            ctx.memory.release(names["h3.dit"])                      # a new merge is made on the weights as they sit at home, before the card gets them
+        began = time.perf_counter()
+        folded = hooks.merge_in(ctx.device, True, state, part)
+        if folded < 0:
+            _say(ctx, f"LoRA merge from the last run kept ({-folded} layers)")
+        elif folded:
+            _say(ctx, f"LoRA merged into {folded} layers in {time.perf_counter() - began:.1f} s{_host('host memory')}")
+    else:
+        hooks.merge_restore(state)                                   # a run without a merge starts from the files' weights
+    began = time.perf_counter()
+    lazy = finish_lazy(model.denoiser, ctx.device, ctx.memory.parts.get(names["h3.dit"])) if hasattr(model, "denoiser") else 0
+    if lazy:
+        _say(ctx, f"{lazy} layers made int8 from the file's weights in {time.perf_counter() - began:.1f} s{_host('host memory')}")
+    if settle:
+        ctx.memory.settle(names["h3.dit"])
+        _say(ctx, f"the denoiser lives on the card ({ctx.memory.parts[names['h3.dit']].bytes / 2**30:.0f} GiB), with no copy in host memory{_host('host memory')}")
+    if streaming is not None and stages_in is not None and getattr(stages_in, "steppe", None) is not None:
+        raise ValueError("Two stages with the Steppe upscaler does not work with Streaming. Turn one off.")
+    if streaming is not None:
+        from . import stream
+        return stream.run(stream.Env(
+            ctx=ctx, model=model, names=names, cond=cond, shapes=shapes, sigmas=sigmas, stepper=steppers.STEPPERS[settings["sampler"]], hooks=hooks,
+            before=before, after=after, offset=offset, total_steps=total_steps, keyframes=keyframes, refs=refs, refs_first=refs_first,
+            sample_values=sample_values, seed=manifest["seed"], length=length, fps=FPS, config=streaming, prompt=spoken,
+            encode=lambda text: _encode_timed(ctx, model, names, text, precision, images_in, ref_items)))
     _say(ctx, f"sampling {hooks.state.steps} steps at {width}x{height}, {length} frames")
+    cards = getattr(getattr(model, "denoiser", None), "cards", None)
+    if cards is not None:
+        cards.plan_for(denoise_working(shapes))                         # how much room each card keeps for its share of the step
+        cards.hold_back = cards_unsafe_attention(hooks)
     with ctx.memory.use(names["h3.dit"], working_bytes=denoise_working(shapes)):
         video, audio = model.denoise(cond, shapes, manifest["seed"], sigmas, steppers.STEPPERS[settings["sampler"]],
                                      hooks.stepper(before, after), ctx.device, wrap=hooks.wrap, state=hooks.state,
                                      run_hooks=hooks, stages=sample_values["stages"],
                                      note=lambda text: ctx.note("Two stages", text), keyframes=keyframes,
                                      noise_edit=sample_values["noise_edit"], seed_search=sample_values["seed_search"],
-                                     stepper_wrap=sample_values["stepper_wrap"], sampling=sample_values["sampling"], **({"refs": refs} if refs else {}))
-        if second is not None:                                          # Second pass: resample the finished clip, noise it back, sample again
-            ctx.check_cancel()
-            video, audio = second["resample"](video, audio)
-            offset[0] = first_steps
-            hooks.state.steps, hooks.state.step, hooks.state.later_pass = len(sigmas2) - 1, 0, True
-            _say(ctx, f"second pass: {len(sigmas2) - 1} steps at latent {video.shape[-2]}x{video.shape[-1]}")
-            pins = fit_pins(keyframes, int(video.shape[-2]), int(video.shape[-1])) if keyframes else None
-            video, audio = model.denoise(cond, [torch.Size(video.shape), shapes[1]], manifest["seed"] + 1, sigmas2, steppers.STEPPERS[second["sampler"]],
-                                         hooks.stepper(before, after), ctx.device, wrap=hooks.wrap, state=hooks.state, run_hooks=hooks,
-                                         keyframes=pins, start=(video, audio), sampling=sample_values["sampling"], **({"refs": refs} if refs else {}))
+                                     stepper_wrap=sample_values["stepper_wrap"], sampling=sample_values["sampling"],
+                                     cancel=ctx.check_cancel,
+                                     **({"refs": refs} if refs else {}), **({"refs_first": refs_first} if refs_first else {}))
     ctx.check_cancel()
     ctx.memory.release(names["h3.dit"])
+    steppe_frames = False
+    if stages_in is not None and getattr(stages_in, "steppe", None) is not None:        # the clip was drawn small: a Steppe network makes it big (and fast), then the VAE decodes it
+        _say(ctx, "enlarging the clip with the Steppe network" + _host("host memory"))
+        began = time.perf_counter()
+        small_size = tuple(video.shape[-2:])
+        video, steppe_frames = stages_in.steppe_finish(video, shapes[0][-2], shapes[0][-1], seed=manifest["seed"])
+        ctx.note("Two stages", f"Steppe made latent {small_size[0]}x{small_size[1]} into {video.shape[-2]}x{video.shape[-1]} with "
+                               f"{video.shape[2]} latent frames in {time.perf_counter() - began:.1f} s")
+        ctx.check_cancel()
     station = {"video_decoder": None, "video_decoder_part": None}      # a module may pick another decoder here
     ctx.join("decode", model=model, values=station)
     decoder_part = station["video_decoder_part"] or names["h3.vae"]
     made = hooks.state.pixels
     if hooks.state.dwd and made is None:
         raise ValueError("The picture comes from the pi-H3 DWD adapter's last step, which was never reached.")
-    _say(ctx, "decoding sound" if made is not None else "decoding picture and sound")
+    _report_cards(model, ctx)
+    from backend import attention as attention_providers
+    for name, why in attention_providers.WHY.items():
+        ctx.note("Attention", f"{name} attention did not run on this card ({why}); PyTorch's attention ran instead")
+    _say(ctx, ("decoding sound" if made is not None else "decoding picture and sound") + _host("host memory"))
     with (contextlib.nullcontext() if made is not None else ctx.memory.use(decoder_part)), ctx.memory.use(names["h3.audio"]):
         pictures, sound = model.decode(video, audio, decoder=station["video_decoder"], pixels=made)
     if not (torch.isfinite(pictures).all() and torch.isfinite(sound).all()):
         raise FloatingPointError("The decoders returned NaN or infinity.")
-    pictures = pictures[:frames]
-    station = {"pictures": pictures, "fps": FPS, "sound": sound, "sample_rate": model.audio_vae.sample_rate, "encode": None}       # a module may add or cut frames here (and raise the rate), or finish the look
+    if not steppe_frames:
+        pictures = pictures[:frames]                                  # a doubled frame rate has about twice the frames: all of them stay
+    station = {"pictures": pictures, "fps": FPS * 2 if steppe_frames else FPS, "sound": sound, "sample_rate": model.audio_vae.sample_rate, "encode": None}       # a module may add or cut frames here (and raise the rate), or finish the look
     ctx.join("post", model=model, values=station)
     pictures, fps, sound = station["pictures"], station["fps"], station["sound"]
     ctx.join("save", model=model)
@@ -597,6 +955,11 @@ def run(manifest, ctx) -> dict:
     audio_sha = ctx.save(wav, "audio/wav")                        # kept even if the video cannot be written
     video = mp4_bytes(pictures, wav, fps, ctx.job_id, **({"encode": station["encode"], "note": lambda t: ctx.note("Save", t)} if station.get("encode") else {}))
     return {"video": [ctx.save(video, "video/mp4")]}                 # the sound is inside the video; the separate file stays in the store only
+
+
+def _encode_timed(ctx, model, names, text, precision, images, ref_items):
+    with ctx.memory.use(names["h3.text"], working_bytes=TEXT_WORKING):
+        return model.encode(text, precision, images=images, **({"ref_items": ref_items} if ref_items else {}))
 
 
 def _pictures(manifest, ctx, width: int, height: int) -> list:
@@ -609,6 +972,33 @@ def _pictures(manifest, ctx, width: int, height: int) -> list:
         for item in (media.get(role) or [])[:1]:
             out.append({"index": index, "image": pictures.load(ctx.assets.path(item["sha256"]), width, height, stretch=True)})
     return out
+
+
+def _probe_line(p) -> str:
+    """Where the first model call at one size spent its time: the layout, the embedding, and the blocks (the first, the slowest and the typical one)."""
+    blocks = p.get("blocks") or []
+    if not blocks:
+        return f"first call at {p['rows']} rows: layout {p['layout']:.2f} s, embedding {p['embed']:.2f} s"
+    typical = sorted(blocks[1:] or blocks)[len(blocks[1:] or blocks) // 2]
+    slow = max(range(len(blocks)), key=lambda i: blocks[i])
+    return (f"first call at {p['rows']} rows: layout {p['layout']:.2f} s, embedding {p['embed']:.2f} s, blocks {sum(blocks):.2f} s in all "
+            f"(block 0 {blocks[0]:.2f} s, typical block {typical:.3f} s, slowest block {slow} {blocks[slow]:.2f} s)")
+
+
+def _pruned_note(refs) -> str:
+    """What Codec pruning left of the references: kept of all tokens, per reference."""
+    parts, kept, total = [], 0, 0
+    for i, r in enumerate(refs, 1):
+        if r["kind"] not in ("image", "video", "video_audio"):
+            continue
+        n = int(r["latent"].shape[2]) * (int(r["latent_h"]) // 2) * (int(r["latent_w"]) // 2)
+        k = int(r["keep"].sum()) if r.get("keep") is not None else n
+        kept, total = kept + k, total + n
+        parts.append(f"{'picture' if r['kind'] == 'image' else 'clip'} {i}: {k} of {n}")
+    if not total:
+        return "there is no reference picture or clip to prune"
+    return (f"kept {kept} of {total} reference tokens ({100 * kept / total:.0f}%): " + ", ".join(parts)
+            + ". The text encoder still reads every reference token; the paper's LoRA was trained with some of them left out there too.")
 
 
 def _reference_plan(manifest, ctx, width: int, height: int, frames_out: int) -> dict:

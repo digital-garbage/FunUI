@@ -241,7 +241,8 @@ def sd_unet_diffusers() -> Dict[str, str]:
 
 _DIFFUSERS = re.compile(r"(^|\.)(transformer_blocks|refiner_blocks)\.\d+\.")
 _WRAPPER = re.compile(r"^.*?(?=(?:token_refiner\.)?(?:transformer_blocks|refiner_blocks)\.\d+\.)")
-_SUFFIX = (("attn.to_out.0", "attn.out_proj"), ("ff.net.0.proj", "mlp.fc1"), ("ff.net.2", "mlp.fc2"))
+_SUFFIX = (("attn.to_out.0", "attn.out_proj"), ("ff.net.0.proj", "mlp.fc1"), ("ff.net.2", "mlp.fc2"),
+           ("attn.to_out", "attn.out_proj"), ("ff.fc_in", "mlp.fc1"), ("ff.fc_out", "mlp.fc2"))      # the second three: FastVideo's names (Mix Forcing)
 _QKV = ("to_q", "to_k", "to_v")
 
 

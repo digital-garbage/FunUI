@@ -29,7 +29,8 @@ export default {
     let current = 0;                                    // the scene being queued: a refusal said meanwhile names it
     g.on("say", (t) => tell(t && (current ? `Scene ${current}: ${t}` : t))); g.on("warn", tell);
     g.on("hold", () => { held = true; draw(); }); g.on("release", () => { held = false; draw(); });   // while the page asks ComfyUI whether a run is already going          // the pipeline check's refusals: said where the person is looking
-    let busy = false, stopped = false, held = false;
+    let busy = false, stopped = false, held = false, lastStop = 0, tools = 0;          // tools: Upscale and Interpolate jobs the backend side still runs, also for a page that was reloaded meanwhile
+    const blocked = () => (app.backendHold && app.backendHold.text) || "";       // the backend installs an add-on or restarts: nothing new starts
 
     const record = (pid, unit, image, frames, promptId, text) => { app.lastRun.n += 1; return p.editFor(pid, (pr) => {
       const group = pr.scenes.filter((s) => genUnitId(s) === unit);
@@ -65,6 +66,7 @@ export default {
       finally { clearTimeout(timer); }
     };
     async function runUnits(units, times = 1, once = {}) {
+      if (blocked()) { tell(blocked()); return; }
       if (busy) { tell("A run is already going: wait for it, or Stop it."); return; }
       if (await upscaling()) { tell("An upscale model is running. It shares the backend's model memory, so Generate when it has finished."); return; }
       if (busy) { tell("A run is already going: wait for it, or Stop it."); return; }       // a second click that came in while the server was asked
@@ -230,19 +232,23 @@ export default {
     let drawn = "";
     function draw() {
       const open = p.project;
-      const picked = open ? pickedScenes().length : 0, key = `${busy}|${held}|${g.state().phase}|${Boolean(open)}|${picked}|${jobsRunning()}`;
+      const picked = open ? pickedScenes().length : 0, key = `${busy}|${held}|${blocked()}|${g.state().phase}|${Boolean(open)}|${picked}|${jobsRunning()}|${tools}`;
       if (key === drawn) return;          // progress ticks must not rebuild the buttons
       drawn = key;
-      const working = busy || held || g.state().phase === QUEUED || g.state().phase === RUNNING;     // also a run this page did not start
-      const go = c.button.sm({ label: working ? "Generating…" : "▶ Generate", tone: "primary", disabled: working || !open, title: "Generate every scene on the timeline, except left-out scenes and video clips. An earlier render of a scene stays as a take.",
+      const why = blocked();
+      const working = busy || held || jobsRunning() > 0 || tools > 0 || g.state().phase === QUEUED || g.state().phase === RUNNING;     // also a run this page did not start; an Upscale or Interpolate holds the card too, so Generate stays on "Generating…" until it ends or is stopped
+      const go = c.button.sm({ label: working ? "Generating…" : "▶ Generate", tone: "primary", disabled: working || Boolean(why) || !open, title: why || "Generate every scene on the timeline, except left-out scenes and video clips. An earlier render of a scene stays as a take.",
         onClick: () => runUnits(unitsOf(p.scenes)) });
-      const one = c.button.sm({ label: picked > 1 ? `Selected (${picked})` : "Selected", title: "Generate only the picked scenes", disabled: working || !picked, onClick: () => runUnits(unitsOf(pickedScenes())) });
-      const stop = c.button.sm({ label: "■ Stop", tone: "danger", title: "Stop the run that is going, and any Upscale or Interpolate in progress", onClick: () => {
+      const one = c.button.sm({ label: picked > 1 ? `Selected (${picked})` : "Selected", disabled: working || Boolean(why) || !picked, title: why || "Generate only the picked scenes", onClick: () => runUnits(unitsOf(pickedScenes())) });
+      const stop = c.button.sm({ label: "■ Stop", tone: "danger", title: "Stop the run that is going, and any Upscale or Interpolate in progress. A streamed run ends now and keeps what is finished; double click to discard it instead.", onClick: () => {
         stopJobs();
-        if (working) { stopped = true; g.cancel(); }
+        if (app.api.stopToolJobs) app.api.stopToolJobs().catch(() => {});
+        const now = Date.now(), twice = now - lastStop < 500;
+        lastStop = now;
+        if (working) { stopped = true; g.cancel(twice); }
       } });
-      stop.node.hidden = !working && !jobsRunning();
-      put(go.node, one.node, stop.node);
+      stop.node.hidden = !working && !jobsRunning() && !tools;
+      put(go.node, one.node, stop.node, ...(why ? [c.text.sm({ text: why }).node] : []));
     }
     // A run found after a reload belongs to this page's last session: its result still goes on its clips.
     const claim = ({ sceneId, projectId }) => {
@@ -276,11 +282,15 @@ export default {
       });
     });
     draw();
+    const askTools = () => { Promise.resolve().then(() => app.api.toolJobs && app.api.toolJobs()).then((r) => { const n = r && Array.isArray(r.running) ? r.running.length : 0; if (n !== tools) { tools = n; draw(); } }).catch(() => {}); };
+    askTools();
+    const toolTimer = setInterval(askTools, 3000);
+    if (toolTimer && toolTimer.unref) toolTimer.unref();
     const offRun = g.subscribe(draw), offJobs = onJobs(draw);          // the Stop button also shows while an Upscale or Interpolate runs
     const offApp = app.on((what) => { if (what === "generate.scene" && p.selected) runUnits(unitsOf([p.selected]));
       else if (what === "generate.selected" && pickedScenes().length) runUnits(unitsOf(pickedScenes())); else draw(); });
     const offers = [offer(app, { id: "generate-all", label: "Generate", icon: "▶", run: () => { if (p.project) runUnits(unitsOf(p.scenes)); } }),
       offer(app, { id: "generate-selected", label: "Generate selected", icon: "▶", run: () => { if (pickedScenes().length) runUnits(unitsOf(pickedScenes())); } })];
-    return () => { offRun(); offJobs(); offApp(); offers.forEach((f) => f()); };
+    return () => { clearInterval(toolTimer); offRun(); offJobs(); offApp(); offers.forEach((f) => f()); };
   },
 };

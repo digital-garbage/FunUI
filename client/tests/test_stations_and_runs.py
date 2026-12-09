@@ -1,5 +1,7 @@
 """The station pipeline and the run follower, with no torch and no backend: capabilities and the backend are fakes."""
 
+import json
+import types
 import threading
 import time
 
@@ -175,6 +177,16 @@ def test_mxfp8_is_offered_only_where_the_backend_runs_it():
     assert "weights" not in stations.slots_for("sd15", fast)[0]["inputs"]
 
 
+def test_a_weights_choice_waits_while_the_backend_has_not_yet_said_what_it_offers():
+    files = [{"name": n, "kind": k, "sha256": c * 64} for n, k, c in (("dit", "denoiser", "b"), ("te", "text_encoder", "c"), ("vv", "vae", "d"))]
+    plain = dict(CAPS, models=CAPS["models"] + files)
+    fast = dict(plain, providers={"weights": ["stored", "int8_fp4"]})
+    kept = {"model": stations.slots_for("h3", fast)[0]["inputs"] | {"weights": "int8_fp4"}}
+    restarting = dict(plain, providers={})
+    assert stations.slots_for("h3", restarting, keep=kept)[0]["inputs"].get("weights") == "int8_fp4"
+    assert stations.slots_for("h3", fast, keep=kept)[0]["inputs"]["weights"] == "int8_fp4"
+
+
 def test_attention_and_precision_are_offered_when_the_backend_has_a_choice_and_ride_in_the_providers():
     files = [{"name": n, "kind": k, "sha256": c * 64} for n, k, c in (("dit", "denoiser", "b"), ("te", "text_encoder", "c"), ("vv", "vae", "d"))]
     caps = dict(CAPS, models=CAPS["models"] + files, providers={"attention": ["sdpa", "sage"], "precision": ["bf16", "fp16"]})
@@ -217,7 +229,7 @@ def test_ready_to_generate_asks_the_backend_not_comfyui():
 
     class Conn:
         base = "http://x"
-        def capabilities(self):
+        def capabilities(self, timeout=None):
             return dict(CAPS, modules_unavailable={"framegen": "nvidia-vfx is not installed"})
         def _json(self, method, path, *a, **k):
             return {"gpus": [{"name": "RTX 6000"}], "disk": {"free_gb": 100}}
@@ -470,3 +482,352 @@ def test_a_first_and_a_last_frame_reach_the_model_as_its_start_and_end_pictures(
     assert media_roles["source_image"][0]["name"] == "first.png" and media_roles["last_image"][0]["name"] == "last.png"
     plain = stations.slots_for("sd15", CAPS)                         # a model with no start picture has neither slot
     assert not [s for s in plain if s["id"] in ("first_frame", "last_frame")]
+
+
+def test_a_veda_file_that_is_gone_does_not_stop_a_run_that_does_not_use_veda():
+    caps = _every_module()
+    slot = {"id": "module.sla", "module": "sla", "inputs": {"enabled": True, "method": "sla", "veda_predictor": "gone.safetensors"}}
+    values, problems = stations.module_settings([slot], caps)
+    assert problems == [] and values["sla"]["veda_predictor"] == ""
+    slot["inputs"]["method"] = "veda"
+    _values, problems = stations.module_settings([slot], caps)
+    assert any("gone.safetensors" in p for p in problems)             # Veda picked: the missing file is said
+    slots = [{"id": "settings", "node": stations.SETTINGS, "inputs": {"settings": {"sla": {"enabled": True, "method": "sla", "veda_predictor": "gone.safetensors"}}}}]
+    values, problems = stations.module_settings(slots, caps)
+    assert problems == []
+
+
+def test_the_last_capabilities_answer_is_served_while_a_slow_backend_is_asked_again():
+    import types
+    from client import web
+    calls = []
+
+    class Conn:
+        def capabilities(self, timeout=None):
+            calls.append(1)
+            if len(calls) > 1:
+                raise OSError("busy")
+            return {"modules": ["sla"]}
+    backend = types.SimpleNamespace(session=types.SimpleNamespace(conn=Conn()), caps_error="")
+    assert web._caps(backend) == {"modules": ["sla"]}
+    backend.caps_kept = (backend.session, backend.caps_kept[1], 0.0)          # the answer is old now
+    assert web._caps(backend) == {"modules": ["sla"]}                          # served at once, whatever the backend says next
+    for _ in range(100):
+        if len(calls) > 1 and not getattr(backend, "caps_refreshing", False):
+            break
+        time.sleep(0.02)
+    assert web._caps(backend) == {"modules": ["sla"]}                          # a failed look does not lose it
+
+
+def test_a_menu_that_opens_asks_the_backend_for_its_files_now():
+    import types
+    from client import web
+    state = {"files": ["a"]}
+
+    class Conn:
+        def capabilities(self, timeout=None):
+            return {"models": list(state["files"])}
+    backend = types.SimpleNamespace(session=types.SimpleNamespace(conn=Conn()), caps_error="")
+    assert web._caps(backend) == {"models": ["a"]}
+    state["files"] = ["a", "adapter"]
+    backend.caps_kept = (backend.session, backend.caps_kept[1], 0.0)          # old answer
+    assert web._caps(backend, fresh=True) == {"models": ["a", "adapter"]}      # waited for, not served stale
+
+
+def test_with_no_backend_the_editor_still_builds_the_stations_and_keeps_every_setting_it_is_given():
+    import asyncio
+    from aiohttp.test_utils import TestClient, TestServer
+    from client import web as cw
+    from client.web import Backend, build_app
+    import tempfile
+    from pathlib import Path
+    state = Path(tempfile.mkdtemp())
+    backend = Backend(state, state / "install")
+    view = cw._editor_caps(backend)
+    assert view["live"] is False and "h3" in view["families"] and view["models"] == []         # the models are known from this app's own declarations
+
+    async def go():
+        async with TestClient(TestServer(build_app(backend))) as client:
+            got = await (await client.get("/fun/api/pipeline")).json()
+            assert got["slots"] and got["queueable"] is False and got["incomplete"] == [cw.NO_BACKEND]
+            tree = {"sla": {"enabled": True, "method": "veda", "veda_predictor": "gone.safetensors"}, "two_stage": {"enabled": True}}
+            posted = await (await client.post("/fun/api/pipeline", json={"slots": got["slots"], "inputs": {"settings": {"settings": json.dumps(tree)}}})).json()
+            return got, posted
+    got, posted = asyncio.run(go())
+    kept = next(s for s in posted["slots"] if s["id"] == "settings")["inputs"]["settings"]
+    assert json.loads(kept)["sla"]["method"] == "veda"                                             # a plain edit saved with nobody to ask
+    assert posted["queueable"] is False and posted["incomplete"] == [cw.NO_BACKEND]
+
+
+def test_a_growing_video_is_copied_over_itself_and_dropped_when_the_run_ends(tmp_path, monkeypatch):
+    monkeypatch.setattr(runs_mod, "POLL", 0.02)
+    events = []
+    versions = [(1, "a" * 64, 20, b"v1"), (2, "b" * 64, 40, b"v2")]
+
+    class Conn(FakeConn):
+        def job(self, jid):
+            self.calls += 1
+            j = self.jobs[jid]
+            if 2 <= self.calls <= 40:
+                n, sha, frames, _ = versions[0 if self.calls < 15 else 1]
+                j.update(state="running", progress={"done": 1, "total": 2}, partial={"kind": "video", "sha": sha, "frames": frames, "total": 100, "n": n})
+            elif self.calls > 40:
+                j.update(state="done", partial=None, results={"video": ["c" * 64]})
+            return dict(j)
+
+        def download(self, sha, dest):
+            dest.write_bytes({v[1]: v[3] for v in versions}.get(sha, b"final"))
+            return dest
+
+    session = FakeSession()
+    session.conn = Conn()
+    r = runs_mod.Runs(tmp_path, lambda: session, events.append)
+    try:
+        jid = r.submit({"x": 1}, "c1")
+        done = r.wait(jid, 10)
+    finally:
+        r.close()
+    lives = [e["data"]["live"] for e in events if e["data"].get("live")]
+    assert [l["n"] for l in lives][0] == 1 and lives[-1]["n"] == 2 and lives[-1]["frames"] == 40
+    assert lives[-1]["filename"] == f"{jid}-live-2.mp4"
+    assert done["state"] == "done" and done["live"] is None
+    assert r.file(f"{jid}-live-2.mp4") is None              # the finished clip replaces it
+    assert r.file("c" * 64 + ".mp4").read_bytes() == b"final"
+
+
+def test_the_app_knows_the_backend_is_busy_while_a_run_or_its_result_is_on_the_way(tmp_path):
+    r = runs_mod.Runs(tmp_path, lambda: None, lambda e: None)
+    assert not r.working()
+    r.jobs["a"] = {"seen": {"state": "running"}, "outputs": None}
+    assert r.working()
+    r.jobs["a"] = {"seen": {"state": "done"}, "outputs": None}
+    assert r.working(), "a finished run whose result has not come back yet"
+    r.jobs["a"] = {"seen": {"state": "done"}, "outputs": {"video": []}}
+    assert not r.working()
+
+
+def test_the_growing_video_is_joined_here_from_the_parts_the_backend_sends(tmp_path, monkeypatch):
+    import shutil
+    import subprocess
+    if not shutil.which("ffmpeg"):
+        import pytest
+        pytest.skip("no ffmpeg")
+    parts = {}
+    for k in range(2):
+        out = tmp_path / f"src{k}.mp4"
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=64x48:rate=24:duration=0.5",
+                        "-f", "lavfi", "-i", "sine=duration=0.5", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(out)], check=True)
+        parts[chr(97 + k) * 64] = out.read_bytes()
+
+    class Conn:
+        got = []
+
+        def download(self, sha, dest):
+            Conn.got.append(sha)
+            dest.write_bytes(parts[sha])
+            return dest
+
+    session = types.SimpleNamespace(conn=Conn())
+    cache = tmp_path / "cache"
+    r = runs_mod.Runs(cache, lambda: session, lambda e: None)
+    try:
+        r.jobs["j"] = {"seen": {}, "outputs": None, "extra": {}, "client": ""}
+        assert r._fetch_live("j", {"kind": "video", "parts": ["a" * 64], "frames": 12, "total": 24, "n": 1})
+        assert r._fetch_live("j", {"kind": "video", "parts": ["a" * 64, "b" * 64], "frames": 24, "total": 24, "n": 2})
+        assert Conn.got == ["a" * 64, "b" * 64], "each part is fetched once"
+        count = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0",
+                                str(cache / "j-live-2.mp4")], capture_output=True, text=True).stdout.strip()
+        assert count == "24"
+    finally:
+        r.close()
+
+
+def test_a_finished_streamed_run_is_joined_here_from_its_parts(tmp_path):
+    import shutil
+    import subprocess
+    if not shutil.which("ffmpeg"):
+        import pytest
+        pytest.skip("no ffmpeg")
+    parts = {}
+    for k in range(3):
+        out = tmp_path / f"src{k}.mp4"
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=64x48:rate=24:duration=0.5", "-f", "lavfi", "-i", "sine=duration=0.5",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(out)], check=True)
+        parts[chr(97 + k) * 64] = out.read_bytes()
+
+    class Conn:
+        def download(self, sha, dest):
+            dest.write_bytes(parts[sha])
+            return dest
+
+    session = types.SimpleNamespace(conn=Conn())
+    cache = tmp_path / "cache"
+    r = runs_mod.Runs(cache, lambda: session, lambda e: None)
+    try:
+        r.jobs["j"] = {"seen": {}, "outputs": None, "extra": {}, "client": ""}
+        r._fetch("j", {"state": "done", "results": {"video_parts": list(parts)}})
+        got = r.jobs["j"]["outputs"]
+        assert got["video"] == [{"filename": "j-whole.mp4", "subfolder": "", "type": "temp", "kind": "video"}]
+        count = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0",
+                                str(cache / "j-whole.mp4")], capture_output=True, text=True).stdout.strip()
+        assert count == "36" and not list(cache.glob("j-part*"))
+    finally:
+        r.close()
+
+
+def test_a_download_cut_short_asks_again_and_keeps_what_it_has(tmp_path, monkeypatch):
+    import hashlib
+    from client import connection
+    monkeypatch.setattr(connection.time, "sleep", lambda _s: None)
+    data = b"abcdefgh" * 1000
+    sha = hashlib.sha256(data).hexdigest()
+    conn = connection.Connection("http://x")
+    conn.chunk = 3000
+    calls = []
+
+    def fake(method, path, body=None, headers=None, timeout=0):
+        calls.append(headers["Range"])
+        if len(calls) in (2, 3):
+            raise connection.ServerError(0, "The connection broke during the answer (IncompleteRead).")
+        start = int(headers["Range"].split("=")[1].split("-")[0])
+        piece = data[start:start + 3000]
+        return 206, {"Content-Range": f"bytes {start}-{start + len(piece) - 1}/{len(data)}"}, piece
+    monkeypatch.setattr(conn, "_request", fake)
+    out = conn.download(sha, tmp_path / "out.bin")
+    assert out.read_bytes() == data and calls[1] == calls[2] == "bytes=3000-5999"
+
+
+def test_a_surprise_in_bringing_a_result_back_does_not_stop_the_follower(tmp_path, monkeypatch):
+    monkeypatch.setattr(runs_mod, "POLL", 0.02)
+    session = FakeSession()
+    real, tries = session.conn.download, []
+
+    def odd(sha, tmp):
+        tries.append(1)
+        if len(tries) == 1:
+            raise KeyError("not what the code expected")
+        return real(sha, tmp)
+
+    session.conn.download = odd
+    r = runs_mod.Runs(tmp_path, lambda: session, lambda e: None)
+    try:
+        done = r.wait(r.submit({"x": 1}, "c1"), 5)
+    finally:
+        r.close()
+    assert done["state"] == "done" and done["outputs"]["images"]
+
+
+def test_the_taste_key_is_a_setting_of_the_local_taste_module_so_a_saved_key_is_kept_and_shown():
+    listed = stations.ui_manifest({}, local=("taste", "render"))["modules"]
+    taste = next(m for m in listed if m["id"] == "taste")
+    assert set(taste["settings"]) == {"key", "freeze"} and taste["category"] == "system"
+    assert next(m for m in listed if m["id"] == "render")["settings"] == {}
+
+
+def test_a_taste_key_set_in_engine_settings_is_the_key_the_run_teaches():
+    import json
+    slots = [{"id": "settings", "node": stations.SETTINGS, "inputs": {"settings": json.dumps({"taste": {"key": "default", "freeze": True}})}},
+             {"id": "taste", "node": stations.TASTE, "inputs": {"key": "", "freeze": False}}]
+    assert stations.taste_of(slots) == {"key": "default", "freeze": True}
+    slots[1]["inputs"]["key"] = "style"
+    assert stations.taste_of(slots)["key"] == "style", "the Sampler's own field still wins when it is filled"
+    assert stations.taste_of([slots[1]]) == {"key": "style", "freeze": False}
+
+
+def test_big_learned_goes_once_by_content():
+    import hashlib
+    import json
+    from client import runs as runs_mod
+
+    class Conn:
+        def __init__(self):
+            self.held, self.sent = set(), 0
+
+        def has(self, sha):
+            return sha in self.held, 0
+
+        def upload(self, path, sha):
+            assert hashlib.sha256(path.read_bytes()).hexdigest() == sha
+            self.held.add(sha)
+            self.sent += 1
+
+    conn = Conn()
+    bank = {"neg": ["x" * (runs_mod.BIG_LEARNED + 1)], "pos": []}
+    made = []
+    for _ in range(2):
+        manifest = {"learned": {"echoshift": {"bank": json.loads(json.dumps(bank))}, "small": {"v": [1]}}}
+        runs_mod.Runs._send_learned(conn, manifest)
+        made.append(manifest)
+    assert conn.sent == 1
+    assert made[0]["learned"]["echoshift"]["bank"] == made[1]["learned"]["echoshift"]["bank"]
+    assert set(made[0]["learned"]["echoshift"]["bank"]) == {"asset"}
+    assert made[0]["learned"]["small"] == {"v": [1]}
+
+
+def test_the_live_stats_chip_is_answered_by_the_connected_backend():
+    import asyncio
+    import pathlib
+    import tempfile
+    from aiohttp.test_utils import TestClient, TestServer
+    from client import web as cw
+
+    class Conn:
+        base = "http://x"
+        def _json(self, method, path, *a, **k):
+            assert (method, path) == ("GET", "/api/stats")
+            return {"cpu": 12.0, "ram": {"used_gb": 3, "total_gb": 40}}
+    class S:
+        conn = Conn(); mode = "remote"
+        def close(self): pass
+
+    async def go(tmp):
+        backend = cw.Backend(tmp / "s", tmp / "i.json", finder=lambda *a, **k: type('F', (), {'session': None, 'how': '', 'tried': []})())
+        c = TestClient(TestServer(cw.build_app(backend)))
+        await c.start_server()
+        await asyncio.sleep(0.3)
+        try:
+            none = await c.get("/fun/api/stats")
+            backend.session = S()
+            got = await (await c.get("/fun/api/stats")).json()
+            return none.status, got
+        finally:
+            await c.close()
+    status, got = asyncio.run(go(pathlib.Path(tempfile.mkdtemp())))
+    assert status == 409 and got["cpu"] == 12.0
+
+
+def test_shot_camera_lives_in_the_engine_menu_not_as_a_station():
+    from shared.contract import read, validate
+    import engine.modules.shot_camera as sc
+    decl = validate(read(sc))
+    caps = dict(CAPS, modules=["shot_camera"], module_decls={"shot_camera": decl.to_public()})
+    assert not stations.is_station(decl)
+    assert not [s for s in stations.slots_for("sd15", caps) if s.get("module") == "shot_camera"]
+    card = [m for m in stations.ui_manifest(caps)["modules"] if m["id"] == "conditioning_shot_camera"][0]
+    assert card["nodes"] == [] and "camera_moves" in card["settings"]
+
+
+def test_the_client_lists_and_stops_the_tool_jobs_it_still_runs_so_a_reloaded_page_knows():
+    import asyncio
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+    from client import clip_tools
+
+    async def go():
+        table = web.RouteTableDef()
+        clip_tools.register(table, "", object())
+        app = web.Application()
+        app.add_routes(table)
+        c = TestClient(TestServer(app))
+        await c.start_server()
+        try:
+            clip_tools.TOOL_JOBS.add("job-x")
+            seen = await (await c.get("/api/m/render/tool_jobs")).json()
+            stopped = await (await c.post("/api/m/render/tool_jobs/stop")).json()
+            return seen, stopped
+        finally:
+            clip_tools.TOOL_JOBS.discard("job-x")
+            await c.close()
+    seen, stopped = asyncio.run(go())
+    assert seen == {"running": ["job-x"]}
+    assert stopped == {"stopped": []}          # not a live job here: nothing to stop, and no error

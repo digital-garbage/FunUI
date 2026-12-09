@@ -6,6 +6,6 @@ SAMPLERS = ("euler", "euler_ancestral", "heun", "heunpp2", "dpm_2", "dpm_2_ances
             "dpmpp_2m", "dpmpp_2m_sde", "dpmpp_2m_sde_heun", "dpmpp_3m_sde", "ddpm", "lcm", "ipndm", "ipndm_v", "deis",
             "res_multistep", "res_multistep_ancestral", "gradient_estimation", "er_sde", "seeds_2", "seeds_3", "sa_solver",
             "sa_solver_pece", "exp_heun_2_x0", "exp_heun_2_x0_sde")
-# for MiniMax H3 only: the few-step samplers made for its distilled flow
-H3_EXTRA = ("dflow_ord1", "dflow_ord2", "dflow_ord2_ab2")
+# for MiniMax H3 only: the few-step samplers made for its distilled flow, and consistency (fresh noise back after each clean guess)
+H3_EXTRA = ("dflow_ord1", "dflow_ord2", "dflow_ord2_ab2", "consistency")
 SCHEDULERS = ("simple", "normal", "sgm_uniform", "karras", "exponential", "ddim_uniform", "beta", "linear_quadratic", "kl_optimal")

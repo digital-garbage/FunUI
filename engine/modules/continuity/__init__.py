@@ -25,19 +25,19 @@ SETTINGS = {
     "carry": {
         "type": "bool", "default": True,
         "label": "Pass the last frame of previous scene as reference into next scene",
-        "hint": "When active, last frame of your previous scene is saved and passed into the model in the next available reference slot.",
+        "hint": "For a scene whose Source is \"From generated frame\": the last frame of the scene before it is saved and passed into the model in the next available reference slot. Not used when all enhancements are disabled.",
         "home": "project",          # drawn in Project settings, not on the Engine page
     },
     "tail_video": {
         "type": "bool", "default": False,
         "label": "Pass the end of the previous scene as a video reference",
-        "hint": "Passes the last frames of the previous scene, with their sound, as a video reference. Taken as generated, before any upscale or interpolation.",
+        "hint": "For a scene whose Source is \"From generated frame\": passes the last frames of the scene before it, with their sound, as a video reference. Taken as generated, before any upscale or interpolation.",
         "home": "project",
     },
     "tail_audio": {
         "type": "bool", "default": False,
         "label": "Pass the sound of the previous scene's end as a sound reference",
-        "hint": "Passes only the sound of the same stretch into the next scene's sound reference. Tick both to carry the video and the sound separately.",
+        "hint": "For a scene whose Source is \"From generated frame\": passes only the sound of the same stretch as a sound reference. Tick both to carry the video and the sound separately.",
         "home": "project",
     },
     "tail_seconds": {

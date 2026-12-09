@@ -54,3 +54,10 @@ def test_a_download_starts_once_and_ends_ready_or_with_its_reason(models):
 
 def test_no_card_means_no_slow_int8_warning():
     assert sr.slow_int8_build() is None
+
+
+def test_the_kernel_timing_says_so_when_there_is_no_card():
+    from backend import readiness
+    rows = readiness.collect(True)
+    assert rows and rows[0]["level"] in ("warn", "ok")
+    assert any("graphics card" in r["text"] or "Timing on" in r["text"] for r in rows)

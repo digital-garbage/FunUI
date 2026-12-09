@@ -46,6 +46,7 @@ import contextlib
 import functools
 import json
 import math
+import time
 
 import torch
 import torch.nn as nn
@@ -135,13 +136,14 @@ def _frame_grid(h, w):
     return torch.stack([hh.reshape(-1), ww.reshape(-1)], dim=-1), _axis_from_sqrt_area(w, 2, area)
 
 
-def _video_t_spans(n):
-    return [FRAME_RESCALE * FRAME_PER_TOKEN[k % 5] for k in range(n)]
+def _video_t_spans(n, phase=0):
+    """Time spans of `n` latent frames; `phase` is the place in the block of 5 the first one has (a block cut after its first latent frame)."""
+    return [FRAME_RESCALE * FRAME_PER_TOKEN[(k + phase) % 5] for k in range(n)]
 
 
-def _video_t_grid(n, origin):
+def _video_t_grid(n, origin, phase=0):
     # origin + exclusive cumsum
-    spans = torch.tensor(_video_t_spans(n), dtype=torch.float64)
+    spans = torch.tensor(_video_t_spans(n, phase), dtype=torch.float64)
     return float(origin) + torch.cat([torch.zeros(1, dtype=torch.float64), spans[:-1].cumsum(0)])
 
 
@@ -166,9 +168,9 @@ def _audio_grid(cursor, t, w_low, w_high):
     return g
 
 
-def _video_grid(vt, frame, cursor):
+def _video_grid(vt, frame, cursor, phase=0):
     g = torch.empty(vt, frame.shape[0], 3, dtype=torch.float64)
-    g[:, :, 0] = _video_t_grid(vt, cursor)[:, None]
+    g[:, :, 0] = _video_t_grid(vt, cursor, phase)[:, None]
     g[:, :, 1:] = frame[None]
     return g.reshape(-1, 3)
 
@@ -274,6 +276,8 @@ class MLP(nn.Module):
         self.fc2 = Linear(ffn, hidden, bias=False, dtype=dtype, device=device)
 
     def forward(self, x):
+        if not DIFFERENTIABLE and hasattr(self.fc2, "forward_swiglu") and not self.fc2._forward_hooks:        # an int8 layer takes the gate and up halves and folds the activation in; a LoRA hook on fc2 needs its real input, so then the plain steps run
+            return self.fc2.forward_swiglu(self.fc1(x))
         gate, up = self.fc1(x).chunk(2, dim=-1)
         return self.fc2(F.silu(gate) * up if DIFFERENTIABLE else F.silu(gate).mul_(up))
 
@@ -442,10 +446,21 @@ def _pdd_head(head, h, grid, start, stop):
                     brows[0] + torch.einsum("n,no->o", w[first - start:], brows[first:stop]))
 
 
+def _keep_of(blk, n):
+    """The block's codec-pruning mask as a flat bool vector over its `n` rows (token frame, row, column), or None when every row stays."""
+    keep = blk.get("keep")
+    if keep is None:
+        return None
+    keep = torch.as_tensor(keep).reshape(-1).bool().cpu()
+    if keep.numel() != n:
+        raise ValueError(f"the codec pruning mask of a reference has {keep.numel()} tokens, its picture has {n}")
+    return None if bool(keep.all()) else keep
+
+
 class PackedLayout:
     """Static packed-sequence structure for one shape/conditioning signature."""
 
-    def __init__(self, text_len, latent_t, latent_h, latent_w, audio_t, keyframes=None, refs=None):
+    def __init__(self, text_len, latent_t, latent_h, latent_w, audio_t, keyframes=None, refs=None, shift=0):
         frame, w_grid = _frame_grid(latent_h, latent_w)
         frame_rows = frame.shape[0]
 
@@ -457,6 +472,7 @@ class PackedLayout:
         img_pos, img_update = [], []
         audio_pos, audio_update = [torch.zeros(0, dtype=torch.long)], [torch.zeros(0, dtype=torch.bool)]
         row = text_len
+        self.cond_frames = []          # (first row, end row, the pixel frame it starts at, latent frames) of each picture block a keyframe brought
 
         target_audio_w = (float(w_grid[0]), float(w_grid[-1]))
         # refs pack between text and the targets, so the target timeline starts after their spans
@@ -474,7 +490,8 @@ class PackedLayout:
                     vt = video_latent.shape[2]
                     n = vt * frame_rows
                     segments.append(("cond", n))
-                    pos.append(_video_grid(vt, frame, cond_t))
+                    self.cond_frames.append((row, row + n, int(kf["resolved_frame_index"]), vt))
+                    pos.append(_video_grid(vt, frame, cond_t, int(kf.get("phase", 0))))
                     img_pos.append(torch.arange(row, row + n))
                     img_update.append(torch.zeros(n, dtype=torch.bool))
                     row += n
@@ -487,6 +504,7 @@ class PackedLayout:
                     audio_update.append(torch.zeros(rt * 2, dtype=torch.bool))
                     row += rt * 2
 
+        self.ref_start = self.ref_end = row    # the rows of the references: the CodecOPSD LoRA acts on these only
         if refs:
             cursor = float(text_len)
             for blk in refs:
@@ -497,6 +515,9 @@ class PackedLayout:
                     g = torch.empty(n, 3, dtype=torch.float64)
                     g[:, 0] = cursor
                     g[:, 1:] = r_frame
+                    keep = _keep_of(blk, n)
+                    if keep is not None:               # codec pruning: the dropped rows are left out, the kept ones keep their places
+                        g, n = g[keep], int(keep.sum())
                     segments.append(("ref_img", n))
                     pos.append(g)
                     img_pos.append(torch.arange(row, row + n))
@@ -524,14 +545,21 @@ class PackedLayout:
                         audio_update.append(torch.zeros(rt * 2, dtype=torch.bool))
                         row += rt * 2
                     n = vt * r_frame.shape[0]
+                    grid = _video_grid(vt, r_frame, cursor)
+                    keep = _keep_of(blk, n)
+                    if keep is not None:
+                        grid, n = grid[keep], int(keep.sum())
                     segments.append(("ref_img", n))
-                    pos.append(_video_grid(vt, r_frame, cursor))
+                    pos.append(grid)
                     img_pos.append(torch.arange(row, row + n))
                     img_update.append(torch.zeros(n, dtype=torch.bool))
                     row += n
                     cursor += max(float(rt), sum(_video_t_spans(vt)))
 
-        # target audio (none for the image model) then target video, always last
+        self.ref_end = row
+        # target audio (none for the image model) then target video, always last; `shift` pixel frames later on the timeline when a
+        # streamed chunk is placed after the finished ones (Mix Forcing), which then sit at keyframe indices from 0 up to it
+        cursor += FRAME_RESCALE * float(shift)
         if audio_t:
             segments.append(("audio", audio_t * 2))
             pos.append(_audio_grid(cursor, audio_t, *target_audio_w))
@@ -576,6 +604,9 @@ def make_payload(keyframes=None, refs=None, text_token_tags=None, seed=0, audio_
         payload["refs"] = refs
     # condition latents in packed-layout order: keyframes, then references
     payload["cond_video_latents"] = [kf["latent"] for kf in keyframes if kf.get("latent") is not None] + [r["latent"] for r in refs_ if "latent" in r]
+    kept = [None for kf in keyframes if kf.get("latent") is not None] + [r.get("keep") for r in refs_ if "latent" in r]
+    if any(k is not None for k in kept):
+        payload["cond_video_keep"] = kept                  # codec pruning: which rows of each condition stay
     payload["cond_audio_latents"] = [kf["audio_latent"] for kf in keyframes if kf.get("audio_latent") is not None] + [r["audio_latent"] for r in refs_ if r.get("audio_latent") is not None]
     if visual_cond_noise_aug is not None:
         payload["visual_cond_noise_aug"] = visual_cond_noise_aug
@@ -591,6 +622,12 @@ def _as_scalar(sigma, device):
 
 
 class MiniMaxH3Model(nn.Module):
+    cancel_check = None                                   # a callable that raises when the run is stopped; called between two blocks
+    probes = None                                         # one record per shape the model ran at: where the first call at it spent its time (the run reads and clears it)
+    _probe_sig = None
+    _probe_now = None
+    cards = None                                          # a cards.Cards: the blocks run on several cards at once (None: one card)
+
     def __init__(self, hidden_size=5376, num_layers=50, token_refiner_num_layers=2,
                  num_attention_heads=56, attention_head_dim=128, ffn_hidden_size=14336,
                  latents_dim=24, audio_latents_dim=32, patch_size=(1, 2, 2), text_dim=5120,
@@ -655,15 +692,19 @@ class MiniMaxH3Model(nn.Module):
         half = torch.cat((t_f, h_f, w_f), dim=-1)
         return torch.cat((half, half), dim=-1)
 
-    def _cond_rows(self, latents, pack, aug, seed, device):
-        # condition latents -> rows, with condition noise augmentation (every condition restarts the same RNG stream)
+    def _cond_rows(self, latents, pack, aug, seed, device, keeps=None):
+        # condition latents -> rows, with condition noise augmentation (every condition restarts the same RNG stream);
+        # `keeps`: per latent a bool mask of the rows that stay (codec pruning), applied after the noise so the kept rows get the noise they would have had
         rows = []
-        for z in latents:
+        for i, z in enumerate(latents):
             r = pack(z.to(torch.float32))
             if aug < 1.0:
                 gen = torch.Generator("cpu").manual_seed(seed)
                 noise = torch.randn(r.shape, generator=gen, dtype=torch.float32)
                 r = aug * r + (1.0 - aug) * noise.to(r.device)
+            keep = keeps[i] if keeps and i < len(keeps) else None
+            if keep is not None:
+                r = r[torch.as_tensor(keep).reshape(-1).bool().to(r.device)]
             rows.append(r.to(device))
         return torch.cat(rows, dim=0) if rows else None
 
@@ -675,7 +716,7 @@ class MiniMaxH3Model(nn.Module):
         video_rows = patchify_video(video_x.to(torch.float32), self.patch_size)
         cond_video_rows = self._cond_rows(
             payload.get("cond_video_latents", []), lambda z: patchify_video(z, self.patch_size),
-            payload.get("visual_cond_noise_aug", VISUAL_COND_TIMESTEP), int(payload.get("seed", 0)), device)
+            payload.get("visual_cond_noise_aug", VISUAL_COND_TIMESTEP), int(payload.get("seed", 0)), device, keeps=payload.get("cond_video_keep"))
 
         all_video_rows = video_rows
         if cond_video_rows is not None:
@@ -724,10 +765,26 @@ class MiniMaxH3Model(nn.Module):
             return torch.lerp(table[i0], table[i0 + 1], (pos - i0).unsqueeze(1))
         return self.time_embedder(t_vals).to(dtype)
 
+    @staticmethod
+    def _probe_clock(device):
+        """The time after the card has finished what was queued (only asked for on the first call at a shape)."""
+        if getattr(device, "type", "") == "cuda":
+            torch.cuda.synchronize(device)
+        return time.perf_counter()
+
     def _run_blocks(self, h, t_emb, mod_segments, layout, block=None, attend=None):
         rope = rope_rotation(self.rope_freqs(layout.position_ids, h.device), h.dtype)
+        if self.cards is not None and not block:           # a block hook works on the whole stream inside a block, so it keeps to one card
+            done = self.cards.run(self, h, t_emb, mod_segments, rope, attend, {"layout": layout, "rope": rope}, self.cancel_check)
+            if done is not None:
+                return done
+        probe, stamps = self._probe_now, []
         for i, blk in enumerate(self.blocks):
-            info = {"heads": blk.attn.heads, "head_dim": blk.attn.head_dim, "block_index": i, "layout": layout}
+            if probe is not None:
+                stamps.append(self._probe_clock(h.device))
+            if self.cancel_check is not None:
+                self.cancel_check()                           # a hard Stop ends the step here, between two blocks, not at the end of the step
+            info = {"heads": blk.attn.heads, "head_dim": blk.attn.head_dim, "block_index": i, "layout": layout, "rope": rope}
             if block:                                         # a block hook that rebuilds the block itself (Shadow negative) needs what the block was given
                 self.block_state = {"t_emb": t_emb, "mod_segments": mod_segments, "rope": rope, "attend": attend, "info": info, "layout": layout}
             if not block:
@@ -738,6 +795,9 @@ class MiniMaxH3Model(nn.Module):
             for hook in reversed(block):
                 fn = functools.partial(lambda hook, inner, x, i=i: hook(i, x, inner), hook, fn)
             h = fn(h)
+        if probe is not None:
+            stamps.append(self._probe_clock(h.device))
+            probe["blocks"] = [b - a for a, b in zip(stamps, stamps[1:])]
         return h
 
     def forward(self, video, audio, sigma, text_states, payload=None, denoise_mask=None, audio_denoise_mask=None,
@@ -783,10 +843,26 @@ class MiniMaxH3Model(nn.Module):
         audio_t = audio_x.shape[-1]
         text_len = text_states.shape[1]
         layout = payload.get("layout")
+        built = 0.0
         if layout is None or layout.signature != (text_len, latent_t, lat_h, lat_w, audio_t):
+            began = time.perf_counter()
             layout = PackedLayout(text_len, latent_t, lat_h, lat_w, audio_t,
-                                  keyframes=payload.get("keyframes"), refs=payload.get("refs"))
+                                  keyframes=payload.get("keyframes"), refs=payload.get("refs"), shift=payload.get("target_shift", 0))
+            built = time.perf_counter() - began
             payload["layout"] = layout                     # kept for the next call, and for hooks that need to know which rows are the picture
+        probing = self._probe_sig != layout.signature      # the first call at a shape: where its time goes is kept in `probes` (shape-specific set-up shows there)
+        if probing:
+            if self.probes is None:
+                self.probes = []
+            self._probe_sig = layout.signature
+            self._probe_now = {"signature": layout.signature, "rows": layout.seq_len, "layout": built, "embed": 0.0, "blocks": []}
+            self.probes.append(self._probe_now)
+        else:
+            self._probe_now = None
+        holder = getattr(self, "ref_rows", None)
+        if holder is not None:                             # the CodecOPSD LoRA acts on the reference rows only
+            holder.start, holder.end = layout.ref_start, layout.ref_end
+        self.layout_now = layout                           # the rows of the call that is running, for layer hooks that treat parts of the stream alike (SparkStreamer's roles)
 
         t_v = float(1.0 - sigma_v)
         t_a = float(1.0 - time_shift_sigma(sigma_v, shift_v, shift_a))
@@ -797,6 +873,8 @@ class MiniMaxH3Model(nn.Module):
         seg_t = {"text": t_v, "video": t_v, "audio": t_a,
                  "cond": max(t_v, vis_aug), "ref_img": max(t_v, vis_aug),
                  "cond_audio": max(t_a, aud_aug), "ref_audio": max(t_a, aud_aug)}
+        if payload.get("fix_t"):                           # Mix Forcing's timing: text and finished chunks clean, the reference picture just under
+            seg_t.update(text=1.0, cond=1.0, cond_audio=1.0, ref_img=vis_aug, ref_audio=1.0)
 
         # masked rows run at their own strength: mask value m puts a row at sigma = m * sigma_stream,
         # so its label is 1 - m * sigma, clamped at the cond timestep for fully preserved rows
@@ -847,8 +925,11 @@ class MiniMaxH3Model(nn.Module):
             else:
                 mod_segments.append((a, b, row_base + SEG_TAG[kind]))
 
+        began = self._probe_clock(device)
         h = self._embed_and_pack(video_x, audio_x, text_states, layout, payload)
         t_emb = self._time_embedding(unique_t, device, text_states.dtype)
+        if self._probe_now is not None:
+            self._probe_now["embed"] = self._probe_clock(device) - began
         h = self._run_blocks(h, t_emb, mod_segments, layout, block, attend)
 
         # target streams are single contiguous segments (audio then video, last two)

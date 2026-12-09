@@ -334,3 +334,20 @@ test("a question a module asks while the run waits is shown, and goes when it is
   run.handle(run_("p-1", "failed", { error: { message: "stopped" }, briefing: { id: "8", question: "And the hour?" } }));
   assert.equal(run.state.briefing, null, "a run that ended asks nothing");
 });
+
+test("a growing video shows up while the run goes, changes only when its number does, and is gone at the end", async () => {
+  const { run } = runner(ok({ id: "p-1" }));
+  await run.start({});
+  const heard = [];
+  run.subscribe((s) => heard.push(s.live && s.live.n));
+  const live = (n, frames) => ({ live: { filename: "p-1-live.mp4", type: "temp", n, frames, total: 100 } });
+  run.handle(run_("p-1", "running", live(1, 20)));
+  assert.equal(run.state.live.frames, 20);
+  run.handle(run_("p-1", "running", { ...live(1, 20), progress: { done: 1, total: 4 } }));
+  assert.equal(heard.filter((n) => n === 1).length, 2, "the same copy is not announced as a new one (the progress tick is)");
+  run.handle(run_("p-1", "running", live(2, 40)));
+  assert.equal(run.state.live.n, 2);
+  run.handle(run_("p-1", "done", { outputs: out([], [], [{ filename: "v.mp4" }]) }));
+  assert.equal(run.state.live, null);
+  assert.deepEqual(run.state.images.map((i) => i.filename), ["v.mp4"]);
+});

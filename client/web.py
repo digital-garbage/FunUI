@@ -77,18 +77,76 @@ class Backend:
                              keep=lambda p: p.parent == config.MEDIA_DIR and media.is_id(p.stem))
             sync.start()
             self.sync = sync
+            threading.Thread(target=self._resume_sync, args=(sync,), daemon=True).start()
         except Exception:                                    # no bin to send is no reason to refuse a connection
             self.sync = None
 
+    def _resume_sync(self, sync) -> None:
+        """Sending starts by itself on every connection, and after a restart carries on where it stopped (the server keeps what arrived of a half-sent
+        file). The bin is looked at again every few seconds so a new file goes up without the page open, and a backend that restarted or was replaced
+        is asked again what it holds."""
+        boot, first = None, True
+        while not sync._stop.is_set() and self.sync is sync:
+            try:
+                now = str((sync.conn.health() or {}).get("boot") or "")
+            except Exception:  # noqa: BLE001 -- not answering: nothing is counted as failed meanwhile, the next look tries again
+                now = None
+            try:
+                sync.scan()
+                if now is not None and (first or now != boot):
+                    sync.check_server()                       # first look on this connection, or the backend started again: what it holds is asked again
+                    boot, first = now, False
+            except Exception:  # noqa: BLE001
+                pass
+            sync._stop.wait(12.0)
+
+    def _bin_scan(self):
+        """A MediaSync with no backend, only to look at the folder: every file of the bin is on this computer and nowhere else."""
+        scan = getattr(self, "_local_scan", None)
+        if scan is None:
+            from core import config, media
+            from .sync import MediaSync
+            scan = self._local_scan = MediaSync(config.MEDIA_DIR, self.state, None, keep=lambda p: p.parent == config.MEDIA_DIR and media.is_id(p.stem))
+        return scan
+
     def media_where(self) -> dict:
-        """{file name: {where, sent, size}} for the bin's files, as the line to the backend sees them now (rescanned, asked again)."""
+        """{file name: {where, sent, size}} for the bin's files, at once: the folder is looked at (hashes are cached) and the backend's answers are
+        the last known ones; asking it again goes on in the background, so a slow or dead backend never holds the page."""
+        sync = self.sync
+        if sync is None:
+            scan = self._bin_scan()
+            scan.scan()
+            return {"connected": False, "files": {e["name"]: {"where": "local", "sent": 0, "size": e["size"], "error": ""} for e in scan.listing() if e["name"]}}
+        sync.scan()
+        self._ask_again(sync)
+        return {"connected": True, "progress": sync.progress(), "files": {e["name"]: {"where": e["where"], "sent": e["sent"], "size": e["size"], "error": e["error"]}
+                                              for e in sync.listing() if e["name"]}}
+
+    def _ask_again(self, sync) -> None:
+        if getattr(sync, "asking", False):
+            return
+        sync.asking = True
+
+        def work():
+            try:
+                sync.check_server()
+            except Exception:  # noqa: BLE001 -- the next look tries again
+                pass
+            finally:
+                sync.asking = False
+        threading.Thread(target=work, daemon=True, name="funui-media-check").start()
+
+    def media_sync_run(self) -> dict:
+        """The Sync button: look at the folder again, forget every file's earlier failure, ask the backend about each file and send what it lacks."""
         sync = self.sync
         if sync is None:
             return {"connected": False, "files": {}}
+        with sync._lock:
+            for e in sync.entries.values():
+                e.error = ""
         sync.scan()
-        sync.check_server()
-        return {"connected": True, "files": {e["name"]: {"where": e["where"], "sent": e["sent"], "size": e["size"], "error": e["error"]}
-                                              for e in sync.listing() if e["name"]}}
+        self._ask_again(sync)
+        return self.media_where()
 
     def look_here(self) -> None:
         """A quick look for a backend already running on this computer; starts nothing, reaches nothing remote."""
@@ -112,6 +170,22 @@ class Backend:
             self.stopped = False
             self._set(session, "remote", [f"Connected to {find.describe(remote)}."])
         self.memory.remember_remote(remote)
+        threading.Thread(target=self._note_lag, args=(session,), daemon=True).start()
+
+    def _note_lag(self, session) -> None:
+        """A backend on other code than this app is only said so, in the connection's notes. It is never moved on its own: the person decides
+        (a chip beside Generate asks), because a backend that restarts for an update may not come back."""
+        try:
+            from core import update as u
+            from . import code_sync
+            lag = code_sync.lag(self, u._current_branch(), u._current_commit())
+            say = f"{lag['say']} Switch it from the chip beside Generate." if lag.get("behind") else ""
+        except Exception:  # noqa: BLE001 -- never a reason to lose the connection
+            return
+        if say:
+            with self.lock:
+                if self.session is session:
+                    self.tried.append(say)
 
     def disconnect(self) -> None:
         with self.lock:
@@ -125,11 +199,24 @@ class Backend:
             self.session = None
         self._sync_to(None)
 
+    def forget(self) -> None:
+        """Let go of the last remote backend: it is not reached again at the next start, and nothing looks for a backend until asked."""
+        with self.lock:
+            self.memory.forget_last()
+            self.stopped = True
+            self.tried = [t for t in self.tried if "last remote backend" not in t]
+
     def public(self) -> dict:
+        data = self.memory.get()
+        remote, last = data.get("remote"), data.get("last_remote")
         with self.lock:
             return {"phase": self.phase, "how": self.how, "where": self.where, "tried": self.tried,
-                    "mode": self.session.mode if self.session else ""}
+                    "mode": self.session.mode if self.session else "", "remembered": find.describe(remote) if remote else "",
+                    "last": find.describe(last) if last else ""}
 
+
+# Screens this client answers itself, listed by /api/modules beside the backend's modules (a screen whose module is absent stays hidden).
+LOCAL_SCREENS = ("render", "refsheet", "interpolate", "training_lora", "taste")
 
 def _remote_from(body: dict) -> dict:
     kind = body.get("kind")
@@ -154,16 +241,44 @@ def _remote_from(body: dict) -> dict:
 
 
 MISSES = 3                                  # missed checks in a row before the link is given up
+BUSY_MISSES = 40                            # while a run is on (or its result is on the way back) the backend is busy, not gone: far more patience
+BUSY_WAIT = 30                              # seconds a check may take then
 NO_BACKEND = "No backend is connected. FunUI looked on this computer and for the last remote one; connect one in Settings."
 
 
-def _caps(backend: Backend) -> dict:
+def _caps(backend: Backend, fresh: bool = False) -> dict:
     session = backend.session
     backend.caps_error = ""
     if session is None or session.conn is None:
         return {}
+    import time
+    kept = getattr(backend, "caps_kept", None)          # (session, caps, when): the last good answer of this connection
+    have = kept[1] if kept and kept[0] is session else None
+    if have is not None and fresh and time.monotonic() - kept[2] > 3.0:
+        try:                                             # asked for the files right now (a menu was opened): wait for the backend's own answer
+            got = session.conn.capabilities(timeout=8.0)
+            backend.caps_kept = (session, got, time.monotonic())
+            return got
+        except (OSError, RuntimeError):
+            return have
+    if have is not None:
+        if time.monotonic() - kept[2] > 3.0 and not getattr(backend, "caps_refreshing", False):
+            backend.caps_refreshing = True                # stale-while-revalidate: the page gets the last answer now, the new one lands for the next call
+
+            def refresh():
+                try:
+                    got = session.conn.capabilities()
+                    backend.caps_kept = (session, got, time.monotonic())
+                except (OSError, RuntimeError):
+                    pass                                  # busy or restarting: the last answer stays
+                finally:
+                    backend.caps_refreshing = False
+            threading.Thread(target=refresh, daemon=True, name="funui-caps").start()
+        return have
     try:
-        return session.conn.capabilities()
+        got = session.conn.capabilities(timeout=5.0)          # nothing known yet: a hung backend must not hold the page for a minute
+        backend.caps_kept = (session, got, time.monotonic())
+        return got
     except (OSError, RuntimeError) as exc:
         backend.caps_error = str(exc)           # a connected backend that will not say what it can do: the reason is shown
         return {}
@@ -173,12 +288,24 @@ def session_json(backend, path):
     return backend.session.conn._json("GET", path)
 
 
+def _editor_caps(backend: Backend, fresh: bool = False) -> dict:
+    """What the editor works from: the client's own declarations (models, features, their settings and defaults), with the connected backend's
+    answer laid over them (the files it holds, what it can run, hardware). `live` says whether the backend answered. The editor never
+    waits for a backend to edit a plain setting; only what depends on its files or add-ons reads them from `models` and the rest of its answer."""
+    from . import catalog
+    mine = {"families": dict(catalog.family_decls()), "modules": sorted(catalog.module_decls()), "models": []}
+    got = _caps(backend, fresh)
+    if not got:
+        return {**mine, "live": False}
+    return {**mine, **got, "families": {**mine["families"], **(got.get("families") or {})}, "live": True}
+
+
 def _pipeline_answer(slots, caps, backend=None, scene_prompt=False) -> dict:
-    if not caps:
+    answer = stations.plan(stations.regroup(slots, caps), caps, scene_prompt)
+    if not caps.get("live"):
         why = backend.caps_error if backend is not None and backend.session is not None and backend.caps_error else ""
-        return {"slots": slots, "refused": [], "incomplete": [f"The backend is connected but did not answer what it can do: {why}" if why else NO_BACKEND], "skipped": [], "notes": [],
-                "queueable": False, "prompt": None}
-    return stations.plan(stations.regroup(slots, caps), caps, scene_prompt)
+        answer.update(incomplete=[f"The backend is connected but did not answer what it can do: {why}" if why else NO_BACKEND], queueable=False, prompt=None, skipped=[])
+    return answer
 
 
 STREAMED = ("chat_stream", "chat_attach")          # module answers that are sent as they form (server-sent events)
@@ -308,8 +435,8 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
 
     @table.get(P + "/api/pipeline")
     async def _pipeline_get(_req):
-        caps = await off(_caps, backend)
-        family = stations.default_family(caps) if caps else None
+        caps = await off(_editor_caps, backend)
+        family = stations.default_family(caps)
         slots = stations.slots_for(family, caps) if family else []
         return web.json_response(_pipeline_answer(slots, caps, backend, scene_prompt=True))
 
@@ -324,7 +451,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
             return web.json_response({"problems": ["A model's stations stay in place; features are added on top."],
                                       "refused": ["A model's stations stay in place; features are added on top."],
                                       "queueable": False}, status=400)
-        caps = await off(_caps, backend)
+        caps = await off(_editor_caps, backend)
         slots = body.get("slots") if isinstance(body.get("slots"), list) else None
         if caps and not slots:
             family = stations.default_family(caps)
@@ -439,6 +566,17 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
         except Exception as exc:  # noqa: BLE001  the reason is the answer
             return web.json_response({"error": str(exc)}, status=502)
 
+    @table.get(P + "/api/stats")
+    async def _stats(_req):
+        """The menubar's live chip: what the machine the BACKEND runs on is doing now, asked of it."""
+        session = backend.session
+        if session is None or session.conn is None:
+            return web.json_response({"error": NO_BACKEND}, status=409)
+        try:
+            return web.json_response(await off(lambda: session.conn._json("GET", "/api/stats", timeout=5)))
+        except Exception as exc:  # noqa: BLE001  the chip hides itself when it gets no answer
+            return web.json_response({"error": str(exc)}, status=502)
+
     @table.get(P + "/api/readiness")
     async def _readiness(_req):
         """Ready to generate?: plain checks, asked of the connected backend."""
@@ -446,6 +584,11 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
             return {"level": level, "text": text}
         if backend.session is None:
             return web.json_response({"rows": [row("warn", NO_BACKEND)]})
+        if _req.query.get("speed") == "1":              # the card's own timing: the backend's rows alone
+            try:
+                return web.json_response(await off(lambda: session_json(backend, "/api/readiness?speed=1")))
+            except Exception as exc:  # noqa: BLE001
+                return web.json_response({"rows": [row("warn", f"The backend could not time its card: {exc}")]})
         caps = await off(_caps, backend)
         if not caps:
             why = backend.caps_error or "no answer"
@@ -484,7 +627,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
 
     @table.get(P + "/api/nodes")
     async def _nodes(req):
-        caps = await off(_caps, backend)
+        caps = await off(_editor_caps, backend, req.query.get("fresh") == "1")
         family = req.query.get("family") or (stations.default_family(caps) if caps else None)
         wanted = [n.strip() for n in (req.query.get("classes") or "").split(",") if n.strip()][:200]
         return web.json_response({"nodes": {n: stations.describe(n, caps, family) for n in wanted}})
@@ -539,30 +682,33 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
 
     @table.post(P + "/api/run/{id}/cancel")
     async def _run_cancel(req):
-        return web.json_response({"cancelled": await off(runs.cancel, req.match_info["id"])})
+        return web.json_response({"cancelled": await off(runs.cancel, req.match_info["id"], req.query.get("hard") == "1")})
 
     @table.get(P + "/api/health")
     async def _health(_req):
         """Names this app's run and the connected backend's run: an open page that sees either change reloads itself."""
         session = backend.session
-        theirs = ""
+        theirs, maintenance = "", None
         if session is not None and session.conn is not None:
             try:
-                theirs = str((await asyncio.wait_for(off(session.conn.health), 3)).get("boot") or "")
+                said = await asyncio.wait_for(off(session.conn.health), 3)
+                theirs = str(said.get("boot") or "")
+                maintenance = said.get("maintenance") if isinstance(said.get("maintenance"), dict) else None
             except Exception:  # noqa: BLE001  restarting or busy: no name now
                 theirs = ""
-        return web.json_response({"ok": True, "boot": BOOT, "backend": theirs})
+        return web.json_response({"ok": True, "boot": BOOT, "backend": theirs, "maintenance": maintenance})
 
     @table.get(P + "/api/backend")
     async def _status(_req):
         session = backend.session
         if session is not None and session.conn is not None:
+            busy = await off(runs.working)
             try:
-                await asyncio.wait_for(off(session.conn.health), 10)
+                await asyncio.wait_for(off(session.conn.health), BUSY_WAIT if busy else 10)
                 backend.misses = 0
             except Exception:  # noqa: BLE001  any failure means the same thing here: it did not answer
                 backend.misses += 1                      # a busy backend or a slow line misses a check now and then
-                if backend.session is session and backend.misses >= MISSES:
+                if backend.session is session and backend.misses >= (BUSY_MISSES if busy else MISSES):
                     backend.misses = 0
                     with backend.lock:
                         backend._set(None, "", ["The backend stopped answering. Looking again."])
@@ -573,7 +719,12 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
     async def _connect(req):
         try:
             body = await req.json()
-            remote = _remote_from(body)
+            if isinstance(body, dict) and body.get("reconnect"):
+                remote = backend.memory.get().get("last_remote")
+                if not isinstance(remote, dict):
+                    raise ValueError("There is no earlier connection to repeat.")
+            else:
+                remote = _remote_from(body)
             attempt = {"cancelled": False}
             backend.attempt = attempt
             loop = asyncio.get_running_loop()
@@ -608,9 +759,18 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
         await asyncio.get_running_loop().run_in_executor(None, backend.disconnect)
         return web.json_response(backend.public())
 
+    @table.post(P + "/api/backend/forget")
+    async def _forget(_req):
+        await asyncio.get_running_loop().run_in_executor(None, backend.forget)
+        return web.json_response(backend.public())
+
     @table.get(P + "/api/media/sync")
     async def _media_sync(_req):
         return web.json_response(await off(backend.media_where))
+
+    @table.post(P + "/api/media/sync/run")
+    async def _media_sync_run(_req):
+        return web.json_response(await off(backend.media_sync_run))
 
     @table.post(P + "/api/backend/search")
     async def _search(_req):
@@ -630,7 +790,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
     async def _modules(_req):
         """Which feature modules this app has: the ones the connected backend offers (under the names the screens know them by)
         and the preview tools this client serves itself. A screen whose module is absent stays hidden."""
-        return web.json_response(stations.ui_manifest(_caps(backend), local=("render", "refsheet", "interpolate", "training_lora")))
+        return web.json_response(stations.ui_manifest(_editor_caps(backend, fresh=_req.query.get("fresh") == "1"), local=LOCAL_SCREENS))
 
     @modcalls.route("*", P + "/api/m/{module}/{tail:.*}")
     async def _module_call(req):

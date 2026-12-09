@@ -1,4 +1,4 @@
-// Keeping the install alive: update, switch branch, roll back, restart ComfyUI. Every one ends in a restart and a page
+// Keeping the install alive: update, switch branch, roll back, restart the backend. Every one ends in a restart and a page
 // reload, so edits are saved first and a card holds the screen until the server answers again.
 import { composer as c } from "../composer/composer.js";
 
@@ -19,12 +19,31 @@ export async function hardReload({ win = globalThis } = {}) {
 
 /** The open page follows restarts it did not start itself (an update from a terminal, an add-on install, a crash and relaunch):
  *  when the app or the backend it talks to comes back as a new run, the page saves and reloads once. A server that is down says nothing. */
-export function watchRestarts({ api, flush, reload = () => hardReload(), every = 4000, timers = { set: (f, ms) => setInterval(f, ms) } }) {
+export function watchRestarts({ api, flush, reload = () => hardReload(), every = 4000, timers = { set: (f, ms) => setInterval(f, ms) }, onBlock = null, now = () => Date.now(), giveUp = 180000, onFailed = null }) {
   let boot = null, backend = null, going = false;
+  const mem = { active: false, text: "", seen: 0, failed: "" };
+  /** The backend installs an add-on or restarts for one: Generate is held with the reason until it answers again as a new run. */
+  const follow = (h) => {
+    if (!onBlock) return;
+    const m = h && h.maintenance, phase = m && m.phase;
+    if (phase === "installing" || phase === "restart_pending" || phase === "restarting") {
+      mem.active = true; mem.seen = now();
+      mem.text = `${m.message || "The backend is busy installing."}${phase === "installing" && m.detail ? ` (${m.detail})` : ""}`;
+      return onBlock({ text: mem.text });
+    }
+    if (phase === "failed" && m.error && m.error !== mem.failed) { mem.failed = m.error; if (onFailed) onFailed(m.error); }
+    if (mem.active && h && h.backend === "") {            // down while it restarts: still held, and a way out when it takes too long
+      if (now() - mem.seen > giveUp) return onBlock({ text: "The backend did not come back after the install. Restart it from Settings, Backend, or look at its log.", lost: true });
+      return onBlock({ text: "The backend is restarting. Generate is back when it is ready." });
+    }
+    mem.active = false;
+    onBlock(null);
+  };
   const look = async () => {
     if (going) return;
-    let h; try { h = await api.health(); } catch { return; }
+    let h; try { h = await api.health(); } catch { if (mem.active && now() - mem.seen > giveUp) follow({ backend: "" }); return; }
     if (!h || !h.boot) return;
+    follow(h);
     const changed = (boot !== null && h.boot !== boot) || (h.backend && backend && h.backend !== backend);
     if (boot === null) boot = h.boot;
     if (h.backend) backend = backend || h.backend;
@@ -93,10 +112,13 @@ export function createMaintenance({ api, flush }) {
   return {
     /** What each action would do right now: {update, branch, rollback, ok} for the cards' hints. */
     async hints() {
-      let gs; try { gs = await api.gitFull(); } catch { gs = null; }
+      const [gs, far] = await Promise.all([api.gitFull().catch(() => null), api.gitBackend ? api.gitBackend().catch(() => null) : null]);
       if (!gs || !gs.ok) return { ok: false, update: "Git unavailable for this install", branch: "Git unavailable for this install", rollback: "Git unavailable for this install" };
-      return { ok: true,
-        update: gs.fetch_ok === false ? "Could not reach origin: update status unknown" : gs.dirty ? "Local changes — commit first" : gs.behind > 0 ? `${gs.behind} commit(s) behind origin/${gs.branch}` : `origin/${gs.branch} up to date`,
+      // The backend's own lag counts too: this copy can be up to date while a rented backend still runs older code.
+      const here = gs.fetch_ok === false ? "Could not reach origin: update status unknown" : gs.dirty ? "Local changes — commit first" : gs.behind > 0 ? `${gs.behind} commit(s) behind origin/${gs.branch}` : `origin/${gs.branch} up to date`;
+      const there = far && far.behind && !gs.dirty ? ` · Update available for the backend: ${far.say}` : "";
+      return { ok: true, backendBehind: Boolean(there),
+        update: gs.behind > 0 || !there ? `${here}${there}` : `Update available for the backend: ${far.say} (this app: origin/${gs.branch} up to date)`,
         branch: `On ${gs.branch}${gs.dirty ? " · local changes — commit first" : " · pick another"}`,
         rollbackOk: Boolean(gs.rollback_target),
         rollback: gs.rollback_target ? `Undo last update — back to ${String(gs.rollback_target.commit).slice(0, 8)}` : "Nothing to undo yet" };
@@ -109,7 +131,7 @@ export function createMaintenance({ api, flush }) {
         if (!(await ask("Check requirements", "FunUI has local changes, so the code cannot be updated. Check this install's requirements and install any that are missing?"))) return;
         return run("Checking requirements…", () => api.requirements(), (r) => deps({ requirements: r }));
       }
-      if (!(await ask("Update", `Pull the latest "${branch}" from origin, check requirements and install any that are missing, then restart FunUI and the backend, always, as ComfyUI does. A generation still running is stopped.${gs.behind > 0 ? ` ${gs.behind} commit(s) available.` : ""}`))) return;
+      if (!(await ask("Update", `Pull the latest "${branch}" from origin, check requirements and install any that are missing, then restart FunUI and the backend, always. A generation still running is stopped.${gs.behind > 0 ? ` ${gs.behind} commit(s) available.` : ""}`))) return;
       // Requirements first and on their own, so a failed pull (no network, a refused merge) does not skip them.
       const action = async () => {
         let requirements; try { requirements = await api.requirements(); } catch (err) { requirements = { ran: false, ok: false, detail: err.message }; }
@@ -132,13 +154,17 @@ export function createMaintenance({ api, flush }) {
       if (!(await ask("Roll back", `Roll back to ${String(target.commit).slice(0, 8)}${target.subject ? ` ("${target.subject}")` : ""}? If that update changed requirements.txt, dependencies are not reinstalled: run pip by hand afterwards if things do not load.`))) return;
       return run(`Rolling back to ${String(target.commit).slice(0, 8)}…`, () => api.git("rollback"), (r) => `Rolled back ${r.before} → ${r.after}.${far(r)}`);
     },
-    /** Switch torch to its CUDA 13 build (same versions), then restart. `why` is the warning that offered it. */
+    /** Switch torch to the newest CUDA build of the same versions that this card's driver can run, then restart. `why` is the warning that offered it. */
     async cuda13(why) {
-      if (!(await ask("Switch torch to CUDA 13", `${why || ""}\n\nDownload the CUDA 13 build of the same torch, torchvision and torchaudio versions (several GB), install it, check it imports, and restart the backend. If it fails, the old build is put back. This can take 10+ minutes.`.trim()))) return;
+      let plan = null; try { plan = await api.torchPlan(); } catch { /* the plan could not be asked: the switch decides for itself */ }
+      if (plan && !plan.tag) return tell(plan.why || "There is no better torch build to switch to.");
+      const risk = plan && plan.at_risk && plan.at_risk.length ? `\n\nBuilt for the current torch or CUDA and possibly in need of a reinstall afterwards: ${plan.at_risk.join(", ")}.` : "";
+      const head = plan ? `${plan.why}\nNow: torch ${plan.version}+${plan.current || "?"}.` : (why || "");
+      if (!(await ask("Switch torch to a newer CUDA build", `${head}${risk}\n\nDownload that build of the same torch, torchvision and torchaudio versions (several GB), install it, check it imports, and restart the backend. If it fails, the old build is put back. This can take 10+ minutes.`.trim()))) return;
       // Started, then polled: the download outlives one request through a rental's proxy. A server that comes back
       // with no job and no result has restarted on its own after a success -- run() then waits for it and reloads.
       const action = async (card) => {
-        await api.torchSwap();
+        await api.torchSwap(plan && plan.tag);
         for (;;) {
           await wait(1000);
           let s; try { s = await api.torchSwapState(); } catch { continue; }         // down while restarting: keep asking
@@ -147,7 +173,17 @@ export function createMaintenance({ api, flush }) {
           if (!s.running) return { restarting: true };
         }
       };
-      return run("Switching torch to CUDA 13…", action, (r) => r.message || "");
+      return run("Switching torch…", action, (r) => r.message || "");
+    },
+    /** The connected backend runs other code than this app. Only after a yes: it moves to this app's branch and commit and restarts once. `say` is what differs. */
+    async alignBackend(say) {
+      if (!(await ask("Switch the backend's code", `${say || "The backend runs other code than this app."}\n\nSwitch it to this app's branch and commit and restart it? It is down for a minute. If a generation is running there, nothing changes.`))) return;
+      const action = async () => {
+        const got = await api.gitBackendSwitch();
+        return got.restarting ? { restarting: true, ...got } : { restarting: false, blocked: got.blocked ? got.say : "", ...got };
+      };
+      action.dropsConnection = true;
+      return run("Switching the backend's code…", action, (r) => r.say || "");
     },
     async restart() {
       let waiting = []; try { waiting = (await api.addons()).filter((a) => a.state === "pending").map((a) => a.title); } catch { /* not knowing is not a reason to refuse */ }

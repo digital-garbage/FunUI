@@ -16,6 +16,7 @@ from .connection import ServerError
 EXT = {"picture": ".png", "video": ".mp4", "audio": ".wav"}
 LIVE = ("queued", "running")
 POLL = 1.0
+BIG_LEARNED = 1 << 20          # bytes: what a module drew from the ratings beyond this travels as a file the backend keeps
 
 
 class Runs:
@@ -35,16 +36,45 @@ class Runs:
         if session is None:
             raise RuntimeError("No backend is connected.")
         from . import learning
+        began = time.perf_counter()
         manifest, pending, notes = learning.prepare(manifest, self.titles())
         _log_notes(notes)
+        prepared = time.perf_counter()
         self._send_media(session.conn, manifest)
+        self._send_learned(session.conn, manifest)
+        sent = time.perf_counter()
         answer = session.conn.submit(manifest)
         job = answer["job"]
+        _log_notes([f"Run: handed to the backend in {time.perf_counter() - began:.1f} s ({prepared - began:.1f} s preparing on this computer, "
+                    f"{sent - prepared:.1f} s sending pictures and clips, {time.perf_counter() - sent:.1f} s for the backend to accept)"])
         with self.lock:
             self.jobs[job["id"]] = {"client": client_id, "extra": dict(extra or {}), "seen": job, "outputs": None,
                                     "learning": pending}
         self._say(job["id"])
         return job["id"]
+
+    @staticmethod
+    def _send_learned(conn, manifest: dict) -> None:
+        """What a module drew from the ratings, when it is big (EchoShift's clips), goes to the backend once as a file named by its content.
+        A run whose clips did not change since the last one sends only the name."""
+        import hashlib
+        import json
+        import tempfile
+        from pathlib import Path
+        for got in (manifest.get("learned") or {}).values():
+            for key, value in list(got.items()):
+                if not isinstance(value, (dict, list)):
+                    continue
+                data = json.dumps(value, separators=(",", ":"), sort_keys=True).encode("utf-8")
+                if len(data) < BIG_LEARNED:
+                    continue
+                sha = hashlib.sha256(data).hexdigest()
+                if not conn.has(sha)[0]:
+                    with tempfile.TemporaryDirectory() as folder:
+                        path = Path(folder) / "learned"
+                        path.write_bytes(data)
+                        conn.upload(path, sha)
+                got[key] = {"asset": sha}
 
     @staticmethod
     def _send_media(conn, manifest: dict) -> None:
@@ -71,16 +101,22 @@ class Runs:
         from . import catalog
         return {m: (d or {}).get("title", m) for m, d in {**catalog.module_decls(), **((caps or {}).get("module_decls") or {})}.items()}
 
-    def cancel(self, job_id: str) -> bool:
+    def cancel(self, job_id: str, hard: bool = False) -> bool:
+        """Stop a run. A streamed run is stopped softly unless `hard`: it ends now and keeps what is finished."""
         session = self.session_of()
         if session is None:
             return False
         try:
-            job = session.conn.cancel(job_id)
+            job = session.conn.cancel(job_id, soft=not hard)
         except ServerError:
             return False
         self._update(job_id, job)
         return job.get("state") == "cancelled"
+
+    def working(self) -> bool:
+        """A run is on the backend, or a finished one's result is still on its way back: the backend is busy then, and slow to answer checks."""
+        with self.lock:
+            return any(j["seen"].get("state") in LIVE or (j["seen"].get("state") == "done" and j["outputs"] is None) for j in self.jobs.values())
 
     def queue(self) -> dict:
         """What is still going, oldest first, with what each belongs to."""
@@ -113,7 +149,7 @@ class Runs:
             return {"id": job_id, "state": seen.get("state"), "progress": seen.get("progress") or {},
                     "error": error, "client": j["client"], "extra": dict(j["extra"]),
                     "outputs": j["outputs"], "notes": list(seen.get("notes") or []),
-                    "briefing": seen.get("briefing")}
+                    "briefing": seen.get("briefing"), "live": j.get("live")}
 
     def _say(self, job_id: str) -> None:
         try:
@@ -132,9 +168,16 @@ class Runs:
             ended = changed and before[0] in LIVE and job.get("state") not in LIVE
         if ended:
             _log_notes(job.get("notes") or [])
+        if job.get("state") in LIVE and job.get("partial"):
+            changed = self._fetch_live(job_id, job["partial"]) or changed
+        if job.get("state") not in LIVE and self.jobs[job_id].get("live") and job.get("state") != "done":
+            self._drop_live(job_id)
+            changed = True
         if job.get("state") == "done" and self.jobs[job_id]["outputs"] is None:
             self._fetch(job_id, job)
             changed = True
+            if self.jobs[job_id].get("live"):            # the preview stays playable until the finished video is here
+                self._drop_live(job_id, keep_parts=True)
             try:
                 from . import learning
                 learning.finish(job_id, self.jobs[job_id].pop("learning", None), job)
@@ -144,11 +187,91 @@ class Runs:
         if changed:
             self._say(job_id)
 
+    def _fetch_live(self, job_id: str, partial: dict) -> bool:
+        """The longer version of a video the run is still making, copied over the shorter one on this computer.
+        Returns whether the app has something new to show."""
+        with self.lock:
+            entry = self.jobs.get(job_id)
+            if entry is None or (entry.get("live") or {}).get("n") == partial.get("n"):
+                return False
+        session = self.session_of()
+        if session is None:
+            return False
+        name = f"{job_id}-live-{partial.get('n')}{EXT.get(partial.get('kind'), '')}"       # a file that has been shown is never written over: a player still reading it would get the new bytes at the old offsets
+        path = self.cache / name
+        tmp = path.with_suffix(path.suffix + ".part")
+        try:
+            if partial.get("parts"):
+                self._join_parts(session, job_id, partial["parts"], path, tmp)
+            else:
+                session.conn.download(partial["sha"], tmp)
+                tmp.replace(path)                   # a player reading the old file keeps it until it reloads; the name stays the same
+        except (OSError, RuntimeError, ServerError, ValueError):
+            tmp.unlink(missing_ok=True)
+            return False                            # tried again on the next beat, if the run has not moved on
+        with self.lock:
+            older = (self.jobs.get(job_id, {}).get("live") or {}).get("filename")
+            if job_id in self.jobs:
+                self.jobs[job_id]["live"] = {"filename": name, "subfolder": "", "type": "temp", "kind": partial.get("kind"),
+                                             "frames": partial.get("frames"), "total": partial.get("total"), "n": partial.get("n")}
+        for stale in self.cache.glob(f"{job_id}-live-*"):               # the version before this one may still be playing: it stays until the next one is in
+            if stale.name not in (name, older):
+                stale.unlink(missing_ok=True)
+        return True
+
+    def _join_parts(self, session, job_id: str, shas: list, path: Path, tmp: Path) -> None:
+        """The growing video is joined here, on this computer: each part the backend made is fetched once, and all of them are put end to end
+        as they are (no re-encoding)."""
+        from core import video_pipe
+        have = []
+        for k, sha in enumerate(shas):
+            piece = self.cache / f"{job_id}-part-{sha[:20]}.mov"          # named by what is in it: a part of an earlier run is never taken for this one's
+            if not piece.is_file():
+                got = piece.with_suffix(".mov.part")
+                session.conn.download(sha, got)
+                got.replace(piece)
+            have.append(piece)
+        for stale in self.cache.glob(f"{job_id}-part-*.mov"):
+            if stale not in have:
+                stale.unlink(missing_ok=True)
+        try:
+            video_pipe.join_files(have, tmp, self.cache)
+        except video_pipe.ClipError as exc:
+            raise ValueError(str(exc)) from None
+        tmp.replace(path)
+
+    def _drop_live(self, job_id: str, keep_parts: bool = False) -> None:
+        with self.lock:
+            entry = self.jobs.get(job_id)
+            live = entry.pop("live", None) if entry else None
+        for piece in ([] if keep_parts else self.cache.glob(f"{job_id}-part*.mov*")):          # a finished run's parts are joined into its result next
+            piece.unlink(missing_ok=True)
+        for old in self.cache.glob(f"{job_id}-live-*"):
+            old.unlink(missing_ok=True)
+
     def _fetch(self, job_id: str, job: dict) -> None:
         session = self.session_of()
         outputs = {"images": [], "video": [], "audio": []}
         failed = None
         for kind, shas in (job.get("results") or {}).items():
+            if kind == "video_parts":                  # a streamed video: the parts it was made in, joined here
+                name = f"{job_id}-whole.mp4"
+                try:
+                    if session is None:
+                        raise RuntimeError("the backend went away before the result came back")
+                    path = self.cache / name
+                    self._join_parts(session, job_id, list(shas), path, path.with_suffix(".mp4.part"))
+                except (OSError, RuntimeError, ServerError, ValueError) as exc:
+                    if self._line_down(exc, job_id):
+                        return
+                    failed = f"The result could not be brought to this computer: {exc}"
+                    continue
+                for piece in self.cache.glob(f"{job_id}-part*.mov*"):
+                    piece.unlink(missing_ok=True)
+                from core import video_pipe
+                video_pipe.note_parts(name, list(shas))              # Upscale and Interpolate work on these pieces where the backend holds them
+                outputs["video"].append({"filename": name, "subfolder": "", "type": "temp", "kind": "video"})
+                continue
             for sha in shas:
                 name = sha + EXT.get(kind, "")
                 path = self.cache / name
@@ -185,24 +308,45 @@ class Runs:
 
     def _follow(self) -> None:
         while not self.stop.wait(POLL):
-            with self.lock:
-                live = [jid for jid, j in self.jobs.items() if j["seen"].get("state") in LIVE
-                        or (j["seen"].get("state") == "done" and j["outputs"] is None)]
-            if not live:
+            try:
+                self._beat()
+            except Exception:  # noqa: BLE001 -- the follower is the only thing that brings a finished run back: it must outlive any one failure
+                import logging
+                logging.getLogger(__name__).exception("Following the runs failed once; going on.")
+
+    def _beat(self) -> None:
+        with self.lock:
+            live = [jid for jid, j in self.jobs.items() if j["seen"].get("state") in LIVE
+                    or (j["seen"].get("state") == "done" and j["outputs"] is None)]
+        if not live:
+            return
+        session = self.session_of()
+        if session is None:
+            return
+        for jid in live:
+            try:
+                job = session.conn.job(jid)
+            except ServerError as exc:
+                if exc.status == 404:
+                    self._update(jid, {"state": "failed", "error": {"message": "The backend no longer knows this run."}})
                 continue
-            session = self.session_of()
-            if session is None:
-                continue
-            for jid in live:
-                try:
-                    job = session.conn.job(jid)
-                except ServerError as exc:
-                    if exc.status == 404:
-                        self._update(jid, {"state": "failed", "error": {"message": "The backend no longer knows this run."}})
-                    continue
-                except OSError:
-                    break                              # the line is down; try again on the next beat
+            except OSError:
+                break                              # the line is down; try again on the next beat
+            try:
                 self._update(jid, job)
+            except Exception as exc:  # noqa: BLE001 -- one run's trouble must not stop the others; after a few tries the run says why it is stuck
+                import logging
+                logging.getLogger(__name__).exception("Run %s could not be followed", jid)
+                with self.lock:
+                    entry = self.jobs.get(jid)
+                    if entry is None:
+                        continue
+                    entry["follow_errors"] = entry.get("follow_errors", 0) + 1
+                    give_up = entry["follow_errors"] >= 5
+                if give_up:
+                    with self.lock:
+                        self.jobs[jid]["seen"] = dict(job, state="failed", error={"message": f"The run finished, but this computer could not follow it: {type(exc).__name__}: {exc}"})
+                    self._say(jid)
 
     def close(self) -> None:
         self.stop.set()

@@ -515,10 +515,10 @@ def _below_floor(name, spec) -> bool:
     return key(have) < key(m.group(1))
 
 
-def install_lines(lines, timeout: int = 900, upgrade=()) -> dict:
+def install_lines(lines, timeout: int = 900, upgrade=(), on_line=None) -> dict:
     """Install the absent ones of these requirement lines, with the same guard as install_requirements:
     nothing already present moves. Never raises. A name in `upgrade` that is installed below the line's
-    ">=" floor is moved up to it (and only that package: every other one stays pinned)."""
+    ">=" floor is moved up to it (and only that package: every other one stays pinned). `on_line(text)` is told each line pip prints."""
     todo = [l for l in lines if (p := parse_requirement(l)) and (_installed_version(p[0]) is None or (p[0] in upgrade and _below_floor(*p)))]
     if not todo:
         return {"ran": False, "ok": True, "changed": [], "detail": "Nothing to install."}
@@ -528,15 +528,44 @@ def install_lines(lines, timeout: int = 900, upgrade=()) -> dict:
     status = {"install": todo, "missing": [parse_requirement(l)[0] for l in todo]}
     moving = {parse_requirement(l)[0].lower().replace("_", "-") for l in todo}
     held = {n: v for n, v in before.items() if n.lower().replace("_", "-") not in moving}      # the package being moved up is the one pin lifted
-    return _constrained(held, lambda path: _install_each(status, path, before, "", timeout, False))
+    return _constrained(held, lambda path: _install_each(status, path, before, "", timeout, False, *([on_line] if on_line else [])))
 
 
-def _install_each(status, constraints_path, before, floor_note, timeout, model_broken):
+def _pip_run(cmd, timeout, on_line):
+    """subprocess.run(capture_output) that also hands every output line to `on_line` as it comes."""
+    if on_line is None:
+        return subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=timeout)
+    import threading
+    proc = subprocess.Popen(cmd, cwd=REPO_ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    lines = []
+
+    def read():
+        for raw in proc.stdout:
+            lines.append(raw)
+            text = raw.strip()
+            if text:
+                try:
+                    on_line(text)
+                except Exception:  # noqa: BLE001 -- a listener must not stop the install
+                    pass
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        reader.join(5)
+        raise
+    reader.join(5)
+    return subprocess.CompletedProcess(cmd, proc.returncode, "".join(lines), "")
+
+
+def _install_each(status, constraints_path, before, floor_note, timeout, model_broken, on_line=None):
     failed, done = [], []
     for line in status.get("install", []):
         cmd = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "-c", constraints_path, line]
         try:
-            proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=timeout)
+            proc = _pip_run(cmd, timeout, on_line)
         except subprocess.TimeoutExpired:
             failed.append((line, f"pip did not finish within {timeout}s"))
             continue

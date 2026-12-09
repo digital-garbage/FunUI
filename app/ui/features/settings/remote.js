@@ -23,13 +23,19 @@ export const remote = (app) => function mount() {
       : s.phase === "searching" ? c.hint.default({ text: "Looking for a backend…" })
       : c.hint.default({ text: "No backend is connected. Generating needs one; everything else works without it." });
     const tried = (s.tried || []).map((t) => c.hint.default({ text: `· ${t}` }));
+    if (s.phase === "connected") {            // a backend is connected: nothing to fill in, only the way to let it go
+      body.set([head, ...tried, ...(message ? [c.hint.default({ text: message })] : []),
+        c.button.sm({ label: "Disconnect", tone: "ghost", onClick: async () => draw(await api.backendDisconnect()) })]);
+      watch(s);
+      return;
+    }
     const address = field("SSH address", { value: form ? form.address.input.value : "", placeholder: "root@host -p 22 or the ssh line" },
       "The whole ssh line from a rental site works. The backend must be started there.");
     const key = field("Key file", { value: form ? form.key.input.value : "", placeholder: "~/.ssh/id_ed25519" }, "Leave empty for your default keys.");
     const link = field("Or a link", { value: form ? form.link.input.value : "", placeholder: "https://…/fun/?key=…" }, "The link a backend prints when it starts.");
     form = { address, key, link };
     const trust = pending ? [
-      c.hint.default({ text: `FunUI has not connected to this machine before. Compare these fingerprints with what your provider shows: ${pending.fingerprints.map((f) => `${f.kind} ${f.fingerprint}`).join(", ")}` }),
+      c.hint.default({ text: `FunUI has not connected to this machine before. Compare these fingerprints with what your provider shows: ${pending.fingerprints.map((f) => `${f.kind} ${f.fingerprint}`).join("; ")}` }),
       c.button.sm({ label: "They match: connect", tone: "danger", onClick: () => connect(pending.fingerprints.map((f) => f.fingerprint)) }),
     ] : [];
     body.set([
@@ -39,10 +45,37 @@ export const remote = (app) => function mount() {
       ...trust,
       c.button.sm({ label: "Connect", tone: "primary", onClick: () => connect() }),
       c.button.sm({ label: "Look again on this computer", tone: "ghost", onClick: async () => { body.set([c.hint.default({ text: "Looking for a backend…" })]); draw(await api.backendSearch()); } }),
-      ...(s.phase === "connected" ? [
-        c.button.sm({ label: "Disconnect", tone: "ghost", onClick: async () => draw(await api.backendDisconnect()) }),
-      ] : []),
+      ...(s.last ? [c.button.sm({ label: `Reconnect to ${s.last}`, tone: "primary", onClick: reconnect })] : []),
+      ...(s.remembered ? [c.hint.default({ text: `The last remote backend, ${s.remembered}, is tried again at every start.` })] : []),
+      ...(s.remembered || s.last ? [c.button.sm({ label: "Forget the last connection", tone: "ghost", onClick: async () => draw(await api.backendForget(), "Forgotten: nothing will try that backend again.") })] : []),
     ]);
+  }
+
+  // While connected, the backend may still be moving to this app's branch: its notes arrive a little later, so the line is looked at again.
+  let looks = 0;
+  function watch(s) {
+    const before = JSON.stringify(s.tried || []);
+    if (looks >= 60) return;
+    looks += 1;
+    const timer = setTimeout(async () => {
+      try {
+        const now = await api.backend();
+        if (now.phase === "connected" && JSON.stringify(now.tried || []) !== before) draw(now);
+        else if (now.phase === "connected") watch(now);
+        else draw(now);
+      } catch (_err) { /* the page was closed or the app is restarting: nothing to redraw */ }
+    }, 5000);
+    if (timer && typeof timer.unref === "function") timer.unref();
+  }
+
+  async function reconnect() {
+    body.set([c.hint.default({ text: "Reconnecting…" })]);
+    try {
+      draw(await api.backendReconnect());
+      app.pipeline && app.pipeline.reload && app.pipeline.reload();
+    } catch (err) {
+      draw(await api.backend().catch(() => ({ phase: "none" })), err.message);
+    }
   }
 
   async function connect(trust) {

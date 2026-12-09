@@ -144,3 +144,48 @@ def test_a_question_takes_the_first_answer_only():
         assert rules.decide("act-once", False, "late") is False and slot["allow"] is True and not slot.get("failed")
     finally:
         rules._DECISIONS.pop("act-once", None)
+
+
+def test_a_new_message_while_the_helper_works_interrupts_it_instead_of_answering_409(monkeypatch):
+    import asyncio as aio
+    import threading
+
+    import pytest
+    web = pytest.importorskip("aiohttp.web")
+    from aiohttp.test_utils import TestClient, TestServer
+    from engine.modules.prompt_enhancer import nodes, routes as mod
+    jobs.JOBS.clear()
+    stopped = threading.Event()
+    monkeypatch.setattr(nodes, "stop_chat", lambda conversation: stopped.set() or True)
+
+    def fake(conversation, message, *, on_event=None, **kw):
+        if message == "first":
+            stopped.wait(10)                                                 # works until it is told to stop
+            return {"ok": True, "reply": "stopped", "status": "stopped"}
+        return {"ok": True, "reply": "second answer", "status": "ok"}
+    monkeypatch.setattr(nodes, "chat_reply", fake)
+
+    class Table:
+        def __init__(self, app):
+            self.app = app
+
+        def get(self, path):
+            return lambda fn: self.app.router.add_get(path, fn) and fn
+
+        def post(self, path):
+            return lambda fn: self.app.router.add_post(path, fn) and fn
+
+    body = {"conversation": "h:int", "engine_model": "a/b::q.gguf", "helper": {"sheet": "x", "scenes": 1}}
+
+    async def scenario():
+        app = web.Application()
+        mod._routes(Table(app), "/m", web)
+        async with TestClient(TestServer(app)) as client:
+            first = await client.post("/m/chat_stream", json={**body, "message": "first"})
+            await aio.sleep(0.2)
+            second = await client.post("/m/chat_stream", json={**body, "message": "second"})
+            assert second.status == 200
+            assert "second answer" in await second.text()
+            first.close()
+    aio.run(scenario())
+    jobs.JOBS.clear()

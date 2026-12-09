@@ -14,6 +14,7 @@ from aiohttp import web
 from .connection import ServerError
 
 log = logging.getLogger(__name__)
+UPDATE_SECONDS = 900      # a backend that moves its own code runs git and pip before it answers: that takes longer than an ordinary call
 
 
 def follow(backend, local_branch: str, local_commit: str, moved: bool, force: bool = True) -> dict:
@@ -56,7 +57,7 @@ def follow(backend, local_branch: str, local_commit: str, moved: bool, force: bo
             return {"connected": True, "how": "elsewhere", "error": str(exc),
                     "say": f"The backend runs old code and could not restart: {exc}"}
     try:
-        got = conn._json("POST", "/api/update", {"branch": local_branch, "commit": local_commit, "drop_queue": True}, ok=(200, 202))
+        got = conn._json("POST", "/api/update", {"branch": local_branch, "commit": local_commit, "drop_queue": True}, ok=(200, 202), timeout=UPDATE_SECONDS)
     except ServerError as exc:
         return {"connected": True, "how": "elsewhere", "error": str(exc),
                 "say": f"The backend was not updated: {exc}"}
@@ -64,6 +65,70 @@ def follow(backend, local_branch: str, local_commit: str, moved: bool, force: bo
         return {"connected": True, "how": "elsewhere", "restarting": True, **got,
                 "say": f"The backend moved to {local_branch} {local_commit[:8]} and restarts."}
     return {"connected": True, "how": "elsewhere", **got, "say": "The backend already had this code."}
+
+
+def lag(backend, local_branch: str, local_commit: str) -> dict:
+    """Whether the connected backend runs other code than this app, so Update has something to do even when this app's
+    own copy is up to date: {"behind": bool, "say": a sentence}. Never raises."""
+    session = backend.session
+    if session is None or session.conn is None:
+        return {"behind": False, "say": ""}
+    try:
+        code = (session.conn.health() or {}).get("code") or {}
+    except ServerError:
+        return {"behind": False, "say": ""}
+    if not code:
+        return {"behind": False, "say": ""}
+    stale = bool(code.get("running")) and code.get("running") != code.get("commit")
+    from core import update as u
+    if session.mode == "local" and code.get("repo") == str(u.REPO_ROOT):
+        return {"behind": stale, "say": "The backend still runs the code from before the last update." if stale else ""}
+    if code.get("branch") != local_branch:
+        return {"behind": True, "say": f"The backend is on {code.get('branch') or 'another branch'}, this app on {local_branch}."}
+    if code.get("commit") != local_commit or stale:
+        return {"behind": True, "say": "The backend runs older code than this app."}
+    return {"behind": False, "say": ""}
+
+
+def switch(conn, local_branch: str, local_commit: str, wait: float = 240.0, poll=1.5) -> dict:
+    """Move a connected backend that runs other code than this app (another branch, or the same one at another commit) to this app's branch and
+    commit, then wait for it to restart. Jobs running there are never dropped: the backend refuses while one runs.
+    -> {"say": a sentence for the person ("" when nothing needed doing), "restarting": whether the backend restarted on the new code,
+    "blocked": whether it refused because of a job or because it has local changes}. Never raises: the connection stays whatever happens here."""
+    import time
+    try:
+        code = (conn.health() or {}).get("code") or {}
+    except ServerError:
+        return {"say": "", "restarting": False, "blocked": False}
+    if not code or not local_branch or (code.get("branch") == local_branch and code.get("commit") == local_commit):
+        return {"say": "", "restarting": False, "blocked": False}
+    if code.get("dirty"):
+        return {"say": f"The backend runs {code.get('branch')} with local changes, so it was left on its own code (this app is on {local_branch}).",
+                "restarting": False, "blocked": True}
+    try:
+        got = conn._json("POST", "/api/update", {"branch": local_branch, "commit": local_commit, "drop_queue": False}, ok=(200, 202), timeout=UPDATE_SECONDS)
+    except ServerError as exc:
+        return {"say": f"The backend runs {code.get('branch') or 'other code'} but this app is on {local_branch}; it was not moved: {exc}",
+                "restarting": False, "blocked": True}
+    if not got.get("restarting"):
+        return {"say": f"The backend is on {local_branch} now.", "restarting": False, "blocked": False}
+    deadline = time.monotonic() + wait
+    time.sleep(poll)
+    while time.monotonic() < deadline:
+        try:
+            now = (conn.health() or {}).get("code") or {}
+            if now.get("running") and now.get("running") == now.get("commit"):
+                return {"say": f"The backend moved from {code.get('branch') or 'its code'} to {local_branch} and restarted.", "restarting": True, "blocked": False}
+        except ServerError:
+            pass                                                 # restarting: not answering yet
+        time.sleep(poll)
+    return {"say": f"The backend moved to {local_branch} but has not answered since it restarted: give it a minute, or restart it from Settings.",
+            "restarting": True, "blocked": False}
+
+
+def align(conn, local_branch: str, local_commit: str, wait: float = 240.0, poll=1.5) -> str:
+    """`switch`, as the sentence alone."""
+    return switch(conn, local_branch, local_commit, wait, poll)["say"]
 
 
 def register(table, base: str, backend, runs) -> None:
@@ -103,6 +168,22 @@ def register(table, base: str, backend, runs) -> None:
                 result["stopped_runs"] = lost
             restart_soon()                                  # always, moved or not
             return web.json_response({"restarting": True, **result})
+
+    @table.get(base + "/api/git/backend")
+    async def _backend(_req):
+        """Whether the connected backend lags this app's code (Settings ▸ Updates says so beside its own status)."""
+        branch, commit = await off(u._current_branch), await off(u._current_commit)
+        return web.json_response(await off(lag, backend, branch, commit))
+
+    @table.post(base + "/api/git/backend/switch")
+    async def _switch(_req):
+        """The person said yes to moving the connected backend to this app's branch and commit: it restarts there once. Never automatic."""
+        branch, commit = await off(u._current_branch), await off(u._current_commit)
+        session = backend.session
+        if session is None or session.conn is None:
+            return web.json_response({"restarting": False, "blocked": True, "say": "No backend is connected."})
+        got = await off(switch, session.conn, branch, commit)
+        return web.json_response(got)
 
     @table.post(base + "/api/git/update")
     async def _update(req):

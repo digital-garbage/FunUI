@@ -30,7 +30,7 @@ export default {
       const vsr = all.find((a) => a.id === "nvidia_vsr");
       const items = [
         ...(vsr ? [vsr.state === "installed" ? { id: "editor", label: "Use NVIDIA RTX Super Resolution", hint: "It is installed: pick it as the Engine in Settings ▸ Editor." }
-          : vsr.state === "pending" ? { id: "modules", label: "NVIDIA RTX Super Resolution is switched on", hint: "Restart the backend to install it." }
+          : vsr.state === "pending" ? { id: "modules", label: "NVIDIA RTX Super Resolution is switched on", hint: "Being installed now. The backend restarts by itself when it is finished and the page reloads." }
           : { id: "modules", label: "Install NVIDIA RTX Super Resolution", hint: "Native upscaling, no model file needed. Switch it on in Settings ▸ Modules." }] : []),
         { id: "editor", label: "Download an upscale model", hint: "Put an upscale model (.safetensors) in the backend's models/upscale_models folder, then pick it in Settings ▸ Editor." }];
       const pick = await c.modal.choice({ title: "Nothing to upscale with yet", items }).result;

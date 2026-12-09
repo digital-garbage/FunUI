@@ -113,6 +113,10 @@ VENV="$DIR/.venv"
 [ -x "$VENV/bin/python" ] || "$PY" -m venv "$VENV"
 VPY="$VENV/bin/python"
 "$VPY" -m pip install --quiet --upgrade pip
+# pip install with a line per package: "Package 3 of 41 (torch 2.9.0, 812 MB): 37% ready, 54.2 MB/s" (plain pip if the helper is missing)
+pip_with_progress() {
+  if [ -f "$DIR/tools/pip_progress.py" ]; then "$VPY" "$DIR/tools/pip_progress.py" "$@"; else "$VPY" -m pip install --quiet "$@"; fi
+}
 
 if [ "$ROLE" != ui ] && ! "$VPY" -c 'import torch' 2>/dev/null; then
   INDEX="${FUNUI_TORCH_INDEX:-}"
@@ -123,12 +127,12 @@ if [ "$ROLE" != ui ] && ! "$VPY" -c 'import torch' 2>/dev/null; then
     fi
   fi
   say "Installing torch (a large download)"
-  if [ -n "$INDEX" ]; then "$VPY" -m pip install --quiet torch --index-url "$INDEX"; else "$VPY" -m pip install --quiet torch; fi
+  if [ -n "$INDEX" ]; then pip_with_progress --index-url "$INDEX" torch; else pip_with_progress torch; fi
 fi
 
 [ -f "$DIR/requirements/$ROLE.txt" ] || fail "branch $BRANCH has no requirements/$ROLE.txt, so it is not a version with a $ROLE install. Set FUNUI_BRANCH to another branch (for the v6 test: FUNUI_BRANCH=milestone), or remove $DIR and run again."
 say "Installing what FunUI needs"
-"$VPY" -m pip install --quiet -r "$DIR/requirements/$ROLE.txt"
+pip_with_progress -r "$DIR/requirements/$ROLE.txt"
 
 # --- remember what this install is, so the app finds its backend and updates keep the right list ----------
 mkdir -p "$STATE" "$DATA" "$BIN"

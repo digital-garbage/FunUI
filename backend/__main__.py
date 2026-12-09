@@ -12,6 +12,9 @@ from pathlib import Path
 
 BACKEND_VERSION = "6.0.0-dev"
 
+# Memory the allocator holds but cannot hand out (fragments) went missing for a 2 GB request on a full card: let its segments grow instead.
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
 
 def stop_children(reap=False) -> None:
     """End the enhancer's llama-server processes before this one exits or is replaced: a restart skips atexit, and an orphan holds
@@ -46,6 +49,9 @@ def build(root: Path, comfy=(), guess_comfy=True, device="auto", always_key=Fals
     try:
         from engine.modules.prompt_enhancer import gguf
         gguf.FREE_CARD = runner.memory.release_all
+        from engine.modules.prompt_enhancer import engine as _enh
+        runner.memory.add_killer(_enh.ENGINE.kill)
+        runner.memory.add_yielder(_enh.ENGINE.yield_card)       # the enhancer's model gives the card back when a model needs room
     except ImportError:
         pass
     queue = Queue(state, runner, BACKEND_VERSION, ready=lambda job: not runner.missing_assets(job.manifest))
@@ -108,6 +114,59 @@ def _serve(make_app, host: str, port: int) -> None:
             time.sleep(0.5)
 
 
+def control(a, argv) -> int:
+    """The front door: listens where the server is meant to be reached, and runs the server (the worker) behind it."""
+    from .supervisor import Supervisor, free_port
+    root = Path(a.root).expanduser()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    port = free_port()
+    args = ["--root", str(root), "--host", "127.0.0.1", "--device", a.device, "--public-port", str(a.port)]
+    for comfy in a.comfy:
+        args += ["--comfy", comfy]
+    if a.no_comfy_search:
+        args.append("--no-comfy-search")
+    if a.always_key:
+        args.append("--always-key")
+    if a.address:
+        args += ["--address", a.address]
+    sup = Supervisor(root, a.host, a.port, args, a.parent_pid, worker_port=port, always_key=a.always_key)
+    sup.worker_args = args
+    if a.parent_pid:
+        import threading
+
+        def watch():
+            while parent_alive(a.parent_pid):
+                time.sleep(1.0)
+            logging.info("The FunUI client that started this server is gone; stopping.")
+            sup.exiting = True
+            sup.kill()
+            os._exit(0)
+        threading.Thread(target=watch, daemon=True, name="funui-parent").start()
+    _hold_port(a.host, a.port)
+    sup.run()
+    sup.kill()
+    return 0
+
+
+def _hold_port(host: str, port: int) -> None:
+    """Waits a little while the port is still held by the process this one replaced."""
+    import socket
+    for attempt in range(40):
+        with socket.socket() as s:
+            if os.name != "nt":
+                # As the server's own socket does (aiohttp sets it): without it, the connections the replaced process left in TIME_WAIT keep
+                # the port "in use" for a minute, longer than this waits, and a backend that updated itself ended with this message.
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                s.bind((host, port))
+                return
+            except OSError:
+                if attempt == 39:
+                    raise SystemExit(f"Port {port} is in use: a FunUI backend may already be running here (the installer starts one). "
+                                     f"Stop it, or start this one with --port.")
+        time.sleep(0.5)
+
+
 def main(argv=None):
     from core.update import default_requirements
     default_requirements("backend")                  # Update installs this process's own list, never the other's
@@ -121,7 +180,11 @@ def main(argv=None):
     p.add_argument("--always-key", action="store_true", help="ask for the key even on this machine")
     p.add_argument("--address", default="", help="the public address to print in the link, for example a tunnel name")
     p.add_argument("--parent-pid", type=int, default=0, help="stop when this process is gone (set by the client)")
+    p.add_argument("--worker", action="store_true", help="run the server itself (the control process starts it this way)")
+    p.add_argument("--public-port", type=int, default=0, help="the port the control process listens on, for the printed link")
     a = p.parse_args(argv)
+    if not a.worker:
+        return control(a, argv)
     from . import logfile
     logfile.install(a.root and Path(a.root).expanduser())
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
@@ -151,9 +214,9 @@ def main(argv=None):
     server.queue.start()
     for aid in server.install_wanted_addons():
         print(f"Installing the add-on {aid} in the background; the server restarts once when it is in.", flush=True)
-    where = a.address or f"{a.host}:{a.port}"
+    where = a.address or f"{a.host}:{a.public_port or a.port}"
     scheme = "https" if a.address else "http"
-    print(f"FunUI server {BACKEND_VERSION} on {a.host}:{a.port}, device {server.runner.device}.", flush=True)
+    print(f"FunUI server {BACKEND_VERSION} on {a.host}:{a.public_port or a.port}, device {server.runner.device}.", flush=True)
     for install in server.library.comfy:
         print(f"Using models from the ComfyUI folder {install} (read only).", flush=True)
     print(f"Open from another computer with: {scheme}://{where}/fun/?key={server.key}", flush=True)

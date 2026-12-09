@@ -107,7 +107,8 @@ test("settings that hang on another switch follow it and are greyed out while it
     return find;
   };
   const off = await grey({ enabled: false });
-  assert.equal(off("From the backend's list"), true); assert.equal(off("Send everything into chat"), true);
+  assert.equal(off("From the backend's list"), false, "the model can be picked, downloaded and loaded with the enhancer off");
+  assert.equal(off("Send everything into chat"), true);
   const noChat = await grey({ enabled: true });
   assert.equal(noChat("Send everything into chat"), false);
   assert.equal(noChat("Summarise long conversations"), true); assert.equal(noChat("Pass the rating"), true); assert.equal(noChat("Context window (tokens)"), true);
