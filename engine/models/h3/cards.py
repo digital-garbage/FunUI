@@ -87,6 +87,10 @@ def _alias(blk):
             for key in [k for k, h in table.items() if _ours(h)]:
                 del table[key]
     twin.__dict__.pop("_streamer", None)
+    for m in twin.modules():
+        for name in ("_original", "_source"):                       # what a merge keeps to undo itself: a copy never undoes anything, and these are whole weights
+            if m.__dict__.get(name) is not None:
+                m.__dict__[name] = None
     return twin
 
 
