@@ -137,6 +137,39 @@ def test_a_step_with_a_hook_on_the_blocks_stays_on_one_card():
     assert model.cards.steps == 0 and "hook" in model.cards.notes[0]
 
 
+def _lora(model, seed, strength=1.0):
+    from backend.hooks import Addition, WeightAdditions
+    g = torch.Generator().manual_seed(seed)
+    adds = WeightAdditions()
+    for name in ("blocks.0.attn.qkv_proj", "blocks.1.mlp.fc1", "blocks.2.attn.out_proj"):
+        layer = model.get_submodule(name)
+        adds.add(layer, Addition(0.3 * torch.randn(4, layer.in_features, generator=g), 0.3 * torch.randn(layer.out_features, 4, generator=g), strength))
+    return adds
+
+
+def test_a_lora_beside_the_layers_runs_on_every_card_and_follows_a_change_of_job():
+    from engine.models.h3 import cards
+    model = tiny_model()
+    model.cards = cards.Cards(["cpu", "cpu", "cpu"])
+    for seed in (1, 2):                                                    # two jobs, each with its own LoRA
+        adds = _lora(model, seed)
+        model.cards, saved = None, model.cards
+        want = step(model)
+        model.cards = saved
+        got = step(model)
+        assert model.cards.steps == seed, model.cards.notes
+        assert all("hook" not in n for n in model.cards.notes)
+        for a, b in zip(want, got):
+            assert torch.allclose(a, b, atol=1e-4, rtol=1e-4), (a - b).abs().max()
+        adds.detach()
+    plain = step(model)                                                    # a job without it: the copies carry none
+    model.cards, saved = None, model.cards
+    want = step(model)
+    model.cards = saved
+    for a, b in zip(want, plain):
+        assert torch.allclose(a, b, atol=1e-4, rtol=1e-4)
+
+
 def test_copies_are_made_again_after_the_weights_change():
     from engine.models.h3 import cards
     model = tiny_model()

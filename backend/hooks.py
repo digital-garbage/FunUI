@@ -203,7 +203,8 @@ class Addition:
         got = self.cache.get(key)
         if got is None:
             got = (self.down.to(device=like.device, dtype=like.dtype), (self.up.to(device=like.device).float() * self.scale).to(dtype=like.dtype))   # the strength is folded into `up` once, not multiplied into a full-size tensor each step
-            self.cache.clear()                 # one copy per run: the device or dtype a layer works in does not change
+            if len(self.cache) >= 8:
+                self.cache.clear()             # a copy for each card and type in use; more than that is a layer that changed type, and the old ones go
             self.cache[key] = got
         return got
 
@@ -298,4 +299,5 @@ def _make_hook(layer, additions: List[Addition], owner=None):
                     out = out.clone()
                 out.narrow(dim, start, length).add_(h)
         return out
+    hook.addition_of = (layer, additions, owner)        # what a copy of the layer on another card needs to carry the same additions
     return hook

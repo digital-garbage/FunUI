@@ -42,13 +42,26 @@ def _own_hook(fn) -> bool:
     return getattr(fn, "__qualname__", "").startswith("Streamer.install")
 
 
+def _ours(fn) -> bool:
+    """A hook a copy must not inherit: the streamer's, and a weight addition's (which still points at the original layer)."""
+    return _own_hook(fn) or getattr(fn, "addition_of", None) is not None
+
+
+def _addition_hooks(module) -> list:
+    return [h for h in module._forward_hooks.values() if getattr(h, "addition_of", None) is not None]
+
+
 def _why_not(blocks) -> Optional[str]:
-    """A sentence when these blocks cannot be copied to other cards, else None. The offload streamer's own hooks are no reason."""
+    """A sentence when these blocks cannot be copied to other cards, else None. The offload streamer's hooks are no reason, and
+    neither are weight additions (a LoRA beside a layer): the copies get the same ones (see Cards.sync)."""
     for blk in blocks:
         for m in blk.modules():
             hooks = [*m._forward_hooks.values(), *m._forward_pre_hooks.values(), *m._backward_hooks.values()]
-            if any(not _own_hook(h) for h in hooks):
-                return "a hook sits on the blocks (an unmerged LoRA or a module that reads them), and it could not follow the weights to the other cards"
+            if any(not _own_hook(h) and getattr(h, "addition_of", None) is None for h in hooks):
+                return "a hook of a module sits on the blocks, and it could not follow the weights to the other cards"
+            for h in _addition_hooks(m):
+                if any(getattr(a, "seq", None) is not None for a in h.addition_of[1]):
+                    return "a LoRA that acts on the reference rows only is on the blocks, and it counts rows of the whole sequence"
             if type(m).__name__.startswith("Lazy"):
                 return "the weights are not converted yet"
     return None
@@ -65,7 +78,7 @@ def _alias(blk):
     twin = copy.deepcopy(blk, memo)
     for m in twin.modules():
         for table in (m._forward_hooks, m._forward_pre_hooks, m._backward_hooks):
-            for key in [k for k, h in table.items() if _own_hook(h)]:
+            for key in [k for k, h in table.items() if _ours(h)]:
                 del table[key]
     twin.__dict__.pop("_streamer", None)
     return twin
@@ -102,6 +115,7 @@ class Cards:
         self.copies: List = []                # one ModuleList per card (the first card's own list when it holds the blocks as they are)
         self.supplies: List = []              # per card None or a Supply
         self.print = None                     # the fingerprint the copies were made from
+        self.hook_sig, self.hook_handles = None, []
         self.notes: List[str] = []
         self.said = set()
         self.off = False
@@ -193,6 +207,7 @@ class Cards:
         if self.print == _fingerprint(blocks) and self.copies:
             return True
         self.copies, self.supplies, self.print = [], [], None
+        self._forget_hooks()
         self.slots = list(range(len(self.devices)))
         for dev in self.devices[1:]:
             if dev.type == "cuda":
@@ -204,6 +219,35 @@ class Cards:
             self.off = True
             self.say(f"The other cards could not take the blocks ({type(exc).__name__}: {exc}): every step stays on one card.")
             return False
+
+    def _forget_hooks(self) -> None:
+        for handle in self.hook_handles:
+            handle.remove()
+        self.hook_handles, self.hook_sig = [], None
+
+    def sync(self, blocks) -> None:
+        """Gives the copies of the blocks the weight additions (LoRAs) the originals carry now. The additions belong to one job, the copies
+        outlast it, so this runs every step and only works when the additions changed since the last step."""
+        from backend.hooks import _make_hook
+        wanted = {}
+        for i, blk in enumerate(blocks):
+            for path, m in blk.named_modules():
+                for h in _addition_hooks(m):
+                    wanted.setdefault((i, path), []).append(h.addition_of)
+        sig = tuple((key, tuple((id(adds), len(adds), id(owner)) for _layer, adds, owner in items)) for key, items in sorted(wanted.items()))
+        if sig == self.hook_sig:
+            return
+        for handle in self.hook_handles:
+            handle.remove()
+        self.hook_handles = []
+        for rank, lst in enumerate(self.copies):
+            if lst is blocks:
+                continue                                      # the first card's own blocks carry them already
+            for (i, path), items in wanted.items():
+                twin = lst[i].get_submodule(path) if path else lst[i]
+                for _layer, adds, owner in items:
+                    self.hook_handles.append(twin.register_forward_hook(_make_hook(twin, adds, owner)))
+        self.hook_sig = sig
 
     def _speed(self) -> None:
         """The measured speed of a card-to-card copy, said once: the number to read when a rental is slower than expected."""
@@ -231,6 +275,7 @@ class Cards:
         """The blocks over `h` on every card, or None when this step stays on one card."""
         if not self.ready(model.blocks):
             return None
+        self.sync(model.blocks)
         began = time.perf_counter()
         out = parallel.run_blocks(self.copies, h, t_emb, mod_segments, rope, attend=attend, base_info=base_info,
                                   check=check, devices=self.active, supplies=self.supplies)
