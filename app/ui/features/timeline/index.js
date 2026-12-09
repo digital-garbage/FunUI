@@ -76,7 +76,6 @@ const tools = {
   setup({ host, app }) {
     const p = app.project, sel = app.selection, head = app.playhead;
     const put = inPlace(host);
-    const btn = (label, onClick, disabled, title) => c.button.sm({ label, onClick, disabled, title, tone: "ghost" }).node;
     const split = () => {       // the selected clip, at the playhead if it is over it, else in the middle
       if (!p.project) return;
       const seg = segments(p.project).find((s) => s.id === sel.focus && s.kind === "scene");
@@ -96,8 +95,6 @@ const tools = {
       if (addButton.setDisabled) addButton.setDisabled(!open);
       put(c.hint.default({ text: `${clock(head.at)} / ${clock(open ? totalSeconds(open) : 0)}` }).node,
         addButton.node,
-        btn("Split", split, !ids.length, "Cut the selected clip at the playhead (in the middle when the playhead is elsewhere)"),
-        btn("Remove", () => ids.forEach((id) => p.edit((pr) => edits.removeScene(pr, id))), !ids.length),
         c.chip.neutral({ label: ids.length ? `${ids.length} clip${ids.length > 1 ? "s" : ""} selected` : "no clip selected" }).node);
     };
     draw();
@@ -106,15 +103,21 @@ const tools = {
   },
 };
 
-// The hint and the zoom controls, at the end of the same row.
+// The shortcut help (a "?" that opens a pop-up) and the zoom controls, at the end of the same row.
+const KEYS = [["J", "Back 1 s"], ["K", "Pause"], ["L", "Play"], ["S", "Split at the playhead"], ["I / O", "Jump to clip start / end"], ["+ −", "Zoom"]];
 const zoom = {
   id: "timeline-zoom",
   mount: "timeline.toolbar.end",
   needs: ["say"],
   setup({ host, app }) {
     const b = (label, what, title) => c.button.sm({ label, tone: "ghost", title, onClick: () => app.say(what) }).node;
-    const keys = c.hint.default({ text: "J back 1 s · K pause · L play · S split · I / O jump to clip start / end · + − zoom", low: true }).node;
-    host.append(keys,
+    let pop = null;
+    const help = c.iconButton.sm({ icon: "?", label: "Keyboard shortcuts", onClick: () => {
+      if (pop) return pop.close();
+      pop = c.popover.anchored({ anchor: help, side: "top", align: "end", onClose: () => { pop = null; },
+        body: c.code.block({ label: "Timeline keys", text: KEYS.map(([key, what]) => `${key.padEnd(8)}${what}`).join("\n") }) });
+    } });
+    host.append(help.node,
       b("−", "zoom.out", "Zoom out"), b("＋", "zoom.in", "Zoom in"), b("fit", "zoom.fit", "Fit the cut to the window"));
   },
 };
