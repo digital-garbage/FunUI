@@ -17,7 +17,7 @@ import torch
 from . import parallel
 
 log = logging.getLogger(__name__)
-CODE = 7                                     # said in the set-up note, so a log shows which version of this code ran
+CODE = 8                                     # said in the set-up note, so a log shows which version of this code ran
 RESERVE_BYTES = 3 << 30                      # kept free on a card besides its blocks: its share of the step's own work
 
 
@@ -95,6 +95,12 @@ def _alias(blk):
     return twin
 
 
+def _named_card(exc) -> str:
+    import re
+    found = re.search(r"GPU (\d+) has a total capacity", str(exc))
+    return f"cuda:{found.group(1)}" if found else ""
+
+
 class Supply:
     """One card's blocks when some of them visit in turns: enter(i) brings block i to the card, leave(i) lets it go."""
 
@@ -134,6 +140,8 @@ class Cards:
         self.notes: List[str] = []
         self.said = set()
         self.off = False
+        self.paused = False                   # a step of this job ran out of memory on the cards: the rest of the job stays on one card
+        self.peak: List[int] = []             # the most each card held during a step of this job
         self.sink = None                      # where notes go (the job's notes); the ones said before it was set wait in `notes`
         self.sent = 0
         self.steps, self.seconds = 0, 0.0
@@ -159,6 +167,7 @@ class Cards:
         """The working memory a single card would need for this job's step (the estimate the memory manager uses). Each card here holds
         1/n of the tokens, and the traded q, k and v and their copies take about half as much again."""
         self.working = max(RESERVE_BYTES, int(total_working * 1.5 / len(self.devices)))
+        self.paused, self.peak = False, []                  # a new job tries the cards again
 
     # --- the blocks on each card ----------------------------------------------------------------
 
@@ -218,8 +227,14 @@ class Cards:
         self.say(f"Set up the {len(blocks)} blocks ({sum(sizes) / 2**30:.1f} GB) on {len(self.active)} cards in {time.perf_counter() - began:.1f} s (cards code {CODE}).")
         return True
 
+    def _peaks(self) -> list:
+        return [torch.cuda.max_memory_allocated(d) if d.type == "cuda" else 0 for d in self.active]
+
+    def peaks(self) -> str:
+        return ", ".join(f"{d} {p / 2**30:.1f} GB" for d, p in zip(self.active, self._peaks()))
+
     def ready(self, blocks) -> bool:
-        if self.off:
+        if self.off or self.paused:
             return False
         if self.hold_back:
             self.say(f"This job runs on one card: {self.hold_back}.")
@@ -288,7 +303,7 @@ class Cards:
                 torch.cuda.empty_cache()
                 free, total = torch.cuda.mem_get_info(dev)
                 left.append(f"{dev} {free / 2**30:.1f} of {total / 2**30:.1f} GB free")
-        if left:
+        if left and exc is not None:
             self.say(f"A step on {len(self.active)} cards failed ({type(exc).__name__}); after it: " + ", ".join(left) + ".")
 
     def _speed(self) -> None:
@@ -326,13 +341,28 @@ class Cards:
                     except Exception as exc:              # noqa: BLE001 -- re-raised with its place
                         raise RuntimeError(f"CUDA error while setting up the cards, on {dev}: {exc}") from exc
         began = time.perf_counter()
+        for dev in self.active:
+            if dev.type == "cuda":
+                torch.cuda.reset_peak_memory_stats(dev)
         try:
             out = parallel.run_blocks(self.copies, h, t_emb, mod_segments, rope, attend=attend, base_info=base_info,
                                       check=check, devices=self.active, supplies=self.supplies, verify=0 if self.verified else len(model.blocks))
             self.verified = True
+        except torch.OutOfMemoryError as exc:
+            short = _named_card(exc) or "?"                   # handled below, once the error (and the step's tensors it keeps) is gone
         except BaseException as exc:
             self._after_error(exc)
             raise
+        else:
+            short = None
+        if short is not None:
+            peaks = self.peaks()
+            self._after_error(None)
+            self.paused = True                                # the rest of this job: one card, which has its own working room
+            self.say(f"A step on {len(self.active)} cards ran out of memory on {short} (most held per card: {peaks}): "
+                     f"this step and the rest of the job run on one card.")
+            return None
         self.steps += 1
+        self.peak = [max(a, b) for a, b in zip(self.peak, self._peaks())] if len(self.peak) == len(self.active) else self._peaks()
         self.seconds += time.perf_counter() - began
         return out

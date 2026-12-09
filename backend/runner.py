@@ -306,7 +306,10 @@ class Runner:
                         elsewhere += f" About {others / 2 ** 30:.0f} GiB is held by other programs (see nvidia-smi)."
             except Exception:                     # noqa: BLE001 -- the hint is optional
                 pass
-            raise JobFailed(f"The {self.device} ran out of memory during the run. Try a smaller size or fewer frames.{elsewhere}",
+            import re
+            named = re.search(r"GPU (\d+) has a total capacity", str(exc))       # the card that ran out (several cards can share a job)
+            where = f"cuda:{named.group(1)}" if named else self.device
+            raise JobFailed(f"The {where} ran out of memory during the run. Try a smaller size or fewer frames.{elsewhere}",
                             stage=getattr(control, "stage", "") or "sample") from exc
         except FloatingPointError as exc:
             raise JobFailed(str(exc), stage="sample") from None
