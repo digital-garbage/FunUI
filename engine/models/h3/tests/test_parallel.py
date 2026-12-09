@@ -288,3 +288,47 @@ def test_the_decoder_tiles_on_two_cards_match_one_card():
         got = m.decode(z)
     assert calls, "the tiles were not spread"
     assert torch.allclose(want, got, atol=1e-5), (want - got).abs().max()
+
+
+def _row_lora(layer, span, seed=7):
+    from backend.hooks import Addition
+    g = torch.Generator().manual_seed(seed)
+    a = Addition(0.3 * torch.randn(4, layer.in_features, generator=g), 0.3 * torch.randn(layer.out_features, 4, generator=g), 1.0)
+    a.seq = span
+    return a
+
+
+def test_a_row_limited_addition_acts_on_a_stream_kept_as_rows_by_features():
+    from backend.hooks import RowSpan, WeightAdditions
+    blocks = make_blocks(1)
+    layer = blocks[0].attn.qkv_proj
+    x = torch.randn(10, layer.in_features)
+    plain = layer(x)
+    span = RowSpan()
+    adds = WeightAdditions()
+    adds.add(layer, _row_lora(layer, span))
+    span.start, span.end = 3, 7
+    got = layer(x)
+    diff = (got - plain).abs().amax(dim=1)
+    assert (diff[3:7] > 1e-6).all() and (diff[:3] == 0).all() and (diff[7:] == 0).all()
+    span.start = None                                                      # no references this call: nothing added
+    assert torch.equal(layer(x), plain)
+    adds.detach()
+
+
+def test_a_row_limited_addition_gives_the_same_numbers_on_several_cards():
+    from backend.hooks import RowSpan, WeightAdditions
+    blocks = make_blocks(2)
+    h, t_emb, segments, rope = setup()
+    span = RowSpan()
+    adds = WeightAdditions()
+    adds.add(blocks[0].attn.qkv_proj, _row_lora(blocks[0].attn.qkv_proj, span))
+    adds.add(blocks[1].mlp.fc1, _row_lora(blocks[1].mlp.fc1, span, seed=8))
+    span.start, span.end = 6, 17                                           # crosses the cut between two and three cards
+    want = sequential(blocks, h, t_emb, segments, rope)
+    base = sequential(make_blocks(2), h, t_emb, segments, rope)
+    assert (want - base).abs().max() > 1e-4                                # the addition does something
+    for cards in (2, 3, 4):
+        got = parallel.run_blocks([blocks] * cards, h, t_emb, segments, rope)
+        assert torch.allclose(got, want, atol=1e-4, rtol=1e-4), (cards, (got - want).abs().max())
+    adds.detach()
