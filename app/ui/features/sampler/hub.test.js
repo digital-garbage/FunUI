@@ -179,6 +179,6 @@ test("each sampling module folds into its own section; steps, sampler and schedu
   await new Promise((r) => setTimeout(r, 0));
   host.querySelector("button").click();
   await new Promise((r) => setTimeout(r, 10));
-  const heads = [...document.querySelectorAll("details.cx-collapsible > summary")].map((x) => x.textContent);
-  assert.deepEqual(heads.slice(-2), ["Sharpen", "STAS (on)"]);
+  const heads = [...document.querySelectorAll("details.cx-inset-fold > summary .cx-inset-name, details.cx-inset-fold > summary .cx-inset-sum")].map((x) => x.textContent);
+  assert.deepEqual(heads.slice(-4), ["Sharpen", "off", "STAS", "on"]);
 });
