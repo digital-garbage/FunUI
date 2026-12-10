@@ -1,6 +1,10 @@
 // The Assets zone's project list: every project, the open one marked, "New" to start another.
+// It folds to one line (the open project's name and a chevron); the choice is remembered in this browser.
 import { composer as c } from "../../composer/composer.js";
 import { list } from "../../shell/project.js";
+
+const KEY = "funui.projects.open";
+const wasOpen = () => { try { return localStorage.getItem(KEY) !== "0"; } catch { return true; } };
 
 export default {
   id: "projects",
@@ -8,15 +12,23 @@ export default {
   needs: ["project"],
   setup({ host, app }) {
     const p = app.project;
+    let open = wasOpen(), known = [];
     const rows = c.gallery.rows({ items: [], onActivate: (item) => p.open(item.id) });
     const news = c.button.sm({ label: "＋ New", onClick: async () => {
       const name = await c.modal.prompt({ title: "New project", label: "Name", value: "Untitled" }).result;
       if (name) await p.newProject(name.trim() || "Untitled");
     } });
-    host.append(c.toolbar.default({ items: [c.text.sm({ text: "Projects" })], trailing: [news] }).node, rows.node);
+    const fold = c.button.sm({ label: "", tone: "ghost", title: "Show or hide the list of projects", onClick: () => {
+      open = !open;
+      try { localStorage.setItem(KEY, open ? "1" : "0"); } catch { /* private window: lasts until reload */ }
+      draw();
+    } });
+    host.append(c.toolbar.default({ items: [fold], trailing: [news] }).node, rows.node);
 
-    let known = [];
     const draw = () => {
+      const now = p.project ? p.project.name : "Projects";
+      fold.setLabel(`${open ? "▾" : "▸"} ${open ? "Projects" : now}`);
+      rows.node.hidden = !open;
       rows.setItems(known.map((r) => ({ id: r.id, label: p.project && p.project.id === r.id ? p.project.name : r.name, hint: r.scene_count == null ? "" : `${r.scene_count}▦` })));
       if (p.project) rows.setValue([p.project.id]);
     };

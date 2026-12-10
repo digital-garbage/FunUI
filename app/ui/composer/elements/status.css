@@ -72,6 +72,14 @@
 }
 .cx-dropzone:hover, .cx-dropzone.cx-over { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
 .cx-dropzone-label { font-size: var(--fs-4); }
+/* the pinned "＋" card: one control high, full width, dashed like the big zone */
+.cx-dropzone-tile {
+  display: flex; align-items: center; justify-content: center; block-size: var(--ctl-h-xl); min-inline-size: 0;
+  border: var(--bw) dashed var(--line); border-radius: var(--r-4); background: var(--elev-1); color: var(--muted); cursor: pointer;
+  transition: border-color var(--dur-1) var(--ease-standard), background var(--dur-1) var(--ease-standard);
+}
+.cx-dropzone-tile:hover, .cx-dropzone-tile.cx-over { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+.cx-dropzone-plus { font-size: var(--fs-2); line-height: 1; }
 
 .cx-skeleton { display: flex; gap: var(--sp-3); }
 .cx-skeleton-line, .cx-skeleton-block { flex-direction: column; }

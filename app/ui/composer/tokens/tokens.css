@@ -79,6 +79,7 @@
   --control-col: 180px;
   /* Inset groups (Sampler, Scene): a narrower control column, so a row stays one line in a docked panel. */
   --inset-control-col: 148px;
+  --inset-min-w: 340px;          /* an inset group in a pop-up has no width of its own (its rows are a size container): this is its floor */
 
   /* ── responsive system ───────────────────────────────────────────────
      Breakpoints. A custom property cannot sit in a @media query, so these are

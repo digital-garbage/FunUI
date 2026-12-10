@@ -17,7 +17,7 @@ export default {
     const tell = (text) => c.toast.warn({ text });
 
     const toggle = (id) => { if (chosen.has(id)) chosen.delete(id); else chosen.add(id); draw(true); };
-    const FILTERS = [{ value: "all", label: "All" }, { value: "video", label: "Video" }, { value: "audio", label: "Audio" }, { value: "image", label: "Images" }];
+    const FILTERS = [{ value: "all", label: "All" }, { value: "video", label: "🎞️", title: "Video" }, { value: "audio", label: "🔊", title: "Audio" }, { value: "image", label: "🖼️", title: "Images" }];
     const SORTS = [{ value: "name", label: "Name A-Z" }, { value: "name-", label: "Name Z-A" }, { value: "kind", label: "Type" }, { value: "added", label: "Date added" }];
     const VIEWS = [{ value: "adaptive", label: "Grid" }, { value: "list", label: "List" }, { value: "icons", label: "Icons" }];
     const DENSITY = [{ value: "0", label: "Auto" }, ...[1, 2, 3, 4].map((n) => ({ value: String(n), label: `${n}×` }))];
@@ -136,12 +136,13 @@ export default {
     const shelf = c.region.stack({ gap: "none", children: [galleries.adaptive] });
     const note = c.text.sm({ text: "" });
     const sending = c.text.sm({ text: "" });          // how far the files are on their way to the backend
-    const drop = c.dropzone.default({ label: "Drop or choose files", hint: "images, clips, audio",
+    const drop = c.dropzone.tile({ label: "Add files: choose them or drop them here (images, clips, audio)",
       onFiles: async (files) => {
         try { const r = await api.uploadMedia(files, (i, n, name, f) => note.setText(`Uploading ${i + 1}/${n}: ${name}${f ? ` ${f >= 1 ? "(saving...)" : `${Math.round(f * 100)}%`}` : ""}`)); (r.problems || []).forEach(tell); await refresh(); } catch (err) { tell(err.message); }
         note.setText("");
       } });
     const seg = (label, options, key) => c.segmented.sm({ label, options, value: show[key], onChange: (v) => { show[key] = v; remember(); draw(true); } });
+    const filter = seg("Show", FILTERS, "filter");
     const tileSize = seg("Tile size", DENSITY, "cols"), view = seg("View", VIEWS, "view");       // only the grid has columns
     const sort = c.select.sm({ label: "Sort", options: SORTS, value: show.sort, onChange: (v) => { show.sort = v; remember(); draw(true); } });
     const selectBtn = c.button.sm({ label: "Select", tone: "ghost", title: "Pick several files, then delete them together", onClick: () => { selecting = !selecting; chosen.clear(); draw(true); } });
@@ -152,13 +153,21 @@ export default {
       selecting = false; chosen.clear(); draw(true);       // Delete ends Select mode
     } });
     const controls = { sort, view: view, cols: tileSize };
+    // Sort, view and tile size share one pop-up behind a button, so the bin keeps its height for the files.
+    let looksPop = null;
+    const looks = c.iconButton.sm({ icon: "⚙️", label: "Sort and view", onClick: () => {
+      if (looksPop) return looksPop.close();
+      looksPop = c.popover.anchored({ anchor: looks, side: "bottom", align: "end", onClose: () => { looksPop = null; },
+        body: c.inset.group({ rows: [c.settingsRow.default({ label: "Sort", control: sort }), c.settingsRow.default({ label: "View", control: view }), c.settingsRow.default({ label: "Tile size", control: tileSize })] }) });
+    } });
     bulk.node.hidden = true;
     let connected = false;
     const syncBtn = c.button.sm({ label: "Sync", tone: "ghost", title: "Send every file the backend does not have, and look again at what could not be sent", disabled: true,
       onClick: async () => { syncBtn.setDisabled(true); syncBtn.setLabel("Syncing…"); try { await api.mediaSyncRun(); } catch (err) { tell(err.message); } await where(); draw(true); } });
     const clearRefs = c.button.sm({ label: "Clear references", tone: "ghost", title: "Stop using every reference picture in every scene (pinned ones stay)", onClick: () => p.edit(clearReferences) });
-    const bar = c.region.stack({ gap: "sm", sticky: true, children: [c.toolbar.default({ items: [c.text.sm({ text: "Media" })], trailing: [syncBtn, clearRefs, selectBtn, bulk] }), drop, note, sending, seg("Show", FILTERS, "filter"), sort, view, tileSize] });
+    const bar = c.region.stack({ gap: "sm", sticky: true, children: [c.toolbar.default({ items: [c.text.sm({ text: "Media" })], trailing: [syncBtn, clearRefs, selectBtn, bulk] }), drop, note, sending, c.toolbar.default({ items: [filter], trailing: [looks] })] });
     host.append(bar.node, shelf.node);
+    drop.dropOn(shelf.node);          // dropped files are taken anywhere on the bin, not only on the small card
 
     let drawn = "";
     function adopt() {
