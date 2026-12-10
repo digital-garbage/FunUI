@@ -23,6 +23,7 @@ class Stages:
         self.c2s = s.get("finish_by") == "c2s"           # Coarse-to-Sparse: a grid for every step from the model's spectrum, and a shrinking attention window
         self.delta = float(s.get("c2s_delta", 0.005))
         self.lowest = float(s.get("c2s_size", 0.6))
+        self.learned = s.get("c2s_spectrum", "paper") == "learned"
         self.frames = bool(s.get("c2s_frames", False))
         self.lowest_frames = float(s.get("c2s_frames_size", 0.5))
         self.windowed = bool(s.get("c2s_window", False))
@@ -85,10 +86,10 @@ class Stages:
     def _c2s_plan(self, sigmas, h, w, frames):
         from . import c2s
         t = int(frames or 1)
-        self.spec = c2s.fitted()
+        self.spec = c2s.fitted() if self.learned else {**c2s.WAN_VIDEO, "runs": 0}
         grids = c2s.plan(sigmas, h, w, t, self.spec, self.delta, self.lowest, self.lowest_frames, self.frames)
         source = (f"H3's own spectrum from {self.spec['runs']} finished video(s)" if self.spec.get("runs")
-                  else "WAN 2.2's spectrum (C2S's table) until H3 has finished a video to measure")
+                  else "WAN 2.2's spectrum (C2S's table)" + (" until H3 has finished a video to measure" if self.learned else ""))
         self.note(f"Coarse-to-Sparse, delta {self.delta:g}, {source} (space A {self.spec['A_sp']:.3g}, beta {self.spec['beta_sp']:.2f}; "
                   f"time A {self.spec['A_tm']:.3g}, beta {self.spec['beta_tm']:.2f}): latent grid per step "
                   + ", ".join(f"{a}x{b}x{c}" for a, b, c in grids))

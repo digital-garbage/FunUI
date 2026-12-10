@@ -177,6 +177,19 @@ def test_h3_runs_a_grid_per_step_and_ends_at_the_full_size():
     assert grew and all(sigmas[i] > float(sig[i]) for i in grew)                  # a hand-over raises the time to the aligned one
     assert any("spectral hand-overs" in n for n in notes) and any("Coarse-to-Sparse, delta" in n for n in notes)
     assert all(a is not None for a in m.denoiser.attends)                         # the window reaches the model's calls
+    assert c2s.fitted()["runs"] == 0                                              # its own output never feeds its next plan
+
+
+def test_the_papers_spectrum_is_the_default_even_after_learning():
+    c2s.remember(torch.randn(1, 4, 8, 40, 40, generator=torch.Generator().manual_seed(3)))
+    assert c2s.fitted()["runs"] == 1
+    sig = torch.tensor([1.0, 0.97, 0.9, 0.7, 0.4, 0.0])
+    st = Stages({"finish_by": "c2s"}, lambda t: None)
+    st.plan(sig, 48, 64, frames=9)
+    assert st.spec["runs"] == 0 and st.spec["A_sp"] == c2s.WAN_VIDEO["A_sp"]
+    st = Stages({"finish_by": "c2s", "c2s_spectrum": "learned"}, lambda t: None)
+    st.plan(sig, 48, 64, frames=9)
+    assert st.spec["runs"] == 1
 
 
 def test_classic_two_stages_with_the_spectral_hand_over_starts_at_the_aligned_time():

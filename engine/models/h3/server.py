@@ -317,7 +317,8 @@ class H3:
                                  sampling=sampling, layout_extra=layout_extra)
         finally:
             self.denoiser.cancel_check = None
-        _learn_spectrum(v)
+        if not getattr(stages, "c2s", False):
+            _learn_spectrum(v)                                 # never from Gradual detail's own output: its errors would steer its next plan
         return v, a
 
     def _denoise(self, cond, shapes, seed: int, sigmas: torch.Tensor, stepper, hooks, device, wrap=None, state=None,
