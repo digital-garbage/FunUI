@@ -16,8 +16,7 @@ const mediaField = (app, p, sc, { label, hint, key, multiple, kinds, empty }) =>
   const set = (next) => p.setScene(sc.id, key, multiple ? next : next[0] || null);
   return c.field.default({ label, hint, control: c.toolbar.default({
     items: [c.text.sm({ text: ids.length ? `◇  ${namesOf(ids, app.api, () => app.say("bin")).join(", ")}` : `◇  ${empty}` })],
-    trailing: [c.button.sm({ label: "Browse", tone: "ghost", onClick: async () => { const got = await pick(app.api, { title: label, kinds, multiple, current: ids }); if (got) set(got); } }),
-      c.button.sm({ label: "✕", tone: "ghost", disabled: !ids.length, title: "Clear", onClick: () => set([]) })] }) });
+    trailing: [c.button.sm({ label: "Select", tone: "ghost", onClick: async () => { const got = await pick(app.api, { title: label, kinds, multiple, current: ids }); if (got) set(got); } })] }) });
 };
 
 /** A number-or-mode pair: "Project default / Timeline trim / Custom", and the number only when Custom. */
@@ -52,12 +51,12 @@ export function sceneRows(p, app) {
       c.toggle.default({ label: "Own prefix", hint: "Put this text in front of this scene's prompt instead of the project's anchor. Empty: no prefix for this scene.", checked: typeof sc.anchor === "string", onChange: (v) => p.setScene(sc.id, "anchor", v ? (open.anchor || "") : null) }),
       ...(typeof sc.anchor === "string" ? [c.textarea.md({ label: "Prefix of this scene", value: sc.anchor, rows: 2, onInput: (v) => p.setScene(sc.id, "anchor", v) })] : []))]),
     fold("scene-pictures", "Pictures", [mediaField(app, p, sc, { label: "Aspect ratio source", hint: "The scene's picture. Its shape sets the aspect ratio; the project's Width and Height set the size.",
-      key: "source_image", multiple: false, kinds: ["image", "video"], empty: "— choose aspect ratio source —" }),
+      key: "source_image", multiple: false, kinds: ["image", "video"], empty: "none" }),
     ...(hasRole(slots, "assets.first_frame") ? [mediaField(app, p, sc, { label: "First frame", hint: "The clip starts with this picture (image to video). Empty: made from the prompt alone.",
-      key: "first_frame", multiple: false, kinds: ["image"], empty: "— choose first frame —" })] : []),
+      key: "first_frame", multiple: false, kinds: ["image"], empty: "none" })] : []),
     ...(hasRole(slots, "assets.last_frame") ? [mediaField(app, p, sc, { label: "Last frame", hint: "The clip ends on this picture. Empty: the end is free.",
-      key: "last_frame", multiple: false, kinds: ["image"], empty: "— choose last frame —" })] : []),
-    mediaField(app, p, sc, { label: "References", key: "references", multiple: true, kinds: ["image", "video", "audio"], empty: "+ Add reference" })],
+      key: "last_frame", multiple: false, kinds: ["image"], empty: "none" })] : []),
+    mediaField(app, p, sc, { label: "References", key: "references", multiple: true, kinds: ["image", "video", "audio"], empty: "none" })],
       [sc.source_image, sc.first_frame, sc.last_frame].filter(Boolean).length + (sc.references || []).length ? `${[sc.source_image, sc.first_frame, sc.last_frame].filter(Boolean).length + (sc.references || []).length} set` : "none", true),
     ...(offersLength(slots) ? [fold("scene-length", "Length", [c.field.row({ fields: [
         lengthField(p, sc, "Frames", "frames_mode", "frames", effFrames(sc, open), gridOf(slots)),
