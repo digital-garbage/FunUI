@@ -39,6 +39,10 @@ def file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+class DownloadStopped(Exception):
+    """A download that was asked to stop; the bytes that arrived without a gap stay for a later try."""
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """Redirects are not followed: the key must never travel to an address it was not given for."""
 
@@ -196,14 +200,18 @@ class Connection:
                 tries += 1                                       # a busy or restarting server: what is already here is kept, the rest is asked for again
                 time.sleep(min(2.0 * tries, 10.0))
 
-    def download(self, sha: str, dest: Path) -> Path:
+    def download(self, sha: str, dest: Path, should_stop: Optional[Callable[[], bool]] = None) -> Path:
         """Fetch an asset into `dest` in ranged chunks, resuming a partial file, checked by hash. After the first chunk (which tells the
         size) the rest comes over STREAMS requests at once: one stream through an SSH tunnel or across the world is held back by its own
-        window and round trip, several fill the line. `last_download` says how long it took."""
+        window and round trip, several fill the line. `last_download` says how long it took. `should_stop()` true: DownloadStopped
+        between pieces (what arrived stays for a later try)."""
         import threading
         began = time.perf_counter()
         self._lock, self._pieces = threading.Lock(), []
         dest = Path(dest)
+        self._should_stop = should_stop or (lambda: False)
+        if self._should_stop():
+            raise DownloadStopped()
         part = dest.with_name(f".{sha[:16]}.part")               # one partial file per asset, never another's
         have = part.stat().st_size if part.exists() else 0
         status, headers, data = self._piece(sha, have, have + min(self.chunk, FIRST) - 1)      # small: it is asked for alone, to learn the size
@@ -245,6 +253,8 @@ class Connection:
             f.truncate(total)
 
             def one(r):
+                if self._should_stop():
+                    raise DownloadStopped()
                 status, _h, data = self._piece(sha, r[0], r[1])
                 if status != 206 or len(data) != r[1] - r[0] + 1:
                     raise ServerError(status, f"The server answered {status} for a piece of a result file.")
@@ -258,7 +268,7 @@ class Connection:
                 for fut in [pool.submit(one, r) for r in ranges]:
                     try:
                         fut.result()
-                    except (ServerError, OSError) as exc:
+                    except (ServerError, OSError, DownloadStopped) as exc:
                         failed = failed or exc
             if failed is not None:
                 upto = have

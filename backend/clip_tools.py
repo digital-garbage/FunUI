@@ -327,6 +327,7 @@ class Tools:
                     runner.memory.room_for_outside(TOOL_ROOM)          # a part that has the card as its home gives it up only if the tool would not fit beside it
                 except Exception:  # noqa: BLE001 -- freeing is a courtesy; the tool still runs
                     log.warning("could not free the card before a clip tool", exc_info=True)
+                interrupted()                                          # freeing the card can take a while: a Stop given meanwhile ends it here
                 yield
             finally:
                 lock.release()

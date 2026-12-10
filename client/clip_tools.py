@@ -15,7 +15,7 @@ from aiohttp import web
 
 from core import jobs, video_pipe
 
-from .connection import ServerError, file_sha256
+from .connection import DownloadStopped, ServerError, file_sha256
 
 SUBFOLDERS = {"upscale": "funui_upscaled", "interpolate": "funui_interpolated"}
 RTX_UPSCALE = "NVIDIA RTX Super Resolution"
@@ -82,7 +82,9 @@ def run_tool(backend, tool, media, model, options, interrupted=lambda: None) -> 
     folder.mkdir(parents=True, exist_ok=True)
     name = video_pipe.free_name(str(folder), media["filename"], "x" if tool == "interpolate" else (model or "up"))
     try:
-        conn.download(result["sha"], folder / name)
+        conn.download(result["sha"], folder / name, should_stop=lambda: _stopped(interrupted))
+    except DownloadStopped:
+        raise jobs.Stopped() from None
     except ServerError as exc:
         raise ToolFailed(f"The result could not be brought to this computer: {exc}") from None
     video_pipe.inherit_last_frame(media["filename"], name)

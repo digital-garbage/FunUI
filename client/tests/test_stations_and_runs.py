@@ -867,3 +867,26 @@ def test_the_client_lists_and_stops_the_tool_jobs_it_still_runs_so_a_reloaded_pa
     seen, stopped = asyncio.run(go())
     assert seen == {"running": ["job-x"]}
     assert stopped == {"stopped": []}          # not a live job here: nothing to stop, and no error
+
+
+def test_a_download_stops_between_pieces_when_asked_and_keeps_what_arrived(tmp_path, monkeypatch):
+    import hashlib
+    import pytest
+    from client import connection
+    data = bytes(range(256)) * 100
+    sha = hashlib.sha256(data).hexdigest()
+    conn = connection.Connection("http://x")
+    conn.chunk = 1000
+    asked = []
+
+    def fake(method, path, body=None, headers=None, timeout=0):
+        a, b = (int(x) for x in headers["Range"].split("=")[1].split("-"))
+        asked.append(a)
+        piece = data[a:b + 1]
+        return 206, {"Content-Range": f"bytes {a}-{a + len(piece) - 1}/{len(data)}"}, piece
+    monkeypatch.setattr(conn, "_request", fake)
+    with pytest.raises(connection.DownloadStopped):
+        conn.download(sha, tmp_path / "out.bin", should_stop=lambda: len(asked) >= 1)
+    part = tmp_path / f".{sha[:16]}.part"
+    assert asked == [0] and part.read_bytes() == data[:1000]
+    assert conn.download(sha, tmp_path / "out.bin").read_bytes() == data       # the next try picks up from there
