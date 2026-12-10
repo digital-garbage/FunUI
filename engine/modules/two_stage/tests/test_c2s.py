@@ -163,7 +163,7 @@ def test_h3_runs_a_grid_per_step_and_ends_at_the_full_size():
     shapes = [torch.Size([1, 24, 9, 16, 16]), torch.Size([1, 32, 2, 9])]
     cond = types.SimpleNamespace(embeds=torch.zeros(1, 4, 8), token_tags=torch.zeros(1, 4, dtype=torch.long))
     notes = []
-    st = Stages({"finish_by": "c2s", "c2s_delta": 0.005, "c2s_size": 0.5, "c2s_frames": True, "c2s_frames_size": 0.5}, notes.append)
+    st = Stages({"finish_by": "c2s", "c2s_delta": 0.005, "c2s_size": 0.5, "c2s_frames": True, "c2s_frames_size": 0.5, "c2s_window": True}, notes.append)
     sig = torch.tensor([1.0, 0.97, 0.9, 0.7, 0.4, 0.0])
     v, a = m.denoise(cond, shapes, 1, sig, steppers.euler, hooks.stepper(), torch.device("cpu"), wrap=hooks.wrap,
                      state=hooks.state, run_hooks=hooks, stages=st, note=notes.append)
@@ -197,3 +197,23 @@ def test_classic_two_stages_with_the_spectral_hand_over_starts_at_the_aligned_ti
     t = float(sig[2])
     assert math.isclose(calls[2][1], r * t / (1 + (r - 1) * t), rel_tol=1e-5)
     assert any("spectral hand-over" in n for n in notes)
+
+
+def test_a_wide_picture_gets_its_whole_width_while_the_noise_is_high():
+    st = Stages({"finish_by": "c2s", "c2s_window": True}, lambda t: None)
+    full, low = (107, 48, 64), (107, 32, 42)
+    assert st.window(0.99, (107, 32, 42), full, low) == (107, 16, 21)        # nothing left out early on, on either axis
+    late = st.window(0.2, full, full, low)
+    assert late[1] == 16 and late[2] == 21                                     # never below the grid at the lowest size, per axis
+    assert Stages({"finish_by": "c2s"}, lambda t: None).window(0.5, full, full, low) is None      # off unless asked for
+
+
+def test_the_window_kernel_check_catches_a_wrong_answer():
+    layout = dit.PackedLayout(3, 3, 8, 8, 2)
+    coords = W.picture_coords(layout, torch.device("cpu"))
+    q = torch.randn(1, 2, layout.seq_len, 8)
+    k, v = torch.randn_like(q), torch.randn_like(q)
+    right = W.attend(q, k, v, layout, (1, 2, 2))
+    W._check(q, k, v, right, coords, (3, 4, 4), (1, 2, 2))
+    with pytest.raises(RuntimeError):
+        W._check(q, k, v, right + 1.0, coords, (3, 4, 4), (1, 2, 2))

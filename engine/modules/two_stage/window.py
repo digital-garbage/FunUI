@@ -83,8 +83,34 @@ def attend(q, k, v, layout, win: Tuple[int, int, int], dense: bool = False):
         mask = dense_mask(coords, sizes, win)
         return F.scaled_dot_product_attention(q, k, v, attn_mask=mask[None, None])
     key = (id(layout), layout.signature, getattr(layout, "full_t", None), tuple(win), str(q.device))
+    fresh = key not in _FLEX["masks"]
     mask = _flex_mask(coords, sizes, win, key)
-    return _flex()(q, k, v, block_mask=mask)
+    out = _flex()(q, k, v, block_mask=mask)
+    if fresh:
+        _check(q, k, v, out, coords, sizes, win)
+    return out
+
+
+def _check(q, k, v, out, coords, sizes, win, rows: int = 256):
+    """The kernel's answer for a few picture rows against plain attention with the same mask (cheap: those rows only). Raises when they
+    differ, so the caller falls back to its usual attention for the rest of the run."""
+    pic = torch.nonzero(coords[:, 0] >= 0).flatten()
+    if pic.numel() == 0:
+        return
+    pick = pic[torch.linspace(0, pic.numel() - 1, min(rows, pic.numel()), device=pic.device).long()]
+    sub = coords[pick]
+    ok = torch.ones(pick.numel(), coords.shape[0], dtype=torch.bool, device=coords.device)
+    for axis in range(3):
+        c = coords[:, axis].long()
+        start = _starts(sub[:, axis].long(), sizes[axis], win[axis])
+        ok &= (c[None, :] >= start[:, None]) & (c[None, :] < start[:, None] + win[axis])
+    ok |= (coords[:, 0] < 0)[None, :]
+    want = F.scaled_dot_product_attention(q[:, :, pick], k, v, attn_mask=ok[None, None])
+    got = out[:, :, pick]
+    err = float((got.float() - want.float()).abs().max())
+    scale = max(1.0, float(want.float().abs().max()))
+    if not torch.isfinite(got).all() or err > 0.05 * scale:
+        raise RuntimeError(f"the window kernel's answer differs from plain attention (largest difference {err:.3g})")
 
 
 def covers(win: Optional[Tuple[int, int, int]], sizes) -> bool:

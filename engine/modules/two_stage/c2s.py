@@ -189,12 +189,15 @@ def resolved(t: float, A: float, beta: float, eta: float) -> float:
     return (A * eta / (sigma * sigma * (1.0 - eta))) ** (1.0 / beta)
 
 
-def window(t: float, A: float, beta: float, eta: float, tokens: int, smallest: int) -> int:
+def window(t: float, A: float, beta: float, eta: float, tokens: int, smallest: int, axis: Optional[int] = None) -> int:
     """C2S eq. 12: the attention window along one axis, one period of the highest eta-resolved frequency in tokens of the current grid
-    (`tokens` along that axis), at least `smallest`, at most the whole axis."""
+    (`tokens`: the grid's extent in the frequency's own unit, the shorter side for space), at least `smallest`, at most the whole axis
+    (`axis` tokens, `tokens` when not given). A wavelength is the same length on both picture axes, so a wide picture's longer axis
+    gets the same number of tokens, not a share of its own length."""
+    axis = tokens if axis is None else axis
     w = resolved(t, A, beta, eta)
-    size = tokens if w <= 0 else math.ceil(tokens / w)
-    return int(max(min(smallest, tokens), min(tokens, size)))
+    size = axis if w <= 0 else math.ceil(tokens / w)
+    return int(max(min(smallest, axis), min(axis, size)))
 
 
 def even_up(x: float, cap: int) -> int:
