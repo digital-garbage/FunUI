@@ -2,6 +2,7 @@
 // and anything else that edits the module-values tree draw their rows through here.
 import { composer as c } from "../../composer/composer.js";
 import { clampBlocks } from "../../shell/blocks.js";
+import { stepDecimals } from "../../composer/panel.js";
 
 export { clampBlocks };
 
@@ -20,7 +21,7 @@ export function settingRow(id, name, spec, values, onChange, blocks = null) {
   if (spec.type === "int" || spec.type === "float") {
     const slider = (spec.ui || "slider") === "slider" && spec.min != null && spec.max != null;
     const step = spec.step ?? (spec.type === "int" ? 1 : 0.01);
-    control = slider ? c.slider.readout({ label, value, min: spec.min, max: spec.max, step, precision: spec.type === "int" ? 0 : 2, onCommit: set })
+    control = slider ? c.slider.readout({ label, value, min: spec.min, max: spec.max, step, precision: spec.type === "int" ? 0 : (spec.precision ?? stepDecimals(step)), onCommit: set })
       : c.number.md({ label, value, min: spec.min, max: spec.max, step, precision: spec.type === "int" ? 0 : undefined, onChange: set });
   } else if (spec.type === "enum") control = c.select.md({ label, value, options: (spec.options || []).map((o) => ({ value: o.value, label: o.label || o.value })), onChange: set });
   else if (spec.type === "color") control = c.color.swatch({ label, value: value || undefined, onChange: set });

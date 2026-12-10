@@ -46,9 +46,9 @@ SETTINGS = {
                          "hint": "How much fine detail the upscaler adds, 0 to 1. -1 leaves it to the model.", "when": _STEPPE},
     "steppe_steps": {"type": "int", "default": 0, "min": 0, "max": 200, "step": 1, "label": "Steppe steps",
                      "hint": "0 uses the model's own number (4 for the four-step file, 30 for the base).", "when": _STEPPE},
-    "c2s_delta": {"type": "float", "default": 0.005, "min": 0.0005, "max": 0.2, "step": 0.0005, "label": "Growth tolerance",
+    "c2s_delta": {"type": "float", "default": 0.05, "min": 0.0005, "max": 0.2, "step": 0.0005, "label": "Growth tolerance",
                   "hint": "Lower: the picture reaches full size sooner (more detail, slower). Higher: it stays small longer "
-                          "(faster, softer). 0.005 is the usual value.", "when": _C2S},
+                          "(faster, softer). 0.05 suits few-step models; 0.005 suits 30 steps or more.", "when": _C2S},
     "c2s_spectrum": {"type": "enum", "default": "paper", "options": [
         {"value": "paper", "label": "Standard"}, {"value": "learned", "label": "Learned from my videos"}],
         "label": "Growth timing", "hint": "How fast the picture grows to full size. Standard: full size by the middle of the run, the safe choice. "

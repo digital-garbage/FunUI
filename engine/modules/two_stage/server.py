@@ -21,7 +21,7 @@ class Stages:
         self.values = {}                      # the run's shared values: Few-step marks itself there, and the first and second stage then share its steps
         self.shrink_refs = bool(s.get("shrink_references", True)) or steppe is not None      # the whole Steppe run is small: its pictures are too
         self.c2s = s.get("finish_by") == "c2s"           # Coarse-to-Sparse: a grid for every step from the model's spectrum, and a shrinking attention window
-        self.delta = float(s.get("c2s_delta", 0.005))
+        self.delta = float(s.get("c2s_delta", 0.05))
         self.lowest = float(s.get("c2s_size", 0.6))
         self.learned = s.get("c2s_spectrum", "paper") == "learned"
         self.frames = bool(s.get("c2s_frames", False))
