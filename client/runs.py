@@ -282,6 +282,11 @@ class Runs:
                         tmp = path.with_suffix(path.suffix + ".part")
                         session.conn.download(sha, tmp)
                         tmp.replace(path)
+                        took = getattr(session.conn, "last_download", None)
+                        if took and took["seconds"] > 0:
+                            mb = took["bytes"] / 1e6
+                            _log_notes([f"Transfer: the result came to this computer: {mb:.1f} MB in {took['seconds']:.1f} s "
+                                        f"({mb / took['seconds']:.1f} MB/s)"])
                 except (OSError, RuntimeError, ServerError) as exc:
                     if self._line_down(exc, job_id):
                         return                         # the result stays on the backend: tried again on the next beat

@@ -20,6 +20,8 @@ from typing import Callable, Optional, Tuple
 
 CHUNK = 32 * 1024 * 1024
 TIMEOUT = 60
+FIRST = 1024 * 1024     # the first piece, which tells the size
+STREAMS = 4             # requests at once for one download
 RETRIES = 12            # a download that loses its connection asks again (about two minutes in all) before it gives up
 
 
@@ -169,41 +171,81 @@ class Connection:
                 if answer["done"]:
                     return sha
 
-    def download(self, sha: str, dest: Path) -> Path:
-        """Fetch an asset into `dest` in ranged chunks, resuming a partial file, checked by hash."""
-        dest = Path(dest)
-        part = dest.with_name(f".{sha[:16]}.part")               # one partial file per asset, never another's
-        have = part.stat().st_size if part.exists() else 0
+    def _piece(self, sha: str, start: int, end: int):
+        """One byte range of an asset, asked again while the server is busy or the line breaks. -> (status, headers, data)"""
         tries = 0
         while True:
             try:
-                status, headers, data = self._request("GET", f"/api/assets/{sha}",
-                                                      headers={"Range": f"bytes={have}-{have + self.chunk - 1}"}, timeout=300)
+                status, headers, data = self._request("GET", f"/api/assets/{sha}", headers={"Range": f"bytes={start}-{end}"}, timeout=300)
                 if status in (502, 503, 504):
                     raise ServerError(status, f"The server answered {status}.")
+                return status, headers, data
             except ServerError as exc:
                 if exc.status not in (0, 502, 503, 504) or tries >= RETRIES:
                     raise
                 tries += 1                                       # a busy or restarting server: what is already here is kept, the rest is asked for again
                 time.sleep(min(2.0 * tries, 10.0))
-                continue
-            tries = 0
-            if status == 416:
-                if not part.exists():
-                    part.touch()                                    # an empty file has no byte range to ask for
-                break
-            if status not in (200, 206):
-                raise ServerError(status, f"The server answered {status} for a result file.")
-            mode = "ab" if status == 206 else "wb"
-            with open(part, mode) as f:
+
+    def download(self, sha: str, dest: Path) -> Path:
+        """Fetch an asset into `dest` in ranged chunks, resuming a partial file, checked by hash. After the first chunk (which tells the
+        size) the rest comes over STREAMS requests at once: one stream through an SSH tunnel or across the world is held back by its own
+        window and round trip, several fill the line. `last_download` says how long it took."""
+        began = time.perf_counter()
+        dest = Path(dest)
+        part = dest.with_name(f".{sha[:16]}.part")               # one partial file per asset, never another's
+        have = part.stat().st_size if part.exists() else 0
+        status, headers, data = self._piece(sha, have, have + min(self.chunk, FIRST) - 1)      # small: it is asked for alone, to learn the size
+        if status == 416:
+            if not part.exists():
+                part.touch()                                    # an empty file has no byte range to ask for
+        elif status not in (200, 206):
+            raise ServerError(status, f"The server answered {status} for a result file.")
+        else:
+            with open(part, "ab" if status == 206 else "wb") as f:
                 f.write(data)
             have = have + len(data) if status == 206 else len(data)
             lowered = {k.lower(): v for k, v in headers.items()}
             total = int(lowered.get("content-range", "/0").rsplit("/", 1)[-1] or 0) if status == 206 else have
-            if have >= total or not data:
-                break
+            if have < total and data:
+                self._rest(sha, part, have, total)
         if file_sha256(part) != sha:
             part.unlink()
             raise ServerError(0, "A downloaded result did not match its hash and was thrown away.")
+        size = part.stat().st_size
         os.replace(part, dest)
+        took = time.perf_counter() - began
+        self.last_download = {"bytes": size, "seconds": took}
         return dest
+
+    def _rest(self, sha: str, part: Path, have: int, total: int) -> None:
+        """The bytes from `have` to `total`, several ranges at once, each written at its place. If one fails for good, the file is cut
+        back to what arrived without a gap, so the next try resumes from there."""
+        from concurrent.futures import ThreadPoolExecutor
+        size = max(1, min(self.chunk, -(-(total - have) // STREAMS)))
+        ranges = [(a, min(total, a + size) - 1) for a in range(have, total, size)]
+        done = {}
+        with open(part, "r+b") as f:
+            f.truncate(total)
+
+            def one(r):
+                status, _h, data = self._piece(sha, r[0], r[1])
+                if status != 206 or len(data) != r[1] - r[0] + 1:
+                    raise ServerError(status, f"The server answered {status} for a piece of a result file.")
+                with open(part, "r+b") as g:              # a handle of its own: a shared position would mix the pieces
+                    g.seek(r[0])
+                    g.write(data)
+                done[r[0]] = r[1] + 1
+
+            failed = None
+            with ThreadPoolExecutor(max_workers=STREAMS) as pool:
+                for fut in [pool.submit(one, r) for r in ranges]:
+                    try:
+                        fut.result()
+                    except (ServerError, OSError) as exc:
+                        failed = failed or exc
+            if failed is not None:
+                upto = have
+                while upto in done:
+                    upto = done[upto]
+                f.truncate(upto)
+                raise failed
