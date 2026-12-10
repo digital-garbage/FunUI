@@ -53,3 +53,8 @@
 }
 .cx-keys-what { font-size: var(--fs-4); line-height: var(--lh-4); color: var(--muted); white-space: nowrap; }
 .cx-popover .cx-inset, .cx-modal .cx-inset { min-inline-size: var(--inset-min-w); }
+
+/* A long file name is cut at the width of its field (the full name is its tooltip), never pushed out past the card's edge. */
+.cx-inset-rows .cx-field .cx-toolbar { flex-wrap: nowrap; }
+.cx-inset-rows .cx-field .cx-toolbar > .cx-t { flex: 1 1 0; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-inset-rows .cx-field .cx-toolbar-trailing { flex: none; }
