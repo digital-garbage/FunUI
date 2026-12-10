@@ -14,7 +14,7 @@ test("a click on a tile looks at it on the monitor; the context menu's resolutio
   const app = { project, api, mediaPeek: {}, say: (w) => said.push(w), on: () => () => {} };
   hub.setup({ host, app });
   await new Promise((r) => setTimeout(r, 10));
-  const cells = [...host.querySelectorAll(".cx-cell")];
+  const cells = [...host.querySelectorAll(".cx-cell:not(.cx-cell-add)")];
   assert.equal(cells.length, 2);
   const named = (n) => cells.find((x) => x.textContent.includes(n));
   named("cat.png").click();
@@ -36,7 +36,7 @@ test("the selected scene's references are marked on their tiles, and the menu ta
   const host = document.createElement("div");
   hub.setup({ host, app: { project, api, mediaPeek: {}, say: () => {}, on: () => () => {} } });
   await new Promise((r) => setTimeout(r, 10));
-  const named = (n) => [...host.querySelectorAll(".cx-cell")].find((x) => x.textContent.includes(n));
+  const named = (n) => [...host.querySelectorAll(".cx-cell:not(.cx-cell-add)")].find((x) => x.textContent.includes(n));
   const flag = (n) => [...named(n).querySelectorAll(".cx-cell-flag")].map((x) => x.textContent).join();
   assert.deepEqual([flag("dog.png"), flag("cat.png"), flag("owl.png")], ["R1", "R2", "📌R3"]);
   const clear = [...host.querySelectorAll("button")].find((b) => b.textContent.startsWith("Clear references"));
@@ -59,7 +59,7 @@ test("a changed pin repaints the slot numbers on the tiles even when the list of
   let fire;
   hub.setup({ host, app: { project, api, mediaPeek: {}, say: () => {}, on: (cb) => { fire = cb; return () => {}; } } });
   await new Promise((r) => setTimeout(r, 10));
-  const flag = (n) => [...[...host.querySelectorAll(".cx-cell")].find((x) => x.textContent.includes(n)).querySelectorAll(".cx-cell-flag")].map((x) => x.textContent).join();
+  const flag = (n) => [...[...host.querySelectorAll(".cx-cell:not(.cx-cell-add)")].find((x) => x.textContent.includes(n)).querySelectorAll(".cx-cell-flag")].map((x) => x.textContent).join();
   assert.deepEqual([flag("cat.png"), flag("dog.png")], ["📌R2", "R1"], "pinned at 2 (marked with a pin), the other takes the free number");
   delete fixed.m1;
   fire("project");
@@ -73,7 +73,7 @@ test("a reference's tile menu pins it at the slot number it holds, for every sce
   const host = document.createElement("div");
   hub.setup({ host, app: { project, api, mediaPeek: {}, say: () => {}, on: () => () => {} } });
   await new Promise((r) => setTimeout(r, 10));
-  const named = (n) => [...host.querySelectorAll(".cx-cell")].find((x) => x.textContent.includes(n));
+  const named = (n) => [...host.querySelectorAll(".cx-cell:not(.cx-cell-add)")].find((x) => x.textContent.includes(n));
   const menuFor = (n) => {
     document.querySelectorAll(".cx-popover").forEach((x) => x.remove());
     named(n).dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
@@ -97,7 +97,7 @@ test("toggling a reference leaves the other tiles untouched, so the bin does not
   let fire;
   hub.setup({ host, app: { project, api, mediaPeek: {}, say: () => {}, on: (cb) => { fire = cb; return () => {}; } } });
   await new Promise((r) => setTimeout(r, 10));
-  const tiles = () => [...host.querySelectorAll(".cx-cell")];
+  const tiles = () => [...host.querySelectorAll(".cx-cell:not(.cx-cell-add)")];
   const before = tiles();
   scene.references = ["m2"];
   fire("change");
@@ -117,11 +117,11 @@ test("redrawing the bin keeps keyboard focus on the tile that has it", async () 
   let fire;
   hub.setup({ host, app: { project, api, mediaPeek: {}, say: () => {}, on: (cb) => { fire = cb; return () => {}; } } });
   await new Promise((r) => setTimeout(r, 10));
-  const tile = [...host.querySelectorAll(".cx-cell")].find((x) => x.textContent.includes("dog.png"));
+  const tile = [...host.querySelectorAll(".cx-cell:not(.cx-cell-add)")].find((x) => x.textContent.includes("dog.png"));
   tile.focus(); const was = document.activeElement === tile;
   project.selected.references = ["m1"];
   fire("project");
-  const now = [...host.querySelectorAll(".cx-cell")].find((x) => x.textContent.includes("dog.png")); assert.ok(was, "focusable"); assert.equal(now, tile, "same tile node"); assert.equal(document.activeElement, tile, "the focused tile survives the redraw");
+  const now = [...host.querySelectorAll(".cx-cell:not(.cx-cell-add)")].find((x) => x.textContent.includes("dog.png")); assert.ok(was, "focusable"); assert.equal(now, tile, "same tile node"); assert.equal(document.activeElement, tile, "the focused tile survives the redraw");
   host.remove();
 });
 
@@ -134,7 +134,7 @@ test("pinning the first reference repaints its tile even though no number moves;
   let fire;
   hub.setup({ host, app: { project, api, mediaPeek: {}, say: () => {}, on: (cb) => { fire = cb; return () => {}; } } });
   await new Promise((r) => setTimeout(r, 10));
-  const cell = (n) => [...host.querySelectorAll(".cx-cell")].find((x) => x.textContent.includes(n));
+  const cell = (n) => [...host.querySelectorAll(".cx-cell:not(.cx-cell-add)")].find((x) => x.textContent.includes(n));
   fixed.m1 = 1;
   fire("project");
   assert.match(cell("cat.png").textContent, /📌R1/, "pinned: the pin shows");
@@ -200,7 +200,7 @@ function menuTest(name, mediaList, doc, label, check) {
     hub.setup({ host, app: { project, api, mediaPeek: {}, say: () => {}, on: () => () => {} } });
     await new Promise((r) => setTimeout(r, 10));
     document.querySelectorAll(".cx-popover, .cx-toast").forEach((n) => n.remove());
-    [...host.querySelectorAll(".cx-cell")].find((x) => x.textContent.includes("cat.png")).dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    [...host.querySelectorAll(".cx-cell:not(.cx-cell-add)")].find((x) => x.textContent.includes("cat.png")).dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     [...document.querySelectorAll(".cx-menu-item")].find((b) => b.textContent.includes(label)).click();
     await check(doc);
   });
@@ -240,12 +240,12 @@ test("Delete after picking files ends Select mode, and the bin's controls are pi
   assert.ok(host.querySelector(".cx-stack-sticky button"), "the controls sit in the pinned stack");
   document.body.append(host);
   btn("Select").click();
-  host.querySelector(".cx-cell").click();
+  host.querySelector(".cx-cell:not(.cx-cell-add)").click();
   btn("Delete (1)").click();
   await new Promise((r) => setTimeout(r, 10));
   [...document.querySelectorAll("button")].filter((b) => b.textContent.trim() === "Delete").pop().click();
   await new Promise((r) => setTimeout(r, 30));
-  assert.equal(host.querySelectorAll(".cx-cell").length, 1);
+  assert.equal(host.querySelectorAll(".cx-cell:not(.cx-cell-add)").length, 1);
   assert.ok(btn("Select"), "back to Select, not Done");
   assert.equal(btn("Delete (0)").hidden, true);
   host.remove();
@@ -262,7 +262,7 @@ test("deleting a pinned picture from the bin clears its pin, its aspect ratio pi
   document.body.append(host);
   const btn = (t) => [...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith(t));
   btn("Select").click();
-  [...host.querySelectorAll(".cx-cell")].find((x) => x.textContent.includes("dog.png")).click();
+  [...host.querySelectorAll(".cx-cell:not(.cx-cell-add)")].find((x) => x.textContent.includes("dog.png")).click();
   btn("Delete (1)").click();
   await new Promise((r) => setTimeout(r, 10));
   [...document.querySelectorAll("button")].filter((b) => b.textContent.trim() === "Delete").pop().click();
@@ -280,7 +280,7 @@ test("references are numbered per kind: the first sound is R1 even when a pictur
   const host = document.createElement("div");
   hub.setup({ host, app: { project, api, mediaPeek: {}, say: () => {}, on: () => () => {} } });
   await new Promise((r) => setTimeout(r, 10));
-  const flag = (n) => [...[...host.querySelectorAll(".cx-cell")].find((x) => x.textContent.includes(n)).querySelectorAll(".cx-cell-flag")].map((x) => x.textContent).join();
+  const flag = (n) => [...[...host.querySelectorAll(".cx-cell:not(.cx-cell-add)")].find((x) => x.textContent.includes(n)).querySelectorAll(".cx-cell-flag")].map((x) => x.textContent).join();
   assert.deepEqual([flag("cat.png"), flag("song.wav"), flag("dog.png")], ["R1", "R1", "R2"]);
 });
 
@@ -292,9 +292,27 @@ test("the pin menu of a sound says the number its tile shows (R1) and pins the s
   hub.setup({ host, app: { project, api, mediaPeek: {}, say: () => {}, on: () => () => {} } });
   await new Promise((r) => setTimeout(r, 10));
   document.querySelectorAll(".cx-popover").forEach((x) => x.remove());
-  [...host.querySelectorAll(".cx-cell")].find((x) => x.textContent.includes("song.wav")).dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  [...host.querySelectorAll(".cx-cell:not(.cx-cell-add)")].find((x) => x.textContent.includes("song.wav")).dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
   const item = [...document.querySelectorAll(".cx-menu-item")].find((b) => b.textContent.includes("slot R"));
   assert.equal(item.textContent, "Pin reference to slot R1");
   item.click();
   assert.deepEqual(doc.fixed_references, { m2: 2 });
+});
+
+test("the first tile of the bin is a pinned plus tile that opens the file chooser, and is not a file", async () => {
+  const project = { selected: null, project: { id: "p1" }, setScene: () => {} };
+  const api = { media: async () => ({ media: [{ id: "m1", name: "cat.png", kind: "image" }] }) };
+  const host = document.createElement("div");
+  document.body.append(host);
+  hub.setup({ host, app: { project, api, mediaPeek: {}, say: () => {}, on: () => () => {} } });
+  await new Promise((r) => setTimeout(r, 10));
+  const first = host.querySelector(".cx-cell");
+  assert.ok(first.classList.contains("cx-cell-add"), "pinned first, like a picture");
+  assert.match(first.textContent, /Add files/);
+  assert.equal(first.draggable, false);
+  let opened = 0;
+  host.querySelector('input[type="file"]').addEventListener("click", (e) => { e.preventDefault(); opened += 1; });
+  first.click();
+  assert.equal(opened, 1, "a click asks for files");
+  host.remove();
 });
