@@ -890,3 +890,31 @@ def test_a_download_stops_between_pieces_when_asked_and_keeps_what_arrived(tmp_p
     part = tmp_path / f".{sha[:16]}.part"
     assert asked == [0] and part.read_bytes() == data[:1000]
     assert conn.download(sha, tmp_path / "out.bin").read_bytes() == data       # the next try picks up from there
+
+
+def test_download_pieces_spread_over_the_extra_lanes_and_a_retry_takes_the_main_route(tmp_path, monkeypatch):
+    import hashlib
+    import threading
+    from client import connection
+    monkeypatch.setattr(connection.time, "sleep", lambda _s: None)
+    data = bytes(range(256)) * 200
+    sha = hashlib.sha256(data).hexdigest()
+    conn = connection.Connection("http://main")
+    conn.chunk = 10_000
+    conn.add_lane("http://lane1")
+    conn.add_lane("http://lane2/")
+    conn.add_lane("http://dead", alive=lambda: False)
+    used, lock, failed = [], threading.Lock(), {"once": True}
+
+    def fake(method, path, body=None, headers=None, timeout=0, base=None):
+        a, b = (int(x) for x in headers["Range"].split("=")[1].split("-"))
+        with lock:
+            used.append(base or "http://main")
+            if base == "http://lane2" and failed["once"]:
+                failed["once"] = False
+                raise connection.ServerError(0, "lane dropped")
+        piece = data[a:b + 1]
+        return 206, {"Content-Range": f"bytes {a}-{a + len(piece) - 1}/{len(data)}"}, piece
+    monkeypatch.setattr(conn, "_request", fake)
+    assert conn.download(sha, tmp_path / "o.bin").read_bytes() == data
+    assert {"http://lane1", "http://lane2", "http://main"} <= set(used) and "http://dead" not in used
