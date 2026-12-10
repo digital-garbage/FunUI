@@ -112,7 +112,7 @@ const zoom = {
   setup({ host, app }) {
     const b = (label, what, title) => c.button.sm({ label, tone: "ghost", title, onClick: () => app.say(what) }).node;
     let pop = null;
-    const help = c.iconButton.sm({ icon: "?", label: "Keyboard shortcuts", onClick: () => {
+    const help = c.iconButton.sm({ icon: "❓", label: "Keyboard shortcuts", onClick: () => {
       if (pop) return pop.close();
       pop = c.popover.anchored({ anchor: help, side: "top", align: "end", onClose: () => { pop = null; },
         body: c.keys.list({ label: "Timeline keys", rows: KEYS }) });

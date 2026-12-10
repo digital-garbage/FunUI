@@ -5,6 +5,7 @@ import { offer } from "../../shell/actions.js";
 import { composer as c } from "../../composer/composer.js";
 import { settingRow, whenSatisfied } from "../settings/field.js";
 import { widgetControl } from "../settings/models.js";
+import { foldMemory } from "../../shell/folds.js";
 
 export default {
   id: "sampler",
@@ -13,6 +14,7 @@ export default {
   setup({ host, app }) {
     const ps = app.pipeline;
     let pop = null, specs = {}, unreadable = false;
+    const memory = foldMemory(() => (app.project && app.project.project && app.project.project.id ? `sampler:${app.project.project.id}` : null));          // open sections are remembered per project
     const folds = {};               // which module sections are open, kept across redraws
     const latest = {};              // per input, the value whose save is still on its way: newer than the slot
     const sampling = () => { const ok = ps.usefulness(); return ps.activeModules().filter((m) => (m.category || "") === "sampling" && Object.keys(m.settings || {}).length && ok(m)); };
@@ -75,7 +77,7 @@ export default {
       const unread = marked().length && !rows.some(Boolean) && (unreadable || marked().every(({ slot }) => slot.node in specs)) ? [c.hint.default({ text: "Steps, sampler and scheduler could not be read from the sampler node: change them in Settings ▸ Models & Pipeline." })] : [];
       // Steps, sampler, scheduler and seed stay pinned on top; each sampling module is one folded line saying whether it is on.
       const on = (m) => (values[m.id] || {}).enabled === true;
-      const group = (m) => c.inset.fold({ label: m.title || m.id, summary: on(m) ? "on" : "off", on: on(m), open: Boolean(folds[m.id]), onToggle: (o) => { folds[m.id] = o; },
+      const group = (m) => c.inset.fold({ label: m.title || m.id, summary: on(m) ? "on" : "off", on: on(m), open: Boolean(memory.get(m.id) ?? folds[m.id]), onToggle: (o) => { folds[m.id] = o; memory.set(m.id, o); },
         rows: Object.entries(m.settings).filter(([, spec]) => whenSatisfied(values, m.id, spec.when)).map(([name, spec]) => settingRow(m.id, name, spec, values, change)) });
       const pinned = rows.filter(Boolean);
       body.set([...unread, pinned.length ? c.inset.group({ rows: pinned }) : null,
@@ -93,7 +95,7 @@ export default {
       pop = c.popover.anchored({ anchor: button, body, side: "top", align: "end", onClose: () => { pop = null; } });
       describe().then(() => { if (pop) draw(); });
     }
-    const offered = offer(app, { id: "sampler", label: "Sampler", icon: "⏱", run: () => { if (!button.node.hidden) (pop ? pop.close() : open()); } });
+    const offered = offer(app, { id: "sampler", label: "Sampler", icon: "🎛️", run: () => { if (!button.node.hidden) (pop ? pop.close() : open()); } });
     return () => { off(); offShow(); offered(); if (pop) pop.close(); button.node.remove(); };
   },
 };

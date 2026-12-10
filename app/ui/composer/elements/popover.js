@@ -62,8 +62,9 @@ function floatOn(rung, cls, { anchor, side = "bottom", align = "start", gap = 6,
   return handle;
 }
 
-define("popover", "anchored", ({ body, ...rest } = {}) =>
-  floatOn("popover", "cx-popover", { ...rest, content: nodeOf(body, "popover.anchored"), role: "dialog" }));
+/** `rung: "tour"` puts a callout above the corner notices, so a note never covers the tour's Next button. */
+define("popover", "anchored", ({ body, rung = "popover", ...rest } = {}) =>
+  floatOn(rung, "cx-popover", { ...rest, content: nodeOf(body, "popover.anchored"), role: "dialog" }));
 
 function menuList(items, onPick, close) {
   const list = el("div", { cls: "cx-menu", attrs: { role: "menu" } });
