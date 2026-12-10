@@ -28,10 +28,10 @@ SETTINGS = {
                 "hint": "Runs the first steps on a smaller picture and the last at full size: cheaper steps, same final size."},
     "finish_by": {"type": "enum", "default": "sampling", "options": [
         {"value": "sampling", "label": "More sampling steps"}, {"value": "steppe", "label": "Steppe upscaler"},
-        {"value": "c2s", "label": "Gradual detail (Coarse-to-Sparse)"}],
+        {"value": "c2s", "label": "Growing picture"}],
         "label": "Finish at full size by",
         "hint": "More sampling steps: the last steps run at full size. Steppe upscaler: the whole clip is drawn at half the project size and "
-                "Steppe brings it to the project size (and, if you want, twice the frame rate), with no second sampling. Gradual detail: the picture "
+                "Steppe brings it to the project size (and, if you want, twice the frame rate), with no second sampling. Growing picture: the picture "
                 "starts small and grows a little at a time, so fine detail is added step by step. Experimental.",
         "when": _ON},
     "steppe_file": {"type": "model", "kind": "upscaler", "default": "", "label": "Steppe model file",
