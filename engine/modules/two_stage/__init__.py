@@ -52,8 +52,9 @@ SETTINGS = {
                           "Smaller: bigger grids sooner. C2S used 0.005 for WAN 2.2 video, base and distilled.", "when": _C2S},
     "c2s_size": {"type": "float", "default": 0.6, "min": 0.3, "max": 1.0, "step": 0.05, "ui": "slider", "label": "Smallest size",
                  "hint": "The smallest share of the width and height a step may use. C2S kept WAN at 480p or more (0.5 to 0.67).", "when": _C2S},
-    "c2s_frames": {"type": "bool", "default": True, "label": "Fewer frames in early steps",
-                   "hint": "Early steps also run on fewer latent frames that stand for the whole clip (its length and the sound's sync stay).",
+    "c2s_frames": {"type": "bool", "default": False, "label": "Fewer frames in early steps",
+                   "hint": "Early steps also run on fewer latent frames that stand for the whole clip (its length and the sound's sync stay). "
+                           "Off by default: on H3 Turbo's few steps it left frames repeating in pairs (a 12-10 test).",
                    "when": _C2S},
     "c2s_frames_size": {"type": "float", "default": 0.5, "min": 0.25, "max": 1.0, "step": 0.05, "ui": "slider", "label": "Fewest frames",
                         "hint": "The smallest share of the latent frames a step may use. C2S used 0.5.",

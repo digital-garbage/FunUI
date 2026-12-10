@@ -23,7 +23,7 @@ class Stages:
         self.c2s = s.get("finish_by") == "c2s"           # Coarse-to-Sparse: a grid for every step from the model's spectrum, and a shrinking attention window
         self.delta = float(s.get("c2s_delta", 0.005))
         self.lowest = float(s.get("c2s_size", 0.6))
-        self.frames = bool(s.get("c2s_frames", True))
+        self.frames = bool(s.get("c2s_frames", False))
         self.lowest_frames = float(s.get("c2s_frames_size", 0.5))
         self.windowed = bool(s.get("c2s_window", True))
         self.eta = float(s.get("c2s_eta", 0.1))

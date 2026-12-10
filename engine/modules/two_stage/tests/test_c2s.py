@@ -163,7 +163,7 @@ def test_h3_runs_a_grid_per_step_and_ends_at_the_full_size():
     shapes = [torch.Size([1, 24, 9, 16, 16]), torch.Size([1, 32, 2, 9])]
     cond = types.SimpleNamespace(embeds=torch.zeros(1, 4, 8), token_tags=torch.zeros(1, 4, dtype=torch.long))
     notes = []
-    st = Stages({"finish_by": "c2s", "c2s_delta": 0.005, "c2s_size": 0.5, "c2s_frames_size": 0.5}, notes.append)
+    st = Stages({"finish_by": "c2s", "c2s_delta": 0.005, "c2s_size": 0.5, "c2s_frames": True, "c2s_frames_size": 0.5}, notes.append)
     sig = torch.tensor([1.0, 0.97, 0.9, 0.7, 0.4, 0.0])
     v, a = m.denoise(cond, shapes, 1, sig, steppers.euler, hooks.stepper(), torch.device("cpu"), wrap=hooks.wrap,
                      state=hooks.state, run_hooks=hooks, stages=st, note=notes.append)
