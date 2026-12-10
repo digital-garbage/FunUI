@@ -73,12 +73,14 @@ class LiveVideo:
         self.segments.append(target)
         self.frames += n
 
-    def part(self) -> bytes:
+    def part(self, upto=None, wait=True) -> bytes:
         """The segments added since the last part, joined as they are (no re-encoding) into one small MP4 with their sound. The app
         joins the parts on its own computer."""
         from . import server
-        self.wait()
-        fresh = self.segments[self.sent:]
+        if wait:
+            self.wait()
+        upto = len(self.segments) if upto is None else upto
+        fresh = self.segments[self.sent:upto]
         if not fresh:
             return b""
         root = Path(self.dir.name)
@@ -90,10 +92,21 @@ class LiveVideo:
         done = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=root, preexec_fn=_gently)
         if done.returncode != 0 or not out.is_file():
             raise ValueError("ffmpeg could not join a part of the growing video: " + done.stderr.decode(errors="replace")[-400:])
-        self.sent = len(self.segments)
+        self.sent = upto
         data = out.read_bytes()
         out.unlink(missing_ok=True)
         return data
+
+    def send_later(self, send) -> None:
+        """The segments added so far go out as one part, by the encoder's own thread once they are encoded: the run goes on with the next
+        chunk at once instead of waiting for the encode and the hand-over. `send(data, frames)`; parts go out in order."""
+        upto, frames = len(self.segments), self.frames
+
+        def task():                                 # one worker: every segment added before this is already encoded
+            data = self.part(upto=upto, wait=False)
+            if data:
+                send(data, frames)
+        self.pending.append(self.pool.submit(task))
 
     def wait(self) -> None:
         """Every segment added so far is encoded (an encoder failure is raised here)."""

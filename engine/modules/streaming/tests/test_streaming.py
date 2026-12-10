@@ -366,3 +366,23 @@ def test_the_parts_the_backend_sends_are_each_playable_and_join_to_the_whole_cli
         assert int(a["video"]["nb_read_frames"]) == 51 and "audio" in a and int(b["video"]["nb_read_frames"]) == 17 and "audio" in b
     finally:
         video.close()
+
+
+def test_a_part_is_handed_over_by_the_encoder_thread_so_the_run_does_not_wait_for_it():
+    import threading
+    from engine.models.h3 import live
+    video = live.LiveVideo(24, "j")
+    gate, got = threading.Event(), []
+    try:
+        video.pool.submit(gate.wait)                         # the encoder is busy: a send that waited would hang here
+        video.add(torch.rand(17, 16, 16, 3))
+        video.send_later(lambda data, frames: got.append(frames))
+        video.add(torch.rand(17, 16, 16, 3))
+        video.send_later(lambda data, frames: got.append(frames))
+        assert got == []                                     # both calls came back while nothing was encoded yet
+        gate.set()
+        video.wait()
+        assert got == [17, 34]
+    finally:
+        gate.set()
+        video.close()

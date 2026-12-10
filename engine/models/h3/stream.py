@@ -314,7 +314,7 @@ def run(env: Env) -> dict:
                                   + (f"; moving model parts on and off the card took {moves:.1f} s in all" if moves >= 0.5 else ""))
         ctx.note("Streaming", f"{len(done)} chunks, {video.frames} frames, the longer video was sent {pushed} time(s) while it grew")
         if hasattr(ctx, "partial"):
-            _push(ctx, video, heard, rate, n * cf, S, sent_parts)      # what is left unsent
+            _push(ctx, video, heard, rate, n * cf, S, sent_parts, wait=True)      # what is left unsent, and every part before it is out
             return {"video_parts": list(sent_parts)}                  # the app joins the parts on its own computer: nothing is decoded or joined here
         return {"video": [ctx.save(video.snapshot(wav), "video/mp4")]}
     finally:
@@ -355,12 +355,16 @@ def _moved(ctx):
     return float(getattr(report, "load_seconds", 0.0) + getattr(report, "offload_seconds", 0.0)) if report is not None else 0.0
 
 
-def _push(ctx, video, heard, rate, total, S, sent=None):
-    """The chunks made since the last push, as one small part of the video: the app joins the parts on its own computer."""
+def _push(ctx, video, heard, rate, total, S, sent=None, wait=False):
+    """The chunks made since the last push, as one small part of the video: the app joins the parts on its own computer. The part is
+    encoded and handed over beside the next chunk's steps (`wait`: now, for the last one)."""
     if not hasattr(ctx, "partial") or not heard:
         return
-    data = video.part()
-    if data:
-        sha = ctx.partial(data, "video", video.frames, total, part=True)
+
+    def send(data, frames):
+        sha = ctx.partial(data, "video", frames, total, part=True)
         if sent is not None:
             sent.append(sha)
+    video.send_later(send)
+    if wait:
+        video.wait()
