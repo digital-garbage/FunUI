@@ -80,11 +80,12 @@ def idle(values) -> bool:
             and values.get("quality", "high") == "high")
 
 
-def apply(images, values, picture=None):
-    """`images` [T, H, W, 3] floats 0..1 -> the same clip with the look and the watermark; the clip itself when nothing is set."""
+def apply(images, values, picture=None, look=None):
+    """`images` [T, H, W, 3] floats 0..1 -> the same clip with the look and the watermark; the clip itself when nothing is set. `look`:
+    one measured before (a streamed clip keeps the first chunk's, so its chunks match)."""
     if neutral(values):
         return images
-    look = clip_look(images, values)
+    look = look or clip_look(images, values)
     mark = watermark.build(values, images.shape[2], images.shape[1], picture)       # last: nothing before it can touch the mark
     out = torch.empty_like(images)
     for i in range(0, len(images), _CHUNK):
@@ -109,7 +110,14 @@ def post(run) -> None:
     run.values["encode"] = {k: values[k] for k in ("encoder", "codec", "quality") if values.get(k)}
     if neutral(values):
         return
-    run.values["pictures"] = apply(run.values["pictures"], values, picture)
+    state = run.values.get("stream")                  # a streamed run: one chunk at a time, the look measured on the first
+    look = None
+    if state is not None:
+        look = state.get("look") or clip_look(run.values["pictures"], values)
+        state["look"] = look
+    run.values["pictures"] = apply(run.values["pictures"], values, picture, look)
+    if state is not None and run.values.get("chunk", 0) > 0:
+        return
     bits = [f"{k} {values[k]}" for k in ("smoothing", "saturation", "watermark") if values.get(k) not in ("off", 1.0, None)]
     bits += [k.replace("_", " ") for k in ("auto_contrast", "auto_brightness") if values.get(k)]
     run.note(", ".join(bits))
