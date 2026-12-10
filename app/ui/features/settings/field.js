@@ -19,6 +19,9 @@ export function settingRow(id, name, spec, values, onChange, blocks = null) {
   let control;
   if (spec.type === "bool") return c.toggle.default({ label, hint, checked: Boolean(value), onChange: set });       // a toggle carries its own label and hint
   if (spec.type === "int" || spec.type === "float") {
+    // `max_from`: a sibling setting caps this one (a part of a chunk can be no longer than the chunk), so the slider ends there.
+    const capped = spec.max_from ? Number(((values[id] || {})[spec.max_from]) ?? spec.max_from_default) : NaN;
+    if (Number.isFinite(capped)) spec = { ...spec, max: Math.min(spec.max ?? capped, capped) };
     const slider = (spec.ui || "slider") === "slider" && spec.min != null && spec.max != null;
     const step = spec.step ?? (spec.type === "int" ? 1 : 0.01);
     control = slider ? c.slider.readout({ label, value, min: spec.min, max: spec.max, step, precision: spec.type === "int" ? 0 : (spec.precision ?? stepDecimals(step)), onCommit: set })

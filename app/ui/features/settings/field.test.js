@@ -30,3 +30,13 @@ test("a fine step shows all its decimals, and a typed value is what the setting 
   assert.deepEqual(got, [0.05]);
   assert.equal(field.value, "0.0500");
 });
+
+test("a setting capped by a sibling ends its slider at the sibling's value", async () => {
+  const { setupDom } = await import("../../composer/tests/_dom.js");
+  setupDom();
+  const { settingRow } = await import("./field.js");
+  const spec = { type: "int", default: 0, min: 0, max: 128, max_from: "chunk", max_from_default: 5, ui: "slider", label: "Tail" };
+  const range = (values) => (settingRow("streaming", "tail", spec, values, () => {}).node || settingRow("streaming", "tail", spec, values, () => {})).querySelector("input[type=range]");
+  assert.equal(range({ streaming: { chunk: 60 } }).max, "60");
+  assert.equal(range({ streaming: {} }).max, "5");
+});
