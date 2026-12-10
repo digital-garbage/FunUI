@@ -312,11 +312,13 @@ class H3:
         """`cancel`: a callable that raises when the run is stopped, called between two blocks of the model."""
         self.denoiser.cancel_check = cancel
         try:
-            return self._denoise(cond, shapes, seed, sigmas, stepper, hooks, device, wrap=wrap, state=state, run_hooks=run_hooks, stages=stages, note=note,
+            v, a = self._denoise(cond, shapes, seed, sigmas, stepper, hooks, device, wrap=wrap, state=state, run_hooks=run_hooks, stages=stages, note=note,
                                  keyframes=keyframes, noise_edit=noise_edit, seed_search=seed_search, stepper_wrap=stepper_wrap, refs=refs, refs_first=refs_first,
                                  sampling=sampling, layout_extra=layout_extra)
         finally:
             self.denoiser.cancel_check = None
+        _learn_spectrum(v)
+        return v, a
 
     def _denoise(self, cond, shapes, seed: int, sigmas: torch.Tensor, stepper, hooks, device, wrap=None, state=None,
                  run_hooks=None, stages=None, note=None, keyframes=None, noise_edit=None, seed_search=None, stepper_wrap=None, refs=None, refs_first=None, sampling=None, layout_extra=None):
@@ -351,9 +353,11 @@ class H3:
         if state is not None:
             state.payload = payload
 
-        def run_stage(shp, x, sig, step_fn, step_hooks, payload=payload):
+        def run_stage(shp, x, sig, step_fn, step_hooks, payload=payload, on_call=None):
             step_hooks = {**step_hooks, "sampling": ms, "seed": seed}          # fresh-noise samplers draw from the job's seed
             def denoise(xp, sigma):
+                if on_call is not None:
+                    on_call(float(sigma.reshape(-1)[0]))                    # Coarse-to-Sparse: the attention window of this noise level
                 xv, xa = S.unpack_latents(xp, shp)
                 words = text
                 if run_hooks is not None and run_hooks.text_edits:       # a module changes the words the model reads (Taste prompt nudge, ...)
@@ -377,7 +381,7 @@ class H3:
 
         plan = None
         if stages is not None:
-            plan = stages.plan(sigmas, shapes[0][-2], shapes[0][-1], ms)
+            plan = stages.plan(sigmas, shapes[0][-2], shapes[0][-1], ms, frames=shapes[0][2])
             if isinstance(plan, str):
                 if note:
                     note(f"Two stages not used this time: {plan}")
@@ -388,10 +392,11 @@ class H3:
             # the first step's clean picture guess for a candidate noise, as the model call of the stage that starts the run.
             grid = (plan["grid"] if plan else None)
             sigma0 = plan["first"][:1] if plan else sigmas[:1]
-            shp0 = [torch.Size([*shapes[0][:3], *grid]), shapes[1]] if plan else shapes
+            t0 = plan.get("first_t", shapes[0][2]) if plan else shapes[0][2]
+            shp0 = [torch.Size([*shapes[0][:2], t0, *grid]), shapes[1]] if plan else shapes
 
             def probe(candidate):
-                cand = [c[..., :grid[0], :grid[1]].contiguous() if (plan and i == 0) else c for i, c in enumerate(candidate)]
+                cand = [c[:, :, :t0, :grid[0], :grid[1]].contiguous() if (plan and i == 0) else c for i, c in enumerate(candidate)]
                 packed, _ = S.pack_latents(cand)
                 xs = ms.noise_scaling(sigma0, packed, torch.zeros_like(packed)).to(device)
                 was = state.probing if state is not None else False
@@ -424,6 +429,10 @@ class H3:
             x = run_stage(shapes, x, sigmas, wrap_stepper(stepper), {**(hooks or {}), "stage": (0, len(sigmas) - 1, True)})
             v, a = S.unpack_latents(x.cpu(), shapes)
             return v, S.scale_audio(a, 1.0 / scale)
+
+        if plan.get("c2s"):
+            return self._c2s(plan, stages, shapes, noise, seed, pins, refs, refs_first, cond, scale, device, hooks, state, run_hooks, extra,
+                             run_stage, wrap_stepper, stepper, note, payload, ms)
 
         first, second, (h1, w1) = plan["first"], plan["second"], plan["grid"]
         steppe = bool(plan.get("steppe"))                     # the whole schedule runs small and a Steppe network enlarges it: no second stage
@@ -467,13 +476,32 @@ class H3:
             raise RuntimeError("The first stage gave no clean guess to hand over.")
         import time as _time
         t0 = _time.perf_counter()
-        video, audio = S.unpack_latents(seen.pop("x0").cpu(), small)
-        t1 = _time.perf_counter()
-        enlarged = stages.enlarge(video.float(), shapes[0][-2], shapes[0][-1])
-        t2 = _time.perf_counter()
-        handed, _ = S.pack_latents([enlarged.to(video.dtype), audio])
-        noise_p, _ = S.pack_latents(noise)
-        x = ms.noise_scaling(second[:1], noise_p, handed).to(device)
+        if getattr(stages, "spectral", False) and float(first[-1]) > 0:
+            # SPEED's hand-over: the noisy state itself grows (its spectrum in the low corner, fresh noise in the new frequencies at the
+            # current level, rescaled), and the full size starts at the matching higher noise level instead of a backed-up one
+            from engine.modules.two_stage import c2s
+            gen = torch.Generator().manual_seed(seed + 7919)
+            video, audio = S.unpack_latents(got.float().cpu(), small)
+            t1 = _time.perf_counter()
+            at = float(first[-1])
+            grown, at_new = c2s.expand(video, (shapes[0][2], shapes[0][-2], shapes[0][-1]), at, gen)
+            audio = c2s.renoise(audio, at, at_new, gen)
+            t2 = _time.perf_counter()
+            second = second.clone()
+            second[0] = at_new
+            x, _ = S.pack_latents([grown.to(got.dtype), audio.to(got.dtype)])
+            x = x.to(device)
+            seen.pop("x0", None)
+            if note:
+                note(f"spectral hand-over at noise level {at:.3f}: the full size starts at {at_new:.3f} (the back-up setting is not used)")
+        else:
+            video, audio = S.unpack_latents(seen.pop("x0").cpu(), small)
+            t1 = _time.perf_counter()
+            enlarged = stages.enlarge(video.float(), shapes[0][-2], shapes[0][-1])
+            t2 = _time.perf_counter()
+            handed, _ = S.pack_latents([enlarged.to(video.dtype), audio])
+            noise_p, _ = S.pack_latents(noise)
+            x = ms.noise_scaling(second[:1], noise_p, handed).to(device)
         if note:
             note(f"stage change: {_time.perf_counter() - t0:.1f} s in the hand-over (wait for the card and copy {t1 - t0:.1f} s, enlarge {t2 - t1:.1f} s)")
         shift = lambda fns: [(lambda f: (lambda i, *a: f(i + n1, *a)))(f) for f in fns]
@@ -496,6 +524,116 @@ class H3:
         v, a = S.unpack_latents(x.cpu(), shapes)
         return v, S.scale_audio(a, 1.0 / scale)
 
+    def _c2s(self, plan, stages, shapes, noise, seed, pins, refs, refs_first, cond, scale, device, hooks, state, run_hooks, extra,
+             run_stage, wrap_stepper, stepper, note, payload, ms):
+        """Coarse-to-Sparse (C2S): every step on its own grid (fewer latent frames and a smaller picture early, from the model's spectrum),
+        the noisy state grown by SPEED's spectral hand-over whenever the grid grows, and attention limited to a window that shrinks as the
+        noise falls. Steps on one grid run together as one stage of the sampler."""
+        import time as _time
+        from backend.quant import draft_stage
+        from engine.modules.two_stage import c2s, window as W
+        ms_sigmas, grids = plan["sigmas"], plan["grids"]
+        full = (shapes[0][2], shapes[0][-2], shapes[0][-1])
+        total = len(grids)
+        lowest = (min(g[0] for g in grids) if stages.frames else full[0], c2s.even_up(stages.lowest * full[1], full[1]),
+                  c2s.even_up(stages.lowest * full[2], full[2]))
+        gen = torch.Generator().manual_seed(seed + 7919)
+        runs = []                                             # (grid, first step, last step + 1)
+        for i, g in enumerate(grids):
+            if runs and runs[-1][0] == g:
+                runs[-1][2] = i + 1
+            else:
+                runs.append([g, i, i + 1])
+        if state is not None:
+            state.steps = total
+        inner = extra.get("attend")
+        now = {"win": None, "grid": None, "layout": None, "seen": {}}
+
+        def attend(q, k, v, info):
+            win = now["win"]
+            layout = info.get("layout")
+            sizes = None if layout is None else (layout.signature[1], layout.signature[2] // 2, layout.signature[3] // 2)
+            if layout is None or W.covers(win, sizes) or now.get("broken"):
+                return inner(q, k, v, info) if inner is not None else torch.nn.functional.scaled_dot_product_attention(q, k, v)
+            try:
+                return W.attend(q, k, v, layout, win)
+            except Exception as exc:                          # noqa: BLE001 -- a kernel this card or build cannot run costs the window, not the run
+                now["broken"] = f"{type(exc).__name__}: {str(exc)[:200]}"
+                if note:
+                    note(f"the attention window could not run ({now['broken']}); the rest of this run uses the usual attention")
+                return inner(q, k, v, info) if inner is not None else torch.nn.functional.scaled_dot_product_attention(q, k, v)
+
+        def on_call(sigma):
+            now["win"] = stages.window(sigma, now["grid"], full, lowest)
+            if now["win"] is not None:
+                now["seen"].setdefault(now["grid"], set()).add(now["win"])
+
+        if stages.windowed:
+            extra["attend"] = attend                          # the stage's model calls read `extra`: the window wraps whatever attention there was
+
+        def stage_to(n):
+            if run_hooks is not None:
+                run_hooks.additions.current = n
+        t, h, w = runs[0][0]
+        x0v = noise[0][:, :, :t, :h, :w].contiguous()            # a crop of the seed's noise keeps its statistics
+        x, _ = S.pack_latents([x0v, noise[1]])
+        from engine.models.h3 import dit
+        x = ms.noise_scaling(ms_sigmas[:1], x, torch.zeros_like(x)).to(device)
+        handed = []
+        try:
+            for n, (grid, a, b) in enumerate(runs):
+                sig = ms_sigmas[a:b + 1].clone()
+                if n > 0:
+                    prev = runs[n - 1][0]
+                    began = _time.perf_counter()
+                    at = float(ms_sigmas[a])
+                    shp_prev = [torch.Size([*shapes[0][:2], *prev]), shapes[1]]
+                    video, audio = S.unpack_latents(x.float().cpu(), shp_prev)
+                    grown, at_new = c2s.expand(video, grid, at, gen)
+                    audio = c2s.renoise(audio, at, at_new, gen)
+                    x, _ = S.pack_latents([grown, audio])
+                    x = x.to(device=device, dtype=torch.float32)
+                    sig[0] = at_new
+                    handed.append(f"{'x'.join(map(str, prev))} to {'x'.join(map(str, grid))} at {at:.3f} (now {at_new:.3f}, {_time.perf_counter() - began:.1f} s)")
+                shp = [torch.Size([*shapes[0][:2], *grid]), shapes[1]]
+                small = grid[1:] != full[1:]
+                use = payload
+                if small or grid[0] != full[0]:
+                    held = [{k_: (v_.to(device, dtype=torch.float32) if torch.is_tensor(v_) else v_) for k_, v_ in r.items()}
+                            for r in ((refs_first or refs or []) if small else (refs or []))]
+                    use = dit.make_payload(keyframes=fit_pins(pins, grid[1], grid[2]) if pins and small else (pins or None), refs=held or None,
+                                           text_token_tags=cond.token_tags.to(device), seed=seed, audio_scale=scale)
+                    for key in ("target_shift", "fix_t"):
+                        if key in payload:
+                            use[key] = payload[key]
+                    use["full_t"] = full[0]
+                shift = (lambda a0: (lambda fns: [(lambda f: (lambda i, *z: f(i + a0, *z)))(f) for f in fns]))(a)
+                step_hooks = {k_: shift((hooks or {}).get(k_, ())) for k_ in ("step_before", "step_after")}
+                step_hooks["video_of"] = (hooks or {}).get("video_of")
+                step_hooks["state"], step_hooks["stage"] = (hooks or {}).get("state"), (a, total, n == len(runs) - 1)
+                now["grid"] = grid
+                stage_to(1 if small else 2)
+                with draft_stage(getattr(self.denoiser, "fp4_draft", False) and small):
+                    x = run_stage(shp, x, sig, wrap_stepper(stepper), step_hooks, use, on_call=on_call)
+        finally:
+            stage_to(None)
+            if inner is None:
+                extra.pop("attend", None)
+            else:
+                extra["attend"] = inner
+        if note:
+            if handed:
+                note("spectral hand-overs: " + "; ".join(handed))
+            if now["seen"]:
+                note("attention windows (frames x rows x columns of tokens): " + "; ".join(
+                    f"{'x'.join(map(str, g))}: " + ", ".join("x".join(map(str, wv)) for wv in sorted(ws)) for g, ws in now["seen"].items()))
+            for probe in getattr(self.denoiser, "probes", None) or []:
+                note(_probe_line(probe))
+        v, a_ = S.unpack_latents(x.cpu(), [torch.Size([*shapes[0][:2], *runs[-1][0]]), shapes[1]])
+        if tuple(v.shape[2:]) != full:
+            raise RuntimeError(f"Coarse-to-Sparse ended on the grid {tuple(v.shape[2:])}, not the full {full}.")
+        return v, S.scale_audio(a_, 1.0 / scale)
+
     def decode(self, video, audio, decoder=None, pixels=None):
         """`decoder`: (vae, info) of a decode-only VAE (Sol-H3-VAE, say) used instead of the main one. `pixels`: [F, H, W, 3] a module made
         itself (DWD): the video VAE is skipped."""
@@ -515,6 +653,18 @@ class H3:
         with torch.no_grad():
             sound = self.audio_vae.decode(audio.float().to(next(self.audio_vae.parameters()).device))[0].clamp(-1, 1)
         return sound.cpu()
+
+
+def _learn_spectrum(video) -> None:
+    """Every finished H3 video adds its latent's power spectrum to the running fit Coarse-to-Sparse plans from (four numbers kept, nothing
+    of the picture). A failure here costs nothing but the measurement."""
+    try:
+        if video is not None and video.dim() == 5 and video.shape[2] >= 4 and min(video.shape[-2:]) >= 8:
+            from engine.modules.two_stage import c2s
+            c2s.remember(video)
+    except Exception:                                    # noqa: BLE001 -- a measurement, never the run
+        import logging
+        logging.getLogger(__name__).debug("the spectrum of this run was not measured", exc_info=True)
 
 
 def fit_pins(pins, h, w):
