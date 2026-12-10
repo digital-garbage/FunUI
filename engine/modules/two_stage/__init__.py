@@ -22,14 +22,18 @@ SWITCH = "enabled"
 _ON = {"enabled": True}
 _SAMPLING = {"enabled": True, "finish_by": "sampling"}
 _STEPPE = {"enabled": True, "finish_by": "steppe"}
+_C2S = {"enabled": True, "finish_by": "c2s"}
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Two stages",
                 "hint": "Runs the first steps on a smaller picture and the last at full size: cheaper steps, same final size."},
     "finish_by": {"type": "enum", "default": "sampling", "options": [
-        {"value": "sampling", "label": "More sampling steps"}, {"value": "steppe", "label": "Steppe upscaler"}],
+        {"value": "sampling", "label": "More sampling steps"}, {"value": "steppe", "label": "Steppe upscaler"},
+        {"value": "c2s", "label": "Gradual detail (Coarse-to-Sparse)"}],
         "label": "Finish at full size by",
         "hint": "More sampling steps: the last steps run at full size. Steppe upscaler: the whole clip is drawn at half the project size and "
-                "Steppe brings it to the project size (and, if you want, twice the frame rate), with no second sampling.",
+                "Steppe brings it to the project size (and, if you want, twice the frame rate), with no second sampling. Gradual detail: every "
+                "step gets its own size and frame count from the model's own spectrum, detail is added step by step, and attention looks "
+                "less far as the noise falls (C2S, Stanford). Experimental.",
         "when": _ON},
     "steppe_file": {"type": "model", "kind": "upscaler", "default": "", "label": "Steppe model file",
                     "hint": "steppe_h3_video_259M_4step (fast) or _base (best quality) from TensorForger/Steppe-H3-Video, in latent_upscale_models.",
@@ -43,6 +47,24 @@ SETTINGS = {
                          "hint": "How much fine detail the upscaler adds, 0 to 1. -1 leaves it to the model.", "when": _STEPPE},
     "steppe_steps": {"type": "int", "default": 0, "min": 0, "max": 200, "step": 1, "label": "Steppe steps",
                      "hint": "0 uses the model's own number (4 for the four-step file, 30 for the base).", "when": _STEPPE},
+    "c2s_delta": {"type": "float", "default": 0.005, "min": 0.0005, "max": 0.2, "step": 0.0005, "label": "Detail tolerance (delta)",
+                  "hint": "When a finer size is taken on: a frequency joins once the model can tell it from noise within this error. "
+                          "Smaller: bigger grids sooner. C2S used 0.005 for WAN 2.2 video, base and distilled.", "when": _C2S},
+    "c2s_size": {"type": "float", "default": 0.6, "min": 0.3, "max": 1.0, "step": 0.05, "ui": "slider", "label": "Smallest size",
+                 "hint": "The smallest share of the width and height a step may use. C2S kept WAN at 480p or more (0.5 to 0.67).", "when": _C2S},
+    "c2s_frames": {"type": "bool", "default": True, "label": "Fewer frames in early steps",
+                   "hint": "Early steps also run on fewer latent frames that stand for the whole clip (its length and the sound's sync stay).",
+                   "when": _C2S},
+    "c2s_frames_size": {"type": "float", "default": 0.5, "min": 0.25, "max": 1.0, "step": 0.05, "ui": "slider", "label": "Fewest frames",
+                        "hint": "The smallest share of the latent frames a step may use. C2S used 0.5.",
+                        "when": {"enabled": True, "finish_by": "c2s", "c2s_frames": True}},
+    "c2s_window": {"type": "bool", "default": True, "label": "Shrinking attention window",
+                   "hint": "As the noise falls, each picture token looks only at a window around it, about one wavelength of the finest "
+                           "detail settled so far. Text, sound and references are always seen whole. It replaces sparse attention "
+                           "(SLA) on the steps where it is smaller than the picture.", "when": _C2S},
+    "c2s_eta": {"type": "float", "default": 0.1, "min": 0.01, "max": 0.9, "step": 0.01, "label": "Window threshold (eta)",
+                "hint": "Larger: smaller windows, faster, more local. C2S used 0.1 for WAN 2.2 video.",
+                "when": {"enabled": True, "finish_by": "c2s", "c2s_window": True}},
     "size": {"type": "float", "default": 0.7, "min": 0.4, "max": 0.95, "step": 0.05, "label": "First stage size",
              "ui": "slider", "hint": "Share of the full width and height. 0.7 is about half the work per step.", "when": _SAMPLING},
     "steps": {"type": "int", "default": 2, "min": 1, "max": 100, "step": 1, "label": "Steps in the first stage",
@@ -69,9 +91,11 @@ SETTINGS = {
         {"value": "catmull-rom", "label": "Catmull-Rom"}, {"value": "lanczos", "label": "Lanczos"},
         {"value": "bislerp", "label": "Bislerp"}, {"value": "bilinear", "label": "Bilinear"},
         {"value": "area", "label": "Area"}, {"value": "nearest-exact", "label": "Nearest-exact"},
-        {"value": "upscaler", "label": "Latent upscaler"}],
+        {"value": "upscaler", "label": "Latent upscaler"}, {"value": "spectral", "label": "Spectral (SPEED)"}],
         "label": "How the hand-over is enlarged",
-        "hint": "Plain methods are free. Latent upscaler adds learned detail instead of blur, for one small extra pass.",
+        "hint": "Plain methods are free. Latent upscaler adds learned detail instead of blur, for one small extra pass. Spectral grows the "
+                "noisy picture itself: its frequencies stay, the new finer ones start as noise at the same level, and the full size starts "
+                "at the matching noise level (the noise setting below is then not used).",
         "when": _SAMPLING},
     "upscaler": {"type": "model", "kind": "upscaler", "default": "", "label": "Latent upscaler file",
                  "hint": "MiniMax H3's latent upscaler (latent_upscale_models).",

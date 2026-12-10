@@ -175,6 +175,20 @@ def _video_grid(vt, frame, cursor, phase=0):
     return g.reshape(-1, 3)
 
 
+def _coarse_video_grid(vt, full_t, frame, cursor):
+    """Positions of `vt` latent frames that stand for `full_t` (C2S's coarse time scale): each sits where its cosine-basis sample lies on
+    the full clip's timeline (sample k at full frame (k + 0.5) full_t / vt - 0.5), so the clip keeps its length and the sound its sync."""
+    times = _video_t_grid(full_t, cursor)
+    at = ((torch.arange(vt, dtype=torch.float64) + 0.5) * (full_t / vt) - 0.5).clamp(0, full_t - 1)
+    lo = at.floor().long().clamp(max=full_t - 1)
+    hi = (lo + 1).clamp(max=full_t - 1)
+    t_rows = times[lo] + (times[hi] - times[lo]) * (at - lo.double())
+    g = torch.empty(vt, frame.shape[0], 3, dtype=torch.float64)
+    g[:, :, 0] = t_rows[:, None]
+    g[:, :, 1:] = frame[None]
+    return g.reshape(-1, 3)
+
+
 class TimeEmbedder(nn.Module):
     def __init__(self, freq_dim, hidden, out, dtype=None, device=None):
         super().__init__()
@@ -460,7 +474,7 @@ def _keep_of(blk, n):
 class PackedLayout:
     """Static packed-sequence structure for one shape/conditioning signature."""
 
-    def __init__(self, text_len, latent_t, latent_h, latent_w, audio_t, keyframes=None, refs=None, shift=0):
+    def __init__(self, text_len, latent_t, latent_h, latent_w, audio_t, keyframes=None, refs=None, shift=0, full_t=None):
         frame, w_grid = _frame_grid(latent_h, latent_w)
         frame_rows = frame.shape[0]
 
@@ -569,7 +583,7 @@ class PackedLayout:
 
         n_video = latent_t * frame_rows
         segments.append(("video", n_video))
-        pos.append(_video_grid(latent_t, frame, cursor))
+        pos.append(_video_grid(latent_t, frame, cursor) if not full_t or full_t == latent_t else _coarse_video_grid(latent_t, full_t, frame, cursor))
         img_pos.append(torch.arange(row, row + n_video))
         img_update.append(torch.ones(n_video, dtype=torch.bool))
         row += n_video
@@ -581,6 +595,7 @@ class PackedLayout:
         self.audio_pos = torch.cat(audio_pos)
         self.audio_update = torch.cat(audio_update)
         self.signature = (text_len, latent_t, latent_h, latent_w, audio_t)
+        self.full_t = full_t if full_t and full_t != latent_t else None     # C2S's coarse time: these frames stand for a longer clip
         # contiguous segment table (start, stop, kind)
         # kinds: text / cond / cond_audio / ref_img / ref_audio / audio / video
         seg_abs = []
@@ -844,10 +859,12 @@ class MiniMaxH3Model(nn.Module):
         text_len = text_states.shape[1]
         layout = payload.get("layout")
         built = 0.0
-        if layout is None or layout.signature != (text_len, latent_t, lat_h, lat_w, audio_t):
+        full_t = payload.get("full_t")                     # C2S: fewer latent frames standing for the whole clip
+        full_t = full_t if full_t and full_t != latent_t else None
+        if layout is None or layout.signature != (text_len, latent_t, lat_h, lat_w, audio_t) or getattr(layout, "full_t", None) != full_t:
             began = time.perf_counter()
             layout = PackedLayout(text_len, latent_t, lat_h, lat_w, audio_t,
-                                  keyframes=payload.get("keyframes"), refs=payload.get("refs"), shift=payload.get("target_shift", 0))
+                                  keyframes=payload.get("keyframes"), refs=payload.get("refs"), shift=payload.get("target_shift", 0), full_t=full_t)
             built = time.perf_counter() - began
             payload["layout"] = layout                     # kept for the next call, and for hooks that need to know which rows are the picture
         probing = self._probe_sig != layout.signature      # the first call at a shape: where its time goes is kept in `probes` (shape-specific set-up shows there)
