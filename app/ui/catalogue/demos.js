@@ -152,6 +152,7 @@ export const DEMOS = {
     rows: [c.settingsRow.default({ label: "Stage rule", hint: "How steps split between stages.", control: c.toggle.default({ checked: true }) })],
   }),
   "keys.list": { label: "Timeline keys", rows: [["J", "Back 1 s"], ["I / O", "Jump to clip start / end"]] },
+  "hintMark.default": { label: "Keyboard shortcuts" },
   "dropzone.tile": { label: "Add files" },
   "notice.post": { id: "demo-notice", tone: "warn", title: "Slow torch for int8", text: "This torch build runs int8 models about half as fast on this card." },
   "brand.default": { name: "FunUI" },
