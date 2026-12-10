@@ -132,14 +132,16 @@ def ssh(target: Target, known_hosts: Path, confirm=None, wait: float = 30.0) -> 
     return session
 
 
-LANES = 3          # extra SSH connections for downloads: SSH carries all its channels over one TCP connection, and on a long route one
+LANES = 0          # off: on a rental (12-10) connections started dropping once these were added
+LANES_TRIED = 3          # extra SSH connections for downloads: SSH carries all its channels over one TCP connection, and on a long route one
                    # connection is often held to a few Mbit/s by its round trip and lost packets, whatever both ends could do
 
 
-def open_lanes(session: Session, target: Target, known_hosts) -> None:
+def open_lanes(session: Session, target: Target, known_hosts, lanes=None) -> None:
     """Opens LANES more tunnels to the same server in the background; each one that opens carries its share of a download's pieces.
     One that fails or drops costs nothing: its pieces go over the main tunnel."""
     import threading
+    count = LANES if lanes is None else lanes
 
     def one():
         lane = Tunnel(target, known_hosts=str(known_hosts))
@@ -153,7 +155,7 @@ def open_lanes(session: Session, target: Target, known_hosts) -> None:
         session.lanes.append(lane)
         session.conn.add_lane(url, lane.alive)
 
-    for _ in range(LANES):
+    for _ in range(count):
         threading.Thread(target=one, daemon=True, name="funui-ssh-lane").start()
 
 
