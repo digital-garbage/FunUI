@@ -58,3 +58,6 @@
 .cx-inset-rows .cx-field .cx-toolbar { flex-wrap: nowrap; }
 .cx-inset-rows .cx-field .cx-toolbar > .cx-t { flex: 1 1 0; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cx-inset-rows .cx-field .cx-toolbar-trailing { flex: none; }
+
+/* A row's label stands out from its note and its value. */
+.cx-inset-rows .cx-settings-label { font-weight: var(--fw-semibold); color: var(--text); }
