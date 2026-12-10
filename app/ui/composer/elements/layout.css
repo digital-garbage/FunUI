@@ -448,3 +448,13 @@
 .cx-about .cx-settings-control { flex: 0 0 auto; justify-content: flex-start; }
 /* The fact key ("Chip", "Memory", ...) reads as a label, not a value. */
 .cx-about .cx-settings-label { font-weight: var(--fw-semibold); }
+
+/* The "?" that stands in for a row's note: small, translucent and dark so it does not pull the eye; it brightens when pointed at. */
+.cx-hintline { display: flex; align-items: center; gap: var(--sp-3); min-inline-size: 0; }
+.cx-hintmark {
+  flex: none; inline-size: var(--ctl-h-icon-sm); block-size: var(--ctl-h-icon-sm); padding: 0; border: var(--bw) solid var(--line); border-radius: var(--r-pill);
+  background: transparent; color: var(--faint); font: inherit; font-size: var(--fs-6); line-height: 1; cursor: help; opacity: 0.6;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.cx-hintmark:hover, .cx-hintmark:focus-visible { opacity: 1; color: var(--text); border-color: var(--line-hover); }
+.cx-hintpop { margin: 0; max-inline-size: calc(var(--notice-w) - var(--sp-9)); color: var(--muted); font-size: var(--fs-5); line-height: var(--lh-5); overflow-wrap: anywhere; }

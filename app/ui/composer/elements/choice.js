@@ -7,6 +7,7 @@
 
 import { define } from "../internals/register.js";
 import { el } from "../internals/el.js";
+import { foldHints } from "../internals/hintmark.js";
 import { uid } from "../internals/ids.js";
 import { roving } from "../internals/focus.js";
 
@@ -61,7 +62,7 @@ define("checkboxRow", "default", ({ label, hint, checked, disabled, onChange } =
     el("label", { cls: "cx-check-face", attrs: { for: id }, children: [box, text] }),
   ] });
   return {
-    node,
+    node: foldHints(node),
     get value() { return input.checked; },
     setValue(v) { input.checked = Boolean(v); },
     destroy: () => node.remove(),
@@ -217,7 +218,7 @@ define("toggle", "default", ({ label, hint, checked, disabled, onChange } = {}) 
   ] });
 
   return {
-    node,
+    node: foldHints(node),
     get value() { return input.checked; },
     setValue(v) { input.checked = Boolean(v); },
     destroy: () => node.remove(),
