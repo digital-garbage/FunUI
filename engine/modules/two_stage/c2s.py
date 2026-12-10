@@ -101,7 +101,7 @@ def fit_from(video: torch.Tensor) -> Optional[dict]:
 
 def _store():
     from backend import datadir
-    return datadir.path() / "c2s_spectrum.json"
+    return datadir.path() / "c2s_spectrum_v2.json"     # v1 also learned from Gradual detail's own output, which fed its errors back
 
 
 def fitted() -> dict:
