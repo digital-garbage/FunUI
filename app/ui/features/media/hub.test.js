@@ -145,6 +145,13 @@ test("pinning the first reference repaints its tile even though no number moves;
   host.remove();
 });
 
+// Sort, view and tile size live in a pop-up behind the gear button: open it and hand back what is inside.
+const looks = async (host) => {
+  [...host.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "Sort and view").click();
+  await new Promise((r) => setTimeout(r, 0));
+  return [...document.querySelectorAll(".cx-popover")].pop();
+};
+
 test("the bin's view and sort are kept with the project and come back on the next start", async () => {
   const store = {};
   const project = { project: { id: "p1" }, selected: null, pref: (k, d) => (k in store ? store[k] : d), setPref: (k, v) => { store[k] = v; } };
@@ -156,15 +163,16 @@ test("the bin's view and sort are kept with the project and come back on the nex
     return host;
   };
   let host = await mount();
-  const sel = host.querySelector("select");
+  let pop = await looks(host);
+  const sel = pop.querySelector("select");
   sel.value = "added"; sel.dispatchEvent(new window.Event("change", { bubbles: true }));
-  [...host.querySelectorAll("button")].find((b) => b.textContent.trim() === "List").click();
+  [...pop.querySelectorAll("button")].find((b) => b.textContent.trim() === "List").click();
   assert.deepEqual(store.media_show, { sort: "added", view: "list", cols: "0" });
   host = await mount();
-  assert.equal(host.querySelector("select").value, "added");
+  assert.equal((await looks(host)).querySelector("select").value, "added");
   store.media_show = { sort: "bogus", view: "list", cols: "9" };
   host = await mount();
-  assert.equal(host.querySelector("select").value, "name", "an unknown saved choice falls back");
+  assert.equal((await looks(host)).querySelector("select").value, "name", "an unknown saved choice falls back");
 });
 
 test("a project that opens after the bin still gets its saved view and sort", async () => {
@@ -175,11 +183,13 @@ test("a project that opens after the bin still gets its saved view and sort", as
   const host = document.createElement("div");
   hub.setup({ host, app: { project, api, mediaPeek: {}, say: () => {}, on: (cb) => { fire = cb; return () => {}; } } });
   await new Promise((r) => setTimeout(r, 10));
-  assert.equal(host.querySelector("select").value, "name");
+  assert.equal((await looks(host)).querySelector("select").value, "name");
   project.project = { id: "p1" };                        // the project arrives
   fire();
-  assert.equal(host.querySelector("select").value, "added");
-  assert.equal([...host.querySelectorAll(".cx-segment.cx-on")].map((b) => b.textContent).join(), "All,List,2×");
+  const pop = document.querySelectorAll(".cx-popover"), open = pop[pop.length - 1];           // still open from above: the same controls
+  assert.equal(open.querySelector("select").value, "added");
+  assert.equal([...open.querySelectorAll(".cx-segment.cx-on")].map((b) => b.textContent).join(), "List,2×");
+  assert.equal([...host.querySelectorAll(".cx-segment.cx-on")].map((b) => b.textContent).join(), "All");
 });
 
 function menuTest(name, mediaList, doc, label, check) {
