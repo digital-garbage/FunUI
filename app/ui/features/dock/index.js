@@ -1,4 +1,4 @@
-// The three dock buttons beside the timeline: each shows or hides its zone.
+// One "Show/Hide" button beside Log: a menu with Assets, Preview and Properties, each ticked while its zone shows.
 import { composer as c } from "../../composer/composer.js";
 
 const ZONES = [["assets", "Assets"], ["preview", "Preview"], ["properties", "Properties"]];
@@ -8,11 +8,13 @@ export default {
   mount: "menubar.right",
   needs: ["dock"],
   setup({ host, app }) {
-    const tabs = ZONES.map(([zone, label]) => {
-      const tab = c.button.sm({ label, tone: "neutral", pressed: app.dock.shown(zone), onClick: () => app.dock.toggle(zone) });
-      host.append(tab.node);
-      return [zone, tab];
-    });
-    return app.dock.on(() => tabs.forEach(([zone, tab]) => tab.setPressed && tab.setPressed(app.dock.shown(zone))));
+    let menu = null;
+    const items = () => ZONES.map(([zone, label]) => ({ id: zone, label: `${app.dock.shown(zone) ? "✓" : " "}  ${label}` }));
+    const button = c.button.sm({ label: "Show/Hide ▾", tone: "neutral", title: "Show or hide Assets, Preview and Properties", onClick: () => {
+      if (menu) return menu.close();
+      menu = c.menu.dropdown({ anchor: button, items: items(), onPick: (zone) => app.dock.toggle(zone), onClose: () => { menu = null; } });
+    } });
+    host.append(button.node);
+    return () => { if (menu) menu.close(); button.node.remove(); };
   },
 };
