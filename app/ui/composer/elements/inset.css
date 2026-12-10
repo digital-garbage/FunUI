@@ -36,12 +36,10 @@
 }
 .cx-inset-fold.cx-on .cx-inset-sum { color: var(--accent); }
 
-/* A row stays side by side down to a narrow panel: the control column is narrower here than in a settings window. */
-.cx-inset-rows .cx-settings-control { flex: 0 0 var(--inset-control-col); }
-@container (min-width: 240px) and (max-width: 360px) {
-  .cx-inset-rows .cx-settings-row { flex-direction: row; align-items: center; gap: var(--sp-4); }
-  .cx-inset-rows .cx-settings-control { flex: 0 0 var(--inset-control-col); justify-content: flex-end; }
-}
+/* The rule for every row in an inset card, at any width: the label, the note right under it, then the control under both (never beside them). */
+.cx-inset-rows .cx-settings-row { flex-direction: column; align-items: stretch; gap: var(--sp-3); }
+.cx-inset-rows .cx-settings-control { flex: none; inline-size: 100%; justify-content: flex-start; }
+.cx-inset-rows .cx-toggle-face { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: var(--sp-3); }
 
 /* keys.list */
 .cx-keys { display: flex; flex-direction: column; gap: var(--sp-4); min-inline-size: max-content; padding: var(--sp-2); }
@@ -55,4 +53,3 @@
 }
 .cx-keys-what { font-size: var(--fs-4); line-height: var(--lh-4); color: var(--muted); white-space: nowrap; }
 .cx-popover .cx-inset, .cx-modal .cx-inset { min-inline-size: var(--inset-min-w); }
-.cx-popover .cx-inset-rows .cx-settings-control { flex-basis: calc(var(--inset-control-col) * 1.5); }
