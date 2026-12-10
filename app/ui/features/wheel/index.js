@@ -23,34 +23,34 @@ export default {
   setup({ app }) {
     let wheel = null;
     const offs = [
-      offer(app, { id: "undo", label: "Undo", icon: "↶", run: () => app.project.undo() }),
-      offer(app, { id: "redo", label: "Redo", icon: "↷", run: () => app.project.redo() }),
-      offer(app, { id: "models", label: "Models & Pipeline", icon: "▤", when: () => Boolean(app.openSettings), run: () => app.openSettings("models") }),
-      offer(app, { id: "engine", label: "Engine settings", icon: "⚙", when: () => Boolean(app.openSettings), run: () => app.openSettings("engine") }),
+      offer(app, { id: "undo", label: "Undo", icon: "↩️", run: () => app.project.undo() }),
+      offer(app, { id: "redo", label: "Redo", icon: "↪️", run: () => app.project.redo() }),
+      offer(app, { id: "models", label: "Models & Pipeline", icon: "🧩", when: () => Boolean(app.openSettings), run: () => app.openSettings("models") }),
+      offer(app, { id: "engine", label: "Engine settings", icon: "⚙️", when: () => Boolean(app.openSettings), run: () => app.openSettings("engine") }),
     ];
     const p = () => app.project, pipe = () => app.pipeline;
     const say = (text) => c.toast.info({ text });
     const frozen = () => Boolean(((pipe().currentValues?.() || {}).taste || {}).freeze);
     const toggles = [
-      offer(app, { id: "all-off", optIn: true, icon: "⊘", get label() { return pipe().allOff() ? "Enable enhancements" : "Disable all enhancements"; },
+      offer(app, { id: "all-off", optIn: true, icon: "🚫", get label() { return pipe().allOff() ? "Enable enhancements" : "Disable all enhancements"; },
         when: () => Boolean(pipe() && pipe().allOff && pipe().setAllOff),
         run: async () => { const on = !pipe().allOff(); await pipe().setAllOff(on); say(on ? "All enhancements disabled: runs are plain" : "Enhancements enabled again"); } }),
-      offer(app, { id: "guidance-off", optIn: true, icon: "◌", get label() { return pipe().guidanceOff?.() ? "Enable guidance enhancements" : "Disable all guidance enhancements"; },
+      offer(app, { id: "guidance-off", optIn: true, icon: "🧭", get label() { return pipe().guidanceOff?.() ? "Enable guidance enhancements" : "Disable all guidance enhancements"; },
         when: () => Boolean(pipe() && pipe().guidanceOff && pipe().setGuidanceOff),
         run: async () => { const on = !pipe().guidanceOff(); await pipe().setGuidanceOff(on); say(on ? "Guidance enhancements disabled" : "Guidance enhancements enabled again"); } }),
-      offer(app, { id: "camera-off", optIn: true, icon: "◎", get label() { return pipe().cameraOff?.() ? "Enable camera move enhancements" : "Disable camera move enhancements"; },
+      offer(app, { id: "camera-off", optIn: true, icon: "📷", get label() { return pipe().cameraOff?.() ? "Enable camera move enhancements" : "Disable camera move enhancements"; },
         when: () => Boolean(pipe() && pipe().cameraOff && pipe().setCameraOff && pipe().modulesById?.().conditioning_shot_camera),
         run: async () => { const on = !pipe().cameraOff(); await pipe().setCameraOff(on); say(on ? "Camera move enhancements disabled" : "Camera move enhancements enabled again"); } }),
-      offer(app, { id: "freeze-learning", optIn: true, icon: "❄", get label() { return frozen() ? "Resume learning" : "Freeze learning"; },
+      offer(app, { id: "freeze-learning", optIn: true, icon: "❄️", get label() { return frozen() ? "Resume learning" : "Freeze learning"; },
         when: () => Boolean(pipe() && pipe().setModuleValue && pipe().modulesById?.().taste),
         run: async () => { const now = !frozen(); await pipe().setModuleValue("taste", "freeze", now); say(now ? "Learning frozen: ratings are kept but teach nothing, no exploring" : "Learning resumed"); } }),
-      offer(app, { id: "quick-ab", optIn: true, label: "Quick A/B", icon: "⇄",
+      offer(app, { id: "quick-ab", optIn: true, label: "Quick A/B", icon: "🔀",
         when: () => Boolean(app.runner && app.runner.quickAB && pipe() && pipe().setAllOff),
         run: () => app.runner.quickAB() }),
-      offer(app, { id: "clear-refs", optIn: true, label: "Clear references", icon: "⌧",
+      offer(app, { id: "clear-refs", optIn: true, label: "Clear references", icon: "🧹",
         when: () => Boolean(p() && p().project && allReferences(p().project).size),
         run: async () => { p().edit(clearReferences); say("References cleared for every scene"); } }),
-      offer(app, { id: "fix-seed", optIn: true, icon: "⚄", get label() { return p().pref("random_seed", true) === false ? "Fresh seed each run" : "Fix the seed"; },
+      offer(app, { id: "fix-seed", optIn: true, icon: "🎲", get label() { return p().pref("random_seed", true) === false ? "Fresh seed each run" : "Fix the seed"; },
         when: () => Boolean(p() && p().pref),
         run: () => { const fix = p().pref("random_seed", true) !== false; p().setPref("random_seed", !fix); say(fix ? "Seed fixed: the Seed in the Sampler window is used" : "A fresh seed on every Generate"); } }),
     ];

@@ -39,8 +39,8 @@ test("the selected scene's references are marked on their tiles, and the menu ta
   const named = (n) => [...host.querySelectorAll(".cx-cell:not(.cx-cell-add)")].find((x) => x.textContent.includes(n));
   const flag = (n) => [...named(n).querySelectorAll(".cx-cell-flag")].map((x) => x.textContent).join();
   assert.deepEqual([flag("dog.png"), flag("cat.png"), flag("owl.png")], ["R1", "R2", "📌R3"]);
-  const clear = [...host.querySelectorAll("button")].find((b) => b.textContent.startsWith("Clear references"));
-  assert.ok(clear && !clear.hidden && /\(2\)/.test(clear.textContent), "counts every picture in any scene's own list; pins are not counted");
+  const clear = [...host.querySelectorAll("button")].find((b) => b.textContent.startsWith("🧹"));
+  assert.ok(clear && !clear.hidden && /2/.test(clear.textContent), "counts every picture in any scene's own list; pins are not counted");
   document.querySelectorAll(".cx-popover").forEach((n) => n.remove());
   named("dog.png").dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
   const stop = [...document.querySelectorAll(".cx-menu-item")].find((b) => b.textContent.includes("Stop using as a reference"));
@@ -239,14 +239,14 @@ test("Delete after picking files ends Select mode, and the bin's controls are pi
   const btn = (t) => [...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith(t));
   assert.ok(host.querySelector(".cx-stack-sticky button"), "the controls sit in the pinned stack");
   document.body.append(host);
-  btn("Select").click();
+  btn("☑️").click();
   host.querySelector(".cx-cell:not(.cx-cell-add)").click();
   btn("Delete (1)").click();
   await new Promise((r) => setTimeout(r, 10));
   [...document.querySelectorAll("button")].filter((b) => b.textContent.trim() === "Delete").pop().click();
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(host.querySelectorAll(".cx-cell:not(.cx-cell-add)").length, 1);
-  assert.ok(btn("Select"), "back to Select, not Done");
+  assert.ok(btn("☑️"), "back to Select, not Done");
   assert.equal(btn("Delete (0)").hidden, true);
   host.remove();
 });
@@ -261,7 +261,7 @@ test("deleting a pinned picture from the bin clears its pin, its aspect ratio pi
   await new Promise((r) => setTimeout(r, 10));
   document.body.append(host);
   const btn = (t) => [...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith(t));
-  btn("Select").click();
+  btn("☑️").click();
   [...host.querySelectorAll(".cx-cell:not(.cx-cell-add)")].find((x) => x.textContent.includes("dog.png")).click();
   btn("Delete (1)").click();
   await new Promise((r) => setTimeout(r, 10));
