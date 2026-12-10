@@ -6,6 +6,7 @@
 
 import { define, lookup } from "../internals/register.js";
 import { el } from "../internals/el.js";
+import { foldHints } from "../internals/hintmark.js";
 import { setText } from "../internals/text.js";
 import { uid } from "../internals/ids.js";
 import { swapping } from "../internals/swapping.js";
@@ -36,7 +37,7 @@ define("field", "default", ({ label, hint, control, error } = {}) => {
     error ? el("p", { cls: "cx-field-error", text: error, attrs: { role: "alert" } }) : null,
   ].filter(Boolean) });
 
-  return { node, control, destroy: () => node.remove() };
+  return { node: foldHints(node), control, destroy: () => node.remove() };
 });
 
 define("field", "row", ({ fields = [] } = {}) =>
@@ -58,7 +59,7 @@ define("settingsRow", "default", ({ label, hint, control, danger } = {}) => {
   ].filter(Boolean) });
 
   const hintNode = () => node.querySelector(".cx-hint");
-  return { node, setHint: (value) => { const h = hintNode(); if (h) setText(h, value); }, destroy: () => node.remove() };
+  return { node: foldHints(node), setHint: (value) => { const h = hintNode(); if (h) setText(h, value); }, destroy: () => node.remove() };
 });
 
 /** The mark, a big title and one line under it. The top of an About page. */
