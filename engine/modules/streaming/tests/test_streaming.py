@@ -372,6 +372,7 @@ def test_a_part_is_handed_over_by_the_encoder_thread_so_the_run_does_not_wait_fo
     import threading
     from engine.models.h3 import live
     video = live.LiveVideo(24, "j")
+    video.BACKLOG = 10
     gate, got = threading.Event(), []
     try:
         video.pool.submit(gate.wait)                         # the encoder is busy: a send that waited would hang here
@@ -398,3 +399,24 @@ def test_only_the_tail_of_the_last_chunk_can_be_in_view_in_its_place():
     whole = stream.history_blocks(done, 3, 2, True, frames, "none", True, tail=10)        # the whole chunk or more: as without it
     plain = stream.history_blocks(done, 3, 2, True, frames, "none", True)
     assert [(b["index"], b["latent"].shape[2]) for b in whole] == [(b["index"], b["latent"].shape[2]) for b in plain]
+
+
+def test_chunks_made_faster_than_they_encode_wait_instead_of_piling_up_in_memory():
+    import threading
+    from engine.models.h3 import live
+    video = live.LiveVideo(24, "j")
+    gate, added = threading.Event(), []
+    try:
+        video.pool.submit(gate.wait)                         # a slow encoder
+        video.pending.append(video.pool.submit(lambda: None))
+        video.pending.append(video.pool.submit(lambda: None))
+        t = threading.Thread(target=lambda: (video.add(torch.rand(5, 16, 16, 3)), added.append(1)), daemon=True)
+        t.start()
+        t.join(0.5)
+        assert added == []                                   # two already waiting: the third waits for room
+        gate.set()
+        t.join(10)
+        assert added == [1]
+    finally:
+        gate.set()
+        video.close()

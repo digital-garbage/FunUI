@@ -62,10 +62,11 @@ class LiveVideo:
         else:
             cmd = [server.ffmpeg_path(), "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
                    "-r", str(self.fps), "-i", "-", *self.video_args, "-an", "-f", "mov", str(target)]
-        pictures = pictures.detach().cpu()
+        pictures = (pictures.detach().clamp(0, 1) * 255.0).round_().to(torch.uint8).cpu()    # a quarter of the host memory of the floats while it waits
+        self._backlog()
 
         def encode():
-            data = (pictures.clamp(0, 1) * 255.0).round_().to(torch.uint8).contiguous().numpy().tobytes()
+            data = pictures.contiguous().numpy().tobytes()
             done = subprocess.run(cmd, input=data, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, preexec_fn=_gently)
             if done.returncode != 0 or not target.is_file():
                 raise ValueError("ffmpeg could not encode a part of the growing video: " + done.stderr.decode(errors="replace")[-400:])
@@ -96,6 +97,14 @@ class LiveVideo:
         data = out.read_bytes()
         out.unlink(missing_ok=True)
         return data
+
+    BACKLOG = 2                           # segments that may wait for the encoder: past that, the run waits, so host memory stays bounded
+
+    def _backlog(self) -> None:
+        """Waits for the oldest encodes while more than BACKLOG are still queued: chunks made faster than they encode must not pile up
+        their pictures in host memory (a long chunk is gigabytes)."""
+        while sum(1 for f in self.pending if not f.done()) >= self.BACKLOG:
+            next(f for f in self.pending if not f.done()).result()
 
     def send_later(self, send) -> None:
         """The segments added so far go out as one part, by the encoder's own thread once they are encoded: the run goes on with the next
