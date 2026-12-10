@@ -2,11 +2,18 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { setupDom, teardownDom } from "../../composer/tests/_dom.js";
 
-let warn;
-test.before(async () => { setupDom(); warn = (await import("./warn.js")).default; });
+let warn, reset;
+test.before(async () => { setupDom(); warn = (await import("./warn.js")).default; reset = (await import("../../composer/elements/notice.js"))._resetNotices; });
 test.after(() => teardownDom());
+test.beforeEach(() => reset());
 
-const chip = (host) => [...host.querySelectorAll("button")].find((b) => /No Taste key/.test(b.textContent));
+// A warning is an entry of the corner card: shown while it is in the document (hidden = not there), its sentence, its action button.
+const chipFor = (re) => {
+  const entry = () => [...document.querySelectorAll(".cx-notice")].find((n) => re.test(n.querySelector(".cx-notice-title").textContent));
+  return { get hidden() { return !entry(); }, get title() { const e = entry(); return e ? e.querySelector(".cx-notice-text").textContent : ""; }, click() { entry().querySelector(".cx-notice-actions button").click(); } };
+};
+
+const chip = () => chipFor(/No Taste key/);
 
 test("the No Taste key chip shows only while a learning feature is on and the key is empty", () => {
   const taste = { id: "taste" };
@@ -15,11 +22,11 @@ test("the No Taste key chip shows only while a learning feature is on and the ke
     useful: (m) => m === taste && learning, currentValues: () => values, subscribe: (fn) => { listener = fn; return () => {}; } };
   const host = document.createElement("div");
   warn.setup({ host, app: { pipeline } });
-  assert.equal(chip(host).hidden, false, "learning on, no key: said");
+  assert.equal(chip().hidden, false, "learning on, no key: said");
   values = { taste: { key: "  portraits " } }; listener();
-  assert.equal(chip(host).hidden, true, "a key is set");
+  assert.equal(chip().hidden, true, "a key is set");
   values = { taste: { key: "" } }; learning = false; listener();
-  assert.equal(chip(host).hidden, true, "nothing learns, so a missing key changes nothing");
+  assert.equal(chip().hidden, true, "nothing learns, so a missing key changes nothing");
 });
 
 test("the two-sparse-attentions chip shows only when SLA and a native sparse node are both in the pipeline", () => {
@@ -29,7 +36,7 @@ test("the two-sparse-attentions chip shows only when SLA and a native sparse nod
     currentValues: () => ({}), subscribe: (fn) => { listener = fn; return () => {}; } };
   const host = document.createElement("div");
   warn.setup({ host, app: { pipeline } });
-  const twice = () => [...host.querySelectorAll("button")].find((b) => /Two sparse attentions/.test(b.textContent));
+  const twice = () => chipFor(/Two sparse attentions/);
   assert.equal(twice().hidden, false, "both present: said");
   slots = [{ id: "loader", node: "FunUILoader", inputs: { sla: false } }, { id: "sa", node: "BlockSparseAttention", inputs: {} }];
   listener();
@@ -39,7 +46,7 @@ test("the two-sparse-attentions chip shows only when SLA and a native sparse nod
 test("the slow-torch chip shows the server's sentence when this build runs int8 slowly, and stays hidden otherwise", async () => {
   const pipeline = { slots: () => [], allOff: () => false, modulesById: () => ({}), activeModules: () => [], useful: () => false,
     currentValues: () => ({}), subscribe: () => () => {} };
-  const slowChip = (host) => [...host.querySelectorAll("button")].find((b) => /Slow torch/.test(b.textContent));
+  const slowChip = (host) => chipFor(/Slow torch/);
   const tick = () => new Promise((r) => setTimeout(r, 0));
   let host = document.createElement("div");
   warn.setup({ host, app: { pipeline, api: { torchBuild: async () => ({ slow_int8: "torch is built for CUDA 12.8: reinstall" }) } } });
@@ -47,15 +54,18 @@ test("the slow-torch chip shows the server's sentence when this build runs int8 
   assert.equal(slowChip(host).hidden, false);
   assert.match(slowChip(host).title, /CUDA 12\.8/);
   let asked = null;
+  reset();
   host = document.createElement("div");
   warn.setup({ host, app: { pipeline, maintenance: { cuda13: (why) => { asked = why; } }, api: { torchBuild: async () => ({ slow_int8: "torch is built for CUDA 12.8: reinstall" }) } } });
   await tick();
   slowChip(host).click();
   assert.match(asked, /CUDA 12\.8/, "the chip offers the switch, with the reason");
+  reset();
   host = document.createElement("div");
   warn.setup({ host, app: { pipeline, api: { torchBuild: async () => ({ slow_int8: null }) } } });
   await tick();
   assert.equal(slowChip(host).hidden, true, "a good build says nothing");
+  reset();
   host = document.createElement("div");
   warn.setup({ host, app: { pipeline, api: { torchBuild: async () => { throw new Error("offline"); } } } });
   await tick();
@@ -70,7 +80,7 @@ test("the slow-torch warning is asked again until the backend answers, not once 
   let calls = 0;
   const host = document.createElement("div");
   const stop = warn.setup({ host, app: { pipeline, api: { torchBuild: async () => { calls += 1; if (calls < 3) throw new Error("backend not up"); return { slow_int8: "torch is built for CUDA 12.8: reinstall" }; } } } });
-  const chip = () => [...host.querySelectorAll("button")].find((b) => /Slow torch/.test(b.textContent));
+  const chip = () => chipFor(/Slow torch/);
   await flush();
   assert.equal(chip().hidden, true);
   t.mock.timers.tick(5000); await flush();
@@ -85,7 +95,7 @@ test("the rougher-camera chip shows only while shot camera is active and the cam
   let active = [cam], listener;
   const pipeline = { slots: () => [], allOff: () => false, modulesById: () => ({ conditioning_shot_camera: cam }), activeModules: () => active,
     useful: () => false, currentValues: () => ({}), subscribe: (fn) => { listener = fn; return () => {}; } };
-  const rough = (host) => [...host.querySelectorAll("button")].find((b) => /Camera targets rougher/.test(b.textContent));
+  const rough = (host) => chipFor(/Camera targets rougher/);
   const tick = () => new Promise((r) => setTimeout(r, 0));
   let state = "available";
   const host = document.createElement("div");
@@ -110,7 +120,7 @@ test("the PTD chip names what else is on, and only while PTD itself is on", () =
     useful: () => true, currentValues: () => values, subscribe: (fn) => { listener = fn; return () => {}; } };
   const host = document.createElement("div");
   warn.setup({ host, app: { pipeline } });
-  const chipOf = () => [...host.querySelectorAll("button")].find((b) => /PTD with other/.test(b.textContent));
+  const chipOf = () => chipFor(/PTD with other/);
   assert.equal(chipOf().hidden, false);
   assert.match(chipOf().title, /SLA attention, Sharpness/);
   values = { few_step: { enabled: true, mode: "ptd" }, sharpness: { enabled: false } }; slots = []; listener();
@@ -129,7 +139,7 @@ test("an unreadable card is asked about again, and the chip shows once the build
   let calls = 0;
   const host = document.createElement("div");
   const stop = warn.setup({ host, app: { pipeline, api: { torchBuild: async () => { calls += 1; return calls < 2 ? { slow_int8: null, unread: true } : { slow_int8: "torch is built for CUDA 12.8", unread: false }; } } } });
-  const chip = () => [...host.querySelectorAll("button")].find((b) => /Slow torch/.test(b.textContent));
+  const chip = () => chipFor(/Slow torch/);
   await flush();
   assert.equal(chip().hidden, true);
   t.mock.timers.tick(5000); await flush();
@@ -145,7 +155,7 @@ test("the mixed chip shows only while Few-step and Two stages are both on", () =
     useful: () => true, currentValues: () => values, subscribe: (fn) => { listener = fn; return () => {}; } };
   const host = document.createElement("div");
   warn.setup({ host, app: { pipeline, api: {} } });
-  const mixed = () => [...host.querySelectorAll("button")].find((b) => /Few-step with Two stages/.test(b.textContent));
+  const mixed = () => chipFor(/Few-step with Two stages/);
   assert.equal(mixed().hidden, false);
   values = { few_step: { enabled: true }, two_stage: { enabled: false } }; listener();
   assert.equal(mixed().hidden, true);
@@ -157,7 +167,7 @@ test("the other-code chip shows the backend's sentence while it lags, and a clic
   const host = document.createElement("div");
   const off = warn.setup({ host, app: { pipeline, api: { gitBackend: async () => lag }, maintenance: { alignBackend: (say) => { asked = say; } } } });
   await new Promise((r) => setTimeout(r, 0));
-  const other = [...host.querySelectorAll("button")].find((b) => /Backend on other code/.test(b.textContent));
+  const other = chipFor(/Backend on other code/);
   assert.equal(other.hidden, false);
   assert.equal(other.title, lag.say);
   other.click();

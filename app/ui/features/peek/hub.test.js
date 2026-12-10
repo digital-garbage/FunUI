@@ -6,20 +6,19 @@ let peek;
 test.before(async () => { setupDom(); globalThis.localStorage = window.localStorage; peek = (await import("./index.js")).default; });
 test.after(() => { delete globalThis.localStorage; teardownDom(); });
 
-test("the button turns the frame's auto-hide on and off, remembers it, and switches it off when removed", () => {
+test("the Timeline menu choice turns the frame's auto-hide on and off, remembers it, and switches it off when removed", () => {
   localStorage.clear();
   const calls = [], app = { peek: { set: (on) => calls.push(on) } };
-  const host = document.createElement("div");
-  const off = peek.setup({ host, app });
-  const button = host.querySelector("button");
+  const off = peek.setup({ host: document.createElement("div"), app });
   assert.deepEqual(calls, [false]);
-  button.click();
+  assert.equal(app.timelineAuto.on(), false);
+  app.timelineAuto.toggle();
   assert.deepEqual(calls, [false, true]);
   assert.equal(localStorage.getItem("funui_timeline_peek"), "1");
-  assert.equal(button.getAttribute("aria-pressed"), "true");
-  button.click();
+  assert.equal(app.timelineAuto.on(), true);
+  app.timelineAuto.toggle();
   assert.equal(localStorage.getItem("funui_timeline_peek"), null);
   off();
   assert.equal(calls.at(-1), false);
-  assert.equal(host.children.length, 0);
+  assert.equal(app.timelineAuto, undefined);
 });

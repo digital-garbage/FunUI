@@ -1,4 +1,5 @@
 // The Scene tab: this clip's prompt, where it starts from, how long it runs.
+import { fold } from "./fold.js";
 import { composer as c } from "../../composer/composer.js";
 import { namesOf, pick } from "./mediapick.js";
 import { effFrames, effFps, genUnitId, isSubclip, seconds, snapFrames } from "../../shell/scenes.js";
@@ -15,8 +16,7 @@ const mediaField = (app, p, sc, { label, hint, key, multiple, kinds, empty }) =>
   const set = (next) => p.setScene(sc.id, key, multiple ? next : next[0] || null);
   return c.field.default({ label, hint, control: c.toolbar.default({
     items: [c.text.sm({ text: ids.length ? `◇  ${namesOf(ids, app.api, () => app.say("bin")).join(", ")}` : `◇  ${empty}` })],
-    trailing: [c.button.sm({ label: "Browse", tone: "ghost", onClick: async () => { const got = await pick(app.api, { title: label, kinds, multiple, current: ids }); if (got) set(got); } }),
-      c.button.sm({ label: "✕", tone: "ghost", disabled: !ids.length, title: "Clear", onClick: () => set([]) })] }) });
+    trailing: [c.button.sm({ label: "Select", tone: "ghost", onClick: async () => { const got = await pick(app.api, { title: label, kinds, multiple, current: ids }); if (got) set(got); } })] }) });
 };
 
 /** A number-or-mode pair: "Project default / Timeline trim / Custom", and the number only when Custom. */
@@ -35,8 +35,9 @@ function drift(sc, open) {
   return c.hint.default({ text: Math.abs(shown - plan) > 0.05 ? `Rendered ≈ ${shown.toFixed(2)}s · plan ${plan.toFixed(2)}s — Regenerate to apply` : `Duration ≈ ${plan.toFixed(2)}s · trim on the timeline` });
 }
 
-/** A group of fields on one rounded card. */
-export const card = (...children) => c.card.default({ children: children.flat().filter(Boolean) });
+/** A group of fields on one inset card, with its title above when it has one. */
+export const card = (...children) => c.inset.group({ rows: children.flat().filter(Boolean) });
+export const group = (label, ...children) => c.inset.group({ label, rows: children.flat().filter(Boolean) });
 
 export function sceneRows(p, app) {
   const sc = p.selected, open = p.project, slots = app.pipeline && (app.pipeline.view || app.pipeline.slots)();
@@ -45,27 +46,24 @@ export function sceneRows(p, app) {
   return [
     ...(sc.removed_from_plan ? [c.banner.info({ text: "Removed from plan — its generated clip stays on the timeline.", action: { label: "Restore to plan", onClick: () => p.edit((pr) => restoreToPlan(pr, sc.id)) } })] : []),
     ...(cuts ? [c.hint.default({ text: "This scene has editorial cuts — Generate regens the whole uncut scene." })] : []),
-    ...(isSubclip(sc) ? [c.hint.default({ text: "This is a cut: its prompt and source belong to the first part." })] : [card(
-      c.field.default({ label: "Prompt", control: c.textarea.md({ label: "Prompt", value: sc.text || "", rows: 4, onInput: (v) => p.setText(sc.id, v) }) }),
+    ...(isSubclip(sc) ? [c.hint.default({ text: "This is a cut: its prompt and source belong to the first part." })] : [group("Prompt",
+      c.textarea.md({ label: "Prompt", value: sc.text || "", rows: 4, onInput: (v) => p.setText(sc.id, v) }),
       c.toggle.default({ label: "Own prefix", hint: "Put this text in front of this scene's prompt instead of the project's anchor. Empty: no prefix for this scene.", checked: typeof sc.anchor === "string", onChange: (v) => p.setScene(sc.id, "anchor", v ? (open.anchor || "") : null) }),
       ...(typeof sc.anchor === "string" ? [c.textarea.md({ label: "Prefix of this scene", value: sc.anchor, rows: 2, onInput: (v) => p.setScene(sc.id, "anchor", v) })] : []))]),
-    c.label.section({ text: "Pictures" }),
-    card(mediaField(app, p, sc, { label: "Aspect ratio source", hint: "The scene's picture. Its shape sets the aspect ratio; the project's Width and Height set the size.",
-      key: "source_image", multiple: false, kinds: ["image", "video"], empty: "— choose aspect ratio source —" }),
+    fold("scene-pictures", "Pictures", [mediaField(app, p, sc, { label: "Aspect ratio source", hint: "The scene's picture. Its shape sets the aspect ratio; the project's Width and Height set the size.",
+      key: "source_image", multiple: false, kinds: ["image", "video"], empty: "none" }),
     ...(hasRole(slots, "assets.first_frame") ? [mediaField(app, p, sc, { label: "First frame", hint: "The clip starts with this picture (image to video). Empty: made from the prompt alone.",
-      key: "first_frame", multiple: false, kinds: ["image"], empty: "— choose first frame —" })] : []),
+      key: "first_frame", multiple: false, kinds: ["image"], empty: "none" })] : []),
     ...(hasRole(slots, "assets.last_frame") ? [mediaField(app, p, sc, { label: "Last frame", hint: "The clip ends on this picture. Empty: the end is free.",
-      key: "last_frame", multiple: false, kinds: ["image"], empty: "— choose last frame —" })] : []),
-    mediaField(app, p, sc, { label: "References", key: "references", multiple: true, kinds: ["image", "video", "audio"], empty: "+ Add reference" })),
-    ...(offersLength(slots) ? [c.label.section({ text: "Length" }),
-      card(c.field.row({ fields: [
+      key: "last_frame", multiple: false, kinds: ["image"], empty: "none" })] : []),
+    mediaField(app, p, sc, { label: "References", key: "references", multiple: true, kinds: ["image", "video", "audio"], empty: "none" })],
+      [sc.source_image, sc.first_frame, sc.last_frame].filter(Boolean).length + (sc.references || []).length ? `${[sc.source_image, sc.first_frame, sc.last_frame].filter(Boolean).length + (sc.references || []).length} set` : "none", true),
+    ...(offersLength(slots) ? [fold("scene-length", "Length", [c.field.row({ fields: [
         lengthField(p, sc, "Frames", "frames_mode", "frames", effFrames(sc, open), gridOf(slots)),
         lengthField(p, sc, "FPS", "fps_mode", "fps", effFps(sc, open)),
       ] }),
-      drift(sc, open),
-      c.button.md({ label: "Generate this scene", tone: "primary", onClick: () => app.say("generate.scene") }))] : [
-      card(c.button.md({ label: "Generate this scene", tone: "primary", onClick: () => app.say("generate.scene") }))]),
-    card(c.checkboxRow.default({ label: "Exclude from full generation", hint: "Generate leaves this scene out.", checked: Boolean(sc.excluded), onChange: (v) => p.setScene(sc.id, "excluded", v) })),
+      drift(sc, open)], `${(effFrames(sc, open) / effFps(sc, open)).toFixed(1)} s`)] : []),
+    group("", c.checkboxRow.default({ label: "Exclude from full generation", hint: "Generate leaves this scene out.", checked: Boolean(sc.excluded), onChange: (v) => p.setScene(sc.id, "excluded", v) })),
     c.banner.info({ text: "Made with the project's pipeline and Engine settings", action: { label: "Engine settings →", onClick: () => app.openSettings && app.openSettings("engine") } }),
   ];
 }
