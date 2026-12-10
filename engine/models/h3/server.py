@@ -553,18 +553,23 @@ class H3:
             win = now["win"]
             layout = info.get("layout")
             sizes = None if layout is None else (layout.signature[1], layout.signature[2] // 2, layout.signature[3] // 2)
-            if layout is None or W.covers(win, sizes):
+            if layout is None or W.covers(win, sizes) or now.get("broken"):
                 return inner(q, k, v, info) if inner is not None else torch.nn.functional.scaled_dot_product_attention(q, k, v)
-            return W.attend(q, k, v, layout, win)
+            try:
+                return W.attend(q, k, v, layout, win)
+            except Exception as exc:                          # noqa: BLE001 -- a kernel this card or build cannot run costs the window, not the run
+                now["broken"] = f"{type(exc).__name__}: {str(exc)[:200]}"
+                if note:
+                    note(f"the attention window could not run ({now['broken']}); the rest of this run uses the usual attention")
+                return inner(q, k, v, info) if inner is not None else torch.nn.functional.scaled_dot_product_attention(q, k, v)
 
         def on_call(sigma):
             now["win"] = stages.window(sigma, now["grid"], full, lowest)
             if now["win"] is not None:
                 now["seen"].setdefault(now["grid"], set()).add(now["win"])
 
-        extra_w = dict(extra)
         if stages.windowed:
-            extra_w["attend"] = attend
+            extra["attend"] = attend                          # the stage's model calls read `extra`: the window wraps whatever attention there was
 
         def stage_to(n):
             if run_hooks is not None:
@@ -612,6 +617,10 @@ class H3:
                     x = run_stage(shp, x, sig, wrap_stepper(stepper), step_hooks, use, on_call=on_call)
         finally:
             stage_to(None)
+            if inner is None:
+                extra.pop("attend", None)
+            else:
+                extra["attend"] = inner
         if note:
             if handed:
                 note("spectral hand-overs: " + "; ".join(handed))

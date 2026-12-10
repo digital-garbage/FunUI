@@ -149,6 +149,7 @@ class FakeDenoiser:
 
     def __call__(self, xv, xa, sigma, text, payload, attend=None, **kw):
         self.calls.append((tuple(xv.shape[2:]), sigma, payload.get("full_t")))
+        self.attends = getattr(self, "attends", []) + [attend]
         return [torch.zeros_like(xv), torch.zeros_like(xa)]
 
 
@@ -175,6 +176,7 @@ def test_h3_runs_a_grid_per_step_and_ends_at_the_full_size():
     grew = [i for i in range(1, len(grids)) if grids[i] != grids[i - 1]]
     assert grew and all(sigmas[i] > float(sig[i]) for i in grew)                  # a hand-over raises the time to the aligned one
     assert any("spectral hand-overs" in n for n in notes) and any("Coarse-to-Sparse, delta" in n for n in notes)
+    assert all(a is not None for a in m.denoiser.attends)                         # the window reaches the model's calls
 
 
 def test_classic_two_stages_with_the_spectral_hand_over_starts_at_the_aligned_time():
