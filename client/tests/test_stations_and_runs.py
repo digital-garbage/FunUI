@@ -689,12 +689,48 @@ def test_a_download_cut_short_asks_again_and_keeps_what_it_has(tmp_path, monkeyp
         calls.append(headers["Range"])
         if len(calls) in (2, 3):
             raise connection.ServerError(0, "The connection broke during the answer (IncompleteRead).")
-        start = int(headers["Range"].split("=")[1].split("-")[0])
-        piece = data[start:start + 3000]
+        start, end = (int(x) for x in headers["Range"].split("=")[1].split("-"))
+        piece = data[start:end + 1]
         return 206, {"Content-Range": f"bytes {start}-{start + len(piece) - 1}/{len(data)}"}, piece
     monkeypatch.setattr(conn, "_request", fake)
     out = conn.download(sha, tmp_path / "out.bin")
-    assert out.read_bytes() == data and calls[1] == calls[2] == "bytes=3000-5999"
+    assert out.read_bytes() == data and calls[0] == "bytes=0-2999" and len(calls) == 1 + 4 + 2   # four pieces at once; the two broken asks were asked again
+
+
+def test_a_download_comes_over_several_requests_at_once_and_a_lost_piece_resumes_without_a_gap(tmp_path, monkeypatch):
+    import hashlib
+    import threading
+    from client import connection
+    monkeypatch.setattr(connection.time, "sleep", lambda _s: None)
+    data = bytes(range(256)) * 400
+    sha = hashlib.sha256(data).hexdigest()
+    conn = connection.Connection("http://x")
+    conn.chunk = 10_000
+    live, peak, lock, broken = [0], [0], threading.Lock(), {"on": True}
+
+    def fake(method, path, body=None, headers=None, timeout=0):
+        a, b = (int(x) for x in headers["Range"].split("=")[1].split("-"))
+        with lock:
+            live[0] += 1
+            peak[0] = max(peak[0], live[0])
+        try:
+            threading.Event().wait(0.01)
+            if broken["on"] and a >= 60_000:
+                raise connection.ServerError(500, "gone")
+            piece = data[a:b + 1]
+            return 206, {"Content-Range": f"bytes {a}-{a + len(piece) - 1}/{len(data)}"}, piece
+        finally:
+            with lock:
+                live[0] -= 1
+    monkeypatch.setattr(conn, "_request", fake)
+    import pytest
+    with pytest.raises(connection.ServerError):
+        conn.download(sha, tmp_path / "out.bin")
+    part = tmp_path / f".{sha[:16]}.part"
+    assert part.read_bytes() == data[:part.stat().st_size] and part.stat().st_size <= 60_000     # no gap kept
+    broken["on"] = False
+    out = conn.download(sha, tmp_path / "out.bin")
+    assert out.read_bytes() == data and peak[0] > 1 and conn.last_download["bytes"] == len(data)
 
 
 def test_a_surprise_in_bringing_a_result_back_does_not_stop_the_follower(tmp_path, monkeypatch):
