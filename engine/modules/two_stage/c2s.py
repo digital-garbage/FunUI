@@ -233,17 +233,24 @@ def _dct_matrix(n: int, device, dtype=torch.float64) -> torch.Tensor:
     return m
 
 
+def _along(x: torch.Tensor, m: torch.Tensor, dim: int) -> torch.Tensor:
+    """x with the matrix m [out, in] applied along one dim (one axis at a time: never a table of all three at once)."""
+    return torch.movedim(torch.tensordot(x, m, dims=([dim], [1])), -1, dim)
+
+
 def dct3(x: torch.Tensor) -> torch.Tensor:
     """Orthonormal DCT over the last three dims (time, height, width)."""
-    t, h, w = x.shape[-3:]
-    dt, dh, dw = (_dct_matrix(n, x.device) for n in (t, h, w))
-    return torch.einsum("at,bh,cw,...thw->...abc", dt, dh, dw, x.double())
+    x = x.double()
+    for dim in (-3, -2, -1):
+        x = _along(x, _dct_matrix(x.shape[dim], x.device), x.dim() + dim)
+    return x
 
 
 def idct3(c: torch.Tensor) -> torch.Tensor:
-    t, h, w = c.shape[-3:]
-    dt, dh, dw = (_dct_matrix(n, c.device) for n in (t, h, w))
-    return torch.einsum("at,bh,cw,...abc->...thw", dt, dh, dw, c.double())
+    c = c.double()
+    for dim in (-3, -2, -1):
+        c = _along(c, _dct_matrix(c.shape[dim], c.device).T, c.dim() + dim)
+    return c
 
 
 def aligned_time(t: float, r: float) -> float:
