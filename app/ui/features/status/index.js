@@ -1,4 +1,4 @@
-// The chips at the far end of the menubar: whether the project is saved, and the backend. While a backend is connected the chip shows its live load (CPU, RAM, GPU, VRAM; the name of the backend is in its tooltip); otherwise it says what is wrong: finding, no backend.
+// The chips in the thin strip under the menubar: whether the project is saved, and the backend. While a backend is connected the chip shows its live load (CPU, RAM, GPU, VRAM; the name of the backend is in its tooltip); otherwise it says what is wrong: finding, no backend.
 import { composer as c } from "../../composer/composer.js";
 import { inPlace } from "../../shell/place.js";
 import { describe } from "../stats/index.js";
@@ -7,7 +7,7 @@ const LABEL = { running: "Backend here", started: "Backend here", remote: "Remot
 
 export default {
   id: "status",
-  mount: "menubar.right",
+  mount: "menubar.strip",
   needs: ["project", "api"],
   setup({ host, app }) {
     const put = inPlace(host);
