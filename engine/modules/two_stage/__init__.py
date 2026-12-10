@@ -59,10 +59,11 @@ SETTINGS = {
     "c2s_frames_size": {"type": "float", "default": 0.5, "min": 0.25, "max": 1.0, "step": 0.05, "ui": "slider", "label": "Fewest frames",
                         "hint": "The smallest share of the latent frames a step may use. C2S used 0.5.",
                         "when": {"enabled": True, "finish_by": "c2s", "c2s_frames": True}},
-    "c2s_window": {"type": "bool", "default": True, "label": "Shrinking attention window",
+    "c2s_window": {"type": "bool", "default": False, "label": "Shrinking attention window",
                    "hint": "As the noise falls, each picture token looks only at a window around it, about one wavelength of the finest "
                            "detail settled so far. Text, sound and references are always seen whole. It replaces sparse attention "
-                           "(SLA) on the steps where it is smaller than the picture.", "when": _C2S},
+                           "(SLA) on the steps where it is smaller than the picture. Off by default: on H3 it was slower than SLA and, in a 12-10 test, "
+                           "ruined a wide picture.", "when": _C2S},
     "c2s_eta": {"type": "float", "default": 0.1, "min": 0.01, "max": 0.9, "step": 0.01, "label": "Window threshold (eta)",
                 "hint": "Larger: smaller windows, faster, more local. C2S used 0.1 for WAN 2.2 video.",
                 "when": {"enabled": True, "finish_by": "c2s", "c2s_window": True}},

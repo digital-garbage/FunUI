@@ -25,7 +25,7 @@ class Stages:
         self.lowest = float(s.get("c2s_size", 0.6))
         self.frames = bool(s.get("c2s_frames", False))
         self.lowest_frames = float(s.get("c2s_frames_size", 0.5))
-        self.windowed = bool(s.get("c2s_window", True))
+        self.windowed = bool(s.get("c2s_window", False))
         self.eta = float(s.get("c2s_eta", 0.1))
         self.spec = None
         self.spectral = self.c2s or self.method == "spectral"       # the hand-over: SPEED's spectral noise expansion of the noisy state
@@ -105,9 +105,11 @@ class Stages:
         g = c2s.for_grid(self.spec or c2s.fitted(), full[1], full[2], full[0])
         tok = (grid[0], grid[1] // 2, grid[2] // 2)
         low = (lowest_grid[0], lowest_grid[1] // 2, lowest_grid[2] // 2)
-        side = c2s.window(t, g["A_sp"], g["beta_sp"], self.eta, min(tok[1], tok[2]), min(low[1], low[2]))
+        short = min(tok[1], tok[2])
+        rows = c2s.window(t, g["A_sp"], g["beta_sp"], self.eta, short, low[1], tok[1])
+        cols = c2s.window(t, g["A_sp"], g["beta_sp"], self.eta, short, low[2], tok[2])
         frames = c2s.window(t, g["A_tm"], g["beta_tm"], self.eta, tok[0], low[0]) if tok[0] > 1 else 1
-        return (frames, min(side, tok[1]), min(side, tok[2]))
+        return (frames, rows, cols)
 
     def _steppe_plan(self, sigmas, h, w):
         """The whole schedule at half the width and height (the grid Steppe doubles back, kept even for H3's 2x2 patches); None when only
