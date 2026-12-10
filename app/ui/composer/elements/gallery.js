@@ -69,10 +69,11 @@ function collection({ items = [], empty = EMPTY, selection = [], onActivate, onC
       if (!entry) {
         const cell = cellFor(item, chosen.has(item.id));
         cell.addEventListener("click", () => { if (onActivate) onActivate(item); });
-        if (onContext) {
+        if (item.pinned) cell.classList.add("cx-cell-add");       // an action tile ("＋ add"), pinned first: not a thing, so not draggable or in the context menu
+        if (onContext && !item.pinned) {
           cell.addEventListener("contextmenu", (e) => { e.preventDefault(); onContext(item, e); });
         }
-        if (drag) {       // { type, data(item) }: a tile that can be dropped elsewhere
+        if (drag && !item.pinned) {       // { type, data(item) }: a tile that can be dropped elsewhere
           cell.draggable = true;
           cell.addEventListener("dragstart", (e) => { e.dataTransfer.setData(drag.type, JSON.stringify(drag.data(item))); e.dataTransfer.effectAllowed = "copy"; });
         }

@@ -131,7 +131,7 @@ export default {
         await gone([it.id]);
       },
     };
-    const props = { id: "media", items: [], empty: "No media yet. Drop images or clips here.", onActivate: (it) => (selecting ? toggle(it.id) : peek(it)), onContext: context, drag: { type: MEDIA_DRAG, data: (it) => ({ id: it.id, kind: (items.find((m) => m.id === it.id) || {}).kind }) } };
+    const props = { id: "media", items: [], empty: "No media yet. Drop images or clips here.", onActivate: (it) => (it.pinned ? drop.pick() : selecting ? toggle(it.id) : peek(it)), onContext: context, drag: { type: MEDIA_DRAG, data: (it) => ({ id: it.id, kind: (items.find((m) => m.id === it.id) || {}).kind }) } };
     const galleries = { adaptive: c.gallery.adaptive(props), list: c.gallery.list(props), icons: c.gallery.icons(props) };
     const shelf = c.region.stack({ gap: "none", children: [galleries.adaptive] });
     const note = c.text.sm({ text: "" });
@@ -165,8 +165,9 @@ export default {
     const syncBtn = c.button.sm({ label: "Sync", tone: "ghost", title: "Send every file the backend does not have, and look again at what could not be sent", disabled: true,
       onClick: async () => { syncBtn.setDisabled(true); syncBtn.setLabel("Syncing…"); try { await api.mediaSyncRun(); } catch (err) { tell(err.message); } await where(); draw(true); } });
     const clearRefs = c.button.sm({ label: "Clear references", tone: "ghost", title: "Stop using every reference picture in every scene (pinned ones stay)", onClick: () => p.edit(clearReferences) });
-    const bar = c.region.stack({ gap: "sm", sticky: true, children: [c.toolbar.default({ items: [c.text.sm({ text: "Media" })], trailing: [syncBtn, clearRefs, selectBtn, bulk] }), drop, note, sending, c.toolbar.default({ items: [filter], trailing: [looks] })] });
+    const bar = c.region.stack({ gap: "sm", sticky: true, children: [c.toolbar.default({ items: [c.text.sm({ text: "Media" })], trailing: [syncBtn, clearRefs, selectBtn, bulk] }), note, sending, c.toolbar.default({ items: [filter], trailing: [looks] })] });
     host.append(bar.node, shelf.node);
+    drop.node.hidden = true; host.append(drop.node);           // only its file chooser and drop handling are used: the "＋ Add files" tile in the bin opens the chooser
     drop.dropOn(shelf.node);          // dropped files are taken anywhere on the bin, not only on the small card
 
     let drawn = "";
@@ -199,7 +200,7 @@ export default {
       // what the selected scene uses is marked on its tile, so a reference can be told from the rest
       const flags = (m) => [sc && sc.source_image === m.id ? { text: "◐", title: "The selected scene's aspect ratio source" } : null,
         refs.includes(m.id) ? { text: `${plan.pins[m.id] ? "📌" : ""}R${ordinal(m.id)}`, title: `${m.kind === "image" ? "Reference" : m.kind[0].toUpperCase() + m.kind.slice(1) + " reference"} ${ordinal(m.id)} for the selected scene${plan.pins[m.id] ? ", pinned to every scene" : ""}` } : null].filter(Boolean);
-      g.setItems(shown.map((m) => ({ id: m.id, label: m.name, thumb: m.kind === "audio" ? undefined : `${base(m.id)}/thumb`, badge: m.kind, flags: flags(m), strip: strips[m.filename] })));
+      g.setItems([{ id: "__add__", label: "Add files", icon: "＋", pinned: true }, ...shown.map((m) => ({ id: m.id, label: m.name, thumb: m.kind === "audio" ? undefined : `${base(m.id)}/thumb`, badge: m.kind, flags: flags(m), strip: strips[m.filename] }))]);
       g.setValue(selecting ? [...chosen] : sc ? [sc.source_image, ...refs].filter(Boolean) : []);
       selectBtn.setLabel(selecting ? "Done" : "Select");
       bulk.node.hidden = !selecting;

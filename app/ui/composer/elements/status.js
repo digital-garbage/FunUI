@@ -133,7 +133,7 @@ define("dropzone", "tile", ({ label, accept, onFiles, multiple = true } = {}) =>
     target.addEventListener("drop", (e) => emit(e.dataTransfer && e.dataTransfer.files));
   };
   over(node);
-  return { node, dropOn: over, destroy: () => node.remove() };
+  return { node, dropOn: over, pick: () => input.click(), destroy: () => node.remove() };
 });
 
 for (const shape of ["line", "block", "grid"]) {

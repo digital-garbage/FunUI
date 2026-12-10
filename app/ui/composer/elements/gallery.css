@@ -172,3 +172,9 @@
 .cx-strip-local { background: var(--bin-here); }
 .cx-strip-both { background: linear-gradient(90deg, var(--bin-here), var(--bin-server)); }
 .cx-strip-server { background: var(--bin-server); }
+
+/* an action tile ("＋ add") sits in the grid like a picture, with a dashed edge instead of a photo */
+.cx-cell-add .cx-cell-thumb { border: var(--bw) dashed var(--line); background: var(--elev-1); }
+.cx-cell-add .cx-cell-glyph { font-size: var(--fs-d3); color: var(--muted); }
+.cx-cell-add:hover .cx-cell-thumb { border-color: var(--accent); background: var(--accent-soft); }
+.cx-cell-add:hover .cx-cell-glyph { color: var(--text); }
