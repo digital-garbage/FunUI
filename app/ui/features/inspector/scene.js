@@ -14,8 +14,10 @@ const MODES = [{ value: "project", label: "Project default" }, { value: "timelin
 const mediaField = (app, p, sc, { label, hint, key, multiple, kinds, empty }) => {
   const ids = multiple ? sc[key] || [] : sc[key] ? [sc[key]] : [];
   const set = (next) => p.setScene(sc.id, key, multiple ? next : next[0] || null);
+  const full = ids.length ? namesOf(ids, app.api, () => app.say("bin")).join(", ") : empty, shownNames = c.text.sm({ text: `◇  ${full}` });
+  shownNames.node.title = full;
   return c.field.default({ label, hint, control: c.toolbar.default({
-    items: [c.text.sm({ text: ids.length ? `◇  ${namesOf(ids, app.api, () => app.say("bin")).join(", ")}` : `◇  ${empty}` })],
+    items: [shownNames],
     trailing: [c.button.sm({ label: "Select", tone: "ghost", onClick: async () => { const got = await pick(app.api, { title: label, kinds, multiple, current: ids }); if (got) set(got); } })] }) });
 };
 
