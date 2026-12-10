@@ -15,21 +15,35 @@ class Stages:
         self.size, self.steps = float(s.get("size", 0.7)), int(s.get("steps", 2))
         self.refine, self.finish = int(s.get("refine_steps", 3)), bool(s.get("finish_first", False))
         self.back_up, self.start = float(s.get("back_up", 0.5)), float(s.get("start_sigma", 0.0))
-        self.method = s.get("resize") if s.get("resize") in R.METHODS else "bicubic"
+        self.method = s.get("resize") if s.get("resize") in R.METHODS + ("spectral",) else "bicubic"
         self.sampler2, self.scheduler2 = s.get("sampler2") or "", s.get("scheduler2") or ""
         self.note, self.upscaler, self.use = note, upscaler, use
         self.values = {}                      # the run's shared values: Few-step marks itself there, and the first and second stage then share its steps
         self.shrink_refs = bool(s.get("shrink_references", True)) or steppe is not None      # the whole Steppe run is small: its pictures are too
+        self.c2s = s.get("finish_by") == "c2s"           # Coarse-to-Sparse: a grid for every step from the model's spectrum, and a shrinking attention window
+        self.delta = float(s.get("c2s_delta", 0.005))
+        self.lowest = float(s.get("c2s_size", 0.6))
+        self.frames = bool(s.get("c2s_frames", False))
+        self.lowest_frames = float(s.get("c2s_frames_size", 0.5))
+        self.windowed = bool(s.get("c2s_window", False))
+        self.eta = float(s.get("c2s_eta", 0.1))
+        self.spec = None
+        self.spectral = self.c2s or self.method == "spectral"       # the hand-over: SPEED's spectral noise expansion of the noisy state
 
     def small_ratio(self, h, w) -> float:
         """How much smaller (per side) the first stage's picture is than the full one: 1.0 when the run is not staged."""
+        if self.c2s:
+            return self.lowest
         grid = R.small_grid(h, w, self.size)
         return 1.0 if grid == (h, w) else grid[0] / h
 
-    def plan(self, sigmas, h, w, sampling=None):
-        """-> {first, second, cut, grid} or a sentence saying why the run is not staged."""
+    def plan(self, sigmas, h, w, sampling=None, frames=None):
+        """-> {first, second, cut, grid} or a sentence saying why the run is not staged. Coarse-to-Sparse: {c2s, grids (latent t, h, w
+        per step), sigmas, grid (the first step's h, w)}."""
         if self.steppe is not None:
             return self._steppe_plan(sigmas, h, w)
+        if self.c2s:
+            return self._c2s_plan(sigmas, h, w, frames)
         follows = bool(self.values.get("few_step"))
         if follows:
             # Few-step brought its own few steps: they are split between the stages in the ratio set here, not stretched to this module's own counts.
@@ -67,6 +81,35 @@ class Stages:
             else:
                 second = got
         return {"first": first, "second": second, "cut": cut, "grid": grid}
+
+    def _c2s_plan(self, sigmas, h, w, frames):
+        from . import c2s
+        t = int(frames or 1)
+        self.spec = c2s.fitted()
+        grids = c2s.plan(sigmas, h, w, t, self.spec, self.delta, self.lowest, self.lowest_frames, self.frames)
+        source = (f"H3's own spectrum from {self.spec['runs']} finished video(s)" if self.spec.get("runs")
+                  else "WAN 2.2's spectrum (C2S's table) until H3 has finished a video to measure")
+        self.note(f"Coarse-to-Sparse, delta {self.delta:g}, {source} (space A {self.spec['A_sp']:.3g}, beta {self.spec['beta_sp']:.2f}; "
+                  f"time A {self.spec['A_tm']:.3g}, beta {self.spec['beta_tm']:.2f}): latent grid per step "
+                  + ", ".join(f"{a}x{b}x{c}" for a, b, c in grids))
+        if all(g == (t, h, w) for g in grids) and not self.windowed:
+            return "every step is at the full size with this delta, and the attention window is off"
+        return {"c2s": True, "grids": grids, "sigmas": sigmas, "grid": grids[0][1:], "first_t": grids[0][0]}
+
+    def window(self, t: float, grid, full, lowest_grid):
+        """C2S's attention window at noise level t on the latent grid (t, h, w) -> (frames, rows, columns) in tokens, or None when the
+        window is off. Each axis: one period of the highest eta-resolved frequency, never smaller than the grid at the lowest scale."""
+        if not self.windowed:
+            return None
+        from . import c2s
+        g = c2s.for_grid(self.spec or c2s.fitted(), full[1], full[2], full[0])
+        tok = (grid[0], grid[1] // 2, grid[2] // 2)
+        low = (lowest_grid[0], lowest_grid[1] // 2, lowest_grid[2] // 2)
+        short = min(tok[1], tok[2])
+        rows = c2s.window(t, g["A_sp"], g["beta_sp"], self.eta, short, low[1], tok[1])
+        cols = c2s.window(t, g["A_sp"], g["beta_sp"], self.eta, short, low[2], tok[2])
+        frames = c2s.window(t, g["A_tm"], g["beta_tm"], self.eta, tok[0], low[0]) if tok[0] > 1 else 1
+        return (frames, rows, cols)
 
     def _steppe_plan(self, sigmas, h, w):
         """The whole schedule at half the width and height (the grid Steppe doubles back, kept even for H3's 2x2 patches); None when only
@@ -114,7 +157,7 @@ class Stages:
         """The hand-over: the first stage's clean guess at the full grid. The upscaler's learned resize at the ratio
         that gets nearest, then a bicubic trim to the exact grid; without one, the chosen filter."""
         if self.upscaler is None:
-            return R.resize_video(video, h, w, self.method)
+            return R.resize_video(video, h, w, "bicubic" if self.method == "spectral" else self.method)     # spectral only where a noisy state is handed over
         ratio = (h / video.shape[-2] + w / video.shape[-1]) / 2.0
         if ratio <= 1.0:
             return video
@@ -180,6 +223,12 @@ def sample(run) -> None:
         run.note(f"the whole schedule is drawn{' at half the size' if stages.steppe_size else ''}, then Steppe ({steppe[0].info['name'] or 'upscaler'}) makes it {what}; no second sampling")
         return
     run.values["stages"] = stages
+    if stages.c2s:
+        run.note(f"Coarse-to-Sparse: each step's grid comes from the model's spectrum (delta {stages.delta:g}, down to {stages.lowest:.0%} of the size"
+                 + (f" and {stages.lowest_frames:.0%} of the latent frames" if stages.frames else "")
+                 + "), grids grow by the spectral hand-over"
+                 + (f", attention window by eta {stages.eta:g}" if stages.windowed else ", full attention"))
+        return
     how = f"enlarged by {Path(run.ctx.model_file(s['upscaler'])).name}" if upscaler is not None else f"enlarged by {stages.method}"
     run.note(f"{'the whole schedule in ' if stages.finish else 'first '}{stages.steps} step(s) at {stages.size:.0%} of "
              f"the size, then {stages.refine} at the full size, {how}"

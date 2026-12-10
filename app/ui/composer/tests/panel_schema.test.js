@@ -235,3 +235,11 @@ test("a redraw that succeeds destroys the controls it replaced", () => {
   assert.equal(panel.node.querySelector('[aria-label="Only A"]'), null);
   void destroyed;
 });
+
+test("a slider shows as many decimals as its step has", async () => {
+  const { stepDecimals } = await import("../panel.js");
+  assert.equal(stepDecimals(0.0005), 4);
+  assert.equal(stepDecimals(0.05), 2);
+  assert.equal(stepDecimals(1), 2);
+  assert.equal(stepDecimals(1e-7), 7);
+});
