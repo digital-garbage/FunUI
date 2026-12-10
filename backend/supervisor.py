@@ -102,7 +102,9 @@ class Supervisor:
             if code != RESTART_CODE and len(self.starts) > 5:
                 log.error("The worker keeps stopping (code %s). Giving up.", code)
                 break
-            log.info("The worker left with code %s; starting it again.", code)
+            why = {-9: " (ended by the system: most often it ran out of host memory)", -11: " (it crashed inside native code)",
+                   -6: " (it aborted inside native code)"}.get(code, "")
+            log.info("The worker left with code %s%s; starting it again.", code, why)
             await asyncio.sleep(0.5 if code == RESTART_CODE else 2.0)
         self.exiting = True
         asyncio.get_running_loop().call_soon(self.stop_loop)
