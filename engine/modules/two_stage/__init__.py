@@ -88,7 +88,7 @@ SETTINGS = {
                     "label": "Start the full size at noise level",
                     "hint": "The noise level the full-size stage starts from, for a LoRA made to begin there (a refine "
                             "LoRA: 0.6). 0 uses the setting above.", "when": _SAMPLING},
-    "resize": {"type": "enum", "default": "bicubic", "options": [
+    "resize": {"type": "enum", "default": "spectral", "options": [
         {"value": "bicubic", "label": "Bicubic"}, {"value": "mitchell", "label": "Mitchell"},
         {"value": "catmull-rom", "label": "Catmull-Rom"}, {"value": "lanczos", "label": "Lanczos"},
         {"value": "bislerp", "label": "Bislerp"}, {"value": "bilinear", "label": "Bilinear"},

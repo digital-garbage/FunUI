@@ -35,6 +35,17 @@ class LiveVideo:
         self.pending = []                 # segments still being encoded: the encoder runs beside the next chunk's steps
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="funui-live")
 
+    def encode_as(self, encode: dict) -> None:
+        """The codec and quality the save settings ask for, for the segments still to come. Always the CPU encoder: segments joined as
+        they are need the same encoder throughout, and the graphics card's may be missing or busy."""
+        from . import server
+        args = server.video_codec_args(encode.get("codec", "h264"), False, encode.get("quality", "high"))
+        if "libx264" in args and "-bf" not in args:
+            args = [*args, "-bf", "0"]
+        if "libx265" in args and "-bf" not in args:
+            args = [*args, "-bf", "0"]
+        self.video_args = args
+
     def add(self, pictures: torch.Tensor, wav: bytes = b"") -> None:
         """Append frames ([n, H, W, 3], 0..1), with their own sound (a wave file's bytes) when it is given, so a part can be played on its own."""
         from . import server

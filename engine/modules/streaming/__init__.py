@@ -3,8 +3,8 @@
 Each chunk is 5 latent frames (17 video frames). It is sampled with the last few finished chunks, and their sound, laid in front of it as
 condition blocks, so the clip continues instead of restarting. After each chunk (or every few) the longer video is sent to the app,
 which swaps it in for the shorter one: Watch live, beside the progress bar, plays it. Stop keeps what is finished.
-Experimental: the model was never trained to continue a clip this way, so how well the chunks join is untested. Modules that finish a
-whole clip (post-processing, interpolation) do not apply to a streamed run.
+Experimental: the model was never trained to continue a clip this way, so how well the chunks join is untested. The finishing modules (look, watermark,
+cutting the opening) work on each chunk as it is made, so the finished clip is never encoded a second time; interpolation does not apply.
 """
 
 CONTRACT = 2

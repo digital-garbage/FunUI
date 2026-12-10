@@ -85,6 +85,18 @@ def setup(monkeypatch, cancel_after=None, extra=None):
     return Ctx, pushed, saved
 
 
+def joined(pushed, tmp_path):
+    """The parts the app was sent, joined as the app joins them (no re-encoding) -> ffprobe's answer."""
+    names = []
+    for k, (_f, _t, data) in enumerate(pushed):
+        (tmp_path / f"j{k}.mp4").write_bytes(data)
+        names.append(f"file 'j{k}.mp4'\n")
+    (tmp_path / "jlist.txt").write_text("".join(names))
+    out = tmp_path / "jall.mp4"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(tmp_path / "jlist.txt"), "-c", "copy", str(out)], check=True)
+    return probe(out.read_bytes(), tmp_path)
+
+
 def manifest(length=40):
     files = {p: {"name": p, "sha256": "0" * 64} for p in ("denoiser", "text_encoder", "video_vae", "audio_vae")}
     return {"model": {"files": files}, "inputs": {"prompt": "p"}, "seed": 5, "sampling": {"steps": 2}, "size": {"width": 96, "height": 64, "length": length, "fps": 24}}
@@ -93,7 +105,7 @@ def manifest(length=40):
 def test_each_chunk_sees_the_last_finished_ones_and_the_video_is_announced_as_it_grows(monkeypatch, tmp_path):
     Ctx, pushed, saved = setup(monkeypatch)
     out = server.run(manifest(40), Ctx())
-    assert out == {"video": ["video/mp4"]}
+    assert out == {"video_parts": ["sha"] * 3}
     assert [s["shapes"][0] for s in Fake.seen] == [(1, 24, 5, 4, 6)] * 3
     assert [s["shapes"][1][-1] for s in Fake.seen] == stream.audio_lengths(3) and sum(stream.audio_lengths(3)) == round(51 * 5 / 3)
     assert Fake.seen[0]["blocks"] == []
@@ -101,8 +113,7 @@ def test_each_chunk_sees_the_last_finished_ones_and_the_video_is_announced_as_it
     assert Fake.seen[2]["blocks"] == [(-34, 5, True), (-17, 5, True)]           # the nearest chunk last
     assert len({s["seed"] for s in Fake.seen}) == 3
     assert [(f, t) for f, t, _ in pushed] == [(17, 51), (34, 51), (51, 51)]
-    final = [d for k, d in saved if k == "video/mp4"][0]
-    got = probe(final, tmp_path)
+    got = joined(pushed, tmp_path)
     assert int(got["video"]["nb_read_frames"]) == 51 and "audio" in got
 
 
@@ -119,9 +130,8 @@ def test_the_first_frame_stays_in_view_once_the_first_chunk_is_out_of_it(monkeyp
 def test_stop_keeps_what_is_finished(monkeypatch, tmp_path):
     Ctx, pushed, saved = setup(monkeypatch, cancel_after=3)          # the third chunk is stopped right after its steps: dropped, nothing after the steps runs for it
     out = server.run(manifest(85), Ctx())
-    assert out == {"video": ["video/mp4"]} and len(Fake.seen) == 3
-    final = [d for k, d in saved if k == "video/mp4"][0]
-    assert int(probe(final, tmp_path)["video"]["nb_read_frames"]) == 34
+    assert out == {"video_parts": ["sha"] * 2} and len(Fake.seen) == 3
+    assert int(joined(pushed, tmp_path)["video"]["nb_read_frames"]) == 34
     assert any(k == "note" and "stopped after 2 of 5 chunks" in d for k, d in saved)
 
 
@@ -159,11 +169,24 @@ def test_the_real_model_reads_the_history_blocks_and_their_sound():
     assert not torch.allclose(v1, far), "where the past sits on the timeline matters"
 
 
-def test_a_streamed_clip_goes_through_post_and_save_like_any_other(monkeypatch):
+def test_a_streamed_clip_is_finished_chunk_by_chunk_and_never_encoded_again(monkeypatch):
     Ctx, pushed, saved = setup(monkeypatch)
-    server.run(manifest(40), Ctx())
-    stations = [v for k, v in saved if k == "station"]
-    assert stations[-2:] == ["post", "save"] and stations.index("post") > stations.index("decode")
+    c = Ctx()
+    c.stations = types.SimpleNamespace(has=lambda *names: True, busy=lambda *names: True)
+    seen = []
+    plain_join = c.join
+
+    def join(station, values=None, **kw):
+        plain_join(station, values=values, **kw)
+        if station == "post":
+            seen.append((values["chunk"], int(values["pictures"].shape[0]), values["stream"] is not None))
+            values["pictures"] = values["pictures"][1:]                     # a finishing module that drops a frame of every chunk
+            values["encode"] = {"codec": "h264", "quality": "standard"}
+    c.join = join
+    out = server.run(manifest(40), c)
+    assert out == {"video_parts": ["sha"] * 3} and [s for s in seen] == [(0, 17, True), (1, 17, True), (2, 17, True)]
+    assert "save" not in [v for k, v in saved if k == "station"] and not [1 for k, _ in saved if k == "video/mp4"]
+    assert [f for f, _t, _d in pushed] == [16, 32, 48]                       # what each part holds is the finished chunk
 
 
 class Control:
@@ -191,7 +214,7 @@ def test_a_soft_stop_keeps_the_finished_chunks_and_a_hard_stop_keeps_nothing(mon
         ctx.check_cancel = check
         if level == "soft":
             out = server.run(manifest(51), ctx)
-            assert out == {"video": ["video/mp4"]} and ctx.control.soft_ok
+            assert out == {"video_parts": ["sha"] * len(out["video_parts"])} and out["video_parts"] and ctx.control.soft_ok
         else:
             with pytest.raises(Cancelled):
                 server.run(manifest(51), ctx)
@@ -319,10 +342,6 @@ def test_with_no_post_or_save_module_the_run_ends_with_its_parts_for_the_app_to_
     subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(joined)], check=True)
     got = probe(joined.read_bytes(), tmp_path)
     assert int(got["video"]["nb_read_frames"]) == 51 and "audio" in got
-    Ctx, pushed, saved = setup(monkeypatch)
-    c = Ctx()
-    c.stations = types.SimpleNamespace(has=lambda *names: True)
-    assert server.run(manifest(40), c) == {"video": ["video/mp4"]}, "a module at post or save works on the pictures: the old finish"
 
 
 def test_the_parts_the_backend_sends_are_each_playable_and_join_to_the_whole_clip(tmp_path):

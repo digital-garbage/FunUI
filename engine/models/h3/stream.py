@@ -177,11 +177,12 @@ def run(env: Env) -> dict:
     moved = _moved(ctx)
     spent = []                                                   # seconds each chunk took, the commit pass included
     heard = []                                                   # each chunk's sound as a wave, for the growing video only                                                   # seconds each chunk took, the commit pass included
-    done, sounds, pics = [], [], []
+    done, sounds = [], []
     stations = getattr(ctx, "stations", None)
-    # With no module at the post or save station, the clip is already finished: its segments joined as they are (no second encode of the
-    # whole clip, no copy of every picture kept in memory). A module there works on the pictures, so they are kept for it.
-    plain = stations is not None and hasattr(stations, "has") and not (stations.busy("post", "save") if hasattr(stations, "busy") else stations.has("post", "save"))
+    # The finishing modules (the post station) work on each chunk as it is made, so the clip is finished when the last chunk is: its
+    # segments are joined as they are, never decoded or encoded a second time.
+    finishing = stations is not None and hasattr(stations, "has") and (stations.busy("post", "save") if hasattr(stations, "busy") else stations.has("post", "save"))
+    finish_state = {}                                               # what a finishing module keeps between chunks (a look measured once, frames still to cut)
     try:
         ctx.control.soft_ok = True                                  # a soft Stop ends this run with the finished chunks
     except AttributeError:
@@ -267,16 +268,18 @@ def run(env: Env) -> dict:
                         commits.append(time.perf_counter() - t_commit)
                 ctx.check_cancel()
                 spent.append(time.perf_counter() - began)
-                piece = b""
-                if hasattr(ctx, "partial"):
-                    t_snd = time.perf_counter()
-                    with ctx.memory.use(env.names["h3.audio"]):
-                        heard.append(window_sound(model, sounds[-1] if sounds else None, a))
-                    piece = S.wav_bytes(heard[-1], rate)
-                    phase["sound"] += time.perf_counter() - t_snd
-                video.add(frames, piece)                            # encoded beside the next chunk's steps, with its own sound
-                if not plain:
-                    pics.append(frames.detach().cpu().half())            # half the host memory while the clip grows (an 8-bit picture needs far less than this)
+                t_snd = time.perf_counter()
+                with ctx.memory.use(env.names["h3.audio"]):
+                    heard.append(window_sound(model, sounds[-1] if sounds else None, a))
+                phase["sound"] += time.perf_counter() - t_snd
+                if finishing:
+                    post = {"pictures": frames, "sound": heard[-1], "fps": env.fps, "sample_rate": rate, "encode": None,
+                            "chunk": i, "stream": finish_state}
+                    ctx.join("post", model=model, values=post)
+                    frames, heard[-1] = post["pictures"], post["sound"]
+                    if i == 0 and post.get("encode"):
+                        video.encode_as(post["encode"])                # the file the save settings ask for, part by part
+                video.add(frames, S.wav_bytes(heard[-1], rate) if hasattr(ctx, "partial") else b"")    # encoded beside the next chunk's steps, with its own sound
                 if torch.cuda.is_available():
                     torch.cuda.empty_cache()                       # the next chunk may be another size: no fragments held between chunks
                 sounds.append(a)
@@ -293,11 +296,7 @@ def run(env: Env) -> dict:
                 pushed += 1
         if not done:
             raise Cancelled()
-        if heard and len(heard) == len(sounds):
-            sound = torch.cat(heard, dim=-1)                          # every chunk's sound was decoded once, as it was made: no second pass over all of it
-        else:
-            with ctx.memory.use(env.names["h3.audio"]):
-                sound = model.decode_sound(torch.cat(sounds, dim=-1))
+        sound = torch.cat(heard, dim=-1)                              # every chunk's sound was decoded once, as it was made: no second pass over all of it
         wav = S.wav_bytes(sound, rate)
         ctx.save(wav, "audio/wav")                                   # kept even if the video cannot be written
         if stopped:
@@ -314,19 +313,10 @@ def run(env: Env) -> dict:
                                   f"sound {phase['sound'] / k:.1f} s, sending the longer video {phase['send'] / max(pushed, 1):.1f} s a time"
                                   + (f"; moving model parts on and off the card took {moves:.1f} s in all" if moves >= 0.5 else ""))
         ctx.note("Streaming", f"{len(done)} chunks, {video.frames} frames, the longer video was sent {pushed} time(s) while it grew")
-        if plain and hasattr(ctx, "partial"):
+        if hasattr(ctx, "partial"):
             _push(ctx, video, heard, rate, n * cf, S, sent_parts)      # what is left unsent
             return {"video_parts": list(sent_parts)}                  # the app joins the parts on its own computer: nothing is decoded or joined here
-        if plain:
-            return {"video": [ctx.save(video.snapshot(wav), "video/mp4")]}
-        # From here the clip is finished like any other: post-processing, then the save station, then the file.
-        post = {"pictures": _whole(pics), "fps": env.fps, "sound": sound, "sample_rate": rate, "encode": None}
-        ctx.join("post", model=model, values=post)
-        ctx.join("save", model=model)
-        wav = S.wav_bytes(post["sound"], rate)
-        out = S.mp4_bytes(post["pictures"], wav, post["fps"], ctx.job_id,
-                          **({"encode": post["encode"], "note": lambda t: ctx.note("Save", t)} if post.get("encode") else {}))
-        return {"video": [ctx.save(out, "video/mp4")]}
+        return {"video": [ctx.save(video.snapshot(wav), "video/mp4")]}
     finally:
         if cache is not None:
             cache.clear()
@@ -348,17 +338,6 @@ def _commit(env, cache, done, nxt, history, anchor, lat_h, lat_w, a_len, S, cond
                               keyframes=history_blocks(done, nxt, history, anchor, cf, sound, first_in), sampling=env.sample_values.get("sampling"))
     finally:
         cache.capturing = False
-
-
-def _whole(pics):
-    """The finished clip's pictures as float32, filled piece by piece so only one full-size copy exists beside the halves."""
-    out = torch.empty(sum(p.shape[0] for p in pics), *pics[0].shape[1:], dtype=torch.float32)
-    at = 0
-    for k in range(len(pics)):
-        out[at:at + pics[k].shape[0]] = pics[k]
-        at += pics[k].shape[0]
-        pics[k] = None
-    return out
 
 
 def window_sound(model, previous, current):

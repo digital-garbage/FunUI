@@ -15,7 +15,7 @@ class Stages:
         self.size, self.steps = float(s.get("size", 0.7)), int(s.get("steps", 2))
         self.refine, self.finish = int(s.get("refine_steps", 3)), bool(s.get("finish_first", False))
         self.back_up, self.start = float(s.get("back_up", 0.5)), float(s.get("start_sigma", 0.0))
-        self.method = s.get("resize") if s.get("resize") in R.METHODS + ("spectral",) else "bicubic"
+        self.method = s.get("resize", "spectral") if s.get("resize", "spectral") in R.METHODS + ("spectral",) else "bicubic"
         self.sampler2, self.scheduler2 = s.get("sampler2") or "", s.get("scheduler2") or ""
         self.note, self.upscaler, self.use = note, upscaler, use
         self.values = {}                      # the run's shared values: Few-step marks itself there, and the first and second stage then share its steps
