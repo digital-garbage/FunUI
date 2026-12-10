@@ -33,6 +33,13 @@ export const SELF_LABELLING = new Set(["checkboxRow", "toggle"]);
 /** The renderer name a setting resolves to, whether or not it named one. */
 export const rendererNameFor = (setting) => setting.ui || DEFAULT_UI[setting.type];
 
+/** As many decimals as the step has (0.0005 shows 0.0050, not 0.01), at least 2. */
+export function stepDecimals(step) {
+  const text = String(step);
+  const dot = text.includes("e-") ? Number(text.split("e-")[1]) : (text.split(".")[1] || "").length;
+  return Math.max(2, dot);
+}
+
 const RENDERERS = {
   checkboxRow: (s, v, on) => composer.checkboxRow.default({ label: s.label, hint: s.hint, checked: v, onChange: on }),
   toggle: (s, v, on) => composer.toggle.default({ label: s.label, hint: s.hint, checked: v, onChange: on }),
@@ -44,7 +51,7 @@ const RENDERERS = {
     value: v, min: s.min, max: s.max, step: s.step, label: s.label, onChange: on }),
   slider: (s, v, on) => composer.slider.readout({
     value: v, min: s.min ?? 0, max: s.max ?? 1, step: s.step ?? 0.01,
-    unit: s.unit ?? "", precision: s.type === "int" ? 0 : 2, label: s.label, onCommit: on, onChange: on }),
+    unit: s.unit ?? "", precision: s.type === "int" ? 0 : (s.precision ?? stepDecimals(s.step ?? 0.01)), label: s.label, onCommit: on, onChange: on }),
   macroSlider: (s, v, on) => composer.slider.macro({
     value: v, min: s.min ?? 0, max: s.max ?? 1, step: s.step ?? 0.01,
     unit: s.unit ?? "", presets: s.presets ?? [], label: s.label, onCommit: on, onChange: on }),
