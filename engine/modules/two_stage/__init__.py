@@ -50,6 +50,11 @@ SETTINGS = {
     "c2s_delta": {"type": "float", "default": 0.005, "min": 0.0005, "max": 0.2, "step": 0.0005, "label": "Detail tolerance (delta)",
                   "hint": "When a finer size is taken on: a frequency joins once the model can tell it from noise within this error. "
                           "Smaller: bigger grids sooner. C2S used 0.005 for WAN 2.2 video, base and distilled.", "when": _C2S},
+    "c2s_spectrum": {"type": "enum", "default": "paper", "options": [
+        {"value": "paper", "label": "The paper's (WAN 2.2)"}, {"value": "learned", "label": "Learned from your runs"}],
+        "label": "Spectrum", "hint": "What sets when each size is taken on. The paper's values reach the full size by the middle of the run. "
+                "Learned: measured on your finished videos made without Gradual detail; on H3 it kept the small size until the last steps "
+                "and broke a 12-10 test.", "when": _C2S},
     "c2s_size": {"type": "float", "default": 0.6, "min": 0.3, "max": 1.0, "step": 0.01, "ui": "slider", "label": "Smallest size",
                  "hint": "The smallest share of the width and height a step may use. C2S kept WAN at 480p or more (0.5 to 0.67).", "when": _C2S},
     "c2s_frames": {"type": "bool", "default": False, "label": "Fewer frames in early steps",
