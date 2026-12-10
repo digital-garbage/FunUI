@@ -39,7 +39,7 @@ export default {
       c.toggle.default({ label: "Keep the clips' own frame rate", hint: "Off: the final video uses the project's frame rate. On: the fastest clip's rate, so no frames are dropped.",
         checked: p.pref("renderRealFps", false) === true, onChange: (v) => p.setPref("renderRealFps", v) })] }));
     draw();
-    const offered = offer(app, { id: "render-final", label: "Render", icon: "⧉", run: () => { if (!busy && p.project) render(); } });
+    const offered = offer(app, { id: "render-final", label: "Render", icon: "🎥", run: () => { if (!busy && p.project) render(); } });
     const off = app.on(() => { if (Boolean(p.project) === node.disabled) draw(); });
     return () => { off(); offered(); };
   },

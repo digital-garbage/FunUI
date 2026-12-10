@@ -11,7 +11,7 @@ export default {
   needs: ["project", "api", "editorSettings", "dom"],
   modules: ["conditioning_prompt_enhancer"],
   setup({ host, app }) {
-    const button = c.button.sm({ icon: "✦", label: "Helper", tone: "neutral", title: "Ask the model to change the project", onClick: () => openHelper(app, button) });
+    const button = c.button.sm({ icon: "✨", label: "Helper", tone: "neutral", title: "Ask the model to change the project", onClick: () => openHelper(app, button) });
     // The window may be closed or the page in the background: the button and the tab title say that the Helper works or waits for an answer.
     const title = app.dom.title();
     const state = (s) => {

@@ -2,6 +2,8 @@
 import { composer as c } from "../../composer/composer.js";
 import { effFrames, effFps, genUnitId } from "../../shell/scenes.js";
 import { sceneRows } from "./scene.js";
+import { rememberFolds } from "./fold.js";
+import { foldMemory } from "../../shell/folds.js";
 import { bin } from "../../shell/bin.js";
 import { projectRows, homed } from "./project.js";
 import { gridOf, learnGrid, offersLength } from "../../shell/frame_grid.js";
@@ -12,6 +14,7 @@ export default {
   needs: ["project", "dom"],
   setup({ host, app }) {
     const p = app.project;
+    rememberFolds(foldMemory(() => p.project && p.project.id));
     let tab = "scene", key = "";
     const body = c.region.stack({ gap: "sm", label: "Properties" });
     const tabs = c.segmented.sm({ label: "Properties", options: [{ value: "project", label: "Project" }, { value: "scene", label: "Scene" }], value: tab,

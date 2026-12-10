@@ -41,8 +41,8 @@ export default {
     const viewer = c.viewer.media({ kind: "video", empty: "", controls: false, loop: false });
     const empty = c.emptyState.default({ icon: "🎬", title: "No render yet", hint: "Use Generate in the timeline header" });
     const scrub = c.slider.sm({ label: "Playback position", min: 0, max: 1, step: 0.01, onChange: (v) => head.set(v) });
-    const stop = c.iconButton.sm({ icon: "⏹", label: "Stop", onClick: () => { pause(); head.set(0); } });
-    const play = c.iconButton.sm({ icon: "▶", label: "Play", onClick: () => (playing ? pause() : start()) });
+    const stop = c.iconButton.sm({ icon: "⏹️", label: "Stop", onClick: () => { pause(); head.set(0); } });
+    const play = c.iconButton.sm({ icon: "▶️", label: "Play", onClick: () => (playing ? pause() : start()) });
     const time = c.text.sm({ text: timecode(0, 25) });
     const frame = c.button.sm({ label: "📌 Save frame", tone: "ghost", disabled: true, onClick: saveFrame });
     let target = "", anchorKey = "";

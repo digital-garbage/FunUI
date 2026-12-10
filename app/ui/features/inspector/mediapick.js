@@ -23,7 +23,7 @@ export async function pick(api, { title, kinds, multiple, current = [] }) {
   const found = (await look(api)).filter((m) => kinds.includes(m.kind));
   if (!found.length) { c.toast.warn({ text: `Nothing to pick: the media bin has no ${kinds.join(" or ")} yet.` }); return null; }
   const thumb = (m) => (m.kind === "audio" ? undefined : `/fun/api/media/${encodeURIComponent(m.id)}/thumb`);
-  const items = found.map((m) => ({ id: m.id, label: m.name, thumb: thumb(m), badge: m.kind, icon: m.kind === "audio" ? "♪" : undefined }));
+  const items = found.map((m) => ({ id: m.id, label: m.name, thumb: thumb(m), badge: m.kind, icon: m.kind === "audio" ? "🔊" : undefined }));
   return new Promise((resolve) => {
     let chosen = multiple ? current.filter((id) => names.has(id)) : [];
     let done = false;

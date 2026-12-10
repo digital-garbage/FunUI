@@ -26,10 +26,9 @@ export default {
     host.append(c.toolbar.default({ items: [fold], trailing: [news] }).node, rows.node);
 
     const draw = () => {
-      const now = p.project ? p.project.name : "Projects";
-      fold.setLabel(`${open ? "▾" : "▸"} ${open ? "Projects" : now}`);
+      fold.setLabel(`${open ? "▾" : "▸"} Projects`);
       rows.node.hidden = !open;
-      rows.setItems(known.map((r) => ({ id: r.id, label: p.project && p.project.id === r.id ? p.project.name : r.name, hint: r.scene_count == null ? "" : `${r.scene_count}▦` })));
+      rows.setItems(known.map((r) => ({ id: r.id, label: p.project && p.project.id === r.id ? p.project.name : r.name, hint: r.scene_count == null ? "" : `${r.scene_count}🎞️` })));
       if (p.project) rows.setValue([p.project.id]);
     };
     const refresh = () => list().then((all) => { known = all; draw(); }).catch(() => draw());

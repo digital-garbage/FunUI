@@ -69,4 +69,3 @@
 }
 
 /* The strip under the menubar: the app's state in one thin line at the right. */
-.fp-strip { block-size: var(--ctl-h-lg); padding-block: 0; border-block-start: var(--bw) solid var(--line); }

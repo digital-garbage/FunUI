@@ -2,8 +2,11 @@
 // remembered here and a redraw does not close what the person just opened.
 import { composer as c } from "../../composer/composer.js";
 
-const opened = new Map();
+let memory = null;
+/** The panel says whose groups these are (the open project), so each project keeps its own. */
+export const rememberFolds = (m) => { memory = m; };
+const opened = new Map();              // used until a project is open
 
 /** `id`: a stable name for the group. `summary`: one short line shown beside the label while it is closed. `fallback`: open when never touched. */
-export const fold = (id, label, rows, summary, fallback = false) => c.inset.fold({ label, summary, open: opened.has(id) ? opened.get(id) : fallback,
-  onToggle: (open) => opened.set(id, open), rows: rows.flat().filter(Boolean) });
+export const fold = (id, label, rows, summary, fallback = false) => c.inset.fold({ label, summary, open: (memory ? memory.get(id) : opened.get(id)) ?? fallback,
+  onToggle: (open) => { opened.set(id, open); if (memory) memory.set(id, open); }, rows: rows.flat().filter(Boolean) });
