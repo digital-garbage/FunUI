@@ -73,6 +73,13 @@ def neutral(values) -> bool:
             and float(values.get("saturation", 1.0)) == 1.0 and values.get("watermark", "off") == "off")
 
 
+def idle(values) -> bool:
+    """Nothing to do with these settings: the look is untouched and the file is the default one (automatic encoder, H.264, high), so a
+    clip already written that way (a streamed run's parts) can stay as it is."""
+    return (neutral(values) and values.get("encoder", "auto") == "auto" and values.get("codec", "h264") == "h264"
+            and values.get("quality", "high") == "high")
+
+
 def apply(images, values, picture=None):
     """`images` [T, H, W, 3] floats 0..1 -> the same clip with the look and the watermark; the clip itself when nothing is set."""
     if neutral(values):

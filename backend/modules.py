@@ -116,6 +116,7 @@ class Stations:
 
     def __init__(self, manifest: dict, installed: Dict[str, Any]):
         self.steps = []
+        self.idle: Dict[str, Any] = {}               # a module's idle(settings): True when, with these settings, it would change nothing
         self.titles: Dict[str, str] = {}
         settings = manifest.get("settings") or {}
         for step in manifest.get("plan") or []:
@@ -130,6 +131,7 @@ class Stations:
             if fn is None:
                 raise ValueError(f"{decl.title} has nothing to run at the {station} station.")
             self.steps.append((station, module_id, fn, dict(settings.get(module_id) or {})))
+            self.idle[module_id] = getattr(server, "idle", None)
             self.titles[module_id] = decl.title
         self.notes: List[str] = []
         self.done: List[str] = []
@@ -139,6 +141,19 @@ class Stations:
     def has(self, *stations: str) -> bool:
         """Whether the plan has a module that joins any of these stations."""
         return any(at in stations for at, *_rest in self.steps)
+
+    def busy(self, *stations: str) -> bool:
+        """Whether a module at these stations would change anything: one that says it is idle with its settings is not counted."""
+        for at, module_id, _fn, settings in self.steps:
+            if at in stations:
+                idle = self.idle.get(module_id)
+                try:
+                    if idle is not None and idle(settings):
+                        continue
+                except Exception:  # noqa: BLE001 -- a module that cannot tell is taken as busy
+                    pass
+                return True
+        return False
 
     def join(self, station: str, ctx, hooks, **values) -> None:
         for at, module_id, fn, settings in self.steps:

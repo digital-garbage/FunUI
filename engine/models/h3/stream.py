@@ -181,7 +181,7 @@ def run(env: Env) -> dict:
     stations = getattr(ctx, "stations", None)
     # With no module at the post or save station, the clip is already finished: its segments joined as they are (no second encode of the
     # whole clip, no copy of every picture kept in memory). A module there works on the pictures, so they are kept for it.
-    plain = stations is not None and hasattr(stations, "has") and not stations.has("post", "save")
+    plain = stations is not None and hasattr(stations, "has") and not (stations.busy("post", "save") if hasattr(stations, "busy") else stations.has("post", "save"))
     try:
         ctx.control.soft_ok = True                                  # a soft Stop ends this run with the finished chunks
     except AttributeError:
