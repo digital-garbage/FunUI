@@ -135,17 +135,19 @@ export default {
     const galleries = { adaptive: c.gallery.adaptive(props), list: c.gallery.list(props), icons: c.gallery.icons(props) };
     const shelf = c.region.stack({ gap: "none", children: [galleries.adaptive] });
     const note = c.text.sm({ text: "" });
-    const sending = c.text.sm({ text: "" });          // how far the files are on their way to the backend
+    note.node.hidden = true;                // an empty line would still take its gap in the bar
+    const sending = c.text.sm({ text: "" });
+    sending.node.hidden = true;          // how far the files are on their way to the backend
     const drop = c.dropzone.tile({ label: "Add files: choose them or drop them here (images, clips, audio)",
       onFiles: async (files) => {
-        try { const r = await api.uploadMedia(files, (i, n, name, f) => note.setText(`Uploading ${i + 1}/${n}: ${name}${f ? ` ${f >= 1 ? "(saving...)" : `${Math.round(f * 100)}%`}` : ""}`)); (r.problems || []).forEach(tell); await refresh(); } catch (err) { tell(err.message); }
-        note.setText("");
+        try { const r = await api.uploadMedia(files, (i, n, name, f) => { note.node.hidden = false; note.setText(`Uploading ${i + 1}/${n}: ${name}${f ? ` ${f >= 1 ? "(saving...)" : `${Math.round(f * 100)}%`}` : ""}`); }); (r.problems || []).forEach(tell); await refresh(); } catch (err) { tell(err.message); }
+        note.setText(""); note.node.hidden = true;
       } });
     const seg = (label, options, key) => c.segmented.sm({ label, options, value: show[key], onChange: (v) => { show[key] = v; remember(); draw(true); } });
     const filter = seg("Show", FILTERS, "filter");
     const tileSize = seg("Tile size", DENSITY, "cols"), view = seg("View", VIEWS, "view");       // only the grid has columns
     const sort = c.select.sm({ label: "Sort", options: SORTS, value: show.sort, onChange: (v) => { show.sort = v; remember(); draw(true); } });
-    const selectBtn = c.button.sm({ label: "Select", tone: "ghost", title: "Pick several files, then delete them together", onClick: () => { selecting = !selecting; chosen.clear(); draw(true); } });
+    const selectBtn = c.button.sm({ label: "☑️", tone: "ghost", title: "Select: pick several files, then delete them together", onClick: () => { selecting = !selecting; chosen.clear(); draw(true); } });
     const bulk = c.button.sm({ label: "Delete (0)", tone: "danger", onClick: async () => {
       const ids = [...chosen];
       if (!ids.length || !(await c.modal.dialogue({ title: "Delete media", message: `Delete ${ids.length} file${ids.length > 1 ? "s" : ""} from the bin for good? Scenes in other projects that use them will lose them too.`, tone: "danger", confirmLabel: "Delete" }).result)) return;
@@ -162,9 +164,9 @@ export default {
     } });
     bulk.node.hidden = true;
     let connected = false;
-    const syncBtn = c.button.sm({ label: "Sync", tone: "ghost", title: "Send every file the backend does not have, and look again at what could not be sent", disabled: true,
-      onClick: async () => { syncBtn.setDisabled(true); syncBtn.setLabel("Syncing…"); try { await api.mediaSyncRun(); } catch (err) { tell(err.message); } await where(); draw(true); } });
-    const clearRefs = c.button.sm({ label: "Clear references", tone: "ghost", title: "Stop using every reference picture in every scene (pinned ones stay)", onClick: () => p.edit(clearReferences) });
+    const syncBtn = c.button.sm({ label: "🔄", tone: "ghost", title: "Send every file the backend does not have, and look again at what could not be sent", disabled: true,
+      onClick: async () => { syncBtn.setDisabled(true); syncBtn.setLabel("⏳"); try { await api.mediaSyncRun(); } catch (err) { tell(err.message); } await where(); draw(true); } });
+    const clearRefs = c.button.sm({ label: "🧹", tone: "ghost", title: "Clear references: stop using every reference picture in every scene (pinned ones stay)", onClick: () => p.edit(clearReferences) });
     const bar = c.region.stack({ gap: "sm", sticky: true, children: [c.toolbar.default({ items: [c.text.sm({ text: "Media" })], trailing: [syncBtn, clearRefs, selectBtn, bulk] }), note, sending, c.toolbar.default({ items: [filter], trailing: [looks] })] });
     host.append(bar.node, shelf.node);
     drop.node.hidden = true; host.append(drop.node);           // only its file chooser and drop handling are used: the "＋ Add files" tile in the bin opens the chooser
@@ -200,15 +202,16 @@ export default {
       // what the selected scene uses is marked on its tile, so a reference can be told from the rest
       const flags = (m) => [sc && sc.source_image === m.id ? { text: "◐", title: "The selected scene's aspect ratio source" } : null,
         refs.includes(m.id) ? { text: `${plan.pins[m.id] ? "📌" : ""}R${ordinal(m.id)}`, title: `${m.kind === "image" ? "Reference" : m.kind[0].toUpperCase() + m.kind.slice(1) + " reference"} ${ordinal(m.id)} for the selected scene${plan.pins[m.id] ? ", pinned to every scene" : ""}` } : null].filter(Boolean);
-      g.setItems([{ id: "__add__", label: "Add files", icon: "＋", pinned: true }, ...shown.map((m) => ({ id: m.id, label: m.name, thumb: m.kind === "audio" ? undefined : `${base(m.id)}/thumb`, badge: m.kind, flags: flags(m), strip: strips[m.filename] }))]);
+      g.setItems([{ id: "__add__", label: "Add files", icon: "➕", pinned: true }, ...shown.map((m) => ({ id: m.id, label: m.name, thumb: m.kind === "audio" ? undefined : `${base(m.id)}/thumb`, badge: m.kind, flags: flags(m), strip: strips[m.filename] }))]);
       g.setValue(selecting ? [...chosen] : sc ? [sc.source_image, ...refs].filter(Boolean) : []);
-      selectBtn.setLabel(selecting ? "Done" : "Select");
+      selectBtn.setLabel(selecting ? "✅" : "☑️");
+      selectBtn.node.title = selecting ? "Done selecting" : "Select: pick several files, then delete them together";
       bulk.node.hidden = !selecting;
       bulk.setLabel(`Delete (${chosen.size})`);
       bulk.setDisabled(!chosen.size);
       const inUse = allReferences(p.project || {}).size;
       clearRefs.node.hidden = !inUse;
-      clearRefs.setLabel(`Clear references (${inUse})`);
+      clearRefs.setLabel(`🧹 ${inUse}`);
     }
     let strips = {}, poll = null;                       // file name -> "local" | "both" | "server", as the line to the backend says (nothing when none is connected)
     async function where() {
@@ -217,15 +220,16 @@ export default {
         connected = Boolean(a && a.connected);
         const next = Object.fromEntries(Object.entries(files).map(([n, f]) => [n, f.where]));          // with no backend every file is only on this computer: yellow
         const left = Object.values(next).filter((w) => w === "local").length;
-        syncBtn.setLabel("Sync");
+        syncBtn.setLabel("🔄");
         syncBtn.setDisabled(!connected);
-        syncBtn.node.title = connected ? (left ? `${left} file${left > 1 ? "s" : ""} not on the backend yet: send them now` : "Every file is on the backend") : "No backend connected: every file is only on this computer";
+        syncBtn.node.title = "Sync: " + (connected ? (left ? `${left} file${left > 1 ? "s" : ""} not on the backend yet: send them now` : "Every file is on the backend") : "No backend connected: every file is only on this computer");
         const changed = JSON.stringify(next) !== JSON.stringify(strips);
         strips = next;
         const pr = a && a.connected ? a.progress : null;
         sending.setText(pr && pr.files ? `Sending to the backend: ${pr.files} file${pr.files > 1 ? "s" : ""} left` +
           (pr.total ? `, ${Math.round(100 * (1 - pr.bytes / pr.total))}% of ${(pr.total / 1048576).toFixed(0)} MB` : "") + (pr.name ? ` (${pr.name})` : "") +
           (pr.failed ? `; ${pr.failed} could not be sent yet` : "") : "");
+        sending.node.hidden = !(pr && pr.files);
         clearTimeout(poll);
         if (a && a.connected && Object.values(next).some((w) => w === "local")) poll = setTimeout(async () => { await where(); draw(true); }, 3000);       // files still going up
         return changed;

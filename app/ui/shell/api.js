@@ -68,7 +68,19 @@ function plainPost(url, form, onFraction) {
   });
 }
 
+// Facts that only change when the backend does (hardware, node descriptions, presets) are asked for once and remembered. A restart reloads
+// the page, which empties this; connecting to another backend empties it here. A failed answer is never kept, and `fresh` asks again.
+const kept = new Map();
+const once = (key, ask, fresh) => {
+  if (!fresh && kept.has(key)) return kept.get(key);
+  const got = ask().catch((err) => { kept.delete(key); throw err; });
+  kept.set(key, got);
+  return got;
+};
+const forgetKept = () => kept.clear();
+
 export const api = {
+  forgetKept,
   pipeline: () => call("GET", "/api/pipeline"),
   editPipeline: (body) => call("POST", "/api/pipeline", body),
   modules: (traits, fresh) => call("GET", `/api/modules${traits != null || fresh ? `?${[traits != null ? `traits=${encodeURIComponent(traits)}` : "", fresh ? "fresh=1" : ""].filter(Boolean).join("&")}` : ""}`),
@@ -77,7 +89,7 @@ export const api = {
   setAddon: (id, enabled) => call("POST", "/api/addons", { id, enabled }).then((d) => d.addons || []),
   searchNodes: (q, limit = 40) => call("GET", `/api/nodes/search?q=${encodeURIComponent(q || "")}&limit=${limit}`),
   wireTargets: (node) => call("GET", `/api/wire-targets?node=${encodeURIComponent(node)}`),
-  pipelinePresets: () => call("GET", "/api/pipeline/presets"),
+  pipelinePresets: () => once("presets", () => call("GET", "/api/pipeline/presets")),
   setMediaSubject: (id, subject) => call("PATCH", `/api/media/${encodeURIComponent(id)}`, { subject }),
   readiness: () => call("GET", "/api/readiness"),
   kernelSpeed: () => call("GET", "/api/readiness?speed=1"),
@@ -87,8 +99,8 @@ export const api = {
     if (!res.ok) throw new Error(why(res, await res.json().catch(() => null)));
     return res.blob();
   },
-  describeNodes: (classes, fresh) => call("GET", `/api/nodes?classes=${encodeURIComponent(classes.join(","))}${fresh ? "&fresh=1" : ""}`),
-  system: () => call("GET", "/api/system"),
+  describeNodes: (classes, fresh) => once(`nodes:${[...classes].sort().join(",")}`, () => call("GET", `/api/nodes?classes=${encodeURIComponent(classes.join(","))}${fresh ? "&fresh=1" : ""}`), fresh),
+  system: () => once("system", () => call("GET", "/api/system")),
   stats: () => call("GET", "/api/stats"),
   storyMarkers: () => call("GET", "/api/story/markers"),
   saveStoryMarkers: (markers) => call("POST", "/api/story/markers", { markers }),
@@ -104,7 +116,7 @@ export const api = {
   shortcutPhrases: () => call("GET", "/api/shortcuts/phrases"),
   revolver: () => call("GET", "/api/shortcuts/revolver"),
   setRevolver: (enabled, random) => call("POST", "/api/shortcuts/revolver", { enabled, random }),
-  enhancerDefaults: () => call("GET", "/api/m/conditioning_prompt_enhancer/defaults"),
+  enhancerDefaults: () => once("enh-defaults", () => call("GET", "/api/m/conditioning_prompt_enhancer/defaults")),
   enhancerEncoders: () => call("GET", "/api/m/conditioning_prompt_enhancer/encoders"),
   enhancerChat: (body) => call("POST", "/api/m/conditioning_prompt_enhancer/chat", body),
   enhancerRuns: () => call("GET", "/api/m/conditioning_prompt_enhancer/runs"),
@@ -234,12 +246,12 @@ export const api = {
   git: (action, body) => call("POST", `/api/git/${action}`, body || {}),
   health: () => call("GET", "/api/health"),
   backend: () => call("GET", "/api/backend"),
-  backendConnect: (target) => call("POST", "/api/backend", target),
+  backendConnect: (target) => { forgetKept(); return call("POST", "/api/backend", target); },
   backendConnectCancel: () => call("POST", "/api/backend/connect/cancel", {}),
-  backendDisconnect: () => call("DELETE", "/api/backend"),
+  backendDisconnect: () => { forgetKept(); return call("DELETE", "/api/backend"); },
   backendSearch: () => call("POST", "/api/backend/search"),
-  backendReconnect: () => call("POST", "/api/backend", { reconnect: true }),
-  backendForget: () => call("POST", "/api/backend/forget"),
+  backendReconnect: () => { forgetKept(); return call("POST", "/api/backend", { reconnect: true }); },
+  backendForget: () => { forgetKept(); return call("POST", "/api/backend/forget"); },
   backendStop: (dropQueue = false) => call("POST", "/api/backend/stop", { drop_queue: dropQueue }),
   quit: () => call("POST", "/api/quit"),
   requirements: () => call("POST", "/api/requirements"),

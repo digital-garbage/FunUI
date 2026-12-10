@@ -93,7 +93,7 @@ export default {
       pop = c.popover.anchored({ anchor: button, body, side: "top", align: "end", onClose: () => { pop = null; } });
       describe().then(() => { if (pop) draw(); });
     }
-    const offered = offer(app, { id: "sampler", label: "Sampler", icon: "⏱", run: () => { if (!button.node.hidden) (pop ? pop.close() : open()); } });
+    const offered = offer(app, { id: "sampler", label: "Sampler", icon: "🎛️", run: () => { if (!button.node.hidden) (pop ? pop.close() : open()); } });
     return () => { off(); offShow(); offered(); if (pop) pop.close(); button.node.remove(); };
   },
 };

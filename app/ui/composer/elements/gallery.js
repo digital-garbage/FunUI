@@ -21,7 +21,7 @@ const STRIP_TITLES = { local: "Only on this computer", both: "On this computer a
 
 function thumbOf(item, cls = "cx-cell-thumb", marks = true) {
   const thumb = el("div", { cls });
-  const glyph = () => el("span", { cls: "cx-cell-glyph", text: item.icon || "▦", attrs: { "aria-hidden": "true" } });
+  const glyph = () => el("span", { cls: "cx-cell-glyph", text: item.icon || "🖼️", attrs: { "aria-hidden": "true" } });
   if (item.thumb) {
     // Decorative: the caption or the row's name carries it, so an alt would
     // just make a screen reader say everything twice.

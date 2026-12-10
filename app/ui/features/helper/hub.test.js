@@ -17,13 +17,13 @@ test("the Helper button leads the row, shows only when switched on, and leaves n
     host.append(later);
     const off = feature.setup({ host, app });
     const names = () => [...host.children].map((n) => n.textContent);
-    assert.deepEqual(names(), ["✦Helper", "Later"]);
+    assert.deepEqual(names(), ["✨Helper", "Later"]);
     assert.equal(host.firstElementChild.hidden, true);                    // off until the person turns it on
     on = true; heard.forEach((fn) => fn("change"));
     assert.equal(host.firstElementChild.hidden, false);
     host.prepend(document.createElement("span"));
     await new Promise((r) => setTimeout(r, 20));
-    assert.equal(host.firstElementChild.textContent, "✦Helper");        // still first when something is added before it
+    assert.equal(host.firstElementChild.textContent, "✨Helper");        // still first when something is added before it
     assert.equal(app.editorSettings.length, 1);
     off();
     assert.equal(app.editorSettings.length, 0);

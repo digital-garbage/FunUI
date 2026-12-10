@@ -18,7 +18,7 @@ import { wireDragReorder } from "../internals/dragReorder.js";
  *  hundreds of pixels wide. */
 function faceOf(item) {
   const thumb = el("div", { cls: "cx-track-face" });
-  const glyph = () => el("span", { cls: "cx-cell-glyph", text: item.icon || "▦", attrs: { "aria-hidden": "true" } });
+  const glyph = () => el("span", { cls: "cx-cell-glyph", text: item.icon || "🖼️", attrs: { "aria-hidden": "true" } });
   if (item.thumb) {
     const img = el("img", { cls: "cx-cell-img", attrs: { src: item.thumb, alt: "", loading: "lazy" } });
     // A thumbnail that fails to load falls back to the glyph, not the
