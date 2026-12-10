@@ -15,3 +15,18 @@ test("nothing is changed when the count is unknown, and odd entries are left for
   assert.equal(clampBlocks("2-99", 0), "2-99");
   assert.equal(clampBlocks("x, 3", 10), "x,3");
 });
+
+test("a fine step shows all its decimals, and a typed value is what the setting gets", async () => {
+  const { setupDom } = await import("../../composer/tests/_dom.js");
+  const { fire } = await import("../../composer/tests/_dom.js");
+  setupDom();
+  const { settingRow } = await import("./field.js");
+  const got = [];
+  const spec = { type: "float", default: 0.005, min: 0.0005, max: 0.2, step: 0.0005, label: "Growth tolerance" };
+  const row = settingRow("two_stage", "c2s_delta", spec, { two_stage: {} }, (id, n, v) => got.push(v));
+  const field = (row.node || row).querySelector(".cx-readout");
+  assert.equal(field.value, "0.0050");
+  field.value = "0.05"; fire(field, "change");
+  assert.deepEqual(got, [0.05]);
+  assert.equal(field.value, "0.0500");
+});
