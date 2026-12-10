@@ -149,6 +149,7 @@ def sample(run) -> None:
                                "camera": run.values.get("camera"), "cache": run.values.get("history_cache"),
                                "continue_wording": mode == "plain" and bool(s.get("continue_wording", False)), "mix": mix_cache,
                                "chunk": int(s.get("chunk", 5)), "seam": s.get("seam", "alone"), "refs_each": bool(s.get("refs_each", True)), "sound": s.get("sound", "tail") if mode == "plain" else "all",
-                               "past_first": bool(s.get("past_first", False)) if mode == "plain" else True}
+                               "past_first": bool(s.get("past_first", False)) if mode == "plain" else True,
+                               "tail": max(0, int(s.get("tail", 0) or 0)) if mode == "plain" else 0}
     if not mix:
         run.note(f"{history} past chunk(s) in view{', first frame kept' if s.get('anchor', True) else ''}, video sent every {every} chunk(s)")

@@ -386,3 +386,15 @@ def test_a_part_is_handed_over_by_the_encoder_thread_so_the_run_does_not_wait_fo
     finally:
         gate.set()
         video.close()
+
+
+def test_only_the_tail_of_the_last_chunk_can_be_in_view_in_its_place():
+    done = [{"video": torch.zeros(1, 24, 10, 4, 6), "audio": torch.zeros(1, 32, 2, 57)} for _ in range(3)]
+    frames = stream.chunk_frames(10)                                       # 34 pixel frames
+    got = stream.history_blocks(done, 3, 2, True, frames, "none", True, tail=4)
+    video = [(b["index"], b["latent"].shape[2], b.get("phase", 0)) for b in got if "latent" in b]
+    assert video == [(-frames * 3, 1, 0), (-frames + stream.latent_offset(6), 4, 1)]   # the anchor, then latent frames 6-9 of the last chunk
+    assert stream.latent_offset(6) == 17 + 1 and stream.latent_offset(5) == 17 and stream.latent_offset(1) == 1
+    whole = stream.history_blocks(done, 3, 2, True, frames, "none", True, tail=10)        # the whole chunk or more: as without it
+    plain = stream.history_blocks(done, 3, 2, True, frames, "none", True)
+    assert [(b["index"], b["latent"].shape[2]) for b in whole] == [(b["index"], b["latent"].shape[2]) for b in plain]

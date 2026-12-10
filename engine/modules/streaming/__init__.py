@@ -50,6 +50,11 @@ SETTINGS = {
              "hint": "Alone decodes each chunk to pictures the way the model made it, a fresh start every time. With the chunk before decodes the two "
                      "together: smoother at the seam, but the new chunk's first latent frame was made as a single start picture and is read as four.",
              "when": _ON},
+    "tail": {"type": "int", "default": 0, "min": 0, "max": 128, "max_from": "chunk", "max_from_default": 5, "ui": "slider",
+             "label": "Latent frames of the last chunk in view",
+             "hint": "0 shows the whole chunk. Fewer: the next chunk sees only this many latent frames from the end of the last one (4 video "
+                     "frames each), so it cannot fall back to that chunk's start, and each chunk costs less memory. Below the whole chunk, "
+                     "only the last chunk is in view.", "when": _PLAIN},
     "history": {"type": "int", "default": 2, "min": 1, "max": 5, "label": "Past chunks in view", "ui": "slider",
                 "hint": "How many finished chunks each new chunk sees. More keeps motion and look together but each chunk costs more.", "when": _PLAIN},
     "refs_each": {"type": "bool", "default": True, "label": "Reference in every chunk",
