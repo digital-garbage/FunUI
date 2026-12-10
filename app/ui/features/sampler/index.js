@@ -73,11 +73,13 @@ export default {
     };
       const rows = [...marked().map(inputRow), ...seedRows()];
       const unread = marked().length && !rows.some(Boolean) && (unreadable || marked().every(({ slot }) => slot.node in specs)) ? [c.hint.default({ text: "Steps, sampler and scheduler could not be read from the sampler node: change them in Settings ▸ Models & Pipeline." })] : [];
-      // Steps, sampler, scheduler and seed stay on top; each sampling module folds into its own section.
+      // Steps, sampler, scheduler and seed stay pinned on top; each sampling module is one folded line saying whether it is on.
       const on = (m) => (values[m.id] || {}).enabled === true;
-      const group = (m) => c.collapsible.default({ label: `${m.title || m.id}${on(m) ? " (on)" : ""}`, open: Boolean(folds[m.id]), onToggle: (o) => { folds[m.id] = o; },
-        body: c.region.stack({ gap: "xs", children: Object.entries(m.settings).filter(([, spec]) => whenSatisfied(values, m.id, spec.when)).map(([name, spec]) => settingRow(m.id, name, spec, values, change)) }) });
-      body.set([...unread, ...rows, ...mods.map(group)].filter(Boolean));
+      const group = (m) => c.inset.fold({ label: m.title || m.id, summary: on(m) ? "on" : "off", on: on(m), open: Boolean(folds[m.id]), onToggle: (o) => { folds[m.id] = o; },
+        rows: Object.entries(m.settings).filter(([, spec]) => whenSatisfied(values, m.id, spec.when)).map(([name, spec]) => settingRow(m.id, name, spec, values, change)) });
+      const pinned = rows.filter(Boolean);
+      body.set([...unread, pinned.length ? c.inset.group({ rows: pinned }) : null,
+        mods.length ? c.label.section({ text: "Features" }) : null, ...mods.map(group)].filter(Boolean));
     };
     const typing = () => app.dom.typingIn(body.node);
     const off = ps.subscribe(() => { if (pop && !typing()) describe().then(draw); });

@@ -6,6 +6,7 @@ export default [
   "./features/media/index.js",
   "./features/generate/progress.js",
   "./features/generate/live.js",
+  "./features/installs/index.js",
   "./features/sampler/index.js",
   "./features/dock/index.js",
   "./features/peek/index.js",

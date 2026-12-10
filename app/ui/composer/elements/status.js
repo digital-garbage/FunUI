@@ -7,8 +7,6 @@
 import { define, lookup } from "../internals/register.js";
 import { el } from "../internals/el.js";
 import { setText } from "../internals/text.js";
-import { portal } from "../internals/portal.js";
-import { claimFor } from "../internals/zlayer.js";
 
 const TONES = ["neutral", "good", "warn", "danger", "info"];
 
@@ -118,6 +116,24 @@ define("dropzone", "default", ({ label, hint, accept, onFiles, multiple = true }
   return { node, destroy: () => node.remove() };
 });
 
+/**
+ * A small pinned card with a plus: click it to choose files, or drop files on it. `dropOn(node)` makes another
+ * element (the media bin under it) take dropped files too, so the target is as big as the bin and the card as small as a button.
+ */
+define("dropzone", "tile", ({ label, accept, onFiles, multiple = true } = {}) => {
+  const input = el("input", { cls: "cx-sr", attrs: { type: "file", accept, multiple: multiple || undefined } });
+  const node = el("label", { cls: "cx-dropzone-tile", attrs: { title: label, "aria-label": label }, children: [input, el("span", { cls: "cx-dropzone-plus", text: "＋", attrs: { "aria-hidden": "true" } })] });
+  const emit = (files) => { if (onFiles && files && files.length) onFiles([...files]); };
+  input.addEventListener("change", () => { emit(input.files); input.value = ""; });
+  const over = (target) => {
+    for (const type of ["dragenter", "dragover"]) target.addEventListener(type, (e) => { e.preventDefault(); node.classList.add("cx-over"); });
+    for (const type of ["dragleave", "drop"]) target.addEventListener(type, (e) => { e.preventDefault(); node.classList.remove("cx-over"); });
+    target.addEventListener("drop", (e) => emit(e.dataTransfer && e.dataTransfer.files));
+  };
+  over(node);
+  return { node, dropOn: over, pick: () => input.click(), destroy: () => node.remove() };
+});
+
 for (const shape of ["line", "block", "grid"]) {
   define("skeleton", shape, ({ count = shape === "grid" ? 6 : 3, label = "Loading" } = {}) => {
     const node = el("div", { cls: ["cx-skeleton", `cx-skeleton-${shape}`],
@@ -127,58 +143,14 @@ for (const shape of ["line", "block", "grid"]) {
   });
 }
 
-// One toast stack, owned by the kit. Several stacks fighting for the corner is
-// how v4's tour toast ended up as the only one anybody could use.
-let stack = null;
-let stackLayer = null;
-
-function toastStack() {
-  if (stack && stack.isConnected) return stack;
-  stack = el("div", { cls: "cx-toasts" });
-  stackLayer = claimFor("toast", stack);
-  stack.style.pointerEvents = "auto";
-  portal().appendChild(stack);
-  return stack;
-}
-
+// A toast is a short-lived entry of the corner card (notice.js): one card for every alert, so several stacks never fight for the corner.
+// Hovering pauses the countdown; a long text stays until it is closed.
 for (const tone of ["info", "good", "warn", "danger"]) {
   define("toast", tone, ({ text, action, duration = 3200 } = {}) => {
     // Nothing to say: nothing shown. An empty bubble reads as a message that went missing.
     if (!String(text ?? "").trim() && !(action && action.node)) return { node: null, setText() {}, destroy() {} };
-    const node = el("div", { cls: ["cx-toast", `cx-toast-${tone}`],
-      attrs: { role: tone === "danger" ? "alert" : "status" }, children: [
-        el("span", { cls: "cx-toast-text", text }),
-        action && action.node ? action.node : null,
-      ].filter(Boolean) });
-
-    toastStack().appendChild(node);
-    let timer = duration ? setTimeout(() => handle.destroy(), duration) : null;
-
-    // Hovering pauses the countdown: a toast that vanishes while being read is
-    // a toast that failed to say anything.
-    node.addEventListener("pointerenter", () => { if (timer) { clearTimeout(timer); timer = null; } });
-    node.addEventListener("pointerleave", () => {
-      if (duration && !timer) timer = setTimeout(() => handle.destroy(), duration);
-    });
-
-    const handle = {
-      node,
-      setText: (value) => setText(node.querySelector(".cx-toast-text"), value),
-      destroy() {
-        if (timer) clearTimeout(timer);
-        node.remove();
-        if (stack && !stack.childElementCount) {
-          stackLayer.release();
-          stack.remove();
-          stack = null;
-        }
-      },
-    };
-    return handle;
+    return lookup("notice", "post")({ tone, text: String(text ?? ""), action, duration });
   });
 }
 
-export function _resetToasts() {
-  if (stack) { stack.remove(); stack = null; }
-  if (stackLayer) { stackLayer.release(); stackLayer = null; }
-}
+export { _resetNotices as _resetToasts } from "./notice.js";

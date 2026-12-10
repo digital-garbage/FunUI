@@ -140,6 +140,20 @@ export const DEMOS = {
         control: c.button.md({ label: "Reset", tone: "danger" }) }),
     ],
   }),
+  "inset.group": (c) => ({
+    label: "Sampling", footnote: "Seed changes every Generate unless you turn it off.",
+    rows: [
+      c.settingsRow.default({ label: "Steps", control: c.stepper.md({ value: 7, min: 1, max: 40 }) }),
+      c.settingsRow.default({ label: "Shift", hint: "Structure versus fine detail.", control: c.number.md({ value: 3, min: 1, max: 10, step: 0.5, precision: 1 }) }),
+    ],
+  }),
+  "inset.fold": (c) => ({
+    label: "Turbo sampler", summary: "on · 6 steps", on: true, open: true,
+    rows: [c.settingsRow.default({ label: "Stage rule", hint: "How steps split between stages.", control: c.toggle.default({ checked: true }) })],
+  }),
+  "keys.list": { label: "Timeline keys", rows: [["J", "Back 1 s"], ["I / O", "Jump to clip start / end"]] },
+  "dropzone.tile": { label: "Add files" },
+  "notice.post": { id: "demo-notice", tone: "warn", title: "Slow torch for int8", text: "This torch build runs int8 models about half as fast on this card." },
   "brand.default": { name: "FunUI" },
   "card.default": (c) => ({ children: [c.field.default({ label: "Prompt", control: c.input.md({ value: "A slow push in on the rooftop" }) }), c.hint.default({ text: "Related fields share one card." })] }),
   "grid.pair": (c) => ({ children: [c.tile.action({ title: "Update", sub: "Pull the newest version" }), c.tile.action({ title: "Restart", sub: "Reload the server" })] }),

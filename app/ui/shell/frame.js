@@ -1,6 +1,6 @@
 // The app's regions, laid out as v4 had them: a menubar, then Assets | Preview | Properties side by
 // side with the Timeline under all three. Every region offers mount points; no feature is named here.
-//   menubar.menus | menubar.right   the bar
+//   menubar.menus | menubar.right   the bar; menubar.strip, the thin line under it
 //   timeline.toolbar | timeline.toolbar.end (the row over the stage; the stage itself is `timeline`)
 //   assets.projects | assets.media (stacked in the Assets zone)
 //   <zone> (body) | <zone>.actions (after the title) | <zone>.status (far end)   for assets, preview, inspector, timeline
@@ -50,10 +50,13 @@ export function build(root) {
   row.node.classList.add("fp-row");
   main.node.classList.add("fp-main");
 
-  const header = composer.toolbar.default({
+  // The bar, and under it a thin strip for the app's state (saved, which backend).
+  const strip = composer.toolbar.default({ trailing: [group("menubar.strip")] });
+  strip.node.classList.add("fp-strip");
+  const header = composer.region.stack({ gap: "none", children: [composer.toolbar.default({
     items: [composer.brand.default({}), group("menubar.menus")],
     trailing: [group("menubar.right")],
-  });
+  }), strip] });
   const frame = composer.frame.app({ header, main });
   root.append(frame.node);
   // v4's draggable splitters: three 7px bars that set the zone sizes; sizes are remembered.

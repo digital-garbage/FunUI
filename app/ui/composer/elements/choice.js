@@ -171,7 +171,7 @@ for (const size of ["md", "sm"]) {
       const b = el("button", {
         cls: ["cx-segment", "cx-focusable"],
         text: option.label,
-        attrs: { type: "button", role: "radio", "aria-checked": String(option.value === current) },
+        attrs: { type: "button", role: "radio", "aria-checked": String(option.value === current), title: option.title, "aria-label": option.title },
       });
       b.classList.toggle("cx-on", option.value === current);
       b.addEventListener("click", () => { current = option.value; sync(); if (onChange) onChange(current); });

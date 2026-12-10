@@ -1,0 +1,127 @@
+// The corner card: every alert, error, warning and progress note the app has, as ONE menu of one-line rows instead of rows on the timeline.
+// A click opens a row to read it in full (one open at a time); the X in the card's corner closes the whole card.
+//
+// `notice.post({ id, tone, title, text, body, action, duration, onClose })` adds an entry, or updates the one with the same id.
+// A row's detail has Dismiss; a long text is scrolls there and gets a "View" button that opens all of it in a window. `toast.*` (status.js)
+// is a short-lived entry of the same card. `anchorNotices(getRect)` (exported by composer.js) says what the card sits above (the right end of the timeline
+// header); without it the card sits in the bottom right corner.
+
+import { define, lookup } from "../internals/register.js";
+import { el } from "../internals/el.js";
+import { setText } from "../internals/text.js";
+import { portal } from "../internals/portal.js";
+import { claimFor } from "../internals/zlayer.js";
+
+const LONG = 180;               // characters; more than this (or a line break) is shown clamped, with View
+const entries = new Map();      // id -> handle
+let card = null, list = null, count = null, layer = null, getRect = null, frame = 0;
+let counter = 0;
+
+const raf = (fn) => (globalThis.requestAnimationFrame || ((f) => setTimeout(f, 16)))(fn);
+const caf = (id) => (globalThis.cancelAnimationFrame || clearTimeout)(id);
+
+function place() {
+  if (!card) return;
+  const r = getRect ? getRect() : null;
+  if (r && r.width) {
+    card.style.right = `${Math.max(0, window.innerWidth - r.right)}px`;
+    card.style.bottom = `${Math.max(0, window.innerHeight - r.top)}px`;
+    card.style.maxBlockSize = `calc(${Math.max(0, r.top)}px - 2 * var(--menubar-h) - var(--sp-4))`;          // never taller than the room above what it sits on
+  } else { card.style.right = ""; card.style.bottom = ""; card.style.maxBlockSize = ""; }
+  frame = raf(place);
+}
+
+function cardNode() {
+  if (card && card.isConnected) return card;
+  count = el("span", { cls: "cx-notices-count" });
+  list = el("div", { cls: "cx-notices-list" });
+  const closeAll = lookup("iconButton", "sm")({ icon: "✕", label: "Close all", onClick: () => { for (const h of [...entries.values()]) h.remove(true); } });
+  card = el("div", { cls: ["cx-toasts", "cx-notices"], children: [
+    el("div", { cls: "cx-notices-head", children: [el("strong", { cls: "cx-notices-title", text: "Notices" }), count, el("span", { cls: "cx-notices-gap" }), closeAll.node] }), list] });
+  layer = claimFor("toast", card);
+  card.style.pointerEvents = "auto";
+  portal().appendChild(card);
+  frame = raf(place);
+  return card;
+}
+
+function release() {
+  if (!card) return;
+  if (!entries.size) { caf(frame); layer.release(); card.remove(); card = null; return; }
+  count.textContent = String(entries.size);
+  if (entries.size === 1) [...entries.values()][0].open(true);          // one entry left: read it without a click
+}
+
+const isLong = (text) => String(text || "").length > LONG || String(text || "").includes("\n");
+const sameAsRow = (n) => !n.title;     // a title-less note is its own row label: one element that is a line when closed and the whole text when open
+
+function view(title, text) {
+  lookup("modal", "generic")({ title: title || "Details", size: "md", body: lookup("code", "block")({ text: String(text) }) });
+}
+
+define("notice", "post", ({ id, tone = "info", title, summary, text, body, action, duration = 0, onClose } = {}) => {
+  const key = id || `n${(counter += 1)}`;
+  if (entries.has(key)) { const old = entries.get(key); old.update({ tone, title, summary, text, body, action }); return old; }
+  const dot = el("span", { cls: "cx-notice-dot", attrs: { "aria-hidden": "true" } });
+  const heading = el("strong", { cls: "cx-notice-title" });
+  const sum = el("span", { cls: "cx-notice-sum" });
+  const head = el("button", { cls: ["cx-notice-head", "cx-focusable"], attrs: { type: "button", "aria-expanded": "false" },
+    children: [dot, heading, sum, el("span", { cls: "cx-notice-chev", attrs: { "aria-hidden": "true" } })] });
+  const words = el("p", { cls: "cx-notice-text cx-toast-text" });
+  const slot = el("div", { cls: "cx-notice-body" });
+  const buttons = el("div", { cls: "cx-notice-actions" });
+  const detail = el("div", { cls: "cx-notice-detail", children: [words, slot, buttons] });
+  const dismiss = lookup("button", "sm")({ label: "Dismiss", tone: "ghost", onClick: () => handle.remove(true) });
+  const node = el("div", { cls: ["cx-toast", "cx-notice"], attrs: { role: "status" }, children: [head, detail] });
+
+  let timer = null, shown = { title, text };
+  const arm = () => { if (timer) clearTimeout(timer); timer = duration && !isLong(shown.text) ? setTimeout(() => handle.remove(false), duration) : null; };
+  const paint = (next) => {
+    shown = { title: next.title, text: next.text };
+    node.className = `cx-toast cx-notice cx-toast-${next.tone || "info"} cx-notice-${next.tone || "info"}${node.classList.contains("cx-on") ? " cx-on" : ""}`;
+    node.setAttribute("role", next.tone === "danger" ? "alert" : "status");
+    setText(heading, next.title || String(next.text ?? ""));
+    heading.classList.toggle("cx-notice-flow", !next.title);
+    heading.classList.toggle("cx-notice-clamp", !next.title && isLong(next.text));
+    setText(sum, next.summary || "");
+    words.hidden = !String(next.text ?? "").trim() || sameAsRow(next); setText(words, sameAsRow(next) ? "" : String(next.text ?? ""));
+    words.classList.toggle("cx-notice-clamp", isLong(next.text) && !sameAsRow(next));
+    slot.replaceChildren(...(next.body && next.body.node ? [next.body.node] : []));
+    buttons.replaceChildren(...[next.action && next.action.node ? next.action.node : null,
+      isLong(next.text) ? lookup("button", "sm")({ label: "View", tone: "ghost", title: "Read all of it", onClick: () => view(next.title, next.text) }).node : null, dismiss.node].filter(Boolean));
+    arm();
+  };
+  paint({ tone, title, summary, text, body, action });
+  node.addEventListener("pointerenter", () => { if (timer) { clearTimeout(timer); timer = null; } });
+  node.addEventListener("pointerleave", () => { if (duration && !timer && !isLong(shown.text)) arm(); });
+  const open = (on) => {
+    node.classList.toggle("cx-on", on); detail.hidden = !on; head.setAttribute("aria-expanded", String(on));
+    if (on) for (const other of entries.values()) if (other !== handle) other.open(false);       // one open at a time
+  };
+  head.addEventListener("click", () => open(detail.hidden));
+
+  const handle = {
+    id: key, node, open,
+    update: (next) => paint({ tone, ...next }),
+    setText: (value) => paint({ tone, title: shown.title, text: value }),
+    remove(byPerson = false) {
+      if (!entries.delete(key)) return;
+      if (timer) clearTimeout(timer);
+      node.remove();
+      if (onClose) onClose(byPerson);
+      release();
+    },
+    destroy() { handle.remove(false); },
+  };
+  detail.hidden = true;
+  const first = entries.size === 0;
+  entries.set(key, handle);
+  cardNode(); list.appendChild(node); count.textContent = String(entries.size);
+  if (first) open(true);               // the only entry reads open; with more, each is a line until clicked
+  return handle;
+});
+
+/** Say what the card sits above: a function returning a rect (null: the bottom right corner). Returns the function that lets go. */
+export function anchorNotices(fn) { getRect = fn; return () => { if (getRect === fn) getRect = null; }; }
+
+export function _resetNotices() { for (const h of [...entries.values()]) h.remove(false); entries.clear(); if (card) { caf(frame); card.remove(); card = null; } }
