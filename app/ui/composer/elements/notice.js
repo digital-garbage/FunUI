@@ -55,8 +55,11 @@ function release() {
 const isLong = (text) => String(text || "").length > LONG || String(text || "").includes("\n");
 const sameAsRow = (n) => !n.title;     // a title-less note is its own row label: one element that is a line when closed and the whole text when open
 
-function view(title, text) {
-  lookup("modal", "generic")({ title: title || "Details", size: "md", body: lookup("code", "block")({ text: String(text) }) });
+/** All of a note, as a small centred notice in the regular font (the monospace is the Log's). */
+function view(title, text, tone) {
+  const dot = el("span", { cls: ["cx-notice-dot", `cx-notice-dot-${tone || "info"}`], attrs: { "aria-hidden": "true" } });
+  const words = el("p", { cls: "cx-notice-full", text: String(text) });
+  lookup("modal", "generic")({ title: title || "Notice", size: "sm", centered: true, body: { node: el("div", { cls: "cx-notice-full-wrap", children: [dot, words] }), destroy() { this.node.remove(); } } });
 }
 
 define("notice", "post", ({ id, tone = "info", title, summary, text, body, action, duration = 0, onClose } = {}) => {
@@ -88,7 +91,7 @@ define("notice", "post", ({ id, tone = "info", title, summary, text, body, actio
     words.classList.toggle("cx-notice-clamp", isLong(next.text) && !sameAsRow(next));
     slot.replaceChildren(...(next.body && next.body.node ? [next.body.node] : []));
     buttons.replaceChildren(...[next.action && next.action.node ? next.action.node : null,
-      isLong(next.text) ? lookup("button", "sm")({ label: "View", tone: "ghost", title: "Read all of it", onClick: () => view(next.title, next.text) }).node : null, dismiss.node].filter(Boolean));
+      isLong(next.text) ? lookup("button", "sm")({ label: "View", tone: "ghost", title: "Read all of it", onClick: () => view(next.title, next.text, next.tone) }).node : null, dismiss.node].filter(Boolean));
     arm();
   };
   paint({ tone, title, summary, text, body, action });

@@ -139,3 +139,10 @@
 
 .cx-progress-inline { display: inline-flex; align-items: center; gap: var(--sp-4); min-inline-size: 0; }
 .cx-progress-inline .cx-progress { inline-size: var(--skeleton-w); flex: none; }
+
+.cx-notice-full-wrap { display: flex; gap: var(--sp-5); align-items: flex-start; }
+.cx-notice-full-wrap .cx-notice-dot { margin-block-start: var(--sp-3); background: var(--muted); }
+.cx-notice-dot-warn { background: var(--warn); }
+.cx-notice-dot-danger { background: var(--danger); }
+.cx-notice-dot-good { background: var(--good); }
+.cx-notice-full { margin: 0; flex: 1 1 auto; min-inline-size: 0; max-block-size: 50vh; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-4); line-height: var(--lh-4); }

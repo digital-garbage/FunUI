@@ -1,28 +1,47 @@
-// The chips in the thin strip under the menubar: whether the project is saved, and the backend. While a backend is connected the chip shows its live load (CPU, RAM, GPU, VRAM; the name of the backend is in its tooltip); otherwise it says what is wrong: finding, no backend.
+// The "Status" button beside Log: a dot for how things are (green: backend connected and the project saved, yellow: unsaved or still
+// finding a backend, red: no backend) and, opened, a small card with the project's saving, the backend, and its live load
+// (CPU, RAM, GPU, VRAM). It replaces the strip that used to sit under the menubar.
 import { composer as c } from "../../composer/composer.js";
-import { inPlace } from "../../shell/place.js";
-import { describe } from "../stats/index.js";
 
-const LABEL = { running: "Backend here", started: "Backend here", remote: "Remote backend" };
+const LABEL = { running: "Here on this computer", started: "Here on this computer", remote: "Remote backend" };
+const gb = (n) => (n >= 100 ? Math.round(n) : Math.round(n * 10) / 10);
+
+/** The live load as rows: [label, text]. Nothing when the backend gave no reading. */
+export function loadRows(s) {
+  if (!s || typeof s !== "object") return [];
+  const rows = [], r = s.ram || {}, g = s.gpu || {};
+  if (typeof s.cpu === "number") rows.push(["CPU", `${Math.round(s.cpu)}%`]);
+  if (r.total_gb) rows.push(["RAM", `${gb(r.used_gb)} / ${gb(r.total_gb)} GB`]);
+  if (typeof g.util === "number") rows.push(["GPU", `${Math.round(g.util)}%`]);
+  if (g.vram_total_gb) rows.push(["VRAM", `${gb(g.vram_used_gb)} / ${gb(g.vram_total_gb)} GB`]);
+  return rows;
+}
 
 export default {
   id: "status",
-  mount: "menubar.strip",
+  mount: "menubar.right",
   needs: ["project", "api"],
   setup({ host, app }) {
-    const put = inPlace(host);
-    let state = { phase: "searching" }, was = null, load = null;
-    const chip = () => state.phase === "connected" ? loadChip()
-      : state.phase === "searching" ? c.chip.neutral({ label: "Finding backend", dot: true })
-      : c.chip.danger({ label: "No backend", dot: true });
-    const loadChip = () => {
-      const name = LABEL[state.how] || "Backend", d = describe(load);
-      if (!d) return c.chip.good({ label: name, dot: true });          // no reading yet (or the backend does not answer): the name, as before
-      const made = c.chip[d.tone]({ label: d.text, dot: true });
-      made.node.title = `${name}. ${d.title}`;
-      return made;
+    let state = { phase: "searching" }, was = null, load = null, pop = null, reading = false;
+    const body = c.region.stack({ gap: "sm" });
+    const dot = () => state.phase === "none" ? "🔴" : state.phase !== "connected" || app.project.unsaved ? "🟡" : "🟢";
+    const button = c.button.sm({ label: "🟡 Status", tone: "neutral", title: "Project saving, backend connection and live load", onClick: () => {
+      if (pop) return pop.close();
+      pop = c.popover.anchored({ anchor: button, side: "bottom", align: "end", onClose: () => { pop = null; }, body });
+      draw(); readLoad();
+    } });
+    const row = (label, text, hint) => c.settingsRow.default({ label, hint, control: c.text.sm({ text }) });
+    const draw = () => {
+      button.setLabel(`${dot()} Status`);
+      if (!pop) return;
+      const connected = state.phase === "connected";
+      const backend = connected ? row("Backend", LABEL[state.how] || "Connected")
+        : state.phase === "searching" ? row("Backend", "Finding…")
+        : row("Backend", "None connected");
+      body.set([c.inset.group({ label: "Status", rows: [row("Project", app.project.unsaved ? "Not saved yet" : "Saved"), backend],
+        footnote: connected || state.phase === "searching" ? undefined : "Projects and media still work; generating waits for a backend (Settings ▸ Backend)." }),
+        ...(connected && loadRows(load).length ? [c.inset.group({ label: "Backend load", rows: loadRows(load).map(([k, v]) => row(k, v)) })] : [])]);
     };
-    const draw = () => put((app.project.unsaved ? c.chip.warn({ label: "unsaved" }) : c.chip.neutral({ label: "saved" })).node, chip().node);
     const ping = async () => {
       try { state = await app.api.backend(); } catch { state = { phase: "none" }; }
       const now = state.phase === "connected" ? state.where : null;
@@ -31,17 +50,17 @@ export default {
       was = now;
       draw();
     };
-    let reading = false;
-    const readLoad = async () => {
-      if (reading || state.phase !== "connected") { if (state.phase !== "connected" && load) { load = null; draw(); } return; }
+    const readLoad = async () => {         // the load is read only while the card is open
+      if (reading || !pop || state.phase !== "connected") { if (state.phase !== "connected" && load) { load = null; draw(); } return; }
       reading = true;
       try { load = await app.api.stats(); } catch { load = null; } finally { reading = false; }
       draw();
     };
-    draw(); ping().then(readLoad);
-    const timers = [setInterval(() => { const now = Boolean(app.project.unsaved); if (now !== saved) { saved = now; draw(); } }, 600), setInterval(ping, 5000), setInterval(readLoad, 2000)];
+    host.append(button.node);
+    draw(); ping();
     let saved = Boolean(app.project.unsaved);
+    const timers = [setInterval(() => { const now = Boolean(app.project.unsaved); if (now !== saved) { saved = now; draw(); } }, 600), setInterval(ping, 5000), setInterval(readLoad, 2000)];
     const off = app.on(() => { saved = Boolean(app.project.unsaved); draw(); });
-    return () => { timers.forEach(clearInterval); off(); };
+    return () => { timers.forEach(clearInterval); off(); if (pop) pop.close(); button.node.remove(); };
   },
 };
