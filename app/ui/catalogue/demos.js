@@ -153,6 +153,7 @@ export const DEMOS = {
   }),
   "keys.list": { label: "Timeline keys", rows: [["J", "Back 1 s"], ["I / O", "Jump to clip start / end"]] },
   "dropzone.tile": { label: "Add files" },
+  "notice.post": { id: "demo-notice", tone: "warn", title: "Slow torch for int8", text: "This torch build runs int8 models about half as fast on this card." },
   "brand.default": { name: "FunUI" },
   "card.default": (c) => ({ children: [c.field.default({ label: "Prompt", control: c.input.md({ value: "A slow push in on the rooftop" }) }), c.hint.default({ text: "Related fields share one card." })] }),
   "grid.pair": (c) => ({ children: [c.tile.action({ title: "Update", sub: "Pull the newest version" }), c.tile.action({ title: "Restart", sub: "Reload the server" })] }),

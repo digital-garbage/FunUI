@@ -69,7 +69,8 @@ async function walkTour(page, note) {
 
 // Auto-hide: with the pointer resting on the strip the timeline opens, and it must hold its lanes with no empty space under them or past them.
 async function autoHide(page, note) {
-  await page.getByRole("button", { name: "Auto-hide", exact: true }).click();
+  await page.getByRole("button", { name: /Show\/Hide/ }).click();
+  await page.getByRole("menuitem", { name: /Timeline/ }).click();
   await page.mouse.move(2, 2);
   await page.waitForTimeout(300);
   const strip = await page.locator(".fp-peek-strip").boundingBox();
@@ -89,7 +90,8 @@ async function autoHide(page, note) {
     if (gap.top < 0) note("auto-hide: the opened timeline runs off the top of the window");
   }
   await page.mouse.move(2, 2);
-  await page.getByRole("button", { name: "Auto-hide", exact: true }).click();
+  await page.getByRole("button", { name: /Show\/Hide/ }).click();
+  await page.getByRole("menuitem", { name: /Timeline/ }).click();
   await page.waitForTimeout(200);
 }
 

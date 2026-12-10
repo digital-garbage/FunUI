@@ -7,8 +7,6 @@
 import { define, lookup } from "../internals/register.js";
 import { el } from "../internals/el.js";
 import { setText } from "../internals/text.js";
-import { portal } from "../internals/portal.js";
-import { claimFor } from "../internals/zlayer.js";
 
 const TONES = ["neutral", "good", "warn", "danger", "info"];
 
@@ -145,58 +143,14 @@ for (const shape of ["line", "block", "grid"]) {
   });
 }
 
-// One toast stack, owned by the kit. Several stacks fighting for the corner is
-// how v4's tour toast ended up as the only one anybody could use.
-let stack = null;
-let stackLayer = null;
-
-function toastStack() {
-  if (stack && stack.isConnected) return stack;
-  stack = el("div", { cls: "cx-toasts" });
-  stackLayer = claimFor("toast", stack);
-  stack.style.pointerEvents = "auto";
-  portal().appendChild(stack);
-  return stack;
-}
-
+// A toast is a short-lived entry of the corner card (notice.js): one card for every alert, so several stacks never fight for the corner.
+// Hovering pauses the countdown; a long text stays until it is closed.
 for (const tone of ["info", "good", "warn", "danger"]) {
   define("toast", tone, ({ text, action, duration = 3200 } = {}) => {
     // Nothing to say: nothing shown. An empty bubble reads as a message that went missing.
     if (!String(text ?? "").trim() && !(action && action.node)) return { node: null, setText() {}, destroy() {} };
-    const node = el("div", { cls: ["cx-toast", `cx-toast-${tone}`],
-      attrs: { role: tone === "danger" ? "alert" : "status" }, children: [
-        el("span", { cls: "cx-toast-text", text }),
-        action && action.node ? action.node : null,
-      ].filter(Boolean) });
-
-    toastStack().appendChild(node);
-    let timer = duration ? setTimeout(() => handle.destroy(), duration) : null;
-
-    // Hovering pauses the countdown: a toast that vanishes while being read is
-    // a toast that failed to say anything.
-    node.addEventListener("pointerenter", () => { if (timer) { clearTimeout(timer); timer = null; } });
-    node.addEventListener("pointerleave", () => {
-      if (duration && !timer) timer = setTimeout(() => handle.destroy(), duration);
-    });
-
-    const handle = {
-      node,
-      setText: (value) => setText(node.querySelector(".cx-toast-text"), value),
-      destroy() {
-        if (timer) clearTimeout(timer);
-        node.remove();
-        if (stack && !stack.childElementCount) {
-          stackLayer.release();
-          stack.remove();
-          stack = null;
-        }
-      },
-    };
-    return handle;
+    return lookup("notice", "post")({ tone, text: String(text ?? ""), action, duration });
   });
 }
 
-export function _resetToasts() {
-  if (stack) { stack.remove(); stack = null; }
-  if (stackLayer) { stackLayer.release(); stackLayer = null; }
-}
+export { _resetNotices as _resetToasts } from "./notice.js";
