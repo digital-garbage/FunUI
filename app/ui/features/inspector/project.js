@@ -2,7 +2,7 @@
 import { composer as c } from "../../composer/composer.js";
 import { anchorOf, DRIVEN, isVideoClip, segments, snapFrames } from "../../shell/scenes.js";
 import { gridOf, offersLength } from "../../shell/frame_grid.js";
-import { card } from "./scene.js";
+import { card, group } from "./scene.js";
 import { projectVideoInput } from "./videoinput.js";
 import { fold } from "./fold.js";
 import { settingRow, whenSatisfied } from "../settings/field.js";
@@ -98,7 +98,7 @@ function frameCarry(app) {
   if (!ps || !ps.activeModules) return [];
   const values = ps.currentValues();
   const rows = homedSettings(ps).filter(([m, , spec]) => whenSatisfied(values, m.id, spec.when)).map(([m, name, spec]) => settingRow(m.id, name, spec, values, (id, n, v) => { ps.setModuleValue(id, n, v); const other = linked(spec, v, (app.project?.project || {}).frame_rate); if (other != null) ps.setModuleValue(id, spec.sync.with, other); }));
-  return rows.length ? [c.label.section({ text: "Scenes" }), card(...rows)] : [];
+  return rows.length ? [fold("project-scenes", "Between scenes", rows, "", true)] : [];
 }
 
 export function projectRows(p, slots, api, app = {}) {
@@ -112,25 +112,21 @@ export function projectRows(p, slots, api, app = {}) {
   const per = (open.num_frames_per_scene || 97) / (open.frame_rate || 25);
   const timed = offersLength(slots);               // a pipeline that holds a picture for a fixed time takes no length or rate
   return [
-    c.label.section({ text: "Project" }),
-    card(c.field.default({ label: "Project name", control: c.input.md({ label: "Project name", value: open.name || "", onCommit: (v) => p.rename(v) }) })),
-    c.label.section({ text: "Video settings" }),
-    card(timed ? c.field.row({ fields: [frames.field, fps.field] }) : null,
+    group("Project", c.field.default({ label: "Project name", control: c.input.md({ label: "Project name", value: open.name || "", onCommit: (v) => p.rename(v) }) })),
+    fold("project-video", "Video settings", [timed ? c.field.row({ fields: [frames.field, fps.field] }) : null,
       timed ? c.hint.default({ text: `≈ ${per.toFixed(2)} s per shot` }) : null,
       size.length ? c.field.row({ fields: size.map((x) => x.field) }) : null,
       flip(p, size),
       basis(p, slots),
       pictureFit(p, slots),
-      ...custom(p, open)),
+      ...custom(p, open)], size.length ? size.map((x) => x.now).join(" × ") : `${frames.now ?? ""}`, true),
     ...frameCarry(app),
-    c.label.section({ text: "Prompt" }),
-    card(c.field.default({ label: "Anchor", hint: "Put in front of every scene's prompt.", control: c.textarea.md({ label: "Anchor", value: p.anchor, rows: 2, onInput: (v) => p.setAnchor(v) }) }),
+    fold("project-prompt", "Prompt", [c.field.default({ label: "Anchor", hint: "Put in front of every scene's prompt.", control: c.textarea.md({ label: "Anchor", value: p.anchor, rows: 2, onInput: (v) => p.setAnchor(v) }) }),
       c.field.default({ label: "Negative prompt", hint: "What to steer away from. A model that ignores negative prompts (MiniMax H3) uses it only with Shadow negative or Negative erase on.", control: c.textarea.md({ label: "Negative prompt", value: p.negative, rows: 2, onInput: (v) => p.setNegative(v) }) }),
       c.toggle.default({ label: "Postfix", hint: "Appended to every scene (a style or quality tag, say).", checked: open.postfix_enabled !== false, onChange: (v) => p.setField("postfix_enabled", v) }),
-      c.textarea.md({ label: "Postfix", value: p.postfix, rows: 2, disabled: open.postfix_enabled === false, onInput: (v) => p.setPostfix(v) })),
-    c.label.section({ text: "More" }),
-    fold("project-export", "Final render size", [card(c.field.default({ label: "Final render size", hint: "The size of the exported video: the first clip's, the project's, or any rendered clip's own.", control: c.select.md({ label: "Final render size", options: sizes(open), value: open.export_size_from || "",
-      onChange: (v) => p.setField("export_size_from", v) }) }))]),
+      c.textarea.md({ label: "Postfix", value: p.postfix, rows: 2, disabled: open.postfix_enabled === false, onInput: (v) => p.setPostfix(v) })], [p.anchor, p.negative, p.postfix].filter(Boolean).length ? "set" : "empty", true),
+    fold("project-export", "Final render size", [c.field.default({ label: "Final render size", hint: "The size of the exported video: the first clip's, the project's, or any rendered clip's own.", control: c.select.md({ label: "Final render size", options: sizes(open), value: open.export_size_from || "",
+      onChange: (v) => p.setField("export_size_from", v) }) })]),
     ...projectVideoInput(p),
     fold("project-split", "Split preview (generation prompt)", [splitPreview(p, api)]),
   ];
