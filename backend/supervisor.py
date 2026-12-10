@@ -148,11 +148,14 @@ class Supervisor:
                 resp.content_length = int(up.headers["Content-Length"])
             elif request.method == "HEAD" and "Content-Length" in up.headers:
                 resp.headers["Content-Length"] = up.headers["Content-Length"]
-            await resp.prepare(request)
-            if request.method != "HEAD":
-                async for piece in up.content.iter_chunked(1 << 16):
-                    await resp.write(piece)
-            await resp.write_eof()
+            try:
+                await resp.prepare(request)
+                if request.method != "HEAD":
+                    async for piece in up.content.iter_chunked(1 << 16):
+                        await resp.write(piece)
+                await resp.write_eof()
+            except (ConnectionResetError, client_exceptions.ClientConnectionResetError):
+                pass                                   # the caller went away mid-answer (a stopped download): the upstream answer is let go of here
             return resp
 
     async def proxy_socket(self, request: web.Request):
