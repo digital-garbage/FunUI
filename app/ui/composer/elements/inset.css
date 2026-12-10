@@ -39,7 +39,9 @@
 /* The rule for every row in an inset card, at any width: the label, the note right under it, then the control under both (never beside them). */
 .cx-inset-rows .cx-settings-row { flex-direction: column; align-items: stretch; gap: var(--sp-3); }
 .cx-inset-rows .cx-settings-control { flex: none; inline-size: 100%; justify-content: flex-start; }
-.cx-inset-rows .cx-toggle-face { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: var(--sp-3); }
+/* Except a toggle or a checkbox: it sits after its label, on the same line, as it always did. */
+.cx-inset-rows .cx-settings-row:has(.cx-settings-control > :is(.cx-toggle-row, .cx-check-row)) { flex-direction: row; align-items: center; gap: var(--sp-4); }
+.cx-inset-rows .cx-settings-row:has(.cx-settings-control > :is(.cx-toggle-row, .cx-check-row)) .cx-settings-control { flex: 0 0 auto; inline-size: auto; justify-content: flex-end; }
 
 /* keys.list */
 .cx-keys { display: flex; flex-direction: column; gap: var(--sp-4); min-inline-size: max-content; padding: var(--sp-2); }
