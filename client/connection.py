@@ -70,15 +70,29 @@ class Connection:
             handlers.append(urllib.request.ProxyHandler({}))     # this machine is never reached through a proxy
         self.opener = urllib.request.build_opener(*handlers)
         import threading
-        self._tl = threading.local()                             # per request thread: how long the server took to start answering
+        self._tl = threading.local()
+        self.lanes = []                                          # (base url, alive()) of extra routes to the same server, for download pieces
+        self._turn = 0                             # per request thread: how long the server took to start answering
+
+    def add_lane(self, base: str, alive=lambda: True) -> None:
+        self.lanes.append((base.rstrip("/"), alive))
+
+    def _lane(self) -> Optional[str]:
+        """The base url for the next download piece: the main route and each live lane in turn."""
+        live = [b for b, ok in list(self.lanes) if ok()]
+        if not live:
+            return None
+        self._turn += 1
+        pick = self._turn % (len(live) + 1)
+        return None if pick == 0 else live[pick - 1]
 
     def _request(self, method: str, path: str, body: Optional[bytes] = None, headers: Optional[dict] = None,
-                 timeout: float = TIMEOUT):
+                 timeout: float = TIMEOUT, base: Optional[str] = None):
         h = {"Accept": "application/json"}
         if self.key:
             h["Authorization"] = f"Bearer {self.key}"
         h.update(headers or {})
-        req = urllib.request.Request(self.base + path, data=body, method=method, headers=h)
+        req = urllib.request.Request((base or self.base) + path, data=body, method=method, headers=h)
         began = time.perf_counter()
         try:
             with self.opener.open(req, timeout=timeout) as resp:
@@ -186,7 +200,9 @@ class Connection:
             try:
                 self._tl.wait = None
                 began = time.perf_counter()
-                status, headers, data = self._request("GET", f"/api/assets/{sha}", headers={"Range": f"bytes={start}-{end}"}, timeout=300)
+                lane = self._lane() if tries == 0 else None       # a piece asked again goes over the main route
+                status, headers, data = self._request("GET", f"/api/assets/{sha}", headers={"Range": f"bytes={start}-{end}"}, timeout=300,
+                                                      **({"base": lane} if lane else {}))
                 took = time.perf_counter() - began
                 wait = self._tl.wait if self._tl.wait is not None else 0.0
                 with self._lock:

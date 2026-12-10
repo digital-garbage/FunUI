@@ -63,8 +63,21 @@ def test_mode2_tunnel_with_host_key_checks(tmp_path):
         session = launch.ssh(target, known, confirm=lambda k: True)               # the person said yes
         try:
             assert session.conn.health()["backend_version"].startswith("6.")
+            end = time.time() + 20
+            while len(session.lanes) < launch.LANES and time.time() < end:
+                time.sleep(0.1)
+            assert len(session.lanes) == launch.LANES                      # downloads get their own SSH connections
+            import hashlib
+            import os as _os
+            blob = _os.urandom(300_000)
+            src = d / "blob.bin"
+            src.write_bytes(blob)
+            session.conn.chunk = 50_000
+            sha = session.conn.upload(src)
+            assert session.conn.download(sha, d / "back.bin").read_bytes() == blob and hashlib.sha256(blob).hexdigest() == sha
         finally:
             session.close()
+        assert all(not lane.alive() for lane in session.lanes)
         assert known.exists()
         t = Tunnel(target, known_hosts=str(known))                                 # next time: no question
         t.open(wait=15)
