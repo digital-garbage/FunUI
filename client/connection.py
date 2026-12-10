@@ -65,6 +65,8 @@ class Connection:
         if is_loopback_url(self.base):
             handlers.append(urllib.request.ProxyHandler({}))     # this machine is never reached through a proxy
         self.opener = urllib.request.build_opener(*handlers)
+        import threading
+        self._tl = threading.local()                             # per request thread: how long the server took to start answering
 
     def _request(self, method: str, path: str, body: Optional[bytes] = None, headers: Optional[dict] = None,
                  timeout: float = TIMEOUT):
@@ -73,8 +75,10 @@ class Connection:
             h["Authorization"] = f"Bearer {self.key}"
         h.update(headers or {})
         req = urllib.request.Request(self.base + path, data=body, method=method, headers=h)
+        began = time.perf_counter()
         try:
             with self.opener.open(req, timeout=timeout) as resp:
+                self._tl.wait = time.perf_counter() - began
                 return resp.status, dict(resp.headers), resp.read()
         except urllib.error.HTTPError as exc:
             try:
@@ -176,7 +180,13 @@ class Connection:
         tries = 0
         while True:
             try:
+                self._tl.wait = None
+                began = time.perf_counter()
                 status, headers, data = self._request("GET", f"/api/assets/{sha}", headers={"Range": f"bytes={start}-{end}"}, timeout=300)
+                took = time.perf_counter() - began
+                wait = self._tl.wait if self._tl.wait is not None else 0.0
+                with self._lock:
+                    self._pieces.append((wait, took - wait, len(data)))
                 if status in (502, 503, 504):
                     raise ServerError(status, f"The server answered {status}.")
                 return status, headers, data
@@ -190,7 +200,9 @@ class Connection:
         """Fetch an asset into `dest` in ranged chunks, resuming a partial file, checked by hash. After the first chunk (which tells the
         size) the rest comes over STREAMS requests at once: one stream through an SSH tunnel or across the world is held back by its own
         window and round trip, several fill the line. `last_download` says how long it took."""
+        import threading
         began = time.perf_counter()
+        self._lock, self._pieces = threading.Lock(), []
         dest = Path(dest)
         part = dest.with_name(f".{sha[:16]}.part")               # one partial file per asset, never another's
         have = part.stat().st_size if part.exists() else 0
@@ -214,7 +226,12 @@ class Connection:
         size = part.stat().st_size
         os.replace(part, dest)
         took = time.perf_counter() - began
-        self.last_download = {"bytes": size, "seconds": took}
+        pieces = list(self._pieces)
+        waits = [p[0] for p in pieces]
+        reading = sum(p[1] for p in pieces)
+        self.last_download = {"bytes": size, "seconds": took, "pieces": len(pieces), "wait_max": max(waits, default=0.0),
+                              "wait_avg": sum(waits) / len(waits) if waits else 0.0,
+                              "read_rate": (sum(p[2] for p in pieces) / reading) if reading > 0 else 0.0}
         return dest
 
     def _rest(self, sha: str, part: Path, have: int, total: int) -> None:

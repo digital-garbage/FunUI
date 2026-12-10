@@ -286,7 +286,9 @@ class Runs:
                         if took and took["seconds"] > 0:
                             mb = took["bytes"] / 1e6
                             _log_notes([f"Transfer: the result came to this computer: {mb:.1f} MB in {took['seconds']:.1f} s "
-                                        f"({mb / took['seconds']:.1f} MB/s)"])
+                                        f"({mb / took['seconds']:.1f} MB/s) in {took.get('pieces', 1)} pieces; the backend took "
+                                        f"{took.get('wait_avg', 0):.1f} s on average (at most {took.get('wait_max', 0):.1f} s) to start each piece, "
+                                        f"then each piece arrived at {took.get('read_rate', 0) / 1e6:.2f} MB/s"])
                 except (OSError, RuntimeError, ServerError) as exc:
                     if self._line_down(exc, job_id):
                         return                         # the result stays on the backend: tried again on the next beat
