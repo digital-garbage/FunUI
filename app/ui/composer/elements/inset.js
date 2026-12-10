@@ -8,6 +8,7 @@
 
 import { define } from "../internals/register.js";
 import { el } from "../internals/el.js";
+import { markNode } from "../internals/hintmark.js";
 
 function rowNodes(rows, where) {
   return rows.map((r) => {
@@ -53,5 +54,12 @@ define("keys", "list", ({ label, rows = [] } = {}) => {
     label ? el("h3", { cls: "cx-inset-title", text: label }) : null,
     el("div", { cls: "cx-keys-rows", children: rows.map(([key, what]) => el("div", { cls: "cx-keys-row", children: [caps(key), el("span", { cls: "cx-keys-what", text: what })] })) }),
   ].filter(Boolean) });
+  return { node, destroy: () => node.remove() };
+});
+
+/** The same small dim "?" the row notes use, as a button of its own (the timeline's key list, for one). */
+define("hintMark", "default", ({ label = "Help", title, onClick } = {}) => {
+  const node = markNode(label, title || label);
+  if (onClick) node.addEventListener("click", onClick);
   return { node, destroy: () => node.remove() };
 });
