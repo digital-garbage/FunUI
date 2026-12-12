@@ -70,11 +70,12 @@ define("hero", "default", ({ title, hint } = {}) => {
   return { node, destroy: () => node.remove() };
 });
 
+/** The older name for an inset group: the same card, title, dividers and row height, so a page drawn with either looks the same. */
 define("group", "default", ({ label, rows = [], hint } = {}) => {
-  const node = el("section", { cls: "cx-group", children: [
-    label ? el("div", { cls: "cx-eyebrow", text: label }) : null,
-    hint ? el("p", { cls: "cx-hint", text: hint }) : null,
-    el("div", { cls: "cx-group-rows", children: rows.map((r) => nodeOf(r, "group.default")) }),
+  const node = el("section", { cls: ["cx-inset", "cx-group"], children: [
+    label ? el("h3", { cls: "cx-inset-title", text: label }) : null,
+    hint ? el("p", { cls: ["cx-hint", "cx-inset-foot"], text: hint }) : null,
+    el("div", { cls: "cx-inset-rows", children: rows.map((r) => nodeOf(r, "group.default")) }),
   ].filter(Boolean) });
   return { node, destroy: () => node.remove() };
 });

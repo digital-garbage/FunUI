@@ -114,7 +114,7 @@ export const taste = (app) => function mount() {
       const { state, four } = influence;
       if (state.problem) rows.push(c.banner.warn({ text: state.problem }));
       rows.push(c.settingsRow.default({ label: "Rated runs kept", hint: `Runs on this key that have a rating: ${state.runs}, of which ${state.skipped} had no usable picture rows`,
-        control: c.hint.default({ text: `${state.used} kept` }) }));
+        control: c.hint.default({ text: `${state.used ?? 0} kept` }) }));
       if (state.used) rows.push(c.settingsRow.default({ label: "Flatness", hint: "How evenly the blocks move the picture. Near 0 means every block moves it equally, so there is nothing to aim at.",
         control: c.hint.default({ text: state.flatness == null ? "n/a" : state.flatness.toFixed(3) }) }));
       if (state.used && state.mean_novelty != null) rows.push(c.settingsRow.default({ label: "Novelty", hint: "Near 1: blocks amplify what came before. Near 0: they add something new.",
