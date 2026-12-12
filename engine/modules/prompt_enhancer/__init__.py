@@ -12,6 +12,7 @@ SIDE = "server"
 STATION = "prepare"
 MOUNT = "generation.prompt"
 CATEGORY = "conditioning"
+FAMILY = "Prompt"
 STATUS = "experimental"
 SWITCH = "enabled"
 AFTER = ["shot_camera"]

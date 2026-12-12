@@ -208,16 +208,18 @@ export const models = (app) => function mount() {
   }
 
   // A window for one part: its rows are drawn again whenever the page is, so a choice shows its effect at once.
-  let editor = null;
+  // Windows can open on top of each other (a family of modules, then one module of it): each is redrawn with the page.
+  let editors = [];
   const openEditor = (title, build) => {
     const stack = c.region.stack({ gap: "md" });
-    const win = c.modal.generic({ title, size: "md", sheet: true, body: stack, onClose: () => { editor = null; } });
-    win.setFooter({ actions: [c.button.sm({ label: "Done", tone: "primary", onClick: () => win.close("done") })] });
-    editor = { build, stack, win };
-    stack.node.addEventListener("focusout", () => setTimeout(() => { if (editor && !typing()) draw(); }));
+    const entry = { build, stack, win: null };
+    entry.win = c.modal.stacked({ title, size: "md", sheet: true, body: stack, onClose: () => { editors = editors.filter((x) => x !== entry); } });
+    entry.win.setFooter({ actions: [c.button.sm({ label: "Done", tone: "primary", onClick: () => entry.win.close("done") })] });
+    editors.push(entry);
+    stack.node.addEventListener("focusout", () => setTimeout(() => { if (editors.length && !typing()) draw(); }));
     stack.set(build());
   };
-  const refreshEditor = () => { if (editor) { const rows = editor.build(); if (rows) editor.stack.set(rows); else editor.win.close("done"); } };
+  const refreshEditor = () => editors.slice().forEach((e) => { const rows = e.build(); if (rows) e.stack.set(rows); else e.win.close("done"); });
   // A module that brings a node of its own (files to pick, a model to load) shows it inside the module's window, not as a separate part.
   // `short` asks for one word on the module's row instead: what the node still needs, or nothing.
   const slotOf = (id, short) => {
@@ -262,7 +264,7 @@ export const models = (app) => function mount() {
     refreshEditor();
   }
   // A redraw while a box has focus would eat what is being typed: it waits for the focus to leave.
-  const typing = () => app.dom.typingIn(page.node) || Boolean(editor && app.dom.typingIn(editor.stack.node));
+  const typing = () => app.dom.typingIn(page.node) || editors.some((e) => app.dom.typingIn(e.stack.node));
   page.node.addEventListener("focusout", () => setTimeout(() => { if (!typing()) draw(); }));
   draw();
   mods.load().then(draw);
@@ -271,5 +273,5 @@ export const models = (app) => function mount() {
     if (kind === "load") opened = ps.snapshot();          // another project's pipeline went in: Revert goes back to that one
     if (!typing()) { describe().then(draw); }
   });
-  return { node: page.node, destroy: () => { gone = true; off && off(); if (editor) editor.win.close("done"); page.node.remove(); } };
+  return { node: page.node, destroy: () => { gone = true; off && off(); editors.slice().forEach((e) => e.win.close("done")); page.node.remove(); } };
 };

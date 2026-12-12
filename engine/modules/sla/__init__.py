@@ -15,6 +15,7 @@ SIDE = "server"
 STATION = "sample"
 MOUNT = "station.sla"
 CATEGORY = "sampling"
+FAMILY = "Attention"
 STATUS = "proven"
 REQUIRES = ["video_stream"]
 HOOKS = ["attention", "step_before"]

@@ -20,7 +20,7 @@ FIELDS = {
     "contract": "CONTRACT", "id": "ID", "title": "TITLE", "mount": "MOUNT", "side": "SIDE",
     "station": "STATION", "settings": "SETTINGS", "requires": "REQUIRES", "uses": "USES",
     "uses_when": "USES_WHEN", "provides": "PROVIDES", "reads": "READS", "writes": "WRITES",
-    "hooks": "HOOKS", "after": "AFTER", "before": "BEFORE", "category": "CATEGORY",
+    "hooks": "HOOKS", "after": "AFTER", "before": "BEFORE", "category": "CATEGORY", "family": "FAMILY",
     "status": "STATUS", "roles": "ROLES", "switch": "SWITCH",
 }
 
@@ -50,6 +50,7 @@ class ModuleDecl:
     after: Tuple[str, ...] = ()       # module ids
     before: Tuple[str, ...] = ()
     category: str = ""
+    family: str = ""                  # modules that belong together share one (Taste, Block): the UI folds them into one row
     status: str = "experimental"
     roles: Tuple[str, ...] = ()
     # The bool setting that switches the module on. None: on whenever it can act.
@@ -70,7 +71,7 @@ class ModuleDecl:
             "mount": self.mount, "settings": self.settings, "requires": list(self.requires),
             "uses": list(self.uses), "uses_when": dict(self.uses_when), "provides": list(self.provides),
             "reads": list(self.reads), "writes": list(self.writes), "hooks": list(self.hooks),
-            "after": list(self.after), "before": list(self.before), "category": self.category,
+            "after": list(self.after), "before": list(self.before), "category": self.category, "family": self.family,
             "status": self.status, "roles": list(self.roles), "switch": self.switch,
         }
 
@@ -145,6 +146,9 @@ def validate(announcement: Dict[str, Any], source: str = "") -> ModuleDecl:
     category = announcement.get("category") or ""
     if category and category not in CATEGORIES:
         raise SchemaError(f"module {module_id!r} has unknown category {category!r}.")
+    family = announcement.get("family") or ""
+    if not isinstance(family, str):
+        raise SchemaError(f"module {module_id!r} has a FAMILY that is not text.")
     status = announcement.get("status", "experimental")
     if status not in vocab.STATUSES:
         raise SchemaError(f"module {module_id!r} has unknown status {status!r}.")
@@ -184,7 +188,7 @@ def validate(announcement: Dict[str, Any], source: str = "") -> ModuleDecl:
         id=module_id, title=title, side=side, station=station, mount=mount, settings=settings,
         requires=_names(announcement, "requires", module_id), uses=_names(announcement, "uses", module_id),
         uses_when=dict(uses_when or {}), provides=provided, reads=reads, writes=writes, hooks=hooks,
-        after=after, before=before, category=category, status=status,
+        after=after, before=before, category=category, family=family.strip(), status=status,
         roles=_names(announcement, "roles", module_id), switch=switch, source=source,
     )
 
