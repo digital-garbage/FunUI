@@ -6,11 +6,11 @@
 }
 .cx-inset-rows {
   background: var(--elev-2); border-radius: var(--r-5);
-  padding-inline: var(--sp-6); container-type: inline-size; min-inline-size: 0;
+  --row-pad: var(--sp-6); padding-inline: var(--row-pad); container-type: inline-size; min-inline-size: 0;
 }
 .cx-inset-rows > :is(.cx-settings-row, .cx-toggle-row) { padding-block: var(--sp-5); border-bottom: var(--bw) solid var(--line); }
 .cx-inset-rows > :is(.cx-settings-row, .cx-toggle-row):last-child { border-bottom: 0; }
-.cx-inset-rows > :not(.cx-settings-row, .cx-toggle-row) { padding: var(--sp-4) var(--sp-6); }       /* fields, hints and buttons that are not settings rows keep their distance from the seam and the edge */
+.cx-inset-rows > :not(.cx-settings-row, .cx-toggle-row) { padding: var(--sp-4) 0; }       /* fields, hints and buttons that are not settings rows keep their distance from the seam and the edge */
 .cx-inset-rows .cx-settings-text .cx-hint { color: var(--muted); font-size: var(--fs-5); line-height: var(--lh-5); }
 .cx-inset-foot { padding-inline: var(--sp-2); color: var(--muted); }
 
@@ -72,7 +72,12 @@
   border-bottom: var(--bw) solid var(--line); font: inherit; cursor: pointer;
 }
 .cx-inset-rows > .cx-link:last-child { border-bottom: 0; }
-.cx-link:hover { background: var(--hover); }
+.cx-link { position: relative; isolation: isolate; }
+/* the hover fill reaches both edges of the card and follows its rounded corners */
+.cx-link::before { content: ""; position: absolute; inset-block: 0; inset-inline: calc(-1 * var(--row-pad, 0px)); z-index: -1; background: transparent; pointer-events: none; transition: background var(--dur-1) var(--ease-standard); }
+.cx-link:hover::before, .cx-link:focus-visible::before { background: var(--hover); }
+.cx-inset-rows > .cx-link:first-child::before { border-start-start-radius: var(--r-5); border-start-end-radius: var(--r-5); }
+.cx-inset-rows > .cx-link:last-child::before { border-end-start-radius: var(--r-5); border-end-end-radius: var(--r-5); }
 .cx-link-text { flex: 0 0 auto; max-inline-size: 60%; min-inline-size: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
 .cx-link-label { font-size: var(--fs-4); line-height: var(--lh-4); font-weight: var(--fw-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cx-link-note { color: var(--muted); font-size: var(--fs-5); line-height: var(--lh-5); }
@@ -83,3 +88,7 @@
 
 .cx-link.cx-link-tone-danger .cx-link-label { color: var(--danger); }
 
+
+/* Labels and notes always start at the left edge of the card, whatever the row is made of. */
+.cx-inset-rows, .cx-inset-rows > * { text-align: start; }
+.cx-inset-rows > .cx-settings-row { align-items: stretch; }
