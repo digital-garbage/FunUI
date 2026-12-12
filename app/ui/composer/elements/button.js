@@ -78,11 +78,14 @@ for (const size of ["md", "sm", "micro"]) {
       },
       children: glyphNode(icon, "cx-btn-icon"),
     });
+    let shown = icon;
     if (onClick) node.addEventListener("click", onClick);
     return {
       node,
       setPressed(value) { node.setAttribute("aria-pressed", String(Boolean(value))); },
-      setIcon(name) { node.replaceChildren(glyphNode(name, "cx-btn-icon")); },
+      // Only when it changes: a caller that sets it on every tick (a player) would otherwise swap the glyph under the pointer between
+      // press and release, and the browser then drops the click.
+      setIcon(name) { if (name === shown) return; shown = name; node.replaceChildren(glyphNode(name, "cx-btn-icon")); },
       destroy: () => node.remove(),
     };
   });

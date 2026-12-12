@@ -785,3 +785,12 @@ test("a held spinner interrupted by a redraw (with Chromium's blur on removal) s
   assert.equal(box().value, "16");
   region.node.remove();
 });
+
+test("an icon button keeps its glyph when told the same icon again, so a click in progress is not lost", () => {
+  const b = mount(composer.iconButton.sm({ icon: "play", label: "Play" }));
+  const first = b.node.firstChild;
+  b.setIcon("play");
+  assert.equal(b.node.firstChild, first);
+  b.setIcon("pause");
+  assert.notEqual(b.node.firstChild, first);
+});
