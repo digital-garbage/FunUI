@@ -84,8 +84,9 @@
   --card-field: color-mix(in srgb, var(--text) 10%, var(--elev-2));        /* a field sitting on that card */
   --seam: color-mix(in srgb, var(--text) 13%, transparent);                /* the line between two rows */
 }
-:is(.cx-settings-modal, .cx-modal-sheet) .cx-inset-rows { background: var(--card-fill); padding-inline: var(--sp-8); }
-.cx-modal-sheet .cx-inset-rows { background: transparent; padding-inline: 0; }
+.cx-settings-modal .cx-inset-rows { --row-pad: var(--sp-8); }
+:is(.cx-settings-modal, .cx-modal-sheet) .cx-inset-rows { background: var(--card-fill); padding-inline: var(--row-pad); }
+.cx-modal-sheet .cx-inset-rows { --row-pad: 0px; background: transparent; padding-inline: 0; }
 :is(.cx-settings-modal, .cx-modal-sheet) .cx-inset-fold { background: var(--card-fill); }
 :is(.cx-settings-modal, .cx-modal-sheet) .cx-inset-head { padding-inline: var(--sp-8); }
 :is(.cx-settings-modal, .cx-modal-sheet) .cx-inset-rows > :not(.cx-settings-row, .cx-toggle-row) { padding: var(--sp-4) 0; }
