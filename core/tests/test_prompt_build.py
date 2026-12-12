@@ -53,3 +53,11 @@ def test_a_variables_own_text_is_not_rescanned_for_shortcut_triggers():
 
 def test_whitespace_only_scene_text_with_no_anchor_or_postfix_is_empty():
     assert prompt_build.build("   ") == ""
+
+
+def test_a_lone_sh_becomes_the_next_shot_only_when_switched_on():
+    from core.prompt_build import build, number_shots
+    assert build("MPOV sh WALKIN sh GREET sh DRINK", shot_numbers=True) == "MPOV [Shot 1] WALKIN [Shot 2] GREET [Shot 3] DRINK"
+    assert build("MPOV sh WALKIN", shot_numbers=False) == "MPOV sh WALKIN"
+    assert number_shots("[Shot 1] intro sh more") == "[Shot 1] intro [Shot 2] more"
+    assert number_shots("she shh run.sh sh, sh") == "she shh run.sh [Shot 1], [Shot 2]"

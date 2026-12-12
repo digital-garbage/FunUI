@@ -22,7 +22,7 @@ export function build(app, own) {
     const mine = ++asked, sc = target && p.scenes.find((s) => s.id === target);
     const prefix = (app.promptPrefix || []).flatMap((f) => { try { return f(sc, p.project); } catch { return []; } });
     try {
-      const r = await app.api.expandPrompt({ text: draft.value, anchor: [...prefix, sc ? anchorOf(sc, p.project) : p.anchor].filter((x) => x && String(x).trim()).join(" "), postfix: p.postfix, postfix_enabled: p.postfixEnabled, variables: p.variables });
+      const r = await app.api.expandPrompt({ text: draft.value, anchor: [...prefix, sc ? anchorOf(sc, p.project) : p.anchor].filter((x) => x && String(x).trim()).join(" "), postfix: p.postfix, postfix_enabled: p.postfixEnabled, variables: p.variables, shot_numbers: (((p.project || {}).editor_settings || {}).shot_numbers === true) });
       if (alive && mine === asked) full.setText(r.text || "");
     } catch (err) { if (alive && mine === asked) full.setText(`Could not build the full prompt: ${err.message}`); }
   }

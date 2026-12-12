@@ -8,6 +8,9 @@ import { activeVideoInput, videoInputJson } from "../../shell/video_input.js";
 
 const TIMED_LINE = /^\s*&\s*((?:\d+:\d{1,2}(?:\.\d+)?|\d+(?:\.\d+)?\s*s?)\s*:\s*\S.*)$/;      // "&" marks it: no prompt line is ever taken for a time
 
+/** Whether a lone "sh" in a prompt becomes the next "[Shot N]" (a project switch, kept with the project). */
+export const shotNumbers = (project) => ((project && project.editor_settings) || {}).shot_numbers === true;
+
 /** A scene's text split into the prompt itself and its timed lines ("&10: ..." or "&1:30: ..."), each without its "&". */
 export function splitTimed(text) {
   const keep = [], timed = [];
@@ -187,7 +190,7 @@ export async function buildInputs({ project, scene, slots, expand, nodeInfo, fra
     const text = sceneText;
     // The enhancer's "only my own text" mode needs to know where the global prefix and postfix sit in the finished prompt.
     const own = (slots || []).filter((s) => s.node === "FunUIEnhancePrompt" && ((raw[s.id] || {}).scope ?? (s.inputs || {}).scope) === "own");
-    const body = await expand({ text, anchor: [...prefix, anchorOf(scene, project)].filter((x) => x && String(x).trim()).join(" "), postfix: project.postfix, postfix_enabled: project.postfix_enabled, variables: project.variables, ...(own.length ? { parts: true } : {}) })
+    const body = await expand({ text, anchor: [...prefix, anchorOf(scene, project)].filter((x) => x && String(x).trim()).join(" "), postfix: project.postfix, postfix_enabled: project.postfix_enabled, variables: project.variables, shot_numbers: shotNumbers(project), ...(own.length ? { parts: true } : {}) })
       .catch(() => null);         // a failing prompt-craft feature must not block the run: send what was typed
     put(prompt.slot, prompt.role.input, body && typeof body.text === "string" ? body.text : text);
     if (!(body && typeof body.text === "string")) failedExpand = true;
@@ -227,7 +230,7 @@ export async function buildInputs({ project, scene, slots, expand, nodeInfo, fra
   const expandTimed = async (typed) => (await Promise.all(String(typed).split("\n").map(async (line) => {
     const m = /^(\s*(?:\d+:\d{1,2}(?:\.\d+)?|\d+(?:\.\d+)?\s*s?)\s*:\s*)(\S.*)$/.exec(line);
     if (!m) return line;
-    const got = await Promise.resolve().then(() => expand({ text: m[2], anchor: anchorText, postfix: project.postfix, postfix_enabled: project.postfix_enabled, variables: project.variables })).catch(() => null);      // the line goes as typed
+    const got = await Promise.resolve().then(() => expand({ text: m[2], anchor: anchorText, postfix: project.postfix, postfix_enabled: project.postfix_enabled, variables: project.variables, shot_numbers: shotNumbers(project) })).catch(() => null);      // the line goes as typed
     return got && typeof got.text === "string" ? `${m[1]}${got.text.replace(/\s*\n\s*/g, " ")}` : line;
   }))).join("\n");
   const withScene = (typed) => [String(typed || ""), ...(streamingOn ? sceneTimed : [])].filter((x) => x.trim()).join("\n");

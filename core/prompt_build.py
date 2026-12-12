@@ -36,13 +36,32 @@ def _protect(m):
 
 def build(scene_text: str, *, anchor: str = "", postfix: str = "",
           postfix_enabled: bool = True, variables=None, shortcuts=None, seed: int = 0,
-          commit: bool = False) -> str:
+          commit: bool = False, shot_numbers: bool = False) -> str:
     anchor = (anchor or "").strip()
     postfix = (postfix or "").strip() if postfix_enabled else ""
     combined = " ".join(p for p in (anchor, str(scene_text or "").strip(), postfix) if p)
     combined = _TYPED_ALTERNATIVES.sub(_protect, combined)
     expanded = shortcuts_mod.expand(combined, shortcuts=shortcuts, seed=seed, commit=commit, alternatives=True)
-    return shortcuts_mod.resolve_variables(expanded, variables)
+    done = shortcuts_mod.resolve_variables(expanded, variables)
+    return number_shots(done) if shot_numbers else done
+
+
+_SH = r"(?<!\S)sh(?![\w'’-])"                      # on its own: "sh," counts, "she", "shh" and "run.sh" do not
+_SHOT_WORD = re.compile(_SH + r"|\[Shot\s+\d+\]")
+
+
+def number_shots(text: str) -> str:
+    """Each word "sh" (lower case, on its own) becomes the next "[Shot N]": counted in order with any [Shot N] already written, so
+    "MPOV sh WALKIN sh GREET" reads "MPOV [Shot 1] WALKIN [Shot 2] GREET"."""
+    n = 0
+
+    def one(m):
+        nonlocal n
+        n += 1
+        return f"[Shot {n}]" if m.group(0) == "sh" else m.group(0)
+    if not re.search(_SH, text):
+        return text
+    return _SHOT_WORD.sub(one, text)
 
 
 _HEAD_MARK, _TAIL_MARK = "", ""
