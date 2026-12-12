@@ -237,14 +237,14 @@ export const models = (app) => function mount() {
     const needs = (x) => specs[x.node] === null || ps.incomplete().some((t) => mine(t, x.id)) || namedIn(x.id, loose);
     const chosen = slots.filter((x) => needsChoice(x, specs[x.node], needs(x)));
     const shown = everything ? slots : chosen;
-    const linkOf = (x) => c.inset.link({ id: x.id, icon: /Loader$/.test(x.node) ? "cube" : "sliders", tone: (ps.skipped && ps.skipped() || {})[x.id] ? "neutral" : needs(x) ? "danger" : "neutral", label: label(x), value: summary(x), onClick: () => slotEditor(x) });
+    const linkOf = (x) => c.inset.link({ id: x.id, tone: (ps.skipped && ps.skipped() || {})[x.id] ? "neutral" : needs(x) ? "danger" : "neutral", label: label(x), value: summary(x), onClick: () => slotEditor(x) });
     const modelGroups = everything ? [...new Set(shown.map((x) => x.group || "Other"))].map((g) => c.inset.group({ label: g, rows: shown.filter((x) => (x.group || "Other") === g).map(linkOf) })) : shown.length ? [c.inset.group({ label: "Model", rows: shown.map(linkOf) })] : [];
     const rest = slots.length - chosen.length;
     const adv = [c.toggle.default({ label: "Show every node", hint: everything ? "Every node the pipeline is built from, by group." : `Only what needs a choice: model files, the sampler, anything broken.${rest ? ` ${rest} more have nothing to pick.` : ""}`, checked: everything, onChange: show }),
-      everything ? c.inset.link({ icon: "plus", label: "Add a node…", onClick: async () => { const cls = await pickNode(api, "Add a node"); if (cls) structural({ action: "add", node: cls, group: groups()[0] || "Other" }); } }) : null,
+      everything ? c.inset.link({ label: "Add a node…", onClick: async () => { const cls = await pickNode(api, "Add a node"); if (cls) structural({ action: "add", node: cls, group: groups()[0] || "Other" }); } }) : null,
       ps.setAllOff ? mods.master(draw) : null,
-      c.inset.link({ icon: "undo", label: "Revert", note: "Put back what was here when this page was opened", onClick: async () => { const r = await ps.restore(opened); say(r.refused.length ? r.refused[0] : ""); } }),
-      c.inset.link({ icon: "download", label: "Export settings…", note: "Render this pipeline as a PNG", onClick: card })].filter(Boolean);
+      c.inset.link({ label: "Revert", note: "Put back what was here when this page was opened", onClick: async () => { const r = await ps.restore(opened); say(r.refused.length ? r.refused[0] : ""); } }),
+      c.inset.link({ label: "Export settings…", note: "Render this pipeline as a PNG", onClick: card })].filter(Boolean);
     const waiting = mods.waiting();
     page.set([note ? c.banner.warn({ text: note }) : null, ...status(),
       waiting.length ? c.banner.info({ text: `Installing ${waiting.map((a) => a.title).join(", ")} now. The backend restarts by itself when the install is finished, and this page reloads then.` }) : null,

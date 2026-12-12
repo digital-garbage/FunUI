@@ -6,7 +6,6 @@ import { settingRow, whenSatisfied } from "./field.js";
 
 // Which kind of module comes first: what changes the picture most, then what supports it.
 const ORDER = [["sampling", "Sampling"], ["guidance", "Guidance"], ["continuity", "Continuity"], ["conditioning", "Conditioning"], ["post", "Post"], ["system", "System"], ["", "Other"]];
-const ICONS = { sampling: "gauge", guidance: "compass", continuity: "film", conditioning: "sparkles", post: "image", system: "bolt", "": "cube" };
 
 export const moduleRows = (app, edit) => {
   const ps = app.pipeline;
@@ -67,7 +66,7 @@ export const moduleRows = (app, edit) => {
     return ORDER.map(([key, label]) => {
       const mine = all.filter((e) => e.category === key).sort((a, b) => RANK[a.state] - RANK[b.state] || a.title.localeCompare(b.title));
       if (!mine.length) return null;
-      return c.inset.group({ label, rows: mine.map((e) => c.inset.link({ icon: ICONS[key], tone: e.state === "failed" ? "danger" : "neutral", label: e.title, value: VALUE[e.state],
+      return c.inset.group({ label, rows: mine.map((e) => c.inset.link({ tone: e.state === "failed" ? "danger" : "neutral", label: e.title, value: VALUE[e.state],
         onClick: () => edit(e.title, () => detail(entries().find((x) => x.id === e.id) || e, redraw)) })) });
     }).filter(Boolean);
   }

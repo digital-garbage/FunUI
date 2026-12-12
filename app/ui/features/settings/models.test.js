@@ -32,7 +32,7 @@ test("a node the server says needs something shows the orange dot, whichever way
   const page = models({ dom: createDom(), pipeline: ps, api: { describeNodes: async () => ({ nodes: { L: { widgets: [] }, S: { widgets: [] } } }) } })();
   document.body.append(page.node);
   await new Promise((r) => setTimeout(r, 0));
-  const dots = [...page.node.querySelectorAll(".cx-link[data-link] .cx-link-icon")];
+  const dots = [...page.node.querySelectorAll(".cx-link[data-link]")];
   assert.equal(dots.length, 2);
   assert.ok(dots.every((d) => d.classList.contains("cx-link-tone-danger")));
 });

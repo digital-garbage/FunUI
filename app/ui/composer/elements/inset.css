@@ -6,7 +6,7 @@
 }
 .cx-inset-rows {
   background: var(--card-fill); border-radius: var(--r-5);
-  padding-inline: var(--sp-6); container-type: inline-size; min-inline-size: 0;
+  padding-inline: var(--sp-8); container-type: inline-size; min-inline-size: 0;
 }
 .cx-inset-rows > :is(.cx-settings-row, .cx-toggle-row) { padding-block: var(--sp-5); border-bottom: var(--bw) solid var(--line); }
 .cx-inset-rows > :is(.cx-settings-row, .cx-toggle-row):last-child { border-bottom: 0; }
@@ -19,7 +19,7 @@
 .cx-inset-fold > .cx-inset-rows { background: transparent; border-radius: 0; border-block-start: var(--bw) solid var(--line); }
 .cx-inset-head {
   display: flex; align-items: center; gap: var(--sp-4); list-style: none; cursor: pointer;
-  min-block-size: var(--ctl-h-xl); padding: var(--sp-3) var(--sp-6);
+  min-block-size: var(--ctl-h-xl); padding: var(--sp-3) var(--sp-8);
   border-radius: var(--r-5); font-size: var(--fs-4); line-height: var(--lh-4);
 }
 .cx-inset-head::-webkit-details-marker { display: none; }
@@ -65,7 +65,7 @@
 .cx-inset-rows .cx-settings-label { font-weight: var(--fw-semibold); color: var(--text); }
 
 /* link: a row that opens a page. Same seams as every other row of the card. */
-.cx-inset-rows > .cx-link.cx-link { padding: var(--sp-4) 0; }
+.cx-inset-rows > .cx-link.cx-link { padding-block: var(--sp-3); padding-inline: 0; }
 .cx-link {
   display: flex; align-items: center; gap: var(--sp-5); inline-size: 100%; text-align: start;
   min-block-size: var(--ctl-h-xl); padding-block: var(--sp-4); color: var(--text); background: transparent; border: 0;
@@ -73,11 +73,6 @@
 }
 .cx-inset-rows > .cx-link:last-child { border-bottom: 0; }
 .cx-link:hover { background: var(--hover); }
-.cx-link-icon { flex: none; inline-size: 1em; block-size: 1em; font-size: var(--fs-2); margin: 0; align-self: center; color: var(--muted); }
-.cx-link-tone-accent { color: var(--accent); }
-.cx-link-tone-danger { color: var(--danger); }
-.cx-link-tone-warn { color: var(--warn); }
-.cx-link-tone-good { color: var(--good); }
 .cx-link-text { flex: 1 1 auto; min-inline-size: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
 .cx-link-label { font-size: var(--fs-4); line-height: var(--lh-4); font-weight: var(--fw-medium); }
 .cx-link-note { color: var(--muted); font-size: var(--fs-5); line-height: var(--lh-5); }
@@ -86,3 +81,14 @@
 .cx-link-chevron { flex: none; color: var(--faint); }
 .cx-link.cx-danger .cx-link-label { color: var(--danger); }
 
+.cx-link.cx-link-tone-danger .cx-link-label { color: var(--danger); }
+
+/* One row height for every simple row of a card: a toggle, a link, a label with a value. Two-line rows are taller only by their second line. */
+.cx-inset-rows > :is(.cx-toggle-row, .cx-link, .cx-settings-row) {
+  box-sizing: border-box; min-block-size: calc(var(--ctl-h-xl) + var(--sp-6)); padding-block: var(--sp-3); display: flex; align-items: center;
+}
+.cx-inset-rows > .cx-toggle-row > label { padding-block: 0; min-block-size: 0; inline-size: 100%; }
+
+/* One divider between neighbouring rows, clearly visible; none above the first or below the last. */
+.cx-inset .cx-inset-rows > * { border-bottom: 0; }
+.cx-inset .cx-inset-rows > * + * { border-top: var(--bw) solid var(--seam); }

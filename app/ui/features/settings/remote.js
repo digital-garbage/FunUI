@@ -25,7 +25,7 @@ export const remote = (app) => function mount() {
     const tried = (s.tried || []).map((t) => c.hint.default({ text: `· ${t}` }));
     if (s.phase === "connected") {            // a backend is connected: nothing to fill in, only the way to let it go
       body.set([head, ...tried, ...(message ? [c.hint.default({ text: message })] : []),
-        c.inset.group({ rows: [c.inset.link({ icon: "close", label: "Disconnect", chevron: false, onClick: async () => draw(await api.backendDisconnect()) })] })]);
+        c.inset.group({ rows: [c.inset.link({ label: "Disconnect", chevron: false, onClick: async () => draw(await api.backendDisconnect()) })] })]);
       watch(s);
       return;
     }
@@ -44,10 +44,10 @@ export const remote = (app) => function mount() {
       ...(message ? [c.hint.default({ text: message })] : []),
       ...trust,
       c.inset.group({ rows: [
-        c.inset.link({ icon: "play", label: "Connect", chevron: false, onClick: () => connect() }),
-        c.inset.link({ icon: "refresh", label: "Look again on this computer", chevron: false, onClick: async () => { body.set([c.hint.default({ text: "Looking for a backend…" })]); draw(await api.backendSearch()); } }),
-        ...(s.last ? [c.inset.link({ icon: "shuffle", label: `Reconnect to ${s.last}`, chevron: false, onClick: reconnect })] : []),
-        ...(s.remembered || s.last ? [c.inset.link({ icon: "trash", label: "Forget the last connection", chevron: false, onClick: async () => draw(await api.backendForget(), "Forgotten: nothing will try that backend again.") })] : []),
+        c.inset.link({ label: "Connect", chevron: false, onClick: () => connect() }),
+        c.inset.link({ label: "Look again on this computer", chevron: false, onClick: async () => { body.set([c.hint.default({ text: "Looking for a backend…" })]); draw(await api.backendSearch()); } }),
+        ...(s.last ? [c.inset.link({ label: `Reconnect to ${s.last}`, chevron: false, onClick: reconnect })] : []),
+        ...(s.remembered || s.last ? [c.inset.link({ label: "Forget the last connection", chevron: false, onClick: async () => draw(await api.backendForget(), "Forgotten: nothing will try that backend again.") })] : []),
       ] }),
       ...(s.remembered ? [c.hint.default({ text: `The last remote backend, ${s.remembered}, is tried again at every start.` })] : []),
     ]);
