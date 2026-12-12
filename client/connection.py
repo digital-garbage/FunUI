@@ -216,6 +216,7 @@ class Connection:
                 wait = self._tl.wait if self._tl.wait is not None else 0.0
                 with self._lock:
                     self._pieces.append((wait, took - wait, len(data)))
+                    self._routes.add(lane or "")
                 if status in (502, 503, 504):
                     raise ServerError(status, f"The server answered {status}.")
                 return status, headers, data
@@ -232,7 +233,7 @@ class Connection:
         between pieces (what arrived stays for a later try)."""
         import threading
         began = time.perf_counter()
-        self._lock, self._pieces = threading.Lock(), []
+        self._lock, self._pieces, self._routes = threading.Lock(), [], set()
         dest = Path(dest)
         self._should_stop = should_stop or (lambda: False)
         if self._should_stop():
@@ -264,7 +265,9 @@ class Connection:
         reading = sum(p[1] for p in pieces)
         self.last_download = {"bytes": size, "seconds": took, "pieces": len(pieces), "wait_max": max(waits, default=0.0),
                               "wait_avg": sum(waits) / len(waits) if waits else 0.0,
-                              "read_rate": (sum(p[2] for p in pieces) / reading) if reading > 0 else 0.0}
+                              "read_rate": (sum(p[2] for p in pieces) / reading) if reading > 0 else 0.0,
+                              "routes": sorted(r.split("//", 1)[-1] if r in self.lane_keys else ("the main connection" if not r else "an extra tunnel")
+                                               for r in self._routes)}
         return dest
 
     def _rest(self, sha: str, part: Path, have: int, total: int) -> None:
