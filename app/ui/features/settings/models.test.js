@@ -358,3 +358,23 @@ test("a module whose own enabled setting is off is enabled but inactive (Off); o
   assert.deepEqual(rows.filter((t) => /Alpha|Beta|Delta/.test(t)), ["BetaOn", "AlphaOff", "DeltaDisabled"]);
   page.node.remove(); document.body.replaceChildren();
 });
+
+test("an add-on that is not on the backend has an Install button, and Try again with the reason after a failed install", async () => {
+  const ps = { slots: () => [], snapshot: () => ({ slots: [] }), ensureLoaded: async () => {}, subscribe: () => () => {}, restore: async () => ({ refused: [] }),
+    loading: () => false, loadError: () => null, saveNotes: () => [], incomplete: () => [], refused: () => [], queueable: () => true, removedIds: () => [], offered: () => [],
+    modulesById: () => ({}), control: () => ({}), usefulness: () => () => true, isOff: () => false, allOff: () => false,
+    currentValues: () => ({}), setOff: async () => {}, setAllOff: async () => {}, refreshControl: async () => {} };
+  const calls = [];
+  const api = { describeNodes: async () => ({ nodes: {} }), addons: async () => [{ id: "codec_pruning", title: "Codec pruning", hint: "Prunes reference rows.", state: "available", failed: "pip could not build the wheel" }],
+    setAddon: async (id, on) => { calls.push([id, on]); return [{ id, title: "Codec pruning", state: "pending", installing: true }]; } };
+  const page = models({ dom: createDom(), pipeline: ps, api })();
+  document.body.append(page.node);
+  await new Promise((r) => setTimeout(r, 10));
+  [...page.node.querySelectorAll(".cx-link")].find((r) => /Codec pruning/.test(r.textContent)).click();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.match(document.body.textContent, /pip could not build the wheel/);
+  [...document.querySelectorAll("button")].find((b) => b.textContent === "Try again").click();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(calls, [["codec_pruning", true]]);
+  page.node.remove(); document.body.replaceChildren();
+});

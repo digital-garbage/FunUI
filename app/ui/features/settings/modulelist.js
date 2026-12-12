@@ -50,9 +50,16 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
   /** The rows inside a module's window. */
   function detail(e, redraw) {
     if (e.kind === "addon") {
-      const a = addons.find((x) => x.id === e.id) || e.a, pending = a.state === "pending";
-      return [c.inset.group({ rows: [c.toggle.default({ label: a.title, hint: [a.hint, pending ? RESTART_HINT : null, a.failed ? `Could not install: ${a.failed}\nSwitch it on to try again.` : null].filter(Boolean).join("\n"),
-        checked: a.state === "installed" || pending, onChange: (on) => flip(a, on, redraw) })] })];
+      const a = addons.find((x) => x.id === e.id) || e.a, installing = a.installing === true, here = a.state === "installed" || a.state === "disabled";
+      const failed = a.failed ? `Could not install: ${a.failed}` : null;
+      if (!here) {
+        // Not on the backend: an Install button, always there, so a failed or stuck install can be tried again.
+        return [c.inset.group({ rows: [c.settingsRow.default({ label: installing ? "Installing…" : failed ? "Install failed" : "Not installed on the backend",
+          hint: [a.hint, installing ? RESTART_HINT : null, failed].filter(Boolean).join("\n"),
+          control: c.button.sm({ label: failed ? "Try again" : "Install", tone: "primary", disabled: installing, onClick: () => flip(a, true, redraw) }) })] })];
+      }
+      return [c.inset.group({ rows: [c.toggle.default({ label: a.title, hint: [a.hint, a.state === "pending" ? RESTART_HINT : null].filter(Boolean).join("\n"),
+        checked: a.state === "installed", onChange: (on) => flip(a, on, redraw) })] })];
     }
     const m = e.m, control = ps.control()[m.id] || {}, values = ps.currentValues();
     const change = async (id, key, value) => { await ps.setModuleValue(id, key, value); redraw(); };
