@@ -57,7 +57,7 @@ function open({
   card.style.maxWidth = SIZES[size] || SIZES.md;
 
   const close = el("button", {
-    cls: ["cx-icon-btn", "cx-icon-btn-md", "cx-focusable"],
+    cls: ["cx-icon-btn", "cx-icon-btn-sm", "cx-focusable"],
     children: glyphNode("close", "cx-btn-icon"), attrs: { type: "button", "aria-label": "Close" },
     on: { click: () => handle.close("close-button") },
   });
