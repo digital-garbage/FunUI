@@ -65,18 +65,18 @@ define("hintMark", "default", ({ label = "Help", title, onClick } = {}) => {
   return { node, destroy: () => node.remove() };
 });
 
-/** A row that opens a page or a window: an icon tile, the label with a note under it, a short value on the right and a chevron. */
-define("inset", "link", ({ icon, tone = "neutral", label, note, value, onClick, danger, id, chevron = true, disabled = false } = {}) => {
+/** A row that opens a page or a window: the label with a note under it, a short value on the right and a chevron. */
+define("inset", "link", ({ label, note, value, onClick, danger, id, chevron = true, disabled = false, tone } = {}) => {
   const noteNode = el("span", { cls: "cx-link-note", text: note || "" });
   const valueNode = el("span", { cls: "cx-link-value", text: value == null ? "" : String(value) });
   const node = el("button", { cls: ["cx-link", "cx-focusable", danger ? "cx-danger" : null], attrs: { type: "button" }, children: [
-    icon ? glyphNode(icon, ["cx-link-icon", `cx-link-tone-${tone}`]) : null,
     el("span", { cls: "cx-link-text", children: [el("span", { cls: "cx-link-label", text: label }), noteNode] }),
     valueNode,
     chevron ? glyphNode("chevronRight", "cx-link-chevron") : null,
   ].filter(Boolean) });
   node.disabled = Boolean(disabled);
   if (id) node.dataset.link = id;
+  if (tone) node.classList.add(`cx-link-tone-${tone}`);
   node.classList.toggle("cx-link-plain", !note);
   if (onClick) node.addEventListener("click", onClick);
   return {

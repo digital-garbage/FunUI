@@ -151,7 +151,7 @@ export const DEMOS = {
     label: "Turbo sampler", summary: "on · 6 steps", on: true, open: true,
     rows: [c.settingsRow.default({ label: "Stage rule", hint: "How steps split between stages.", control: c.toggle.default({ checked: true }) })],
   }),
-  "inset.link": (c) => ({ icon: "grid", tone: "accent", label: "Models", note: "Files each part loads", value: "3 set" }),
+  "inset.link": (c) => ({ label: "Models", note: "Files each part loads", value: "3 set" }),
   "keys.list": { label: "Timeline keys", rows: [["J", "Back 1 s"], ["I / O", "Jump to clip start / end"]] },
   "hintMark.default": { label: "Keyboard shortcuts" },
   "dropzone.tile": { label: "Add files" },
