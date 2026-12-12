@@ -326,8 +326,9 @@ class Supervisor:
     # --- the direct door for downloads ----------------------------------------------------------
 
     async def open_direct(self, host: str = "0.0.0.0", port: int = DIRECT_PORT, public: str = "") -> bool:
-        """A second door that serves result files only, to callers with the key. A client connected through SSH fetches results here
-        too, straight over the internet instead of through the one SSH connection, which a long route holds to a few Mbit/s."""
+        """A second door for files only (results down, pictures and clips up), to callers with the key. A client connected through SSH
+        moves its files here, straight over the internet, instead of through the one SSH connection, which a long route holds to a few
+        Mbit/s; SSH carries the rest, and the files too when this door does not answer."""
         app = web.Application()
 
         async def asset(request):
@@ -340,6 +341,7 @@ class Supervisor:
                 return web.json_response({"error": "This door needs the server's key."}, status=401)
             return web.json_response({"ok": True})
         app.router.add_get("/api/assets/{sha}", asset)
+        app.router.add_put("/api/assets/{sha}", asset)
         app.router.add_get("/api/direct/ping", ping)
         runner = web.AppRunner(app, access_log=None)
         await runner.setup()
@@ -350,7 +352,7 @@ class Supervisor:
             await runner.cleanup()                     # something else listens there: the next forwarded port is tried
             return False
         self.direct_site, self.direct = runner, public
-        log.info("Results can also be fetched straight at %s (port %s here, key needed).", self.direct, port)
+        log.info("File transfers go over %s (port %s here); SSH is the fallback.", self.direct, port)
         return True
 
     async def direct_info(self, request: web.Request):
@@ -379,6 +381,9 @@ class Supervisor:
             for here, public in self.doors:
                 if await self.open_direct(port=here, public=public):
                     break
+            else:
+                log.info("File transfers go over SSH: %s.",
+                         "every forwarded port is in use here" if self.doors else "this machine forwards no port FunUI can see")
 
         async def stop(app):
             self.exiting = True
