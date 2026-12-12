@@ -39,12 +39,12 @@ export default {
   setup({ host, app }) {
     const p = app.project, head = app.playhead, sel = app.selection;
     const viewer = c.viewer.media({ kind: "video", empty: "", controls: false, loop: false });
-    const empty = c.emptyState.default({ icon: "🎬", title: "No render yet", hint: "Use Generate in the timeline header" });
+    const empty = c.emptyState.default({ icon: "clapper", title: "No render yet", hint: "Use Generate in the timeline header" });
     const scrub = c.slider.sm({ label: "Playback position", min: 0, max: 1, step: 0.01, onChange: (v) => head.set(v) });
-    const stop = c.iconButton.sm({ icon: "⏹️", label: "Stop", onClick: () => { pause(); head.set(0); } });
-    const play = c.iconButton.sm({ icon: "▶️", label: "Play", onClick: () => (playing ? pause() : start()) });
+    const stop = c.iconButton.sm({ icon: "stop", label: "Stop", onClick: () => { pause(); head.set(0); } });
+    const play = c.iconButton.sm({ icon: "play", label: "Play", onClick: () => (playing ? pause() : start()) });
     const time = c.text.sm({ text: timecode(0, 25) });
-    const frame = c.button.sm({ label: "📌 Save frame", tone: "ghost", disabled: true, onClick: saveFrame });
+    const frame = c.button.sm({ icon: "pin", label: "Save frame", tone: "ghost", disabled: true, onClick: saveFrame });
     let target = "", anchorKey = "";
     const anchor = c.region.stack({ gap: "none" });       // the "save frame to" choice: the bin, or a scene's i2v anchor
     function drawAnchor() {
@@ -52,8 +52,8 @@ export default {
       const key = scenes.map((s) => `${s.id}|${(s.text || "").slice(0, 18)}`).join(",") + `|${target}`;
       if (key === anchorKey) return;
       anchorKey = key;
-      if (!scenes.some((s) => s.id === target)) { target = ""; frame.setLabel("📌 Save frame"); }
-      const pick = c.select.sm({ label: "Save frame to", value: target, onChange: (v) => { target = v; frame.setLabel(v ? "📌 Use as anchor" : "📌 Save frame"); },
+      if (!scenes.some((s) => s.id === target)) { target = ""; frame.setLabel("Save frame"); }
+      const pick = c.select.sm({ label: "Save frame to", value: target, onChange: (v) => { target = v; frame.setLabel(v ? "Use as anchor" : "Save frame"); },
         options: [{ value: "", label: "— save to Media bin —" }, ...scenes.map((s, i) => ({ value: s.id, label: `anchor → Scene ${i + 1}${s.text ? `: ${s.text.slice(0, 18)}` : ""}` }))] });
       anchor.set([pick]);
     }
@@ -103,7 +103,7 @@ export default {
       scrub.setMax(total() || 1);
       scrub.setValue(head.at);
       time.setText(timecode(head.at, open() && open().frame_rate));
-      play.node.firstChild.textContent = playing ? "⏸" : "▶"; play.node.title = playing ? "Pause" : "Play";
+      play.setIcon(playing ? "pause" : "play"); play.node.title = playing ? "Pause" : "Play";
       if (playing && video()) video().paused && video().play().catch(() => {});
       if (!playing && video()) video().pause();
     }

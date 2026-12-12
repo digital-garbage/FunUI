@@ -85,7 +85,7 @@ export default {
         const live = await Promise.resolve().then(() => app.api.backend()).then((b) => b.phase === "connected").catch(() => false);
         return [{ id: "new", label: "New Project" }, ...(app.has.has("wizard") ? [{ id: "wizard", label: "Project Setup Wizard…" }] : []), { separator: true },
           { heading: "Open recent" }, ...(recent.length ? recent.slice(0, 8).map((r) => ({ id: `open:${r.id}`, label: r.name })) : [{ id: "-", label: "No projects", disabled: true }]),
-          { separator: true }, { id: "save", label: "Save Project File…", hint: "⬇", disabled: !p.project }, { id: "load", label: "Load Project File…" }, { separator: true }, { id: "import", label: "Import Media…" },
+          { separator: true }, { id: "save", label: "Save Project File…", hint: "Download", disabled: !p.project }, { id: "load", label: "Load Project File…" }, { separator: true }, { id: "import", label: "Import Media…" },
           { id: "delete", label: "Delete Current Project", danger: true, disabled: !p.project },
           { separator: true }, { id: "stopBackend", label: "Stop Backend", disabled: !live }, { id: "quit", label: "Quit FunUI" }];
       },

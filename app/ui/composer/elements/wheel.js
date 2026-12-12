@@ -11,6 +11,7 @@
 
 import { define } from "../internals/register.js";
 import { el, svg } from "../internals/el.js";
+import { glyphNode } from "../internals/icons.js";
 import { mount, unmount } from "../internals/portal.js";
 import { claimFor } from "../internals/zlayer.js";
 import { push } from "../internals/dismiss.js";
@@ -160,7 +161,7 @@ function buildWheel({ items, onPick, onClose, geo, recentre, cancelOnCentre, cls
       cls: ["cx-wheel-item", "cx-focusable"],
       attrs: { type: "button", role: "menuitem", title: item.label },
       children: [
-        item.icon ? el("span", { cls: "cx-wheel-icon", text: item.icon, attrs: { "aria-hidden": "true" } }) : null,
+        item.icon ? glyphNode(item.icon, "cx-wheel-icon") : null,
         el("span", { cls: "cx-wheel-label", text: item.label }),
       ].filter(Boolean),
     });
@@ -179,7 +180,7 @@ function buildWheel({ items, onPick, onClose, geo, recentre, cancelOnCentre, cls
   const hub = el("div", {
     cls: "cx-wheel-hub",
     attrs: cancelOnCentre ? { role: "img", "aria-label": hubText, title: hubText } : { "aria-hidden": "true" },
-    children: cancelOnCentre ? el("span", { cls: "cx-wheel-hub-glyph", text: "✕" }) : null,
+    children: cancelOnCentre ? el("span", { cls: "cx-wheel-hub-glyph", children: glyphNode("close", "cx-btn-icon") }) : null,
   });
   hub.style.width = `${geo.hub.r * 2}px`;
   hub.style.height = `${geo.hub.r * 2}px`;

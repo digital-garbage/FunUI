@@ -6,6 +6,7 @@
 
 import { define } from "../internals/register.js";
 import { el } from "../internals/el.js";
+import { glyphNode } from "../internals/icons.js";
 import { uid } from "../internals/ids.js";
 import { swapping } from "../internals/swapping.js";
 
@@ -215,10 +216,7 @@ define("filterList", "md", ({ items = [], value, onChange, placeholder = "Search
         cls: ["cx-filter-row", "cx-focusable", item.id === selected ? "cx-on" : null],
         attrs: { type: "button", role: "option", "aria-selected": String(item.id === selected) },
         children: [
-          item.icon ? el("span", {
-            cls: ["cx-filter-icon", item.tone ? `cx-filter-icon-${item.tone}` : null],
-            text: item.icon,
-          }) : null,
+          item.icon ? glyphNode(item.icon, ["cx-filter-icon", item.tone ? `cx-filter-icon-${item.tone}` : null]) : null,
           // A column, not two more flex siblings beside the icon -- a hint
           // long enough to wrap needs to wrap UNDER its own label, not float
           // as its own baseline-aligned sibling next to it.

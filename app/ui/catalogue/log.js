@@ -49,7 +49,7 @@ function render(data) {
         items.length
           ? composer.list.rows({ items, reorder: false })
           : composer.emptyState.default({
-              icon: "📜", title: "Nothing logged yet",
+              icon: "log", title: "Nothing logged yet",
               hint: filter ? `No ${filter} messages.` : "Run a generation and come back.",
             }),
       ],
@@ -62,7 +62,7 @@ async function start() {
     render(await load());
   } catch (err) {
     root.replaceChildren(composer.emptyState.default({
-      icon: "⚠️", title: "Could not read the log", hint: err.message,
+      icon: "warning", title: "Could not read the log", hint: err.message,
     }).node);
   }
 }

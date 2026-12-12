@@ -63,7 +63,7 @@
   .fp-main > :nth-child(2) > .cx-panel-head :is(.cx-hint, .cx-t) { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 @media (min-width: 1024px) and (max-width: 1500px) {
-  .fp-main > :nth-child(2) > .cx-panel-head .cx-btn:has(.cx-btn-icon) .cx-btn-label {
+  .fp-main > :nth-child(2) > .cx-panel-head .cx-btn:has(.cx-btn-icon):not(.cx-btn-primary, .cx-btn-render) .cx-btn-label {
     position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
 }

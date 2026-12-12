@@ -1,4 +1,4 @@
-// "⏱ Sampler": the pipeline's steps, sampler and scheduler (the inputs its preset marks as sampling) and Engine ▸ Sampling's
+// "Sampler": the pipeline's steps, sampler and scheduler (the inputs its preset marks as sampling) and Engine ▸ Sampling's
 // settings, one click away in a thin window over the timeline. Same pipeline and values tree as those pages, so they cannot
 // disagree. Absent when the pipeline marks no sampling input and no module has a sampling setting.
 import { offer } from "../../shell/actions.js";
@@ -56,7 +56,7 @@ export default {
         ...(fresh ? [] : list.map(inputRow)),
         ...(Number.isInteger(last) ? [c.settingsRow.default({ label: "Last seed used", hint: "The seed of the last clip generated.", control: c.button.sm({ label: `Keep ${last}`, tone: "ghost", title: "Use this seed from now on", onClick: keep }) })] : [])];
     };
-    const button = c.button.sm({ label: "⏱ Sampler", tone: "neutral", title: "Steps, sampler, scheduler and sampling settings: one click, no modal.", onClick: () => (pop ? pop.close() : open()) });
+    const button = c.button.sm({ icon: "gauge", label: "Sampler", tone: "neutral", title: "Steps, sampler, scheduler and sampling settings: one click, no modal.", onClick: () => (pop ? pop.close() : open()) });
     button.node.hidden = true;
     button.node.dataset.row = "sampler";        // the Composer button keeps this one right before itself
     host.append(button.node);
@@ -95,7 +95,7 @@ export default {
       pop = c.popover.anchored({ anchor: button, body, side: "top", align: "end", onClose: () => { pop = null; } });
       describe().then(() => { if (pop) draw(); });
     }
-    const offered = offer(app, { id: "sampler", label: "Sampler", icon: "🎛️", run: () => { if (!button.node.hidden) (pop ? pop.close() : open()); } });
+    const offered = offer(app, { id: "sampler", label: "Sampler", icon: "gauge", run: () => { if (!button.node.hidden) (pop ? pop.close() : open()); } });
     return () => { off(); offShow(); offered(); if (pop) pop.close(); button.node.remove(); };
   },
 };

@@ -13,7 +13,7 @@ const mount = async (api) => { const page = shortcuts({ api }, () => {}); docume
 test("shortcuts are in real alphabetical order: case ignored, and a paused one is placed by its name, not by its pause mark", async () => {
   const lib = { shortcuts: [one("banana"), one("Apple"), one("cherry", { enabled: false }), one("apple2"), one("Zed")] };
   const page = await mount({ shortcuts: async () => lib });
-  assert.deepEqual([...page.node.querySelectorAll(".cx-filter-label")].map((n) => n.textContent), ["Apple", "apple2", "banana", "⏸ cherry", "Zed"]);
+  assert.deepEqual([...page.node.querySelectorAll(".cx-filter-label")].map((n) => n.textContent), ["Apple", "apple2", "banana", "(off) cherry", "Zed"]);
   page.node.remove();
 });
 

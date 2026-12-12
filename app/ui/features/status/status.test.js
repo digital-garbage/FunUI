@@ -17,15 +17,15 @@ const wait = () => new Promise((r) => setTimeout(r, 30));
 const button = (host) => host.querySelector("button");
 const closeCard = () => document.querySelectorAll(".cx-popover").forEach((n) => n.remove());
 
-test("the button's dot is green with a backend and a saved project, yellow when unsaved or finding, red with no backend", async () => {
+test("the button's dot is good with a backend and a saved project, warn when unsaved or finding, danger with no backend", async () => {
   const ok = mount({ phase: "connected", how: "remote", where: "x" });
-  await wait(); assert.match(button(ok.host).textContent, /🟢 Status/); ok.off();
+  await wait(); assert.ok(ok.host.querySelector(".cx-dot-good")); ok.off();
   const unsaved = mount({ phase: "connected", how: "remote", where: "x" }, null, true);
-  await wait(); assert.match(button(unsaved.host).textContent, /🟡 Status/); unsaved.off();
+  await wait(); assert.ok(unsaved.host.querySelector(".cx-dot-warn")); unsaved.off();
   const finding = mount({ phase: "searching" });
-  await wait(); assert.match(button(finding.host).textContent, /🟡 Status/); finding.off();
+  await wait(); assert.ok(finding.host.querySelector(".cx-dot-warn")); finding.off();
   const none = mount({ phase: "none" });
-  await wait(); assert.match(button(none.host).textContent, /🔴 Status/); none.off();
+  await wait(); assert.ok(none.host.querySelector(".cx-dot-danger")); none.off();
 });
 
 test("opened, the card says the project's saving and the backend, with its live load while one is connected", async () => {

@@ -28,7 +28,7 @@ export default {
     const draw = () => {
       fold.setLabel(`${open ? "▾" : "▸"} Projects`);
       rows.node.hidden = !open;
-      rows.setItems(known.map((r) => ({ id: r.id, label: p.project && p.project.id === r.id ? p.project.name : r.name, hint: r.scene_count == null ? "" : `${r.scene_count}🎞️` })));
+      rows.setItems(known.map((r) => ({ id: r.id, label: p.project && p.project.id === r.id ? p.project.name : r.name, hint: r.scene_count == null ? "" : `${r.scene_count} scene${r.scene_count === 1 ? "" : "s"}` })));
       if (p.project) rows.setValue([p.project.id]);
     };
     const refresh = () => list().then((all) => { known = all; draw(); }).catch(() => draw());

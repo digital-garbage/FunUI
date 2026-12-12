@@ -10,6 +10,7 @@
 
 import { define } from "../internals/register.js";
 import { el } from "../internals/el.js";
+import { glyphNode } from "../internals/icons.js";
 import { setText } from "../internals/text.js";
 import { uid } from "../internals/ids.js";
 import { mount, unmount } from "../internals/portal.js";
@@ -45,7 +46,7 @@ function open({
 
   const close = el("button", {
     cls: ["cx-icon-btn", "cx-icon-btn-md", "cx-focusable"],
-    text: "✕", attrs: { type: "button", "aria-label": "Close" },
+    children: glyphNode("close", "cx-btn-icon"), attrs: { type: "button", "aria-label": "Close" },
     on: { click: () => handle.close("close-button") },
   });
 

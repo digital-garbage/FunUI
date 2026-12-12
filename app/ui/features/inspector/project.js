@@ -103,7 +103,7 @@ function frameCarry(app) {
 
 export function projectRows(p, slots, api, app = {}) {
   const open = p.project;
-  if (!open) return [c.emptyState.default({ icon: "📁", title: "No project", hint: "Open or create one." })];
+  if (!open) return [c.emptyState.default({ icon: "folder", title: "No project", hint: "Open or create one." })];
   const controls = videoControls(p, slots);
   const pick = (...keys) => keys.map((k) => controls.find((x) => x.key === k)).filter(Boolean);
   const frames = pick("num_frames_per_scene")[0] || num(p, "Frames / scene", "num_frames_per_scene", 97);

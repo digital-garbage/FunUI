@@ -2,6 +2,7 @@
 
 import { define, lookup } from "../internals/register.js";
 import { el } from "../internals/el.js";
+import { glyphNode } from "../internals/icons.js";
 import { setText } from "../internals/text.js";
 import { uid } from "../internals/ids.js";
 import { mount, unmount } from "../internals/portal.js";
@@ -122,7 +123,7 @@ define("floating", "window", ({
       }
       apply();
     } } }));
-  controls.append(el("button", { cls: ["cx-icon-btn", "cx-icon-btn-sm", "cx-focusable"], text: "✕",
+  controls.append(el("button", { cls: ["cx-icon-btn", "cx-icon-btn-sm", "cx-focusable"], children: glyphNode("close", "cx-btn-icon"),
     attrs: { type: "button", "aria-label": "Close" },
     on: { click: () => handle.close("close-button") } }));
   titlebar.append(controls);
@@ -210,13 +211,13 @@ define("floating", "window", ({
  * neighbour's controls. It follows the anchor every frame (a window dragged, resized or scrolled reports to no page event) and calls
  * `onGone` once when the anchor has left the page or been hidden with its panel.
  */
-define("floating", "corner", ({ anchor, label, title, onClick, onGone } = {}) => {
+define("floating", "corner", ({ anchor, label, icon, title, onClick, onGone } = {}) => {
   // A handle, or the node a focus event named (the box a person just clicked into is not something this code built).
   const target = anchor && anchor.node ? anchor.node : anchor;
   if (!target || target.nodeType !== 1) throw new TypeError("floating.corner needs the element to sit in.");
   const raf = (fn) => (globalThis.requestAnimationFrame || ((f) => setTimeout(f, 16)))(fn);
   const caf = (id) => (globalThis.cancelAnimationFrame || clearTimeout)(id);
-  const button = lookup("button", "sm")({ label, tone: "ghost", title, onClick });
+  const button = lookup("button", "sm")({ icon, label, tone: "ghost", title, onClick });
   const node = button.node;
   node.style.position = "fixed";
   mount(node);
@@ -275,7 +276,7 @@ define("slideOver", "md", ({ side = "right", title, body, onClose } = {}) => {
     attrs: { role: "dialog", "aria-labelledby": titleId } });
   panel.append(el("header", { cls: "cx-slideover-head", children: [
     el("h2", { cls: "cx-panel-title", text: title, attrs: { id: titleId } }),
-    el("button", { cls: ["cx-icon-btn", "cx-icon-btn-md", "cx-focusable"], text: "✕",
+    el("button", { cls: ["cx-icon-btn", "cx-icon-btn-md", "cx-focusable"], children: glyphNode("close", "cx-btn-icon"),
       attrs: { type: "button", "aria-label": "Close" }, on: { click: () => handle.close("close-button") } }),
   ] }));
   panel.append(el("div", { cls: "cx-slideover-body", children: nodeOf(body, "slideOver.md") }));

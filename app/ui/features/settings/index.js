@@ -17,18 +17,18 @@ export default {
   needs: ["api", "theme", "pipeline", "maintenance", "dom"],
   setup({ host, app }) {
     const add = (id, title, subtitle, icon, tone, mount, group = "", keywords = "") => host.add({ id, group, title, subtitle, icon, tone, mount, keywords: `${keywords} ${title}` });
-    add("about", "About FunUI", "", "◎", "accent", about(app.api), "", "version commit branch cpu memory gpu disk python torch");
-    add("readiness", "Ready to generate?", "Check this machine before a first run: ffmpeg, GPU, models, nodes, modules.", "✓", "accent", readiness(app.api), "", "check preflight rental gpu ffmpeg models missing nodes");
-    add("appearance", "Appearance", "Light, dark, or follow the system.", "◐", "neutral", appearance(app.theme), "", "theme colour light dark auto");
-    add("editor", "Editor", "How the editor behaves. The open project remembers these, so they follow it to another machine.", "☰", "neutral",
+    add("about", "About FunUI", "", "info", "accent", about(app.api), "", "version commit branch cpu memory gpu disk python torch");
+    add("readiness", "Ready to generate?", "Check this machine before a first run: ffmpeg, GPU, models, nodes, modules.", "check", "accent", readiness(app.api), "", "check preflight rental gpu ffmpeg models missing nodes");
+    add("appearance", "Appearance", "Light, dark, or follow the system.", "contrast", "neutral", appearance(app.theme), "", "theme colour light dark auto");
+    add("editor", "Editor", "How the editor behaves. The open project remembers these, so they follow it to another machine.", "list", "neutral",
       editor(app), "", "upscale autocomplete shortcuts ideas preferences");
-    add("engine", "Engine", "Settings every installed module has volunteered, grouped by what they're for.", "⚡", "warn",
+    add("engine", "Engine", "Settings every installed module has volunteered, grouped by what they're for.", "bolt", "warn",
       engine(app), "Generation", "engine module settings");
-    add("models", "Models & Pipeline", "The model's stations, and the features added on top.", "⬡", "accent",
+    add("models", "Models & Pipeline", "The model's stations, and the features added on top.", "hexagon", "accent",
       models(app), "Generation", "models loaders unet vae clip lora");
-    add("modules", "Modules", "Optional modules to install, modules to switch off for this project, and ones that failed.", "☷", "neutral",
+    add("modules", "Modules", "Optional modules to install, modules to switch off for this project, and ones that failed.", "grid", "neutral",
       modules(app), "Generation", "modules enable disable quarantine");
-    if (!app.hasModule || app.hasModule("taste")) add("refinement", "Refinement & Taste", "Learned-taste state: refinement keys and this project's saved ratings.", "✦", "danger",
+    if (!app.hasModule || app.hasModule("taste")) add("refinement", "Refinement & Taste", "Learned-taste state: refinement keys and this project's saved ratings.", "sparkles", "danger",
       taste(app), "Learning", "refinement taste keys rating");
     // only when that module is installed: a section for something absent would be a dead end
     // checked again on every pipeline change: ComfyUI may be down when the page loads and answer later
@@ -36,13 +36,13 @@ export default {
     const offerShot = () => {
       if (shot || !app.pipeline.modulesById()["conditioning_shot_camera"]) return;
       shot = true;
-      add("shotmemory", "Shot camera memory", "What the camera has learned from your prompts and ratings.", "◎", "neutral", shotMemory(app), "Learning", "shot camera views moves words forget");
+      add("shotmemory", "Shot camera memory", "What the camera has learned from your prompts and ratings.", "film", "neutral", shotMemory(app), "Learning", "shot camera views moves words forget");
     };
     app.pipeline.ensureLoaded().then(offerShot);
     app.pipeline.subscribe(offerShot);
-    add("system", "Updates", "Update FunUI, switch its branch, roll back, or restart the backend.", "⟳", "good",
+    add("system", "Updates", "Update FunUI, switch its branch, roll back, or restart the backend.", "refresh", "good",
       system(app), "System", "update git branch restart rollback");
-    add("remote", "Backend", "Where generation runs: this computer, or another machine over SSH or a link.", "⇄", "accent",
+    add("remote", "Backend", "Where generation runs: this computer, or another machine over SSH or a link.", "shuffle", "accent",
       remote(app), "System", "backend remote ssh rental vast gpu server connect tunnel link");
   },
 };

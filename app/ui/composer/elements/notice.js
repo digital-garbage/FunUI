@@ -35,7 +35,7 @@ function cardNode() {
   if (card && card.isConnected) return card;
   count = el("span", { cls: "cx-notices-count" });
   list = el("div", { cls: "cx-notices-list" });
-  const closeAll = lookup("iconButton", "sm")({ icon: "✕", label: "Close all", onClick: () => { for (const h of [...entries.values()]) h.remove(true); } });
+  const closeAll = lookup("iconButton", "sm")({ icon: "close", label: "Close all", onClick: () => { for (const h of [...entries.values()]) h.remove(true); } });
   card = el("div", { cls: ["cx-toasts", "cx-notices"], children: [
     el("div", { cls: "cx-notices-head", children: [el("strong", { cls: "cx-notices-title", text: "Notices" }), count, el("span", { cls: "cx-notices-gap" }), closeAll.node] }), list] });
   layer = claimFor("toast", card);

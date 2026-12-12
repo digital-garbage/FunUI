@@ -2,7 +2,7 @@
 // Clicking a file looks at it here; it can be opened in its own tab, or deleted after a question.
 import { composer } from "../../composer/composer.js";
 
-const ICON = { image: "🖼️", video: "🎞️", audio: "🔊" };
+const ICON = { image: "image", video: "film", audio: "audio" };
 const PLACES = [{ value: "temp", label: "Generated" }, { value: "output", label: "Output folder" }];
 const EMPTY = { output: "Nothing in the output folder", temp: "Nothing generated since the backend started" };
 const url = (f, where) => `/view?${new URLSearchParams({ filename: f.filename, subfolder: f.subfolder || "", type: where })}`;
@@ -101,7 +101,7 @@ export function mount({ dom, setFooter, close, onDeleted = () => {} }) {
       ? (grid = composer.gallery.adaptive({
           id: "files", cols: 4,
           items: files.map((f) => ({
-            id: id(f), label: f.filename, icon: ICON[f.kind] || "🖼️", badge: f.kind === "image" ? null : f.kind,
+            id: id(f), label: f.filename, icon: ICON[f.kind] || "image", badge: f.kind === "image" ? null : f.kind,
             hint: `${f.kind} · ${size(Number(f.size) || 0)} · ${when(f.mtime)}`,
             thumb: f.kind === "image" ? url(f, where) : null,
           })),
@@ -116,7 +116,7 @@ export function mount({ dom, setFooter, close, onDeleted = () => {} }) {
               onPick: (pick) => ({ look: () => look(f), tab: () => dom.openTab(url(f, where)), del: () => remove(f) })[pick]?.() });
           },
         }))
-      : composer.emptyState.default({ icon: "🗃️", title: EMPTY[where], hint: payload.detail || "" })]);
+      : composer.emptyState.default({ icon: "archive", title: EMPTY[where], hint: payload.detail || "" })]);
     footer();
   }
 

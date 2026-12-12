@@ -11,6 +11,7 @@
 
 import { define, lookup } from "../internals/register.js";
 import { el } from "../internals/el.js";
+import { glyphNode } from "../internals/icons.js";
 import { applyDensity, recallCols, rememberCols, normaliseCols } from "../internals/density.js";
 import { wireDragReorder } from "../internals/dragReorder.js";
 
@@ -21,7 +22,7 @@ const STRIP_TITLES = { local: "Only on this computer", both: "On this computer a
 
 function thumbOf(item, cls = "cx-cell-thumb", marks = true) {
   const thumb = el("div", { cls });
-  const glyph = () => el("span", { cls: "cx-cell-glyph", text: item.icon || "🖼️", attrs: { "aria-hidden": "true" } });
+  const glyph = () => glyphNode(item.icon || "image", "cx-cell-glyph");
   if (item.thumb) {
     // Decorative: the caption or the row's name carries it, so an alt would
     // just make a screen reader say everything twice.
@@ -406,7 +407,7 @@ define("viewer", "cover", ({ onClose, label = "Close preview" } = {}) => {
     release(); layer.hidden = true;
     if (was && onClose) onClose();
   };
-  const x = lookup("iconButton", "sm")({ icon: "✕", label, onClick: close });
+  const x = lookup("iconButton", "sm")({ icon: "close", label, onClick: close });
   layer.append(x.node);
   return {
     node: layer,

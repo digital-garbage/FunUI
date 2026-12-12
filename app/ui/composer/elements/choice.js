@@ -7,6 +7,7 @@
 
 import { define } from "../internals/register.js";
 import { el } from "../internals/el.js";
+import { glyphNode } from "../internals/icons.js";
 import { foldHints } from "../internals/hintmark.js";
 import { uid } from "../internals/ids.js";
 import { roving } from "../internals/focus.js";
@@ -171,7 +172,8 @@ for (const size of ["md", "sm"]) {
     const buttons = options.map((option) => {
       const b = el("button", {
         cls: ["cx-segment", "cx-focusable"],
-        text: option.label,
+        text: option.icon ? undefined : option.label,
+        children: option.icon ? glyphNode(option.icon, "cx-seg-icon") : undefined,
         attrs: { type: "button", role: "radio", "aria-checked": String(option.value === current), title: option.title, "aria-label": option.title },
       });
       b.classList.toggle("cx-on", option.value === current);

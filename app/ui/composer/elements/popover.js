@@ -5,6 +5,7 @@
 
 import { define } from "../internals/register.js";
 import { el } from "../internals/el.js";
+import { glyphNode } from "../internals/icons.js";
 import { mount, unmount } from "../internals/portal.js";
 import { claimFor } from "../internals/zlayer.js";
 import { push } from "../internals/dismiss.js";
@@ -75,7 +76,7 @@ function menuList(items, onPick, close) {
       cls: ["cx-menu-item", "cx-focusable", item.danger ? "cx-danger" : null],
       attrs: { type: "button", role: "menuitem", disabled: item.disabled },
       children: [
-        item.icon ? el("span", { cls: "cx-menu-icon", text: item.icon, attrs: { "aria-hidden": "true" } }) : null,
+        item.icon ? glyphNode(item.icon, "cx-menu-icon") : null,
         el("span", { cls: "cx-menu-label", text: item.label }),
         item.hint ? el("span", { cls: "cx-menu-hint", text: item.hint }) : null,
       ].filter(Boolean),

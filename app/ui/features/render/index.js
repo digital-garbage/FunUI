@@ -30,7 +30,7 @@ export default {
       } catch (err) { tell(err.message); } finally { busy = false; draw(); }
     }
     function draw() {
-      const next = c.button.sm({ label: busy ? "Rendering…" : "⧉ Render", tone: "render", title: "Join the generated clips into one video and save it in the media bin", disabled: busy || !p.project, onClick: render }).node;
+      const next = c.button.sm({ icon: busy ? undefined : "clapper", label: busy ? "Rendering…" : "Render", tone: "render", title: "Join the generated clips into one video and save it in the media bin", disabled: busy || !p.project, onClick: render }).node;
       if (node) node.replaceWith(next); else host.append(next);
       node = next;
     }
@@ -39,7 +39,7 @@ export default {
       c.toggle.default({ label: "Keep the clips' own frame rate", hint: "Off: the final video uses the project's frame rate. On: the fastest clip's rate, so no frames are dropped.",
         checked: p.pref("renderRealFps", false) === true, onChange: (v) => p.setPref("renderRealFps", v) })] }));
     draw();
-    const offered = offer(app, { id: "render-final", label: "Render", icon: "🎥", run: () => { if (!busy && p.project) render(); } });
+    const offered = offer(app, { id: "render-final", label: "Render", icon: "clapper", run: () => { if (!busy && p.project) render(); } });
     const off = app.on(() => { if (Boolean(p.project) === node.disabled) draw(); });
     return () => { off(); offered(); };
   },

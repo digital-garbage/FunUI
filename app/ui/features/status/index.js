@@ -24,15 +24,16 @@ export default {
   setup({ host, app }) {
     let state = { phase: "searching" }, was = null, load = null, pop = null, reading = false;
     const body = c.region.stack({ gap: "sm" });
-    const dot = () => state.phase === "none" ? "🔴" : state.phase !== "connected" || app.project.unsaved ? "🟡" : "🟢";
-    const button = c.button.sm({ label: "🟡 Status", tone: "neutral", title: "Project saving, backend connection and live load", onClick: () => {
+    const tone = () => state.phase === "none" ? "danger" : state.phase !== "connected" || app.project.unsaved ? "warn" : "good";
+    let mark = null, shown = "";
+    const button = c.button.sm({ label: "Status", tone: "neutral", title: "Project saving, backend connection and live load", onClick: () => {
       if (pop) return pop.close();
       pop = c.popover.anchored({ anchor: button, side: "bottom", align: "end", onClose: () => { pop = null; }, body });
       draw(); readLoad();
     } });
     const row = (label, text, hint) => c.settingsRow.default({ label, hint, control: c.text.sm({ text }) });
     const draw = () => {
-      button.setLabel(`${dot()} Status`);
+      if (shown !== tone()) { shown = tone(); if (mark) mark.destroy(); mark = c.dot.default({ tone: shown, label: { danger: "No backend", warn: "Needs attention", good: "All good" }[shown] }); button.node.prepend(mark.node); }
       if (!pop) return;
       const connected = state.phase === "connected";
       const backend = connected ? row("Backend", LABEL[state.how] || "Connected")
