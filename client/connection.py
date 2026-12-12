@@ -81,6 +81,10 @@ class Connection:
         if key:
             self.lane_keys[base.rstrip("/")] = key
 
+    def _door(self) -> Optional[str]:
+        """The direct door for files, when there is a live one."""
+        return next((b for b, ok in list(self.lanes) if b in self.lane_keys and ok()), None)
+
     def _lane(self) -> Optional[str]:
         """The base url for the next download piece: the main route and each live lane in turn."""
         live = [b for b, ok in list(self.lanes) if ok()]
@@ -182,8 +186,15 @@ class Connection:
                     return sha
                 f.seek(offset)
                 block = f.read(self.chunk)
-                status, _h, data = self._request("PUT", f"/api/assets/{sha}?offset={offset}&size={size}", block,
-                                                 {"Content-Type": "application/octet-stream"}, timeout=300)
+                door = self._door()
+                try:
+                    status, _h, data = self._request("PUT", f"/api/assets/{sha}?offset={offset}&size={size}", block,
+                                                     {"Content-Type": "application/octet-stream"}, timeout=300, **({"base": door} if door else {}))
+                except ServerError as exc:
+                    if not door or exc.status != 0:
+                        raise
+                    status, _h, data = self._request("PUT", f"/api/assets/{sha}?offset={offset}&size={size}", block,
+                                                     {"Content-Type": "application/octet-stream"}, timeout=300)     # the door did not answer: SSH
                 try:
                     answer = json.loads(data or b"{}")
                     if not isinstance(answer, dict):
