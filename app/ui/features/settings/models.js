@@ -249,7 +249,18 @@ export const models = (app) => function mount() {
     const chosen = slots.filter((x) => !(x.module && owned.has(x.module)) && needsChoice(x, specs[x.node], needs(x)));
     const shown = everything ? slots.filter((x) => !(x.module && owned.has(x.module))) : chosen;
     const linkOf = (x) => c.inset.link({ id: x.id, tone: (ps.skipped && ps.skipped() || {})[x.id] ? "neutral" : needs(x) ? "danger" : "neutral", label: label(x), value: summary(x), onClick: () => slotEditor(x) });
-    const modelGroups = everything ? [...new Set(shown.map((x) => x.group || "Other"))].map((g) => c.inset.group({ label: g, rows: shown.filter((x) => (x.group || "Other") === g).map(linkOf) })) : shown.length ? [c.inset.group({ label: "Model", rows: shown.map(linkOf) })] : [];
+    // Numbered parts of one kind (reference_1, reference_2, ...) are one row that opens the list of them.
+    const kind = (x) => (/_\d+$/.test(x.id) ? x.id.replace(/_\d+$/, "") : "");
+    const counts = {};
+    shown.forEach((x) => { if (kind(x)) counts[kind(x)] = (counts[kind(x)] || 0) + 1; });
+    const foldRow = (k, first) => {
+      const title = label(first).replace(/\s*\([^)]*\)\s*$/, "").replace(/[\s_]*\d+$/, "") || k;
+      const members = () => visible().filter((y) => kind(y) === k);
+      return c.inset.link({ label: title, tone: members().some(needs) ? "danger" : "neutral", value: `${members().length} parts`,
+        onClick: () => openEditor(title, () => [c.inset.group({ rows: members().map(linkOf) })]) });
+    };
+    const rowsOf = (list) => { const seen = new Set(); return list.flatMap((x) => { const k = kind(x); if (!k || counts[k] < 2) return [linkOf(x)]; if (seen.has(k)) return []; seen.add(k); return [foldRow(k, x)]; }); };
+    const modelGroups = everything ? [...new Set(shown.map((x) => x.group || "Other"))].map((g) => c.inset.group({ label: g, rows: rowsOf(shown.filter((x) => (x.group || "Other") === g)) })) : shown.length ? [c.inset.group({ label: "Model", rows: rowsOf(shown) })] : [];
     const rest = slots.length - chosen.length;
     const adv = [c.toggle.default({ label: "Show every node", hint: everything ? "Every node the pipeline is built from, by group." : `Only what needs a choice: model files, the sampler, anything broken.${rest ? ` ${rest} more have nothing to pick.` : ""}`, checked: everything, onChange: show }),
       everything ? c.inset.link({ label: "Add a node…", onClick: async () => { const cls = await pickNode(api, "Add a node"); if (cls) structural({ action: "add", node: cls, group: groups()[0] || "Other" }); } }) : null,
