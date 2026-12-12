@@ -918,3 +918,23 @@ def test_download_pieces_spread_over_the_extra_lanes_and_a_retry_takes_the_main_
     monkeypatch.setattr(conn, "_request", fake)
     assert conn.download(sha, tmp_path / "o.bin").read_bytes() == data
     assert {"http://lane1", "http://lane2", "http://main"} <= set(used) and "http://dead" not in used
+
+
+def test_a_direct_door_takes_every_piece_and_sends_its_own_key(tmp_path, monkeypatch):
+    import hashlib
+    from client import connection
+    data = bytes(range(256)) * 200
+    sha = hashlib.sha256(data).hexdigest()
+    conn = connection.Connection("http://main", key="mainkey")
+    conn.chunk = 10_000
+    conn.add_lane("http://direct:8191", key="doorkey")
+    seen = []
+
+    def fake(method, path, body=None, headers=None, timeout=0, base=None):
+        seen.append(base)
+        a, b = (int(x) for x in headers["Range"].split("=")[1].split("-"))
+        piece = data[a:b + 1]
+        return 206, {"Content-Range": f"bytes {a}-{a + len(piece) - 1}/{len(data)}"}, piece
+    monkeypatch.setattr(conn, "_request", fake)
+    assert conn.download(sha, tmp_path / "o.bin").read_bytes() == data
+    assert set(seen) == {"http://direct:8191"}

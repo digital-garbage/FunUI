@@ -72,16 +72,24 @@ class Connection:
         import threading
         self._tl = threading.local()
         self.lanes = []                                          # (base url, alive()) of extra routes to the same server, for download pieces
+        self.lane_keys = {}
         self._turn = 0                             # per request thread: how long the server took to start answering
 
-    def add_lane(self, base: str, alive=lambda: True) -> None:
+    def add_lane(self, base: str, alive=lambda: True, key: Optional[str] = None) -> None:
+        """Another route to the same server for download pieces; `key` when that route asks for one (the direct door)."""
         self.lanes.append((base.rstrip("/"), alive))
+        if key:
+            self.lane_keys[base.rstrip("/")] = key
 
     def _lane(self) -> Optional[str]:
         """The base url for the next download piece: the main route and each live lane in turn."""
         live = [b for b, ok in list(self.lanes) if ok()]
         if not live:
             return None
+        direct = [b for b in live if b in self.lane_keys]
+        if direct:                                               # a direct door is the fast way: every piece takes it
+            self._turn += 1
+            return direct[self._turn % len(direct)]
         self._turn += 1
         pick = self._turn % (len(live) + 1)
         return None if pick == 0 else live[pick - 1]
@@ -89,8 +97,9 @@ class Connection:
     def _request(self, method: str, path: str, body: Optional[bytes] = None, headers: Optional[dict] = None,
                  timeout: float = TIMEOUT, base: Optional[str] = None):
         h = {"Accept": "application/json"}
-        if self.key:
-            h["Authorization"] = f"Bearer {self.key}"
+        key = self.lane_keys.get(base) if base else self.key
+        if key:
+            h["Authorization"] = f"Bearer {key}"
         h.update(headers or {})
         req = urllib.request.Request((base or self.base) + path, data=body, method=method, headers=h)
         began = time.perf_counter()
