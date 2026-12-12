@@ -3,12 +3,16 @@ import { composer as c } from "../../composer/composer.js";
 
 export const system = (app) => function mount() {
   const m = app.maintenance;
-  const rows = [["Update", "update", "update"], ["Switch branch", "branch", "switchBranch"], ["Restart backend", null, "restart"], ["Rollback update", "rollback", "rollback"]]
-    .map(([label, hint, act]) => ({ hint, node: c.inset.link({ label, note: hint ? "Checking…" : "Reload the server without updating", chevron: false, disabled: Boolean(hint), onClick: () => m[act]() }), act }));
+  const rows = [["Update", "update", "update", "Update"], ["Switch branch", "branch", "switchBranch", "Switch…"], ["Restart backend", null, "restart", "Restart"], ["Rollback update", "rollback", "rollback", "Roll back"]]
+    .map(([label, hint, act, action]) => {
+      const button = c.button.sm({ label: action, disabled: Boolean(hint), onClick: () => m[act]() });
+      const row = c.settingsRow.default({ label, hint: hint ? "Checking…" : "Reload the server without updating", control: button });
+      return { hint, button, row };
+    });
   m.hints().then((h) => rows.forEach((r) => {
     if (!r.hint) return;
-    r.node.setDisabled(!h.ok || (r.hint === "rollback" && !h.rollbackOk));
-    r.node.setNote(h[r.hint]);
+    r.button.node.disabled = !h.ok || (r.hint === "rollback" && !h.rollbackOk);
+    r.row.setHint(h[r.hint]);
   }));
-  return c.inset.group({ rows: rows.map((r) => r.node) });
+  return c.inset.group({ rows: rows.map((r) => r.row) });
 };
