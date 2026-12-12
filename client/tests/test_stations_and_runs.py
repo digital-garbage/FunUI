@@ -969,3 +969,12 @@ def test_progress_is_said_while_a_live_part_is_still_downloading(tmp_path, monke
     finally:
         release.set()
         r._wait_live("j1")
+
+
+def test_freeze_switched_off_in_the_menu_is_not_undone_by_an_older_on_in_the_station():
+    import json
+    slots = [{"id": "settings", "node": stations.SETTINGS, "inputs": {"settings": json.dumps({"taste": {"key": "default", "freeze": False}})}},
+             {"id": "taste", "node": stations.TASTE, "inputs": {"key": "", "freeze": True}}]
+    assert stations.taste_of(slots) == {"key": "default", "freeze": False}
+    slots[1]["inputs"]["key"] = "style"
+    assert stations.taste_of([slots[1]]) == {"key": "style", "freeze": True}, "with no menu value the station's own one counts"

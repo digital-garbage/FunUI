@@ -60,7 +60,7 @@ test("a slot that may stay empty offers the blank choice, and picking it clears 
   assert.equal([...(empty.node.querySelector("select") || empty.node).options].filter((o) => o.value === "").length, 1, "one blank choice, not two");
 });
 
-test("the simple view shows only nodes that ask for a choice (files, sampler, broken); “Show every node” brings back the rest", async () => {
+test("the simple view shows only nodes that ask for a choice (files, sampler, broken)", async () => {
   globalThis.localStorage = window.localStorage; localStorage.clear();
   const slots = [{ id: "m", node: "FunUIDiffusionModelLoader", group: "Loaders", inputs: { model_name: "h3.safetensors" } },
     { id: "k", node: "FunUISampler", group: "Sampling", inputs: { steps: 8 } },
@@ -74,10 +74,7 @@ test("the simple view shows only nodes that ask for a choice (files, sampler, br
   await new Promise((r) => setTimeout(r, 0));
   const cards = () => [...page.node.querySelectorAll(".cx-link[data-link] .cx-link-label")].map((n) => n.textContent).join("|");
   assert.equal(page.node.querySelectorAll(".cx-link[data-link]").length, 2, cards());
-  assert.match(document.body.textContent, /1 more have nothing to pick/);
-  [...page.node.querySelectorAll(".cx-toggle-row")].find((r) => /Show every node/.test(r.textContent)).querySelector("input").click();
-  await new Promise((r) => setTimeout(r, 0));
-  assert.ok(document.body.textContent.includes("Prompt"), "the groups are back");
+  assert.ok(!/Show every node|Add a node|Export settings/.test(document.body.textContent), "v6 has no nodes to add, and no settings card to export");
   page.node.remove(); document.body.replaceChildren(); localStorage.clear(); delete globalThis.localStorage;
 });
 
@@ -279,12 +276,13 @@ test("modules of one family are one row that opens the list of them", async () =
 });
 
 test("numbered parts of one kind (reference_1, reference_2) are one row that opens the list", async () => {
-  globalThis.localStorage = window.localStorage; localStorage.setItem("funui_models_all", "1");
+  globalThis.localStorage = window.localStorage; localStorage.clear();
   const slots = [{ id: "reference_1", node: "Ref", group: "Preparation", inputs: { media_id: "" } }, { id: "reference_2", node: "Ref", group: "Preparation", inputs: { media_id: "" } },
     { id: "prompt", node: "P", group: "Preparation", inputs: {} }];
   const ps = { slots: () => slots, snapshot: () => ({ slots }), ensureLoaded: async () => {}, subscribe: () => () => {}, restore: async () => ({ refused: [] }),
     loading: () => false, loadError: () => null, saveNotes: () => [], incomplete: () => [], refused: () => [], queueable: () => true, removedIds: () => [], offered: () => [] };
-  const nodes = { Ref: { widgets: [] }, P: { widgets: [] } };
+  const pick = { widgets: [{ name: "media_id", type: "COMBO", choices: ["a.safetensors"] }] };      // a file to pick: these parts ask for a choice, so they are listed
+  const nodes = { Ref: pick, P: pick };
   const page = models({ dom: createDom(), pipeline: ps, api: { describeNodes: async () => ({ nodes }) } })();
   document.body.append(page.node);
   await new Promise((r) => setTimeout(r, 5));
