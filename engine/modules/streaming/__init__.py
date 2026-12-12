@@ -35,7 +35,7 @@ SETTINGS = {
     "timed": {"type": "multiline", "default": "", "label": "Timed prompts",
               "hint": "One line per change, from that time on: '30: the new prompt' (seconds) or '1:30: the new prompt'. Before the first line the job's "
                       "own prompt is used. Each line gets the scene's prefix, shortcuts and postfix. You can also write them in a scene's "
-                      "text (or the global prompt) with a '&' in front, such as '&30: the new prompt': that scene then uses them too.", "when": _ON},
+                      "text (or the global prompt) with a '&' in front, such as '&30: the new prompt': that scene then uses them too. The prompt changes at the chunk start nearest to each time.", "when": _ON},
     "every": {"type": "int", "default": 1, "min": 1, "max": 20, "label": "Show it every N chunks", "ui": "slider",
               "hint": "How often the longer video is sent to the app while it grows. 1 is after every chunk.", "when": _ON},
     "steps": {"type": "int", "default": 8, "min": 0, "max": 60, "label": "Steps per chunk", "ui": "slider",
