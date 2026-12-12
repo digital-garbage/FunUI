@@ -33,6 +33,7 @@ class Session:
                  tunnel: Optional[Tunnel] = None, spawn=None):
         self.conn, self.mode, self.child, self.tunnel = conn, mode, child, tunnel
         self.lanes: list = []                     # extra SSH tunnels that only carry downloads (see `open_lanes`)
+        self.direct_why = ""                      # why files go over SSH, while they do
         self.direct = ""                          # the rental's direct download door, when it forwards one (see `open_direct`)
         self.spawn = spawn
         self.closing = False
@@ -134,31 +135,46 @@ def ssh(target: Target, known_hosts: Path, confirm=None, wait: float = 30.0) -> 
     return session
 
 
+DIRECT_RETRY = 20.0       # seconds between asks for the direct port while it is not open
+
+
 def open_direct(session: Session) -> None:
     """When the rental forwards the backend's direct download door, results come over it, straight, beside the SSH tunnel (which a
     long route holds to a few Mbit/s); everything else stays on SSH. Checked in the background: a door that does not answer is not used."""
     import threading
     import urllib.request
 
-    def one():
+    import time
+
+    def once() -> str:
+        """Takes the door if it answers; otherwise says why not."""
         try:
             got = session.conn._json("GET", "/api/direct", timeout=10)
         except Exception:  # noqa: BLE001 -- an older backend, or none: the usual way
-            return
+            return "the backend does not offer a direct port yet (it may be an older version, or restarting)"
         address, key = (got or {}).get("address") or "", (got or {}).get("key") or ""
         if not address or not key:
-            return
+            return (got or {}).get("why") or "the backend has no direct port open"
         base = f"http://{address}"
         try:
             req = urllib.request.Request(base + "/api/direct/ping", headers={"Authorization": f"Bearer {key}"})
             with urllib.request.urlopen(req, timeout=8) as resp:
                 if resp.status != 200:
-                    return
-        except Exception:  # noqa: BLE001 -- not reachable from here (a firewall, a wrong forward): the usual way
-            return
+                    return f"the direct port {address} answered {resp.status}"
+        except Exception as exc:  # noqa: BLE001 -- not reachable from here (a firewall, a wrong forward): the usual way
+            return f"the direct port {address} does not answer from this computer ({type(exc).__name__})"
         if not session.closing:
             session.conn.add_lane(base, lambda: not session.closing, key=key)
             session.direct = address
+        return ""
+
+    def one():
+        # Asked again while it is not open: a backend that restarts after an update opens its door only then.
+        while not session.closing:
+            session.direct_why = once()
+            if not session.direct_why:
+                return
+            time.sleep(DIRECT_RETRY)
     threading.Thread(target=one, daemon=True, name="funui-direct").start()
 
 

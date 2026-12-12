@@ -92,6 +92,9 @@ class Supervisor:
         self.doors = direct_doors()           # forwarded ports the direct download door may take
         self.direct = ""                      # "ip:port" of the direct download door once it is open
         self.direct_site = None
+        self.direct_why = ""                  # why files go over SSH, when they do: said to the client, which says it in its log
+        self.code = code_mark()               # this process's own code: when an update moves it, this process starts again too
+        self.renew = False                    # set when it should: the caller starts the control process again on the new code
 
     # --- the worker process ---------------------------------------------------------------------
 
@@ -133,6 +136,12 @@ class Supervisor:
                 await asyncio.sleep(0.3)
             code = self.proc.poll()
             if self.exiting or code == 0:
+                break
+            if code_mark() != self.code:
+                # An update moved the code. The worker would start on it, but this process (the port, the direct door, the log) would
+                # keep the old code until the machine restarts, so it starts again whole.
+                log.info("The server's code changed: the control process starts again on the new code.")
+                self.renew = True
                 break
             now = time.monotonic()
             self.starts = [t for t in self.starts if now - t < 60] + [now]
@@ -360,7 +369,7 @@ class Supervisor:
         if not access.is_local(request):
             return web.json_response({"error": "Asked from this machine only."}, status=403)
         if not self.direct or self.direct_site is None:
-            return web.json_response({"address": ""})
+            return web.json_response({"address": "", "why": self.direct_why})
         return web.json_response({"address": self.direct, "key": self.key})
 
     # --- running --------------------------------------------------------------------------------
@@ -382,8 +391,8 @@ class Supervisor:
                 if await self.open_direct(port=here, public=public):
                     break
             else:
-                log.info("File transfers go over SSH: %s.",
-                         "every forwarded port is in use here" if self.doors else "this machine forwards no port FunUI can see")
+                self.direct_why = "every forwarded port is in use on the server" if self.doors else "the server forwards no port FunUI can see"
+                log.info("File transfers go over SSH: %s.", self.direct_why)
 
         async def stop(app):
             self.exiting = True
@@ -405,6 +414,19 @@ class Supervisor:
                 except (ValueError, OSError):
                     pass
         web.run_app(self.app(), host=self.public_host, port=self.public_port, print=None, access_log=None, handle_signals=True)
+
+
+def code_mark() -> tuple:
+    """What the backend's own code is now: each file's name, size and time. Changes when an update moves the code."""
+    here = Path(__file__).resolve().parent
+    out = []
+    for f in sorted(here.glob("*.py")):
+        try:
+            st = f.stat()
+        except OSError:
+            continue
+        out.append((f.name, st.st_size, st.st_mtime_ns))
+    return tuple(out)
 
 
 def free_port() -> int:
