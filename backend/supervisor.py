@@ -123,6 +123,7 @@ class Supervisor:
                 proc.wait(10)
         except OSError:
             pass
+        reap_llama()
 
     async def keep_worker(self) -> None:
         """Starts the worker and starts it again whenever it leaves, except when it asks to stop (exit code 0)."""
@@ -135,6 +136,7 @@ class Supervisor:
             while self.proc.poll() is None and not self.exiting:
                 await asyncio.sleep(0.3)
             code = self.proc.poll()
+            await asyncio.to_thread(reap_llama)        # a worker that left (crashed, ended, restarting) leaves no llama-server holding the card
             if self.exiting or code == 0:
                 break
             if code_mark() != self.code:
@@ -414,6 +416,18 @@ class Supervisor:
                 except (ValueError, OSError):
                     pass
         web.run_app(self.app(), host=self.public_host, port=self.public_port, print=None, access_log=None, handle_signals=True)
+
+
+def reap_llama() -> None:
+    """End the enhancer's llama-server processes whose backend is gone. The worker ends its own before a clean restart; one that was
+    killed or crashed cannot, and each such server holds about 12 GB of the card."""
+    try:
+        from engine.modules.prompt_enhancer import prism
+        n = prism.reap()
+        if n:
+            log.info("Ended %s llama-server process%s left by the worker.", n, "" if n == 1 else "es")
+    except Exception as exc:  # noqa: BLE001 -- never stand in the way of a restart
+        log.warning("Could not check for leftover llama-server processes: %s", exc)
 
 
 def code_mark() -> tuple:
