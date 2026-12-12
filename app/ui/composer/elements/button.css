@@ -39,7 +39,7 @@
 .cx-btn-ghost { background: var(--press-rest); border-color: var(--press-edge); color: var(--muted); }
 .cx-btn-ghost:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 
-.cx-btn-icon { line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
+.cx-btn-icon { line-height: 1; display: inline-flex; align-items: center; justify-content: center; pointer-events: none; }
 /* Icons: outline only, painted in the text colour, so they follow the theme and every state a control has. */
 .cx-icon { inline-size: 1.25em; block-size: 1.25em; flex: none; display: block; fill: none; stroke: currentColor; stroke-width: var(--icon-stroke); stroke-linecap: round; stroke-linejoin: round; }
 .cx-empty-icon, .cx-cell-glyph, .cx-wheel-icon, .cx-seg-icon { display: inline-flex; align-items: center; justify-content: center; }
