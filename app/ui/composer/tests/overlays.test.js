@@ -680,3 +680,22 @@ test("Tab takes the first suggestion (or the highlighted one); with no menu it s
   assert.deepEqual(picked, ["a", "b"]);
   ac.destroy(); input.node.remove();
 });
+
+test("a modal closed by a click outside stops and lets go of the video in it", () => {
+  const video = document.createElement("video");
+  video.setAttribute("src", "/clip.mp4");
+  let paused = 0, loaded = 0;
+  video.pause = () => { paused += 1; };
+  video.load = () => { loaded += 1; };
+  const body = { node: document.createElement("div") };
+  body.node.append(video);
+  let reason = null;
+  composer.modal.generic({ title: "Live", body, onClose: (r) => { reason = r; } });
+  const backdrop = document.querySelector(".cx-backdrop");
+  fire(backdrop, "pointerdown");
+  assert.equal(reason, "outside");
+  assert.equal(paused, 1, "paused before it leaves the page");
+  assert.equal(video.hasAttribute("src"), false, "its source is let go");
+  assert.equal(loaded, 1);
+  assert.equal(document.querySelectorAll(".cx-modal").length, 0);
+});
