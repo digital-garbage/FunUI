@@ -69,3 +69,5 @@
 .cx-settings-bar { padding: var(--sp-5) var(--sp-8); border-block-end: var(--bw) solid var(--line); }
 .cx-settings-bar .cx-toolbar { flex-wrap: nowrap; align-items: center; gap: var(--sp-3); }
 .cx-settings-bar .cx-h { font-size: var(--fs-5); font-weight: var(--fw-semibold); margin-inline-start: var(--sp-4); }
+.cx-settings-modal > .cx-modal-head { display: none; }       /* the page bar carries the title and the close button, as in macOS */
+.cx-settings-rail { padding-block-start: var(--sp-7); }

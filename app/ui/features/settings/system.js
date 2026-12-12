@@ -1,17 +1,14 @@
-// Updates & ComfyUI: update, switch branch, restart, roll back.
+// Updates: update, switch branch, restart, roll back. Each is a row that does its thing when pressed.
 import { composer as c } from "../../composer/composer.js";
 
 export const system = (app) => function mount() {
   const m = app.maintenance;
-  const rows = [["Update", "update", "update"], ["Switch branch", "branch", "switchBranch"], ["Restart backend", null, "restart"], ["Rollback update", "rollback", "rollback"]]
-    .map(([label, hint, act]) => {
-      const button = c.button.sm({ label, tone: act === "restart" ? "ghost" : "primary", disabled: Boolean(hint), onClick: () => m[act]() });
-      return { label, hint, button, node: c.settingsRow.default({ label, hint: hint ? "Checking…" : "Reload the server without updating", control: button }) };
-    });
+  const rows = [["Update", "update", "update", "refresh"], ["Switch branch", "branch", "switchBranch", "shuffle"], ["Restart backend", null, "restart", "refresh"], ["Rollback update", "rollback", "rollback", "undo"]]
+    .map(([label, hint, act, icon]) => ({ hint, node: c.inset.link({ icon, tone: "neutral", label, note: hint ? "Checking…" : "Reload the server without updating", chevron: false, disabled: Boolean(hint), onClick: () => m[act]() }), act }));
   m.hints().then((h) => rows.forEach((r) => {
     if (!r.hint) return;
-    r.button.setDisabled(!h.ok || (r.hint === "rollback" && !h.rollbackOk));
-    r.node.setHint(h[r.hint]);
+    r.node.setDisabled(!h.ok || (r.hint === "rollback" && !h.rollbackOk));
+    r.node.setNote(h[r.hint]);
   }));
-  return c.region.stack({ gap: "sm", children: rows.map((r) => r.node) });
+  return c.inset.group({ rows: rows.map((r) => r.node) });
 };

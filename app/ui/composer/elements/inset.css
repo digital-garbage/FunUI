@@ -86,3 +86,5 @@
 .cx-inset .cx-inset-rows :is(.cx-input, .cx-textarea, .cx-select) {
   background: color-mix(in srgb, var(--text) 6%, var(--elev-2)); border-color: var(--line);
 }
+.cx-link:disabled { cursor: default; opacity: var(--disabled-opacity); }
+.cx-link:disabled:hover { background: transparent; }
