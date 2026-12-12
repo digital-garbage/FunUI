@@ -63,3 +63,21 @@
 
 /* A row's label stands out from its note and its value. */
 .cx-inset-rows .cx-settings-label { font-weight: var(--fw-semibold); color: var(--text); }
+
+/* link: a row that opens a page. Same seams as every other row of the card. */
+.cx-inset-rows > .cx-link.cx-link { padding: var(--sp-4) 0; }
+.cx-link {
+  display: flex; align-items: center; gap: var(--sp-5); inline-size: 100%; text-align: start;
+  min-block-size: var(--ctl-h-xl); padding-block: var(--sp-4); color: var(--text); background: transparent; border: 0;
+  border-bottom: var(--bw) solid var(--line); font: inherit; cursor: pointer;
+}
+.cx-inset-rows > .cx-link:last-child { border-bottom: 0; }
+.cx-link:hover { background: var(--hover); }
+.cx-link-icon { flex: none; inline-size: var(--sp-9); block-size: var(--sp-9); border-radius: var(--sp-3); font-size: var(--fs-5); margin: 0; }
+.cx-link-text { flex: 1 1 auto; min-inline-size: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
+.cx-link-label { font-size: var(--fs-4); line-height: var(--lh-4); font-weight: var(--fw-medium); }
+.cx-link-note { color: var(--muted); font-size: var(--fs-5); line-height: var(--lh-5); }
+.cx-link-plain .cx-link-note { display: none; }
+.cx-link-value { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--fs-4); }
+.cx-link-chevron { flex: none; color: var(--faint); }
+.cx-link.cx-danger .cx-link-label { color: var(--danger); }

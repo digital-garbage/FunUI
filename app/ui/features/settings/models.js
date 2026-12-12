@@ -2,6 +2,7 @@
 // The server refuses what would not build (a type that does not fit, a loop) and says why; the reason is shown and nothing changes.
 import { composer as c } from "../../composer/composer.js";
 import { pickNode } from "./nodepick.js";
+import { moduleRows } from "./modulelist.js";
 import { labelOf, showing, shownValues, sourcesFor } from "./wiring.js";
 
 const SEP = "\0", NEW_GROUP = "\0new";
@@ -188,15 +189,6 @@ export const models = (app) => function mount() {
   // A server message about this slot: by its id, or refused by the name the person sees. The dot and the banner both use it.
   const mine = (t, id) => t.startsWith(`${id}:`) || t.startsWith(`${id}.`)
     || ((slotsNow().find((s) => s.id === id) || {}).roles || []).some((r) => r.label && t.startsWith(`${r.label} is `));
-  const nodeCard = (slot) => {
-    const skipped = Boolean((ps.skipped && ps.skipped() || {})[slot.id]);      // optional, and not available: the run goes without it
-    const needs = !skipped && (specs[slot.node] === null || ps.incomplete().some((t) => mine(t, slot.id)));
-    return c.tile.node({ title: label(slot), sub: skipped ? "skipped: not available" : summary(slot), state: skipped ? "skipped" : needs ? "needs" : "ready",
-      onClick: () => { openId = slot.id; draw(); } });
-  };
-  const addCard = () => c.tile.add({ title: "＋ Add a node", sub: `to ${group}`,
-    onClick: async () => { const cls = await pickNode(api, `Add a node to ${group}`); if (cls) structural({ action: "add", node: cls, group }); } });
-
   // A problem that names no slot first (a loop: "a feeds b feeds a") has no card of its own: its words are shown as they are,
   // and every slot it names counts as broken, so the simple view cannot hide it.
   const unclaimed = () => ps.incomplete().filter((t) => !slotsNow().some((x) => mine(t, x.id)));
@@ -208,9 +200,6 @@ export const models = (app) => function mount() {
       incomplete.length ? c.banner.warn({ text: only ? incomplete.join(" ") : `Not ready to generate yet: ${incomplete.length} station${incomplete.length === 1 ? "" : "s"} still ${incomplete.length === 1 ? "needs" : "need"} something (the orange dots). Open one to see what.${loose.length ? ` ${loose.join(" ")}` : ""}` }) : ps.queueable() && !only ? c.hint.default({ text: "Every slot is filled — this pipeline is ready to generate." }) : null];
   }
 
-  const tools = () => c.toolbar.default({ items: [c.button.sm({ label: "Revert", tone: "ghost", disabled: !opened, title: "Put back what was here when this page was opened", onClick: async () => { const r = await ps.restore(opened); say(r.refused.length ? r.refused[0] : ""); } })],
-    trailing: [c.button.sm({ icon: "download", label: "Export settings…", tone: "ghost", title: "Render this pipeline as a PNG: loaders, typed-in values, torch / CUDA / attention", onClick: card })] });
-
   async function card() {
     let url;
     try { url = URL.createObjectURL(await api.settingsCard(slotsNow(), app.project.project && app.project.project.name, app.theme && app.theme.get ? app.theme.get() : "dark")); } catch (err) { return say(`Could not render the card: ${err.message}`); }
@@ -218,42 +207,60 @@ export const models = (app) => function mount() {
     win.setFooter({ actions: [c.button.sm({ label: "Save PNG", tone: "primary", onClick: () => app.dom.download(url, "funui-settings.png") })] });
   }
 
+  // A window for one part: its rows are drawn again whenever the page is, so a choice shows its effect at once.
+  let editor = null;
+  const openEditor = (title, build) => {
+    const stack = c.region.stack({ gap: "md" });
+    const win = c.modal.generic({ title, size: "md", body: stack, onClose: () => { editor = null; } });
+    win.setFooter({ actions: [c.button.sm({ label: "Done", tone: "primary", onClick: () => win.close("done") })] });
+    editor = { build, stack, win };
+    stack.node.addEventListener("focusout", () => setTimeout(() => { if (editor && !typing()) draw(); }));
+    stack.set(build());
+  };
+  const refreshEditor = () => { if (editor) { const rows = editor.build(); if (rows) editor.stack.set(rows); else editor.win.close("done"); } };
+  const mods = moduleRows(app, openEditor);
+  const slotEditor = (slot) => openEditor(label(slot), () => {
+    const live = visible().find((x) => x.id === slot.id);
+    if (!live) return null;                                        // removed or swapped away
+    return [...status(live.id), note ? c.banner.warn({ text: note }) : null, c.inset.group({ rows: slotBlock(live).slice(1) })].filter(Boolean);
+  });
+
   function draw() {
     if (gone) return;
     if (ps.loading()) return page.set([c.hint.default({ text: "Loading…" })]);
     if (ps.loadError()) return page.set([c.banner.warn({ text: `Could not load models & pipeline: ${ps.loadError()}` })]);
-    const all = groups(), slots = visible();
-    if (!all.includes(group)) group = all[0] || "";
-    const open = openId && slots.find((x) => x.id === openId);
-    if (openId && !open) openId = null;                       // removed or swapped away
-    if (open) {
-      const back = c.button.sm({ label: `‹ ${open.group || "Other"}`, tone: "ghost", onClick: () => { openId = null; draw(); } });
-      const detail = c.card.default({ children: slotBlock(open) });
-      return page.set([back, note ? c.banner.warn({ text: note }) : null, ...status(open.id), detail].filter(Boolean));
-    }
+    const slots = visible();
     let everything = false;
     try { everything = localStorage.getItem(ALL_KEY) === "1"; } catch { /* the simple view */ }
     const show = (on) => { try { on ? localStorage.setItem(ALL_KEY, "1") : localStorage.removeItem(ALL_KEY); } catch { /* this visit only */ } draw(); };
     const loose = unclaimed();
-    const chosen = slots.filter((x) => needsChoice(x, specs[x.node], specs[x.node] === null || ps.incomplete().some((t) => mine(t, x.id)) || namedIn(x.id, loose)));
-    const grid = c.grid.cards({ children: everything
-      ? [...slots.filter((x) => (x.group || "Other") === group).map(nodeCard), group && !slots.every((x) => x.station) ? addCard() : null].filter(Boolean)
-      : chosen.map(nodeCard) });
+    const needs = (x) => specs[x.node] === null || ps.incomplete().some((t) => mine(t, x.id)) || namedIn(x.id, loose);
+    const chosen = slots.filter((x) => needsChoice(x, specs[x.node], needs(x)));
+    const shown = everything ? slots : chosen;
+    const linkOf = (x) => c.inset.link({ id: x.id, icon: /Loader$/.test(x.node) ? "cube" : "sliders", tone: (ps.skipped && ps.skipped() || {})[x.id] ? "neutral" : needs(x) ? "danger" : "accent", label: label(x), value: summary(x), onClick: () => slotEditor(x) });
+    const modelGroups = everything ? [...new Set(shown.map((x) => x.group || "Other"))].map((g) => c.inset.group({ label: g, rows: shown.filter((x) => (x.group || "Other") === g).map(linkOf) })) : shown.length ? [c.inset.group({ label: "Model", rows: shown.map(linkOf) })] : [];
     const rest = slots.length - chosen.length;
-    page.set([tools(), note ? c.banner.warn({ text: note }) : null, ...status(),
+    const adv = [c.toggle.default({ label: "Show every node", hint: everything ? "Every node the pipeline is built from, by group." : `Only what needs a choice: model files, the sampler, anything broken.${rest ? ` ${rest} more have nothing to pick.` : ""}`, checked: everything, onChange: show }),
+      everything ? c.inset.link({ icon: "plus", label: "Add a node…", onClick: async () => { const cls = await pickNode(api, "Add a node"); if (cls) structural({ action: "add", node: cls, group: groups()[0] || "Other" }); } }) : null,
+      ps.setAllOff ? mods.master(draw) : null,
+      c.inset.link({ icon: "undo", label: "Revert", note: "Put back what was here when this page was opened", onClick: async () => { const r = await ps.restore(opened); say(r.refused.length ? r.refused[0] : ""); } }),
+      c.inset.link({ icon: "download", label: "Export settings…", note: "Render this pipeline as a PNG", onClick: card })].filter(Boolean);
+    const waiting = mods.waiting();
+    page.set([note ? c.banner.warn({ text: note }) : null, ...status(),
+      waiting.length ? c.banner.info({ text: `Installing ${waiting.map((a) => a.title).join(", ")} now. The backend restarts by itself when the install is finished, and this page reloads then.` }) : null,
       !slots.length ? c.emptyState.default({ icon: "hexagon", title: "No pipeline loaded", hint: "Is a backend connected (Settings ▸ Backend)? Or start from a model's starting point above." }) : null,
-      slots.length ? c.toggle.default({ label: "Show all stations", hint: everything ? "Every station, by group." : `Only what needs a choice: model files, the sampler, anything broken.${rest ? ` ${rest} more have nothing to pick.` : ""}`, checked: everything, onChange: show }) : null,
-      everything && all.length ? c.tabs.underline({ label: "Group", tabs: all.map((g) => ({ value: g, label: g })), value: group, onChange: (g) => { group = g; draw(); } }) : null,
-      grid].filter(Boolean));
+      ...modelGroups, ...mods.groups(draw), c.inset.group({ label: "Advanced", rows: adv })].filter(Boolean));
+    refreshEditor();
   }
   // A redraw while a box has focus would eat what is being typed: it waits for the focus to leave.
-  const typing = () => app.dom.typingIn(page.node);
+  const typing = () => app.dom.typingIn(page.node) || Boolean(editor && app.dom.typingIn(editor.stack.node));
   page.node.addEventListener("focusout", () => setTimeout(() => { if (!typing()) draw(); }));
   draw();
-  ps.ensureLoaded().then(async () => { opened = ps.snapshot(); await describe(); draw(); });
+  mods.load().then(draw);
+  ps.ensureLoaded().then(async () => { opened = ps.snapshot(); await describe(); if (ps.refreshControl) await ps.refreshControl(); draw(); });
   off = ps.subscribe((_s, kind) => {
     if (kind === "load") opened = ps.snapshot();          // another project's pipeline went in: Revert goes back to that one
     if (!typing()) { describe().then(draw); }
   });
-  return { node: page.node, destroy: () => { gone = true; off && off(); page.node.remove(); } };
+  return { node: page.node, destroy: () => { gone = true; off && off(); if (editor) editor.win.close("done"); page.node.remove(); } };
 };

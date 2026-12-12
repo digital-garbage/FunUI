@@ -9,6 +9,7 @@
 import { define } from "../internals/register.js";
 import { el } from "../internals/el.js";
 import { markNode } from "../internals/hintmark.js";
+import { glyphNode } from "../internals/icons.js";
 
 function rowNodes(rows, where) {
   return rows.map((r) => {
@@ -62,4 +63,25 @@ define("hintMark", "default", ({ label = "Help", title, onClick } = {}) => {
   const node = markNode(label, title || label);
   if (onClick) node.addEventListener("click", onClick);
   return { node, destroy: () => node.remove() };
+});
+
+/** A row that opens a page or a window: an icon tile, the label with a note under it, a short value on the right and a chevron. */
+define("inset", "link", ({ icon, tone = "neutral", label, note, value, onClick, danger, id } = {}) => {
+  const noteNode = el("span", { cls: "cx-link-note", text: note || "" });
+  const valueNode = el("span", { cls: "cx-link-value", text: value == null ? "" : String(value) });
+  const node = el("button", { cls: ["cx-link", "cx-focusable", danger ? "cx-danger" : null], attrs: { type: "button" }, children: [
+    icon ? glyphNode(icon, ["cx-filter-icon", "cx-link-icon", `cx-filter-icon-${tone}`]) : null,
+    el("span", { cls: "cx-link-text", children: [el("span", { cls: "cx-link-label", text: label }), noteNode] }),
+    valueNode,
+    glyphNode("chevronRight", "cx-link-chevron"),
+  ].filter(Boolean) });
+  if (id) node.dataset.link = id;
+  node.classList.toggle("cx-link-plain", !note);
+  if (onClick) node.addEventListener("click", onClick);
+  return {
+    node,
+    setValue: (v) => { valueNode.textContent = v == null ? "" : String(v); },
+    setNote: (t) => { noteNode.textContent = t || ""; node.classList.toggle("cx-link-plain", !t); },
+    destroy: () => node.remove(),
+  };
 });

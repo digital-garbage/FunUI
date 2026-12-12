@@ -17,16 +17,35 @@ export function createSettings({ menubar }) {
     let shown = null;
     const content = composer.region.stack({ gap: "sm", fill: true });
     content.node.classList.add("cx-settings-content");
+    const bar = composer.region.stack({ gap: "none" });
+    bar.node.classList.add("cx-settings-bar");
+    // Pages the person has been through inside the open section; back and forward walk them like macOS Settings does.
+    let trail = [], at = -1, spec = null;
+
+    function paint() {
+      const page = trail[at];
+      shown?.destroy?.();
+      modal.setFooter({});                  // a page with no footer must not keep the last one's buttons
+      shown = page.build();
+      const back = composer.iconButton.sm({ icon: "chevronLeft", label: "Back", onClick: () => go(-1) });
+      const fwd = composer.iconButton.sm({ icon: "chevronRight", label: "Forward", onClick: () => go(1) });
+      back.node.disabled = at <= 0; fwd.node.disabled = at >= trail.length - 1;
+      bar.set([composer.toolbar.default({ items: [back, fwd, composer.header.sm({ text: page.title })] })]);
+      content.set([page.subtitle ? composer.hint.default({ text: page.subtitle }) : null, shown]);
+      content.node.scrollTop = 0;
+    }
+    function go(step) { const next = at + step; if (next < 0 || next >= trail.length) return; at = next; paint(); }
+    // A section opens a page of its own (a chevron row's target) without leaving the window.
+    const push = (title, build, subtitle) => { trail = [...trail.slice(0, at + 1), { title, build, subtitle }]; at = trail.length - 1; paint(); };
 
     function show(pick) {
-      const spec = sections.find((s) => s.id === pick) || sections[0];
+      spec = sections.find((x) => x.id === pick) || sections[0];
       if (!spec) return;
-      shown?.destroy?.();
-      modal.setFooter({});                  // a section with no footer must not keep the last one's buttons
-      shown = spec.mount({ setFooter: (f) => modal.setFooter(f), close: () => modal.close("done") });
-      content.set([composer.header.md({ text: spec.title }),
-        spec.subtitle ? composer.hint.default({ text: spec.subtitle }) : null, shown]);
-      nav.setValue(spec.id);
+      const mine = spec;
+      trail = [{ title: mine.title, subtitle: mine.subtitle, build: () => mine.mount({ setFooter: (f) => modal.setFooter(f), close: () => modal.close("done"), push }) }];
+      at = 0;
+      paint();
+      nav.setValue(mine.id);
     }
 
     const nav = composer.filterList.md({
@@ -34,7 +53,9 @@ export function createSettings({ menubar }) {
       value: id, onChange: show, placeholder: "Search settings",
     });
     nav.node.classList.add("cx-filter-full", "cx-settings-rail");
-    const body = composer.region.stack({ gap: "none", fill: true, children: [nav, content] });
+    const pane = composer.region.stack({ gap: "none", fill: true, children: [bar, content] });
+    pane.node.classList.add("cx-settings-pane");
+    const body = composer.region.stack({ gap: "none", fill: true, children: [nav, pane] });
     body.node.classList.add("cx-settings-body");
     const modal = composer.modal.generic({
       title: "Settings", size: "xl", body,

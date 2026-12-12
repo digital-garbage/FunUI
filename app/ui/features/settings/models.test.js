@@ -6,6 +6,7 @@ import { setupDom, teardownDom } from "../../composer/tests/_dom.js";
 let models;
 test.before(async () => { setupDom(); ({ models } = await import("./models.js")); });
 test.after(() => teardownDom());
+test.afterEach(() => { document.body.replaceChildren(); });
 
 test("Revert goes back to the pipeline of the project now open, not the one open when the page was", async () => {
   let live = "A", heard, restored;
@@ -18,7 +19,7 @@ test("Revert goes back to the pipeline of the project now open, not the one open
   live = "B";
   heard(ps.slots(), "load");
   await new Promise((r) => setTimeout(r, 0));
-  [...page.node.querySelectorAll("button")].find((b) => b.textContent.includes("Revert")).click();
+  [...document.body.querySelectorAll("button")].find((b) => b.textContent.includes("Revert")).click();
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(restored, "B");
 });
@@ -31,9 +32,9 @@ test("a node the server says needs something shows the orange dot, whichever way
   const page = models({ dom: createDom(), pipeline: ps, api: { describeNodes: async () => ({ nodes: { L: { widgets: [] }, S: { widgets: [] } } }) } })();
   document.body.append(page.node);
   await new Promise((r) => setTimeout(r, 0));
-  const dots = [...page.node.querySelectorAll(".cx-tile-state")];
+  const dots = [...page.node.querySelectorAll(".cx-link[data-link] .cx-link-icon")];
   assert.equal(dots.length, 2);
-  assert.ok(dots.every((d) => d.classList.contains("cx-tile-needs")));
+  assert.ok(dots.every((d) => d.classList.contains("cx-filter-icon-danger")));
 });
 
 test("a file input nothing has chosen shows “choose”, not the first file, and the one file can be picked", async () => {
@@ -59,7 +60,7 @@ test("a slot that may stay empty offers the blank choice, and picking it clears 
   assert.equal([...(empty.node.querySelector("select") || empty.node).options].filter((o) => o.value === "").length, 1, "one blank choice, not two");
 });
 
-test("the simple view shows only nodes that ask for a choice (files, sampler, broken); “Show all stations” brings back the rest", async () => {
+test("the simple view shows only nodes that ask for a choice (files, sampler, broken); “Show every node” brings back the rest", async () => {
   globalThis.localStorage = window.localStorage; localStorage.clear();
   const slots = [{ id: "m", node: "FunUIDiffusionModelLoader", group: "Loaders", inputs: { model_name: "h3.safetensors" } },
     { id: "k", node: "FunUISampler", group: "Sampling", inputs: { steps: 8 } },
@@ -71,13 +72,13 @@ test("the simple view shows only nodes that ask for a choice (files, sampler, br
   const page = models({ dom: createDom(), pipeline: ps, api: { describeNodes: async () => ({ nodes }) } })();
   document.body.append(page.node);
   await new Promise((r) => setTimeout(r, 0));
-  const cards = () => [...page.node.querySelectorAll(".cx-tile-node .cx-tile-title")].map((n) => n.textContent).join("|");
-  assert.equal(page.node.querySelectorAll(".cx-tile-node").length, 2, cards());
-  assert.match(page.node.textContent, /1 more have nothing to pick/);
-  [...page.node.querySelectorAll(".cx-toggle-row")].find((r) => /Show all stations/.test(r.textContent)).querySelector("input").click();
+  const cards = () => [...page.node.querySelectorAll(".cx-link[data-link] .cx-link-label")].map((n) => n.textContent).join("|");
+  assert.equal(page.node.querySelectorAll(".cx-link[data-link]").length, 2, cards());
+  assert.match(document.body.textContent, /1 more have nothing to pick/);
+  [...page.node.querySelectorAll(".cx-toggle-row")].find((r) => /Show every node/.test(r.textContent)).querySelector("input").click();
   await new Promise((r) => setTimeout(r, 0));
-  assert.ok(page.node.textContent.includes("Prompt"), "the groups are back");
-  page.node.remove(); localStorage.clear(); delete globalThis.localStorage;
+  assert.ok(document.body.textContent.includes("Prompt"), "the groups are back");
+  page.node.remove(); document.body.replaceChildren(); localStorage.clear(); delete globalThis.localStorage;
 });
 
 test("a problem that names no slot first (a loop) still shows its nodes in the simple view, and says its words", async () => {
@@ -89,9 +90,9 @@ test("a problem that names no slot first (a loop) still shows its nodes in the s
   const page = models({ dom: createDom(), pipeline: ps, api: { describeNodes: async () => ({ nodes }) } })();
   document.body.append(page.node);
   await new Promise((r) => setTimeout(r, 0));
-  assert.equal(page.node.querySelectorAll(".cx-tile-node").length, 2, "a and b, not c");
-  assert.match(page.node.textContent, /cannot end up feeding itself/);
-  page.node.remove();
+  assert.equal(page.node.querySelectorAll(".cx-link[data-link]").length, 2, "a and b, not c");
+  assert.match(document.body.textContent, /cannot end up feeding itself/);
+  page.node.remove(); document.body.replaceChildren();
 });
 
 test("a field still on screen for a node that was swapped away does not put its value on the new node", async () => {
@@ -104,15 +105,15 @@ test("a field still on screen for a node that was swapped away does not put its 
   const page = models({ dom: createDom(), pipeline: ps, api: { describeNodes: async () => ({ nodes }), packProviders: async () => ({}) } })();
   document.body.append(page.node);
   await new Promise((r) => setTimeout(r, 0));
-  page.node.querySelector(".cx-tile-node").click();                    // open it
-  const field = page.node.querySelector("input[type=number]");
+  page.node.querySelector(".cx-link[data-link]").click();                    // open it
+  const field = document.body.querySelector("input[type=number]");
   slots = [{ id: "k", node: "Other", inputs: {} }];                     // the swap's answer lands; the field stays
   field.value = "20";
   field.dispatchEvent(new window.Event("change", { bubbles: true }));
   await new Promise((r) => setTimeout(r, 0));
   assert.deepEqual(saved, []);
-  assert.match(page.node.textContent, /was swapped for Other: the value was not kept/);
-  page.node.remove();
+  assert.match(document.body.textContent, /was swapped for Other: the value was not kept/);
+  page.node.remove(); document.body.replaceChildren();
 });
 
 test("a field only some models have (SLA) is not drawn for a model known to lack the trait, nor the fields that hang off it", async () => {
@@ -125,10 +126,10 @@ test("a field only some models have (SLA) is not drawn for a model known to lack
     const page = models({ dom: createDom(), pipeline: ps, api: { describeNodes: async () => ({ nodes: { XLoader: { widgets } } }) } })();
     document.body.append(page.node);
     await new Promise((r) => setTimeout(r, 0));
-    const tile = page.node.querySelector("[class*=cx-tile]"); if (tile) (tile.closest("button") || tile).click();
+    const tile = page.node.querySelector(".cx-link[data-link]"); if (tile) tile.click();
     await new Promise((r) => setTimeout(r, 0));
-    const text = page.node.textContent; if (process.env.DBG) console.log(JSON.stringify(text).slice(0, 600));
-    page.node.remove();
+    const text = document.body.textContent; if (process.env.DBG) console.log(JSON.stringify(text).slice(0, 600));
+    page.node.remove(); document.body.replaceChildren();
     return text;
   };
   const ltx = await draw(["audio_stream", "ltx_av"]), h3 = await draw(["audio_stream", "sparse_attention"]), unknown = await draw(null);
@@ -145,10 +146,10 @@ test("a field that belongs to a module is drawn only while that module is here a
     const page = models({ dom: createDom(), pipeline: ps, api: { describeNodes: async () => ({ nodes: { XLoader: { widgets } } }) } })();
     document.body.append(page.node);
     await new Promise((r) => setTimeout(r, 0));
-    const tile = page.node.querySelector("[class*=cx-tile]"); if (tile) (tile.closest("button") || tile).click();
+    const tile = page.node.querySelector(".cx-link[data-link]"); if (tile) tile.click();
     await new Promise((r) => setTimeout(r, 0));
-    const text = page.node.textContent;
-    page.node.remove();
+    const text = document.body.textContent;
+    page.node.remove(); document.body.replaceChildren();
     return text;
   };
   assert.ok((await draw((id) => id === "two_stage")).includes("apply_to_stage"));
@@ -172,38 +173,38 @@ test("the Veda predictor row appears only for method veda with no file, names th
     const page = models({ dom: createDom(), pipeline: ps, api })();
     document.body.append(page.node);
     await new Promise((r) => setTimeout(r, 0));
-    page.node.querySelector(".cx-tile-node").click();
+    page.node.querySelector(".cx-link[data-link]").click();
     await new Promise((r) => setTimeout(r, 5));
     return page;
   };
   let page = await open({ sla: true, sla_method: "sla" });
   assert.equal(asked.length, 0, "no other method asks, or shows anything");
-  assert.doesNotMatch(page.node.textContent, /Veda needs its predictor/);
-  page.node.remove();
+  assert.doesNotMatch(document.body.textContent, /Veda needs its predictor/);
+  page.node.remove(); document.body.replaceChildren();
   page = await open({ sla: true, sla_method: "veda" });
-  assert.match(page.node.textContent, /needs a predictor file/);
-  const text = page.node.textContent;
+  assert.match(document.body.textContent, /needs a predictor file/);
+  const text = document.body.textContent;
   assert.ok(text.indexOf("veda_predictor") < text.indexOf("needs a predictor file") && text.indexOf("needs a predictor file") < text.indexOf("after_it"),
     "the download sits right under the predictor selector, before the next field, not at the bottom of the page");
-  assert.match(page.node.textContent, /By downloading you accept the MiniMax H3 Community License/);
-  assert.match(page.node.textContent, /275 MB|263 MB/);
+  assert.match(document.body.textContent, /By downloading you accept the MiniMax H3 Community License/);
+  assert.match(document.body.textContent, /275 MB|263 MB/);
   assert.deepEqual(fetched, [], "looking never downloads");
-  [...page.node.querySelectorAll("button")].find((b) => b.textContent === "Download").click();
+  [...document.body.querySelectorAll("button")].find((b) => b.textContent === "Download").click();
   await new Promise((r) => setTimeout(r, 5));
   assert.deepEqual(fetched, ["t2va"]);
-  assert.ok([...page.node.querySelectorAll("button")].every((b) => b.textContent !== "Download" || b.disabled), "one download at a time");
+  assert.ok([...document.body.querySelectorAll("button")].every((b) => b.textContent !== "Download" || b.disabled), "one download at a time");
   state.files = ["a.safetensors"]; state.models[0].state = "ready"; state.models[1].state = "absent";
-  page.node.remove();
+  page.node.remove(); document.body.replaceChildren();
   page = await open({ sla: true, sla_method: "veda" });
-  const buttons = () => [...page.node.querySelectorAll("button")].map((b) => b.textContent);
-  assert.doesNotMatch(page.node.textContent, /needs a predictor file/);
+  const buttons = () => [...document.body.querySelectorAll("button")].map((b) => b.textContent);
+  assert.doesNotMatch(document.body.textContent, /needs a predictor file/);
   assert.deepEqual(buttons().filter((t) => /Installed|Download/.test(t)), ["Download"], "one installed: only the missing one is offered");
-  assert.match(page.node.textContent, /By downloading you accept/, "the licence stays while a button is shown");
-  page.node.remove();
+  assert.match(document.body.textContent, /By downloading you accept/, "the licence stays while a button is shown");
+  page.node.remove(); document.body.replaceChildren();
   state.files = ["a.safetensors", "b.safetensors"]; state.models[1].state = "ready";
   page = await open({ sla: true, sla_method: "veda" });
-  assert.doesNotMatch(page.node.textContent, /Installed|Download|By downloading|needs a predictor file/, "both installed: nothing to offer, so nothing is shown");
-  page.node.remove();
+  assert.doesNotMatch(document.body.textContent, /Installed|Download|By downloading|needs a predictor file/, "both installed: nothing to offer, so nothing is shown");
+  page.node.remove(); document.body.replaceChildren();
 });
 
 test("a redrawn Veda row paints the last answer at once, so it does not empty and fill again", async () => {
@@ -221,12 +222,12 @@ test("a redrawn Veda row paints the last answer at once, so it does not empty an
   const page = models({ dom: createDom(), pipeline: ps, api })();
   document.body.append(page.node);
   await new Promise((r) => setTimeout(r, 0));
-  page.node.querySelector(".cx-tile-node").click();
+  page.node.querySelector(".cx-link[data-link]").click();
   await new Promise((r) => setTimeout(r, 5));
-  assert.match(page.node.textContent, /By downloading you accept/);
+  assert.match(document.body.textContent, /By downloading you accept/);
   hang = true;                                                                  // the server is slow now: a redraw must not wait for it
-  [...page.node.querySelectorAll("button")].find((b) => b.textContent.startsWith("‹")).click();
-  page.node.querySelector(".cx-tile-node").click();
-  assert.match(page.node.textContent, /By downloading you accept/, "painted from the last answer, in the same tick");
-  page.node.remove();
+  [...document.body.querySelectorAll("button")].find((b) => b.textContent === "Done").click();
+  page.node.querySelector(".cx-link[data-link]").click();
+  assert.match(document.body.textContent, /By downloading you accept/, "painted from the last answer, in the same tick");
+  page.node.remove(); document.body.replaceChildren();
 });
