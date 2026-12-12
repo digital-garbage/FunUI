@@ -182,3 +182,26 @@ test("each sampling module folds into its own section; steps, sampler and schedu
   const heads = [...document.querySelectorAll("details.cx-inset-fold > summary .cx-inset-name, details.cx-inset-fold > summary .cx-inset-sum")].map((x) => x.textContent);
   assert.deepEqual(heads.slice(-4), ["Sharpen", "off", "STAS", "on"]);
 });
+
+test("Randomize puts a new random seed into the seed input and stops the fresh seed on every Generate; Use last seed keeps the last one", async () => {
+  const slot = { id: "sampler", node: "S", inputs: { steps: 20, seed: 5 }, roles: [{ at: "generation.sampling", input: "steps", label: "Steps" }, { at: "generation.seed", input: "seed", label: "Seed" }] };
+  const saved = [], prefs = {};
+  const ps = { slots: () => [slot], activeModules: () => [], useful: () => true, usefulness: () => () => true, currentValues: () => ({}), loading: () => false, loadError: () => null,
+    subscribe: () => () => {}, ensureLoaded: async () => {}, save: async (b) => { saved.push(b.inputs.sampler.seed); Object.assign(slot.inputs, b.inputs.sampler); } };
+  const project = { project: { id: "p" }, pref: (k, d) => (k in prefs ? prefs[k] : d), setPref: (k, v) => { prefs[k] = v; } };
+  const api = { describeNodes: async () => ({ nodes: { S: { widgets: [{ name: "steps", type: "INT", min: 1, max: 100 }, { name: "seed", type: "INT", min: 0, max: 9 }] } } }) };
+  const host = document.createElement("div");
+  document.body.append(host);
+  hub.setup({ host, app: { pipeline: ps, api, project, lastRun: { seed: 7 }, on: () => () => {}, actions: null } });
+  await new Promise((r) => setTimeout(r, 0));
+  host.querySelector("button").click();
+  await new Promise((r) => setTimeout(r, 0));
+  const press = (label) => [...document.querySelectorAll("button")].find((b) => b.textContent === label).click();
+  press("Randomize");
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(prefs.random_seed, false);
+  assert.ok(Number.isInteger(saved[0]) && saved[0] >= 0 && saved[0] <= 9, `a seed inside the input's range: ${saved}`);
+  press("Use last seed");
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(saved[saved.length - 1], 7);
+});
