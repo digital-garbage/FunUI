@@ -3,8 +3,6 @@ import { composer as c } from "../../composer/composer.js";
 import { about, readiness } from "./about.js";
 import { appearance } from "./appearance.js";
 import { models } from "./models.js";
-import { engine } from "./engine.js";
-import { modules } from "./modules.js";
 import { system } from "./system.js";
 import { remote } from "./remote.js";
 import { taste } from "./taste.js";
@@ -22,12 +20,8 @@ export default {
     add("appearance", "Appearance", "Light, dark, or follow the system.", "contrast", "neutral", appearance(app.theme), "", "theme colour light dark auto");
     add("editor", "Editor", "How the editor behaves. The open project remembers these, so they follow it to another machine.", "list", "neutral",
       editor(app), "", "upscale autocomplete shortcuts ideas preferences");
-    add("engine", "Engine", "Settings every installed module has volunteered, grouped by what they're for.", "bolt", "warn",
-      engine(app), "Generation", "engine module settings");
-    add("models", "Models & Pipeline", "The model's stations, and the features added on top.", "hexagon", "accent",
-      models(app), "Generation", "models loaders unet vae clip lora");
-    add("modules", "Modules", "Optional modules to install, modules to switch off for this project, and ones that failed.", "grid", "neutral",
-      modules(app), "Generation", "modules enable disable quarantine");
+    add("models", "Models & Pipeline", "The model's files and every module, most used first.", "hexagon", "accent",
+      models(app), "Generation", "models loaders unet vae clip lora modules engine enable disable quarantine install");
     if (!app.hasModule || app.hasModule("taste")) add("refinement", "Refinement & Taste", "Learned-taste state: refinement keys and this project's saved ratings.", "sparkles", "danger",
       taste(app), "Learning", "refinement taste keys rating");
     // only when that module is installed: a section for something absent would be a dead end

@@ -1,0 +1,78 @@
+// The modules half of "Models & pipeline": one chevron row per module, most used first, and a window for each that holds its
+// on/off switch, its install state and every setting it offers. (The old Modules and Engine pages are folded into this.)
+import { composer as c } from "../../composer/composer.js";
+import { RESTART_HINT } from "../addons/index.js";
+import { settingRow, whenSatisfied } from "./field.js";
+
+// Which kind of module comes first: what changes the picture most, then what supports it.
+const ORDER = [["sampling", "Sampling"], ["guidance", "Guidance"], ["continuity", "Continuity"], ["conditioning", "Conditioning"], ["post", "Post"], ["system", "System"], ["", "Other"]];
+const ICONS = { sampling: "gauge", guidance: "compass", continuity: "film", conditioning: "sparkles", post: "image", system: "bolt", "": "cube" };
+
+export const moduleRows = (app, edit) => {
+  const ps = app.pipeline;
+  let addons = [];
+  const loadAddons = () => !app.api.addons ? Promise.resolve() : app.api.addons().then((a) => { addons = a; }).catch(() => {});
+  const remember = (id, on) => { const now = app.project.pref("addons", []) || [], next = on ? [...new Set([...now, id])] : now.filter((i) => i !== id); app.project.setPref("addons", next); };
+  const name = (m) => m.title || m.id;
+
+  /** Every module this machine knows: those in the pipeline, then add-ons that can be installed or are switched off. */
+  function entries() {
+    if (!ps.control || !ps.modulesById) return [];          // a pipeline that does not list modules
+    const control = ps.control(), ok = ps.usefulness();
+    const own = Object.values(ps.modulesById()).filter((m) => control[m.id] && control[m.id].controllable && (control[m.id].quarantine || ok(m)));
+    const list = own.map((m) => {
+      const held = control[m.id].quarantine, off = ps.allOff() || ps.isOff(m.id);
+      return { kind: "module", id: m.id, m, title: name(m), category: m.category || "", state: held ? "failed" : off ? "off" : "on", held };
+    });
+    const ids = new Set(list.map((e) => e.id));
+    for (const a of addons) if (!ids.has(a.id)) list.push({ kind: "addon", id: a.id, a, title: a.title, category: a.category || "", state: a.state === "installed" ? "on" : a.state === "pending" ? "installing" : a.state === "disabled" ? "off" : "available" });
+    return list;
+  }
+  const VALUE = { on: "On", off: "Off", failed: "Failed", installing: "Installing…", available: "Not installed" };
+  const RANK = { failed: 0, on: 1, installing: 2, off: 3, available: 4 };          // what is in use first, what is not installed last
+
+  const flip = async (a, on, redraw) => {
+    try {
+      addons = await app.api.setAddon(a.id, on); remember(a.id, on);
+      if (on && addons.some((x) => x.id === a.id && x.state === "pending")) c.toast.info({ text: `${a.title} is being installed now. The backend restarts by itself when the install is finished, and this page reloads then.`, duration: 10000 });
+    } catch (err) { c.toast.warn({ text: `Could not change ${a.title}: ${err.message}` }); }
+    redraw();
+  };
+
+  /** The rows inside a module's window. */
+  function detail(e, redraw) {
+    if (e.kind === "addon") {
+      const a = addons.find((x) => x.id === e.id) || e.a, pending = a.state === "pending";
+      return [c.inset.group({ rows: [c.toggle.default({ label: a.title, hint: [a.hint, pending ? RESTART_HINT : null, a.failed ? `Could not install: ${a.failed}\nSwitch it on to try again.` : null].filter(Boolean).join("\n"),
+        checked: a.state === "installed" || pending, onChange: (on) => flip(a, on, redraw) })] })];
+    }
+    const m = e.m, control = ps.control()[m.id] || {}, values = ps.currentValues();
+    const change = async (id, key, value) => { await ps.setModuleValue(id, key, value); redraw(); };
+    const head = control.quarantine
+      ? c.settingsRow.default({ label: "Failed while generating", hint: `Off since ${control.quarantine.when || "a failure"}: ${control.quarantine.reason || "an error"}`,
+        control: c.button.sm({ label: "Turn back on", tone: "ghost", onClick: async () => {
+          try { await app.api.releaseModule(m.id); } catch (err) { c.toast.warn({ text: `Could not turn ${name(m)} back on: ${err.message}` }); }
+          await ps.refreshControl(); redraw();
+        } }) })
+      : c.toggle.default({ label: `Use ${name(m)}`, hint: ps.allOff() ? "Off: all enhancements are disabled" : "Off for this project only when switched off here.",
+        checked: !ps.allOff() && !ps.isOff(m.id), disabled: ps.allOff(), onChange: (on) => ps.setOff(m.id, !on).then(redraw) });
+    const on = !control.quarantine && !ps.allOff() && !ps.isOff(m.id);
+    const rows = on ? Object.entries(m.settings || {}).filter(([, spec]) => spec.home !== "project" && whenSatisfied(values, m.id, spec.when)).map(([key, spec]) => settingRow(m.id, key, spec, values, change, ps.blocks?.())) : [];
+    return [c.inset.group({ rows: [head] }), rows.length ? c.inset.group({ label: "Settings", rows }) : null].filter(Boolean);
+  }
+
+  /** One inset group of link rows per kind of module. */
+  function groups(redraw) {
+    const all = entries();
+    return ORDER.map(([key, label]) => {
+      const mine = all.filter((e) => e.category === key).sort((a, b) => RANK[a.state] - RANK[b.state] || a.title.localeCompare(b.title));
+      if (!mine.length) return null;
+      return c.inset.group({ label, rows: mine.map((e) => c.inset.link({ icon: ICONS[key], tone: e.state === "on" ? "accent" : e.state === "failed" ? "danger" : "neutral", label: e.title, value: VALUE[e.state],
+        onClick: () => edit(e.title, () => detail(entries().find((x) => x.id === e.id) || e, redraw)) })) });
+    }).filter(Boolean);
+  }
+
+  const master = (redraw) => c.toggle.default({ label: "Disable all enhancements", hint: "Switches every module off at once, so you can compare with and without them. Your choices are kept; switch it back off to restore them.",
+    checked: ps.allOff(), onChange: (on) => ps.setAllOff(on).then(redraw) });
+  return { load: loadAddons, groups, master, waiting: () => addons.filter((a) => a.state === "pending") };
+};
