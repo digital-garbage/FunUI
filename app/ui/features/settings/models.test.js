@@ -277,3 +277,25 @@ test("modules of one family are one row that opens the list of them", async () =
   assert.match(document.body.textContent, /Taste attention/);
   page.node.remove(); document.body.replaceChildren();
 });
+
+test("numbered parts of one kind (reference_1, reference_2) are one row that opens the list", async () => {
+  globalThis.localStorage = window.localStorage; localStorage.setItem("funui_models_all", "1");
+  const slots = [{ id: "reference_1", node: "Ref", group: "Preparation", inputs: { media_id: "" } }, { id: "reference_2", node: "Ref", group: "Preparation", inputs: { media_id: "" } },
+    { id: "prompt", node: "P", group: "Preparation", inputs: {} }];
+  const ps = { slots: () => slots, snapshot: () => ({ slots }), ensureLoaded: async () => {}, subscribe: () => () => {}, restore: async () => ({ refused: [] }),
+    loading: () => false, loadError: () => null, saveNotes: () => [], incomplete: () => [], refused: () => [], queueable: () => true, removedIds: () => [], offered: () => [] };
+  const nodes = { Ref: { widgets: [] }, P: { widgets: [] } };
+  const page = models({ dom: createDom(), pipeline: ps, api: { describeNodes: async () => ({ nodes }) } })();
+  document.body.append(page.node);
+  await new Promise((r) => setTimeout(r, 5));
+  const rows = () => [...page.node.querySelectorAll(".cx-link[data-link], .cx-link .cx-link-value")].length;
+  const labels = [...page.node.querySelectorAll(".cx-link .cx-link-label")].map((n) => n.textContent);
+  assert.ok(labels.some((l) => /^Ref/.test(l)) && !labels.some((l) => /_\d|\b[12]$/.test(l)) , `one row for the references: ${labels}`);
+  assert.equal(page.node.querySelectorAll(".cx-link[data-link]").length, 1, "only the prompt keeps a row of its own");
+  const fold = [...page.node.querySelectorAll(".cx-link")].find((b) => /2 parts/.test(b.textContent));
+  assert.ok(fold, "the folded row counts its parts");
+  fold.click();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(document.body.querySelectorAll(".cx-modal .cx-link[data-link]").length, 2, "both parts are listed in its window");
+  page.node.remove(); document.body.replaceChildren(); localStorage.clear(); delete globalThis.localStorage;
+});
