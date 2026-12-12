@@ -98,9 +98,9 @@ SETTINGS = {
     },
     "codec": {
         "type": "enum", "default": "h264",
-        "options": [{"value": "h264", "label": "H.264"}, {"value": "h265", "label": "H.265"}],
+        "options": [{"value": "h264", "label": "H.264"}, {"value": "h265", "label": "H.265"}, {"value": "av1", "label": "AV1"}],
         "label": "Codec",
-        "hint": "H.264 plays in every browser. H.265 makes smaller files, but Firefox may not play it.",
+        "hint": "H.264 plays everywhere. AV1: about half the file size at the same look, so results reach your computer about twice as fast; plays in Firefox and Chrome (Safari only on recent Apple chips). H.265 makes smaller files, but Firefox may not play it.",
     },
     "quality": {
         "type": "enum", "default": "high",
