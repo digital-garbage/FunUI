@@ -60,7 +60,7 @@ test("a slot that may stay empty offers the blank choice, and picking it clears 
   assert.equal([...(empty.node.querySelector("select") || empty.node).options].filter((o) => o.value === "").length, 1, "one blank choice, not two");
 });
 
-test("the simple view shows only nodes that ask for a choice (files, sampler, broken); “Show every node” brings back the rest", async () => {
+test("the simple view shows only nodes that ask for a choice (files, sampler, broken)", async () => {
   globalThis.localStorage = window.localStorage; localStorage.clear();
   const slots = [{ id: "m", node: "FunUIDiffusionModelLoader", group: "Loaders", inputs: { model_name: "h3.safetensors" } },
     { id: "k", node: "FunUISampler", group: "Sampling", inputs: { steps: 8 } },
@@ -74,10 +74,7 @@ test("the simple view shows only nodes that ask for a choice (files, sampler, br
   await new Promise((r) => setTimeout(r, 0));
   const cards = () => [...page.node.querySelectorAll(".cx-link[data-link] .cx-link-label")].map((n) => n.textContent).join("|");
   assert.equal(page.node.querySelectorAll(".cx-link[data-link]").length, 2, cards());
-  assert.match(document.body.textContent, /1 more have nothing to pick/);
-  [...page.node.querySelectorAll(".cx-toggle-row")].find((r) => /Show every node/.test(r.textContent)).querySelector("input").click();
-  await new Promise((r) => setTimeout(r, 0));
-  assert.ok(document.body.textContent.includes("Prompt"), "the groups are back");
+  assert.ok(!/Show every node|Add a node|Export settings/.test(document.body.textContent), "v6 has no nodes to add, and no settings card to export");
   page.node.remove(); document.body.replaceChildren(); localStorage.clear(); delete globalThis.localStorage;
 });
 
@@ -275,16 +272,20 @@ test("modules of one family are one row that opens the list of them", async () =
   await new Promise((r) => setTimeout(r, 5));
   assert.match(document.body.textContent, /Taste slider/);
   assert.match(document.body.textContent, /Taste attention/);
+  const inside = [...document.querySelectorAll(".cx-link[data-link], .cx-link")].filter((r) => /Taste (slider|attention)/.test(r.textContent));
+  assert.match(inside[0].textContent, /On$/, `an active module says On: ${inside.map((r) => r.textContent)}`);
+  assert.match(inside[inside.length - 1].textContent, /Taste attention.*Disabled/, "the disabled one sits last and is tagged");
   page.node.remove(); document.body.replaceChildren();
 });
 
 test("numbered parts of one kind (reference_1, reference_2) are one row that opens the list", async () => {
-  globalThis.localStorage = window.localStorage; localStorage.setItem("funui_models_all", "1");
+  globalThis.localStorage = window.localStorage; localStorage.clear();
   const slots = [{ id: "reference_1", node: "Ref", group: "Preparation", inputs: { media_id: "" } }, { id: "reference_2", node: "Ref", group: "Preparation", inputs: { media_id: "" } },
     { id: "prompt", node: "P", group: "Preparation", inputs: {} }];
   const ps = { slots: () => slots, snapshot: () => ({ slots }), ensureLoaded: async () => {}, subscribe: () => () => {}, restore: async () => ({ refused: [] }),
     loading: () => false, loadError: () => null, saveNotes: () => [], incomplete: () => [], refused: () => [], queueable: () => true, removedIds: () => [], offered: () => [] };
-  const nodes = { Ref: { widgets: [] }, P: { widgets: [] } };
+  const pick = { widgets: [{ name: "media_id", type: "COMBO", choices: ["a.safetensors"] }] };      // a file to pick: these parts ask for a choice, so they are listed
+  const nodes = { Ref: pick, P: pick };
   const page = models({ dom: createDom(), pipeline: ps, api: { describeNodes: async () => ({ nodes }) } })();
   document.body.append(page.node);
   await new Promise((r) => setTimeout(r, 5));
@@ -298,4 +299,45 @@ test("numbered parts of one kind (reference_1, reference_2) are one row that ope
   await new Promise((r) => setTimeout(r, 5));
   assert.equal(document.body.querySelectorAll(".cx-modal .cx-link[data-link]").length, 2, "both parts are listed in its window");
   page.node.remove(); document.body.replaceChildren(); localStorage.clear(); delete globalThis.localStorage;
+});
+
+test("search finds a module by name, family and the name of one of its settings, and reveal opens its page", async () => {
+  const { moduleRows } = await import("./modulelist.js");
+  const mods = { sla: { id: "sla", title: "SLA attention", category: "sampling", family: "Attention", settings: { topk: { label: "Keep share", type: "float", default: 0.5 } } },
+    other: { id: "other", title: "Other thing", category: "post", settings: {} } };
+  const ps = { slots: () => [], snapshot: () => ({ slots: [] }), ensureLoaded: async () => {}, subscribe: () => () => {}, restore: async () => ({ refused: [] }),
+    loading: () => false, loadError: () => null, saveNotes: () => [], incomplete: () => [], refused: () => [], queueable: () => true, removedIds: () => [], offered: () => [],
+    modulesById: () => mods, control: () => ({ sla: { controllable: true }, other: { controllable: true } }), usefulness: () => () => true,
+    isOff: () => false, allOff: () => false, currentValues: () => ({}), setOff: async () => {}, setAllOff: async () => {}, refreshControl: async () => {} };
+  const app = { dom: createDom(), pipeline: ps, api: { describeNodes: async () => ({ nodes: {} }) } };
+  const finder = moduleRows(app, () => {});
+  assert.deepEqual(finder.find("sla").map((h) => h.id), ["sla"]);
+  assert.deepEqual(finder.find("attention").map((h) => h.id), ["sla"], "by family");
+  assert.deepEqual(finder.find("keep share").map((h) => h.id), ["sla"], "by a setting's name");
+  assert.deepEqual(finder.find("nothing like it"), []);
+  const page = models(app)();
+  document.body.append(page.node);
+  await new Promise((r) => setTimeout(r, 5));
+  page.reveal("sla");
+  await new Promise((r) => setTimeout(r, 5));
+  assert.match(document.body.textContent, /Use SLA attention/, "its own page is open");
+  page.node.remove(); document.body.replaceChildren();
+});
+
+test("a module that lives on this computer (the Taste key) is listed with its settings and no on/off switch", async () => {
+  const mods = { taste: { id: "taste", title: "Taste key", category: "system", settings: { key: { type: "text", default: "", label: "Taste key" }, freeze: { type: "bool", default: false, label: "Freeze learning" } } } };
+  const ps = { slots: () => [], snapshot: () => ({ slots: [] }), ensureLoaded: async () => {}, subscribe: () => () => {}, restore: async () => ({ refused: [] }),
+    loading: () => false, loadError: () => null, saveNotes: () => [], incomplete: () => [], refused: () => [], queueable: () => true, removedIds: () => [], offered: () => [],
+    modulesById: () => mods, control: () => ({}), usefulness: () => () => true, isOff: () => false, allOff: () => false,
+    currentValues: () => ({ taste: { key: "style", freeze: true } }), setOff: async () => {}, setAllOff: async () => {}, setModuleValue: async () => {}, refreshControl: async () => {} };
+  const page = models({ dom: createDom(), pipeline: ps, api: { describeNodes: async () => ({ nodes: {} }) } })();
+  document.body.append(page.node);
+  await new Promise((r) => setTimeout(r, 5));
+  const row = [...page.node.querySelectorAll(".cx-link")].find((r) => /Taste key/.test(r.textContent));
+  assert.ok(row, "the Taste key is listed");
+  row.click();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.match(document.body.textContent, /Freeze learning/);
+  assert.ok(!/Use Taste key/.test(document.body.textContent), "no on/off switch");
+  page.node.remove(); document.body.replaceChildren();
 });

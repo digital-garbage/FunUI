@@ -610,7 +610,10 @@ def taste_of(slots: List[dict]) -> Optional[dict]:
     t = _by_id(slots).get("taste") or {}
     kept = tree_of(slots).get("taste") or {}                  # the Taste key setting of Settings ▸ Engine is kept in the settings tree
     key = str(t.get("key") or kept.get("key") or "").strip()
-    return {"key": key, "freeze": bool(t.get("freeze") or kept.get("freeze"))} if key else None
+    # The tree is what the menus edit, so it wins; the station's own copy only counts when the tree says nothing. Reading "either one is on"
+    # left a key frozen for good: switching freeze off in the menu could never undo an older "on" kept in the station.
+    freeze = kept["freeze"] if "freeze" in kept else t.get("freeze")
+    return {"key": key, "freeze": bool(freeze)} if key else None
 
 
 def regroup(slots: List[dict], caps: dict) -> List[dict]:

@@ -72,7 +72,7 @@ function custom(p, open) {
 function flip(p, size) {
   const w = size.find((x) => /width/i.test(x.key)), h = size.find((x) => /height/i.test(x.key));
   if (!w || !h) return null;
-  return c.button.sm({ label: "⇄ Flip width and height", tone: "ghost", title: `Make it ${h.now}×${w.now}`, onClick: () => p.edit((pr) => {
+  return c.button.sm({ label: "⇄ Flip width and height", tone: "plain", title: `Make it ${h.now}×${w.now}`, onClick: () => p.edit((pr) => {
     pr.video = pr.video || {};
     pr.video[w.key] = h.now;
     pr.video[h.key] = w.now;

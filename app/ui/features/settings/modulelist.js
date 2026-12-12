@@ -14,21 +14,30 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
   const remember = (id, on) => { const now = app.project.pref("addons", []) || [], next = on ? [...new Set([...now, id])] : now.filter((i) => i !== id); app.project.setPref("addons", next); };
   const name = (m) => m.title || m.id;
 
+  // A module that lives on this computer (the Taste key) has settings but no switch and nothing for the backend to run: it is always listed.
+  const localOnly = (m, control) => !control[m.id] && Object.keys(m.settings || {}).length > 0;
+
   /** Every module this machine knows: those in the pipeline, then add-ons that can be installed or are switched off. */
   function entries() {
     if (!ps.control || !ps.modulesById) return [];          // a pipeline that does not list modules
-    const control = ps.control(), ok = ps.usefulness();
-    const own = Object.values(ps.modulesById()).filter((m) => control[m.id] && control[m.id].controllable && (control[m.id].quarantine || ok(m)));
+    const control = ps.control(), ok = ps.usefulness(), values = ps.currentValues();
+    const own = Object.values(ps.modulesById()).filter((m) => localOnly(m, control) || (control[m.id] && control[m.id].controllable));
     const list = own.map((m) => {
-      const held = control[m.id].quarantine, off = ps.allOff() || ps.isOff(m.id);
-      return { kind: "module", id: m.id, m, title: name(m), category: m.category || "", family: m.family || "", state: held ? "failed" : off ? "off" : "on", held };
+      const held = (control[m.id] || {}).quarantine;
+      // Two separate things. Enabled or disabled is whether the backend is told about the module: its switch here, "Disable all", or its own
+      // "enabled" setting. Active or inactive is whether the feature is applied in a run: an enabled module is "on" (applied) or "idle" (what it
+      // needs is not in the pipeline, so nothing uses it now).
+      const off = !localOnly(m, control) && (ps.allOff() || ps.isOff(m.id)) || ("enabled" in (m.settings || {}) && !(values[m.id] || {}).enabled);
+      const idle = !held && !off && !ok(m);
+      return { kind: "module", id: m.id, m, title: name(m), category: m.category || "", family: m.family || "", state: held ? "failed" : off ? "off" : idle ? "idle" : "on", held };
     });
     const ids = new Set(list.map((e) => e.id));
     for (const a of addons) if (!ids.has(a.id)) list.push({ kind: "addon", id: a.id, a, title: a.title, category: a.category || "", state: a.state === "installed" ? "on" : a.state === "pending" ? "installing" : a.state === "disabled" ? "off" : "available" });
     return list;
   }
-  const VALUE = { on: "On", off: "Off", failed: "Failed", installing: "Installing…", available: "Not installed" };
-  const RANK = { failed: 0, on: 1, installing: 2, off: 3, available: 4 };          // what is in use first, what is not installed last
+  // Enabled modules say whether they really take part (On) or sit idle (Off); switched-off ones are tagged Disabled and sink to the end.
+  const VALUE = { on: "On", idle: "Off", off: "Disabled", failed: "Failed", installing: "Installing…", available: "Not installed" };
+  const RANK = { failed: 0, on: 1, idle: 2, installing: 3, off: 4, available: 5 };          // what is in use first, what is not installed last
 
   const flip = async (a, on, redraw) => {
     try {
@@ -47,7 +56,8 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
     }
     const m = e.m, control = ps.control()[m.id] || {}, values = ps.currentValues();
     const change = async (id, key, value) => { await ps.setModuleValue(id, key, value); redraw(); };
-    const head = control.quarantine
+    const local = !ps.control()[m.id];          // lives on this computer: no switch to show
+    const head = local ? null : control.quarantine
       ? c.settingsRow.default({ label: "Failed while generating", hint: `Off since ${control.quarantine.when || "a failure"}: ${control.quarantine.reason || "an error"}`,
         control: c.button.sm({ label: "Turn back on", tone: "ghost", onClick: async () => {
           try { await app.api.releaseModule(m.id); } catch (err) { c.toast.warn({ text: `Could not turn ${name(m)} back on: ${err.message}` }); }
@@ -55,10 +65,10 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
         } }) })
       : c.toggle.default({ label: `Use ${name(m)}`, hint: ps.allOff() ? "Off: all enhancements are disabled" : "Off for this project only when switched off here.",
         checked: !ps.allOff() && !ps.isOff(m.id), disabled: ps.allOff(), onChange: (on) => ps.setOff(m.id, !on).then(redraw) });
-    const on = !control.quarantine && !ps.allOff() && !ps.isOff(m.id);
+    const on = local || (!control.quarantine && !ps.allOff() && !ps.isOff(m.id));
     const rows = on ? Object.entries(m.settings || {}).filter(([, spec]) => spec.home !== "project" && whenSatisfied(values, m.id, spec.when)).map(([key, spec]) => settingRow(m.id, key, spec, values, change, ps.blocks?.())) : [];
     const files = on ? slotOf(m.id) : null;          // the node this module brings (a file to pick, a model to load): it is part of the module now
-    return [c.inset.group({ rows: [head] }), files ? c.inset.group({ label: "Files", rows: files }) : null, rows.length ? c.inset.group({ label: "Settings", rows }) : null].filter(Boolean);
+    return [head ? c.inset.group({ rows: [head] }) : null, files ? c.inset.group({ label: "Files", rows: files }) : null, rows.length ? c.inset.group({ label: "Settings", rows }) : null].filter(Boolean);
   }
 
   /** A row for one module: its state, and a window with everything it offers. */
@@ -68,8 +78,8 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
 
   /** Modules that share a family (Taste, Block, ...) are one row that opens the list of them. */
   const familyRow = (family, members, redraw) => {
-    const on = members.filter((e) => e.state === "on").length, failed = members.some((e) => e.state === "failed");
-    return c.inset.link({ tone: failed ? "danger" : "neutral", label: family, value: `${on} of ${members.length} on`,
+    const on = members.filter((e) => e.state === "on").length, disabled = members.filter((e) => e.state === "off").length, failed = members.some((e) => e.state === "failed");
+    return c.inset.link({ tone: failed ? "danger" : "neutral", label: family, value: failed ? "Failed" : on ? (on === members.length ? "On" : `${on} of ${members.length} on`) : disabled === members.length ? "Disabled" : "Off",
       onClick: () => edit(family, () => {
         const now = entries().filter((e) => e.family === family);
         return [c.inset.group({ rows: now.sort((a, b) => RANK[a.state] - RANK[b.state] || a.title.localeCompare(b.title)).map((e) => rowOf(e, redraw)) })];
@@ -94,5 +104,11 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
   const master = (redraw) => c.toggle.default({ label: "Disable all enhancements", hint: "Switches every module off at once, so you can compare with and without them. Your choices are kept; switch it back off to restore them.",
     checked: ps.allOff(), onChange: (on) => ps.setAllOff(on).then(redraw) });
   const ids = () => new Set(entries().filter((e) => e.kind === "module").map((e) => e.id));
-  return { load: loadAddons, groups, master, ids, waiting: () => addons.filter((a) => a.state === "pending") };
+  // Search: modules by name, id, family and the names of their settings. -> [{id, label, hint, keywords}]
+  const find = (q) => entries().filter((e) => e.kind === "module" || e.kind === "addon").map((e) => {
+    const labels = Object.values((e.m && e.m.settings) || {}).map((x) => x.label || "").join(" ");
+    return { id: e.id, label: e.title, hint: [e.family, ORDER.find(([k]) => k === e.category)?.[1]].filter(Boolean)[0] || "", keywords: `${e.id} ${e.family} ${e.category} ${labels}` };
+  }).filter((i) => `${i.label} ${i.keywords}`.toLowerCase().includes(q));
+  const open = (id, redraw) => { const e = entries().find((x) => x.id === id); if (e) edit(e.title, () => detail(entries().find((x) => x.id === id) || e, redraw)); };
+  return { load: loadAddons, groups, master, ids, find, open, waiting: () => addons.filter((a) => a.state === "pending") };
 };

@@ -198,7 +198,7 @@ test("Randomize puts a new random seed into the seed input and stops the fresh s
   await new Promise((r) => setTimeout(r, 0));
   const press = (label) => [...document.querySelectorAll("button")].find((b) => b.textContent === label).click();
   press("Randomize");
-  await new Promise((r) => setTimeout(r, 5));
+  for (let i = 0; i < 100 && !saved.length; i++) await new Promise((r) => setTimeout(r, 5));      // a loaded machine takes longer than one tick
   assert.equal(prefs.random_seed, false);
   assert.ok(Number.isInteger(saved[0]) && saved[0] >= 0 && saved[0] <= 9, `a seed inside the input's range: ${saved}`);
   press("Use last seed");

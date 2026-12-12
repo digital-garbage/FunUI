@@ -251,9 +251,7 @@ export const models = (app) => function mount(ctx = {}) {
     if (ps.loading()) return page.set([c.hint.default({ text: "Loading…" })]);
     if (ps.loadError()) return page.set([c.banner.warn({ text: `Could not load models & pipeline: ${ps.loadError()}` })]);
     const slots = visible();
-    let everything = false;
-    try { everything = localStorage.getItem(ALL_KEY) === "1"; } catch { /* the simple view */ }
-    const show = (on) => { try { on ? localStorage.setItem(ALL_KEY, "1") : localStorage.removeItem(ALL_KEY); } catch { /* this visit only */ } draw(); };
+    const everything = false;       // v6 has no nodes to add, swap or rewire: only what needs a choice is listed
     const loose = unclaimed();
     const needs = (x) => specs[x.node] === null || ps.incomplete().some((t) => mine(t, x.id)) || namedIn(x.id, loose);
     const owned = mods.ids();
@@ -272,12 +270,10 @@ export const models = (app) => function mount(ctx = {}) {
     };
     const rowsOf = (list) => { const seen = new Set(); return list.flatMap((x) => { const k = kind(x); if (!k || counts[k] < 2) return [linkOf(x)]; if (seen.has(k)) return []; seen.add(k); return [foldRow(k, x)]; }); };
     const modelGroups = everything ? [...new Set(shown.map((x) => x.group || "Other"))].map((g) => c.inset.group({ label: g, rows: rowsOf(shown.filter((x) => (x.group || "Other") === g)) })) : shown.length ? [c.inset.group({ label: "Model", rows: rowsOf(shown) })] : [];
-    const rest = slots.length - chosen.length;
-    const adv = [c.toggle.default({ label: "Show every node", hint: everything ? "Every node the pipeline is built from, by group." : `Only what needs a choice: model files, the sampler, anything broken.${rest ? ` ${rest} more have nothing to pick.` : ""}`, checked: everything, onChange: show }),
-      everything ? c.inset.link({ label: "Add a node…", onClick: async () => { const cls = await pickNode(api, "Add a node"); if (cls) structural({ action: "add", node: cls, group: groups()[0] || "Other" }); } }) : null,
+    const adv = [
       ps.setAllOff ? mods.master(draw) : null,
       c.inset.link({ label: "Revert", note: "Put back what was here when this page was opened", onClick: async () => { const r = await ps.restore(opened); say(r.refused.length ? r.refused[0] : ""); } }),
-      c.inset.link({ label: "Export settings…", note: "Render this pipeline as a PNG", onClick: card })].filter(Boolean);
+].filter(Boolean);
     const waiting = mods.waiting();
     page.set([note ? c.banner.warn({ text: note }) : null, ...status(),
       waiting.length ? c.banner.info({ text: `Installing ${waiting.map((a) => a.title).join(", ")} now. The backend restarts by itself when the install is finished, and this page reloads then.` }) : null,
@@ -295,5 +291,5 @@ export const models = (app) => function mount(ctx = {}) {
     if (kind === "load") opened = ps.snapshot();          // another project's pipeline went in: Revert goes back to that one
     if (!typing()) { describe().then(draw); }
   });
-  return { node: page.node, destroy: () => { gone = true; off && off(); editors.slice().forEach((e) => e.win && e.win.close("done")); page.node.remove(); } };
+  return { node: page.node, reveal: (id) => mods.open(id, draw), destroy: () => { gone = true; off && off(); editors.slice().forEach((e) => e.win && e.win.close("done")); page.node.remove(); } };
 };
