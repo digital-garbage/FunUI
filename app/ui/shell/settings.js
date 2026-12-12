@@ -30,7 +30,8 @@ export function createSettings({ menubar }) {
       const back = composer.iconButton.sm({ icon: "chevronLeft", label: "Back", onClick: () => go(-1) });
       const fwd = composer.iconButton.sm({ icon: "chevronRight", label: "Forward", onClick: () => go(1) });
       back.node.disabled = at <= 0; fwd.node.disabled = at >= trail.length - 1;
-      bar.set([composer.toolbar.default({ items: [back, fwd, composer.header.sm({ text: page.title })] })]);
+      const x = composer.iconButton.sm({ icon: "close", label: "Close settings", onClick: () => modal.close("done") });
+      bar.set([composer.toolbar.default({ items: [back, fwd, composer.header.sm({ text: page.title })], trailing: [x] })]);
       content.set([page.subtitle ? composer.hint.default({ text: page.subtitle }) : null, shown]);
       content.node.scrollTop = 0;
     }
