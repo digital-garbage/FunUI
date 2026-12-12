@@ -323,3 +323,21 @@ test("search finds a module by name, family and the name of one of its settings,
   assert.match(document.body.textContent, /Use SLA attention/, "its own page is open");
   page.node.remove(); document.body.replaceChildren();
 });
+
+test("a module that lives on this computer (the Taste key) is listed with its settings and no on/off switch", async () => {
+  const mods = { taste: { id: "taste", title: "Taste key", category: "system", settings: { key: { type: "text", default: "", label: "Taste key" }, freeze: { type: "bool", default: false, label: "Freeze learning" } } } };
+  const ps = { slots: () => [], snapshot: () => ({ slots: [] }), ensureLoaded: async () => {}, subscribe: () => () => {}, restore: async () => ({ refused: [] }),
+    loading: () => false, loadError: () => null, saveNotes: () => [], incomplete: () => [], refused: () => [], queueable: () => true, removedIds: () => [], offered: () => [],
+    modulesById: () => mods, control: () => ({}), usefulness: () => () => true, isOff: () => false, allOff: () => false,
+    currentValues: () => ({ taste: { key: "style", freeze: true } }), setOff: async () => {}, setAllOff: async () => {}, setModuleValue: async () => {}, refreshControl: async () => {} };
+  const page = models({ dom: createDom(), pipeline: ps, api: { describeNodes: async () => ({ nodes: {} }) } })();
+  document.body.append(page.node);
+  await new Promise((r) => setTimeout(r, 5));
+  const row = [...page.node.querySelectorAll(".cx-link")].find((r) => /Taste key/.test(r.textContent));
+  assert.ok(row, "the Taste key is listed");
+  row.click();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.match(document.body.textContent, /Freeze learning/);
+  assert.ok(!/Use Taste key/.test(document.body.textContent), "no on/off switch");
+  page.node.remove(); document.body.replaceChildren();
+});

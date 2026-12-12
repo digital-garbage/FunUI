@@ -14,17 +14,20 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
   const remember = (id, on) => { const now = app.project.pref("addons", []) || [], next = on ? [...new Set([...now, id])] : now.filter((i) => i !== id); app.project.setPref("addons", next); };
   const name = (m) => m.title || m.id;
 
+  // A module that lives on this computer (the Taste key) has settings but no switch and nothing for the backend to run: it is always listed.
+  const localOnly = (m, control) => !control[m.id] && Object.keys(m.settings || {}).length > 0;
+
   /** Every module this machine knows: those in the pipeline, then add-ons that can be installed or are switched off. */
   function entries() {
     if (!ps.control || !ps.modulesById) return [];          // a pipeline that does not list modules
     const control = ps.control(), ok = ps.usefulness(), values = ps.currentValues();
-    const own = Object.values(ps.modulesById()).filter((m) => control[m.id] && control[m.id].controllable);
+    const own = Object.values(ps.modulesById()).filter((m) => localOnly(m, control) || (control[m.id] && control[m.id].controllable));
     const list = own.map((m) => {
-      const held = control[m.id].quarantine;
+      const held = (control[m.id] || {}).quarantine;
       // Two separate things. Enabled or disabled is whether the backend is told about the module: its switch here, "Disable all", or its own
       // "enabled" setting. Active or inactive is whether the feature is applied in a run: an enabled module is "on" (applied) or "idle" (what it
       // needs is not in the pipeline, so nothing uses it now).
-      const off = ps.allOff() || ps.isOff(m.id) || ("enabled" in (m.settings || {}) && !(values[m.id] || {}).enabled);
+      const off = !localOnly(m, control) && (ps.allOff() || ps.isOff(m.id)) || ("enabled" in (m.settings || {}) && !(values[m.id] || {}).enabled);
       const idle = !held && !off && !ok(m);
       return { kind: "module", id: m.id, m, title: name(m), category: m.category || "", family: m.family || "", state: held ? "failed" : off ? "off" : idle ? "idle" : "on", held };
     });
@@ -53,7 +56,8 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
     }
     const m = e.m, control = ps.control()[m.id] || {}, values = ps.currentValues();
     const change = async (id, key, value) => { await ps.setModuleValue(id, key, value); redraw(); };
-    const head = control.quarantine
+    const local = !ps.control()[m.id];          // lives on this computer: no switch to show
+    const head = local ? null : control.quarantine
       ? c.settingsRow.default({ label: "Failed while generating", hint: `Off since ${control.quarantine.when || "a failure"}: ${control.quarantine.reason || "an error"}`,
         control: c.button.sm({ label: "Turn back on", tone: "ghost", onClick: async () => {
           try { await app.api.releaseModule(m.id); } catch (err) { c.toast.warn({ text: `Could not turn ${name(m)} back on: ${err.message}` }); }
@@ -61,10 +65,10 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
         } }) })
       : c.toggle.default({ label: `Use ${name(m)}`, hint: ps.allOff() ? "Off: all enhancements are disabled" : "Off for this project only when switched off here.",
         checked: !ps.allOff() && !ps.isOff(m.id), disabled: ps.allOff(), onChange: (on) => ps.setOff(m.id, !on).then(redraw) });
-    const on = !control.quarantine && !ps.allOff() && !ps.isOff(m.id);
+    const on = local || (!control.quarantine && !ps.allOff() && !ps.isOff(m.id));
     const rows = on ? Object.entries(m.settings || {}).filter(([, spec]) => spec.home !== "project" && whenSatisfied(values, m.id, spec.when)).map(([key, spec]) => settingRow(m.id, key, spec, values, change, ps.blocks?.())) : [];
     const files = on ? slotOf(m.id) : null;          // the node this module brings (a file to pick, a model to load): it is part of the module now
-    return [c.inset.group({ rows: [head] }), files ? c.inset.group({ label: "Files", rows: files }) : null, rows.length ? c.inset.group({ label: "Settings", rows }) : null].filter(Boolean);
+    return [head ? c.inset.group({ rows: [head] }) : null, files ? c.inset.group({ label: "Files", rows: files }) : null, rows.length ? c.inset.group({ label: "Settings", rows }) : null].filter(Boolean);
   }
 
   /** A row for one module: its state, and a window with everything it offers. */
