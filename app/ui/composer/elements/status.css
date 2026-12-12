@@ -67,7 +67,7 @@
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: var(--sp-2); padding: var(--sp-9) var(--sp-6); text-align: center;
   border: var(--bw) dashed var(--line); border-radius: var(--r-4);
-  background: var(--card-fill); color: var(--muted); cursor: pointer;
+  background: var(--elev-1); color: var(--muted); cursor: pointer;
   transition: border-color var(--dur-1) var(--ease-standard), background var(--dur-1) var(--ease-standard);
 }
 .cx-dropzone:hover, .cx-dropzone.cx-over { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
@@ -75,7 +75,7 @@
 /* the pinned "＋" card: one control high, full width, dashed like the big zone */
 .cx-dropzone-tile {
   display: flex; align-items: center; justify-content: center; block-size: var(--ctl-h-xl); min-inline-size: 0;
-  border: var(--bw) dashed var(--line); border-radius: var(--r-4); background: var(--card-fill); color: var(--muted); cursor: pointer;
+  border: var(--bw) dashed var(--line); border-radius: var(--r-4); background: var(--elev-1); color: var(--muted); cursor: pointer;
   transition: border-color var(--dur-1) var(--ease-standard), background var(--dur-1) var(--ease-standard);
 }
 .cx-dropzone-tile:hover, .cx-dropzone-tile.cx-over { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
