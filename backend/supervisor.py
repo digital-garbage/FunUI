@@ -32,6 +32,26 @@ RESTART_CODE = 75
 DIRECT_PORT = 8191                   # the direct door for result downloads, when the rental forwards it (see `direct_address`)
 
 
+def direct_doors(env=None) -> list:
+    """Every (port here, public "ip:port") the rental forwards, from the provider's own variables, port 8191 first: Vast.ai
+    (PUBLIC_IPADDR, VAST_TCP_PORT_<n>) and RunPod (RUNPOD_PUBLIC_IP, RUNPOD_TCP_PORT_<n>). SSH's port is left out. The first one free
+    here becomes the direct door, so a forward the person opened for something else serves when nothing listens on it."""
+    env = os.environ if env is None else env
+    found = []
+    for ip_name, prefix in (("PUBLIC_IPADDR", "VAST_TCP_PORT_"), ("RUNPOD_PUBLIC_IP", "RUNPOD_TCP_PORT_")):
+        ip = (env.get(ip_name) or "").strip()
+        if not ip:
+            continue
+        for name, value in env.items():
+            if name.startswith(prefix) and name[len(prefix):].isdigit() and str(value).strip().isdigit():
+                here = int(name[len(prefix):])
+                if here != 22:
+                    found.append((here, f"{ip}:{str(value).strip()}"))
+    found.sort(key=lambda d: (d[0] != DIRECT_PORT, d[0]))
+    given = (env.get("FUNUI_DIRECT_ADDRESS") or "").strip()
+    return [(DIRECT_PORT, given)] if given else found
+
+
 def direct_address(env=None) -> str:
     """The public "ip:port" a rental forwards to DIRECT_PORT, read from the provider's own variables ("" when it forwards none):
     Vast.ai (PUBLIC_IPADDR, VAST_TCP_PORT_8191), RunPod (RUNPOD_PUBLIC_IP, RUNPOD_TCP_PORT_8191), or FUNUI_DIRECT_ADDRESS set by hand."""
@@ -69,7 +89,8 @@ class Supervisor:
         self.starts: List[float] = []
         self.runner: Optional[asyncio.Task] = None
         self.lock = None
-        self.direct = direct_address()        # "ip:port" of the direct download door, or ""
+        self.doors = direct_doors()           # forwarded ports the direct download door may take
+        self.direct = ""                      # "ip:port" of the direct download door once it is open
         self.direct_site = None
 
     # --- the worker process ---------------------------------------------------------------------
@@ -304,7 +325,7 @@ class Supervisor:
 
     # --- the direct door for downloads ----------------------------------------------------------
 
-    async def open_direct(self, host: str = "0.0.0.0", port: int = DIRECT_PORT) -> None:
+    async def open_direct(self, host: str = "0.0.0.0", port: int = DIRECT_PORT, public: str = "") -> bool:
         """A second door that serves result files only, to callers with the key. A client connected through SSH fetches results here
         too, straight over the internet instead of through the one SSH connection, which a long route holds to a few Mbit/s."""
         app = web.Application()
@@ -325,13 +346,12 @@ class Supervisor:
         try:
             site = web.TCPSite(runner, host, port)
             await site.start()
-        except OSError as exc:
-            log.warning("The direct download door could not open on port %s (%s); results come through the usual way.", port, exc)
-            await runner.cleanup()
-            self.direct = ""
-            return
-        self.direct_site = runner
+        except OSError:
+            await runner.cleanup()                     # something else listens there: the next forwarded port is tried
+            return False
+        self.direct_site, self.direct = runner, public
         log.info("Results can also be fetched straight at %s (port %s here, key needed).", self.direct, port)
+        return True
 
     async def direct_info(self, request: web.Request):
         """For a client on this machine or through its SSH tunnel only: where the direct door is, and the key it asks for."""
@@ -356,8 +376,9 @@ class Supervisor:
         async def start(app):
             self.session = ClientSession(auto_decompress=False, timeout=ClientTimeout(total=None, sock_connect=3))
             self.runner = asyncio.ensure_future(self.keep_worker())
-            if self.direct:
-                await self.open_direct()
+            for here, public in self.doors:
+                if await self.open_direct(port=here, public=public):
+                    break
 
         async def stop(app):
             self.exiting = True
