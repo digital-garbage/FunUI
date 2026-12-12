@@ -938,3 +938,34 @@ def test_a_direct_door_takes_every_piece_and_sends_its_own_key(tmp_path, monkeyp
     monkeypatch.setattr(conn, "_request", fake)
     assert conn.download(sha, tmp_path / "o.bin").read_bytes() == data
     assert set(seen) == {"http://direct:8191"}
+
+
+def test_progress_is_said_while_a_live_part_is_still_downloading(tmp_path, monkeypatch):
+    """A streamed run's parts come down in the background: the progress shown keeps moving while one is on its way."""
+    import threading
+    import time
+    release = threading.Event()
+
+    class Slow(FakeConn):
+        def download(self, sha, dest):
+            release.wait(5)
+            dest.write_bytes(b"mov")
+            return dest
+    session = FakeSession()
+    session.conn = Slow()
+    events = []
+    r = runs_mod.Runs(tmp_path, lambda: session, events.append)
+    r.stop.set()                                           # driven by hand below
+    try:
+        with r.lock:
+            r.jobs["j1"] = {"seen": {"state": "running"}, "outputs": None, "extra": {}, "client": ""}
+        partial = {"kind": "video", "parts": ["a" * 64], "n": 1, "frames": 10, "total": 30}
+        started = time.monotonic()
+        r._update("j1", {"state": "running", "progress": {"done": 9, "total": 24}, "partial": partial})
+        r._update("j1", {"state": "running", "progress": {"done": 10, "total": 24}, "partial": partial})
+        assert time.monotonic() - started < 1.0, "the progress waited for the download"
+        done = [e["data"]["progress"]["done"] for e in events if e["data"].get("progress")]
+        assert done[-1] == 10
+    finally:
+        release.set()
+        r._wait_live("j1")
