@@ -27,7 +27,7 @@ body { -webkit-font-smoothing: antialiased; letter-spacing: -.003em; }
 .cx-btn:hover:not(:disabled) { background: var(--hover); border-color: transparent; }
 .cx-btn-primary { background: var(--accent); border-color: transparent; color: var(--on-accent); font-weight: var(--fw-semibold); box-shadow: none; }
 .cx-btn-primary:hover:not(:disabled) { background: var(--accent-solid-hover); border-color: transparent; }
-.cx-btn-ghost { background: transparent; }
+.cx-btn-ghost { background: var(--press-rest); }
 .cx-btn-ghost:hover:not(:disabled) { background: var(--hover); }
 .cx-btn.cx-on { background: var(--accent-soft); border-color: transparent; color: var(--accent-text); }
 .cx-btn-danger { border-color: transparent; background: color-mix(in srgb, var(--danger) 12%, var(--elev-2)); }

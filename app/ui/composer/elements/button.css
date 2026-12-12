@@ -36,7 +36,7 @@
 .cx-btn-danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, var(--line)); }
 .cx-btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 12%, transparent); border-color: var(--danger); }
 
-.cx-btn-ghost { background: transparent; border-color: transparent; color: var(--muted); }
+.cx-btn-ghost { background: var(--press-rest); border-color: var(--press-edge); color: var(--muted); }
 .cx-btn-ghost:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 
 .cx-btn-icon { line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
@@ -54,6 +54,7 @@
 .cx-icon-btn-md { width: var(--ctl-h-md); height: var(--ctl-h-md); font-size: var(--fs-4); }
 .cx-icon-btn-sm { width: var(--ctl-h-icon); height: var(--ctl-h-icon); font-size: var(--fs-6); }
 .cx-icon-btn-micro { width: var(--ctl-h-icon-sm); height: var(--ctl-h-icon-sm); font-size: var(--fs-7); }
+.cx-icon-btn:not(:disabled) { background: var(--press-rest); }
 .cx-icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 .cx-icon-btn[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
 .cx-icon-btn:disabled { opacity: var(--disabled-opacity); cursor: default; }

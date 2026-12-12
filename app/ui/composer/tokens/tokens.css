@@ -102,6 +102,8 @@
   --tick-w: 9px;  --tick-h: 5px;       /* the check mark */
   --ctl-icon-xs: 11px;  --ctl-h-chip: 22px;  --ctl-h-menu: 26px;
   --thumb-size: 14px;                  /* slider thumb */
+  --press-rest: color-mix(in srgb, var(--text) 8%, transparent);          /* the faint tint a pressable button wears at rest, in either theme */
+  --press-edge: color-mix(in srgb, var(--text) 12%, transparent);
   --icon-stroke: 1.6;                  /* the line weight of every icon (unitless: an SVG stroke width) */
   --toggle-w: 34px;                    /* switch track; its knob is --sp-7 */
   --slider-min-w: 80px;  --list-control-w: 92px;  --wheel-item-w: 70px;  --skeleton-w: 90px;
