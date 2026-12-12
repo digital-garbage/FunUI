@@ -147,9 +147,9 @@ def control(a, argv) -> int:
     sup.kill()
     if sup.renew:
         logging.info("Starting again on the new code.")
-        if a.parent_pid:
-            os._exit(RESTART_CODE)                 # the client that started us starts a fresh one
         if os.name == "nt":
+            if a.parent_pid:
+                os._exit(RESTART_CODE)             # the client that started us starts a fresh one
             import subprocess
             subprocess.Popen([sys.executable, "-m", "backend", *(sys.argv[1:] if argv is None else argv)], cwd=os.getcwd())
             os._exit(0)
