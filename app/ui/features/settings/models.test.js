@@ -231,3 +231,27 @@ test("a redrawn Veda row paints the last answer at once, so it does not empty an
   assert.match(document.body.textContent, /By downloading you accept/, "painted from the last answer, in the same tick");
   page.node.remove(); document.body.replaceChildren();
 });
+
+test("a module that brings a node shows it inside the module's window, not as a part of its own", async () => {
+  const slots = [{ id: "m", node: "FunUIDiffusionModelLoader", group: "Loaders", inputs: { model_name: "h3.safetensors" } },
+    { id: "lora", node: "FunUILoraLoader", group: "Sampling", station: true, module: "lora", inputs: { lora_name: "" } }];
+  const mod = { id: "lora", title: "LoRA", category: "conditioning", settings: {} };
+  const ps = { slots: () => slots, snapshot: () => ({ slots }), ensureLoaded: async () => {}, subscribe: () => () => {}, restore: async () => ({ refused: [] }),
+    loading: () => false, loadError: () => null, saveNotes: () => [], incomplete: () => [], refused: () => [], queueable: () => true, removedIds: () => [], offered: () => [],
+    modulesById: () => ({ lora: mod }), control: () => ({ lora: { controllable: true } }), usefulness: () => () => true, isOff: () => false, allOff: () => false,
+    currentValues: () => ({}), setOff: async () => {}, setAllOff: async () => {}, refreshControl: async () => {} };
+  const nodes = { FunUIDiffusionModelLoader: { widgets: [{ name: "model_name", type: "COMBO", choices: ["h3.safetensors"] }] },
+    FunUILoraLoader: { widgets: [{ name: "lora_name", type: "COMBO", choices: ["a.safetensors"] }] } };
+  const page = models({ dom: createDom(), pipeline: ps, api: { describeNodes: async () => ({ nodes }) } })();
+  document.body.append(page.node);
+  await new Promise((r) => setTimeout(r, 5));
+  const parts = [...page.node.querySelectorAll(".cx-link[data-link] .cx-link-label")].map((n) => n.textContent).join("|");
+  assert.ok(!/Lora/i.test(parts), `the LoRA node is not listed as a part: ${parts}`);
+  const row = [...page.node.querySelectorAll(".cx-link")].find((b) => /LoRA/.test(b.textContent));
+  assert.ok(row, "the module has its own row");
+  assert.match(row.textContent, /not set/, "the row says what the module's node still needs");
+  row.click();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.match(document.body.textContent, /lora_name/, "its file choice is in the module's window");
+  page.node.remove(); document.body.replaceChildren();
+});

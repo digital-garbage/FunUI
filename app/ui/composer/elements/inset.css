@@ -5,21 +5,21 @@
   font-weight: var(--fw-semibold); color: var(--text); padding-inline: var(--sp-2);
 }
 .cx-inset-rows {
-  background: var(--card-fill); border-radius: var(--r-5);
-  padding-inline: var(--sp-8); container-type: inline-size; min-inline-size: 0;
+  background: var(--elev-2); border-radius: var(--r-5);
+  padding-inline: var(--sp-6); container-type: inline-size; min-inline-size: 0;
 }
 .cx-inset-rows > :is(.cx-settings-row, .cx-toggle-row) { padding-block: var(--sp-5); border-bottom: var(--bw) solid var(--line); }
 .cx-inset-rows > :is(.cx-settings-row, .cx-toggle-row):last-child { border-bottom: 0; }
-.cx-inset-rows > :not(.cx-settings-row, .cx-toggle-row) { padding: var(--sp-4) 0; }       /* fields, hints and buttons that are not settings rows keep their distance from the seam and the edge */
+.cx-inset-rows > :not(.cx-settings-row, .cx-toggle-row) { padding: var(--sp-4) var(--sp-6); }       /* fields, hints and buttons that are not settings rows keep their distance from the seam and the edge */
 .cx-inset-rows .cx-settings-text .cx-hint { color: var(--muted); font-size: var(--fs-5); line-height: var(--lh-5); }
 .cx-inset-foot { padding-inline: var(--sp-2); color: var(--muted); }
 
 /* fold: the header is a row of the card, so a closed fold is one quiet line */
-.cx-inset-fold { background: var(--card-fill); border-radius: var(--r-5); gap: 0; }
+.cx-inset-fold { background: var(--elev-2); border-radius: var(--r-5); gap: 0; }
 .cx-inset-fold > .cx-inset-rows { background: transparent; border-radius: 0; border-block-start: var(--bw) solid var(--line); }
 .cx-inset-head {
   display: flex; align-items: center; gap: var(--sp-4); list-style: none; cursor: pointer;
-  min-block-size: var(--ctl-h-xl); padding: var(--sp-3) var(--sp-8);
+  min-block-size: var(--ctl-h-xl); padding: var(--sp-3) var(--sp-6);
   border-radius: var(--r-5); font-size: var(--fs-4); line-height: var(--lh-4);
 }
 .cx-inset-head::-webkit-details-marker { display: none; }
@@ -83,12 +83,3 @@
 
 .cx-link.cx-link-tone-danger .cx-link-label { color: var(--danger); }
 
-/* One row height for every simple row of a card: a toggle, a link, a label with a value. Two-line rows are taller only by their second line. */
-.cx-inset-rows > :is(.cx-toggle-row, .cx-link, .cx-settings-row) {
-  box-sizing: border-box; min-block-size: calc(var(--ctl-h-xl) + var(--sp-6)); padding-block: var(--sp-3); display: flex; align-items: center;
-}
-.cx-inset-rows > .cx-toggle-row > label { padding-block: 0; min-block-size: 0; inline-size: 100%; }
-
-/* One divider between neighbouring rows, clearly visible; none above the first or below the last. */
-.cx-inset .cx-inset-rows > * { border-bottom: 0; }
-.cx-inset .cx-inset-rows > * + * { border-top: var(--bw) solid var(--seam); }
