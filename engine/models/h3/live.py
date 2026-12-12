@@ -39,7 +39,9 @@ class LiveVideo:
         """The codec and quality the save settings ask for, for the segments still to come. Always the CPU encoder: segments joined as
         they are need the same encoder throughout, and the graphics card's may be missing or busy."""
         from . import server
-        args = server.video_codec_args(encode.get("codec", "h264"), False, encode.get("quality", "high"))
+        codec = encode.get("codec", "h264")
+        codec = "h264" if codec == "av1" else codec          # AV1 reorders frames on its own: parts joined as they are stay H.264
+        args = server.video_codec_args(codec, False, encode.get("quality", "high"))
         if "libx264" in args and "-bf" not in args:
             args = [*args, "-bf", "0"]
         if "libx265" in args and "-bf" not in args:

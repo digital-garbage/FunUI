@@ -1198,14 +1198,20 @@ def wav_bytes(sound: torch.Tensor, rate: int) -> bytes:
 
 
 ENCODERS = ("auto", "gpu", "cpu")
-CODECS = ("h264", "h265")
+CODECS = ("h264", "h265", "av1")
 QUALITIES = ("standard", "high", "maximum")
 # constant-quality numbers: the GPU encoder needs a lower number than x264/x265 for the same look; 23 smears fine texture on a diffusion picture
+AV1_QUALITY = {"gpu": {"standard": "36", "high": "28", "maximum": "20"}, "cpu": {"standard": "38", "high": "30", "maximum": "22"}}
 QUALITY = {"gpu": {"standard": "23", "high": "16", "maximum": "10"}, "cpu": {"standard": "23", "high": "16", "maximum": "9"}}
 
 
 def video_codec_args(codec: str, gpu: bool, quality: str) -> list:
     """ffmpeg's video encoder arguments for a codec on the GPU (NVENC) or the CPU, at a quality."""
+    if codec == "av1":                    # about half an H.264 file at the same look: a result reaches a far computer sooner
+        level = AV1_QUALITY["gpu" if gpu else "cpu"].get(quality, AV1_QUALITY["gpu" if gpu else "cpu"]["high"])
+        if gpu:
+            return ["-c:v", "av1_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", level, "-b:v", "0", "-pix_fmt", "yuv420p"]
+        return ["-c:v", "libsvtav1", "-preset", "8", "-crf", level, "-pix_fmt", "yuv420p", "-svtav1-params", "tune=0"]
     number = QUALITY["gpu" if gpu else "cpu"].get(quality, QUALITY["gpu" if gpu else "cpu"]["high"])
     if gpu:
         return ["-c:v", "hevc_nvenc" if codec == "h265" else "h264_nvenc", "-preset", "p6", "-rc", "vbr", "-cq", number, "-b:v", "0",
@@ -1222,7 +1228,7 @@ def mp4_bytes(pictures: torch.Tensor, wav: bytes, fps: int, job: str, encode=Non
     Frames go to ffmpeg a few at a time, so no second copy of the whole clip is made."""
     encode = {"encoder": "cpu", "codec": "h264", "quality": "high", **(encode or {})}
     if encode["encoder"] not in ENCODERS or encode["codec"] not in CODECS or encode["quality"] not in QUALITIES:
-        raise ValueError("The save options are an encoder (auto, gpu, cpu), a codec (h264, h265) and a quality (standard, high, maximum).")
+        raise ValueError("The save options are an encoder (auto, gpu, cpu), a codec (h264, h265, av1) and a quality (standard, high, maximum).")
     attempts = ([True] if encode["encoder"] != "cpu" and not _GPU_ENCODER_REFUSED else []) + [False]      # a card that refused once keeps refusing: later videos go straight to the CPU
     why = None
     for gpu in attempts:
