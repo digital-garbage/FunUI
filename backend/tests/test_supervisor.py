@@ -142,16 +142,16 @@ def test_a_slow_update_is_waited_for_not_cut_off_like_a_hung_worker(front, monke
     async def go():
         sup, base = await front()
         await until_up(base)
-        old = sup.proc.pid
+        sup.stop_loop = lambda: None
         async with ClientSession() as s:
             async with s.post(base + "/api/update", json={"branch": "milestone", "commit": "abc123", "drop_queue": True}) as r:
                 said = await r.json()
                 assert r.status == 202 and said["moved"] is True and "forced" not in said      # the worker's own answer, not the control process's
-            for _ in range(100):                                                              # and it comes back as a new process
-                if sup.proc.pid != old and sup.proc.poll() is None:
+            for _ in range(100):                                                              # and the whole server starts again on the new code
+                if sup.renew:
                     break
                 await asyncio.sleep(0.1)
-            assert sup.proc.pid != old
+            assert sup.renew is True
         sup.exiting = True
         sup.kill()
     asyncio.run(go())
@@ -264,3 +264,31 @@ def test_reap_llama_ends_a_server_whose_worker_is_gone(monkeypatch):
     monkeypatch.setattr(prism, "reap", lambda say=None: ended.append(True) or 1)
     sv.reap_llama()
     assert ended
+
+
+def test_a_worker_tells_an_older_control_process_from_a_new_one():
+    """Restart restarts the whole server: a control process from before that answers 404 (it passes the question on), a new one
+    answers itself, and nothing listening means leave it alone."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from backend.__main__ import _old_control
+
+    def serve(status):
+        class H(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(status)
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *a):
+                pass
+        srv = HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        return srv
+    old, new = serve(404), serve(200)
+    try:
+        assert _old_control(old.server_address[1]) is True
+        assert _old_control(new.server_address[1]) is False
+    finally:
+        old.shutdown(); new.shutdown()
+    assert _old_control(free_port()) is False
