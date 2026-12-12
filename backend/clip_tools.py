@@ -102,7 +102,7 @@ def rtx_gap(what: str) -> str:
     try:
         import nvvfx
     except (ImportError, ValueError):
-        return f"{what} needs the NVIDIA RTX add-on: switch it on in Settings > Modules."
+        return f"{what} needs the NVIDIA RTX add-on: open it in Settings > Models & Pipeline and press Install."
     if what == FG_NAME and not hasattr(getattr(nvvfx, "VideoFrameGeneration", None), "Mode"):
         return "The installed RTX add-on has no frame generation yet (it updates when switched on again)."
     return ""

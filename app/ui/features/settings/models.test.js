@@ -378,3 +378,25 @@ test("an add-on that is not on the backend has an Install button, and Try again 
   assert.deepEqual(calls, [["codec_pruning", true]]);
   page.node.remove(); document.body.replaceChildren();
 });
+
+test("a module that comes with an add-on not yet on the backend opens on an Install button, not on a switch that does nothing", async () => {
+  const mods = { codec_pruning: { id: "codec_pruning", title: "Codec pruning", category: "sampling", settings: { clip_drop: { type: "float", default: 0.7 } } } };
+  const ps = { slots: () => [], snapshot: () => ({ slots: [] }), ensureLoaded: async () => {}, subscribe: () => () => {}, restore: async () => ({ refused: [] }),
+    loading: () => false, loadError: () => null, saveNotes: () => [], incomplete: () => [], refused: () => [], queueable: () => true, removedIds: () => [], offered: () => [],
+    modulesById: () => mods, control: () => ({ codec_pruning: { controllable: true } }), usefulness: () => () => true, isOff: () => false, allOff: () => false,
+    currentValues: () => ({}), setOff: async () => {}, setAllOff: async () => {}, refreshControl: async () => {} };
+  const calls = [];
+  const api = { describeNodes: async () => ({ nodes: {} }), addons: async () => [{ id: "codec_pruning", title: "Codec pruning", hint: "Needs a wheel.", state: "available" }],
+    setAddon: async (id, on) => { calls.push([id, on]); return [{ id, title: "Codec pruning", state: "pending", installing: true }]; } };
+  const page = models({ dom: createDom(), pipeline: ps, api })();
+  document.body.append(page.node);
+  await new Promise((r) => setTimeout(r, 10));
+  const row = [...page.node.querySelectorAll(".cx-link")].find((r) => /Codec pruning/.test(r.textContent));
+  assert.match(row.textContent, /Not installed/);
+  row.click();
+  await new Promise((r) => setTimeout(r, 5));
+  [...document.querySelectorAll("button")].find((b) => b.textContent === "Install").click();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(calls, [["codec_pruning", true]]);
+  page.node.remove(); document.body.replaceChildren();
+});

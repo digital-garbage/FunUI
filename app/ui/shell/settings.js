@@ -42,7 +42,9 @@ export function createSettings({ menubar }) {
     const push = (title, build, subtitle) => { drop(trail.slice(at + 1)); trail = [...trail.slice(0, at + 1), { title, build, subtitle }]; at = trail.length - 1; paint(); };
 
     function show(pick) {
-      spec = sections.find((x) => x.id === pick) || sections[0];
+      // The Modules and Engine pages are folded into Models & Pipeline; links that still name them land there.
+      const at = pick === "modules" || pick === "engine" ? "models" : pick;
+      spec = sections.find((x) => x.id === at) || sections[0];
       if (!spec) return;
       const mine = spec;
       drop(trail);

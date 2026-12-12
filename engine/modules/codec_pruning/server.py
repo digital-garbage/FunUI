@@ -7,7 +7,7 @@ from . import prune
 
 def unavailable():
     if not addons.enabled("codec_pruning"):
-        return "it needs the Codec pruning add-on (switch it on in Settings, Modules)"
+        return "it needs the Codec pruning add-on (open it in Settings, Models & Pipeline and press Install)"
     if not prune.available():
         return "the codec reader of its add-on does not load here"
     return None

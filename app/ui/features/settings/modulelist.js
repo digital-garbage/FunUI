@@ -28,8 +28,10 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
       // Active or inactive is whether the feature is applied in a run: "on" when it is, "idle" when its own "enabled" setting is off
       // or what it needs is not in the pipeline. An idle module is still enabled.
       const off = !localOnly(m, control) && (ps.allOff() || ps.isOff(m.id));
+      const addon = addons.find((x) => x.id === m.id);          // a module that comes with an add-on: not usable until the add-on is on the backend
+      const missing = addon && addon.state !== "installed" && addon.state !== "disabled";
       const idle = !held && !off && (!ok(m) || ("enabled" in (m.settings || {}) && !(values[m.id] || {}).enabled));
-      return { kind: "module", id: m.id, m, title: name(m), category: m.category || "", family: m.family || "", state: held ? "failed" : off ? "off" : idle ? "idle" : "on", held };
+      return { kind: "module", id: m.id, m, title: name(m), category: m.category || "", family: m.family || "", state: held ? "failed" : missing ? (addon.installing === true ? "installing" : "available") : off ? "off" : idle ? "idle" : "on", held, addon: missing ? addon : null };
     });
     const ids = new Set(list.map((e) => e.id));
     for (const a of addons) if (!ids.has(a.id)) list.push({ kind: "addon", id: a.id, a, title: a.title, category: a.category || "", state: a.state === "installed" ? "on" : a.state === "pending" ? "installing" : a.state === "disabled" ? "off" : "available" });
@@ -49,18 +51,21 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
 
   /** The rows inside a module's window. */
   function detail(e, redraw) {
+    const install = (a) => {
+      const installing = a.installing === true, failed = a.failed ? `Could not install: ${a.failed}` : null;
+      // Not on the backend: an Install button, always there, so a failed or stuck install can be tried again.
+      return c.inset.group({ rows: [c.settingsRow.default({ label: installing ? "Installing…" : failed ? "Install failed" : "Not installed on the backend",
+        hint: [a.hint, installing ? RESTART_HINT : null, failed].filter(Boolean).join("\n"),
+        control: c.button.sm({ label: failed ? "Try again" : "Install", tone: "primary", disabled: installing, onClick: () => flip(a, true, redraw) }) })] });
+    };
     if (e.kind === "addon") {
-      const a = addons.find((x) => x.id === e.id) || e.a, installing = a.installing === true, here = a.state === "installed" || a.state === "disabled";
-      const failed = a.failed ? `Could not install: ${a.failed}` : null;
-      if (!here) {
-        // Not on the backend: an Install button, always there, so a failed or stuck install can be tried again.
-        return [c.inset.group({ rows: [c.settingsRow.default({ label: installing ? "Installing…" : failed ? "Install failed" : "Not installed on the backend",
-          hint: [a.hint, installing ? RESTART_HINT : null, failed].filter(Boolean).join("\n"),
-          control: c.button.sm({ label: failed ? "Try again" : "Install", tone: "primary", disabled: installing, onClick: () => flip(a, true, redraw) }) })] })];
-      }
+      const a = addons.find((x) => x.id === e.id) || e.a, here = a.state === "installed" || a.state === "disabled";
+      if (!here) return [install(a)];
       return [c.inset.group({ rows: [c.toggle.default({ label: a.title, hint: [a.hint, a.state === "pending" ? RESTART_HINT : null].filter(Boolean).join("\n"),
         checked: a.state === "installed", onChange: (on) => flip(a, on, redraw) })] })];
     }
+    const wanted = e.addon && (addons.find((x) => x.id === e.id) || e.addon);
+    if (wanted && wanted.state !== "installed" && wanted.state !== "disabled") return [install(wanted)];
     const m = e.m, control = ps.control()[m.id] || {}, values = ps.currentValues();
     const change = async (id, key, value) => { await ps.setModuleValue(id, key, value); redraw(); };
     const local = !ps.control()[m.id];          // lives on this computer: no switch to show
