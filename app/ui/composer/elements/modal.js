@@ -28,6 +28,18 @@ function nodeOf(control, where) {
 }
 
 /**
+ * Every video and sound in a closing window is stopped and let go before the window is removed. Firefox kept
+ * painting (and playing) a video that was taken off the page mid-play, so the window looked closed but its
+ * player stayed on screen until something under it was clicked.
+ */
+function stopMedia(card) {
+  for (const m of card.querySelectorAll("video, audio")) {
+    try { m.pause(); } catch { /* nothing to stop */ }
+    try { m.removeAttribute("src"); m.load(); } catch { /* gives its connection back where it can */ }
+  }
+}
+
+/**
  * open({ title, subtitle, size, body, actions, onClose, closeOnOutside, stacked })
  * Shared by every modal variant below.
  */
@@ -108,6 +120,7 @@ function open({
       dismissal.release();
       release();
       layer.release();
+      stopMedia(card);
       // With an origin the card flows back into its button before it is removed;
       // everything above (focus, dismissal, the z rung) is already let go.
       if (origin) { backdrop.style.opacity = "0"; genieOut(card, origin, () => unmount(root)); } else unmount(root);
