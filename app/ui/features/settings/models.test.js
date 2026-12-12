@@ -267,13 +267,13 @@ test("modules of one family are one row that opens the list of them", async () =
   assert.ok(labels().includes("Taste") && !labels().includes("Taste slider"), `the two Taste modules are one row: ${labels()}`);
   assert.ok(labels().includes("Lone"), "a family of one stays a plain row");
   const row = [...page.node.querySelectorAll(".cx-link")].find((b) => /^Taste/.test(b.textContent));
-  assert.match(row.textContent, /1 disabled/);
+  assert.match(row.textContent, /1 of 2 on/);
   row.click();
   await new Promise((r) => setTimeout(r, 5));
   assert.match(document.body.textContent, /Taste slider/);
   assert.match(document.body.textContent, /Taste attention/);
   const inside = [...document.querySelectorAll(".cx-link[data-link], .cx-link")].filter((r) => /Taste (slider|attention)/.test(r.textContent));
-  assert.ok(!/\bOn\b/.test(inside[0].textContent), "an active module does not say it is on");
+  assert.match(inside[0].textContent, /On$/, `an active module says On: ${inside.map((r) => r.textContent)}`);
   assert.match(inside[inside.length - 1].textContent, /Taste attention.*Disabled/, "the disabled one sits last and is tagged");
   page.node.remove(); document.body.replaceChildren();
 });
@@ -299,4 +299,27 @@ test("numbered parts of one kind (reference_1, reference_2) are one row that ope
   await new Promise((r) => setTimeout(r, 5));
   assert.equal(document.body.querySelectorAll(".cx-modal .cx-link[data-link]").length, 2, "both parts are listed in its window");
   page.node.remove(); document.body.replaceChildren(); localStorage.clear(); delete globalThis.localStorage;
+});
+
+test("search finds a module by name, family and the name of one of its settings, and reveal opens its page", async () => {
+  const { moduleRows } = await import("./modulelist.js");
+  const mods = { sla: { id: "sla", title: "SLA attention", category: "sampling", family: "Attention", settings: { topk: { label: "Keep share", type: "float", default: 0.5 } } },
+    other: { id: "other", title: "Other thing", category: "post", settings: {} } };
+  const ps = { slots: () => [], snapshot: () => ({ slots: [] }), ensureLoaded: async () => {}, subscribe: () => () => {}, restore: async () => ({ refused: [] }),
+    loading: () => false, loadError: () => null, saveNotes: () => [], incomplete: () => [], refused: () => [], queueable: () => true, removedIds: () => [], offered: () => [],
+    modulesById: () => mods, control: () => ({ sla: { controllable: true }, other: { controllable: true } }), usefulness: () => () => true,
+    isOff: () => false, allOff: () => false, currentValues: () => ({}), setOff: async () => {}, setAllOff: async () => {}, refreshControl: async () => {} };
+  const app = { dom: createDom(), pipeline: ps, api: { describeNodes: async () => ({ nodes: {} }) } };
+  const finder = moduleRows(app, () => {});
+  assert.deepEqual(finder.find("sla").map((h) => h.id), ["sla"]);
+  assert.deepEqual(finder.find("attention").map((h) => h.id), ["sla"], "by family");
+  assert.deepEqual(finder.find("keep share").map((h) => h.id), ["sla"], "by a setting's name");
+  assert.deepEqual(finder.find("nothing like it"), []);
+  const page = models(app)();
+  document.body.append(page.node);
+  await new Promise((r) => setTimeout(r, 5));
+  page.reveal("sla");
+  await new Promise((r) => setTimeout(r, 5));
+  assert.match(document.body.textContent, /Use SLA attention/, "its own page is open");
+  page.node.remove(); document.body.replaceChildren();
 });

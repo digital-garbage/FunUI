@@ -291,5 +291,5 @@ export const models = (app) => function mount(ctx = {}) {
     if (kind === "load") opened = ps.snapshot();          // another project's pipeline went in: Revert goes back to that one
     if (!typing()) { describe().then(draw); }
   });
-  return { node: page.node, destroy: () => { gone = true; off && off(); editors.slice().forEach((e) => e.win && e.win.close("done")); page.node.remove(); } };
+  return { node: page.node, reveal: (id) => mods.open(id, draw), destroy: () => { gone = true; off && off(); editors.slice().forEach((e) => e.win && e.win.close("done")); page.node.remove(); } };
 };

@@ -7,6 +7,7 @@ import { system } from "./system.js";
 import { remote } from "./remote.js";
 import { taste } from "./taste.js";
 import { editor } from "./editor.js";
+import { moduleRows } from "./modulelist.js";
 import { shotMemory } from "./shotmemory.js";
 
 export default {
@@ -14,14 +15,17 @@ export default {
   mount: "settings",
   needs: ["api", "theme", "pipeline", "maintenance", "dom"],
   setup({ host, app }) {
-    const add = (id, title, subtitle, icon, tone, mount, group = "", keywords = "") => host.add({ id, group, title, subtitle, icon, tone, mount, keywords: `${keywords} ${title}` });
+    const add = (id, title, subtitle, icon, tone, mount, group = "", keywords = "", search = null) => host.add({ id, group, title, subtitle, icon, tone, mount, search, keywords: `${keywords} ${title}` });
+    // Modules are found by name from the search box, whichever page is open; picking one opens its own page.
+    const finder = moduleRows(app, () => {});
+    finder.load();
     add("about", "About FunUI", "", "info", "accent", about(app.api), "", "version commit branch cpu memory gpu disk python torch");
     add("readiness", "Ready to generate?", "Check this machine before a first run: ffmpeg, GPU, models, nodes, modules.", "check", "accent", readiness(app.api), "", "check preflight rental gpu ffmpeg models missing nodes");
     add("appearance", "Appearance", "Light, dark, or follow the system.", "contrast", "neutral", appearance(app.theme), "", "theme colour light dark auto");
     add("editor", "Editor", "How the editor behaves. The open project remembers these, so they follow it to another machine.", "list", "neutral",
       editor(app), "", "upscale autocomplete shortcuts ideas preferences");
     add("models", "Models & Pipeline", "The model's files and every module, most used first.", "hexagon", "accent",
-      models(app), "Generation", "models loaders unet vae clip lora modules engine enable disable quarantine install");
+      models(app), "Generation", "models loaders unet vae clip lora modules engine enable disable quarantine install", finder.find);
     if (!app.hasModule || app.hasModule("taste")) add("refinement", "Refinement & Taste", "Learned-taste state: refinement keys and this project's saved ratings.", "sparkles", "danger",
       taste(app), "Learning", "refinement taste keys rating");
     // only when that module is installed: a section for something absent would be a dead end
