@@ -21,10 +21,11 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
     const own = Object.values(ps.modulesById()).filter((m) => control[m.id] && control[m.id].controllable);
     const list = own.map((m) => {
       const held = control[m.id].quarantine;
-      // Disabled: switched off by the person (here, or by "Disable all"). Of the rest, "on" is a module that really takes part in a run,
-      // "idle" one that is enabled but nothing would use it now (its own "enabled" setting is off, or what it needs is not in the pipeline).
-      const off = ps.allOff() || ps.isOff(m.id);
-      const idle = !held && !off && (!ok(m) || ("enabled" in (m.settings || {}) && !(values[m.id] || {}).enabled));
+      // Two separate things. Enabled or disabled is whether the backend is told about the module: its switch here, "Disable all", or its own
+      // "enabled" setting. Active or inactive is whether the feature is applied in a run: an enabled module is "on" (applied) or "idle" (what it
+      // needs is not in the pipeline, so nothing uses it now).
+      const off = ps.allOff() || ps.isOff(m.id) || ("enabled" in (m.settings || {}) && !(values[m.id] || {}).enabled);
+      const idle = !held && !off && !ok(m);
       return { kind: "module", id: m.id, m, title: name(m), category: m.category || "", family: m.family || "", state: held ? "failed" : off ? "off" : idle ? "idle" : "on", held };
     });
     const ids = new Set(list.map((e) => e.id));
