@@ -70,7 +70,7 @@ define("inset", "link", ({ icon, tone = "neutral", label, note, value, onClick, 
   const noteNode = el("span", { cls: "cx-link-note", text: note || "" });
   const valueNode = el("span", { cls: "cx-link-value", text: value == null ? "" : String(value) });
   const node = el("button", { cls: ["cx-link", "cx-focusable", danger ? "cx-danger" : null], attrs: { type: "button" }, children: [
-    icon ? glyphNode(icon, ["cx-filter-icon", "cx-link-icon", `cx-filter-icon-${tone}`]) : null,
+    icon ? glyphNode(icon, ["cx-link-icon", `cx-link-tone-${tone}`]) : null,
     el("span", { cls: "cx-link-text", children: [el("span", { cls: "cx-link-label", text: label }), noteNode] }),
     valueNode,
     chevron ? glyphNode("chevronRight", "cx-link-chevron") : null,

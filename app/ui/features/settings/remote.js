@@ -44,9 +44,9 @@ export const remote = (app) => function mount() {
       ...(message ? [c.hint.default({ text: message })] : []),
       ...trust,
       c.inset.group({ rows: [
-        c.inset.link({ icon: "play", tone: "accent", label: "Connect", chevron: false, onClick: () => connect() }),
+        c.inset.link({ icon: "play", label: "Connect", chevron: false, onClick: () => connect() }),
         c.inset.link({ icon: "refresh", label: "Look again on this computer", chevron: false, onClick: async () => { body.set([c.hint.default({ text: "Looking for a backend…" })]); draw(await api.backendSearch()); } }),
-        ...(s.last ? [c.inset.link({ icon: "shuffle", tone: "accent", label: `Reconnect to ${s.last}`, chevron: false, onClick: reconnect })] : []),
+        ...(s.last ? [c.inset.link({ icon: "shuffle", label: `Reconnect to ${s.last}`, chevron: false, onClick: reconnect })] : []),
         ...(s.remembered || s.last ? [c.inset.link({ icon: "trash", label: "Forget the last connection", chevron: false, onClick: async () => draw(await api.backendForget(), "Forgotten: nothing will try that backend again.") })] : []),
       ] }),
       ...(s.remembered ? [c.hint.default({ text: `The last remote backend, ${s.remembered}, is tried again at every start.` })] : []),

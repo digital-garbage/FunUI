@@ -237,7 +237,7 @@ export const models = (app) => function mount() {
     const needs = (x) => specs[x.node] === null || ps.incomplete().some((t) => mine(t, x.id)) || namedIn(x.id, loose);
     const chosen = slots.filter((x) => needsChoice(x, specs[x.node], needs(x)));
     const shown = everything ? slots : chosen;
-    const linkOf = (x) => c.inset.link({ id: x.id, icon: /Loader$/.test(x.node) ? "cube" : "sliders", tone: (ps.skipped && ps.skipped() || {})[x.id] ? "neutral" : needs(x) ? "danger" : "accent", label: label(x), value: summary(x), onClick: () => slotEditor(x) });
+    const linkOf = (x) => c.inset.link({ id: x.id, icon: /Loader$/.test(x.node) ? "cube" : "sliders", tone: (ps.skipped && ps.skipped() || {})[x.id] ? "neutral" : needs(x) ? "danger" : "neutral", label: label(x), value: summary(x), onClick: () => slotEditor(x) });
     const modelGroups = everything ? [...new Set(shown.map((x) => x.group || "Other"))].map((g) => c.inset.group({ label: g, rows: shown.filter((x) => (x.group || "Other") === g).map(linkOf) })) : shown.length ? [c.inset.group({ label: "Model", rows: shown.map(linkOf) })] : [];
     const rest = slots.length - chosen.length;
     const adv = [c.toggle.default({ label: "Show every node", hint: everything ? "Every node the pipeline is built from, by group." : `Only what needs a choice: model files, the sampler, anything broken.${rest ? ` ${rest} more have nothing to pick.` : ""}`, checked: everything, onChange: show }),

@@ -34,7 +34,7 @@ test("a node the server says needs something shows the orange dot, whichever way
   await new Promise((r) => setTimeout(r, 0));
   const dots = [...page.node.querySelectorAll(".cx-link[data-link] .cx-link-icon")];
   assert.equal(dots.length, 2);
-  assert.ok(dots.every((d) => d.classList.contains("cx-filter-icon-danger")));
+  assert.ok(dots.every((d) => d.classList.contains("cx-link-tone-danger")));
 });
 
 test("a file input nothing has chosen shows “choose”, not the first file, and the one file can be picked", async () => {
