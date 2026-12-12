@@ -103,6 +103,8 @@
   --ctl-icon-xs: 11px;  --ctl-h-chip: 22px;  --ctl-h-menu: 26px;
   --thumb-size: 14px;                  /* slider thumb */
   --press-rest: transparent;          /* a pressable button has no fill at rest: only its edge is tinted, in either theme */
+  --card-fill: color-mix(in srgb, var(--text) 6%, var(--elev-2));          /* the card behind a group of rows */
+  --card-field: color-mix(in srgb, var(--text) 10%, var(--elev-2));   /* a field sitting on that card */
   --press-edge: color-mix(in srgb, var(--text) 16%, transparent);
   --icon-stroke: 1.6;                  /* the line weight of every icon (unitless: an SVG stroke width) */
   --toggle-w: 34px;                    /* switch track; its knob is --sp-7 */

@@ -5,7 +5,7 @@
   font-weight: var(--fw-semibold); color: var(--text); padding-inline: var(--sp-2);
 }
 .cx-inset-rows {
-  background: var(--elev-2); border-radius: var(--r-5);
+  background: var(--card-fill); border-radius: var(--r-5);
   padding-inline: var(--sp-6); container-type: inline-size; min-inline-size: 0;
 }
 .cx-inset-rows > :is(.cx-settings-row, .cx-toggle-row) { padding-block: var(--sp-5); border-bottom: var(--bw) solid var(--line); }
@@ -15,7 +15,7 @@
 .cx-inset-foot { padding-inline: var(--sp-2); color: var(--muted); }
 
 /* fold: the header is a row of the card, so a closed fold is one quiet line */
-.cx-inset-fold { background: var(--elev-2); border-radius: var(--r-5); gap: 0; }
+.cx-inset-fold { background: var(--card-fill); border-radius: var(--r-5); gap: 0; }
 .cx-inset-fold > .cx-inset-rows { background: transparent; border-radius: 0; border-block-start: var(--bw) solid var(--line); }
 .cx-inset-head {
   display: flex; align-items: center; gap: var(--sp-4); list-style: none; cursor: pointer;
@@ -82,9 +82,3 @@
 .cx-link-chevron { flex: none; color: var(--faint); }
 .cx-link.cx-danger .cx-link-label { color: var(--danger); }
 
-/* Fields inside a settings card: a soft fill only a little lighter than the surface, not a dark well. */
-.cx-inset .cx-inset-rows :is(.cx-input, .cx-textarea, .cx-select) {
-  background: color-mix(in srgb, var(--text) 6%, var(--elev-2)); border-color: var(--line);
-}
-.cx-link:disabled { cursor: default; opacity: var(--disabled-opacity); }
-.cx-link:disabled:hover { background: transparent; }
