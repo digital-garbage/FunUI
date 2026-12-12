@@ -189,3 +189,4 @@
 .cx-modal-sheet .cx-modal-head { border-bottom: 0; padding: var(--sp-8) var(--sp-9) var(--sp-3); }
 .cx-modal-sheet .cx-modal-body { padding: var(--sp-3) var(--sp-9); }
 .cx-modal-sheet .cx-modal-foot { border-top: 0; background: transparent; padding: var(--sp-5) var(--sp-9) var(--sp-8); }
+.cx-modal-sheet .cx-inset-rows { background: transparent; padding-inline: 0; border-radius: 0; }
