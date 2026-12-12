@@ -218,7 +218,15 @@ export const models = (app) => function mount() {
     stack.set(build());
   };
   const refreshEditor = () => { if (editor) { const rows = editor.build(); if (rows) editor.stack.set(rows); else editor.win.close("done"); } };
-  const mods = moduleRows(app, openEditor);
+  // A module that brings a node of its own (files to pick, a model to load) shows it inside the module's window, not as a separate part.
+  // `short` asks for one word on the module's row instead: what the node still needs, or nothing.
+  const slotOf = (id, short) => {
+    const slot = visible().find((x) => x.module === id);
+    if (!slot) return null;
+    if (short) { const s = summary(slot); return /not set|nothing picked|Not installed/.test(s) ? s : null; }
+    return [...status(slot.id), ...slotBlock(slot).slice(1)];
+  };
+  const mods = moduleRows(app, openEditor, slotOf);
   const slotEditor = (slot) => openEditor(label(slot), () => {
     const live = visible().find((x) => x.id === slot.id);
     if (!live) return null;                                        // removed or swapped away
@@ -235,8 +243,9 @@ export const models = (app) => function mount() {
     const show = (on) => { try { on ? localStorage.setItem(ALL_KEY, "1") : localStorage.removeItem(ALL_KEY); } catch { /* this visit only */ } draw(); };
     const loose = unclaimed();
     const needs = (x) => specs[x.node] === null || ps.incomplete().some((t) => mine(t, x.id)) || namedIn(x.id, loose);
-    const chosen = slots.filter((x) => needsChoice(x, specs[x.node], needs(x)));
-    const shown = everything ? slots : chosen;
+    const owned = mods.ids();
+    const chosen = slots.filter((x) => !(x.module && owned.has(x.module)) && needsChoice(x, specs[x.node], needs(x)));
+    const shown = everything ? slots.filter((x) => !(x.module && owned.has(x.module))) : chosen;
     const linkOf = (x) => c.inset.link({ id: x.id, tone: (ps.skipped && ps.skipped() || {})[x.id] ? "neutral" : needs(x) ? "danger" : "neutral", label: label(x), value: summary(x), onClick: () => slotEditor(x) });
     const modelGroups = everything ? [...new Set(shown.map((x) => x.group || "Other"))].map((g) => c.inset.group({ label: g, rows: shown.filter((x) => (x.group || "Other") === g).map(linkOf) })) : shown.length ? [c.inset.group({ label: "Model", rows: shown.map(linkOf) })] : [];
     const rest = slots.length - chosen.length;
