@@ -75,12 +75,12 @@ def ui_manifest(caps: dict, local=()) -> dict:
         out.append({"id": ui_id, "title": public.get("title", module_id), "mount": public.get("mount", ""),
                     "settings": settings, "requires": list(public.get("requires") or ()), "uses": list(public.get("uses") or ()),
                     "uses_when": dict(public.get("uses_when") or {}), "roles": list(public.get("roles") or ()),
-                    "after": [], "before": [], "stage": "", "category": public.get("category", ""), "status": public.get("status", "experimental"),
+                    "after": [], "before": [], "stage": "", "category": public.get("category", ""), "family": public.get("family", ""), "status": public.get("status", "experimental"),
                     "nodes": [NODE_NAMES.get(module_id, MODULE + module_id)] if station else []})
         if decl is not None and not station and decl.joins_jobs and decl.settings:
             control[ui_id] = {"controllable": True}
     out += [{"id": m, "title": LOCAL_TITLES.get(m, m.capitalize()), "mount": "", "settings": dict(LOCAL_SETTINGS.get(m, {})), "requires": [], "uses": [], "uses_when": {}, "roles": [],
-             "after": [], "before": [], "stage": "", "category": LOCAL_CATEGORY.get(m, ""), "status": "proven" if m in LOCAL_SETTINGS else "experimental", "nodes": []} for m in local]
+             "after": [], "before": [], "stage": "", "category": LOCAL_CATEGORY.get(m, ""), "family": "", "status": "proven" if m in LOCAL_SETTINGS else "experimental", "nodes": []} for m in local]
     return {"contract": 1, "installed": [m["id"] for m in out], "modules": out, "failed": [], "incompatible": [],
             "control": control, "sinks": [{"node": SETTINGS, "input": "settings"}]}
 

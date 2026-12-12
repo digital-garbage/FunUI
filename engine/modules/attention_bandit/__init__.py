@@ -20,6 +20,7 @@ SIDE = "both"
 STATION = "sample"
 MOUNT = "generation.sampling"
 CATEGORY = "sampling"
+FAMILY = "Attention"
 STATUS = "experimental"
 REQUIRES = ["video_stream"]
 HOOKS = ["attention"]

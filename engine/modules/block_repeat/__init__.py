@@ -14,6 +14,7 @@ SIDE = "server"
 STATION = "sample"
 MOUNT = "generation.sampling"
 CATEGORY = "sampling"
+FAMILY = "Block"
 STATUS = "experimental"
 REQUIRES = ["block_rows"]
 HOOKS = ["block"]

@@ -21,7 +21,7 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
     const own = Object.values(ps.modulesById()).filter((m) => control[m.id] && control[m.id].controllable && (control[m.id].quarantine || ok(m)));
     const list = own.map((m) => {
       const held = control[m.id].quarantine, off = ps.allOff() || ps.isOff(m.id);
-      return { kind: "module", id: m.id, m, title: name(m), category: m.category || "", state: held ? "failed" : off ? "off" : "on", held };
+      return { kind: "module", id: m.id, m, title: name(m), category: m.category || "", family: m.family || "", state: held ? "failed" : off ? "off" : "on", held };
     });
     const ids = new Set(list.map((e) => e.id));
     for (const a of addons) if (!ids.has(a.id)) list.push({ kind: "addon", id: a.id, a, title: a.title, category: a.category || "", state: a.state === "installed" ? "on" : a.state === "pending" ? "installing" : a.state === "disabled" ? "off" : "available" });
@@ -61,14 +61,33 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
     return [c.inset.group({ rows: [head] }), files ? c.inset.group({ label: "Files", rows: files }) : null, rows.length ? c.inset.group({ label: "Settings", rows }) : null].filter(Boolean);
   }
 
-  /** One inset group of link rows per kind of module. */
+  /** A row for one module: its state, and a window with everything it offers. */
+  const rowOf = (e, redraw) => c.inset.link({ tone: e.state === "failed" ? "danger" : "neutral", label: e.title,
+    value: (e.state === "on" && e.kind === "module" && slotOf(e.id, true)) || VALUE[e.state],
+    onClick: () => edit(e.title, () => detail(entries().find((x) => x.id === e.id) || e, redraw)) });
+
+  /** Modules that share a family (Taste, Block, ...) are one row that opens the list of them. */
+  const familyRow = (family, members, redraw) => {
+    const on = members.filter((e) => e.state === "on").length, failed = members.some((e) => e.state === "failed");
+    return c.inset.link({ tone: failed ? "danger" : "neutral", label: family, value: `${on} of ${members.length} on`,
+      onClick: () => edit(family, () => {
+        const now = entries().filter((e) => e.family === family);
+        return [c.inset.group({ rows: now.sort((a, b) => RANK[a.state] - RANK[b.state] || a.title.localeCompare(b.title)).map((e) => rowOf(e, redraw)) })];
+      }) });
+  };
+
+  /** One inset group of link rows per kind of module; a family sits once, under the first kind that has one of its members. */
   function groups(redraw) {
-    const all = entries();
+    const all = entries(), kinds = ORDER.map(([key]) => key);
+    const families = {};
+    for (const e of all) if (e.family) (families[e.family] ||= []).push(e);
+    const real = Object.keys(families).filter((f) => families[f].length > 1);
+    const home = (f) => kinds.find((k) => families[f].some((e) => e.category === k));
     return ORDER.map(([key, label]) => {
-      const mine = all.filter((e) => e.category === key).sort((a, b) => RANK[a.state] - RANK[b.state] || a.title.localeCompare(b.title));
-      if (!mine.length) return null;
-      return c.inset.group({ label, rows: mine.map((e) => c.inset.link({ tone: e.state === "failed" ? "danger" : "neutral", label: e.title, value: (e.state === "on" && e.kind === "module" && slotOf(e.id, true)) || VALUE[e.state],
-        onClick: () => edit(e.title, () => detail(entries().find((x) => x.id === e.id) || e, redraw)) })) });
+      const mine = all.filter((e) => e.category === key && !real.includes(e.family)).sort((a, b) => RANK[a.state] - RANK[b.state] || a.title.localeCompare(b.title));
+      const fams = real.filter((f) => home(f) === key).sort();
+      if (!mine.length && !fams.length) return null;
+      return c.inset.group({ label, rows: [...fams.map((f) => familyRow(f, families[f], redraw)), ...mine.map((e) => rowOf(e, redraw))] });
     }).filter(Boolean);
   }
 

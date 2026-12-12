@@ -14,6 +14,7 @@ SIDE = "server"
 STATION = "prepare"
 MOUNT = "generation.prompt"
 CATEGORY = "conditioning"
+FAMILY = "Prompt"
 STATUS = "proven"
 REQUIRES = ["video_stream"]
 HOOKS = ["attention"]

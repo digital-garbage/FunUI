@@ -14,6 +14,7 @@ SIDE = "both"
 STATION = "sample"
 MOUNT = "generation.sampling"
 CATEGORY = "guidance"
+FAMILY = "Taste"
 STATUS = "experimental"
 REQUIRES = ["block_rows"]
 HOOKS = ["attention"]

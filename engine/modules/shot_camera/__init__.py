@@ -13,6 +13,7 @@ SIDE = "both"
 STATION = "prepare"
 MOUNT = "generation.prompt"
 CATEGORY = "conditioning"
+FAMILY = "Prompt"
 STATUS = "experimental"
 REQUIRES = ["shot_prompts"]
 SWITCH = "enabled"

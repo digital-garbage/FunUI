@@ -13,6 +13,7 @@ SIDE = "both"
 STATION = "sample"
 MOUNT = "generation.sampling"
 CATEGORY = "guidance"
+FAMILY = "Taste"
 STATUS = "experimental"
 REQUIRES = ["video_stream"]
 HOOKS = []

@@ -14,6 +14,7 @@ SIDE = "server"
 STATION = "sample"
 MOUNT = "generation.sampling"
 CATEGORY = "sampling"
+FAMILY = "Block"
 STATUS = "experimental"
 REQUIRES = ["video_stream"]
 HOOKS = ["model_call", "block", "attention", "step_after"]

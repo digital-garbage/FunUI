@@ -255,3 +255,25 @@ test("a module that brings a node shows it inside the module's window, not as a 
   assert.match(document.body.textContent, /lora_name/, "its file choice is in the module's window");
   page.node.remove(); document.body.replaceChildren();
 });
+
+test("modules of one family are one row that opens the list of them", async () => {
+  const mods = { a: { id: "a", title: "Taste slider", category: "guidance", family: "Taste", settings: {} }, b: { id: "b", title: "Taste attention", category: "guidance", family: "Taste", settings: {} },
+    c2: { id: "c2", title: "Momentum guidance", category: "guidance", settings: {} }, d: { id: "d", title: "Lone", category: "guidance", family: "Alone", settings: {} } };
+  const ps = { slots: () => [], snapshot: () => ({ slots: [] }), ensureLoaded: async () => {}, subscribe: () => () => {}, restore: async () => ({ refused: [] }),
+    loading: () => false, loadError: () => null, saveNotes: () => [], incomplete: () => [], refused: () => [], queueable: () => true, removedIds: () => [], offered: () => [],
+    modulesById: () => mods, control: () => ({ a: { controllable: true }, b: { controllable: true }, c2: { controllable: true }, d: { controllable: true } }), usefulness: () => () => true,
+    isOff: (id) => id === "b", allOff: () => false, currentValues: () => ({}), setOff: async () => {}, setAllOff: async () => {}, refreshControl: async () => {} };
+  const page = models({ dom: createDom(), pipeline: ps, api: { describeNodes: async () => ({ nodes: {} }) } })();
+  document.body.append(page.node);
+  await new Promise((r) => setTimeout(r, 5));
+  const labels = () => [...page.node.querySelectorAll(".cx-link .cx-link-label")].map((n) => n.textContent);
+  assert.ok(labels().includes("Taste") && !labels().includes("Taste slider"), `the two Taste modules are one row: ${labels()}`);
+  assert.ok(labels().includes("Lone"), "a family of one stays a plain row");
+  const row = [...page.node.querySelectorAll(".cx-link")].find((b) => /^Taste/.test(b.textContent));
+  assert.match(row.textContent, /1 of 2 on/);
+  row.click();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.match(document.body.textContent, /Taste slider/);
+  assert.match(document.body.textContent, /Taste attention/);
+  page.node.remove(); document.body.replaceChildren();
+});

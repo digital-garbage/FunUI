@@ -14,6 +14,7 @@ SIDE = "server"
 STATION = "prepare"
 MOUNT = "settings.general"
 CATEGORY = "conditioning"
+FAMILY = "Prompt"
 STATUS = "experimental"
 REQUIRES = ["video_stream"]
 HOOKS = []
