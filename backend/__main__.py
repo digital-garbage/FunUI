@@ -145,6 +145,15 @@ def control(a, argv) -> int:
     _hold_port(a.host, a.port)
     sup.run()
     sup.kill()
+    if sup.renew:
+        logging.info("Starting again on the new code.")
+        if a.parent_pid:
+            os._exit(RESTART_CODE)                 # the client that started us starts a fresh one
+        if os.name == "nt":
+            import subprocess
+            subprocess.Popen([sys.executable, "-m", "backend", *(sys.argv[1:] if argv is None else argv)], cwd=os.getcwd())
+            os._exit(0)
+        os.execv(sys.executable, [sys.executable, "-m", "backend", *(sys.argv[1:] if argv is None else argv)])
     return 0
 
 
