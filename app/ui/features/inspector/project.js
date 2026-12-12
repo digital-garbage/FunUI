@@ -44,7 +44,7 @@ function splitPreview(p, api) {
     out.set([c.hint.default({ text: "Working…" })]);
     try {
       const open = p.project, roots = open.scenes.filter((s) => !s.excluded && !(s.cut_offset_frames > 0) && !(s.source && s.source.type === "video"));
-      const lines = await Promise.all(roots.map(async (s, i) => ({ n: open.scenes.indexOf(s) + 1, text: (await api.expandPrompt({ text: s.text || "", anchor: anchorOf(s, open), postfix: open.postfix, postfix_enabled: open.postfix_enabled, variables: open.variables })).text })));
+      const lines = await Promise.all(roots.map(async (s, i) => ({ n: open.scenes.indexOf(s) + 1, text: (await api.expandPrompt({ text: s.text || "", anchor: anchorOf(s, open), postfix: open.postfix, postfix_enabled: open.postfix_enabled, variables: open.variables, shot_numbers: (((p.project || {}).editor_settings || {}).shot_numbers === true) })).text })));
       out.set(lines.length ? lines.map((l) => c.field.default({ label: `S${l.n}`, control: c.text.sm({ text: l.text || "(empty)" }) })) : [c.hint.default({ text: "No scenes to preview." })]);
     } catch (err) { out.set([c.hint.default({ text: `Could not build the preview: ${err.message}` })]); }
   };
@@ -124,6 +124,7 @@ export function projectRows(p, slots, api, app = {}) {
     fold("project-prompt", "Prompt", [c.field.default({ label: "Anchor", hint: "Put in front of every scene's prompt.", control: c.textarea.md({ label: "Anchor", value: p.anchor, rows: 2, onInput: (v) => p.setAnchor(v) }) }),
       c.field.default({ label: "Negative prompt", hint: "What to steer away from. A model that ignores negative prompts (MiniMax H3) uses it only with Shadow negative or Negative erase on.", control: c.textarea.md({ label: "Negative prompt", value: p.negative, rows: 2, onInput: (v) => p.setNegative(v) }) }),
       c.toggle.default({ label: "Postfix", hint: "Appended to every scene (a style or quality tag, say).", checked: open.postfix_enabled !== false, onChange: (v) => p.setField("postfix_enabled", v) }),
+      c.toggle.default({ label: "Number shots", hint: "Write sh on its own between shots, such as \"MPOV sh WALKIN sh GREET\": each sh becomes the next [Shot 1], [Shot 2] and so on when the prompt is sent.", checked: (((p.project || {}).editor_settings || {}).shot_numbers === true), onChange: (v) => p.setPref && p.setPref("shot_numbers", v) }),
       c.textarea.md({ label: "Postfix", value: p.postfix, rows: 2, disabled: open.postfix_enabled === false, onInput: (v) => p.setPostfix(v) })], [p.anchor, p.negative, p.postfix].filter(Boolean).length ? "set" : "empty", true),
     fold("project-export", "Final render size", [c.field.default({ label: "Final render size", hint: "The size of the exported video: the first clip's, the project's, or any rendered clip's own.", control: c.select.md({ label: "Final render size", options: sizes(open), value: open.export_size_from || "",
       onChange: (v) => p.setField("export_size_from", v) }) })]),

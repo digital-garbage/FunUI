@@ -9,6 +9,15 @@ export const timecode = (sec, fps) => { const s = Math.max(0, sec), w = Math.flo
 
 export { isPicture };
 
+/** Where a swapped-in longer file should resume: the old position, and whether it was playing. A viewer that had played to the end of the
+ *  shorter file carries on into the new part, so a chunk is never shown twice. */
+export function resumeAt(video) {
+  if (!video) return { time: 0, playing: false };
+  const time = video.currentTime || 0;
+  const atEnd = video.ended || (Number.isFinite(video.duration) && video.duration > 0 && time >= video.duration - 0.1);
+  return { time, playing: atEnd || !video.paused };
+}
+
 /** Where a clip's picture comes from: {url, from} (`from` = seconds into the file), or null when there is none yet.
  *  A generated clip is played from the server's own trimmed copy, never the raw render: ComfyUI's saver writes the index at
  *  the END of the file, which a browser cannot seek in (a deep seek stalls or blacks the monitor). */
@@ -40,8 +49,8 @@ export default {
     const p = app.project, head = app.playhead, sel = app.selection;
     const viewer = c.viewer.media({ kind: "video", empty: "", controls: false, loop: false });
     const empty = c.emptyState.default({ icon: "clapper", title: "No render yet", hint: "Use Generate in the timeline header" });
-    const scrub = c.slider.sm({ label: "Playback position", min: 0, max: 1, step: 0.01, onChange: (v) => head.set(v) });
-    const stop = c.iconButton.sm({ icon: "stop", label: "Stop", onClick: () => { pause(); head.set(0); } });
+    const scrub = c.slider.sm({ label: "Playback position", min: 0, max: 1, step: 0.01, onChange: (v) => { if (live) { const lv = video(); if (lv) lv.currentTime = v; } else head.set(v); } });
+    const stop = c.iconButton.sm({ icon: "stop", label: "Stop", onClick: () => { pause(); if (live) { const lv = video(); if (lv) lv.currentTime = 0; liveTick(); } else head.set(0); } });
     const play = c.iconButton.sm({ icon: "play", label: "Play", onClick: () => (playing ? pause() : start()) });
     const time = c.text.sm({ text: timecode(0, 25) });
     const frame = c.button.sm({ icon: "pin", label: "Save frame", tone: "ghost", disabled: true, onClick: saveFrame });
@@ -61,6 +70,7 @@ export default {
       anchor, frame] }).node);
 
     let playing = false, shown = null, seg = null, from = 0, quiet = false;
+    let live = null;          // a streaming run's growing video, shown here with this monitor's own transport while the run goes on
     const open = () => p.project;
     const video = () => (viewer.element && viewer.element.tagName === "VIDEO" ? viewer.element : null);          // null while a picture is on screen
     const segAt = (t) => (open() ? segmentAt(open(), t) : null);
@@ -87,6 +97,7 @@ export default {
       if (at >= seg.start + seg.dur - 0.02) head.set(seg.start + seg.dur);     // this clip is done: the next one takes over
     }
     function sync() {
+      if (live) return liveTick();
       seg = segAt(head.at);
       show(seg);
       head.playing = playing;
@@ -109,14 +120,15 @@ export default {
     }
     // Gaps and clips with no picture have nothing to play, so the clock itself walks the playhead through them.
     const walk = setInterval(() => {
+      if (live) return liveTick();
       if (!playing) return;
       const v = video();
       if (seg && v && !v.paused) onTime(v);                        // timeupdate is too slow to catch a short clip's end
       else head.set(head.at + 0.04);
       if (head.at >= total()) { head.set(Math.min(head.at, total())); pause(); }       // back on the end first: past it there is no clip, and the picture would drop and reload
     }, 40);
-    function start() { if (!total()) return; if (head.at >= total() - 0.02) head.set(0); playing = true; sync(); }
-    function pause() { playing = false; sync(); }
+    function start() { if (live) { playing = true; const lv = video(); if (lv) lv.play().catch(() => {}); return liveTick(); } if (!total()) return; if (head.at >= total() - 0.02) head.set(0); playing = true; sync(); }
+    function pause() { playing = false; if (live) { const lv = video(); if (lv) lv.pause(); return liveTick(); } sync(); }
     async function saveFrame() {
       const blob = await viewer.captureFrame();
       if (!blob) return c.toast.warn({ text: "No frame to save yet." });
@@ -137,6 +149,42 @@ export default {
     };
     sync();
     app.monitor.look = (look) => viewer.setLook(look);          // the effects feature draws on the picture through this
+    // The growing video of a streaming run: { url, n, frames, total } each time it got longer, null when the run is over. A longer file takes
+    // the place of the shorter one where the viewer was, playing on if it was playing.
+    function liveTick() {
+      const v = video();
+      const t = v ? v.currentTime || 0 : 0, d = v && Number.isFinite(v.duration) ? v.duration : 0;
+      if (v) playing = !v.paused;
+      scrub.setMax(d || 1);
+      scrub.setValue(t);
+      time.setText(`${timecode(t, open() && open().frame_rate)} · live, ${live.frames} of ${live.total} frames`);
+      play.setIcon(playing ? "pause" : "play"); play.node.title = playing ? "Pause" : "Play";
+    }
+    app.monitor.live = (next) => {
+      if (!next) {
+        if (!live) return;
+        live = null; playing = false;
+        viewer.setSource(null); shown = ""; sync();
+        return;
+      }
+      const first = !live;
+      const keep = first ? { time: 0, playing: true } : resumeAt(video());
+      live = next;
+      shown = "live";
+      viewer.node.hidden = false; empty.node.hidden = true; frame.setDisabled(false);
+      viewer.setSource(next.url, "video");
+      const el = video();
+      if (!el) return;
+      const place = () => { try { if (keep.time && Math.abs(el.currentTime - keep.time) > 0.25) el.currentTime = keep.time; } catch { /* not seekable yet */ } };
+      const reveal = () => { el.style.visibility = ""; };
+      if (keep.time) el.style.visibility = "hidden";             // the new file starts at its first frame: shown once it is where the viewer was
+      el.addEventListener("loadedmetadata", () => { if (live !== next) return; place(); if (keep.playing) el.play().catch(() => {}); liveTick(); }, { once: true });
+      el.addEventListener("canplay", place, { once: true });
+      el.addEventListener("seeked", reveal, { once: true });
+      setTimeout(reveal, 1500);                                    // never left hidden if the seek event does not come
+      for (const ev of ["timeupdate", "play", "pause", "ended"]) el.addEventListener(ev, () => { if (live) liveTick(); });
+      liveTick();
+    };
     const off = [head.on(sync), app.on((what) => {
       if (what === "select") onSelect();
       else if (what === "play.toggle") (playing ? pause() : start());
@@ -146,6 +194,6 @@ export default {
       else if (what === "open") { pause(); head.set(0); }          // another project: nothing carries over
       else sync();
     })];
-    return () => { clearInterval(walk); off.forEach((f) => f()); delete app.monitor.look; viewer.destroy(); };
+    return () => { clearInterval(walk); off.forEach((f) => f()); delete app.monitor.look; delete app.monitor.live; viewer.destroy(); };
   },
 };

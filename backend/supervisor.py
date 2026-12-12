@@ -159,10 +159,10 @@ class Supervisor:
             await asyncio.to_thread(reap_llama)        # a worker that left (crashed, ended, restarting) leaves no llama-server holding the card
             if self.exiting or code == 0:
                 break
-            if code_mark() != self.code:
+            if code == RESTART_CODE or code_mark() != self.code:
                 # An update moved the code. The worker would start on it, but this process (the port, the direct door, the log) would
                 # keep the old code until the machine restarts, so it starts again whole.
-                log.info("The server's code changed: the control process starts again on the new code.")
+                log.info("The server restarts whole: the control process starts again too.")
                 self.renew = True
                 break
             now = time.monotonic()
@@ -403,6 +403,7 @@ class Supervisor:
         r.add_get("/api/health", self.health)
         r.add_get("/api/log", self.log_page)
         r.add_get("/api/direct", self.direct_info)
+        r.add_get("/api/control", lambda request: web.json_response({"restarts_whole": True}))   # a worker asks before it restarts
         for action in ("restart", "update", "stop"):
             r.add_post(f"/api/{action}", self.control)
         r.add_route("*", "/{tail:.*}", self.proxy)

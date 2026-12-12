@@ -222,10 +222,11 @@ def test_a_soft_stop_keeps_the_finished_chunks_and_a_hard_stop_keeps_nothing(mon
         monkeypatch.setattr(Fake, "denoise", real)
 
 
-def test_timed_prompts_reach_the_chunks_that_start_after_them(monkeypatch):
+def test_timed_prompts_reach_the_chunk_start_nearest_to_them(monkeypatch):
+    """Chunks start every 0.68 s here (0, 0.68, 1.36, 2.04, 2.72): 0.8 s goes to the one at 0.68, 1.5 s to the one at 1.36."""
     Ctx, pushed, saved = setup(monkeypatch, extra={"streaming": {"history": 2, "anchor": True, "every": 1, "timed": [(0.8, "later"), (1.5, "last")]}})
     server.run(manifest(85), Ctx())
-    assert [s["cond"] for s in Fake.seen] == ["enc:p", "enc:p", "enc:later", "enc:last", "enc:last"], Fake.seen
+    assert [s["cond"] for s in Fake.seen] == ["enc:p", "enc:later", "enc:last", "enc:last", "enc:last"], Fake.seen
     assert [n for k, n in saved if k == "note" and "the prompt is" in n] == ["Streaming: from 0.8 s the prompt is: later", "Streaming: from 1.5 s the prompt is: last"]
 
 
@@ -253,7 +254,7 @@ def test_continue_wording_leads_every_chunk_after_the_first(monkeypatch):
     Ctx, pushed, saved = setup(monkeypatch, extra={"streaming": {"history": 2, "anchor": True, "every": 1, "continue_wording": True, "timed": [(1.5, "last")]}})
     server.run(manifest(85), Ctx())
     lead = stream.CONTINUES
-    assert [s["cond"] for s in Fake.seen] == ["enc:p", "enc:" + lead + "p", "enc:" + lead + "p", "enc:" + lead + "last", "enc:" + lead + "last"]
+    assert [s["cond"] for s in Fake.seen] == ["enc:p", "enc:" + lead + "p", "enc:" + lead + "last", "enc:" + lead + "last", "enc:" + lead + "last"]
 
 
 def test_the_growing_video_decodes_each_chunks_sound_once_with_the_chunk_before_as_context():
@@ -420,3 +421,10 @@ def test_chunks_made_faster_than_they_encode_wait_instead_of_piling_up_in_memory
     finally:
         gate.set()
         video.close()
+
+
+def test_a_timed_prompt_no_chunk_reaches_is_said(monkeypatch):
+    Ctx, pushed, saved = setup(monkeypatch, extra={"streaming": {"history": 2, "anchor": True, "every": 1, "timed": [(1.5, "b"), (1.6, "c"), (60.0, "never")]}})
+    server.run(manifest(85), Ctx())
+    said = [n for k, n in saved if k == "note" and "was not used" in n]
+    assert len(said) == 2 and "1.5 s" in said[0] and "60 s" in said[1], said

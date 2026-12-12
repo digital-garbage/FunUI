@@ -178,12 +178,14 @@ def run(env: Env) -> dict:
     if mix is not None:
         cache = None
     timed = list(cfg.get("timed") or [])
-    conds = {}
+    conds, used = {}, set()
 
     lead = bool(cfg.get("continue_wording", False)) and env.encode is not None and mix is None      # Mix Forcing reads one plain prompt per chunk
 
     def cond_of(i):
-        k = prompt_at(timed, i * cf / env.fps)
+        k = prompt_at(timed, (i + 0.5) * cf / env.fps)          # the prompt ruling at the chunk's middle: a change takes the nearest chunk start
+        if k >= 0:
+            used.add(k)
         key = (k, lead and i > 0)
         if key not in conds:
             if env.encode is None or (k < 0 and not key[1]):
@@ -334,6 +336,10 @@ def run(env: Env) -> dict:
                                   f"sound {phase['sound'] / k:.1f} s, sending the longer video {phase['send'] / max(pushed, 1):.1f} s a time"
                                   + (f"; moving model parts on and off the card took {moves:.1f} s in all" if moves >= 0.5 else ""))
         ctx.note("Streaming", f"{len(done)} chunks, {video.frames} frames, the longer video was sent {pushed} time(s) while it grew")
+        for k, (start, text) in enumerate(timed):
+            if k not in used:
+                ctx.note("Streaming", f"the timed prompt at {start:g} s was not used: chunks change the prompt only at their start, every "
+                                      f"{cf / env.fps:.1f} s, and none came close enough to {start:g} s ({text[:60]})")
         if hasattr(ctx, "partial"):
             _push(ctx, video, heard, rate, n * cf, S, sent_parts, wait=True)      # what is left unsent, and every part before it is out
             return {"video_parts": list(sent_parts)}                  # the app joins the parts on its own computer: nothing is decoded or joined here

@@ -147,14 +147,58 @@ def control(a, argv) -> int:
     sup.kill()
     if sup.renew:
         logging.info("Starting again on the new code.")
-        if a.parent_pid:
-            os._exit(RESTART_CODE)                 # the client that started us starts a fresh one
         if os.name == "nt":
+            if a.parent_pid:
+                os._exit(RESTART_CODE)             # the client that started us starts a fresh one
             import subprocess
             subprocess.Popen([sys.executable, "-m", "backend", *(sys.argv[1:] if argv is None else argv)], cwd=os.getcwd())
             os._exit(0)
         os.execv(sys.executable, [sys.executable, "-m", "backend", *(sys.argv[1:] if argv is None else argv)])
     return 0
+
+
+def _old_control(public_port: int) -> bool:
+    """Whether the control process in front of this worker is from before it learned to restart itself whole."""
+    import urllib.error
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{public_port}/api/control", timeout=3) as r:
+            return r.status != 200
+    except urllib.error.HTTPError:
+        return True                                # the worker answered for it: the control process has no such page
+    except (TimeoutError, OSError) as exc:
+        # An older control process passes the question on to this worker, which is busy restarting and never answers.
+        reason = getattr(exc, "reason", exc)
+        return isinstance(reason, TimeoutError) or "timed out" in str(reason)
+
+
+def _replace_control(pid: int) -> None:
+    """Restart an older control process with its own command line, folder and environment: a small helper waits until it has
+    gone, then starts it again on the code as it is now. Linux only (it reads /proc); a control process a client started is left
+    to that client."""
+    import signal
+    import subprocess
+    try:
+        cmd = [x.decode() for x in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0") if x]
+        cwd = os.readlink(f"/proc/{pid}/cwd")
+        env = dict(x.decode(errors="replace").split("=", 1) for x in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0") if b"=" in x)
+    except OSError:
+        return
+    if not cmd or "--worker" in cmd or "--parent-pid" in cmd:
+        return
+    waiter = ("import os,sys,time\n"
+              "pid=int(sys.argv[1])\n"
+              "for _ in range(600):\n"
+              "    if not os.path.exists(f'/proc/{pid}'): break\n"
+              "    time.sleep(0.2)\n"
+              "os.execvpe(sys.argv[2], sys.argv[2:], os.environ)\n")
+    try:
+        subprocess.Popen([sys.executable, "-c", waiter, str(pid), *cmd], cwd=cwd, env=env, start_new_session=True,
+                         stdin=subprocess.DEVNULL)
+        logging.info("Restarting the control process too (process %s).", pid)
+        os.kill(pid, signal.SIGTERM)
+    except OSError as exc:
+        logging.warning("Could not restart the control process: %s", exc)
 
 
 def _hold_port(host: str, port: int) -> None:
@@ -207,7 +251,9 @@ def main(argv=None):
         logging.info("Restarting.")
         stop_children()
         if a.parent_pid:
-            os._exit(RESTART_CODE)                 # the client that started us starts a fresh server
+            if a.public_port and _old_control(a.public_port):
+                _replace_control(a.parent_pid)    # an older control process would start only this worker again, on its old self
+            os._exit(RESTART_CODE)                 # the control process (or the client) that started us starts a fresh server
         if os.name == "nt":                        # Windows has no exec: start the new one, then leave
             import subprocess
             subprocess.Popen([sys.executable, "-m", "backend", *original], cwd=os.getcwd())

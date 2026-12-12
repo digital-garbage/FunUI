@@ -169,7 +169,7 @@ class Runs:
         if ended:
             _log_notes(job.get("notes") or [])
         if job.get("state") in LIVE and job.get("partial"):
-            changed = self._fetch_live(job_id, job["partial"]) or changed
+            self._fetch_live_later(job_id, job["partial"])         # in the background: the progress shown never waits for a download
         if job.get("state") not in LIVE and self.jobs[job_id].get("live") and job.get("state") != "done":
             self._drop_live(job_id)
             changed = True
@@ -186,6 +186,41 @@ class Runs:
                 logging.getLogger(__name__).warning("could not keep run %s for ratings: %s", job_id, exc)
         if changed:
             self._say(job_id)
+
+    def _fetch_live_later(self, job_id: str, partial: dict) -> None:
+        """One live download at a time per run, on its own thread; a newer version asked for meanwhile is fetched next."""
+        with self.lock:
+            entry = self.jobs.get(job_id)
+            if entry is None:
+                return
+            entry["live_want"] = partial
+            if entry.get("live_thread") is not None and entry["live_thread"].is_alive():
+                return
+
+            def run():
+                while True:
+                    with self.lock:
+                        e = self.jobs.get(job_id)
+                        want = e.pop("live_want", None) if e else None
+                    if want is None:
+                        return
+                    try:
+                        if self._fetch_live(job_id, want):
+                            self._say(job_id)
+                    except Exception:  # noqa: BLE001 -- a preview that fails is tried again on the next beat
+                        import logging
+                        logging.getLogger(__name__).exception("Run %s: the live preview could not be fetched", job_id)
+            entry["live_thread"] = threading.Thread(target=run, daemon=True, name="funui-live")
+            entry["live_thread"].start()
+
+    def _wait_live(self, job_id: str) -> None:
+        """The finished video reuses the parts the preview brought: a preview download still going is let finish first."""
+        with self.lock:
+            entry = self.jobs.get(job_id) or {}
+            entry.pop("live_want", None)
+            thread = entry.get("live_thread")
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(600)
 
     def _fetch_live(self, job_id: str, partial: dict) -> bool:
         """The longer version of a video the run is still making, copied over the shorter one on this computer.
@@ -230,6 +265,7 @@ class Runs:
                 got = piece.with_suffix(".mov.part")
                 session.conn.download(sha, got)
                 got.replace(piece)
+                self._count_transfer(job_id, session)
             have.append(piece)
         for stale in self.cache.glob(f"{job_id}-part-*.mov"):
             if stale not in have:
@@ -239,6 +275,36 @@ class Runs:
         except video_pipe.ClipError as exc:
             raise ValueError(str(exc)) from None
         tmp.replace(path)
+
+    def _count_transfer(self, job_id: str, session) -> None:
+        """Adds one part's download to the run's total, for the Transfer line once the video is whole."""
+        took = getattr(session.conn, "last_download", None)
+        if not took:
+            return
+        with self.lock:
+            entry = self.jobs.get(job_id)
+            if entry is None:
+                return
+            t = entry.setdefault("transfer", {"bytes": 0, "seconds": 0.0, "parts": 0, "wait": 0.0, "routes": set()})
+            t["bytes"] += took.get("bytes", 0)
+            t["seconds"] += took.get("seconds", 0.0)
+            t["parts"] += 1
+            t["wait"] += took.get("wait_avg", 0.0)
+            t["routes"].update(took.get("routes", []))
+
+    def _say_transfer(self, job_id: str) -> None:
+        with self.lock:
+            t = (self.jobs.get(job_id) or {}).pop("transfer", None)
+        if not t or t["seconds"] <= 0:
+            return
+        session = self.session_of()
+        mb = t["bytes"] / 1e6
+        routes = sorted(t["routes"])
+        how = " and ".join(("the direct port " + r) if ":" in r else r for r in routes) or "the main connection"
+        why = "" if any(":" in r for r in routes) or not getattr(session, "direct_why", "") else f" (not the direct port: {session.direct_why})"
+        _log_notes([f"Transfer: the streamed video came to this computer in {t['parts']} parts as they were made: {mb:.1f} MB in "
+                    f"{t['seconds']:.1f} s of downloading ({mb / t['seconds']:.1f} MB/s), the backend took {t['wait'] / t['parts']:.1f} s on "
+                    f"average to start each part; over {how}{why}"])
 
     def _drop_live(self, job_id: str, keep_parts: bool = False) -> None:
         with self.lock:
@@ -260,7 +326,9 @@ class Runs:
                     if session is None:
                         raise RuntimeError("the backend went away before the result came back")
                     path = self.cache / name
+                    self._wait_live(job_id)
                     self._join_parts(session, job_id, list(shas), path, path.with_suffix(".mp4.part"))
+                    self._say_transfer(job_id)
                 except (OSError, RuntimeError, ServerError, ValueError) as exc:
                     if self._line_down(exc, job_id):
                         return
