@@ -34,15 +34,15 @@
 /* a run of rows (and switches) is one card */
 :is(.cx-settings-content, .cx-modal-body) .cx-stack > :is(.cx-settings-row, .cx-toggle-row) {
   background-color: var(--card-fill); border: 0; border-radius: var(--r-5);
-  padding: var(--sp-5) var(--sp-7); min-block-size: var(--sp-11); display: flex; align-items: center;
+  padding: var(--sp-3) var(--sp-8); min-block-size: calc(var(--ctl-h-xl) + var(--sp-6)); box-sizing: border-box; display: flex; align-items: center;
 }
 :is(.cx-settings-content, .cx-modal-body) .cx-stack > .cx-toggle-row > label { inline-size: 100%; display: flex; }
 :is(.cx-settings-content, .cx-modal-body) .cx-stack > :is(.cx-settings-row, .cx-toggle-row):has(+ :is(.cx-settings-row, .cx-toggle-row)) { border-end-start-radius: 0; border-end-end-radius: 0; }
 :is(.cx-settings-content, .cx-modal-body) .cx-stack > :is(.cx-settings-row, .cx-toggle-row) + :is(.cx-settings-row, .cx-toggle-row) {
   border-start-start-radius: 0; border-start-end-radius: 0;
   margin-block-start: calc(-1 * var(--cx-gap, var(--sp-4)));
-  background-image: linear-gradient(var(--line), var(--line)); background-repeat: no-repeat;
-  background-size: calc(100% - 2 * var(--sp-7)) 1px; background-position: center top;
+  background-image: linear-gradient(var(--seam), var(--seam)); background-repeat: no-repeat;
+  background-size: calc(100% - 2 * var(--sp-8)) 1px; background-position: center top;
 }
 .cx-settings-content .cx-settings-label { font-size: var(--fs-4); line-height: var(--lh-4); }
 .cx-settings-content .cx-settings-text .cx-hint, .cx-settings-content .cx-settings-text > :not(:first-child) { color: var(--muted); }
