@@ -51,10 +51,21 @@ export default {
       if (!list.length || !p || !p.project) return [];
       const fresh = p.pref("random_seed", true) !== false, last = app.lastRun && app.lastRun.seed;
       const keep = () => { p.setPref("random_seed", false); Promise.all(list.map((x) => setter(x)(last))).then(draw); };
+      // A new fixed seed: a random number inside what the seed input accepts, kept from now on so the clip can be repeated.
+      const randomize = () => {
+        p.setPref("random_seed", false);
+        const w = ((specs[list[0].slot.node] || {}).widgets || []).find((y) => y.name === list[0].role.input) || {};
+        const lo = Number.isFinite(w.min) ? w.min : 0, hi = Math.min(Number.isFinite(w.max) ? w.max : 2 ** 31 - 1, Number.MAX_SAFE_INTEGER);
+        const seed = lo + Math.floor(Math.random() * (hi - lo + 1));          // one number for every seed input
+        Promise.all(list.map((x) => setter(x)(seed))).then(draw);
+      };
+      const tools = c.toolbar.default({ items: [
+        ...(Number.isInteger(last) ? [c.button.sm({ label: "Use last seed", tone: "ghost", title: `Use ${last} from now on`, onClick: keep })] : []),
+        c.button.sm({ label: "Randomize", tone: "ghost", title: "Pick a new random seed and keep it, so the clip can be repeated", onClick: randomize })] });
       return [c.toggle.default({ label: "New seed every Generate", hint: fresh ? "Each Generate picks a random seed; the Seed below is not used." : "Every Generate uses the Seed below: same settings, same clip. Takes ×N still use fresh seeds.",
         checked: fresh, onChange: (v) => { p.setPref("random_seed", v); draw(); } }),
         ...(fresh ? [] : list.map(inputRow)),
-        ...(Number.isInteger(last) ? [c.settingsRow.default({ label: "Last seed used", hint: "The seed of the last clip generated.", control: c.button.sm({ label: `Keep ${last}`, tone: "ghost", title: "Use this seed from now on", onClick: keep }) })] : [])];
+        c.settingsRow.default({ label: Number.isInteger(last) ? "Last seed used" : "Seed", hint: Number.isInteger(last) ? `The seed of the last clip generated: ${last}.` : "", control: tools })];
     };
     const button = c.button.sm({ icon: "gauge", label: "Sampler", tone: "neutral", title: "Steps, sampler, scheduler and sampling settings: one click, no modal.", onClick: () => (pop ? pop.close() : open()) });
     button.node.hidden = true;
