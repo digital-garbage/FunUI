@@ -97,7 +97,7 @@ export const models = (app) => function mount() {
   const structure = (slot) => {
     const here = slot.group || "Other";
     const bypass = c.toggle.default({ label: "Bypass", hint: "Skip this node for the run: what it feeds reads what fed it. Its settings stay, switch it back on any time.", checked: Boolean(slot.bypassed), onChange: async (v) => { await ps.setBypass(slot.id, v); draw(); } });
-    return c.region.stack({ gap: "sm", children: [bypass, c.field.default({ label: "Group", hint: "Which tab this node sits under. Any node can live in any group.", control: c.toolbar.default({
+    return [bypass, c.field.default({ label: "Group", hint: "Which tab this node sits under. Any node can live in any group.", control: c.toolbar.default({
       items: [c.select.md({ label: "Group", value: here, options: [...groups().map((g) => ({ value: g, label: g })), { value: NEW_GROUP, label: "New group…" }], onChange: async (v) => {
         let name = v;
         if (v === NEW_GROUP) { name = ((await c.modal.prompt({ title: "New group", label: "Name", confirmLabel: "Create" }).result) || "").trim(); if (!name) return draw(); }
@@ -110,7 +110,7 @@ export const models = (app) => function mount() {
         if (await confirm("Swap node", `Swap ${label(slot)} for ${cls}? Everything set on this node (files, values, connections into it) is cleared, and the new node starts empty.${driven.length ? ` The main window drives this node's ${driven.join(", ")}: those controls keep working only for inputs the new node also has, by the same name.` : ""}`, "danger")) structural({ action: "replace", slot: slot.id, node: cls });
       } }), c.button.sm({ label: "Remove", tone: "danger", title: "Take this node out; what it fed is rewired to what fed it, when that is unambiguous.", onClick: async () => {
         if (await confirm("Remove node", `Remove ${label(slot)} from the pipeline?`, "danger")) structural({ action: "remove", slot: slot.id });
-      } })] }) })] });
+      } })] }) })];
   };
 
   // A part the backend does not have: said plainly. FunUI runs only its own modules.
@@ -157,7 +157,7 @@ export const models = (app) => function mount() {
     if (spec === undefined) return [c.hint.default({ text: "Loading…" })];
     const head = c.header.sm({ text: label(slot) });
     if (spec === null && (ps.skipped && ps.skipped() || {})[slot.id]) return [head, c.banner.warn({ text: `${slot.node} is skipped because it is not available, so the run goes without it. The Log says why.` })];
-    if (spec === null) return [head, ...(slot.station ? [] : [structure(slot)]), c.banner.warn({ text: `${slot.node} is not installed — this slot can't be edited or run. Install the pack that provides it, swap it for another node, or remove it.` }), installRow(slot.node)];
+    if (spec === null) return [head, ...(slot.station ? [] : structure(slot)), c.banner.warn({ text: `${slot.node} is not installed — this slot can't be edited or run. Install the pack that provides it, swap it for another node, or remove it.` }), installRow(slot.node)];
     const sockets = (spec.sockets || []).filter((w) => showing(w, slot, spec)).map((s) => c.field.default({ label: s.name, hint: s.required ? `${s.type} · needed` : s.type, control: wiring(slot, s.name, s.type, slot.inputs && slot.inputs[s.name], "Not connected") }));
     // A field that belongs to a module (the stage a LoRA works in belongs to Two stages) is not drawn while that module is absent or switched off.
     // A field only some models have (SLA is H3's) is not drawn for a model known to lack the trait, nor are the fields that hang off it.
@@ -173,7 +173,7 @@ export const models = (app) => function mount() {
       const under = w.name === "veda_predictor" ? [vedaRow()] : [];          // the download goes right under the file it fills
       return canTake ? [row, ...under, c.field.default({ label: "↳ or take it from", hint: "Another node's output can drive this value; one Primitive can drive several inputs.", control: wiring(slot, w.name, w.type, null, "A value (typed here)") })] : [row, ...under];
     });
-    return [head, ...(slot.station ? [] : [structure(slot)]), ...sockets, ...rows, ...(!rows.length && !sockets.length ? [c.hint.default({ text: "Nothing to configure on this node." })] : [])];
+    return [head, ...(slot.station ? [] : structure(slot)), ...sockets, ...rows, ...(!rows.length && !sockets.length ? [c.hint.default({ text: "Nothing to configure on this node." })] : [])];
   };
 
   // One node as a card: what it is, the one or two values that matter, and whether it needs attention.
@@ -211,7 +211,7 @@ export const models = (app) => function mount() {
   let editor = null;
   const openEditor = (title, build) => {
     const stack = c.region.stack({ gap: "md" });
-    const win = c.modal.generic({ title, size: "md", body: stack, onClose: () => { editor = null; } });
+    const win = c.modal.generic({ title, size: "md", sheet: true, body: stack, onClose: () => { editor = null; } });
     win.setFooter({ actions: [c.button.sm({ label: "Done", tone: "primary", onClick: () => win.close("done") })] });
     editor = { build, stack, win };
     stack.node.addEventListener("focusout", () => setTimeout(() => { if (editor && !typing()) draw(); }));

@@ -10,7 +10,7 @@
 }
 .cx-inset-rows > :is(.cx-settings-row, .cx-toggle-row) { padding-block: var(--sp-5); border-bottom: var(--bw) solid var(--line); }
 .cx-inset-rows > :is(.cx-settings-row, .cx-toggle-row):last-child { border-bottom: 0; }
-.cx-inset-rows > :not(.cx-settings-row, .cx-toggle-row) { padding: var(--sp-4) var(--sp-6); }       /* fields, hints and buttons that are not settings rows keep their distance from the seam and the edge */
+.cx-inset-rows > :not(.cx-settings-row, .cx-toggle-row) { padding: var(--sp-4) 0; }       /* fields, hints and buttons that are not settings rows keep their distance from the seam and the edge */
 .cx-inset-rows .cx-settings-text .cx-hint { color: var(--muted); font-size: var(--fs-5); line-height: var(--lh-5); }
 .cx-inset-foot { padding-inline: var(--sp-2); color: var(--muted); }
 

@@ -33,12 +33,12 @@ function nodeOf(control, where) {
  */
 function open({
   title, subtitle, size = "md", body, actions = [], onClose,
-  closeOnOutside = true, closeOnEsc = true, stacked = false, describedBy, centered = false, origin,
+  closeOnOutside = true, closeOnEsc = true, stacked = false, describedBy, centered = false, origin, sheet = false,
 } = {}) {
   const titleId = uid("modal-title");
 
   const card = el("div", {
-    cls: ["cx-modal", `cx-modal-${size}`, stacked ? "cx-modal-stacked" : null, centered ? "cx-modal-centered" : null],
+    cls: ["cx-modal", `cx-modal-${size}`, stacked ? "cx-modal-stacked" : null, sheet ? "cx-modal-sheet" : null, centered ? "cx-modal-centered" : null],
     attrs: { role: "dialog", "aria-modal": "true", tabindex: "-1", "aria-labelledby": titleId,
              "aria-describedby": describedBy },
   });
@@ -55,7 +55,7 @@ function open({
       el("h2", { cls: "cx-modal-title", text: title, attrs: { id: titleId } }),
       subtitle ? el("p", { cls: "cx-hint", text: subtitle }) : null,
     ].filter(Boolean) }),
-    closeOnEsc ? close : null,       // a card that must not be dismissed has no way out but its own work
+    closeOnEsc && !sheet ? close : null,       // a sheet is closed by its own Done button, Escape or a click outside; a card that must not be dismissed has no way out but its own work
   ].filter(Boolean) }));
 
   const content = el("div", { cls: "cx-modal-body", children: nodeOf(body, "modal") });
