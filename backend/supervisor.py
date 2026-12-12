@@ -92,6 +92,7 @@ class Supervisor:
         self.doors = direct_doors()           # forwarded ports the direct download door may take
         self.direct = ""                      # "ip:port" of the direct download door once it is open
         self.direct_site = None
+        self.route = ""                       # the line that says how files travel, said again in each new worker's log
         self.direct_why = ""                  # why files go over SSH, when they do: said to the client, which says it in its log
         self.code = code_mark()               # this process's own code: when an update moves it, this process starts again too
         self.renew = False                    # set when it should: the caller starts the control process again on the new code
@@ -108,6 +109,25 @@ class Supervisor:
         env = dict(os.environ)
         self.proc = subprocess.Popen(self.command(), env=env, stdin=subprocess.DEVNULL, cwd=os.getcwd())
         log.info("The worker started (process %s, port %s).", self.proc.pid, self.worker_port)
+        if self.route:
+            asyncio.ensure_future(self.say_route(self.proc))
+
+    async def say_route(self, proc) -> None:
+        """Writes the transfer line into the backend's log file, which the Log page shows. The worker starts that file afresh, so the
+        line goes in once the worker answers, after it has done so; the line also stays on this process's console."""
+        for _ in range(600):
+            if self.exiting or proc.poll() is not None:
+                return
+            if await self.answers():
+                break
+            await asyncio.sleep(1.0)
+        else:
+            return
+        try:
+            with open(self.root / "backend.log", "a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {self.route}\n")
+        except OSError:
+            pass
 
     def kill(self) -> None:
         proc = self.proc
@@ -363,7 +383,8 @@ class Supervisor:
             await runner.cleanup()                     # something else listens there: the next forwarded port is tried
             return False
         self.direct_site, self.direct = runner, public
-        log.info("File transfers go over %s (port %s here); SSH is the fallback.", self.direct, port)
+        self.route = f"File transfers go over {self.direct} (port {port} here); SSH is the fallback."
+        log.info(self.route)
         return True
 
     async def direct_info(self, request: web.Request):
@@ -388,13 +409,14 @@ class Supervisor:
 
         async def start(app):
             self.session = ClientSession(auto_decompress=False, timeout=ClientTimeout(total=None, sock_connect=3))
-            self.runner = asyncio.ensure_future(self.keep_worker())
             for here, public in self.doors:
                 if await self.open_direct(port=here, public=public):
                     break
             else:
                 self.direct_why = "every forwarded port is in use on the server" if self.doors else "the server forwards no port FunUI can see"
-                log.info("File transfers go over SSH: %s.", self.direct_why)
+                self.route = f"File transfers go over SSH: {self.direct_why}."
+                log.info(self.route)
+            self.runner = asyncio.ensure_future(self.keep_worker())          # after the door: each worker's log names the way files go
 
         async def stop(app):
             self.exiting = True
