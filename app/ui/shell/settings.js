@@ -24,9 +24,9 @@ export function createSettings({ menubar }) {
 
     function paint() {
       const page = trail[at];
-      shown?.destroy?.();
-      modal.setFooter({});                  // a page with no footer must not keep the last one's buttons
-      shown = page.build();
+      modal.setFooter(page.footer || {});   // a page with no footer must not keep the last one's buttons
+      if (!page.handle) page.handle = page.build(page);
+      shown = page.handle;
       const back = composer.iconButton.sm({ icon: "chevronLeft", label: "Back", onClick: () => go(-1) });
       const fwd = composer.iconButton.sm({ icon: "chevronRight", label: "Forward", onClick: () => go(1) });
       back.node.disabled = at <= 0; fwd.node.disabled = at >= trail.length - 1;
@@ -37,13 +37,16 @@ export function createSettings({ menubar }) {
     }
     function go(step) { const next = at + step; if (next < 0 || next >= trail.length) return; at = next; paint(); }
     // A section opens a page of its own (a chevron row's target) without leaving the window.
-    const push = (title, build, subtitle) => { trail = [...trail.slice(0, at + 1), { title, build, subtitle }]; at = trail.length - 1; paint(); };
+    // Pages stay built while the person walks back and forth; they are dropped when the trail is cut or closed.
+    const drop = (pages) => pages.forEach((p) => { p.handle?.destroy?.(); p.handle = null; });
+    const push = (title, build, subtitle) => { drop(trail.slice(at + 1)); trail = [...trail.slice(0, at + 1), { title, build, subtitle }]; at = trail.length - 1; paint(); };
 
     function show(pick) {
       spec = sections.find((x) => x.id === pick) || sections[0];
       if (!spec) return;
       const mine = spec;
-      trail = [{ title: mine.title, subtitle: mine.subtitle, build: () => mine.mount({ setFooter: (f) => modal.setFooter(f), close: () => modal.close("done"), push }) }];
+      drop(trail);
+      trail = [{ title: mine.title, subtitle: mine.subtitle, build: (entry) => mine.mount({ setFooter: (f) => { entry.footer = f; if (trail[at] === entry) modal.setFooter(f); }, close: () => modal.close("done"), push }) }];
       at = 0;
       paint();
       nav.setValue(mine.id);
@@ -61,7 +64,7 @@ export function createSettings({ menubar }) {
     const modal = composer.modal.generic({
       title: "Settings", size: "xl", body,
       closeOnOutside: false,                // a half-finished edit must not vanish on a stray backdrop click
-      onClose: () => { shown?.destroy?.(); current = null; },
+      onClose: () => { drop(trail); current = null; },
     });
     modal.node.classList.add("cx-settings-modal");
     current = { show, close: () => modal.close() };

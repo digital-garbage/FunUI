@@ -36,7 +36,7 @@ export const needsChoice = (slot, spec, broken) => broken || !spec || /Loader$/.
     || (w.type === "COMBO" && [...(w.choices || []), (slot.inputs || {})[w.name]].some((v) => typeof v === "string" && FILE.test(v))));
 const ALL_KEY = "funui_models_all";
 
-export const models = (app) => function mount() {
+export const models = (app) => function mount(ctx = {}) {
   const ps = app.pipeline, api = app.api;
   const page = c.region.stack({ gap: "md" });
   let specs = {}, note = "", group = "", off = null, opened = null, gone = false, openId = null;
@@ -213,13 +213,24 @@ export const models = (app) => function mount() {
   const openEditor = (title, build) => {
     const stack = c.region.stack({ gap: "md" });
     const entry = { build, stack, win: null };
-    entry.win = c.modal.stacked({ title, size: "md", sheet: true, body: stack, onClose: () => { editors = editors.filter((x) => x !== entry); } });
-    entry.win.setFooter({ actions: [c.button.sm({ label: "Done", tone: "primary", onClick: () => entry.win.close("done") })] });
+    const drop = () => { editors = editors.filter((x) => x !== entry); };
+    if (ctx.push) {
+      // A page of the Settings window: back and forward walk to it and away from it.
+      ctx.push(title, () => ({ node: stack.node, destroy: () => { drop(); stack.node.remove(); } }));
+    } else {
+      entry.win = c.modal.stacked({ title, size: "md", sheet: true, body: stack, onClose: drop });
+      entry.win.setFooter({ actions: [c.button.sm({ label: "Done", tone: "primary", onClick: () => entry.win.close("done") })] });
+    }
     editors.push(entry);
     stack.node.addEventListener("focusout", () => setTimeout(() => { if (editors.length && !typing()) draw(); }));
-    stack.set(build());
+    stack.set(build() || [c.hint.default({ text: "This part is no longer in the pipeline." })]);
   };
-  const refreshEditor = () => editors.slice().forEach((e) => { const rows = e.build(); if (rows) e.stack.set(rows); else e.win.close("done"); });
+  const refreshEditor = () => editors.slice().forEach((e) => {
+    const rows = e.build();
+    if (rows) e.stack.set(rows);
+    else if (e.win) e.win.close("done");
+    else e.stack.set([c.hint.default({ text: "This part is no longer in the pipeline." })]);
+  });
   // A module that brings a node of its own (files to pick, a model to load) shows it inside the module's window, not as a separate part.
   // `short` asks for one word on the module's row instead: what the node still needs, or nothing.
   const slotOf = (id, short) => {
@@ -284,5 +295,5 @@ export const models = (app) => function mount() {
     if (kind === "load") opened = ps.snapshot();          // another project's pipeline went in: Revert goes back to that one
     if (!typing()) { describe().then(draw); }
   });
-  return { node: page.node, destroy: () => { gone = true; off && off(); editors.slice().forEach((e) => e.win.close("done")); page.node.remove(); } };
+  return { node: page.node, destroy: () => { gone = true; off && off(); editors.slice().forEach((e) => e.win && e.win.close("done")); page.node.remove(); } };
 };
