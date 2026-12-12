@@ -6,6 +6,18 @@ import { NOT_RATED, RATING_PREFIX, nameOf } from "../rating/choices.js";
 import { anchorOf, DRIVEN } from "../../shell/scenes.js";
 import { activeVideoInput, videoInputJson } from "../../shell/video_input.js";
 
+const TIMED_LINE = /^\s*&\s*((?:\d+:\d{1,2}(?:\.\d+)?|\d+(?:\.\d+)?\s*s?)\s*:\s*\S.*)$/;      // "&" marks it: no prompt line is ever taken for a time
+
+/** A scene's text split into the prompt itself and its timed lines ("&10: ..." or "&1:30: ..."), each without its "&". */
+export function splitTimed(text) {
+  const keep = [], timed = [];
+  for (const line of String(text || "").split("\n")) {
+    const m = TIMED_LINE.exec(line);
+    if (m) timed.push(m[1]); else keep.push(line);
+  }
+  return { text: timed.length ? keep.join("\n").trim() : String(text || ""), timed };
+}
+
 export const rolesAt = (slots, at) => (slots || []).flatMap((s) => (s.roles || []).filter((r) => r.at === at).map((role) => ({ slot: s, role })));
 
 /** `frames`: how long this unit is (its clips together); a fresh `seed` per call so a re-roll is a different result (`seed: null` keeps the node's own). */
@@ -166,8 +178,13 @@ export async function buildInputs({ project, scene, slots, expand, nodeInfo, fra
   for (const id of noRoom) { unwired += 1; left.push({ id, at: "assets.reference", what: "a carried picture", why: `no reference number is left after the pinned ones (the highest, ${MAX_REFERENCES}, is taken)` }); }
   const prompt = rolesAt(slots, "generation.prompt")[0];
   let failedExpand = false, enhancerSkipped = false;
+  // Timed prompts can be written in the scene's own text (so in the global prompt too): a line such as "&30: the new prompt" is taken
+  // out of the prompt and joins Streaming's timed prompts, counted from the start of this scene's clip.
+  const streamingOn = (slots || []).some((x) => x.module === "streaming" && ((raw[x.id] || {}).enabled ?? (x.inputs || {}).enabled) === true)
+    || (slots || []).some((x) => { if (x.node !== "FunUI Settings") return false; const held = (raw[x.id] || {}).settings ?? (x.inputs || {}).settings; try { const t = typeof held === "string" ? JSON.parse(held) : held; const off = (t && t._off) || {}; return !!(t && t.streaming && t.streaming.enabled === true) && off.all !== true && !(off.modules || []).includes("streaming"); } catch { return false; } });
+  const { text: sceneText, timed: sceneTimed } = splitTimed(scene.text || "");
   if (prompt) {
-    const text = scene.text || "";
+    const text = sceneText;
     // The enhancer's "only my own text" mode needs to know where the global prefix and postfix sit in the finished prompt.
     const own = (slots || []).filter((s) => s.node === "FunUIEnhancePrompt" && ((raw[s.id] || {}).scope ?? (s.inputs || {}).scope) === "own");
     const body = await expand({ text, anchor: [...prefix, anchorOf(scene, project)].filter((x) => x && String(x).trim()).join(" "), postfix: project.postfix, postfix_enabled: project.postfix_enabled, variables: project.variables, ...(own.length ? { parts: true } : {}) })
@@ -183,6 +200,7 @@ export async function buildInputs({ project, scene, slots, expand, nodeInfo, fra
   const noVideo = takesVideo && videoOnly && !startId ? ["This pipeline works from a video: pick one as the start, or add it under References."] : [];
   const placed = [];
   const notes = failedExpand ? ["The prompt could not be expanded (shortcuts, $variables, anchor, postfix): the text was sent as typed."] : [];
+  if (sceneTimed.length && !streamingOn) notes.push("This shot's text has timed lines (like \"&30: ...\"); they change the prompt only with Streaming on, so they were left out.");
   if (noLastFrame) notes.push("The prompt enhancer is set to see the previous scene's last frame, but none is carried into this shot (the first scene, or Continuity is off): it was shown the first reference instead.");
   if (enhancerSkipped) notes.push("The prompt enhancer was skipped: the global prefix/postfix could not be told apart from your text here (a shortcut reaches across them).");
   if (!textOnly) notes.push(...noVideo);
@@ -212,15 +230,16 @@ export async function buildInputs({ project, scene, slots, expand, nodeInfo, fra
     const got = await Promise.resolve().then(() => expand({ text: m[2], anchor: anchorText, postfix: project.postfix, postfix_enabled: project.postfix_enabled, variables: project.variables })).catch(() => null);      // the line goes as typed
     return got && typeof got.text === "string" ? `${m[1]}${got.text.replace(/\s*\n\s*/g, " ")}` : line;
   }))).join("\n");
+  const withScene = (typed) => [String(typed || ""), ...(streamingOn ? sceneTimed : [])].filter((x) => x.trim()).join("\n");
   for (const slot of (slots || []).filter((x) => x.module === "streaming")) {
-    const typed = String((raw[slot.id] || {}).timed ?? (slot.inputs || {}).timed ?? "");
+    const typed = withScene((raw[slot.id] || {}).timed ?? (slot.inputs || {}).timed ?? "");
     if (typed.trim()) put(slot, "timed", await expandTimed(typed));
   }
   for (const slot of (slots || []).filter((x) => x.node === "FunUI Settings")) {
     const held = (raw[slot.id] || {}).settings ?? (slot.inputs || {}).settings;
     let tree = null;
     try { tree = typeof held === "string" ? JSON.parse(held) : held; } catch { tree = null; }
-    const typed = tree && tree.streaming && typeof tree.streaming.timed === "string" ? tree.streaming.timed : "";
+    const typed = tree && tree.streaming ? withScene(typeof tree.streaming.timed === "string" ? tree.streaming.timed : "") : "";
     if (typed.trim()) put(slot, "settings", JSON.stringify({ ...tree, streaming: { ...tree.streaming, timed: await expandTimed(typed) } }));
   }
   return { inputs: raw, unwired: unwired + (ignored && !source ? 1 : 0), unusedPicture: ignored && source ? scene.source_image : null, left, noPrompt: !prompt, notes, placed };

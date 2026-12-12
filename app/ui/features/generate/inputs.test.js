@@ -476,3 +476,20 @@ test("Streaming's timed prompts get what the scene's prompt gets, line by line, 
   const down = await buildInputs({ project: {}, scene: { text: "x" }, slots: withStream, expand: async () => { throw new Error("down"); } });
   assert.equal(down.inputs.st.timed, "5: a dog runs\n1:30: it sleeps\n\nnot a timed line");
 });
+
+test("timed lines in a scene's own text leave the prompt and join Streaming's timed prompts", async () => {
+  const id = async ({ text }) => ({ text });
+  const tree = (on) => [...slots, { id: "settings", node: "FunUI Settings", inputs: { settings: JSON.stringify({ streaming: { enabled: on, timed: "2: rain" } }) }, roles: [] }];
+  const scene = { text: "a cat on a roof\n&10: the cat jumps\n& 1:05: it lands in snow\n12: stays in the prompt" };
+  const on = await buildInputs({ project: {}, scene, slots: tree(true), expand: id });
+  assert.equal(on.inputs.p.text, "a cat on a roof\n12: stays in the prompt");
+  assert.equal(JSON.parse(on.inputs.settings.settings).streaming.timed, "2: rain\n10: the cat jumps\n1:05: it lands in snow");
+  const card = await buildInputs({ project: {}, scene, slots: [...slots, { id: "st", module: "streaming", inputs: { enabled: true }, roles: [] }], expand: id });
+  assert.equal(card.inputs.st.timed, "10: the cat jumps\n1:05: it lands in snow");
+  const off = await buildInputs({ project: {}, scene, slots: tree(false), expand: id });
+  assert.equal(off.inputs.p.text, "a cat on a roof\n12: stays in the prompt");
+  assert.equal(JSON.parse(off.inputs.settings.settings).streaming.timed, "2: rain");
+  assert.ok(off.notes.some((n) => n.includes("timed lines")));
+  const plain = await buildInputs({ project: {}, scene: { text: "a cat\n16:9 framing" }, slots, expand: id });
+  assert.equal(plain.inputs.p.text, "a cat\n16:9 framing");
+});
