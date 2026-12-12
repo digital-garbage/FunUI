@@ -137,6 +137,22 @@ export default {
     };
     sync();
     app.monitor.look = (look) => viewer.setLook(look);          // the effects feature draws on the picture through this
+    // Another feature can show its own picture here for a while (a streaming run's growing video): the monitor's own parts step aside
+    // and come back when it hands the monitor back with null.
+    const own = [viewer.node, empty.node, scrub.node, host.lastElementChild];
+    let guest = null;
+    app.monitor.takeover = (node) => {
+      if (guest && guest !== node && guest.parentNode === host) guest.remove();
+      guest = node || null;
+      if (guest) {
+        pause();
+        for (const n of own) n.style.display = "none";
+        host.append(guest);
+      } else {
+        for (const n of own) n.style.display = "";
+        shown = ""; sync();
+      }
+    };
     const off = [head.on(sync), app.on((what) => {
       if (what === "select") onSelect();
       else if (what === "play.toggle") (playing ? pause() : start());
@@ -146,6 +162,6 @@ export default {
       else if (what === "open") { pause(); head.set(0); }          // another project: nothing carries over
       else sync();
     })];
-    return () => { clearInterval(walk); off.forEach((f) => f()); delete app.monitor.look; viewer.destroy(); };
+    return () => { clearInterval(walk); off.forEach((f) => f()); delete app.monitor.look; delete app.monitor.takeover; viewer.destroy(); };
   },
 };

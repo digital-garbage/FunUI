@@ -16,13 +16,11 @@ export default {
   id: "generate-live",
   mount: "timeline.status",
   needs: ["generate"],
-  setup({ host, app }) {
+  setup({ app }) {
+    // A streaming run's growing video plays in the main preview while the run goes on, and the preview's own picture comes back when it ends.
     const g = app.generate;
-    let seen = 0, win = null, viewer = null, note = null, lastSwap = 0, later = null;
+    let seen = 0, viewer = null, note = null, box = null, lastSwap = 0, later = null;
     const SETTLE = 4000;              // a longer file replaces the shown one at most this often: a player that reloads every second never gets to play
-    const watch = c.button.sm({ label: "Watch live", tone: "ghost", title: "Watch the video while it is being made. It gets longer as chunks finish.", onClick: () => open() });
-    watch.node.hidden = true;
-    host.append(watch.node);
 
     function swap(live) {
       if (!viewer) return;
@@ -34,39 +32,46 @@ export default {
         const reveal = () => { el.hidden = false; };
         if (keep.time) el.hidden = true;            // the new file starts at its first frame: it is not shown until it has moved to where the viewer was
         const mine = viewer;
-        el.addEventListener("loadedmetadata", () => { if (viewer !== mine) return; place(); if (keep.playing || !seen) el.play().catch(() => {}); }, { once: true });   // a window closed meanwhile must not start playing unseen
+        el.addEventListener("loadedmetadata", () => { if (viewer !== mine) return; place(); if (keep.playing || !seen) el.play().catch(() => {}); }, { once: true });   // gone meanwhile: never starts playing unseen
         el.addEventListener("canplay", place, { once: true });
         el.addEventListener("seeked", reveal, { once: true });
         setTimeout(reveal, 1500);                                  // never left hidden if the seek event does not come
       }
-      if (note) note.setText(`${live.frames} of ${live.total} frames so far`);
+      if (note) note.setText(`Live: ${live.frames} of ${live.total} frames so far`);
       seen = live.n;
       lastSwap = Date.now();
     }
-    function open() {
-      const live = g.state().live;
-      if (!live || win) return;
+    function open(live) {
+      const takeover = app.monitor && app.monitor.takeover;
+      if (!takeover) return false;
       viewer = c.viewer.media({ src: null, kind: "video", loop: false, empty: "Waiting for the first chunk" });
       viewer.setLook({ fit: "contain" });
       note = c.hint.default({ text: "" });
-      win = c.modal.generic({ title: "Live", size: "xl", body: c.region.stack({ gap: "sm", children: [viewer, note] }),
-        onClose: () => { const gone = viewer; win = null; viewer = null; if (gone) gone.destroy(); note = null; seen = 0; clearTimeout(later); later = null; } });
-      win.setFooter({ actions: [c.button.sm({ label: "Close", tone: "ghost", onClick: () => win.close("done") })] });
+      box = c.region.stack({ gap: "sm", children: [viewer, note] });
+      takeover(box.node);
       swap(live);
+      return true;
+    }
+    function close() {
+      clearTimeout(later); later = null;
+      const gone = viewer;
+      viewer = null; note = null; seen = 0;
+      if (gone) gone.destroy();                     // stops the video and lets its file go
+      if (box) { box = null; if (app.monitor && app.monitor.takeover) app.monitor.takeover(null); }
     }
     const draw = () => {
       const live = g.state().live;
-      watch.node.hidden = !live;
-      if (live && win && live.n !== seen) {
+      if (live && !viewer) { open(live); return; }
+      if (live && viewer && live.n !== seen) {
         const wait = SETTLE - (Date.now() - lastSwap);
-        const el = viewer && viewer.element;
+        const el = viewer.element;
         if (!el || wait <= 0 || el.ended) swap(live);
-        else if (!later) later = setTimeout(() => { later = null; const now = g.state().live; if (now && win && now.n !== seen) swap(now); }, wait);
+        else if (!later) later = setTimeout(() => { later = null; const now = g.state().live; if (now && viewer && now.n !== seen) swap(now); }, wait);
       }
-      if (!live && win) { win.close("done"); }
+      if (!live && viewer) close();
     };
     const off = g.subscribe(draw);
     draw();
-    return () => { off(); if (win) win.close("done"); watch.destroy(); };
+    return () => { off(); close(); };
   },
 };
