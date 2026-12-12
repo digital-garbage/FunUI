@@ -379,6 +379,9 @@ class Supervisor:
             for here, public in self.doors:
                 if await self.open_direct(port=here, public=public):
                     break
+            else:
+                log.info("No direct download door: %s; results come through the usual connection.",
+                         "every forwarded port is in use here" if self.doors else "this machine forwards no port FunUI can see")
 
         async def stop(app):
             self.exiting = True
