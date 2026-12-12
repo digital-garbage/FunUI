@@ -73,11 +73,11 @@
 }
 .cx-inset-rows > .cx-link:last-child { border-bottom: 0; }
 .cx-link:hover { background: var(--hover); }
-.cx-link-text { flex: 1 1 auto; min-inline-size: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
-.cx-link-label { font-size: var(--fs-4); line-height: var(--lh-4); font-weight: var(--fw-medium); }
+.cx-link-text { flex: 0 0 auto; max-inline-size: 60%; min-inline-size: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
+.cx-link-label { font-size: var(--fs-4); line-height: var(--lh-4); font-weight: var(--fw-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cx-link-note { color: var(--muted); font-size: var(--fs-5); line-height: var(--lh-5); }
 .cx-link-plain .cx-link-note { display: none; }
-.cx-link-value { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--fs-4); }
+.cx-link-value { flex: 1 1 0; min-inline-size: 0; text-align: end; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--fs-4); }
 .cx-link-chevron { flex: none; color: var(--faint); }
 .cx-link.cx-danger .cx-link-label { color: var(--danger); }
 
