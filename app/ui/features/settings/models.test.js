@@ -267,11 +267,14 @@ test("modules of one family are one row that opens the list of them", async () =
   assert.ok(labels().includes("Taste") && !labels().includes("Taste slider"), `the two Taste modules are one row: ${labels()}`);
   assert.ok(labels().includes("Lone"), "a family of one stays a plain row");
   const row = [...page.node.querySelectorAll(".cx-link")].find((b) => /^Taste/.test(b.textContent));
-  assert.match(row.textContent, /1 of 2 on/);
+  assert.match(row.textContent, /1 disabled/);
   row.click();
   await new Promise((r) => setTimeout(r, 5));
   assert.match(document.body.textContent, /Taste slider/);
   assert.match(document.body.textContent, /Taste attention/);
+  const inside = [...document.querySelectorAll(".cx-link[data-link], .cx-link")].filter((r) => /Taste (slider|attention)/.test(r.textContent));
+  assert.ok(!/\bOn\b/.test(inside[0].textContent), "an active module does not say it is on");
+  assert.match(inside[inside.length - 1].textContent, /Taste attention.*Disabled/, "the disabled one sits last and is tagged");
   page.node.remove(); document.body.replaceChildren();
 });
 

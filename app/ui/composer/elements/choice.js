@@ -83,7 +83,7 @@ define("checklist", "default", ({ items = [], values = [], onChange, label } = {
     node.append(el("div", { cls: "cx-check-row", children: [
       input,
       el("label", { cls: "cx-check-face", attrs: { for: id }, children: [
-        box, el("span", { cls: "cx-check-label", text: item.label }),
+        box, ...(item.icon ? [glyphNode(item.icon, "cx-check-icon")] : []), el("span", { cls: "cx-check-label", text: item.label }),
       ] }),
     ] }));
   }

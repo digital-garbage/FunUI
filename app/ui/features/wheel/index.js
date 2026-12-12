@@ -66,7 +66,7 @@ export default {
     };
     app.editorSettings.push(() => {
       const prefs = readPrefs(app), set = (patch) => writePrefs(app, { ...readPrefs(app), ...patch });
-      const offered = (app.actions || []).map((a) => ({ value: a.id, label: `${a.icon || ""} ${a.label}`.trim() }));
+      const offered = (app.actions || []).map((a) => ({ value: a.id, label: a.label, icon: a.icon }));
       return c.region.stack({ gap: "sm", children: [c.label.section({ text: "Picker wheel" }),
         c.hint.default({ text: "Hold the middle mouse button anywhere, flick toward an action and let go." }),
         c.segmented.md({ label: "Shape", value: prefs.shape, onChange: (v) => set({ shape: v }), options: [{ value: "full", label: "Full wheel" }, { value: "half", label: "Half wheel" }] }),

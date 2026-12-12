@@ -17,17 +17,20 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
   /** Every module this machine knows: those in the pipeline, then add-ons that can be installed or are switched off. */
   function entries() {
     if (!ps.control || !ps.modulesById) return [];          // a pipeline that does not list modules
-    const control = ps.control(), ok = ps.usefulness();
+    const control = ps.control(), ok = ps.usefulness(), values = ps.currentValues();
     const own = Object.values(ps.modulesById()).filter((m) => control[m.id] && control[m.id].controllable && (control[m.id].quarantine || ok(m)));
     const list = own.map((m) => {
-      const held = control[m.id].quarantine, off = ps.allOff() || ps.isOff(m.id);
+      const held = control[m.id].quarantine;
+      // Active means it really takes part in a run: switched on, not held back by "Disable all", and its own "enabled" setting (when it has one) on.
+      const off = ps.allOff() || ps.isOff(m.id) || ("enabled" in (m.settings || {}) && !(values[m.id] || {}).enabled);
       return { kind: "module", id: m.id, m, title: name(m), category: m.category || "", family: m.family || "", state: held ? "failed" : off ? "off" : "on", held };
     });
     const ids = new Set(list.map((e) => e.id));
     for (const a of addons) if (!ids.has(a.id)) list.push({ kind: "addon", id: a.id, a, title: a.title, category: a.category || "", state: a.state === "installed" ? "on" : a.state === "pending" ? "installing" : a.state === "disabled" ? "off" : "available" });
     return list;
   }
-  const VALUE = { on: "On", off: "Off", failed: "Failed", installing: "Installing…", available: "Not installed" };
+  // An active module says nothing about being on: only what is out of the ordinary is tagged.
+  const VALUE = { on: "", off: "Disabled", failed: "Failed", installing: "Installing…", available: "Not installed" };
   const RANK = { failed: 0, on: 1, installing: 2, off: 3, available: 4 };          // what is in use first, what is not installed last
 
   const flip = async (a, on, redraw) => {
@@ -68,8 +71,8 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
 
   /** Modules that share a family (Taste, Block, ...) are one row that opens the list of them. */
   const familyRow = (family, members, redraw) => {
-    const on = members.filter((e) => e.state === "on").length, failed = members.some((e) => e.state === "failed");
-    return c.inset.link({ tone: failed ? "danger" : "neutral", label: family, value: `${on} of ${members.length} on`,
+    const off = members.filter((e) => e.state === "off").length, failed = members.some((e) => e.state === "failed");
+    return c.inset.link({ tone: failed ? "danger" : "neutral", label: family, value: failed ? "Failed" : off === members.length ? "Disabled" : off ? `${off} disabled` : "",
       onClick: () => edit(family, () => {
         const now = entries().filter((e) => e.family === family);
         return [c.inset.group({ rows: now.sort((a, b) => RANK[a.state] - RANK[b.state] || a.title.localeCompare(b.title)).map((e) => rowOf(e, redraw)) })];
