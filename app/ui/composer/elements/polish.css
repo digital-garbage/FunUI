@@ -111,3 +111,9 @@ body { -webkit-font-smoothing: antialiased; letter-spacing: -.003em; }
 
 /* Settings rows in a popover already carry their own padding and a seam; the stack's 20px gap on top of that left 44px between two controls. */
 .cx-popover .cx-stack:has(> .cx-settings-row) { gap: 0; --cx-gap: 0px; }
+
+/* Every text field, area and select: a soft fill only a little lighter than its surface, with a quiet edge, never a dark well. */
+.cx-input, .cx-textarea, .cx-select,
+.cx-settings-row :is(.cx-input, .cx-textarea, .cx-select), .cx-fieldcard :is(.cx-input, .cx-textarea, .cx-select) {
+  background: var(--card-field); border-color: var(--line);
+}

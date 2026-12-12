@@ -33,7 +33,7 @@
 
 /* a run of rows (and switches) is one card */
 :is(.cx-settings-content, .cx-modal-body) .cx-stack > :is(.cx-settings-row, .cx-toggle-row) {
-  background-color: var(--elev-2); border: 0; border-radius: var(--r-5);
+  background-color: var(--card-fill); border: 0; border-radius: var(--r-5);
   padding: var(--sp-5) var(--sp-7); min-block-size: var(--sp-11); display: flex; align-items: center;
 }
 :is(.cx-settings-content, .cx-modal-body) .cx-stack > .cx-toggle-row > label { inline-size: 100%; display: flex; }
@@ -60,7 +60,7 @@
 .cx-settings-content .cx-settings-text { flex: 0 1 auto; min-inline-size: 0; }
 
 /* rows already inside a card of their own (Engine, Models) take the same look */
-.cx-settings-content .cx-group-rows { background: var(--elev-2); border: 0; border-radius: var(--r-5); padding-inline: var(--sp-7); }
+.cx-settings-content .cx-group-rows { background: var(--card-fill); border: 0; border-radius: var(--r-5); padding-inline: var(--sp-7); }
 .cx-settings-content .cx-group-rows .cx-settings-row { padding-block: var(--sp-5); border-bottom: var(--bw) solid var(--line); }
 .cx-settings-content .cx-group-rows .cx-settings-row:last-child { border-bottom: 0; }
 
