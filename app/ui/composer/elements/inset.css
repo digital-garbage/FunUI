@@ -81,3 +81,8 @@
 .cx-link-value { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--fs-4); }
 .cx-link-chevron { flex: none; color: var(--faint); }
 .cx-link.cx-danger .cx-link-label { color: var(--danger); }
+
+/* Fields inside a settings card: a soft fill only a little lighter than the surface, not a dark well. */
+.cx-inset .cx-inset-rows :is(.cx-input, .cx-textarea, .cx-select) {
+  background: color-mix(in srgb, var(--text) 6%, var(--elev-2)); border-color: var(--line);
+}
