@@ -184,3 +184,8 @@
   padding: var(--sp-5) var(--sp-6); border-bottom: var(--bw) solid var(--line);
 }
 .cx-slideover-body { flex: 1; overflow-y: auto; padding: var(--sp-6); }
+
+/* sheet: one surface. No bands or lines between title, content and buttons; the buttons sit on the window itself. */
+.cx-modal-sheet .cx-modal-head { border-bottom: 0; padding: var(--sp-8) var(--sp-9) var(--sp-3); }
+.cx-modal-sheet .cx-modal-body { padding: var(--sp-3) var(--sp-9); }
+.cx-modal-sheet .cx-modal-foot { border-top: 0; background: transparent; padding: var(--sp-5) var(--sp-9) var(--sp-8); }
