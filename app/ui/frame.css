@@ -69,3 +69,7 @@
 }
 
 /* The strip under the menubar: the app's state in one thin line at the right. */
+
+/* The menubar's menus stay plain: no resting edge on File, Edit, View, Help. */
+.cx-frame-head .cx-btn-ghost { border-color: transparent; }
+.cx-frame-head .cx-btn-ghost:hover:not(:disabled) { border-color: transparent; }
