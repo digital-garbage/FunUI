@@ -289,7 +289,9 @@ class Runs:
                                         f"({mb / took['seconds']:.1f} MB/s) in {took.get('pieces', 1)} pieces; the backend took "
                                         f"{took.get('wait_avg', 0):.1f} s on average (at most {took.get('wait_max', 0):.1f} s) to start each piece, "
                                         f"then each piece arrived at {took.get('read_rate', 0) / 1e6:.2f} MB/s; over "
-                                        + " and ".join(("the direct door " + r) if ":" in r else r for r in took.get("routes", [])) ])
+                                        + " and ".join(("the direct port " + r) if ":" in r else r for r in took.get("routes", []))
+                                        + ("" if any(":" in r for r in took.get("routes", [])) or not getattr(session, "direct_why", "")
+                                           else f" (not the direct port: {session.direct_why})")])
                 except (OSError, RuntimeError, ServerError) as exc:
                     if self._line_down(exc, job_id):
                         return                         # the result stays on the backend: tried again on the next beat

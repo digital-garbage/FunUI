@@ -195,3 +195,72 @@ def test_a_forced_update_keeps_the_worker_down_until_the_code_has_moved(front, m
         sup.exiting = True
         sup.kill()
     asyncio.run(go())
+
+
+def test_an_update_that_moved_the_code_starts_the_control_process_again(front, monkeypatch):
+    """The worker starts on the new code by itself; the control process (the port, the direct door, the log) must too, or what it
+    runs stays old until the machine restarts."""
+    import backend.supervisor as sv
+
+    async def go():
+        sup, base = await front()
+        await until_up(base)
+        stopped = []
+        sup.stop_loop = lambda: stopped.append(True)
+        old = sup.proc
+        monkeypatch.setattr(sv, "code_mark", lambda: (("supervisor.py", 1, 2),))      # the update moved the files
+        old.kill()
+        for _ in range(100):
+            if stopped:
+                break
+            await asyncio.sleep(0.1)
+        assert stopped and sup.renew is True
+        assert sup.proc is old, "no worker is started on the old control process"
+        sup.kill()
+    asyncio.run(go())
+
+
+def test_a_worker_that_leaves_without_an_update_is_simply_started_again(front):
+    async def go():
+        sup, base = await front()
+        await until_up(base)
+        old = sup.proc
+        old.kill()
+        for _ in range(100):
+            if sup.proc is not old and sup.proc.poll() is None:
+                break
+            await asyncio.sleep(0.1)
+        assert sup.proc is not old and sup.renew is False
+        sup.exiting = True
+        sup.kill()
+    asyncio.run(go())
+
+
+def test_a_worker_that_leaves_has_its_llama_servers_ended(front, monkeypatch):
+    """A killed or crashed worker cannot end the enhancer's llama-server itself; the control process does, before a new worker starts."""
+    import backend.supervisor as sv
+    calls = []
+    monkeypatch.setattr(sv, "reap_llama", lambda: calls.append(True))
+
+    async def go():
+        sup, base = await front()
+        await until_up(base)
+        old = sup.proc
+        old.kill()
+        for _ in range(100):
+            if sup.proc is not old:
+                break
+            await asyncio.sleep(0.1)
+        assert calls, "leftover llama-servers were not checked for"
+        sup.exiting = True
+        sup.kill()
+    asyncio.run(go())
+
+
+def test_reap_llama_ends_a_server_whose_worker_is_gone(monkeypatch):
+    from engine.modules.prompt_enhancer import prism
+    import backend.supervisor as sv
+    ended = []
+    monkeypatch.setattr(prism, "reap", lambda say=None: ended.append(True) or 1)
+    sv.reap_llama()
+    assert ended

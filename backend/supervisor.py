@@ -92,6 +92,10 @@ class Supervisor:
         self.doors = direct_doors()           # forwarded ports the direct download door may take
         self.direct = ""                      # "ip:port" of the direct download door once it is open
         self.direct_site = None
+        self.route = ""                       # the line that says how files travel, said again in each new worker's log
+        self.direct_why = ""                  # why files go over SSH, when they do: said to the client, which says it in its log
+        self.code = code_mark()               # this process's own code: when an update moves it, this process starts again too
+        self.renew = False                    # set when it should: the caller starts the control process again on the new code
 
     # --- the worker process ---------------------------------------------------------------------
 
@@ -105,6 +109,25 @@ class Supervisor:
         env = dict(os.environ)
         self.proc = subprocess.Popen(self.command(), env=env, stdin=subprocess.DEVNULL, cwd=os.getcwd())
         log.info("The worker started (process %s, port %s).", self.proc.pid, self.worker_port)
+        if self.route:
+            asyncio.ensure_future(self.say_route(self.proc))
+
+    async def say_route(self, proc) -> None:
+        """Writes the transfer line into the backend's log file, which the Log page shows. The worker starts that file afresh, so the
+        line goes in once the worker answers, after it has done so; the line also stays on this process's console."""
+        for _ in range(600):
+            if self.exiting or proc.poll() is not None:
+                return
+            if await self.answers():
+                break
+            await asyncio.sleep(1.0)
+        else:
+            return
+        try:
+            with open(self.root / "backend.log", "a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {self.route}\n")
+        except OSError:
+            pass
 
     def kill(self) -> None:
         proc = self.proc
@@ -120,6 +143,7 @@ class Supervisor:
                 proc.wait(10)
         except OSError:
             pass
+        reap_llama()
 
     async def keep_worker(self) -> None:
         """Starts the worker and starts it again whenever it leaves, except when it asks to stop (exit code 0)."""
@@ -132,7 +156,14 @@ class Supervisor:
             while self.proc.poll() is None and not self.exiting:
                 await asyncio.sleep(0.3)
             code = self.proc.poll()
+            await asyncio.to_thread(reap_llama)        # a worker that left (crashed, ended, restarting) leaves no llama-server holding the card
             if self.exiting or code == 0:
+                break
+            if code_mark() != self.code:
+                # An update moved the code. The worker would start on it, but this process (the port, the direct door, the log) would
+                # keep the old code until the machine restarts, so it starts again whole.
+                log.info("The server's code changed: the control process starts again on the new code.")
+                self.renew = True
                 break
             now = time.monotonic()
             self.starts = [t for t in self.starts if now - t < 60] + [now]
@@ -352,7 +383,8 @@ class Supervisor:
             await runner.cleanup()                     # something else listens there: the next forwarded port is tried
             return False
         self.direct_site, self.direct = runner, public
-        log.info("File transfers go over %s (port %s here); SSH is the fallback.", self.direct, port)
+        self.route = f"File transfers go over {self.direct} (port {port} here); SSH is the fallback."
+        log.info(self.route)
         return True
 
     async def direct_info(self, request: web.Request):
@@ -360,7 +392,7 @@ class Supervisor:
         if not access.is_local(request):
             return web.json_response({"error": "Asked from this machine only."}, status=403)
         if not self.direct or self.direct_site is None:
-            return web.json_response({"address": ""})
+            return web.json_response({"address": "", "why": self.direct_why})
         return web.json_response({"address": self.direct, "key": self.key})
 
     # --- running --------------------------------------------------------------------------------
@@ -377,13 +409,14 @@ class Supervisor:
 
         async def start(app):
             self.session = ClientSession(auto_decompress=False, timeout=ClientTimeout(total=None, sock_connect=3))
-            self.runner = asyncio.ensure_future(self.keep_worker())
             for here, public in self.doors:
                 if await self.open_direct(port=here, public=public):
                     break
             else:
-                log.info("File transfers go over SSH: %s.",
-                         "every forwarded port is in use here" if self.doors else "this machine forwards no port FunUI can see")
+                self.direct_why = "every forwarded port is in use on the server" if self.doors else "the server forwards no port FunUI can see"
+                self.route = f"File transfers go over SSH: {self.direct_why}."
+                log.info(self.route)
+            self.runner = asyncio.ensure_future(self.keep_worker())          # after the door: each worker's log names the way files go
 
         async def stop(app):
             self.exiting = True
@@ -405,6 +438,31 @@ class Supervisor:
                 except (ValueError, OSError):
                     pass
         web.run_app(self.app(), host=self.public_host, port=self.public_port, print=None, access_log=None, handle_signals=True)
+
+
+def reap_llama() -> None:
+    """End the enhancer's llama-server processes whose backend is gone. The worker ends its own before a clean restart; one that was
+    killed or crashed cannot, and each such server holds about 12 GB of the card."""
+    try:
+        from engine.modules.prompt_enhancer import prism
+        n = prism.reap()
+        if n:
+            log.info("Ended %s llama-server process%s left by the worker.", n, "" if n == 1 else "es")
+    except Exception as exc:  # noqa: BLE001 -- never stand in the way of a restart
+        log.warning("Could not check for leftover llama-server processes: %s", exc)
+
+
+def code_mark() -> tuple:
+    """What the backend's own code is now: each file's name, size and time. Changes when an update moves the code."""
+    here = Path(__file__).resolve().parent
+    out = []
+    for f in sorted(here.glob("*.py")):
+        try:
+            st = f.stat()
+        except OSError:
+            continue
+        out.append((f.name, st.st_size, st.st_mtime_ns))
+    return tuple(out)
 
 
 def free_port() -> int:
