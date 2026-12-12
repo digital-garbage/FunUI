@@ -94,12 +94,12 @@
 
 .cx-toggle-track {
   width: var(--toggle-w); height: var(--sp-8); flex: none; border-radius: var(--r-pill);
-  background: color-mix(in srgb, var(--text) 22%, var(--elev-2)); position: relative;
+  background: var(--line); position: relative;
   transition: background var(--dur-1) var(--ease-standard);
 }
 .cx-toggle-knob {
   position: absolute; top: var(--sp-1); left: var(--sp-1); width: var(--sp-7); height: var(--sp-7);
-  border-radius: var(--r-pill); background: var(--text);
+  border-radius: var(--r-pill); background: var(--elev-1);
   transition: transform var(--dur-1) var(--ease-standard);
 }
 .cx-toggle-input:checked + .cx-check-face .cx-toggle-track { background: var(--accent); }

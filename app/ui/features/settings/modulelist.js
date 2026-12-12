@@ -7,7 +7,7 @@ import { settingRow, whenSatisfied } from "./field.js";
 // Which kind of module comes first: what changes the picture most, then what supports it.
 const ORDER = [["sampling", "Sampling"], ["guidance", "Guidance"], ["continuity", "Continuity"], ["conditioning", "Conditioning"], ["post", "Post"], ["system", "System"], ["", "Other"]];
 
-export const moduleRows = (app, edit) => {
+export const moduleRows = (app, edit, slotOf = () => null) => {
   const ps = app.pipeline;
   let addons = [];
   const loadAddons = () => !app.api.addons ? Promise.resolve() : app.api.addons().then((a) => { addons = a; }).catch(() => {});
@@ -57,7 +57,8 @@ export const moduleRows = (app, edit) => {
         checked: !ps.allOff() && !ps.isOff(m.id), disabled: ps.allOff(), onChange: (on) => ps.setOff(m.id, !on).then(redraw) });
     const on = !control.quarantine && !ps.allOff() && !ps.isOff(m.id);
     const rows = on ? Object.entries(m.settings || {}).filter(([, spec]) => spec.home !== "project" && whenSatisfied(values, m.id, spec.when)).map(([key, spec]) => settingRow(m.id, key, spec, values, change, ps.blocks?.())) : [];
-    return [c.inset.group({ rows: [head] }), rows.length ? c.inset.group({ label: "Settings", rows }) : null].filter(Boolean);
+    const files = on ? slotOf(m.id) : null;          // the node this module brings (a file to pick, a model to load): it is part of the module now
+    return [c.inset.group({ rows: [head] }), files ? c.inset.group({ label: "Files", rows: files }) : null, rows.length ? c.inset.group({ label: "Settings", rows }) : null].filter(Boolean);
   }
 
   /** One inset group of link rows per kind of module. */
@@ -66,12 +67,13 @@ export const moduleRows = (app, edit) => {
     return ORDER.map(([key, label]) => {
       const mine = all.filter((e) => e.category === key).sort((a, b) => RANK[a.state] - RANK[b.state] || a.title.localeCompare(b.title));
       if (!mine.length) return null;
-      return c.inset.group({ label, rows: mine.map((e) => c.inset.link({ tone: e.state === "failed" ? "danger" : "neutral", label: e.title, value: VALUE[e.state],
+      return c.inset.group({ label, rows: mine.map((e) => c.inset.link({ tone: e.state === "failed" ? "danger" : "neutral", label: e.title, value: (e.state === "on" && e.kind === "module" && slotOf(e.id, true)) || VALUE[e.state],
         onClick: () => edit(e.title, () => detail(entries().find((x) => x.id === e.id) || e, redraw)) })) });
     }).filter(Boolean);
   }
 
   const master = (redraw) => c.toggle.default({ label: "Disable all enhancements", hint: "Switches every module off at once, so you can compare with and without them. Your choices are kept; switch it back off to restore them.",
     checked: ps.allOff(), onChange: (on) => ps.setAllOff(on).then(redraw) });
-  return { load: loadAddons, groups, master, waiting: () => addons.filter((a) => a.state === "pending") };
+  const ids = () => new Set(entries().filter((e) => e.kind === "module").map((e) => e.id));
+  return { load: loadAddons, groups, master, ids, waiting: () => addons.filter((a) => a.state === "pending") };
 };
