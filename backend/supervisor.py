@@ -29,6 +29,40 @@ from . import access
 log = logging.getLogger("funui.control")
 
 RESTART_CODE = 75
+DIRECT_PORT = 8191                   # the direct door for result downloads, when the rental forwards it (see `direct_address`)
+
+
+def direct_doors(env=None) -> list:
+    """Every (port here, public "ip:port") the rental forwards, from the provider's own variables, port 8191 first: Vast.ai
+    (PUBLIC_IPADDR, VAST_TCP_PORT_<n>) and RunPod (RUNPOD_PUBLIC_IP, RUNPOD_TCP_PORT_<n>). SSH's port is left out. The first one free
+    here becomes the direct door, so a forward the person opened for something else serves when nothing listens on it."""
+    env = os.environ if env is None else env
+    found = []
+    for ip_name, prefix in (("PUBLIC_IPADDR", "VAST_TCP_PORT_"), ("RUNPOD_PUBLIC_IP", "RUNPOD_TCP_PORT_")):
+        ip = (env.get(ip_name) or "").strip()
+        if not ip:
+            continue
+        for name, value in env.items():
+            if name.startswith(prefix) and name[len(prefix):].isdigit() and str(value).strip().isdigit():
+                here = int(name[len(prefix):])
+                if here != 22:
+                    found.append((here, f"{ip}:{str(value).strip()}"))
+    found.sort(key=lambda d: (d[0] != DIRECT_PORT, d[0]))
+    given = (env.get("FUNUI_DIRECT_ADDRESS") or "").strip()
+    return [(DIRECT_PORT, given)] if given else found
+
+
+def direct_address(env=None) -> str:
+    """The public "ip:port" a rental forwards to DIRECT_PORT, read from the provider's own variables ("" when it forwards none):
+    Vast.ai (PUBLIC_IPADDR, VAST_TCP_PORT_8191), RunPod (RUNPOD_PUBLIC_IP, RUNPOD_TCP_PORT_8191), or FUNUI_DIRECT_ADDRESS set by hand."""
+    env = os.environ if env is None else env
+    given = (env.get("FUNUI_DIRECT_ADDRESS") or "").strip()
+    if given:
+        return given
+    for ip, port in (("PUBLIC_IPADDR", f"VAST_TCP_PORT_{DIRECT_PORT}"), ("RUNPOD_PUBLIC_IP", f"RUNPOD_TCP_PORT_{DIRECT_PORT}")):
+        if env.get(ip) and env.get(port):
+            return f"{env[ip].strip()}:{env[port].strip()}"
+    return ""
 UPDATE_SECONDS = 900.0               # an update is git and pip: it gets this long while the worker still answers health
 ASK_SECONDS = 10.0                  # how long the worker has to answer stop, restart or update before it is ended
 HEALTH_SECONDS = 3.0
@@ -55,6 +89,9 @@ class Supervisor:
         self.starts: List[float] = []
         self.runner: Optional[asyncio.Task] = None
         self.lock = None
+        self.doors = direct_doors()           # forwarded ports the direct download door may take
+        self.direct = ""                      # "ip:port" of the direct download door once it is open
+        self.direct_site = None
 
     # --- the worker process ---------------------------------------------------------------------
 
@@ -286,6 +323,44 @@ class Supervisor:
             return web.json_response({"restarting": True, "forced": True, **result}, status=202)
         return web.json_response({"error": "Unknown action."}, status=400)
 
+    # --- the direct door for downloads ----------------------------------------------------------
+
+    async def open_direct(self, host: str = "0.0.0.0", port: int = DIRECT_PORT, public: str = "") -> bool:
+        """A second door that serves result files only, to callers with the key. A client connected through SSH fetches results here
+        too, straight over the internet instead of through the one SSH connection, which a long route holds to a few Mbit/s."""
+        app = web.Application()
+
+        async def asset(request):
+            if not access.key_ok(request, self.key):
+                return web.json_response({"error": "This door needs the server's key."}, status=401)
+            return await self.proxy(request)
+
+        async def ping(request):
+            if not access.key_ok(request, self.key):
+                return web.json_response({"error": "This door needs the server's key."}, status=401)
+            return web.json_response({"ok": True})
+        app.router.add_get("/api/assets/{sha}", asset)
+        app.router.add_get("/api/direct/ping", ping)
+        runner = web.AppRunner(app, access_log=None)
+        await runner.setup()
+        try:
+            site = web.TCPSite(runner, host, port)
+            await site.start()
+        except OSError:
+            await runner.cleanup()                     # something else listens there: the next forwarded port is tried
+            return False
+        self.direct_site, self.direct = runner, public
+        log.info("Results can also be fetched straight at %s (port %s here, key needed).", self.direct, port)
+        return True
+
+    async def direct_info(self, request: web.Request):
+        """For a client on this machine or through its SSH tunnel only: where the direct door is, and the key it asks for."""
+        if not access.is_local(request):
+            return web.json_response({"error": "Asked from this machine only."}, status=403)
+        if not self.direct or self.direct_site is None:
+            return web.json_response({"address": ""})
+        return web.json_response({"address": self.direct, "key": self.key})
+
     # --- running --------------------------------------------------------------------------------
 
     def app(self) -> web.Application:
@@ -293,6 +368,7 @@ class Supervisor:
         r = app.router
         r.add_get("/api/health", self.health)
         r.add_get("/api/log", self.log_page)
+        r.add_get("/api/direct", self.direct_info)
         for action in ("restart", "update", "stop"):
             r.add_post(f"/api/{action}", self.control)
         r.add_route("*", "/{tail:.*}", self.proxy)
@@ -300,12 +376,17 @@ class Supervisor:
         async def start(app):
             self.session = ClientSession(auto_decompress=False, timeout=ClientTimeout(total=None, sock_connect=3))
             self.runner = asyncio.ensure_future(self.keep_worker())
+            for here, public in self.doors:
+                if await self.open_direct(port=here, public=public):
+                    break
 
         async def stop(app):
             self.exiting = True
             if self.runner:
                 self.runner.cancel()
             await asyncio.to_thread(self.kill)
+            if self.direct_site is not None:
+                await self.direct_site.cleanup()
             await self.session.close()
         app.on_startup.append(start)
         app.on_cleanup.append(stop)

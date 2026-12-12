@@ -33,6 +33,7 @@ class Session:
                  tunnel: Optional[Tunnel] = None, spawn=None):
         self.conn, self.mode, self.child, self.tunnel = conn, mode, child, tunnel
         self.lanes: list = []                     # extra SSH tunnels that only carry downloads (see `open_lanes`)
+        self.direct = ""                          # the rental's direct download door, when it forwards one (see `open_direct`)
         self.spawn = spawn
         self.closing = False
         self.restarts = 0
@@ -129,7 +130,36 @@ def ssh(target: Target, known_hosts: Path, confirm=None, wait: float = 30.0) -> 
                            f"{target.server_port}. Is the server started there?") from None
     session = Session(conn, "ssh", tunnel=tunnel)
     open_lanes(session, target, known_hosts)
+    open_direct(session)
     return session
+
+
+def open_direct(session: Session) -> None:
+    """When the rental forwards the backend's direct download door, results come over it, straight, beside the SSH tunnel (which a
+    long route holds to a few Mbit/s); everything else stays on SSH. Checked in the background: a door that does not answer is not used."""
+    import threading
+    import urllib.request
+
+    def one():
+        try:
+            got = session.conn._json("GET", "/api/direct", timeout=10)
+        except Exception:  # noqa: BLE001 -- an older backend, or none: the usual way
+            return
+        address, key = (got or {}).get("address") or "", (got or {}).get("key") or ""
+        if not address or not key:
+            return
+        base = f"http://{address}"
+        try:
+            req = urllib.request.Request(base + "/api/direct/ping", headers={"Authorization": f"Bearer {key}"})
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                if resp.status != 200:
+                    return
+        except Exception:  # noqa: BLE001 -- not reachable from here (a firewall, a wrong forward): the usual way
+            return
+        if not session.closing:
+            session.conn.add_lane(base, lambda: not session.closing, key=key)
+            session.direct = address
+    threading.Thread(target=one, daemon=True, name="funui-direct").start()
 
 
 LANES = 0          # off: on a rental (12-10) connections started dropping once these were added
