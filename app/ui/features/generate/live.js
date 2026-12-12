@@ -33,7 +33,8 @@ export default {
         const place = () => { try { if (keep.time && Math.abs(el.currentTime - keep.time) > 0.25) el.currentTime = keep.time; } catch { /* not seekable yet */ } };
         const reveal = () => { el.hidden = false; };
         if (keep.time) el.hidden = true;            // the new file starts at its first frame: it is not shown until it has moved to where the viewer was
-        el.addEventListener("loadedmetadata", () => { place(); if (keep.playing || !seen) el.play().catch(() => {}); }, { once: true });
+        const mine = viewer;
+        el.addEventListener("loadedmetadata", () => { if (viewer !== mine) return; place(); if (keep.playing || !seen) el.play().catch(() => {}); }, { once: true });   // a window closed meanwhile must not start playing unseen
         el.addEventListener("canplay", place, { once: true });
         el.addEventListener("seeked", reveal, { once: true });
         setTimeout(reveal, 1500);                                  // never left hidden if the seek event does not come
@@ -49,7 +50,7 @@ export default {
       viewer.setLook({ fit: "contain" });
       note = c.hint.default({ text: "" });
       win = c.modal.generic({ title: "Live", size: "xl", body: c.region.stack({ gap: "sm", children: [viewer, note] }),
-        onClose: () => { win = null; viewer = null; note = null; seen = 0; clearTimeout(later); later = null; } });
+        onClose: () => { const gone = viewer; win = null; viewer = null; if (gone) gone.destroy(); note = null; seen = 0; clearTimeout(later); later = null; } });
       win.setFooter({ actions: [c.button.sm({ label: "Close", tone: "ghost", onClick: () => win.close("done") })] });
       swap(live);
     }
