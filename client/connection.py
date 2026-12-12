@@ -22,6 +22,8 @@ CHUNK = 32 * 1024 * 1024
 TIMEOUT = 60
 FIRST = 1024 * 1024     # the first piece, which tells the size
 STREAMS = 4             # requests at once for one download
+DIRECT_STREAMS = 12     # over the direct port: a plain connection is cheap, and on a long route each one is held to a few Mbit/s
+DIRECT_FIRST = 256 * 1024     # over the direct port the first piece is asked alone, so it is kept small
 RETRIES = 12            # a download that loses its connection asks again (about two minutes in all) before it gives up
 
 
@@ -251,7 +253,7 @@ class Connection:
             raise DownloadStopped()
         part = dest.with_name(f".{sha[:16]}.part")               # one partial file per asset, never another's
         have = part.stat().st_size if part.exists() else 0
-        status, headers, data = self._piece(sha, have, have + min(self.chunk, FIRST) - 1)      # small: it is asked for alone, to learn the size
+        status, headers, data = self._piece(sha, have, have + min(self.chunk, DIRECT_FIRST if self._door() else FIRST) - 1)      # small: it is asked for alone, to learn the size
         if status == 416:
             if not part.exists():
                 part.touch()                                    # an empty file has no byte range to ask for
@@ -285,7 +287,8 @@ class Connection:
         """The bytes from `have` to `total`, several ranges at once, each written at its place. If one fails for good, the file is cut
         back to what arrived without a gap, so the next try resumes from there."""
         from concurrent.futures import ThreadPoolExecutor
-        size = max(1, min(self.chunk, -(-(total - have) // STREAMS)))
+        streams = DIRECT_STREAMS if self._door() else STREAMS
+        size = max(1, min(self.chunk, -(-(total - have) // streams)))
         ranges = [(a, min(total, a + size) - 1) for a in range(have, total, size)]
         done = {}
         with open(part, "r+b") as f:
@@ -303,7 +306,7 @@ class Connection:
                 done[r[0]] = r[1] + 1
 
             failed = None
-            with ThreadPoolExecutor(max_workers=STREAMS) as pool:
+            with ThreadPoolExecutor(max_workers=streams) as pool:
                 for fut in [pool.submit(one, r) for r in ranges]:
                     try:
                         fut.result()
