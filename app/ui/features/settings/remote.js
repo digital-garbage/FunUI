@@ -25,7 +25,7 @@ export const remote = (app) => function mount() {
     const tried = (s.tried || []).map((t) => c.hint.default({ text: `· ${t}` }));
     if (s.phase === "connected") {            // a backend is connected: nothing to fill in, only the way to let it go
       body.set([head, ...tried, ...(message ? [c.hint.default({ text: message })] : []),
-        c.button.sm({ label: "Disconnect", tone: "ghost", onClick: async () => draw(await api.backendDisconnect()) })]);
+        c.inset.group({ rows: [c.inset.link({ icon: "close", label: "Disconnect", chevron: false, onClick: async () => draw(await api.backendDisconnect()) })] })]);
       watch(s);
       return;
     }
@@ -40,14 +40,16 @@ export const remote = (app) => function mount() {
     ] : [];
     body.set([
       head, ...tried,
-      address.row, key.row, link.row,
+      c.inset.group({ label: "Connect over SSH or a link", rows: [address.row, key.row, link.row] }),
       ...(message ? [c.hint.default({ text: message })] : []),
       ...trust,
-      c.button.sm({ label: "Connect", tone: "primary", onClick: () => connect() }),
-      c.button.sm({ label: "Look again on this computer", tone: "ghost", onClick: async () => { body.set([c.hint.default({ text: "Looking for a backend…" })]); draw(await api.backendSearch()); } }),
-      ...(s.last ? [c.button.sm({ label: `Reconnect to ${s.last}`, tone: "primary", onClick: reconnect })] : []),
+      c.inset.group({ rows: [
+        c.inset.link({ icon: "play", tone: "accent", label: "Connect", chevron: false, onClick: () => connect() }),
+        c.inset.link({ icon: "refresh", label: "Look again on this computer", chevron: false, onClick: async () => { body.set([c.hint.default({ text: "Looking for a backend…" })]); draw(await api.backendSearch()); } }),
+        ...(s.last ? [c.inset.link({ icon: "shuffle", tone: "accent", label: `Reconnect to ${s.last}`, chevron: false, onClick: reconnect })] : []),
+        ...(s.remembered || s.last ? [c.inset.link({ icon: "trash", label: "Forget the last connection", chevron: false, onClick: async () => draw(await api.backendForget(), "Forgotten: nothing will try that backend again.") })] : []),
+      ] }),
       ...(s.remembered ? [c.hint.default({ text: `The last remote backend, ${s.remembered}, is tried again at every start.` })] : []),
-      ...(s.remembered || s.last ? [c.button.sm({ label: "Forget the last connection", tone: "ghost", onClick: async () => draw(await api.backendForget(), "Forgotten: nothing will try that backend again.") })] : []),
     ]);
   }
 

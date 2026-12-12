@@ -1,7 +1,7 @@
 // About FunUI: which build this is, and the machine ComfyUI runs on (which on a rental is not this browser's).
 import { composer as c } from "../../composer/composer.js";
 
-const facts = (rows) => rows.filter(([, v]) => v).map(([k, v]) => c.settingsRow.default({ label: k, control: c.text.sm({ text: String(v) }) }));
+const facts = (rows, label, footnote) => { const made = rows.filter(([, v]) => v).map(([k, v]) => c.settingsRow.default({ label: k, control: c.text.sm({ text: String(v) }) })); return made.length ? [c.inset.group({ label, rows: made, footnote })] : []; };
 
 
 /** The graphics devices of the machine, one row each: [label, "name · VRAM · compute capability"]. With one card the label is "Graphics",
@@ -28,13 +28,10 @@ export const about = (api) => function mount() {
     body.set([
       c.hero.default({ title: `FunUI${major ? ` ${major}` : ""}`, hint: [git.codename && `“${git.codename}”`, "Cutting Room"].filter(Boolean).join(" · ") }),
       ...facts([["Version", git.version], ["Commit", git.commit && String(git.commit).slice(0, 7)], ["Branch", git.branch]]),
-      ...(sys ? [c.label.section({ text: "Hardware" }),
-        ...facts([["Chip", cpu.name], ["Memory", mem.total_gb != null && `${mem.total_gb} GB`],
+      ...(sys ? [...facts([["Chip", cpu.name], ["Memory", mem.total_gb != null && `${mem.total_gb} GB`],
           ...graphicsRows(sys),
-          ["Storage", disk.total_gb != null && `${disk.total_gb} GB`]]),
-        c.label.section({ text: "Software" }),
-        ...facts([["System", sys.os], ["Python", sys.python], ["Torch", [torch.version, torch.cuda && `CUDA ${torch.cuda}`].filter(Boolean).join(" · ")], ["Host", sys.host]]),
-        c.hint.default({ text: "The machine the backend runs on, not this browser." })] : [c.hint.default({ text: "Machine details are not available from this server." })]),
+          ["Storage", disk.total_gb != null && `${disk.total_gb} GB`]], "Hardware"),
+        ...facts([["System", sys.os], ["Python", sys.python], ["Torch", [torch.version, torch.cuda && `CUDA ${torch.cuda}`].filter(Boolean).join(" · ")], ["Host", sys.host]], "Software", "The machine the backend runs on, not this browser.")] : [c.hint.default({ text: "Machine details are not available from this server." })]),
     ]);
   });
   return body;
@@ -50,7 +47,7 @@ export const readiness = (api) => function mount() {
     try { rows = (await api.readiness()).rows; } catch (err) { return body.set([c.banner.warn({ text: `Could not check: ${err.message}` }), check]); }
     const bad = rows.filter((r) => r.level !== "ok").length;
     body.set([check, bad ? c.banner.warn({ text: `${bad} thing${bad > 1 ? "s" : ""} to look at.` }) : c.banner.good({ text: "Nothing in the way." }),
-      ...[...rows].sort((a, b) => ORDER[a.level] - ORDER[b.level]).map((r) => c.settingsRow.default({ label: r.text, control: c.chip[TONE[r.level]]({ label: MARK[r.level] }) }))]);
+      c.inset.group({ rows: [...rows].sort((a, b) => ORDER[a.level] - ORDER[b.level]).map((r) => c.settingsRow.default({ label: r.text, control: c.chip[TONE[r.level]]({ label: MARK[r.level] }) })) })]);
   };
   const check = c.button.sm({ label: "Check this machine", tone: "ghost", title: "Look for what a first generation on this machine could trip over", onClick: run });
   // Times the card on the three things a sampling step is made of, so two torch builds (or two cards) can be compared without a full run.

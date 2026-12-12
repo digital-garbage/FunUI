@@ -71,3 +71,8 @@
 .cx-settings-bar .cx-h { font-size: var(--fs-5); font-weight: var(--fw-semibold); margin-inline-start: var(--sp-4); }
 .cx-settings-modal > .cx-modal-head { display: none; }       /* the page bar carries the title and the close button, as in macOS */
 .cx-settings-rail { padding-block-start: var(--sp-7); }
+
+/* In the Settings window a row is the macOS row: label and note on the left, the value or control on the right. */
+.cx-settings-content .cx-inset-rows .cx-settings-row { flex-direction: row; align-items: center; gap: var(--sp-5); }
+.cx-settings-content .cx-inset-rows .cx-settings-control { flex: 0 1 var(--control-col); inline-size: auto; justify-content: flex-end; }
+.cx-settings-content .cx-inset-rows .cx-settings-control:has(> .cx-t) { flex: 1 1 auto; }
