@@ -135,7 +135,7 @@ export function shortcuts(app, own) {
   function draw(lib) {
     if (!alive) return;
     const items = [...(lib.shortcuts || [])].sort((x, y) => (x.category || "").localeCompare(y.category || "") || x.name.localeCompare(y.name))       // by name: the pause mark in a label must not decide the order
-      .map((s) => ({ id: s.name, label: `${s.enabled ? "" : "⏸ "}${s.name}`, hint: s.triggers.join(", "), keywords: `${s.category} ${s.sub_category} ${s.replacements.join(" ")}`, group: s.category || "" }));
+      .map((s) => ({ id: s.name, label: `${s.enabled ? "" : "(off) "}${s.name}`, hint: s.triggers.join(", "), keywords: `${s.category} ${s.sub_category} ${s.replacements.join(" ")}`, group: s.category || "" }));
     const query = box ? box.query : "";                    // what was typed in the search box survives a save, a delete, an import
     box = c.filterList.md({ items, query, pinned: true, placeholder: "Search shortcuts", empty: "No shortcuts yet. Add one with + New.", onChange: (id) => edit((lib.shortcuts || []).find((s) => s.name === id)) });
     const sc = scrollParent(page.node), top = sc ? sc.scrollTop : 0;          // a save, a delete or an import redraws the page: it stays where it was

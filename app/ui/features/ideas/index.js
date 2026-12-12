@@ -1,4 +1,4 @@
-// 💡 Shortcut ideas: a bulb beside the prompt box you are in. It never opens by itself; it glows while shortcut categories go unused,
+// Shortcut ideas: a bulb beside the prompt box you are in. It never opens by itself; it glows while shortcut categories go unused,
 // and its list mixes your own habits (what you paired before, what usually follows the previous shot) with browsing the library.
 import { composer as c } from "../../composer/composer.js";
 import { genUnitId, isGenerative, unitRoot } from "../../shell/scenes.js";
@@ -60,7 +60,7 @@ export default {
       if (box === target || !on()) return;
       closeBulb();
       box = target;
-      bulb = c.floating.corner({ anchor: target, label: "💡", title: "Shortcut ideas", onClick: openList, onGone: () => { bulb = box = null; if (pop) pop.close(); } });
+      bulb = c.floating.corner({ anchor: target, icon: "bulb", label: "", title: "Shortcut ideas", onClick: openList, onGone: () => { bulb = box = null; if (pop) pop.close(); } });
     }
     const onFocus = (e) => { const t = e.target; if (t instanceof HTMLTextAreaElement && BOXES.has(t.getAttribute("aria-label"))) { clearTimeout(hold); show(t); } };
     const settle = () => { clearTimeout(hold); hold = setTimeout(() => { if (bulb && !app.dom.focusOn(box) && !app.dom.holdsFocus(bulb.node) && !pop) closeBulb(); }, 400); };
@@ -68,7 +68,7 @@ export default {
     const offFocus = [app.dom.onPage("focusin", onFocus), app.dom.onPage("focusout", onBlur)];
 
     app.editorSettings.push(() => c.region.stack({ gap: "sm", children: [
-      c.toggle.default({ label: "Shortcut ideas", hint: "Shows a 💡 beside the Global prompt and Prompt boxes with shortcut suggestions to insert, based on what you use.",
+      c.toggle.default({ label: "Shortcut ideas", hint: "Shows a bulb beside the Global prompt and Prompt boxes with shortcut suggestions to insert, based on what you use.",
         checked: on(), onChange: (v) => { p.setPref("suggestions", v); if (!v) closeBulb(); } })] }));
     return () => { closeBulb(); clearTimeout(hold); offFocus.forEach((f) => f()); };
   },

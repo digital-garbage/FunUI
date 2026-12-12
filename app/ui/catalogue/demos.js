@@ -359,7 +359,7 @@ export const DEMOS = {
   "gallery.cards": { value: "image", items: [
     { id: "blank", icon: "▦", label: "Empty project", hint: "Nothing on the timeline" },
     { id: "image", icon: "◐", label: "From an image", hint: "Adds it as the first anchor" },
-    { id: "import", icon: "🎞", label: "Import a workflow", hint: "Reads an existing graph" },
+    { id: "import", icon: "film", label: "Import a workflow", hint: "Reads an existing graph" },
   ] },
   "gallery.strip": { label: "Segments", items: [
     { id: "1", icon: "▦", label: "Scene 1" }, { id: "2", icon: "▦", label: "Scene 2" },

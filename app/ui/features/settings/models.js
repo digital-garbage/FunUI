@@ -209,7 +209,7 @@ export const models = (app) => function mount() {
   }
 
   const tools = () => c.toolbar.default({ items: [c.button.sm({ label: "Revert", tone: "ghost", disabled: !opened, title: "Put back what was here when this page was opened", onClick: async () => { const r = await ps.restore(opened); say(r.refused.length ? r.refused[0] : ""); } })],
-    trailing: [c.button.sm({ label: "🖼 Export settings…", tone: "ghost", title: "Render this pipeline as a PNG: loaders, typed-in values, torch / CUDA / attention", onClick: card })] });
+    trailing: [c.button.sm({ icon: "download", label: "Export settings…", tone: "ghost", title: "Render this pipeline as a PNG: loaders, typed-in values, torch / CUDA / attention", onClick: card })] });
 
   async function card() {
     let url;
@@ -241,7 +241,7 @@ export const models = (app) => function mount() {
       : chosen.map(nodeCard) });
     const rest = slots.length - chosen.length;
     page.set([tools(), note ? c.banner.warn({ text: note }) : null, ...status(),
-      !slots.length ? c.emptyState.default({ icon: "⬡", title: "No pipeline loaded", hint: "Is a backend connected (Settings ▸ Backend)? Or start from a model's starting point above." }) : null,
+      !slots.length ? c.emptyState.default({ icon: "hexagon", title: "No pipeline loaded", hint: "Is a backend connected (Settings ▸ Backend)? Or start from a model's starting point above." }) : null,
       slots.length ? c.toggle.default({ label: "Show all stations", hint: everything ? "Every station, by group." : `Only what needs a choice: model files, the sampler, anything broken.${rest ? ` ${rest} more have nothing to pick.` : ""}`, checked: everything, onChange: show }) : null,
       everything && all.length ? c.tabs.underline({ label: "Group", tabs: all.map((g) => ({ value: g, label: g })), value: group, onChange: (g) => { group = g; draw(); } }) : null,
       grid].filter(Boolean));

@@ -6,6 +6,7 @@
 
 import { define } from "../internals/register.js";
 import { el } from "../internals/el.js";
+import { glyphNode } from "../internals/icons.js";
 import { setText } from "../internals/text.js";
 import { roving } from "../internals/focus.js";
 
@@ -25,7 +26,7 @@ function base(size, { label, onClick, tone = "neutral", icon, disabled = false, 
   if (pressed) node.classList.add("cx-on");
 
   const spinner = el("span", { cls: "cx-btn-spin", attrs: { "aria-hidden": "true" } });
-  const glyph = icon ? el("span", { cls: "cx-btn-icon", text: icon, attrs: { "aria-hidden": "true" } }) : null;
+  const glyph = icon ? glyphNode(icon, "cx-btn-icon") : null;
   const text = el("span", { cls: "cx-btn-label", text: label });
 
   if (glyph) node.appendChild(glyph);
@@ -75,12 +76,13 @@ for (const size of ["md", "sm", "micro"]) {
         type: "button", disabled, title: label, "aria-label": label,
         "aria-pressed": pressed === undefined ? undefined : String(Boolean(pressed)),
       },
-      children: el("span", { cls: "cx-btn-icon", text: icon, attrs: { "aria-hidden": "true" } }),
+      children: glyphNode(icon, "cx-btn-icon"),
     });
     if (onClick) node.addEventListener("click", onClick);
     return {
       node,
       setPressed(value) { node.setAttribute("aria-pressed", String(Boolean(value))); },
+      setIcon(name) { node.replaceChildren(glyphNode(name, "cx-btn-icon")); },
       destroy: () => node.remove(),
     };
   });

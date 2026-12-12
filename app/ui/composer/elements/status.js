@@ -6,6 +6,7 @@
 
 import { define, lookup } from "../internals/register.js";
 import { el } from "../internals/el.js";
+import { glyphNode } from "../internals/icons.js";
 import { setText } from "../internals/text.js";
 
 const TONES = ["neutral", "good", "warn", "danger", "info"];
@@ -84,7 +85,7 @@ for (const size of ["md", "sm"]) {
 
 define("emptyState", "default", ({ icon, title, hint, action } = {}) =>
   ({ node: el("div", { cls: "cx-empty", children: [
-      icon ? el("div", { cls: "cx-empty-icon", text: icon, attrs: { "aria-hidden": "true" } }) : null,
+      icon ? glyphNode(icon, "cx-empty-icon") : null,
       el("p", { cls: "cx-empty-title", text: title }),
       hint ? el("p", { cls: "cx-hint", text: hint }) : null,
       action && action.node ? action.node : null,

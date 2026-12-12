@@ -87,7 +87,7 @@ export function enhance(app, own) {
     const sl = slot();
     if (!sl) {
       const plan = withEnhancer(ps.slots());
-      return page.set([c.emptyState.default({ icon: "✏️", title: "No prompt enhancer here", hint: plan.why || "This pipeline has none. Add one and it is wired in front of the prompt, off until you switch it on.",
+      return page.set([c.emptyState.default({ icon: "pencil", title: "No prompt enhancer here", hint: plan.why || "This pipeline has none. Add one and it is wired in front of the prompt, off until you switch it on.",
         action: plan.slots ? c.button.md({ label: "Add enhancer", tone: "primary", onClick: async () => { const res = await ps.edit({ slots: plan.slots }); if (res && res.refused && res.refused.length) c.toast.warn({ text: `Could not add the enhancer: ${res.refused[0]}` }); } }) : undefined })]);
     }
     const v = sl.inputs || {}, val = (n, d) => (v[n] === undefined ? d : v[n]);

@@ -43,7 +43,7 @@ export const group = (label, ...children) => c.inset.group({ label, rows: childr
 
 export function sceneRows(p, app) {
   const sc = p.selected, open = p.project, slots = app.pipeline && (app.pipeline.view || app.pipeline.slots)();
-  if (!sc) return [c.emptyState.default({ icon: "🎞️", title: "No scene", hint: "Add one on the timeline." })];
+  if (!sc) return [c.emptyState.default({ icon: "film", title: "No scene", hint: "Add one on the timeline." })];
   const cuts = p.scenes.filter((s) => genUnitId(s) === genUnitId(sc)).length > 1;
   return [
     ...(sc.removed_from_plan ? [c.banner.info({ text: "Removed from plan — its generated clip stays on the timeline.", action: { label: "Restore to plan", onClick: () => p.edit((pr) => restoreToPlan(pr, sc.id)) } })] : []),

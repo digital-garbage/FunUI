@@ -17,7 +17,7 @@ export default {
     const tell = (text) => c.toast.warn({ text });
 
     const toggle = (id) => { if (chosen.has(id)) chosen.delete(id); else chosen.add(id); draw(true); };
-    const FILTERS = [{ value: "all", label: "All" }, { value: "video", label: "🎞️", title: "Video" }, { value: "audio", label: "🔊", title: "Audio" }, { value: "image", label: "🖼️", title: "Images" }];
+    const FILTERS = [{ value: "all", label: "All" }, { value: "video", icon: "film", title: "Video" }, { value: "audio", icon: "audio", title: "Audio" }, { value: "image", icon: "image", title: "Images" }];
     const SORTS = [{ value: "name", label: "Name A-Z" }, { value: "name-", label: "Name Z-A" }, { value: "kind", label: "Type" }, { value: "added", label: "Date added" }];
     const VIEWS = [{ value: "adaptive", label: "Grid" }, { value: "list", label: "List" }, { value: "icons", label: "Icons" }];
     const DENSITY = [{ value: "0", label: "Auto" }, ...[1, 2, 3, 4].map((n) => ({ value: String(n), label: `${n}×` }))];
@@ -147,7 +147,7 @@ export default {
     const filter = seg("Show", FILTERS, "filter");
     const tileSize = seg("Tile size", DENSITY, "cols"), view = seg("View", VIEWS, "view");       // only the grid has columns
     const sort = c.select.sm({ label: "Sort", options: SORTS, value: show.sort, onChange: (v) => { show.sort = v; remember(); draw(true); } });
-    const selectBtn = c.button.sm({ label: "☑️", tone: "ghost", title: "Select: pick several files, then delete them together", onClick: () => { selecting = !selecting; chosen.clear(); draw(true); } });
+    const selectBtn = c.button.sm({ icon: "checkSquare", label: "", tone: "ghost", title: "Select: pick several files, then delete them together", onClick: () => { selecting = !selecting; chosen.clear(); draw(true); } });
     const bulk = c.button.sm({ label: "Delete (0)", tone: "danger", onClick: async () => {
       const ids = [...chosen];
       if (!ids.length || !(await c.modal.dialogue({ title: "Delete media", message: `Delete ${ids.length} file${ids.length > 1 ? "s" : ""} from the bin for good? Scenes in other projects that use them will lose them too.`, tone: "danger", confirmLabel: "Delete" }).result)) return;
@@ -157,16 +157,16 @@ export default {
     const controls = { sort, view: view, cols: tileSize };
     // Sort, view and tile size share one pop-up behind a button, so the bin keeps its height for the files.
     let looksPop = null;
-    const looks = c.iconButton.sm({ icon: "⚙️", label: "Sort and view", onClick: () => {
+    const looks = c.iconButton.sm({ icon: "sliders", label: "Sort and view", onClick: () => {
       if (looksPop) return looksPop.close();
       looksPop = c.popover.anchored({ anchor: looks, side: "bottom", align: "end", onClose: () => { looksPop = null; },
         body: c.inset.group({ rows: [c.settingsRow.default({ label: "Sort", control: sort }), c.settingsRow.default({ label: "View", control: view }), c.settingsRow.default({ label: "Tile size", control: tileSize })] }) });
     } });
     bulk.node.hidden = true;
     let connected = false;
-    const syncBtn = c.button.sm({ label: "🔄", tone: "ghost", title: "Send every file the backend does not have, and look again at what could not be sent", disabled: true,
-      onClick: async () => { syncBtn.setDisabled(true); syncBtn.setLabel("⏳"); try { await api.mediaSyncRun(); } catch (err) { tell(err.message); } await where(); draw(true); } });
-    const clearRefs = c.button.sm({ label: "🧹", tone: "ghost", title: "Clear references: stop using every reference picture in every scene (pinned ones stay)", onClick: () => p.edit(clearReferences) });
+    const syncBtn = c.button.sm({ icon: "refresh", label: "", tone: "ghost", title: "Send every file the backend does not have, and look again at what could not be sent", disabled: true,
+      onClick: async () => { syncBtn.setDisabled(true); syncBtn.setLabel("…"); try { await api.mediaSyncRun(); } catch (err) { tell(err.message); } await where(); draw(true); } });
+    const clearRefs = c.button.sm({ icon: "eraser", label: "", tone: "ghost", title: "Clear references: stop using every reference picture in every scene (pinned ones stay)", onClick: () => p.edit(clearReferences) });
     const bar = c.region.stack({ gap: "sm", sticky: true, children: [c.toolbar.default({ items: [c.text.sm({ text: "Media" })], trailing: [syncBtn, clearRefs, selectBtn, bulk] }), note, sending, c.toolbar.default({ items: [filter], trailing: [looks] })] });
     host.append(bar.node, shelf.node);
     drop.node.hidden = true; host.append(drop.node);           // only its file chooser and drop handling are used: the "＋ Add files" tile in the bin opens the chooser
@@ -201,17 +201,17 @@ export default {
       const ordinal = (id) => { const i = refs.indexOf(id); return refs.filter((r, j) => nums[j] <= nums[i] && kindOf(r) === kindOf(id)).length; };
       // what the selected scene uses is marked on its tile, so a reference can be told from the rest
       const flags = (m) => [sc && sc.source_image === m.id ? { text: "◐", title: "The selected scene's aspect ratio source" } : null,
-        refs.includes(m.id) ? { text: `${plan.pins[m.id] ? "📌" : ""}R${ordinal(m.id)}`, title: `${m.kind === "image" ? "Reference" : m.kind[0].toUpperCase() + m.kind.slice(1) + " reference"} ${ordinal(m.id)} for the selected scene${plan.pins[m.id] ? ", pinned to every scene" : ""}` } : null].filter(Boolean);
-      g.setItems([{ id: "__add__", label: "Add files", icon: "➕", pinned: true }, ...shown.map((m) => ({ id: m.id, label: m.name, thumb: m.kind === "audio" ? undefined : `${base(m.id)}/thumb`, badge: m.kind, flags: flags(m), strip: strips[m.filename] }))]);
+        refs.includes(m.id) ? { text: `R${ordinal(m.id)}${plan.pins[m.id] ? " •" : ""}`, title: `${m.kind === "image" ? "Reference" : m.kind[0].toUpperCase() + m.kind.slice(1) + " reference"} ${ordinal(m.id)} for the selected scene${plan.pins[m.id] ? ", pinned to every scene" : ""}` } : null].filter(Boolean);
+      g.setItems([{ id: "__add__", label: "Add files", icon: "plus", pinned: true }, ...shown.map((m) => ({ id: m.id, label: m.name, thumb: m.kind === "audio" ? undefined : `${base(m.id)}/thumb`, badge: m.kind, flags: flags(m), strip: strips[m.filename] }))]);
       g.setValue(selecting ? [...chosen] : sc ? [sc.source_image, ...refs].filter(Boolean) : []);
-      selectBtn.setLabel(selecting ? "✅" : "☑️");
+      selectBtn.setLabel(selecting ? "Done" : "");
       selectBtn.node.title = selecting ? "Done selecting" : "Select: pick several files, then delete them together";
       bulk.node.hidden = !selecting;
       bulk.setLabel(`Delete (${chosen.size})`);
       bulk.setDisabled(!chosen.size);
       const inUse = allReferences(p.project || {}).size;
       clearRefs.node.hidden = !inUse;
-      clearRefs.setLabel(`🧹 ${inUse}`);
+      clearRefs.setLabel(String(inUse));
     }
     let strips = {}, poll = null;                       // file name -> "local" | "both" | "server", as the line to the backend says (nothing when none is connected)
     async function where() {
@@ -220,7 +220,7 @@ export default {
         connected = Boolean(a && a.connected);
         const next = Object.fromEntries(Object.entries(files).map(([n, f]) => [n, f.where]));          // with no backend every file is only on this computer: yellow
         const left = Object.values(next).filter((w) => w === "local").length;
-        syncBtn.setLabel("🔄");
+        syncBtn.setLabel("");
         syncBtn.setDisabled(!connected);
         syncBtn.node.title = "Sync: " + (connected ? (left ? `${left} file${left > 1 ? "s" : ""} not on the backend yet: send them now` : "Every file is on the backend") : "No backend connected: every file is only on this computer");
         const changed = JSON.stringify(next) !== JSON.stringify(strips);

@@ -1,4 +1,4 @@
-// ◆ Composer: the floating "prompt craft" window. Opens from the timeline header; its tabs are the ones v4 had.
+// Composer: the floating "prompt craft" window. Opens from the timeline header; its tabs are the ones v4 had.
 import { composer as c } from "../../composer/composer.js";
 import { applyStory, clash, joinStory, shownStory } from "../../shell/story.js";
 import { shortcuts } from "./shortcuts.js";
@@ -79,7 +79,7 @@ export default {
       win = c.floating.window({ id: "composer", title: "Composer", subtitle: "prompt craft", body, width: 420, height: 520, x: 320, y: 90, origin: () => button.node,
         onClose: () => { cleanup(); win = null; } });
     };
-    const button = c.button.sm({ label: "◆ Composer", tone: "neutral", onClick: () => (win ? win.close() : open()) });
+    const button = c.button.sm({ icon: "pencil", label: "Composer", tone: "neutral", title: "Composer: write the whole global prompt, with templates and shortcuts", onClick: () => (win ? win.close() : open()) });
     // The row reads: whatever other features added, then Sampler, then Composer last at the right edge, whichever feature added its button later.
     const settle = () => {
       const sampler = host.querySelector('[data-row="sampler"]');

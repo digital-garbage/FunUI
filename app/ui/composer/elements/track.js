@@ -9,6 +9,7 @@
 
 import { define } from "../internals/register.js";
 import { el } from "../internals/el.js";
+import { glyphNode } from "../internals/icons.js";
 import { wireDragReorder } from "../internals/dragReorder.js";
 
 /** A clip's face: the result so far, or the glyph that stands in for one --
@@ -18,7 +19,7 @@ import { wireDragReorder } from "../internals/dragReorder.js";
  *  hundreds of pixels wide. */
 function faceOf(item) {
   const thumb = el("div", { cls: "cx-track-face" });
-  const glyph = () => el("span", { cls: "cx-cell-glyph", text: item.icon || "🖼️", attrs: { "aria-hidden": "true" } });
+  const glyph = () => glyphNode(item.icon || "image", "cx-cell-glyph");
   if (item.thumb) {
     const img = el("img", { cls: "cx-cell-img", attrs: { src: item.thumb, alt: "", loading: "lazy" } });
     // A thumbnail that fails to load falls back to the glyph, not the

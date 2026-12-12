@@ -239,7 +239,7 @@ export default {
       drawn = key;
       const why = blocked();
       const working = busy || held || jobsRunning() > 0 || tools > 0 || g.state().phase === QUEUED || g.state().phase === RUNNING;     // also a run this page did not start; an Upscale or Interpolate holds the card too, so Generate stays on "Generating…" until it ends or is stopped
-      const go = c.button.sm({ label: working ? "Generating…" : "▶ Generate", tone: "primary", disabled: working || Boolean(why) || !open, title: why || "Generate every scene on the timeline, except left-out scenes and video clips. An earlier render of a scene stays as a take.",
+      const go = c.button.sm({ icon: working ? undefined : "play", label: working ? "Generating…" : "Generate", tone: "primary", disabled: working || Boolean(why) || !open, title: why || "Generate every scene on the timeline, except left-out scenes and video clips. An earlier render of a scene stays as a take.",
         onClick: () => runUnits(unitsOf(p.scenes)) });
       const one = c.button.sm({ label: picked > 1 ? `Selected (${picked})` : "Selected", disabled: working || Boolean(why) || !picked, title: why || "Generate only the picked scenes", onClick: () => runUnits(unitsOf(pickedScenes())) });
       const stop = c.button.sm({ label: "■ Stop", tone: "danger", title: "Stop the run that is going, and any Upscale or Interpolate in progress. A streamed run ends now and keeps what is finished; double click to discard it instead.", onClick: () => {
@@ -291,8 +291,8 @@ export default {
     const offRun = g.subscribe(draw), offJobs = onJobs(draw);          // the Stop button also shows while an Upscale or Interpolate runs
     const offApp = app.on((what) => { if (what === "generate.scene" && p.selected) runUnits(unitsOf([p.selected]));
       else if (what === "generate.selected" && pickedScenes().length) runUnits(unitsOf(pickedScenes())); else draw(); });
-    const offers = [offer(app, { id: "generate-all", label: "Generate", icon: "▶️", run: () => { if (p.project) runUnits(unitsOf(p.scenes)); } }),
-      offer(app, { id: "generate-selected", label: "Generate selected", icon: "▶️", run: () => { if (pickedScenes().length) runUnits(unitsOf(pickedScenes())); } })];
+    const offers = [offer(app, { id: "generate-all", label: "Generate", icon: "play", run: () => { if (p.project) runUnits(unitsOf(p.scenes)); } }),
+      offer(app, { id: "generate-selected", label: "Generate selected", icon: "play", run: () => { if (pickedScenes().length) runUnits(unitsOf(pickedScenes())); } })];
     return () => { clearInterval(toolTimer); offRun(); offJobs(); offApp(); offers.forEach((f) => f()); };
   },
 };

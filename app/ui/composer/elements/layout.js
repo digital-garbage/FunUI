@@ -6,6 +6,7 @@
 
 import { define, lookup } from "../internals/register.js";
 import { el } from "../internals/el.js";
+import { glyphNode } from "../internals/icons.js";
 import { foldHints } from "../internals/hintmark.js";
 import { setText } from "../internals/text.js";
 import { uid } from "../internals/ids.js";
@@ -206,7 +207,7 @@ define("list", "rows", ({ items = [], reorder = false, onRemove, onAdd, onReorde
           on: { click: () => move(index, index + 1) } }));
       }
       if (onRemove) {
-        controls.push(el("button", { cls: ["cx-icon-btn", "cx-icon-btn-sm", "cx-focusable"], text: "✕",
+        controls.push(el("button", { cls: ["cx-icon-btn", "cx-icon-btn-sm", "cx-focusable"], children: glyphNode("close", "cx-btn-icon"),
           attrs: { type: "button", "aria-label": `Remove ${item.label}` },
           on: { click: () => onRemove(item, index) } }));
       }
@@ -503,7 +504,7 @@ define("sidebar", "rail", ({ items = [], value, onChange, label } = {}) => {
   const node = el("nav", { cls: "cx-rail", attrs: { "aria-label": label } });
   const buttons = items.map((item) => {
     const b = el("button", { cls: ["cx-rail-item", "cx-focusable"], attrs: { type: "button" }, children: [
-      el("span", { cls: "cx-rail-icon", text: item.icon, attrs: { "aria-hidden": "true" } }),
+      glyphNode(item.icon, "cx-rail-icon"),
       el("span", { cls: "cx-rail-label", text: item.label }),
     ] });
     b.classList.toggle("cx-on", item.value === current);

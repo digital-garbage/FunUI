@@ -83,8 +83,8 @@ const tools = {
       const inside = head.at > seg.start && head.at < seg.start + seg.dur;
       if (!p.edit((pr) => edits.split(pr, seg.id, inside ? framesAt(seg.scene, pr, head.at - seg.start) : undefined, gridFor(app)))) c.toast.warn({ text: "Too close to the clip's edge to cut there." });
     };
-    // One "＋ Add" for everything that can go on the timeline: a scene, a clip or sound from the bin, an effect, an overlay.
-    const addButton = c.button.menu({ label: "＋ Add", tone: "ghost", onClick: () => {
+    // One "Add" for everything that can go on the timeline: a scene, a clip or sound from the bin, an effect, an overlay.
+    const addButton = c.button.menu({ icon: "plus", label: "Add", tone: "ghost", onClick: () => {
       const groups = [...(app.addMenu || [])].sort((a, b) => a.order - b.order).map((g) => { try { return g.items(); } catch { return []; } }).filter((g) => g.length);
       const items = [{ id: "scene", label: "Scene", disabled: !p.project, run: () => { const sc = p.edit((pr) => edits.addScene(pr)); if (sc) p.select(sc.id); } },
         ...groups.flatMap((g) => [{ separator: true }, ...g])];

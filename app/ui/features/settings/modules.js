@@ -31,7 +31,7 @@ export const modules = (app) => function mount() {
     const control = ps.control();
     const ok = ps.usefulness(), mine = Object.values(ps.modulesById()).filter((m) => control[m.id] && control[m.id].controllable && (control[m.id].quarantine || ok(m)));
     const offered = addons.filter((a) => a.state === "available" || a.state === "pending"), onAddons = addons.filter((a) => a.state === "installed"), offAddons = addons.filter((a) => a.state === "disabled");
-    if (!mine.length && !addons.length) return page.set([c.emptyState.default({ icon: "☷", title: "Nothing to switch", hint: "No installed module can be switched off." })]);
+    if (!mine.length && !addons.length) return page.set([c.emptyState.default({ icon: "grid", title: "Nothing to switch", hint: "No installed module can be switched off." })]);
     const name = (m) => m.title || m.id;
     const row = (m) => {
       const held = control[m.id].quarantine;

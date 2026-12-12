@@ -1,4 +1,4 @@
-// "✦ Helper": ask the model to act on the project. Its own feature: it announces a button on the Composer's row and a switch in
+// "Helper": ask the model to act on the project. Its own feature: it announces a button on the Composer's row and a switch in
 // Settings > Editor, and is absent when the prompt enhancer module is. Off until the person turns it on, with a warning.
 import { composer as c } from "../../composer/composer.js";
 import { openHelper, helperState } from "./window.js";
@@ -11,7 +11,7 @@ export default {
   needs: ["project", "api", "editorSettings", "dom"],
   modules: ["conditioning_prompt_enhancer"],
   setup({ host, app }) {
-    const button = c.button.sm({ icon: "✨", label: "Helper", tone: "neutral", title: "Ask the model to change the project", onClick: () => openHelper(app, button) });
+    const button = c.button.sm({ icon: "sparkles", label: "Helper", tone: "neutral", title: "Ask the model to change the project", onClick: () => openHelper(app, button) });
     // The window may be closed or the page in the background: the button and the tab title say that the Helper works or waits for an answer.
     const title = app.dom.title();
     const state = (s) => {

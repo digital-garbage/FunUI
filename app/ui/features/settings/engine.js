@@ -16,7 +16,7 @@ export const engine = (app) => function mount() {
     const ok = ps.usefulness(), withSettings = ps.activeModules().filter((m) => Object.values(m.settings || {}).some((spec) => spec.home !== "project") && ok(m));     // nothing would read the rest
     const cats = CATEGORIES.filter(([k]) => withSettings.some((m) => (m.category || "") === k));
     const gOff = ps.guidanceOff();
-    if (!cats.length) return page.set([c.emptyState.default({ icon: "⚡", title: "Nothing to set", hint: "No installed module exposes a setting for this pipeline." })]);
+    if (!cats.length) return page.set([c.emptyState.default({ icon: "bolt", title: "Nothing to set", hint: "No installed module exposes a setting for this pipeline." })]);
     if (!cats.some(([k]) => k === category)) category = cats[0][0];
     const values = ps.currentValues(), notes = ps.saveNotes();
     const change = async (id, name, value) => { await ps.setModuleValue(id, name, value); draw(); };
