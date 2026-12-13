@@ -51,12 +51,12 @@ def kitchen_backends() -> str:
         import comfy_kitchen as ck
         got = ck.list_backends()
     except Exception as exc:  # noqa: BLE001
-        return f"comfy-kitchen's backends could not be listed ({type(exc).__name__}: {exc})"
+        return f"the compiled kernel backends could not be listed ({type(exc).__name__}: {exc})"
     parts = []
     for name in ("cuda", "triton", "eager"):
         info = got.get(name) or {}
         parts.append(f"{name} {'ok' if info.get('available') else 'not available: ' + str(info.get('unavailable_reason') or '?')[:140]}")
-    return "comfy-kitchen kernel backends: " + "; ".join(parts)
+    return "Compiled kernels: " + "; ".join(parts)
 
 
 def _fp4_layer(k: int, n: int):
@@ -107,7 +107,7 @@ def kernel_speed() -> List[dict]:
             if fp4 is not None:
                 x = torch.randn(tokens, k, dtype=torch.bfloat16, device="cuda")
                 ms = _timed(lambda: fp4(x))
-                rows.append(_row("ok", f"{tokens} tokens, fp4 matmul (comfy-kitchen, input cut to fp4 too): {ms:.1f} ms ({2 * tokens * k * n / ms / 1e9:.0f} TOPS)"))
+                rows.append(_row("ok", f"{tokens} tokens, fp4 matmul (compiled kernel, input cut to fp4 too): {ms:.1f} ms ({2 * tokens * k * n / ms / 1e9:.0f} TOPS)"))
                 del x
             q = torch.randn(1, heads, tokens, dim, dtype=torch.bfloat16, device="cuda")
             ms = _timed(lambda: torch.nn.functional.scaled_dot_product_attention(q, q, q))
@@ -196,7 +196,7 @@ def collect(speed: bool = False) -> List[dict]:
                         _row("warn", f"The GPU video encoder (NVENC) does not start, so videos are saved on the CPU (slower): {why}"))
     for name, need, note in (("safetensors", True, ""), ("transformers", True, ""), ("gguf", True, "GGUF models need it"), ("torchsde", True, "some samplers need it"),
                              ("scipy", True, "some samplers need it"), ("triton", False, "the Triton attention kernels need it (NVIDIA only)"),
-                             ("comfy_kitchen", False, "SLA's sol-attn engine and MXFP8 need it")):
+                             ("comfy_kitchen", False, "the compiled attention kernel and MXFP8 need it")):
         if importlib.util.find_spec(name) is None:
             rows.append(_row("fail" if need else "warn", f"The Python package {name} is not installed" + (f" ({note})." if note else ".")))
             continue
@@ -213,7 +213,7 @@ def collect(speed: bool = False) -> List[dict]:
                 has = bool(module.sol_attn_is_available())
             except Exception:  # noqa: BLE001
                 has = False
-            rows.append(_row("ok" if has else "warn", f"comfy-kitchen {version}".strip() + ": " + ("its sol_attn kernel is available." if has else "its sol_attn kernel is not available here (needs 0.2.32+ built for this GPU): SLA runs the Triton kernel.")))
+            rows.append(_row("ok" if has else "warn", f"Compiled kernel package {version}".strip() + ": " + ("the sol-attn kernel is available." if has else "the sol-attn kernel is not available here (needs 0.2.32 or newer built for this GPU): SLA runs the Triton kernel.")))
         else:
             rows.append(_row("ok", f"{name} {version}".strip()))
     try:

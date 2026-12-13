@@ -4,7 +4,7 @@ Ported from v5 (itself from ComfyUI-H3-SLA-Attention, MIT, whose kernel and bloc
 LightX2V, Apache-2.0). Mean-pool Q and a smoothed K into blocks, score them with one small matmul,
 and attend only the top share of key blocks per query block. Nothing is trained or loaded.
 
-Two engines: FunUI's Triton kernel, and comfy-kitchen's compiled sol_attn where that package is
+Two engines: FunUI's Triton kernel, and the compiled sol_attn kernel of the comfy-kitchen package where that package is
 installed (the only engine for the sol-attn method). Veda (a learned predictor and its own Triton kernel) is a third method. VSA (cube tiling and the model's own coarse branch) is the fourth; it needs H3 weights trained for it.
 """
 
@@ -36,9 +36,9 @@ SETTINGS = {
                            {"value": "vsa", "label": "vsa: needs a model trained for it"}],
                "hint": "How the parts to skip are chosen."},
     "engine": {"type": "enum", "default": "comfy_kitchen", "label": "Engine", "when": {"enabled": True, "method": "sla"},
-               "options": [{"value": "comfy_kitchen", "label": "comfy_kitchen"}, {"value": "triton", "label": "triton"}],
-               "hint": "What runs the faster attention. comfy_kitchen needs comfy-kitchen 0.2.32+ installed on the backend; "
-                       "triton is FunUI's, with more options. The other one runs when the picked one is missing."},
+               "options": [{"value": "comfy_kitchen", "label": "Compiled kernel"}, {"value": "triton", "label": "Triton"}],
+               "hint": "What runs the faster attention. Compiled kernel needs the kernel package installed on the backend (the Ready to generate check says if it is missing); "
+                       "Triton is FunUI's own, with more options. The other one runs when the picked one is missing."},
     "sparsity": {"type": "float", "default": 0.90, "min": 0.0, "max": 0.99, "step": 0.01, "label": "Sparsity",
                  "when": {"enabled": True, "method": ["sla", "vsa"]},
                  "hint": "How much of the attention is skipped. Higher is faster but softer. 0.90 is a good start; below 0.60 it is slower than normal attention."},
@@ -65,7 +65,7 @@ SETTINGS = {
     "veda_predictor": {"type": "model", "kind": "veda_predictor", "default": "", "label": "Veda predictor", "when": {"enabled": True, "method": "veda"},
                        "hint": "The predictor file for Veda. Blank takes the text-to-video one when it is there, else the first. It runs at the budget it was trained for, so the sparsity settings do not apply."},
     "tail": {"type": "bool", "default": False, "label": "Keep a summary of skipped parts", "when": {"enabled": True, "method": "sla", "engine": "comfy_kitchen"},
-             "hint": "comfy_kitchen engine: also keeps a rough summary of the skipped parts. Off matches the SLA turbo LoRA; untested on H3."},
+             "hint": "Compiled kernel engine: also keeps a rough summary of the skipped parts. Leave it off to match the SLA turbo LoRA."},
     "stabilize_motion": {"type": "bool", "default": False, "label": "Stabilize motion", "when": {"enabled": True, "method": "sla", "engine": "triton"},
                          "hint": "Triton engine: removes a faint double image on fast motion. Uses a little more memory."},
 }

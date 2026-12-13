@@ -274,7 +274,12 @@ def main(argv=None):
     print(f"FunUI server {BACKEND_VERSION} on {a.host}:{a.public_port or a.port}, device {server.runner.device}.", flush=True)
     for install in server.library.comfy:
         print(f"Using models from the ComfyUI folder {install} (read only).", flush=True)
-    print(f"Open from another computer with: {scheme}://{where}/fun/?key={server.key}", flush=True)
+    link = f"{scheme}://{where}/fun/?key={server.key}"
+    if a.address or a.host not in ("127.0.0.1", "localhost", "::1"):
+        print(f"Open it from another computer with: {link}", flush=True)
+    else:
+        print(f"Open it on this computer with: {link}", flush=True)
+        print("To open it from another computer, start the server with --host 0.0.0.0, or reach this port through an SSH tunnel.", flush=True)
     try:
         _serve(server.app, a.host, a.port)
     finally:

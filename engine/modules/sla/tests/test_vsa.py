@@ -63,7 +63,7 @@ def test_a_model_without_the_trained_layers_runs_without_the_coarse_branch_and_s
     assert torch.isfinite(video).all() and any("no coarse branch" in n for n in notes), notes
 
 
-def test_without_comfy_kitchen_the_job_says_so(monkeypatch):
+def test_without_the_kernel_package_the_job_says_so(monkeypatch):
     monkeypatch.setattr(vsa, "ck_module", lambda: None)
-    with pytest.raises(ValueError, match="comfy-kitchen"):
+    with pytest.raises(ValueError, match="compiled kernel package"):
         server.resolve({"method": "vsa"}, [])

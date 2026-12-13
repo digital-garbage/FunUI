@@ -9,9 +9,11 @@ from . import core, veda, vsa
 log = logging.getLogger(__name__)
 
 
+_SHOWN = {"comfy_kitchen": "the compiled kernel", "triton": "Triton"}      # the saved value of the Engine setting, as the Log says it
+
 def unavailable():
     if not (core.triton_available() or core.ck_available()):
-        return "it needs an NVIDIA card with Triton, or comfy-kitchen's sol_attn"
+        return "it needs an NVIDIA card with Triton, or the compiled kernel package"
     return None
 
 
@@ -30,10 +32,10 @@ def resolve(settings, notes):
         cfg.update(engine="veda", sparsity_start=0.0, references="off")
     elif cfg["method"] == "vsa":
         if vsa.ck_module() is None:
-            raise ValueError("VSA needs comfy-kitchen's sol_attn (comfy-kitchen 0.2.32 or newer), which this backend does not have. Pick another method or switch SLA off.")
+            raise ValueError("VSA needs the compiled kernel package (version 0.2.32 or newer), which this backend does not have. Pick another method or switch SLA off.")
         cfg.update(engine="comfy_kitchen", sparsity_start=0.0, references="off")
     elif not (triton_ok or ck_ok):
-        raise ValueError("SLA needs an NVIDIA card with Triton, or comfy-kitchen's sol_attn; this backend has neither. "
+        raise ValueError("SLA needs an NVIDIA card with Triton, or the compiled kernel package; this backend has neither. "
                          "Switch SLA off to run here.")
     if cfg["method"] != "sla":
         cfg["sparsity_start"] = 0.0
@@ -41,16 +43,16 @@ def resolve(settings, notes):
         pass
     elif cfg["engine"] == "comfy_kitchen" and not ck_ok:
         cfg["engine"] = "triton"
-        notes.append("comfy-kitchen's sol_attn is not on the backend (needs comfy-kitchen 0.2.32+): the Triton kernel runs")
+        notes.append("the compiled kernel package is not on the backend (needs version 0.2.32 or newer): the Triton kernel runs")
     elif cfg["engine"] == "triton" and not triton_ok:
         cfg["engine"] = "comfy_kitchen"
-        notes.append("no Triton on the backend: comfy-kitchen's sol_attn runs")
+        notes.append("no Triton on the backend: the compiled kernel runs")
     if cfg["method"] == "sol-attn" and cfg["engine"] != "comfy_kitchen":
         if ck_ok:
             cfg["engine"] = "comfy_kitchen"
         else:
             cfg["method"] = "sla"
-            notes.append("sol-attn needs comfy-kitchen's sol_attn (0.2.32+), not on the backend: sla runs instead")
+            notes.append("sol-attn needs the compiled kernel package (0.2.32 or newer), not on the backend: sla runs instead")
     cfg["dense_steps"], bad = core.parse_steps(settings.get("dense_steps", "1"))
     if bad:
         notes.append(f"full-attention steps: ignored {', '.join(bad)} (steps count from 1: '1' is the first, '1-2' the first two)")
@@ -61,9 +63,9 @@ def _engines() -> str:
     """What the backend has, for the run note: comfy-kitchen's version and whether its sol_attn runs here, and Triton."""
     from importlib import metadata
     try:
-        ck = f"comfy-kitchen {metadata.version('comfy-kitchen')}, sol_attn {'works' if core.ck_available() else 'not usable'}"
+        ck = f"compiled kernel package {metadata.version('comfy-kitchen')}, sol_attn {'works' if core.ck_available() else 'not usable'}"
     except Exception:  # noqa: BLE001
-        ck = "comfy-kitchen not installed"
+        ck = "compiled kernel package not installed"
     return f"{ck}; Triton {'present' if core.triton_available() else 'missing'}"
 
 
@@ -144,7 +146,7 @@ def sample(run) -> None:
     how = f"tau={cfg['tau']:.2f}" if cfg["method"] == "sol-attn" else f"sparsity={cfg['sparsity_ratio']:.2f}"
     if cfg["method"] == "sla" and core.step_sparsity(cfg, 1, 2) != cfg["sparsity_ratio"]:
         how = f"sparsity={cfg['sparsity_start']:.2f} rising to {cfg['sparsity_ratio']:.2f}"
-    run.note(f"on: {cfg['method']} on {cfg['engine']} (asked for {run.settings.get('engine', 'comfy_kitchen')}; {_engines()}), {how}, full attention on steps "
+    run.note(f"on: {cfg['method']} on {_SHOWN.get(cfg['engine'], cfg['engine'])} (asked for {_SHOWN.get(run.settings.get('engine', 'comfy_kitchen'), run.settings.get('engine'))}; {_engines()}), {how}, full attention on steps "
              f"{core._runs(i + 1 for i in cfg['dense_steps']) or 'none'} and the last {cfg['dense_last_steps']}")
 
 
