@@ -1,7 +1,6 @@
 // Models & Pipeline: every node in the live pipeline by group, its values editable, and its shape: swap, add, remove, rewire, regroup.
 // The server refuses what would not build (a type that does not fit, a loop) and says why; the reason is shown and nothing changes.
 import { composer as c } from "../../composer/composer.js";
-import { pickNode } from "./nodepick.js";
 import { moduleRows } from "./modulelist.js";
 import { labelOf, showing, shownValues, sourcesFor } from "./wiring.js";
 
@@ -18,7 +17,7 @@ export const widgetControl = (w, current, set) => {
     // A list that holds "" offers it as a choice of its own ("no file here", an optional slot): picking it clears the slot.
     const blank = choices.includes("");
     const options = [...(unset && !blank ? [{ value: "", label: "— choose —" }] : []), ...choices.map((v) => ({ value: v, label: v === "" ? "— none —" : String(v) }))];
-    return choices.length ? c.select.md({ label, value: unset ? "" : current, options, onChange: (v) => { if (v !== "" || blank) set(choices.find((x) => String(x) === String(v)) ?? v); } })       // the choice itself: a select gives back text, and ComfyUI refuses "8" for 8
+    return choices.length ? c.select.md({ label, value: unset ? "" : current, options, onChange: (v) => { if (v !== "" || blank) set(choices.find((x) => String(x) === String(v)) ?? v); } })       // the choice itself: a select gives back text, and the engine needs 8, not "8"
       : c.hint.default({ text: "No choices available — nothing found in the models folder." });
   }
   if (w.type === "INT" || w.type === "FLOAT") {
@@ -29,8 +28,8 @@ export const widgetControl = (w, current, set) => {
 };
 
 const FILE = /\.(safetensors|sft|gguf|ckpt|pt|pth|bin|onnx)$/i;
-/** Whether a node asks something of the person: a model file to pick, the sampler, or a problem. The rest is plumbing
- *  features need wired in, shown only under "Show all nodes" (v4 kept it inside a fixed graph). */
+/** Whether a step asks something of the person: a model file to pick, the sampler, or a problem. The rest is plumbing
+ *  features need wired in, shown only under "Show all steps" (v4 kept it inside a fixed graph). */
 export const needsChoice = (slot, spec, broken) => broken || !spec || /Loader$/.test(slot.node)
   || (spec.widgets || []).some((w) => w.name === "steps" || w.name === "sampler_name"
     || (w.type === "COMBO" && [...(w.choices || []), (slot.inputs || {})[w.name]].some((v) => typeof v === "string" && FILE.test(v))));
@@ -96,20 +95,15 @@ export const models = (app) => function mount(ctx = {}) {
   const groups = () => [...new Set(visible().map((s) => s.group || "Other"))];
   const structure = (slot) => {
     const here = slot.group || "Other";
-    const bypass = c.toggle.default({ label: "Bypass", hint: "Skip this node for the run: what it feeds reads what fed it. Its settings stay, switch it back on any time.", checked: Boolean(slot.bypassed), onChange: async (v) => { await ps.setBypass(slot.id, v); draw(); } });
-    return [bypass, c.field.default({ label: "Group", hint: "Which tab this node sits under. Any node can live in any group.", control: c.toolbar.default({
+    const bypass = c.toggle.default({ label: "Bypass", hint: "Skip this step for the run: what it feeds reads what fed it. Its settings stay, switch it back on any time.", checked: Boolean(slot.bypassed), onChange: async (v) => { await ps.setBypass(slot.id, v); draw(); } });
+    return [bypass, c.field.default({ label: "Group", hint: "Which tab this step sits under.", control: c.toolbar.default({
       items: [c.select.md({ label: "Group", value: here, options: [...groups().map((g) => ({ value: g, label: g })), { value: NEW_GROUP, label: "New group…" }], onChange: async (v) => {
         let name = v;
         if (v === NEW_GROUP) { name = ((await c.modal.prompt({ title: "New group", label: "Name", confirmLabel: "Create" }).result) || "").trim(); if (!name) return draw(); }
         await ps.setGroup(slot.id, name); group = name; draw();
       } })],
-      trailing: [c.button.sm({ label: "Swap node…", tone: "ghost", title: "Use a different node here. It must still produce what the nodes after it read.", onClick: async () => {
-        const cls = await pickNode(api, `Swap ${label(slot)} for…`);
-        if (!cls) return;
-        const driven = (slot.roles || []).map((r) => r.label || r.input).filter(Boolean);
-        if (await confirm("Swap node", `Swap ${label(slot)} for ${cls}? Everything set on this node (files, values, connections into it) is cleared, and the new node starts empty.${driven.length ? ` The main window drives this node's ${driven.join(", ")}: those controls keep working only for inputs the new node also has, by the same name.` : ""}`, "danger")) structural({ action: "replace", slot: slot.id, node: cls });
-      } }), c.button.sm({ label: "Remove", tone: "danger", title: "Take this node out; what it fed is rewired to what fed it, when that is unambiguous.", onClick: async () => {
-        if (await confirm("Remove node", `Remove ${label(slot)} from the pipeline?`, "danger")) structural({ action: "remove", slot: slot.id });
+      trailing: [c.button.sm({ label: "Remove", tone: "danger", title: "Take this step out; what it fed is rewired to what fed it, when that is unambiguous.", onClick: async () => {
+        if (await confirm("Remove step", `Remove ${label(slot)} from the pipeline?`, "danger")) structural({ action: "remove", slot: slot.id });
       } })] }) })];
   };
 
@@ -156,22 +150,22 @@ export const models = (app) => function mount(ctx = {}) {
     const spec = specs[slot.node];
     if (spec === undefined) return [c.hint.default({ text: "Loading…" })];
     const head = c.header.sm({ text: label(slot) });
-    if (spec === null && (ps.skipped && ps.skipped() || {})[slot.id]) return [head, c.banner.warn({ text: `${slot.node} is skipped because it is not available, so the run goes without it. The Log says why.` })];
-    if (spec === null) return [head, ...(slot.station ? [] : structure(slot)), c.banner.warn({ text: `${slot.node} is not installed — this slot can't be edited or run. Install the pack that provides it, swap it for another node, or remove it.` }), installRow(slot.node)];
+    if (spec === null && (ps.skipped && ps.skipped() || {})[slot.id]) return [head, c.banner.warn({ text: `${label(slot)} is skipped because the backend does not have it, so the run goes without it. The Log says why.` })];
+    if (spec === null) return [head, ...(slot.station ? [] : structure(slot)), c.banner.warn({ text: `${label(slot)} is not on the backend, so this step can't be edited or run. Update FunUI on the backend, or remove the step.` }), installRow(slot.node)];
     const sockets = (spec.sockets || []).filter((w) => showing(w, slot, spec)).map((s) => c.field.default({ label: s.name, hint: s.required ? `${s.type} · needed` : s.type, control: wiring(slot, s.name, s.type, slot.inputs && slot.inputs[s.name], "Not connected") }));
     // A field that belongs to a module (the stage a LoRA works in belongs to Two stages) is not drawn while that module is absent or switched off.
     // A field only some models have (SLA is H3's) is not drawn for a model known to lack the trait, nor are the fields that hang off it.
     const have = ps.traits && ps.traits(), gone = new Set((spec.widgets || []).filter((w) => (have && (w.requires || []).some((t) => !have.includes(t))) || (w.needs_module || []).some((id) => ps.hasModule && !ps.hasModule(id))).map((w) => w.name));
     const rows = (spec.widgets || []).filter((w) => !gone.has(w.name) && !(w.shows || []).some((x) => gone.has(x.input)) && showing(w, slot, spec)).flatMap((w) => {
       const cur = slot.inputs && slot.inputs[w.name];
-      if (fed(cur)) return [c.field.default({ label: w.name, hint: "Fed by another node: change it there, or pick “A value” to type one here.", control: wiring(slot, w.name, w.type, cur, "A value (typed here)") })];
+      if (fed(cur)) return [c.field.default({ label: w.name, hint: "Fed by another step: change it there, or pick “A value” to type one here.", control: wiring(slot, w.name, w.type, cur, "A value (typed here)") })];
       const value = cur !== undefined ? cur : w.default;
       const row = w.type === "BOOLEAN" ? c.toggle.default({ label: w.label || w.name, hint: w.tooltip || "", checked: Boolean(value), onChange: setInput(slot, w.name) })
         : c.settingsRow.default({ label: w.label || w.name, hint: w.tooltip || "", control: widgetControl(w, value, setInput(slot, w.name)) });
       const appOwned = (slot.roles || []).some((r) => r.input === w.name && r.at !== "project.video");       // the app writes it: wiring it elsewhere would make every Generate refuse
       const canTake = !appOwned && (w.type !== "COMBO" || (w.choices || []).length) && sourcesFor(slot, w.type, slotsNow(), specs).length;
       const under = w.name === "veda_predictor" ? [vedaRow()] : [];          // the download goes right under the file it fills
-      return canTake ? [row, ...under, c.field.default({ label: "↳ or take it from", hint: "Another node's output can drive this value; one Primitive can drive several inputs.", control: wiring(slot, w.name, w.type, null, "A value (typed here)") })] : [row, ...under];
+      return canTake ? [row, ...under, c.field.default({ label: "↳ or take it from", hint: "Another step's output can drive this value.", control: wiring(slot, w.name, w.type, null, "A value (typed here)") })] : [row, ...under];
     });
     return [head, ...(slot.station ? [] : structure(slot)), ...sockets, ...rows, ...(!rows.length && !sockets.length ? [c.hint.default({ text: "Nothing to configure on this node." })] : [])];
   };

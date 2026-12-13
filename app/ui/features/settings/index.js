@@ -20,7 +20,7 @@ export default {
     const finder = moduleRows(app, () => {});
     finder.load();
     add("about", "About FunUI", "", "info", "accent", about(app.api), "", "version commit branch cpu memory gpu disk python torch");
-    add("readiness", "Ready to generate?", "Check this machine before a first run: ffmpeg, GPU, models, nodes, modules.", "check", "accent", readiness(app.api), "", "check preflight rental gpu ffmpeg models missing nodes");
+    add("readiness", "Ready to generate?", "Check this machine before a first run: ffmpeg, GPU, models, modules.", "check", "accent", readiness(app.api), "", "check preflight rental gpu ffmpeg models missing nodes");
     add("appearance", "Appearance", "Light, dark, or follow the system.", "contrast", "neutral", appearance(app.theme), "", "theme colour light dark auto");
     add("editor", "Editor", "How the editor behaves. The open project remembers these, so they follow it to another machine.", "list", "neutral",
       editor(app), "", "upscale autocomplete shortcuts ideas preferences");
