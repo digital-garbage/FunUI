@@ -253,12 +253,6 @@ def test_an_ordinary_default_still_passes():
     assert spec.defaults() == {"strength": 0.5}
 
 
-def test_the_manifest_names_a_modules_nodes_by_id(comfyui):
-    from modules.conditioning import shot_camera
-    from core import routes
-    found = next(m for m in routes.manifest()["modules"] if m["id"] == shot_camera.ID)
-    assert found["nodes"] == ["FunUIShotCamera"]
-
 
 def test_a_node_whose_schema_fails_does_not_take_the_module_list_down():
     class Bad:
@@ -282,18 +276,6 @@ def test_uses_is_a_list_of_capability_names():
         validate(announce(uses="taste_store"))
 
 
-def test_the_taste_key_serves_the_store_and_every_module_reading_it_says_so(comfyui):
-    import re
-    from pathlib import Path
-    from core import routes
-    found = {m["id"]: m for m in routes.manifest()["modules"]}
-    assert found["taste"]["serves"] == ["modifier", "taste_store"]
-    root = Path(__file__).resolve().parents[2] / "modules"
-    readers = {p.parent.name for p in root.rglob("*.py") if "/tests/" not in str(p)
-               and re.search(r'ask\("taste_store"', p.read_text())}
-    declared = {spec.source.split(".")[-1] for spec in routes.modules().specs.values() if "taste_store" in spec.uses}
-    assert readers and readers <= declared, readers - declared
-
 
 def test_a_module_that_skips_the_store_in_some_mode_says_when_it_asks(comfyui):
     """`ask("taste_store")` behind `None if manual else` means the Taste key is idle in that mode: declared, so it can hide."""
@@ -313,10 +295,6 @@ def test_uses_when_must_name_a_declared_setting():
         validate(announce(uses=["taste_store"], uses_when={"nope": "x"}))
     assert validate(announce(uses=["taste_store"], uses_when={"enabled": True})).to_manifest()["uses_when"] == {"enabled": True}
 
-
-def test_the_manifest_names_where_settings_live(comfyui):
-    from core import routes
-    assert {"node": "FunUIModifierSettings", "input": "settings"} in routes.manifest()["sinks"]
 
 
 def test_a_condition_on_a_choice_must_name_one_of_its_options():

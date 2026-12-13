@@ -132,7 +132,7 @@ export function createMaintenance({ api, flush }) {
         if (!(await ask("Check requirements", "FunUI has local changes, so the code cannot be updated. Check this install's requirements and install any that are missing?"))) return;
         return run("Checking requirements…", () => api.requirements(), (r) => deps({ requirements: r }));
       }
-      if (!(await ask("Update", `Pull the latest "${branch}" from origin, check requirements and install any that are missing, then restart FunUI and the backend, always. A generation still running is stopped.${gs.behind > 0 ? ` ${gs.behind} commit(s) available.` : ""}`))) return;
+      if (!(await ask("Update", `Pull the latest "${branch}" from origin, check requirements and install any that are missing, then restart FunUI and the backend, always. A generation still running and any waiting ones are stopped.${gs.behind > 0 ? ` ${gs.behind} commit(s) available.` : ""}`))) return;
       // Requirements first and on their own, so a failed pull (no network, a refused merge) does not skip them.
       const action = async () => {
         let requirements; try { requirements = await api.requirements(); } catch (err) { requirements = { ran: false, ok: false, detail: err.message }; }

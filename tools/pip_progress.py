@@ -125,17 +125,11 @@ def main(argv=None) -> int:
     folder.mkdir(parents=True, exist_ok=True)
     wheels, others = [], []
     try:
-        for n, (name, version, url, sha) in enumerate(items, 1):
-            if not file_name(url).endswith(".whl"):
-                others.append(url)
-                print(f"Package {n} of {len(items)} ({name} {version}): built by pip", flush=True)
-                continue
-            target = folder / file_name(url)
-            if target.exists():
-                print(f"Package {n} of {len(items)} ({name} {version}): already downloaded", flush=True)
-            else:
-                download(url, target, sha, n, len(items), f"{name} {version}")
-            wheels.append(str(target))
+        try:
+            _fetch_all(items, folder, wheels, others)
+        except Exception as exc:  # noqa: BLE001  a failed download (network, hash) falls back to pip, which retries and resumes by itself
+            print(f"(A download failed: {exc}. Installing with pip's own progress bar instead.)", flush=True)
+            return pip("install", "--progress-bar", "on", *index, *wanted, quiet=False)
         print("Installing...", flush=True)
         if wheels and pip("install", "--no-index", "--no-deps", *wheels) != 0:
             return 1
@@ -149,6 +143,20 @@ def main(argv=None) -> int:
         except OSError:
             pass
     return 0
+
+
+def _fetch_all(items, folder, wheels, others) -> None:
+    for n, (name, version, url, sha) in enumerate(items, 1):
+        if not file_name(url).endswith(".whl"):
+            others.append(url)
+            print(f"Package {n} of {len(items)} ({name} {version}): built by pip", flush=True)
+            continue
+        target = folder / file_name(url)
+        if target.exists():
+            print(f"Package {n} of {len(items)} ({name} {version}): already downloaded", flush=True)
+        else:
+            download(url, target, sha, n, len(items), f"{name} {version}")
+        wheels.append(str(target))
 
 
 if __name__ == "__main__":

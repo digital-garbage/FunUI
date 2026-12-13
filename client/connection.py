@@ -11,6 +11,7 @@ import http.client
 import ipaddress
 import json
 import os
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -67,11 +68,11 @@ class Connection:
         self.base = base_url.rstrip("/")
         self.key = key
         self.chunk = chunk
+        self._download_turn = threading.Lock()
         handlers = [_NoRedirect()]
         if is_loopback_url(self.base):
             handlers.append(urllib.request.ProxyHandler({}))     # this machine is never reached through a proxy
         self.opener = urllib.request.build_opener(*handlers)
-        import threading
         self._tl = threading.local()
         self.lanes = []                                          # (base url, alive()) of extra routes to the same server, for download pieces
         self.lane_keys = {}
@@ -240,11 +241,15 @@ class Connection:
                 time.sleep(min(2.0 * tries, 10.0))
 
     def download(self, sha: str, dest: Path, should_stop: Optional[Callable[[], bool]] = None) -> Path:
-        """Fetch an asset into `dest` in ranged chunks, resuming a partial file, checked by hash. After the first chunk (which tells the
+        """One download at a time on a connection: its pieces, routes and stop test are kept on the connection, so a second one
+        waits for the first instead of replacing them. Fetch an asset into `dest` in ranged chunks, resuming a partial file, checked by hash. After the first chunk (which tells the
         size) the rest comes over STREAMS requests at once: one stream through an SSH tunnel or across the world is held back by its own
         window and round trip, several fill the line. `last_download` says how long it took. `should_stop()` true: DownloadStopped
         between pieces (what arrived stays for a later try)."""
-        import threading
+        with self._download_turn:
+            return self._download(sha, dest, should_stop)
+
+    def _download(self, sha: str, dest: Path, should_stop, fresh: bool = False) -> Path:
         began = time.perf_counter()
         self._lock, self._pieces, self._routes = threading.Lock(), [], set()
         dest = Path(dest)
@@ -252,7 +257,8 @@ class Connection:
         if self._should_stop():
             raise DownloadStopped()
         part = dest.with_name(f".{sha[:16]}.part")               # one partial file per asset, never another's
-        have = part.stat().st_size if part.exists() else 0
+        have = part.stat().st_size if part.exists() and not fresh else 0
+        resumed = have > 0
         status, headers, data = self._piece(sha, have, have + min(self.chunk, DIRECT_FIRST if self._door() else FIRST) - 1)      # small: it is asked for alone, to learn the size
         if status == 416:
             if not part.exists():
@@ -269,6 +275,8 @@ class Connection:
                 self._rest(sha, part, have, total)
         if file_sha256(part) != sha:
             part.unlink()
+            if resumed:                                          # a partial file from an interrupted try can have a gap in it: ask for the whole file once
+                return self._download(sha, dest, should_stop, fresh=True)
             raise ServerError(0, "A downloaded result did not match its hash and was thrown away.")
         size = part.stat().st_size
         os.replace(part, dest)

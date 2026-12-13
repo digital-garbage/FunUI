@@ -42,7 +42,7 @@ def follow(backend, local_branch: str, local_commit: str, moved: bool, force: bo
                     "say": "The backend restarts on the new code too."}
         except ServerError as exc:
             return {"connected": True, "how": "same folder", "error": str(exc),
-                    "say": f"The backend could not restart: {exc} Restart it from Settings ▸ Backend."}
+                    "say": f"The backend could not restart: {exc} Restart it from Settings ▸ Updates."}
     if not code:
         return {"connected": True, "how": "elsewhere", "error": "no git",
                 "say": "The backend does not say which code it runs (not a git checkout), so update it by hand."}

@@ -466,3 +466,33 @@ def test_backend_lag_counts_as_an_update():
     assert not code_sync.lag(with_code({"branch": "milestone", "commit": "b", "running": "b"}), "milestone", "b")["behind"]
     assert code_sync.lag(with_code({"branch": "milestone", "commit": "b", "running": "a"}), "milestone", "b")["behind"]
     assert not code_sync.lag(SimpleNamespace(session=None), "milestone", "b")["behind"]
+
+
+def test_a_partial_file_with_a_gap_is_fetched_again_whole_not_refused(served, tmp_path):
+    """A kill during a download leaves a part file as long as the result with an empty tail: the next try must recover by itself."""
+    server, url = served
+    conn = Connection(url, chunk=50_000)
+    data = os.urandom(180_000)
+    src = tmp_path / "clip.mp4"
+    src.write_bytes(data)
+    sha = hashlib.sha256(data).hexdigest()
+    conn.upload(src)
+    (tmp_path / f".{sha[:16]}.part").write_bytes(data[:60_000] + b"\0" * 120_000)
+    assert conn.download(sha, tmp_path / "back.mp4").read_bytes() == data
+
+
+def test_two_downloads_on_one_connection_take_turns(served, tmp_path):
+    import threading
+    server, url = served
+    conn = Connection(url, chunk=50_000)
+    blobs = [os.urandom(120_000), os.urandom(120_000)]
+    shas = []
+    for i, blob in enumerate(blobs):
+        f = tmp_path / f"s{i}.bin"
+        f.write_bytes(blob)
+        shas.append(conn.upload(f))
+    got = {}
+    threads = [threading.Thread(target=lambda i=i: got.__setitem__(i, conn.download(shas[i], tmp_path / f"d{i}.bin").read_bytes())) for i in (0, 1)]
+    [t.start() for t in threads]
+    [t.join(20) for t in threads]
+    assert got == {0: blobs[0], 1: blobs[1]}

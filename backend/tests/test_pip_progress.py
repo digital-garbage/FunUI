@@ -54,3 +54,22 @@ def test_plan_reads_pips_report():
                            "download_info": {"url": "https://x/old-1.tar.gz", "archive_info": {"hash": "sha256=cd"}}}]}
     assert pp.plan(report) == [("six", "1.17.0", "https://x/six-1.17.0-py2.py3-none-any.whl", "ab"), ("old", "1", "https://x/old-1.tar.gz", "cd")]
     assert pp.file_name("https://x/a%2Bb-1-py3-none-any.whl?x=1") == "a+b-1-py3-none-any.whl"
+
+
+def test_a_failed_download_falls_back_to_pips_own_install(monkeypatch, tmp_path, capsys):
+    """The helper promises pip's own bar when anything goes wrong before the install: a refused wheel must not end the install."""
+    items = [("pkg", "1.0", "http://127.0.0.1:9/pkg-1.0-py3-none-any.whl", "0" * 64)]
+    calls = []
+
+    def fake_pip(*args, quiet=True):
+        calls.append(args)
+        if "--dry-run" in args:
+            Path(args[args.index("--report") + 1]).write_text("{}")
+        return 0
+
+    monkeypatch.setattr(pp, "pip", fake_pip)
+    monkeypatch.setattr(pp, "plan", lambda _report: items)
+    monkeypatch.setattr(pp, "download", lambda *a, **k: (_ for _ in ()).throw(OSError("503")))
+    assert pp.main(["--downloads", str(tmp_path / "w"), "pkg"]) == 0
+    assert any("--progress-bar" in c for c in calls)
+    assert "A download failed" in capsys.readouterr().out

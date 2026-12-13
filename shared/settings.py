@@ -229,6 +229,9 @@ def check_values(module_id: str, settings: Dict[str, dict], values: Any,
             continue
         if isinstance(value, str):
             value = (declared.get("renamed_options") or {}).get(value, value)
+            if declared["type"] == "enum":
+                # A choice typed or saved as text for an option declared as a number ("2" for 2) is that option.
+                value = next((o["value"] for o in declared["options"] if not isinstance(o["value"], str) and str(o["value"]) == value), value)
         problem = _value_problem(declared, key, value, module_id)
         if problem and declared.get("keep_missing") and declared["type"] == "enum" and isinstance(value, str) and value:
             # The list is read from a folder or the media bin and the saved choice is gone from it: the module has its own

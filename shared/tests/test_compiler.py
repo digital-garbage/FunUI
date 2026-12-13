@@ -250,3 +250,10 @@ def test_a_module_whose_file_is_optional_runs_without_one_and_a_required_one_doe
     assert "x" in plan.manifest["settings"] and not [i for i in plan.inactive if i[0] == "x"]
     plan = compile_plan(project(), [_with_file(False)], MODELS, server(["x"]))
     assert ("x", "no file picked") in plan.inactive
+
+
+def test_a_choice_saved_as_text_for_a_numeric_option_is_that_option():
+    from shared.settings import check_values
+    settings = {"count": {"type": "enum", "default": 1, "label": "How many", "options": [{"value": n, "label": str(n)} for n in (1, 2, 3)]}}
+    clean, problems, notes = check_values("lora", settings, {"count": "2"})
+    assert clean["count"] == 2 and not problems and not notes

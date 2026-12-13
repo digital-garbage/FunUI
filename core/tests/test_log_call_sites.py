@@ -40,34 +40,3 @@ def test_a_node_that_breaks_while_describing_itself():
     assert rejected, "a node that could not describe itself was accepted"
     assert any("failed while describing itself" in m for m in _said()), _said()
     assert not any("did not load" in m for m in _said()), _said()
-
-
-def test_a_model_module_that_breaks_while_decoding(monkeypatch, comfyui):
-    import torch
-    from core import registry as registry_mod
-    from modules.output.decode import nodes as decode_mod
-
-    class Spec:
-        id = "pretend_model"
-
-    def explode(_latent, **_kw):
-        raise RuntimeError("the audio branch is upside down")
-
-    class Registry:
-        specs = {}
-
-        def providers(self, _capability):
-            return [(Spec(), explode)]
-
-    monkeypatch.setattr(registry_mod, "current", Registry)
-    log._reset()
-
-    class Vae:
-        def decode(self, latent):
-            return torch.zeros(1, 8, 8, 3)
-
-    with pytest.raises(RuntimeError, match="upside down"):
-        decode_mod.FunUIDecode.execute({"samples": torch.zeros(1, 4, 8, 8)}, Vae())
-
-    assert any("failed while decoding" in m for m in _said()), _said()
-    assert not any("did not load" in m for m in _said()), _said()

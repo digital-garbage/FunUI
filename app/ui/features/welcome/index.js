@@ -30,7 +30,7 @@ export default {
       const recent = app.project.project;
       const done = () => { markSeen(); if (win) win.close("done"); };
       const tiles = c.grid.pair({ children: [
-        card("Update", "Pull the newest version from origin, install missing requirements and restart the backend (after a running generation finishes)", () => app.maintenance.update()), card("Switch branch", "Pick another branch", () => app.maintenance.switchBranch()),
+        card("Update", "Pull the newest version from origin, install missing requirements and restart the backend (a running generation and the waiting ones are stopped)", () => app.maintenance.update()), card("Switch branch", "Pick another branch", () => app.maintenance.switchBranch()),
         card("Restart backend", "Reload the backend without updating", () => app.maintenance.restart()), card("Rollback update", "Undo the last update", () => app.maintenance.rollback())] });
       win = c.modal.generic({
         title: "Welcome to FunUI", size: "lg",

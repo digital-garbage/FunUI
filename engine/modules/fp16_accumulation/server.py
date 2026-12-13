@@ -16,7 +16,7 @@ def sample(run) -> None:
         return
 
     if getattr(run.hooks.state, "dtype", None) not in (None, torch.float16):
-        run.note("not used: the run computes in bf16 or fp32 and this only changes half-precision (fp16) products; pick fp16 precision on the Model card")
+        run.note("not used: the run computes in bf16 or fp32 and this only changes half-precision (fp16) products; set precision to fp16 on the Model step in Settings ▸ Models & Pipeline")
         return
 
     def model_call(call, x, sigma, *rest):

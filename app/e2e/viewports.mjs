@@ -27,13 +27,14 @@ const inspect = () => {
   };
 };
 
-// A render in progress, as ComfyUI would show it: the page's own client id in the queue, and the socket reporting step 4 of 5.
+// A render in progress, as the backend reports it: the page's own client id in the run queue, and its event socket reporting step 4 of 5.
 async function fakeRunning(page) {
   await page.addInitScript((id) => sessionStorage.setItem("funui.client-id", id), CLIENT);
-  await page.route("**/queue", (route) => route.fulfill({ json: { queue_pending: [], queue_running: [[1, "pid1", {}, { client_id: CLIENT, funui_scene_id: "s1", funui_scene_ids: ["s1"], funui_project_id: "p1" }, []]] } }));
-  await page.routeWebSocket(/\/ws\?/, (ws) => {
-    const say = (type, data) => ws.send(JSON.stringify({ type, data }));
-    setTimeout(() => { say("execution_start", { prompt_id: "pid1" }); say("progress_state", { prompt_id: "pid1", nodes: { 3: { state: "running", value: 4, max: 5, node_id: "3", display_node_id: "3" } } }); }, 300);
+  const run = { id: "pid1", state: "running", client: CLIENT, extra: { funui_scene_id: "s1", funui_scene_ids: ["s1"], funui_project_id: "p1" }, progress: { done: 4, total: 5, stage: "sample" } };
+  await page.route("**/fun/api/run/queue", (route) => route.fulfill({ json: { pending: [], running: [run] } }));
+  await page.route("**/fun/api/run/pid1", (route) => route.fulfill({ json: run }));
+  await page.routeWebSocket(/\/fun\/api\/run\/events/, (ws) => {
+    setTimeout(() => ws.send(JSON.stringify({ type: "run", data: run })), 300);
   });
 }
 

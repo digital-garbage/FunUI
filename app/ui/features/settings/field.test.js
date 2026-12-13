@@ -40,3 +40,15 @@ test("a setting capped by a sibling ends its slider at the sibling's value", asy
   assert.equal(range({ streaming: { chunk: 60 } }).max, "60");
   assert.equal(range({ streaming: {} }).max, "5");
 });
+
+test("a choice whose options are numbers is stored as that number, not as the select's text", async () => {
+  const { setupDom, fire } = await import("../../composer/tests/_dom.js");
+  setupDom();
+  const { settingRow } = await import("./field.js");
+  const got = [];
+  const spec = { type: "enum", default: 1, label: "How many", options: [{ value: 1, label: "1" }, { value: 2, label: "2" }, { value: 8, label: "8" }] };
+  const row = settingRow("lora", "count", spec, { lora: {} }, (id, n, v) => got.push(v));
+  const select = (row.node || row).querySelector("select");
+  select.value = "2"; fire(select, "change");
+  assert.deepEqual(got, [2]);
+});
