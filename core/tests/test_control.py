@@ -29,7 +29,7 @@ def test_a_fault_is_remembered_across_runs_until_released():
     a = spec("a")
     control.quarantine(a, "RuntimeError: boom")
     kept, notes = control.partition([a], {})
-    assert kept == [] and "a: OFF" in notes[0] and "boom" in notes[0] and "Settings ▸ Modules" in notes[0]
+    assert kept == [] and "a: OFF" in notes[0] and "boom" in notes[0] and "Models & Pipeline" in notes[0]
     assert control.fingerprint() == "a"
     assert control.release("a") and not control.release("a")
     assert [s.id for s in control.partition([a], {})[0]] == ["a"]

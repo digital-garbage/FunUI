@@ -174,7 +174,25 @@ def quarantine(spec, reason: str) -> None:
                             "sig": _loaded.get(spec.id) or signature(spec)}
         _write(entries)
     log.alert("module control", f"{spec.id} failed and is now OFF until it is repaired or you turn it "
-                                f"back on (Settings ▸ Modules): {reason}")
+                                f"back on (Settings ▸ Models & Pipeline): {reason}")
+
+
+def hold(module_id: str, reason: str) -> bool:
+    """Switch a module off after it failed a run, until the person turns it back on. -> whether it was newly held."""
+    with _lock:
+        entries = _read()
+        if module_id in entries:
+            return False
+        entries[module_id] = {"reason": str(reason)[:400], "when": time.strftime("%Y-%m-%d %H:%M"), "sig": ""}
+        _write(entries)
+    log.alert("module control", f"{module_id} failed and is now OFF until you turn it back on (Settings ▸ Models & Pipeline): {reason}")
+    return True
+
+
+def held() -> Dict[str, dict]:
+    """{module id: {reason, when}} of every module switched off by a failure."""
+    with _lock:
+        return dict(_read())
 
 
 def release(module_id: str) -> bool:
@@ -237,8 +255,8 @@ def partition(specs: Iterable, settings) -> Tuple[List, List[str]]:
                 notes.append(f"{spec.id}: OFF -- it failed on {held[spec.id].get('when', '?')} "
                              f"({held[spec.id].get('reason', '')}). "
                              + ("It has been edited since: restart the backend to try it again, or turn it back on "
-                                "in Settings ▸ Modules." if held[spec.id].get("restart")
-                                else "Turn it back on in Settings ▸ Modules."))
+                                "in Settings ▸ Models & Pipeline." if held[spec.id].get("restart")
+                                else "Turn it back on in Settings ▸ Models & Pipeline."))
                 continue
         kept.append(spec)
     return kept, notes

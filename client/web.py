@@ -789,6 +789,20 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
         and the preview tools this client serves itself. A screen whose module is absent stays hidden."""
         return web.json_response(stations.ui_manifest(_editor_caps(backend, fresh=_req.query.get("fresh") == "1"), local=LOCAL_SCREENS))
 
+    @table.post(P + "/api/control/release")
+    async def _release(req):
+        """Turn a module back on after it failed a run: {"id": "<module id>"}."""
+        from core import control
+        try:
+            body = await req.json()
+        except ValueError:
+            body = None
+        shown = body.get("id") if isinstance(body, dict) else None
+        if not isinstance(shown, str):
+            return web.json_response({"detail": "Name a module."}, status=400)
+        mid = next((k for k, v in stations.UI_IDS.items() if v == shown), shown)
+        return web.json_response({"released": control.release(mid)})
+
     @modcalls.route("*", P + "/api/m/{module}/{tail:.*}")
     async def _module_call(req):
         """A feature module's own screen calls (block map, enhancer chat, ...) are answered by the module on the backend."""

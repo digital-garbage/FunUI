@@ -979,3 +979,21 @@ def test_freeze_switched_off_in_the_menu_is_not_undone_by_an_older_on_in_the_sta
     assert stations.taste_of(slots) == {"key": "default", "freeze": False}
     slots[1]["inputs"]["key"] = "style"
     assert stations.taste_of([slots[1]]) == {"key": "style", "freeze": True}, "with no menu value the station's own one counts"
+
+
+def test_a_module_that_fails_a_run_stays_off_until_it_is_released(tmp_path, monkeypatch):
+    from core import config, control
+    monkeypatch.setattr(config, "QUARANTINE_FILE", tmp_path / "q.json")
+    control._mem.clear()
+    assert stations.hold_failed({"module": "full_control", "reason": "boom"}) is True
+    assert stations.hold_failed({"module": "full_control", "reason": "boom"}) is False          # said once
+    assert stations.hold_failed({"module": "two_stage", "reason": "CUDA out of memory"}) is False       # not the module's fault
+    assert stations.hold_failed({"module": "model", "reason": "x"}) is False
+    assert stations.hold_failed({"reason": "x"}) is False
+    caps = _every_module()
+    man = stations.ui_manifest(caps)
+    assert man["control"]["full_control"]["quarantine"]["reason"] == "boom"
+    assert "full_control" in stations.switched_off({}, caps)
+    assert control.release("full_control") is True
+    assert "quarantine" not in stations.ui_manifest(caps)["control"]["full_control"]
+    assert "full_control" not in stations.switched_off({}, caps)

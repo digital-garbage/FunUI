@@ -168,6 +168,12 @@ class Runs:
             ended = changed and before[0] in LIVE and job.get("state") not in LIVE
         if ended:
             _log_notes(job.get("notes") or [])
+            if job.get("state") == "failed":
+                try:
+                    from . import stations
+                    stations.hold_failed(job.get("error"))
+                except Exception:  # noqa: BLE001 -- keeping a note of the fault must not stop the follower
+                    pass
         if job.get("state") in LIVE and job.get("partial"):
             self._fetch_live_later(job_id, job["partial"])         # in the background: the progress shown never waits for a download
         if job.get("state") not in LIVE and self.jobs[job_id].get("live") and job.get("state") != "done":

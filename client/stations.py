@@ -64,6 +64,8 @@ def ui_manifest(caps: dict, local=()) -> dict:
     """The module list the screens ask for. A feature that lives in the Engine and Sampler menus brings its settings and is switched
     on and off there; a station (a loader, the Enhance node) brings its own card and no menu entry."""
     out, control = [], {}
+    from core import control as quarantine
+    failed = quarantine.held()
     for module_id, public in sorted(catalog.module_decls().items()):
         try:
             decl = validate({"contract": 2, **public}, source=f"backend:{module_id}")
@@ -78,7 +80,7 @@ def ui_manifest(caps: dict, local=()) -> dict:
                     "after": [], "before": [], "stage": "", "category": public.get("category", ""), "family": public.get("family", ""), "status": public.get("status", "experimental"),
                     "nodes": [NODE_NAMES.get(module_id, MODULE + module_id)] if station else []})
         if decl is not None and decl.joins_jobs and decl.settings:          # a station module (SLA, Compile) is switched and found like any other: its settings live on its station
-            control[ui_id] = {"controllable": True}
+            control[ui_id] = {"controllable": True, **({"quarantine": failed[module_id]} if module_id in failed else {})}
     out += [{"id": m, "title": LOCAL_TITLES.get(m, m.capitalize()), "mount": "", "settings": dict(LOCAL_SETTINGS.get(m, {})), "requires": [], "uses": [], "uses_when": {}, "roles": [],
              "after": [], "before": [], "stage": "", "category": LOCAL_CATEGORY.get(m, ""), "family": "", "status": "proven" if m in LOCAL_SETTINGS else "experimental", "nodes": []} for m in local]
     return {"contract": 1, "installed": [m["id"] for m in out], "modules": out, "failed": [], "incompatible": [],
@@ -446,7 +448,8 @@ def switched_off(tree: dict, caps: dict) -> set:
         ids |= {i for i, d in decls.items() if d.category == "guidance"}
     if off.get("camera") is True:
         ids.add("shot_camera")
-    return ids
+    from core import control
+    return ids | {i for i in control.held() if i in decls}          # a module that failed a run stays out until it is released
 
 
 def module_settings(slots: List[dict], caps: dict) -> Tuple[Dict[str, dict], List[str]]:
@@ -687,3 +690,17 @@ def plan(slots: List[dict], caps: dict, scene_prompt: bool = False) -> dict:
     skipped = [{"slot": by_module[m], "why": why} for m, why in p.inactive if m in by_module and why != "no file picked"]
     return {"slots": slots, "refused": [], "incomplete": list(p.refusals), "skipped": skipped, "notes": list(p.notes),
             "queueable": manifest is not None, "prompt": manifest}
+
+
+def hold_failed(error) -> bool:
+    """A run failed inside a feature module: that module stays off for later runs until the person turns it back on. Out-of-memory and
+    stops are not the module's fault. -> whether a module was newly switched off."""
+    from core import control
+    module = (error or {}).get("module") if isinstance(error, dict) else ""
+    reason = str((error or {}).get("reason") or "") if isinstance(error, dict) else ""
+    if not module or "out of memory" in reason.lower() or "interrupt" in reason.lower():
+        return False
+    decl = modules({}).get(module)
+    if decl is None or is_station(decl):          # a loader or a station is the model's structure: a run without it is no run
+        return False
+    return control.hold(module, reason or "it raised an error")
