@@ -171,9 +171,11 @@ class Stations:
                 raise JobFailed(str(exc), stage=station, module=module_id) from None
             except Exception as exc:  # noqa: BLE001 -- any other crash of a module is named after the module
                 from .jobs import Cancelled, JobFailed, Paused, _Stop
-                if isinstance(exc, (JobFailed, Cancelled, Paused, _Stop, MemoryError)) or type(exc).__name__ == "OutOfMemoryError":
+                if isinstance(exc, (JobFailed, Cancelled, Paused, _Stop, MemoryError)) or type(exc).__name__ in ("OutOfMemoryError", "OutOfMemory"):
                     raise                         # stops, memory and finished failures keep their own handling
-                raise JobFailed(str(exc) or type(exc).__name__, stage=station, module=module_id) from exc
+                import logging
+                logging.getLogger(__name__).exception("The module %s failed at the %s station", module_id, station)
+                raise JobFailed(f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__, stage=station, module=module_id) from exc
             self.done.append(f"{station}:{module_id}")
 
 

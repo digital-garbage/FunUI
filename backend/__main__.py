@@ -120,7 +120,7 @@ def control(a, argv) -> int:
     root = Path(a.root).expanduser()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     port = free_port()
-    args = ["--root", str(root), "--host", "127.0.0.1", "--device", a.device, "--public-port", str(a.port)]
+    args = ["--root", str(root), "--host", "127.0.0.1", "--device", a.device, "--public-port", str(a.port), "--public-host", a.host]
     for comfy in a.comfy:
         args += ["--comfy", comfy]
     if a.no_comfy_search:
@@ -238,6 +238,7 @@ def main(argv=None):
     p.add_argument("--parent-pid", type=int, default=0, help="stop when this process is gone (set by the client)")
     p.add_argument("--worker", action="store_true", help="run the server itself (the control process starts it this way)")
     p.add_argument("--public-port", type=int, default=0, help="the port the control process listens on, for the printed link")
+    p.add_argument("--public-host", default="", help="the address the control process listens on, for the printed link")
     a = p.parse_args(argv)
     if not a.worker:
         return control(a, argv)
@@ -272,13 +273,14 @@ def main(argv=None):
     server.queue.start()
     for aid in server.install_wanted_addons():
         print(f"Installing the add-on {aid} in the background; the server restarts once when it is in.", flush=True)
-    where = a.address or f"{a.host}:{a.public_port or a.port}"
+    shown_host = a.public_host or a.host
+    where = a.address or f"{shown_host}:{a.public_port or a.port}"
     scheme = "https" if a.address else "http"
-    print(f"FunUI server {BACKEND_VERSION} on {a.host}:{a.public_port or a.port}, device {server.runner.device}.", flush=True)
+    print(f"FunUI server {BACKEND_VERSION} on {shown_host}:{a.public_port or a.port}, device {server.runner.device}.", flush=True)
     for install in server.library.comfy:
         print(f"Using models from the ComfyUI folder {install} (read only).", flush=True)
     link = f"{scheme}://{where}/fun/?key={server.key}"
-    if a.address or a.host not in ("127.0.0.1", "localhost", "::1"):
+    if a.address or shown_host not in ("127.0.0.1", "localhost", "::1"):
         print(f"Open it from another computer with: {link}", flush=True)
     else:
         print(f"Open it on this computer with: {link}", flush=True)

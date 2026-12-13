@@ -191,7 +191,7 @@ def make_model(path, device, interrupted=lambda: None):
     try:
         from spandrel import ImageModelDescriptor, ModelLoader
     except ImportError as exc:
-        raise ToolError("Upscale models need the spandrel library on the server (pip install spandrel).") from exc
+        raise ToolError("Upscale models need the spandrel library on the server (it is part of the backend install: update or reinstall the backend).") from exc
     try:
         model = ModelLoader().load_from_file(str(path))
     except Exception as exc:                          # noqa: BLE001 -- a file that is not an image model, said plainly

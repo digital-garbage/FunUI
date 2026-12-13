@@ -395,7 +395,7 @@ def guess_base(filename):
                 return mid
         except Exception:                                           # noqa: BLE001 -- the next one
             continue
-    raise ValueError(f"no Hugging Face model named '{core}' was found for its config: name the base model, as comfy:{os.path.basename(filename)}@owner/name")
+    raise ValueError(f"no Hugging Face model named '{core}' was found for its config: say which Hugging Face model it was made from (owner/name) in the Engine model box")
 
 
 def write_embedded_tokenizer(weights, folder) -> bool:
@@ -610,7 +610,7 @@ class Engine:
             return os.path.join(target, "base"), path
         match = re.fullmatch(r"([\w.\-]+/[\w.\-]+)(?:::([^@]+))?(?:@([\w.\-]+/[\w.\-]+))?", source)
         if not match:
-            raise ValueError(f"'{source}' is neither a folder, a Hugging Face id like owner/name, nor comfy:<file in the text encoders list>")
+            raise ValueError(f"'{source}' is neither a folder, a Hugging Face id like owner/name, nor a file picked from the list of the backend's model folders")
         repo, wanted, base = match.groups()
         extra = [f.strip() for f in (wanted or "").split("|")[1:] if f.strip()]          # more files of the same repo (the other parts of a split model)
         wanted = (wanted or "").split("|")[0].strip()

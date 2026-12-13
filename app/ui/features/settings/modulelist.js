@@ -78,7 +78,7 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
       : c.toggle.default({ label: `Use ${name(m)}`, hint: ps.allOff() ? "Off: all enhancements are disabled" : "On unless you switch it off here. The switch applies to this project only.",
         checked: !ps.allOff() && !ps.isOff(m.id), disabled: ps.allOff(), onChange: (on) => ps.setOff(m.id, !on).then(redraw) });
     const on = local || (!control.quarantine && !ps.allOff() && !ps.isOff(m.id));
-    const rows = on ? Object.entries(m.settings || {}).filter(([, spec]) => spec.home !== "project" && whenSatisfied(values, m.id, spec.when)).map(([key, spec]) => settingRow(m.id, key, spec, values, change, ps.blocks?.(), chooser(app))) : [];
+    const rows = on ? Object.entries(m.settings || {}).filter(([, spec]) => spec.home !== "project" && spec.home !== "app" && whenSatisfied(values, m.id, spec.when)).map(([key, spec]) => settingRow(m.id, key, spec, values, change, ps.blocks?.(), chooser(app))) : [];
     const files = on ? slotOf(m.id) : null;          // the node this module brings (a file to pick, a model to load): it is part of the module now
     return [head ? c.inset.group({ rows: [head] }) : null, files ? c.inset.group({ label: "Files", rows: files }) : null, rows.length ? c.inset.group({ label: "Settings", rows }) : null].filter(Boolean);
   }

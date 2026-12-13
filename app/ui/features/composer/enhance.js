@@ -31,7 +31,7 @@ export function enhance(app, own) {
     if (!need) askedFor = "";
     if (need && askedFor !== need.what) {
       askedFor = need.what;
-      c.modal.choice({ title: "Install on the backend?", subtitle: `To run this model the backend needs to install ${need.what}. It happens on the backend, not on this computer, and may take several minutes.`, items: [
+      c.modal.choice({ title: "Install on the backend?", subtitle: `To run this model the backend needs to install ${need.what}. Agreeing allows two things, both on the backend and not on this computer: 1) Python packages. 2) If no ready-made version fits the card, system packages with apt (the CUDA toolkit, a few GB) and building llama.cpp from source. It may take several minutes.`, items: [
         { id: "yes", label: "Install", hint: "Installs it now and loads the model afterwards." },
         { id: "no", label: "Cancel", hint: "Nothing is installed; the model stays unloaded." }] }).result.then(async (how) => {
         if (how !== "yes") return;          // declined: not asked again until the person presses Load model again or the backend no longer needs it

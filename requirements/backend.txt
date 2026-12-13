@@ -18,3 +18,4 @@ scipy
 comfy-kitchen>=0.2.32
 cryptography
 av
+spandrel

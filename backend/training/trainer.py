@@ -75,7 +75,7 @@ class _Control:
 def settings_of(raw) -> dict:
     """The settings, checked: a value out of range is refused by name, never quietly swapped."""
     given = dict(raw or {}) if isinstance(raw, dict) else {}
-    unknown = sorted(set(given) - set(DEFAULTS) - {"use", "preset", "preview_strength"})
+    unknown = sorted(set(given) - set(DEFAULTS) - {"use", "preview_strength"})
     if unknown:
         raise TrainError(f"There is no training setting {unknown[0]!r}.")
     out = dict(DEFAULTS)

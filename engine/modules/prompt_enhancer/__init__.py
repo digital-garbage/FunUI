@@ -362,3 +362,8 @@ SETTINGS = {'enabled': {'type': 'bool',
                   'hint': "The scene the rating line is about (set by the app), so it is shown after that scene's answer.",
                   'label': 'Rating scene',
                   'when': {'enabled': True}}}
+
+
+for _spec in SETTINGS.values():                        # the app writes these itself: they are not shown as settings to edit
+    if "(set by the app)" in str(_spec.get("hint", "")):
+        _spec["home"] = "app"

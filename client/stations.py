@@ -690,6 +690,11 @@ def plan(slots: List[dict], caps: dict, scene_prompt: bool = False) -> dict:
             "queueable": manifest is not None, "prompt": manifest}
 
 
+def _switchable(decl) -> bool:
+    """Whether a station module has a switch of its own (SLA, Compile): only those can be left out of a run."""
+    return bool(decl.switch)
+
+
 def hold_failed(error) -> bool:
     """A run failed inside a feature module: that module stays off for later runs until the person turns it back on. Out-of-memory and
     stops are not the module's fault. -> whether a module was newly switched off."""
@@ -699,6 +704,6 @@ def hold_failed(error) -> bool:
     if not module or "out of memory" in reason.lower() or "interrupt" in reason.lower():
         return False
     decl = modules({}).get(module)
-    if decl is None or (is_station(decl) and not (decl.joins_jobs and decl.settings)):          # a module with no switch of its own is the model's structure: a run without it is no run
+    if decl is None or (is_station(decl) and not _switchable(decl)):          # a loader or a station with no switch of its own is the model's structure: a run without it is no run
         return False
     return control.hold(module, reason or "it raised an error")

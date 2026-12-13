@@ -8,11 +8,6 @@ export const DEFAULTS = {
   batch_size: 1, grad_accumulation: 1, resolution: 512, aspect_buckets: false, frames: 33, fps: 0, start: "start", seed: 0,
   training_dtype: "bf16", lora_dtype: "bf16", gradient_checkpointing: true, offloading: false, bypass: false, swap_blocks: 0,
 };
-export const PRESETS = [
-  { value: "check", label: "Quick check", steps: 100, rank: 8 },
-  { value: "standard", label: "Standard", steps: 500, rank: 16 },
-  { value: "long", label: "Thorough", steps: 2000, rank: 32 },
-];
 const opts = (list) => list.map((v) => ({ value: v, label: v }));
 
 /** The settings for a run: the defaults, then what the set remembers. */
@@ -48,11 +43,6 @@ export function trainStep({ app, session, go, ui }) {
   const caption = used.filter((i) => i.caption.trim()).length;
 
   const name = c.field.default({ label: "Name of the LoRA", hint: "Saved in your loras folder. An earlier file is never overwritten.", control: c.input.md({ label: "Name", value: v.name, onCommit: set("name") }) });
-  const preset = c.segmented.sm({ label: "Preset", options: PRESETS, value: v.preset || (PRESETS.find((p) => p.steps === v.steps && p.rank === v.rank) || {}).value, onChange: (key) => {
-    const p = PRESETS.find((x) => x.value === key);
-    session.edit((d) => { d.settings = { ...(d.settings || {}), preset: key, steps: p.steps, rank: p.rank }; });
-    ui.redraw();
-  } });
 
   const advanced = c.collapsible.default({ label: "More settings", open: ui.advanced, onToggle: (o) => { ui.advanced = o; }, body: c.region.stack({ gap: "sm", children: [
     pickOf("algorithm", "Adapter", "LoRA is the common one.", opts(["LoRA", "LoHa", "LoKr", "OFT"])),
@@ -91,7 +81,7 @@ export function trainStep({ app, session, go, ui }) {
     c.hint.default({ text: used.length ? `${used.length} item${used.length > 1 ? "s" : ""} will be learned from (${caption} with tags). ${used.length - caption ? "Items without a caption are learned from with only the prefix and postfix." : ""}`.trim()
       : `"${session.name}" is empty. Add media in the Data step.` }),
     hasAudioVae ? c.banner.info({ text: "Trains picture and sound together, one clip at a time: slow, and needs a lot of memory. Start with learning rate 0.0001, rank 16, batch 1. A turbo model can lose its few-step quality." }) : null,
-    c.group.default({ label: "Basics", rows: [name, preset,
+    c.group.default({ label: "Basics", rows: [name,
       num("steps", "Steps", "More steps learn more and can overdo it.", { min: 1, max: 100000, step: 10 }),
       num("learning_rate", "Learning rate", "How big each step is. Lower is safer and slower.", { min: 0.0000001, max: 1, step: 0.0001, precision: 7 }),
       num("rank", "Rank", "How much it can learn. Higher holds more detail and makes a bigger file.", { min: 1, max: 128, step: 1 }),

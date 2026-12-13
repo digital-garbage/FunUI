@@ -138,7 +138,6 @@ export default {
       if (!doc) return;
       await session.flush();
       const settings = settingsOf(doc);
-      delete settings.preset;                         // a starting point the person picked, not a setting of the trainer
       delete settings.preview_strength;               // used by the previews only
       settings.trigger = doc.trigger || "";
       settings.postfix = doc.postfix || "";
