@@ -75,7 +75,7 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
           try { await app.api.releaseModule(m.id); } catch (err) { c.toast.warn({ text: `Could not turn ${name(m)} back on: ${err.message}` }); }
           await ps.refreshControl(); redraw();
         } }) })
-      : c.toggle.default({ label: `Use ${name(m)}`, hint: ps.allOff() ? "Off: all enhancements are disabled" : "Off for this project only when switched off here.",
+      : c.toggle.default({ label: `Use ${name(m)}`, hint: ps.allOff() ? "Off: all enhancements are disabled" : "On unless you switch it off here. The switch applies to this project only.",
         checked: !ps.allOff() && !ps.isOff(m.id), disabled: ps.allOff(), onChange: (on) => ps.setOff(m.id, !on).then(redraw) });
     const on = local || (!control.quarantine && !ps.allOff() && !ps.isOff(m.id));
     const rows = on ? Object.entries(m.settings || {}).filter(([, spec]) => spec.home !== "project" && whenSatisfied(values, m.id, spec.when)).map(([key, spec]) => settingRow(m.id, key, spec, values, change, ps.blocks?.(), chooser(app))) : [];

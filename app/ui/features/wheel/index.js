@@ -26,7 +26,6 @@ export default {
       offer(app, { id: "undo", label: "Undo", icon: "undo", run: () => app.project.undo() }),
       offer(app, { id: "redo", label: "Redo", icon: "redo", run: () => app.project.redo() }),
       offer(app, { id: "models", label: "Models & Pipeline", icon: "cube", when: () => Boolean(app.openSettings), run: () => app.openSettings("models") }),
-      offer(app, { id: "engine", label: "Models & Pipeline", icon: "sliders", when: () => Boolean(app.openSettings), run: () => app.openSettings("engine") }),
     ];
     const p = () => app.project, pipe = () => app.pipeline;
     const say = (text) => c.toast.info({ text });

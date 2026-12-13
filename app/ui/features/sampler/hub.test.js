@@ -31,7 +31,7 @@ test("the Sampler window shows the pipeline's steps and sampler, and a change sa
   assert.deepStrictEqual(saved, [{ inputs: { sampler: { sampler_name: "dpmpp_2m" } } }]);
 });
 
-test("when the sampler node's options cannot be read, the window says where to change them", async () => {
+test("when the pipeline's options cannot be read, the window says where to change them", async () => {
   const slot = { id: "sampler", node: "S", inputs: { steps: 20 }, roles: [{ at: "generation.sampling", input: "steps", label: "Steps" }] };
   const ps = { slots: () => [slot], activeModules: () => [], useful: () => true, usefulness: () => () => true, currentValues: () => ({}), loading: () => false, loadError: () => null,
     subscribe: () => () => {}, ensureLoaded: async () => {}, save: async () => {} };
@@ -41,7 +41,7 @@ test("when the sampler node's options cannot be read, the window says where to c
   await new Promise((r) => setTimeout(r, 0));
   host.querySelector("button").click();
   await new Promise((r) => setTimeout(r, 0));
-  assert.match(document.body.textContent, /could not be read from the sampler node/);
+  assert.match(document.body.textContent, /could not be read from the pipeline/);
 });
 
 test("typing a value back to what the window opened with is saved, though the window was not redrawn in between", async () => {

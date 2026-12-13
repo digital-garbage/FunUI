@@ -12,7 +12,7 @@ import { clampBlocks } from "../../shell/blocks.js";
 const NODE = "FunUIEnhancePrompt";
 const PHRASES = ["Pondering", "Mulling it over", "Reading the project", "Weighing the options", "Working it out", "Sketching a plan", "Thinking it through", "Checking the scenes"];
 const DOING = { read_prompt: "Reading prompts", edit_prompt: "Editing prompts", find_shortcuts: "Finding shortcuts", save_shortcut: "Editing shortcuts", edit_shortcuts: "Editing shortcuts", remove_shortcut: "Editing shortcuts",
-  find_settings: "Finding a setting", change_many: "Changing several things", set_setting: "Changing a setting", find_node_inputs: "Finding a pipeline input", set_node_inputs: "Changing the pipeline", apply_preset: "Switching the pipeline",
+  find_settings: "Finding a setting", change_many: "Changing several things", set_setting: "Changing a setting", find_node_inputs: "Finding a pipeline input", set_node_inputs: "Changing the pipeline",
   edit_scene: "Editing a scene", add_scene: "Adding a scene", copy_reference: "Copying references", share_reference: "Sharing references", set_clip_length: "Setting the clip length", set_story: "Rewriting the global prompt",
   cut_scene: "Cutting a scene", set_cut_words: "Setting the cut words", set_project_text: "Editing project text", set_variable: "Editing variables", remove_variable: "Editing variables", run_action: "Running an action",
   plan: "Writing the checklist", read_chat_log: "Reading the chat log", check_item: "Checking the list" };

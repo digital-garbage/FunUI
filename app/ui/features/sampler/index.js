@@ -85,7 +85,7 @@ export default {
         draw();
     };
       const rows = [...marked().map(inputRow), ...seedRows()];
-      const unread = marked().length && !rows.some(Boolean) && (unreadable || marked().every(({ slot }) => slot.node in specs)) ? [c.hint.default({ text: "Steps, sampler and scheduler could not be read from the sampler node: change them in Settings ▸ Models & Pipeline." })] : [];
+      const unread = marked().length && !rows.some(Boolean) && (unreadable || marked().every(({ slot }) => slot.node in specs)) ? [c.hint.default({ text: "Steps, sampler and scheduler could not be read from the pipeline: change them in Settings ▸ Models & Pipeline." })] : [];
       // Steps, sampler, scheduler and seed stay pinned on top; each sampling module is one folded line saying whether it is on.
       const on = (m) => (values[m.id] || {}).enabled === true;
       const group = (m) => c.inset.fold({ label: m.title || m.id, summary: on(m) ? "on" : "off", on: on(m), open: Boolean(memory.get(m.id) ?? folds[m.id]), onToggle: (o) => { folds[m.id] = o; memory.set(m.id, o); },

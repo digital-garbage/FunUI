@@ -59,7 +59,7 @@ export function linkPipeline({ project, pipeline, onOpen, say = () => {} }) {
   // Whether the live pipeline is the open project's (false while it is going in, or ComfyUI has not answered).
   const refused = () => {
     const reason = pipeline.refusal && pipeline.refusal();
-    return `The backend refused this project's saved pipeline${reason ? ` (${reason})` : ""}, so the default is in use. To replace it, pick a pipeline or change a setting in Settings ▸ Models & Pipeline; or open the project again to retry.`;
+    return `The backend refused this project's saved pipeline${reason ? ` (${reason})` : ""}, so the default is in use. To replace it, change a setting in Settings ▸ Models & Pipeline; or open the project again to retry.`;
   };
   // An edit to the stand-in while this project's pipeline could not go in would be thrown away by the next retry: refused, said.
   // Asked once the load is through, so judged by how it ended: an edit queued behind a retry that worked goes in.

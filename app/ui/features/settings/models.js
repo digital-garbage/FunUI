@@ -88,46 +88,9 @@ export const models = (app) => function mount(ctx = {}) {
       await own(value);          // the step keeps its own copy too, so the two never disagree
     };
   };
-  async function structural(body) {
-    const res = await ps.edit(body);
-    await describe();
-    if (!res.refused.length) {
-      const target = body.action === "add" ? slotsNow().slice(-1)[0] : body.action === "replace" || body.action === "unwire" ? slotsNow().find((s) => s.id === body.slot) : null;
-      const values = target && shownValues(target, specs[target.node], body.action === "unwire" ? body.input : undefined);
-      if (values && Object.keys(values).length) await ps.save({ inputs: { [target.id]: values } });
-    }
-    say(res.refused.length ? `Not changed: ${res.refused.join(" ")}` : (res.notes || []).join(" "));
-    return !res.refused.length;
-  }
   const confirm = (title, message, tone) => c.modal.dialogue({ title, message, tone, confirmLabel: title.split(" ")[0] }).result;
 
-  // A select over what could feed an input: "a value" (or not connected), or an output of another node.
-  const wiring = (slot, input, type, current, valueLabel) => {
-    const options = [{ value: "", label: valueLabel }];
-    const sources = sourcesFor(slot, type, slotsNow(), specs), now = fed(current) ? `${current[0]}${SEP}${current[1]}` : "";
-    if (now && !sources.some((s) => s.value === now)) options.push({ value: now, label: `${current[0]} · output ${current[1]}` });
-    sources.forEach((s) => options.push({ value: s.value, label: `Fed by ${s.label}` }));
-    return c.select.md({ label: input, value: now, options, onChange: (v) => {
-      if (!v) structural({ action: "unwire", slot: slot.id, input });
-      else { const [from, idx] = v.split(SEP); structural({ action: "wire", slot: slot.id, input, from_slot: from, from_output: Number(idx) }); }
-    } });
-  };
-
   const visible = () => slotsNow().filter((s) => !s.hidden);          // the settings holder is a slot the menus use, not a station to show
-  const groups = () => [...new Set(visible().map((s) => s.group || "Other"))];
-  const structure = (slot) => {
-    const here = slot.group || "Other";
-    const bypass = c.toggle.default({ label: "Bypass", hint: "Skip this step for the run: what it feeds reads what fed it. Its settings stay, switch it back on any time.", checked: Boolean(slot.bypassed), onChange: async (v) => { await ps.setBypass(slot.id, v); draw(); } });
-    return [bypass, c.field.default({ label: "Group", hint: "Which tab this step sits under.", control: c.toolbar.default({
-      items: [c.select.md({ label: "Group", value: here, options: [...groups().map((g) => ({ value: g, label: g })), { value: NEW_GROUP, label: "New group…" }], onChange: async (v) => {
-        let name = v;
-        if (v === NEW_GROUP) { name = ((await c.modal.prompt({ title: "New group", label: "Name", confirmLabel: "Create" }).result) || "").trim(); if (!name) return draw(); }
-        await ps.setGroup(slot.id, name); group = name; draw();
-      } })],
-      trailing: [c.button.sm({ label: "Remove", tone: "danger", title: "Take this step out; what it fed is rewired to what fed it, when that is unambiguous.", onClick: async () => {
-        if (await confirm("Remove step", `Remove ${label(slot)} from the pipeline?`, "danger")) structural({ action: "remove", slot: slot.id });
-      } })] }) })];
-  };
 
   // A part the backend does not have: said plainly. FunUI runs only its own modules.
   const installRow = () => c.hint.default({ text: "The backend does not have this part. Update FunUI on the backend, or pick another." });
@@ -173,24 +136,20 @@ export const models = (app) => function mount(ctx = {}) {
     if (spec === undefined) return [c.hint.default({ text: "Loading…" })];
     const head = c.header.sm({ text: label(slot) });
     if (spec === null && (ps.skipped && ps.skipped() || {})[slot.id]) return [head, c.banner.warn({ text: `${label(slot)} is skipped because the backend does not have it, so the run goes without it. The Log says why.` })];
-    if (spec === null) return [head, ...(slot.station ? [] : structure(slot)), c.banner.warn({ text: `${label(slot)} is not on the backend, so this step can't be edited or run. Update FunUI on the backend, or remove the step.` }), installRow(slot.node)];
-    const sockets = (spec.sockets || []).filter((w) => showing(w, slot, spec)).map((s) => c.field.default({ label: s.name, hint: s.required ? `${s.type} · needed` : s.type, control: wiring(slot, s.name, s.type, slot.inputs && slot.inputs[s.name], "Not connected") }));
+    if (spec === null) return [head, c.banner.warn({ text: `${label(slot)} is not on the backend, so this step can't be edited or run. Update FunUI on the backend.` }), installRow(slot.node)];
     // A field that belongs to a module (the stage a LoRA works in belongs to Two stages) is not drawn while that module is absent or switched off.
     // A field only some models have (SLA is H3's) is not drawn for a model known to lack the trait, nor are the fields that hang off it.
     const have = ps.traits && ps.traits(), gone = new Set((spec.widgets || []).filter((w) => (have && (w.requires || []).some((t) => !have.includes(t))) || (w.needs_module || []).some((id) => ps.hasModule && !ps.hasModule(id))).map((w) => w.name));
     const rows = (spec.widgets || []).filter((w) => !gone.has(w.name) && !(w.shows || []).some((x) => gone.has(x.input)) && showing(w, slot, spec)).flatMap((w) => {
       const cur = slot.inputs && slot.inputs[w.name];
-      if (fed(cur)) return [c.field.default({ label: w.name, hint: "Fed by another step: change it there, or pick “A value” to type one here.", control: wiring(slot, w.name, w.type, cur, "A value (typed here)") })];
       const value = projectValue(slot, w.name, cur !== undefined ? cur : w.default);
       const setter = projectOwned(slot, w.name) ? setProjectOwned(slot, w.name) : setInput(slot, w.name);
       const row = w.type === "BOOLEAN" ? c.toggle.default({ label: w.label || w.name, hint: w.tooltip || "", checked: Boolean(value), onChange: setter })
         : c.settingsRow.default({ label: w.label || w.name, hint: w.tooltip || "", control: widgetControl(w, value, setter) });
-      const appOwned = (slot.roles || []).some((r) => r.input === w.name && r.at !== "project.video");       // the app writes it: wiring it elsewhere would make every Generate refuse
-      const canTake = !appOwned && (w.type !== "COMBO" || (w.choices || []).length) && sourcesFor(slot, w.type, slotsNow(), specs).length;
       const under = w.name === "veda_predictor" ? [vedaRow()] : [];          // the download goes right under the file it fills
-      return canTake ? [row, ...under, c.field.default({ label: "↳ or take it from", hint: "Another step's output can drive this value.", control: wiring(slot, w.name, w.type, null, "A value (typed here)") })] : [row, ...under];
+      return [row, ...under];
     });
-    return [head, ...(slot.station ? [] : structure(slot)), ...sockets, ...rows, ...(!rows.length && !sockets.length ? [c.hint.default({ text: "Nothing to configure here." })] : [])];
+    return [head, ...rows, ...(!rows.length ? [c.hint.default({ text: "Nothing to configure here." })] : [])];
   };
 
   // One node as a card: what it is, the one or two values that matter, and whether it needs attention.
@@ -214,7 +173,7 @@ export const models = (app) => function mount(ctx = {}) {
     const all = ps.incomplete(), refused = ps.refused(), notes = ps.saveNotes(), loose = unclaimed();
     const incomplete = only ? all.filter((t) => mine(t, only)) : all;
     return [refused.length ? c.banner.warn({ text: `Could not save: ${refused.join(" ")}` }) : null, notes.length ? c.banner.info({ text: notes.join(" ") }) : null,
-      incomplete.length ? c.banner.warn({ text: only ? incomplete.join(" ") : `Not ready to generate yet: ${incomplete.length} station${incomplete.length === 1 ? "" : "s"} still ${incomplete.length === 1 ? "needs" : "need"} something (the orange dots). Open one to see what.${loose.length ? ` ${loose.join(" ")}` : ""}` }) : ps.queueable() && !only ? c.hint.default({ text: "Every slot is filled — this pipeline is ready to generate." }) : null];
+      incomplete.length ? c.banner.warn({ text: only ? incomplete.join(" ") : `Not ready to generate yet: ${incomplete.length} step${incomplete.length === 1 ? "" : "s"} still ${incomplete.length === 1 ? "needs" : "need"} something (the orange dots). Open one to see what.${loose.length ? ` ${loose.join(" ")}` : ""}` }) : ps.queueable() && !only ? c.hint.default({ text: "Every slot is filled — this pipeline is ready to generate." }) : null];
   }
 
   async function card() {

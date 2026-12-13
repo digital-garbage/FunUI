@@ -143,12 +143,12 @@ test("an edit still on its way when Generate is clicked (the Story box splitting
   assert.deepEqual(seen, ["typed last"]);
 });
 
-test("a run that fails while running says which node and the backend's own reason", async () => {
+test("a run that fails while running says which module and the backend's own reason", async () => {
   const { app } = rig("idle", { generate: async () => true, waitForTerminal: () => Object.assign(Promise.resolve("failed"), { cancel() {} }) });
-  app.generate.run.state.error = { node: "SaveVideo", message: "Saving image outside the output folder is not allowed." };
+  app.generate.run.state.error = { module: "two_stage", message: "Saving image outside the output folder is not allowed." };
   const before = document.body.textContent;
   await app.runner.units(["a"]);
-  assert.match(document.body.textContent.replace(before, ""), /failed in SaveVideo: Saving image outside the output folder/);
+  assert.match(document.body.textContent.replace(before, ""), /failed in two_stage: Saving image outside the output folder/);
 });
 
 test("a project that already has a run in the backend's queue (another tab) is not queued again, and the click says why", async () => {
