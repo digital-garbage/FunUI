@@ -51,7 +51,7 @@ Check Settings > About FunUI after installing to see which version you have.
 ## What's FunUI?
 
 The main idea behind FunUI is gathering as many useful features as possible inside one app, while offering a thought-out interface designed for maximum speed of daily operation.
-Since version v6, FunUI swapped the ComfyUI backend for its own backend to achieve certain degree of freedom and feature-independence, while able to compete in terms of speed and precision directly and performing as good as ComfyUI does.
+Since version v6, FunUI swapped the ComfyUI backend for its own backend to achieve certain degree of freedom and feature-independence, while matching ComfyUI's results and, on an RTX PRO 6000, running at roughly its speed.
 
 How does it do it?
 
@@ -124,13 +124,13 @@ Teach the model your style from your own media and results you rated. Pick the d
 
 ## Models
 
-FunUI's own backend runs Hailuo MiniMax-H3 and Stable Diffusion 1.5, with the same results and speed as ComfyUI. Hailuo MiniMax-H3 Image and Lightricks LTX 2.3 and 2.5 come back as they are ported.
+FunUI's own backend runs Hailuo MiniMax-H3 and Stable Diffusion 1.5, matching ComfyUI's results, and on an RTX PRO 6000 at roughly its speed. Hailuo MiniMax-H3 Image and Lightricks LTX 2.3 and 2.5 come back as they are ported.
 
 ## Documentation
 
 Start with [How to start generating with FunUI](docs/how-to-start.md). The app also has a guided tour: Help -> Start tour.
 
-Writing a module or a UI feature? Start with [Developing FunUI](docs/README.md).
+The UI building blocks and design rules are in [docs/ui-kit-reference.md](docs/ui-kit-reference.md) and [docs/ui-design-guidelines.md](docs/ui-design-guidelines.md).
 
 Version history is available in [CHANGELOG.md](CHANGELOG.md).
 
@@ -171,7 +171,7 @@ I express my deepest gratitude to everyone who inspired FunUI, helped with its d
 - [ComfyUI-KJNodes](https://github.com/kijai/ComfyUI-KJNodes) — utilities FunUI's H3 pipeline is based on;
 - [ComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF) — reading quantized `.gguf` encoders;
 - ComfyUI-H3-SLA-Attention (MIT) — the SLA block-sparse attention for MiniMax H3 is ported from it, and its kernel and block map come from [LightX2V](https://github.com/ModelTC/LightX2V) (Apache-2.0);
-- [Veda](https://github.com/veda-sparse/Veda-on-ComfyUI) by veda-sparse (MIT; paper "Veda: Scalable Video Diffusion via Distilled Sparse Attention", Han, Yang, Hu, Mei, Jiang and Qi, ICML 2026, arXiv 2605.30325) and its training code [Miowtion](https://github.com/veda-sparse/Miowtion) (MIT) — the "veda" method of the loader's sparse attention (tiling, tile plans, predictor scoring and tile selection) is rewritten from their code; its INT8 kernel derives from [SageAttention](https://github.com/thu-ml/SageAttention) 1.0.6 by Jintao Zhang and Haofeng Huang (BSD-3-Clause). Licence notices in `modules/loaders/VEDA-NOTICE.txt`. The Veda predictor files are not part of FunUI: they stay under the MiniMax H3 Community License and are downloaded by you, on your click, from their official Hugging Face repositories;
+- [Veda](https://github.com/veda-sparse/Veda-on-ComfyUI) by veda-sparse (MIT; paper "Veda: Scalable Video Diffusion via Distilled Sparse Attention", Han, Yang, Hu, Mei, Jiang and Qi, ICML 2026, arXiv 2605.30325) and its training code [Miowtion](https://github.com/veda-sparse/Miowtion) (MIT) — the "veda" method of the loader's sparse attention (tiling, tile plans, predictor scoring and tile selection) is rewritten from their code; its INT8 kernel derives from [SageAttention](https://github.com/thu-ml/SageAttention) 1.0.6 by Jintao Zhang and Haofeng Huang (BSD-3-Clause). Licence notices in `engine/modules/sla/VEDA-NOTICE.txt`. The Veda predictor files are not part of FunUI: they stay under the MiniMax H3 Community License and are downloaded by you, on your click, from their official Hugging Face repositories;
 - CosPert (arXiv 2611.22318) — the idea of a small structured push on the attention input at the first step, which decides the layout, behind the Attention explorer's layout modes; here the push is a fixed set of modes that your ratings choose from;
 - ComfyUI-MiniMaxH3_LatentUpscaler by Tr1dae — the tiled H3 decode and the X2 Detail VAE output handling are ported from its "VAE Decode (fast)";
 - [JoyAI-Echo](https://github.com/jd-opensource/JoyAI-Echo) by jd-opensource — the cross-shot memory idea behind the Guide frames "Memory" mode;
@@ -179,8 +179,8 @@ I express my deepest gratitude to everyone who inspired FunUI, helped with its d
 - [OpenCut](https://github.com/opencut-app/opencut-classic) — the in-browser non-linear video editor whose UI and interaction patterns inspired FunUI's timeline studio;
 - [Inter](https://github.com/rsms/inter) and IBM Plex Mono — the fonts of the app (SIL Open Font License; copies in `app/assets/fonts`);
 - [musubi-tuner](https://github.com/kohya-ss/musubi-tuner) by kohya-ss (Apache-2.0) — the LoRA training add-on's loop (which layers get a LoRA, per-block checkpointing, noise sampling and loss weighting, optimizer and learning rate) and its block swap (a number of transformer blocks kept in system memory) follow its MiniMax H3 training recipe;
-- pi-H3 few-step support (2 and 4 steps) is ported from [pi-H3](https://huggingface.co/Lakonik/pi-H3) and [ComfyUI-piFlow](https://github.com/Lakonik/ComfyUI-piFlow) by Hansheng Chen (Lakonik) (Apache-2.0; paper arXiv 2611.22287); licence notice in `modules/sampling/pi_h3`;
-- PTD few-step support for MiniMax H3 is ported from [ComfyUI-PTD-Compact](https://github.com/Nynxz/ComfyUI-PTD-Compact) by Nynxz (Apache-2.0), which builds on [ComfyUI-PTD](https://github.com/vita-epfl/PTD-inference) by EPFL VITA Lab (Apache-2.0; paper "Parametric Trajectory Distillation for Few-Step Video Generation", arXiv 2610.11498) and on ComfyUI-MiniMaxH3-PTD by taobao-content-ai (Apache-2.0); licence notice in `modules/sampling/ptd`;
+- pi-H3 few-step support (2 and 4 steps) is ported from [pi-H3](https://huggingface.co/Lakonik/pi-H3) and [ComfyUI-piFlow](https://github.com/Lakonik/ComfyUI-piFlow) by Hansheng Chen (Lakonik) (Apache-2.0; paper arXiv 2611.22287); licence notice in `engine/modules/few_step/pi_h3`;
+- PTD few-step support for MiniMax H3 is ported from [ComfyUI-PTD-Compact](https://github.com/Nynxz/ComfyUI-PTD-Compact) by Nynxz (Apache-2.0), which builds on [ComfyUI-PTD](https://github.com/vita-epfl/PTD-inference) by EPFL VITA Lab (Apache-2.0; paper "Parametric Trajectory Distillation for Few-Step Video Generation", arXiv 2610.11498) and on ComfyUI-MiniMaxH3-PTD by taobao-content-ai (Apache-2.0); licence notice in `engine/modules/few_step/ptd`;
 - AnyFlow 2.0 few-step support is ported from NVIDIA's [AnyFlow](https://github.com/NVlabs/AnyFlow) (Apache-2.0; paper "AnyFlow 2.0: Large-Scale Video Diffusion Distillation with Distributional Trajectory Regression", arXiv 2612.05524), reading the [sfumato-ai conversion](https://huggingface.co/sfumato-ai/AnyFlow2-H3-safetensors) of its adapters; licence notice in `engine/modules/few_step/anyflow`;
 - NVIDIA and the NVIDIA Video Effects SDK (`nvidia-vfx`, NVIDIA's own licence) — RTX Super Resolution in Upscale and RTX Frame Generation in Interpolate run on it; FunUI installs it only when you switch the add-on on;
 - NVIDIA and the authors of Sol-H3 (arXiv 2609.35110, NVlabs/Sana, Apache-2.0) — the MXFP8 loader option (which blocks stay in bf16) and the Two stages setting (the cross-resolution schedule) follow its recipe;
@@ -192,7 +192,7 @@ I express my deepest gratitude to everyone who inspired FunUI, helped with its d
 - Timothy Lottes (NVIDIA, FXAA) - the idea behind the Post setting "Smooth jagged edges": soften only the pixels on a contrasty edge (written fresh, not copied);
 - LBH-123-AI ([Comfyui_Minimax_h3_latent_Upscaler](https://github.com/LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler)) and TripleHeadedMonkey ([ComfyUI-MiniMaxH3_LatentUpscaler](https://github.com/TripleHeadedMonkey/ComfyUI-MiniMaxH3_LatentUpscaler)) — the H3 latent upscaler network (rebuilt from the published weights, not copied) and its use as the Two stages enlarge option;
 - TensorForger ([ComfyUI-Steppe](https://github.com/TensorForger/ComfyUI-Steppe), MIT) — the Steppe H3 video upscaler network and sampler behind Two stages' "Steppe upscaler" finish (the code sits in `engine/modules/two_stage/steppe`, licence notice there). The Steppe model files stay under the MiniMax H3 Community License and are downloaded by you from [TensorForger/Steppe-H3-Video](https://huggingface.co/TensorForger/Steppe-H3-Video);
-- MiniMax and the MiniMax-H3-Image model ([MiniMax-AI/MiniMax-H3-Image](https://github.com/MiniMax-AI/MiniMax-H3-Image)) — the MiniMax H3-Image pipeline is built on ComfyUI's native support for it (its loading, image conditioning and VAE). The model files are not part of FunUI: they stay under the MiniMax-H3-Image Community License (Copyright © 2026 MiniMax. All Rights Reserved.), which excludes use in the European Union, the United Kingdom, the Republic of Korea and the United States, and are downloaded by you;
+- MiniMax and the MiniMax-H3-Image model ([MiniMax-AI/MiniMax-H3-Image](https://github.com/MiniMax-AI/MiniMax-H3-Image)) — the MiniMax H3-Image pipeline (loading, image conditioning and VAE) follows ComfyUI's support for it. The model files are not part of FunUI: they stay under the MiniMax-H3-Image Community License (Copyright © 2026 MiniMax. All Rights Reserved.), which excludes use in the European Union, the United Kingdom, the Republic of Korea and the United States, and are downloaded by you;
 - Alibaba ([SparkStreamer-H3](https://huggingface.co/alibabagroup), Apache-2.0) - the idea and the weights format behind Streaming's adapter slot: role-split LoRA, RoLA attention, few-step consistency sampling and camera conditioning; FunUI's version is its own port, with the adapter file read as published.
 - mikusama99 ([H3 Mix Forcing](https://huggingface.co/mikusama99/h3-mixforcing-checkpoint-1200-inference), code Apache-2.0) - the Mix Forcing LoRA and its streaming rules (one prompt per chunk, reference and prompt rows kept apart, a 12-chunk window of stored keys and values, fixed reference times); FunUI's Streaming follows them in its own code, and the LoRA file is read as published.
 - MIT HAN Lab ([SVDQuant](https://arxiv.org/abs/2411.05007), [Nunchaku](https://github.com/nunchaku-tech/nunchaku), Apache-2.0) - the idea behind the fp8_rot_fp4 weights: a small low-rank part kept in bf16 beside 4-bit weights; FunUI's version is its own code.

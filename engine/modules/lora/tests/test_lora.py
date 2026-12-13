@@ -1,5 +1,5 @@
 """LoRA matching and the per-run weight additions, on small stand-in models (no checkpoint needed).
-The check against v5 on the real SD 1.5 checkpoint is tools/bench/lora_parity.py."""
+The check against v5 on the real SD 1.5 checkpoint is not part of the suite (it needs that checkpoint)."""
 
 import pytest
 

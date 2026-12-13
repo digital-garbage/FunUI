@@ -652,3 +652,14 @@ def test_a_restarted_backend_can_take_the_port_while_the_old_connections_linger(
     began = time.monotonic()
     _hold_port("127.0.0.1", port)
     assert time.monotonic() - began < 3, f"waited for the port ({'lingering' if lingering else 'free'})"
+
+
+def test_every_weight_format_is_offered_on_any_card(tmp_path):
+    """A card without the fast kernels still gets the format (on the plain path, with a note), never a refusal."""
+    server = make(tmp_path)
+
+    async def body(client):
+        caps = await (await client.get("/api/capabilities")).json()
+        return caps["providers"]["weights"]
+
+    assert {"mxfp8", "fp8_fast", "fp8_rot", "fp8_rot_fp4", "int8_fp4"} <= set(run(server, body))

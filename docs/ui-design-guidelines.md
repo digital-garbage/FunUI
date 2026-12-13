@@ -1,6 +1,6 @@
 # UI design guidelines
 
-How FunUI looks and behaves, and why. Read this before you add a screen, a setting or a kit element. For the element list see [UI kit reference](ui-kit-reference.md). For where a feature plugs in see [Writing a UI feature](writing-a-ui-feature.md).
+How FunUI looks and behaves, and why. Read this before you add a screen, a setting or a kit element. For the element list see [UI kit reference](ui-kit-reference.md).
 
 ## Principles
 
@@ -176,4 +176,4 @@ Dex's rule is plain words. Apply it to every label, hint, error and toast.
 - [ ] If the feature cannot load, nothing is drawn and the Log says why.
 - [ ] Text follows the word rules above, and has no long dashes.
 - [ ] Nothing a person is typing is overwritten by a redraw.
-- [ ] `npm test` passes (see [Testing](testing.md)); a new element has a demo in the catalogue.
+- [ ] `npm test` passes; a new element has a demo in the catalogue.

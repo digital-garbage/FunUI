@@ -848,21 +848,17 @@ def _run(manifest, ctx) -> dict:
     weights = manifest["model"].get("weights", "stored")
     if weights not in WEIGHTS:
         raise ValueError(f"MiniMax H3 weights are {' or '.join(WEIGHTS)}; {weights!r} is not one of them.")
-    if weights.startswith("fp8_rot") or weights == "fp8_fast":
-        from backend.quant import fp4_fast, fp8_rot_fast
-        if not fp8_rot_fast(ctx.device):
-            raise ValueError(f"Rotated fp8 needs an NVIDIA card of the Blackwell generation; this backend runs on {ctx.device}. Pick weights as stored.")
-        if weights == "fp8_rot_fp4" and not fp4_fast(ctx.device):
-            raise ValueError("The fp4 draft needs comfy-kitchen's FP4 kernels on a Blackwell card, which this backend does not have. Pick fp8_rot.")
-    if weights == "int8_fp4":
-        from backend.quant import fp4_fast
-        if not fp4_fast(ctx.device):
-            raise ValueError("The fp4 first stage needs comfy-kitchen's FP4 kernels on a Blackwell card, which this backend does not have. Pick int8.")
-    if weights == "mxfp8":
-        from backend.quant import mxfp8_fast
-        if not mxfp8_fast(ctx.device):
-            raise ValueError(f"MXFP8 needs an NVIDIA card of the Blackwell generation (RTX 50 series, B200); "
-                             f"this backend runs on {ctx.device}. Pick weights as stored.")
+    # A format this card has no fast kernels for still runs, on the plain (slower) path: it is said, never refused.
+    from backend.quant import fp4_fast, fp8_rot_fast, mxfp8_fast
+    slow = []
+    if (weights.startswith("fp8_rot") or weights == "fp8_fast") and not fp8_rot_fast(ctx.device):
+        slow.append(f"{weights} weights have fast kernels only on NVIDIA Blackwell cards; on {ctx.device} they run on the plain path, which is slower")
+    if weights in ("fp8_rot_fp4", "int8_fp4") and not fp4_fast(ctx.device):
+        slow.append("the fp4 first stage has fast kernels only on NVIDIA Blackwell cards with the kernel package installed; here it runs on the plain path, which is slower")
+    if weights == "mxfp8" and not mxfp8_fast(ctx.device):
+        slow.append(f"mxfp8 weights have fast kernels only on NVIDIA Blackwell cards; on {ctx.device} they run on the plain path, which is slower")
+    for line in slow:
+        ctx.note("MiniMax H3", line)
     shas = {part: files[part]["sha256"] for part in ("denoiser", "text_encoder", "video_vae", "audio_vae")}
     key = ("h3", tuple(sorted(shas.items())), str(ctx.dtype), weights)
     hit = ctx.cache.get(key)

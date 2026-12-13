@@ -1,8 +1,8 @@
-"""What ComfyUI has in its temp directory and in its output directory.
+"""What FunUI has in its temp folder and in its results folder.
 
-Everything FunUI generates (clips, pictures, upscales, interpolations, previews) lands in temp, and ComfyUI empties
-temp when it starts: nothing of an earlier session is left to be shown as if it were new. FunUI writes nothing
-into output; it is listed because other workflows on the same ComfyUI save there, with a way to delete.
+Everything FunUI generates (clips, pictures, upscales, interpolations, previews) lands in temp, and FunUI empties
+temp when it starts: nothing of an earlier session is left to be shown as if it were new. The results folder holds
+the files the person kept, with a way to delete them.
 
 Only media, and only what can be shown: a temp directory also fills with
 whatever any node felt like writing, and a browser listing 400 .pt files is not
@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import os
 
-#: What ComfyUI serves through /view and a browser can draw.
+#: What the app serves and a browser can draw.
 KINDS = {
     "image": {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"},
     "video": {".mp4", ".webm", ".mov", ".mkv"},
@@ -105,8 +105,8 @@ def listing(limit: int = MAX_FILES, where: str = "temp") -> dict:
             })
 
     found.sort(key=lambda f: f.get("mtime", 0), reverse=True)
-    detail = "" if found else ("FunUI saves nothing here. What other workflows save shows up here." if saved
-                                else "Nothing generated yet. These files are removed when the backend restarts: export what you want to keep, or save it to the media bin.")
+    detail = "" if found else ("Nothing in the results folder." if saved
+                                else "Nothing generated yet. These files are removed when FunUI starts: export what you want to keep, or save it to the media bin.")
     return {"files": found[:limit], "path": base, "detail": detail}
 
 

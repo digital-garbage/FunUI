@@ -191,8 +191,8 @@ def run(manifest, ctx) -> dict:
         raise ValueError(f"MiniMax H3-Image weights are {' or '.join(WEIGHTS)}; {weights_kind!r} is not one of them.")
     if weights_kind == "mxfp8":
         from backend.quant import mxfp8_fast
-        if not mxfp8_fast(ctx.device):
-            raise ValueError(f"MXFP8 needs an NVIDIA card of the Blackwell generation; this backend runs on {ctx.device}. Pick weights as stored.")
+        if not mxfp8_fast(ctx.device):             # still runs, on the plain (slower) path: said, never refused
+            ctx.note("MiniMax H3-Image", f"mxfp8 weights have fast kernels only on NVIDIA Blackwell cards; on {ctx.device} they run on the plain path, which is slower")
     files = manifest["model"]["files"]
     shas = {part: files[part]["sha256"] for part in ("denoiser", "text_encoder", "video_vae")}
     key = ("h3_image", tuple(sorted(shas.items())), str(ctx.dtype), weights_kind)

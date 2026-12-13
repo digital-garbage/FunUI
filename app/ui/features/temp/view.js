@@ -1,10 +1,10 @@
-// Two places a file can be found: the temp folder (everything generated; ComfyUI empties it when it starts) and ComfyUI's output folder (what other workflows saved; FunUI writes nothing there).
+// Two places a file can be found: the temp folder (everything generated; FunUI empties it when it starts) and the results folder (what was kept).
 // Clicking a file looks at it here; it can be opened in its own tab, or deleted after a question.
 import { composer } from "../../composer/composer.js";
 
 const ICON = { image: "image", video: "film", audio: "audio" };
-const PLACES = [{ value: "temp", label: "Generated" }, { value: "output", label: "Output folder" }];
-const EMPTY = { output: "Nothing in the output folder", temp: "Nothing generated since the backend started" };
+const PLACES = [{ value: "temp", label: "Generated" }, { value: "output", label: "Results folder" }];
+const EMPTY = { output: "Nothing in the results folder", temp: "Nothing generated since FunUI started" };
 const url = (f, where) => `/view?${new URLSearchParams({ filename: f.filename, subfolder: f.subfolder || "", type: where })}`;
 const size = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 const when = (t) => new Date((Number(t) || 0) * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
@@ -28,7 +28,7 @@ export function mount({ dom, setFooter, close, onDeleted = () => {} }) {
 
   async function remove(f) {
     const ok = await composer.modal.dialogue({ title: "Delete file", tone: "danger", confirmLabel: "Delete",
-      message: `Delete “${f.filename}” from ${where === "output" ? "the output folder" : "the generated files"} for good? It does not go to the trash.` }).result;
+      message: `Delete “${f.filename}” from ${where === "output" ? "the results folder" : "the generated files"} for good? It does not go to the trash.` }).result;
     if (!ok) return;
     setFooter({ note: payload.path || "", actions: [composer.button.md({ label: "Deleting…", disabled: true })] });
     try { await erase(f); } catch (err) { footer(); return composer.toast.warn({ text: `Could not delete it: ${err.message}` }); }
@@ -48,7 +48,7 @@ export function mount({ dom, setFooter, close, onDeleted = () => {} }) {
   async function removePicked() {
     const list = files.filter((f) => picked.has(id(f)));
     const ok = await composer.modal.dialogue({ title: `Delete ${list.length} files`, tone: "danger", confirmLabel: `Delete ${list.length}`,
-      message: `Delete ${list.length} files from ${where === "output" ? "the output folder" : "the generated files"} for good? They do not go to the trash.` }).result;
+      message: `Delete ${list.length} files from ${where === "output" ? "the results folder" : "the generated files"} for good? They do not go to the trash.` }).result;
     if (!ok) return;
     let gone = 0, done = 0, why = "";
     const bar = composer.progress.bar({ value: 0, max: list.length, label: "Deleting" });

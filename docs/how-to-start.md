@@ -16,7 +16,7 @@ Start it with `funui`. It opens in your browser at `http://127.0.0.1:8189/fun/` 
 
 | Model | State |
 |---|---|
-| MiniMax H3 | Text to video with sound. Same results and speed as ComfyUI. |
+| MiniMax H3 | Text to video with sound. Matches ComfyUI's results, at roughly the same speed on an RTX PRO 6000. |
 | Stable Diffusion 1.5 | Text to picture (held as a clip). |
 | MiniMax H3-Image, LTX 2.3 and 2.5 | Coming back as they are ported to FunUI's backend. |
 
