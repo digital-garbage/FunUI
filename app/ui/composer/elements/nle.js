@@ -80,11 +80,13 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
         })) }),
       ] }));
     }
+    const words = [clip.title ? el("div", { cls: "cx-nle-clip-title", text: clip.title }) : null,
+      clip.body ? el("div", { cls: "cx-nle-clip-body", text: clip.body }) : null].filter(Boolean);
     if (clip.thumbs && clip.thumbs.length) {
-      parts.push(el("div", { cls: "cx-nle-strip", children: clip.thumbs.map((url) => el("img", { cls: "cx-nle-thumb", attrs: { src: url, alt: "", loading: "lazy" } })) }));
-    }
-    if (clip.title) parts.push(el("div", { cls: "cx-nle-clip-title", text: clip.title }));
-    if (clip.body) parts.push(el("div", { cls: "cx-nle-clip-body", text: clip.body }));
+      const strip = el("div", { cls: "cx-nle-strip", children: clip.thumbs.map((url) => el("img", { cls: "cx-nle-thumb", attrs: { src: url, alt: "", loading: "lazy" } })) });
+      // The words sit after the picture, not under it: below, a short clip leaves them no room to read.
+      parts.push(words.length ? el("div", { cls: "cx-nle-clip-row", children: [strip, el("div", { cls: "cx-nle-clip-words", children: words })] }) : strip);
+    } else parts.push(...words);
     if (clip.trim) {
       for (const edge of ["in", "out"]) parts.push(el("span", { cls: ["cx-nle-trim", `cx-nle-trim-${edge}`], attrs: { "data-trim": edge } }));
     }

@@ -57,3 +57,9 @@
   position: absolute; inset-block: 0; inline-size: 0; z-index: 2; pointer-events: none;
   border-inline-start: var(--bw-2) solid var(--accent-hi);
 }
+
+/* A clip with a picture: the picture first, then its words beside it (several lines, cut at the end). */
+.cx-nle-clip-row { display: flex; flex: 1 1 auto; min-block-size: 0; gap: var(--sp-2); overflow: hidden; }
+.cx-nle-clip-row .cx-nle-strip { flex: 0 1 auto; max-inline-size: 50%; }
+.cx-nle-clip-words { display: flex; flex-direction: column; flex: 1 1 0; min-inline-size: 0; overflow: hidden; }
+.cx-nle-clip-words .cx-nle-clip-title, .cx-nle-clip-words .cx-nle-clip-body { white-space: normal; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
