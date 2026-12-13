@@ -622,10 +622,6 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
             rows.append(row("warn", "This backend is older than the app and cannot run the machine checks: update it (Settings > Updates)."))
         return web.json_response({"rows": rows})
 
-    @table.get(P + "/api/pipeline/presets")
-    async def _presets(_req):
-        return web.json_response({"presets": []})
-
     @table.get(P + "/api/nodes")
     async def _nodes(req):
         caps = await off(_editor_caps, backend, req.query.get("fresh") == "1")

@@ -1,6 +1,5 @@
 # FunUI (formerly FunPack)
 
-<p align="center"><img src="docs/images/studio.jpg" alt="FunUI studio: preview, scene settings and a six-clip timeline" width="900"></p>
 
 **Welcome to FunUI repository - an open-source video generation and editing studio.**
 
@@ -44,7 +43,7 @@ Paste the line into a terminal (Terminal on macOS, any terminal on Linux) and pr
 - **Full bundle or UI only:** open a new terminal, type `funui` and press Enter. FunUI opens in your browser. (`~/FunUI/funui.sh` does the same.)
 - **Backend only:** it is already running when the installer ends. After a reboot, type `funui-backend` in a terminal. Then, on your own computer, open FunUI and connect in **Settings > Backend** with that machine's ssh address.
 - **Everything on one remote machine, no SSH:** run `funui-backend --host 0.0.0.0` there and open the link it prints (`http://<its address>:8190/fun/?key=...`) in your browser. Anyone who can reach that port and has the key can use it, so open the port only to yourself.
-- **Faster downloads from a rental:** on a rental that forwards a port to you, start the backend with `funui-backend --direct` and results come straight over the internet, encrypted, beside the SSH connection. It is off unless you ask, and SSH carries everything if the port does not answer.
+- **Faster downloads from a rental:** on a rental that forwards a port to you, start the backend with `funui-backend --direct` (it then listens on every network interface, protected by the key and the encryption) and results come straight over the internet, encrypted, beside the SSH connection. It is off unless you ask, and SSH carries everything if the port does not answer.
 
 Running the same install line again updates FunUI. It works on Linux and macOS. If git, Python 3.10+, ffmpeg or ssh is missing, the installer offers to install it with the system's package manager (on macOS, with Homebrew). Models go in `~/FunUI/models`; models already in a ComfyUI install are found and used where they are.
 
@@ -91,7 +90,6 @@ The Project Setup Wizard picks your look, names the project and loads the pipeli
 
 Each model comes as a few fixed stations: model, prompt, size, sampling. Pick a file in each card and add features on top. FunUI says when everything is filled and names the first thing missing when it is not.
 
-<p align="center"><img src="docs/images/pipeline.jpg" alt="Models and Pipeline" width="900"></p>
 
 ### Every module, one place
 

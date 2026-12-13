@@ -17,7 +17,7 @@ MAX_TEXT = 4000
 FIND_PAGE = 40
 TEXTS = {"anchor": "the anchor", "postfix": "the postfix", "negative": "the negative prompt", "postfix_enabled": "the postfix switch"}
 ALIASES = {"prefix": "anchor", "main_prompt": "anchor", "negative_prompt": "negative", "postfix_on": "postfix_enabled", "postfix_switch": "postfix_enabled"}
-EXTRA = ("share_reference", "run_action", "set_story", "cut_scene", "set_cut_words", "set_node_inputs", "apply_preset", "set_project_text", "set_variable", "remove_variable", "save_shortcut", "remove_shortcut", "edit_shortcuts")
+EXTRA = ("share_reference", "run_action", "set_story", "cut_scene", "set_cut_words", "set_node_inputs", "set_project_text", "set_variable", "remove_variable", "save_shortcut", "remove_shortcut", "edit_shortcuts")
 MANY_AT = 5                     # more calls of the same kind than this in one request are refused: they go in one batch call, one question
 BATCH_OF = {"save_shortcut": "edit_shortcuts", "remove_shortcut": "edit_shortcuts"}       # the batch tool of a single tool (change_many for the rest)
 SINGLE = ("edit_scene", "set_variable", "remove_variable", "set_setting", "set_project_text", "copy_reference", "set_clip_length")
@@ -39,7 +39,7 @@ HELPER_RULE = ("You are the helper of a video project. You act on it with tools;
                "Change only the scenes the user means one at a time with edit_scene (but more than 5 of one kind go in one change_many call); use set_story only when the whole Story is to be rewritten. Do not merge scenes, move details between them or make them agree unless asked. "
                "A scene may have its own prefix instead of the project anchor (the sheet shows it). \"Same reference\" means the scene before it unless the user says which. "
                "The anchor (= prefix) goes in front of every scene prompt, the postfix after it. A shortcut is shared by every project, so change one only when asked. A shortcut has a NAME (its label in the library), TRIGGERS (the words typed in a prompt that fire it) and REPLACEMENTS (what it expands into): they are three different things. Rename = change the name only, with new_name; leave triggers and replacements alone, and never remove or change triggers to rename. "
-               "Always call find_settings before set_setting and find_node_inputs before set_node_inputs, and use the names they give; never guess. apply_preset only when asked; run_action only starts the action (never Generate unless asked). Lengths are in seconds.\n\n"
+               "Always call find_settings before set_setting and find_node_inputs before set_node_inputs, and use the names they give; never guess. run_action only starts the action (never Generate unless asked). Lengths are in seconds.\n\n"
                "HOW YOU WORK. Act, do not announce: when you decide on a change, call the tool in that same turn; never write that you will use a tool and never put the proposed text in your answer instead of calling. Change only what the user asked for. "
                "One change is just made: call its tool. A request with several changes is done from a checklist: look up what you need first (read_prompt, find_settings, find_node_inputs, find_shortcuts), then call plan with one item per change, then make the changes in order; the app checks each item when its change is made, so call check_item only for an item that cannot be done (result \"cannot: the reason\"). "
                "The app will not let you stop until every item is checked. "
@@ -64,13 +64,13 @@ GROUPS = {"scenes": ("edit_scene", "add_scene", "copy_reference", "set_clip_leng
           "text": ("set_project_text",),
           "variables": ("set_variable", "remove_variable"),
           "shortcuts": ("find_shortcuts", "save_shortcut", "remove_shortcut", "edit_shortcuts"),
-          "settings": ("find_settings", "set_setting", "find_node_inputs", "set_node_inputs", "apply_preset", "run_action"),
+          "settings": ("find_settings", "set_setting", "find_node_inputs", "set_node_inputs", "run_action"),
           "rules": ("read_prompt", "edit_prompt")}
 _WORDS = {"scenes": r"scene|shot|clip|second|length|story|cut|picture|image|reference|aspect|frame|prompt",
           "text": r"anchor|prefix|postfix|negative|prompt",
           "variables": r"variable|\$\w",
           "shortcuts": r"shortcut",
-          "settings": r"setting|node|preset|run\b|generate|sampler|steps?\b|seed|resolution|width|height|fps|lora",
+          "settings": r"setting|node|run\b|generate|sampler|steps?\b|seed|resolution|width|height|fps|lora",
           "rules": r"system prompt|rules?\b|instruction|reference_intro|macro|\[\[|enhancer|prompts? (?:for|of) the (?:model|enhancer)"}
 _CHANGE = re.compile(r"\b(change|update|edit|make|set|add|remove|delete|rewrite|replace|fix|apply|put|turn|switch|inherit|use|let|tell|teach|rename|shorten|lengthen|extend|copy|run|save|create|merge|split|correct|adjust|modify|improve|tweak|reword|rephrase|include|exclude|ensure|stop|avoid|drop|enable|disable|increase|decrease|reduce|raise|lower)\b", re.I)
 
@@ -173,7 +173,6 @@ def _tools() -> list:
             fn("set_cut_words", "Replace the cut words of the global prompt (a whole word typed in it starts a new scene).", {"words": {"type": "array", "items": {"type": "string"}}, "reason": reason}, ["words", "reason"]),
             fn("find_node_inputs", "Look up inputs of the pipeline's nodes by words (a node, a group, an input such as steps or sampler). Answers with each match: slot, input, allowed values and the value now.", {"query": {"type": "string"}}, ["query"]),
             fn("set_node_inputs", "Change inputs of pipeline nodes, all under one question to the user.", {"changes": {"type": "array", "items": {"type": "object", "properties": {"slot": {"type": "string"}, "input": {"type": "string"}, "value": {"type": ["string", "number", "boolean"]}}, "required": ["slot", "input", "value"]}}, "reason": reason}, ["changes", "reason"]),
-            fn("apply_preset", "Replace the whole pipeline with one of the listed starting points.", {"preset": {"type": "string", "description": "The id of the starting point."}, "reason": reason}, ["preset", "reason"]),
             fn("find_settings", "Look up settings of the app by words (a module name, what it does). Answers with each match: module, setting, kind, allowed values and the value now.", {"query": {"type": "string", "description": "Words to look for."}}, ["query"]),
             fn("set_setting", "Change one setting of a module. Use the module and setting names find_settings gave.", {"module": {"type": "string"}, "setting": {"type": "string"}, "value": {"type": ["string", "number", "boolean"], "description": "true or false for a switch, a number, one of the allowed values, or text (for blocks a list such as 2-10,29-46)."}, "reason": reason}, ["module", "setting", "value", "reason"]),
             fn("set_clip_length", "Set the default clip length of the whole project.", {"seconds": seconds, "reason": reason}, ["seconds", "reason"]),
@@ -206,8 +205,6 @@ def describe(name, args) -> str:
         return "Set the cut words of the global prompt to: " + ", ".join(args.get("words") or [])
     if name == "set_node_inputs":
         return "Change the pipeline: " + "; ".join(f"{c['slot']}.{c['input']}: {c.get('now')} -> {c['value']}" for c in args.get("changes") or [])
-    if name == "apply_preset":
-        return f"Replace the whole pipeline with the starting point '{args.get('title') or args.get('preset')}'. Every file and value set in the pipeline is cleared"
     if name == "set_project_text":
         if args.get("field") == "postfix_enabled":
             return f"Switch the postfix {'on' if args.get('text') else 'off'}"
@@ -238,7 +235,7 @@ def describe(name, args) -> str:
 class Actions:
     """Answers the model's tool calls for one helper request. `scenes`: how many scenes the project has."""
 
-    def __init__(self, scenes, on_event, wait=rules.WAIT, settings=(), variables=(), shortcuts=(), inputs=(), presets=(), actions=(), rules_given=None, chat_log=None):
+    def __init__(self, scenes, on_event, wait=rules.WAIT, settings=(), variables=(), shortcuts=(), inputs=(), actions=(), rules_given=None, chat_log=None):
         self.chat_log = chat_log
         self.scenes, self.on_event, self.wait = int(scenes or 0), on_event, wait
         self.editor = rules.Editor(rules_given, on_event, wait) if rules_given else None
@@ -250,7 +247,6 @@ class Actions:
         self.plan, self.plan_changes = [], 0               # the checklist the model wrote for a long request, and how many changes were made when it did
         self.inputs = {(x["slot"], x["name"]): x for x in inputs if isinstance(x, dict) and x.get("slot") and x.get("name")}
         self.actions = {str(x["id"]): x for x in actions if isinstance(x, dict) and x.get("id")}
-        self.presets = {str(x["id"]): x for x in presets if isinstance(x, dict) and x.get("id")}
         self.variables = {str(v) for v in variables}
         self.shortcuts = {str(x["name"]): x for x in shortcuts if isinstance(x, dict) and x.get("name")}
         self.settings = {(x["module"], x["name"]): x for x in settings if isinstance(x, dict) and x.get("module") and x.get("name")}
@@ -444,12 +440,6 @@ class Actions:
             args["changes"] = changes = [dict(c) for c in changes]
             bad = [e for e in (self.check_input(c) for c in changes) if e]
             return "Error: " + "; ".join(bad[:3]) if bad else None
-        if name == "apply_preset":
-            spec = self.presets.get(str(args.get("preset")))
-            if spec is None:
-                return f"Error: there is no starting point '{args.get('preset')}'. They are: {', '.join(self.presets)}."
-            args["title"] = spec.get("title")
-            return None
         if name == "set_project_text":
             args["field"] = ALIASES.get(str(args.get("field")).strip().lower(), str(args.get("field")).strip().lower())
             if args["field"] == "postfix_enabled":
@@ -729,7 +719,7 @@ def node_line(x) -> str:
 
 NUDGE = app_note("You described a change but did not call a tool, so nothing happened. Call the tool now, with the full arguments, and write nothing else.")
 _TOOL_WORDS = re.compile(r"\b(" + "|".join(["edit_scene", "add_scene", "copy_reference", "set_clip_length", "set_story", "cut_scene", "set_cut_words", "set_project_text", "set_variable", "remove_variable",
-                                              "save_shortcut", "remove_shortcut", "edit_shortcuts", "set_setting", "set_node_inputs", "apply_preset", "run_action"]) + r")\b|\bI (?:will|would|propose|suggest)\b", re.I)
+                                              "save_shortcut", "remove_shortcut", "edit_shortcuts", "set_setting", "set_node_inputs", "run_action"]) + r")\b|\bI (?:will|would|propose|suggest)\b", re.I)
 
 
 def announced(reply) -> bool:

@@ -69,7 +69,6 @@ const actionsLine = (app) => {
   const list = (app.actions || []).filter((x) => !x.when || x.when()), phase = app.generate && app.generate.state ? app.generate.state().phase : "";
   return (list.length ? `\nActions you can run (run_action): ${list.map((x) => `${x.id} = ${x.label}`).join("; ")}.` : "") + (phase ? `\nGeneration right now: ${phase}.` : "");
 };
-const presetsLine = (list) => (list.length ? `\nPipeline starting points (apply_preset): ${list.map((x) => `${x.id} = ${x.title}`).join("; ")}.` : "");
 
 /** The project as the model reads it: one line per scene, numbered from 1, with its length and prompt. */
 export function sheetOf(project) {
@@ -237,14 +236,6 @@ export function applyAction(project, ev, ps, api, app) {
     for (const x of a.changes || []) (inputs[x.slot] ||= {})[x.input] = x.value;
     return Promise.resolve(ps.save({ inputs })).then(() => saveFailed(ps) || `Changed ${(a.changes || []).length} pipeline input(s)`);
   }
-  if (ev.tool === "apply_preset" && ps && ev.preset) {
-    return Promise.resolve(ps.restore({ slots: ev.preset.slots, removed: [], unwired: {} })).then((r) => {
-      if (r && r.refused && r.refused.length) return `Not changed: ${r.refused[0]}`;
-      Object.entries(ev.preset.prefs || {}).forEach(([k, v]) => project.setPref(k, v));
-      Object.entries(ev.preset.project || {}).forEach(([k, v]) => project.setField(k, v));
-      return `Pipeline replaced with ${ev.preset.title}`;
-    });
-  }
   if (ev.tool === "set_setting" && ps) {
     const spec = (ps.modulesById()[a.module] || { settings: {} }).settings[a.setting];
     if (!spec) return "no such setting";
@@ -354,25 +345,25 @@ export function openHelper(app, origin) {
     log.set(p.project.id, [...turns(), turn]); draft = ""; box.setValue(""); active += 1; busy = true; pin = true; paint(true);
     if (!tick) tick = setInterval(paint, 1000);                    // the clock beside the thinking line
     const shortcuts = await Promise.resolve(app.api.shortcuts ? app.api.shortcuts() : null).then((r) => ((r && r.shortcuts) || []).map((x) => ({ name: x.name, triggers: x.triggers, replacements: x.replacements, enabled: x.enabled, category: x.category, sub_category: x.sub_category }))).catch(() => []);
-    const presets = await Promise.resolve(app.api.pipelinePresets ? app.api.pipelinePresets() : null).then((r) => (r && r.presets) || []).catch(() => []), nodeInputs = await inputsOf(app).catch(() => []);
+    const nodeInputs = await inputsOf(app).catch(() => []);
     const cutWords = await Promise.resolve(app.api.storyMarkers ? app.api.storyMarkers() : null).then((r) => (r && r.markers) || []).catch(() => []);
-    const body = { conversation: `helper:${p.project.id}`, message, notes: String(p.pref("enhance_notes", "") || ""), helper: { rules: await Promise.resolve().then(() => rulesOf(app, inp)).catch(() => ({})), chat: `${p.project.id}:${Number(p.pref("enhance_chat_epoch", 0)) || 0}`, sheet: sheetOf(p.project) + (cutWords.length ? `\nCut words of the global prompt: ${cutWords.join(", ")}` : "") + modulesLine(app.pipeline) + presetsLine(presets) + actionsLine(app), scenes: (p.project.scenes || []).length, settings: catalogOf(app.pipeline), variables: (p.project.variables || []).map((v) => v.name), shortcuts, actions: (app.actions || []).filter((x) => !x.when || x.when()).map((x) => ({ id: x.id, label: x.label })), inputs: nodeInputs, presets: presets.map((x) => ({ id: x.id, title: x.title })) }, ...Object.fromEntries(PICK.filter((k) => inp[k] !== undefined).map((k) => [k, inp[k]])), temperature: Number.isFinite(Number(inp.helper_temperature)) && inp.helper_temperature !== undefined && inp.helper_temperature !== "" ? Number(inp.helper_temperature) : 0.3, max_length: Number(inp.helper_max_length) || 0, engine_model: eng };
+    const body = { conversation: `helper:${p.project.id}`, message, notes: String(p.pref("enhance_notes", "") || ""), helper: { rules: await Promise.resolve().then(() => rulesOf(app, inp)).catch(() => ({})), chat: `${p.project.id}:${Number(p.pref("enhance_chat_epoch", 0)) || 0}`, sheet: sheetOf(p.project) + (cutWords.length ? `\nCut words of the global prompt: ${cutWords.join(", ")}` : "") + modulesLine(app.pipeline) + actionsLine(app), scenes: (p.project.scenes || []).length, settings: catalogOf(app.pipeline), variables: (p.project.variables || []).map((v) => v.name), shortcuts, actions: (app.actions || []).filter((x) => !x.when || x.when()).map((x) => ({ id: x.id, label: x.label })), inputs: nodeInputs }, ...Object.fromEntries(PICK.filter((k) => inp[k] !== undefined).map((k) => [k, inp[k]])), temperature: Number.isFinite(Number(inp.helper_temperature)) && inp.helper_temperature !== undefined && inp.helper_temperature !== "" ? Number(inp.helper_temperature) : 0.3, max_length: Number(inp.helper_max_length) || 0, engine_model: eng };
     let r = null, err = null;
-    try { r = await app.api.enhancerChatStream(body, hear(turn, presets)); } catch (e) { err = e; }
-    if (err && !turn.stopped && !err.status) return resume(turn, presets);          // the connection dropped, not the helper: follow it again
+    try { r = await app.api.enhancerChatStream(body, hear(turn)); } catch (e) { err = e; }
+    if (err && !turn.stopped && !err.status) return resume(turn);          // the connection dropped, not the helper: follow it again
     settle(turn, r, err);
   }
   // the page lost the stream (a refresh, a dropped connection, the server restarting) but the helper may still be working: follow it again, the writing so far is sent again
-  async function resume(turn, presets, tries = 0) {
+  async function resume(turn, tries = 0) {
     turn.status = "Reconnecting…"; turn.thinking = ""; turn.live = ""; paint();
     let r = null, err = null;
-    try { r = await app.api.enhancerChatAttach(`helper:${turn.pid}`, (ev) => { if (ev.kind !== "begin") hear(turn, presets)(ev); }); } catch (e) { err = e; }
+    try { r = await app.api.enhancerChatAttach(`helper:${turn.pid}`, (ev) => { if (ev.kind !== "begin") hear(turn)(ev); }); } catch (e) { err = e; }
     if (!err && r === null) err = new Error("the helper stopped when the connection was lost (the server may have restarted)");
-    else if (err && !turn.stopped && !err.status && tries < 5) { await new Promise((ok) => setTimeout(ok, 1000 * (tries + 1))); return resume(turn, presets, tries + 1); }
+    else if (err && !turn.stopped && !err.status && tries < 5) { await new Promise((ok) => setTimeout(ok, 1000 * (tries + 1))); return resume(turn, tries + 1); }
     settle(turn, r, err);
   }
   // what a request tells the page, for the turn that shows it: the writing so far, and each question that waits for Allow
-  const hear = (turn, presets) => {
+  const hear = (turn) => {
     const elsewhere = () => !p.project || p.project.id !== turn.pid;          // an Allow clicked after another project was opened must not change that other project
     return (ev) => {
       if (ev.kind === "edit_request" || ev.kind === "action_request") { turn.asked = turn.asked || new Set(); if (turn.asked.has(ev.id)) return; turn.asked.add(ev.id); }          // a replayed question that is already open is not asked twice
@@ -401,7 +392,6 @@ export function openHelper(app, origin) {
         turn.waiting = true; paint();
         const answer = turn.stopped ? false : await waited(askAction(ev, turn.abort.signal)), yes = answer === true && !turn.stopped && !elsewhere();
         turn.waiting = false;
-        if (ev.tool === "apply_preset") ev.preset = presets.find((x) => x.id === ev.args.preset);
         let result;
         try { result = answer === null ? `No answer in time: ${ev.summary} not done` : yes ? await applyAction(p, ev, app.pipeline, app.api, app) : turn.stopped ? `Stopped: ${ev.summary} not done` : answer === true ? `Not done: ${ev.summary} (another project was opened)` : `Refused: ${ev.summary}`; }
         catch (err) { result = `Not done: ${ev.summary} (${err && err.message ? err.message : "it failed"})`; }       // the answer below must go out, or the request waits ten minutes
@@ -428,7 +418,6 @@ export function openHelper(app, origin) {
   async function attach() {
     if (!app.api.enhancerChatAttach || turns().some((t) => !t.t1)) return;
     let turn = null, heard = null;
-    const presets = await Promise.resolve(app.api.pipelinePresets ? app.api.pipelinePresets() : null).then((r) => (r && r.presets) || []).catch(() => []);
     let r = null, err = null;
     try {
       r = await app.api.enhancerChatAttach(`helper:${p.project.id}`, (ev) => {
@@ -436,7 +425,7 @@ export function openHelper(app, origin) {
           turn = { you: String(ev.message || ""), thinking: "", live: "", reply: "", status: "", done: [], t0: Date.now() - (Number(ev.seconds) || 0) * 1000, pid: p.project.id, t1: 0, open: false, seed: Math.floor(Math.random() * PHRASES.length), stopped: false, abort: new AbortController() };
           log.set(p.project.id, [...turns(), turn]); active += 1; busy = true; pin = true;
           if (!tick) tick = setInterval(paint, 1000);
-          heard = hear(turn, presets);
+          heard = hear(turn);
           paint(true);
         } else if (turn) heard(ev);
       });

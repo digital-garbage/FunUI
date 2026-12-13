@@ -43,8 +43,6 @@ export default [
   "./features/preview/fx.js",
   "./features/generate/warn.js",
   "./features/continuity/index.js",
-  "./features/temporal/index.js",
-  "./features/guides/index.js",
   "./features/composer/index.js",
   "./features/helper/index.js",
   "./features/briefing/index.js",

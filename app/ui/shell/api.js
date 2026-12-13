@@ -88,7 +88,6 @@ export const api = {
   addons: () => call("GET", "/api/addons").then((d) => d.addons || []),
   setAddon: (id, enabled) => call("POST", "/api/addons", { id, enabled }).then((d) => d.addons || []),
   wireTargets: (node) => call("GET", `/api/wire-targets?node=${encodeURIComponent(node)}`),
-  pipelinePresets: () => once("presets", () => call("GET", "/api/pipeline/presets")),
   setMediaSubject: (id, subject) => call("PATCH", `/api/media/${encodeURIComponent(id)}`, { subject }),
   readiness: () => call("GET", "/api/readiness"),
   kernelSpeed: () => call("GET", "/api/readiness?speed=1"),

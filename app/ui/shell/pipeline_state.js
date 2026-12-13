@@ -716,19 +716,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
     // too, and simply goes without that slot.
     const isWhole = typeof wholeSaved === "boolean" ? wholeSaved
       : [...byId.keys()].some((id) => !have.has(id)) && offered.some((d) => !gone.has(d.id) && !byId.has(d.id));
-    // A pipeline started from a preset lacks the media inputs an update gave that preset since (a video or audio
-    // reference slot): those take no setting and nothing else depends on them, so they are laid in beside the saved ones.
-    let grown = [];
-    try {
-      const isAsset = (s) => (s.roles || []).length && s.roles.every((r) => String(r.at || "").startsWith("assets."));
-      // Which preset it came from is read off the slots it still shares: the first preset with ONE matching input
-      // slot is not it (an Image to Video preset shares "source_image" with Video to Video, and its identity
-      // loader then landed in a pipeline that has no identity node to feed).
-      const shared = (pr) => (pr.slots || []).filter((s) => byId.has(s.id)).length;
-      const from = ((await API.pipelinePresets()).presets || []).filter((pr) => (pr.slots || []).some((s) => isAsset(s) && byId.has(s.id))).sort((a, b) => shared(b) - shared(a))[0];
-      const feeds = (s) => (s.roles || []).every((r) => !r.wireTo || byId.has(r.wireTo.slot) || have.has(r.wireTo.slot));      // an input is laid in only where what it feeds is there
-      if (from) grown = from.slots.filter((s) => isAsset(s) && sound(s) && !byId.has(s.id) && !gone.has(s.id) && feeds(s));
-    } catch (_) { /* the saved pipeline goes in as it is */ }
+    const grown = [];
     const lay = (extras) => isWhole ? JSON.parse(JSON.stringify([...saved.filter(sound), ...(extras ? grown : [])])) : offered.filter((def) => !gone.has(def.id)).map((def) => {
       const mine = byId.get(def.id);
       if (!mine) return JSON.parse(JSON.stringify(def));

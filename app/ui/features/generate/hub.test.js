@@ -282,6 +282,15 @@ test("the Training preview waits for an upscale model too, and the server's word
   assert.equal(queued, 1);
 });
 
+test("the Training preview tries the LoRA on the LoRA module, and says where to turn it on when it is missing", async () => {
+  const { app } = rig("idle", { generate: async () => true });
+  app.has = new Set();
+  app.api.upscaleBusy = async () => ({ busy: false });
+  const r = await app.runner.preview({ lora: "x.safetensors" });
+  assert.match(r.error || "", /LoRA module is not in this pipeline|no scene|Open a project/);
+  assert.doesNotMatch(r.error || "", /loader/i);
+});
+
 test("the next shot waits while an upscale model runs", async () => {
   let queued = 0, busyNow = false, asked = 0;
   const { app } = rig("idle", { generate: async () => { queued += 1; return true; } });

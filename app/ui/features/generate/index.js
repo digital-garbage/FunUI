@@ -192,17 +192,17 @@ export default {
         if (pairs.length) showCompare({ pairs, seed });
       } finally { await restore().catch(() => tell("Enhancements could not be switched back on: use Enable enhancements on the wheel.")); }
     };
-    /** One run for the Training window: the pipeline as it is, its LoRA loader pointed at `lora`, the picked scene (else the first one) and the project's own settings.
+    /** One run for the Training window: the pipeline as it is, the LoRA module set to try only `lora`, the picked scene (else the first one) and the project's own settings.
      *  Nothing is put on the timeline; resolves to {image} or {error}. */
     app.runner.preview = async ({ lora, strength = 1 }) => {
       if (await upscaling()) return { busy: true, error: "An upscale model is running. It shares the backend's model memory, so the preview waits for it." };
       if (busy || held || g.state().phase === QUEUED || g.state().phase === RUNNING) return { busy: true, error: "A run is already going: the preview waits for it." };       // after the wait: a Generate may have started meanwhile
       if (!p.project) return { error: "Open a project first: the preview uses its settings." };
       const frozen = structuredClone(app.pipeline.slots() || []);
-      const slot = frozen.find((s) => s.node === "FunUILoraLoader" && !s.bypassed) || frozen.find((s) => s.node === "FunUILoraLoader");
-      if (!slot) return { error: "This pipeline has no LoRA loader to try the LoRA in. Add one in Models & Pipeline." };
+      const slot = frozen.find((s) => s.module === "lora");
+      if (!slot) return { error: "The LoRA module is not in this pipeline, so there is nowhere to try the LoRA. Turn it on in Settings ▸ Models & Pipeline." };
       slot.bypassed = false;
-      slot.inputs = { ...slot.inputs, lora_name: lora, strength_model: strength };
+      slot.inputs = { ...slot.inputs, count: 1, file_1: lora, strength_1: strength, text_strength_1: 1, stage_1: "Both" };      // only this LoRA, whatever else is set
       const snap = structuredClone(p.project);
       const first = [p.selected, ...p.scenes].find((s) => s && isGenerative(s) && !s.excluded);
       const root = first && unitRoot(snap, genUnitId(first));

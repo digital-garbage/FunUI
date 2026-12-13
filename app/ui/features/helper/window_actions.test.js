@@ -63,7 +63,7 @@ test("prefix, postfix, variables and shortcuts: the sheet shows them and allowed
 
 import { inputsOf } from "./window.js";
 
-test("pipeline inputs are listed with their choices, set together in one save, and a preset replaces the pipeline", async () => {
+test("pipeline inputs are listed with their choices, set together in one save", async () => {
   const saved = [], restored = [], prefs = {};
   const ps = { slots: () => [{ id: "s1", node: "FunUISampler", group: "Sampling", inputs: { steps: 20, model: ["x", 0] } }],
     save: async (b) => { saved.push(b); }, restore: async (b) => { restored.push(b); return { refused: [] }; } };
@@ -73,9 +73,6 @@ test("pipeline inputs are listed with their choices, set together in one save, a
   const p = { project: { scenes: [] }, setPref: (k, v) => { prefs[k] = v; }, setField: (k, v) => { prefs[k] = v; } };
   await applyAction(p, { tool: "set_node_inputs", args: { changes: [{ slot: "s1", input: "steps", value: 5 }, { slot: "s1", input: "sampler_name", value: "seeds_2" }] } }, ps);
   assert.deepEqual(saved, [{ inputs: { s1: { steps: 5, sampler_name: "seeds_2" } } }]);
-  await applyAction(p, { tool: "apply_preset", args: { preset: "fast" }, preset: { title: "H3 fast", slots: [{ id: "n" }], prefs: { a: 1 }, project: { b: 2 } } }, ps);
-  assert.deepEqual(restored, [{ slots: [{ id: "n" }], removed: [], unwired: {} }]);
-  assert.deepEqual(prefs, { a: 1, b: 2 });
 });
 
 test("cuts: the sheet says which scenes are one clip, cut_scene splits a scene, set_cut_words saves the words", async () => {
