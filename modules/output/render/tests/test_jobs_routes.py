@@ -174,7 +174,7 @@ def test_a_running_job_asked_to_stop_ends_stopped_and_stays_pollable(monkeypatch
         return job
 
     job = asyncio.run(go())
-    assert jobs.get(job) == {"state": "stopped"}              # a poll finds it: no 404, so no "ComfyUI restarted"
+    assert jobs.get(job) == {"state": "stopped"}              # a poll finds it: no 404
     assert jobs.stop(job) is False and jobs.stop("nope") is False
 
 
@@ -327,33 +327,3 @@ def test_a_stop_before_the_lock_is_even_tried_ends_the_exclusive_job_at_once():
     assert now == "stopped" or last == "stopped"
 
 
-def test_upscale_with_a_model_file_is_refused_while_comfyui_is_busy_and_rtx_is_not(server, monkeypatch):
-    from modules.output.render import upscale, rtx
-    monkeypatch.setattr(upscale, "comfy_busy", lambda: True)
-    media_ref = {"filename": "x.mp4", "subfolder": "", "type": "output"}
-    status, body = call(server, "POST", f"{BASE}/upscale", {"media": media_ref, "model": "4x.safetensors"})
-    assert status == 400 and "ComfyUI is generating" in json.dumps(body)
-    monkeypatch.setattr(upscale, "run", lambda *a, **k: {"media": media_ref})
-    status, body = call(server, "POST", f"{BASE}/upscale", {"media": media_ref, "model": rtx.NAME})
-    assert status == 200 and body.get("job_id")                       # RTX uses no ComfyUI model memory: it may run beside a generation
-
-
-def test_upscale_busy_is_true_only_while_a_model_job_is_queued_or_running(server, monkeypatch):
-    from modules.output.render import upscale, rtx
-    monkeypatch.setattr(upscale, "comfy_busy", lambda: False)
-    assert call(server, "GET", f"{BASE}/upscale_busy")[1] == {"busy": False}
-    import threading
-    gate = threading.Event()
-    monkeypatch.setattr(upscale, "run", lambda *a, **k: (gate.wait(5), {"media": {}})[1])
-    media_ref = {"filename": "x.mp4", "subfolder": "", "type": "output"}
-    call(server, "POST", f"{BASE}/upscale", {"media": media_ref, "model": "4x.safetensors"})
-    assert call(server, "GET", f"{BASE}/upscale_busy")[1] == {"busy": True}
-    gate.set()
-    import time
-    for _ in range(50):
-        if call(server, "GET", f"{BASE}/upscale_busy")[1] == {"busy": False}:
-            break
-        time.sleep(0.1)
-    assert call(server, "GET", f"{BASE}/upscale_busy")[1] == {"busy": False}
-    call(server, "POST", f"{BASE}/upscale", {"media": media_ref, "model": rtx.NAME})
-    assert call(server, "GET", f"{BASE}/upscale_busy")[1] == {"busy": False}      # RTX uses no ComfyUI model memory

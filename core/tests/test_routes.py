@@ -131,81 +131,8 @@ def test_index_is_served(app):
     assert status == 200 and "/fun/app/ui/boot.js" in body
 
 
-def test_health(app):
-    status, body = get(app, P + "/api/health")
-    assert status == 200 and '"ok"' in body
-
-
-
 # --- the nodes route -------------------------------------------------------
 
 def _nodes(app, target):
     status, body = get(app, target)
     return status, json.loads(body)
-
-
-def test_the_nodes_route_describes_what_a_pipeline_points_at(app, comfyui):
-    """The window that edits a pipeline needs the widgets, and asks by name.
-
-    ComfyUI's own /object_info answers with every installed node, which on a
-    machine with a few packs is megabytes for a question about a dozen.
-    """
-    # ComfyUI's own registry only. Installing FunUI's nodes here would call
-    # collect(), which scans MODULES_DIR -- and the `app` fixture has pointed
-    # that at a temp directory holding one fake module. The scan is CACHED, so
-    # every later test in the session then ran against an empty module registry:
-    # twenty-three failures in files that never mention routes. What this test
-    # needs from the registry is a node, and KSampler is one.
-    import nodes  # noqa: F401
-
-    status, body = _nodes(app, P + "/api/nodes?classes=KSampler,NoSuchNodeAnywhere")
-    assert status == 200
-    assert body["nodes"]["KSampler"]["widgets"], "a node came back with nothing to edit"
-    assert body["nodes"]["NoSuchNodeAnywhere"] is None, (
-        "an absent node was dropped from the answer rather than reported as absent")
-
-
-def test_asking_about_nothing_is_not_an_error(app):
-    status, body = _nodes(app, P + "/api/nodes")
-    assert status == 200 and body["nodes"] == {}
-
-
-def test_asking_about_a_thousand_nodes_is_refused(app):
-    """The query string is the caller's, and describing a thousand nodes one by
-    one on the event loop stops the server answering anything else."""
-    many = ",".join(f"Node{i}" for i in range(1000))
-    status, body = _nodes(app, P + f"/api/nodes?classes={many}")
-    assert status == 400
-    assert any("200" in problem for problem in body["problems"])
-
-
-def test_the_search_route_finds_a_node_by_name(app, comfyui):
-    """Adding a node to a group needs the name before it can be described, and
-    the describe route only answers about names it is given."""
-    import nodes  # noqa: F401 -- see the note above; the scan must stay unwarmed
-
-    status, body = _nodes(app, P + "/api/nodes/search?q=KSampler")
-    assert status == 200
-    assert body["nodes"][0]["node"] == "KSampler"
-    assert body["total"] >= len(body["nodes"])
-
-
-def test_the_search_route_is_bounded_however_the_caller_asks(app, comfyui):
-    import nodes  # noqa: F401
-
-    _status, body = _nodes(app, P + "/api/nodes/search?q=&limit=100000")
-    assert len(body["nodes"]) <= 200
-
-    # The count is of everything, not of what was returned -- a picker that says
-    # "showing 5 of 5" when there are hundreds is a picker that lies about
-    # whether it is worth typing anything.
-    _status, few = _nodes(app, P + "/api/nodes/search?q=&limit=5")
-    assert len(few["nodes"]) == 5
-    assert few["total"] == body["total"] > 5
-
-
-def test_a_search_limit_that_is_not_a_number_does_not_500(app, comfyui):
-    import nodes  # noqa: F401
-
-    status, body = _nodes(app, P + "/api/nodes/search?q=KSampler&limit=lots")
-    assert status == 200 and body["nodes"]

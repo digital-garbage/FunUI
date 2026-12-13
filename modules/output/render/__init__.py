@@ -3,10 +3,7 @@
 Everything between "a clip was generated" and "a file you can keep": serving a render
 so a browser can seek in it, the trimmed preview segment each timeline clip plays,
 exporting a selection, and the final stitch with its seams, effects, audio and
-overlays, plus the one node that upscales a finished file. This runs beside ComfyUI,
-on the files it wrote.
-
-Validated on a GPU rental; the ffmpeg parts are also tested against real ffmpeg.
+overlays. It runs inside the app on the files the backend sent; the ffmpeg parts are tested against real ffmpeg.
 """
 
 import asyncio
@@ -14,7 +11,7 @@ import os
 import time
 
 from ..._core import jobs, log, media, projects
-from . import files, library, rtx, serving, stitch, upscale
+from . import files, library, serving, stitch
 
 try:
     from aiohttp import web
@@ -26,7 +23,6 @@ TITLE = "Render"
 STAGE = "post"
 CATEGORY = "post"
 STATUS = "experimental"
-NODES = [upscale.FunUIUpscaleVideo] if upscale.io is not None else []
 
 
 def routes(table, base, web):
@@ -116,41 +112,10 @@ def routes(table, base, web):
         log.info("Continuity", f"last frame of the clip before scene {projects.safe_part(scene_id)[:40]} ({proj.id[:8]}) -> reference {ref}: {entry.get('name', mid)} [{mid}]")
         return web.json_response({"ok": True})
 
-    @table.get(base + "/upscale_models")
-    async def _upscale_models(_req):
-        from ..._core import addons
-        return web.json_response({"models": upscale.models(), "rtx": {"name": rtx.NAME, "qualities": list(rtx.QUALITIES)} if addons.enabled("nvidia_vsr") else None,
-                                  "rtx_offered": any(a["id"] == "nvidia_vsr" for a in addons.listing())})   # offered = this machine could switch it on in Settings ▸ Modules
-
-    @table.post(base + "/upscale")
-    async def _upscale(req):
-        body = await body_of(req)
-        media, model = body.get("media"), body.get("model")
-        if not isinstance(media, dict) or not isinstance(media.get("filename"), str) or not media["filename"] or not isinstance(model, str) or not model:
-            return bad("Send {media: {filename, subfolder, type}, model, rtx_options}.")
-        if model != rtx.NAME and upscale.comfy_busy():
-            return bad(upscale.BUSY)
-        job = jobs.new(stoppable=True)
-        task = asyncio.create_task(jobs.run(job, upscale.run, media, model, body.get("rtx_options") or "{}", error=(RuntimeError, ValueError, files.ClipError), stoppable=True, exclusive=True))
-        if model != rtx.NAME:
-            upscale.MODEL_JOBS[0] += 1
-            task.add_done_callback(lambda _t: upscale.MODEL_JOBS.__setitem__(0, max(0, upscale.MODEL_JOBS[0] - 1)))
-        return web.json_response({"job_id": job})
-
-    @table.get(base + "/upscale_busy")
-    async def _upscale_busy(_req):
-        """Whether an upscale-model job is queued or running: Generate waits for it (they share ComfyUI's model memory)."""
-        return web.json_response({"busy": upscale.MODEL_JOBS[0] > 0})
-
     @table.post(base + "/jobs/{job}/stop")
     async def _stop_job(req):
-        """Stop an Upscale job (the page's Stop button); only jobs that check for it can be stopped."""
+        """Stop a render or export job (the page's Stop button); only jobs that check for it can be stopped."""
         return web.json_response({"stopped": jobs.stop(req.match_info["job"])})
-
-    @table.get(base + "/upscale/{job}")
-    async def _upscale_job(req):
-        job = jobs.get(req.match_info["job"])
-        return web.json_response(job) if job else bad("Upscale job not found (ComfyUI restarted?).", 404)
 
     @table.get(base + "/library")
     async def _library(_req):

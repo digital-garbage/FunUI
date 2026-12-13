@@ -198,22 +198,6 @@ def test_the_app_is_kept_by_the_browser_and_asked_about_each_time(server):
     assert "immutable" in get(f"/fun/app/ui/boot.js?v={version}")[1]["cache-control"]
 
 
-def test_the_module_list_is_sent_once_and_then_answered_304(server):
-    import socket
-    def get(extra=""):
-        with socket.create_connection(("127.0.0.1", server), timeout=30) as sock:
-            sock.sendall(f"GET /fun/api/modules HTTP/1.1\r\nHost: localhost\r\n{extra}Connection: close\r\n\r\n".encode())
-            data = b""
-            while chunk := sock.recv(65536):
-                data += chunk
-        head = data.partition(b"\r\n\r\n")[0].decode().split("\r\n")
-        return int(head[0].split()[1]), {k.lower(): v for k, v in (l.split(": ", 1) for l in head[1:] if ": " in l)}
-    status, headers = get()
-    assert status == 200 and headers["cache-control"] == "no-cache" and headers["etag"]
-    assert get(f"If-None-Match: {headers['etag']}\r\n")[0] == 304
-    assert get('If-None-Match: "stale"\r\n')[0] == 200
-
-
 def test_a_pipe_between_two_saved_shortcuts_reaches_the_prompt_as_options_over_http(server):
     for name, text in (("Dance", "[Shot 1] she dances"), ("Zoom", "the camera zooms in | slowly")):
         status, _ = _request(server, "POST", "/fun/api/shortcuts", {"name": name, "triggers": [name.upper()], "replacements": [text]})

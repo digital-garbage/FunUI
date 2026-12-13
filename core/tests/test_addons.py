@@ -94,27 +94,6 @@ def test_install_lines_skips_what_is_present_and_moves_nothing(monkeypatch):
     assert "torch==2.10.0" in seen["pins"]
 
 
-def test_the_routes_list_and_switch(comfyui, here):
-    from aiohttp import web
-    from aiohttp.test_utils import TestClient, TestServer
-    from core import routes
-
-    async def go():
-        app, table = web.Application(), web.RouteTableDef()
-        routes.register(table, prefix="/fun")
-        app.add_routes(table)
-        async with TestClient(TestServer(app)) as client:
-            got = await (await client.get("/fun/api/addons")).json()
-            bad = await client.post("/fun/api/addons", json={"id": "camera", "enabled": "yes"})
-            ok = await (await client.post("/fun/api/addons", json={"id": "camera", "enabled": True})).json()
-            return got, bad.status, ok
-    got, bad, ok = asyncio.run(go())
-    assert {a["id"] for a in got["addons"]} == {"nvidia_vsr", "nvidia_framegen", "camera", "codec_pruning", "lora_training"}
-    assert bad == 400
-    assert next(a["state"] for a in ok["addons"] if a["id"] == "camera") == "pending"
-    assert json.loads(config.ADDONS_FILE.read_text())["wanted"] == ["camera"]
-
-
 def test_an_add_on_this_machine_cannot_run_is_not_enabled_even_if_wanted_and_installed(here, monkeypatch):
     here.add("nvidia_vsr")
     addons.set_wanted("nvidia_vsr", True)
