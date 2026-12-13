@@ -117,7 +117,7 @@ export function chat(app, own) {
     key = next;
     if (!p.project) return page.set([c.hint.default({ text: "Open a project first." })]);
     // Comments would reach nothing: said here, the way Enhance says it (they stay, for a pipeline that has one).
-    if (!here) return page.set([c.emptyState.default({ icon: "pencil", title: "No prompt enhancer here", hint: "Chat comments go to the enhancer. Pick a preset that has one, or add the “FunUI Enhance Prompt” node in Settings ▸ Models & Pipeline." })]);
+    if (!here) return page.set([c.emptyState.default({ icon: "pencil", title: "No prompt enhancer here", hint: "Chat comments go to the enhancer. Pick a preset that has one, or turn on the Prompt enhancer in Settings ▸ Models & Pipeline." })]);
     const you = (text) => c.bubble.you({ text, who: "You" }), model = (text) => c.bubble.model({ text, who: "Model" });
     const ck = `${p.project.id}:${Number(p.pref("enhance_chat_epoch", 0)) || 0}`, convo = all.filter((r) => r.conversation === ck && r.ok);
     // "Average output speed: N tokens/s", under what the model wrote (the run's status line carries it).
@@ -158,7 +158,7 @@ export function chat(app, own) {
       if (answer === null) return;                                  // no answer in time: the server tells the model so itself
       let why = "";
       try {
-        if (answer && !(sl && app.pipeline)) why = "the Enhance node is not in the pipeline any more";
+        if (answer && !(sl && app.pipeline)) why = "the Prompt enhancer is not in the pipeline any more";
         else if (answer && sl && app.pipeline) {
           await app.pipeline.save({ inputs: { [sl.id]: { [ev.field]: ev.new } } });
           const bad = ((app.pipeline.saveNotes && app.pipeline.saveNotes()) || []).find((n) => /^could not save/i.test(String(n)));       // save() reports a failure as a note, it does not throw

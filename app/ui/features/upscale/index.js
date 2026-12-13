@@ -1,4 +1,4 @@
-// Upscale a finished render with a model from ComfyUI's upscale_models, or with NVIDIA RTX Super Resolution; the result replaces the render. Never / button beside the rating / always.
+// Upscale a finished render with a model from the backend's upscale_models folder, or with NVIDIA RTX Super Resolution; the result replaces the render. Never / button beside the rating / always.
 import { composer as c } from "../../composer/composer.js";
 import { inPlace } from "../../shell/place.js";
 import { genUnitId, isGenerative, unitRoot } from "../../shell/scenes.js";
@@ -12,8 +12,7 @@ export default {
   modules: ["render"],
   setup({ host, app }) {
     const p = app.project, sel = app.selection;
-    const RETRIES = 480;                                  // 15 s apart: two hours of a generation
-    const put = inPlace(host), busy = new Set(), heavy = new Set(), waited = new Map();       // waited: how often "Always" put a render off for a running generation
+    const put = inPlace(host), busy = new Set(), heavy = new Set();
     const render = (id) => ((p.project || {}).scene_renders || {})[id];
     const target = () => {                               // the picked clip's generation unit root, when it has a render
       const open = p.project, sc = open && open.scenes.find((s) => s.id === sel.focus);
@@ -37,11 +36,9 @@ export default {
       if (pick) app.openSettings(pick);
     }
 
-    let told = false;                                   // "waits" is said once, however many renders wait
     const stillThere = (pid, key) => p.project && p.project.id === pid
       && Object.values(p.project.scene_renders || {}).some((r) => r && r.media && keyOf(r.media) === key);
     async function run(media, pressed = false, project = null) {
-      let again = false;                                  // a retry is on its way: the wait count stays
       if (!p.project) return;
       if (!media || wentThrough(media, "upscale")) return;                    // never upscale twice, even after an interpolation in between
       const key = keyOf(media), pid = project || p.project.id;
@@ -54,26 +51,17 @@ export default {
         const model = rtxOn() ? RTX : p.pref("upscaleModel", "");
         if (!model) return void (pressed ? suggest() : (gaveUp(media, "upscale"), c.toast.warn({ text: "Upscale: pick a model or NVIDIA RTX Super Resolution in Settings ▸ Editor." })));
         c.toast.info({ text: `Upscaling with ${model}…` });
-        if (model !== RTX) { heavy.add(key); app.has.add("upscale.model"); }          // Generate waits: an upscale model shares ComfyUI's model memory
+        if (model !== RTX) { heavy.add(key); app.has.add("upscale.model"); }          // Generate waits: an upscale model shares the backend's model memory
         const out = await upscale(app.api, media, model, undefined, rtxOn() ? rtxOpts() : undefined);
         derived(media, out, "upscale");
-        waited.delete(key); if (!waited.size) told = false;
         const swapped = await p.editFor(pid, (pr) => swap(pr, media, out) > 0);
         if (!swapped) c.toast.warn({ text: "Upscaled, but that render was replaced meanwhile, so nothing was swapped." });
         else c.toast.good({ text: "Upscaled: the render now plays the larger video." });
       } catch (err) {
         if (err.stopped) c.toast.info({ text: "Upscale stopped. The render stays as it was." });
-        else if (!pressed && /^ComfyUI is generating/.test(err.message || "") && (waited.get(key) || 0) < RETRIES) {       // Always: not lost, tried again when the generation is over
-          if (!told) { told = true; c.toast.info({ text: "Upscale waits for the generation to finish." }); }
-          waited.set(key, (waited.get(key) || 0) + 1); again = true;
-          setTimeout(() => {                         // only for the same project, the same render and while Always is still on
-            if (stillThere(pid, key) && p.pref("upscaleMode", "never") === "always") run(media, false, pid);
-            else { waited.delete(key); if (!waited.size) told = false; }
-          }, 15000);
-        }
-        else { waited.delete(key); if (!waited.size) told = false; gaveUp(media, "upscale"); c.toast.warn({ text: `Upscale failed: ${err.message}` }); }
+        else { gaveUp(media, "upscale"); c.toast.warn({ text: `Upscale failed: ${err.message}` }); }
       }
-      finally { if (!again) { waited.delete(key); if (!waited.size) told = false; } busy.delete(key); heavy.delete(key); if (!heavy.size) app.has.delete("upscale.model"); draw(); }
+      finally { busy.delete(key); heavy.delete(key); if (!heavy.size) app.has.delete("upscale.model"); draw(); }
     }
 
     function draw() {
@@ -131,7 +119,7 @@ export default {
             control: c.select.md({ label: "Engine", value: chosen, onChange: (v) => { p.setPref("upscaleEngine", v); paint(info); },
               options: [{ value: "model", label: "Upscale model" }, ...(r && r.rtx ? [{ value: "rtx", label: RTX }] : chosen === "rtx" ? [{ value: "rtx", label: `${RTX} (not installed)` }] : [])] }) }),
           ...(chosen === "rtx" ? (r && r.rtx ? rtxRows(r) : [c.banner.warn({ text: r && !r.rtx_offered ? `${RTX} needs an NVIDIA RTX card on Windows or Linux, so it is not available here. Pick Upscale model.` : `${RTX} is not installed or is switched off: switch it on in Settings ▸ Modules and restart the backend.` })])
-            : [c.settingsRow.default({ label: "Model", hint: "From the backend's models/upscale_models folder.", control: models === null ? c.text.sm({ text: "Loading…" })
+            : [c.settingsRow.default({ label: "Model", hint: "From the backend's models/upscale_models folder (the upscale_models folder of a ComfyUI install it reads works too).", control: models === null ? c.text.sm({ text: "Loading…" })
               : c.select.md({ label: "Model", value: p.pref("upscaleModel", ""), onChange: (v) => p.setPref("upscaleModel", v),
                 options: [{ value: "", label: models.length ? "— pick a model —" : "Nothing in models/upscale_models" }, ...models.map((m) => ({ value: m, label: m })),
                   ...(p.pref("upscaleModel", "") && !models.includes(p.pref("upscaleModel", "")) ? [gone(p.pref("upscaleModel", ""))] : [])] }) })]),
