@@ -30,7 +30,7 @@ export const remote = (app) => function mount() {
       return;
     }
     const address = field("SSH address", { value: form ? form.address.input.value : "", placeholder: "root@host -p 22 or the ssh line" },
-      "The whole ssh line from a rental site works. The backend must be started there.");
+      "The whole ssh line your provider shows works. The backend must be started there.");
     const key = field("Key file", { value: form ? form.key.input.value : "", placeholder: "~/.ssh/id_ed25519" }, "Leave empty for your default keys.");
     const link = field("Or a link", { value: form ? form.link.input.value : "", placeholder: "https://…/fun/?key=…" }, "The link a backend prints when it starts.");
     form = { address, key, link };

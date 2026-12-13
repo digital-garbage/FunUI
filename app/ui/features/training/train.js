@@ -65,7 +65,7 @@ export function trainStep({ app, session, go, ui }) {
     num("seed", "Seed", "The same seed repeats the same run.", { min: 0, step: 1 }),
     flag("gradient_checkpointing", "Save memory (gradient checkpointing)", "Slower, but needs far less memory."),
     num("swap_blocks", "Blocks kept in system memory", "Block swap: this many transformer blocks wait in system memory and come to the card one layer at a time. Slower; each block frees about 0.75 GiB (H3 has 50). 0 keeps the whole model on the card.", { min: 0, max: 128, step: 1 }),
-    flag("offloading", "Keep weights in system memory (the backend's own)", "Slower. It brought the backend down with H3 on a rental: prefer Blocks kept in system memory."),
+    flag("offloading", "Keep weights in system memory (the backend's own)", "Slower. Prefer Blocks kept in system memory."),
     flag("bypass", "Bypass mode", "Applies the LoRA by hooks, for quantized models."),
   ] }) });
 

@@ -344,7 +344,7 @@ def render_png(report: dict, theme: str = "dark") -> bytes:
             blocks.append(("row", (k if i == 0 else "", piece)))
     for section in report.get("sections") or []:
         cls = section.get("node_class")
-        head_text = f"{section['title']}   ({cls})" if cls else section["title"]
+        head_text = section["title"]
         blocks.append(("head", _draw_cap(head_text)))
         for k, v in section.get("rows") or []:
             if v == "":

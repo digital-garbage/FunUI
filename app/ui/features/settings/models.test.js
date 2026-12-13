@@ -109,7 +109,7 @@ test("a field still on screen for a node that was swapped away does not put its 
   field.dispatchEvent(new window.Event("change", { bubbles: true }));
   await new Promise((r) => setTimeout(r, 0));
   assert.deepEqual(saved, []);
-  assert.match(document.body.textContent, /was swapped for Other: the value was not kept/);
+  assert.match(document.body.textContent, /replaced meanwhile: the value was not kept/);
   page.node.remove(); document.body.replaceChildren();
 });
 
