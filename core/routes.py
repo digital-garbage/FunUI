@@ -7,7 +7,7 @@ thin adapters over pure functions in `serve`.
 import asyncio
 import json
 
-from . import (config, control as control_mod, graph as graph_mod, log, media, probe as probe_mod,
+from . import (config, graph as graph_mod, log, media,
                projects,
                prompt_build,
                settings_card,
@@ -18,9 +18,6 @@ from . import (config, control as control_mod, graph as graph_mod, log, media, p
                temp_files,
                               update as update_mod,
                registry as registry_mod, serve as static)
-from .contract import CONTRACT_VERSION
-from .relations import order
-from .traits import split
 
 # aiohttp is guarded so the pure helpers here import without it.
 try:
@@ -63,85 +60,6 @@ def _provider_failed(what, exc, spec=None):
     log.once(f"provider:{who}:{type(exc).__name__}", log.WARNING, who, f"failed while answering -- {type(exc).__name__}: {exc}")
 
 
-def optional_nodes():
-    """{node class: {"pass": ...}} from every module that says which of its pipeline's nodes it can run without."""
-    table = {}
-    for spec, make in modules().providers("optional_nodes"):
-        try:
-            table.update(make() or {})
-        except Exception as exc:  # noqa: BLE001
-            _provider_failed("optional_nodes", exc, spec)
-    return table
-
-
-def settings_sinks():
-    """Every place a module says the app's settings can be put: [{node, input}]."""
-    found = []
-    for _spec, make in modules().providers("settings_sink"):
-        try:
-            sink = make()
-        except Exception as exc:  # noqa: BLE001
-            _provider_failed("settings_sink", exc, _spec)
-            continue
-        if isinstance(sink, dict) and sink.get("node") and sink.get("input"):
-            found.append({"node": sink["node"], "input": sink["input"]})
-    return found
-
-
-def refresh_options():
-    """Let a module re-read the choices of a setting whose list lives outside the code (a folder of files).
-    `setting_options()` answers {setting: [{"value", "label"}]}; the default follows when it fell out of the list."""
-    for spec, make in modules().providers("setting_options"):
-        try:
-            for key, options in (make() or {}).items():
-                declared = spec.settings.get(key)
-                if declared is None or declared.get("type") != "enum" or not options:
-                    continue
-                declared["options"] = list(options)
-                if declared.get("default") not in [o["value"] for o in options]:
-                    declared["default"] = options[0]["value"]
-        except Exception as exc:  # noqa: BLE001
-            _provider_failed("setting_options", exc, spec)
-
-
-def manifest(traits=None):
-    """What the browser is told: only modules that loaded and validated.
-
-    A module that failed is absent from `modules` entirely -- the UI renders
-    what announced itself, so absence here is what makes it absent on screen.
-    `failed` is carried alongside for the modules dump, never for rendering.
-    """
-    refresh_options()
-    reg = modules()
-    specs = list(reg.specs.values())
-
-    incompatible = []
-    if traits is not None:
-        specs, incompatible = split(specs, traits)
-
-    ordered, rejected = order(specs)
-    # `serves`: what a module provides that some installed module uses. Its settings matter only while one
-    # of those users is on, so the app hides them otherwise (the taste key with no learning feature).
-    used = {cap for spec in reg.specs.values() for cap in spec.uses}
-
-    return {
-        "contract": CONTRACT_VERSION,
-        "installed": sorted(reg.specs),         # every module that loaded, whatever the model: a saved setting for any other id belongs to nothing
-        "modules": [dict(spec.to_manifest(), serves=sorted(used & set(spec.provides))) for spec in ordered],
-        "failed": (
-            [{"where": where, "why": why} for where, why in reg.failed]
-            + [{"where": spec.source, "why": why} for spec, why in rejected]
-        ),
-        "incompatible": [
-            {"id": spec.id, "requires": spec.requires} for spec in incompatible
-        ],
-        # Which modules the person can switch, and which are quarantined after a fault.
-        "control": control_mod.state(ordered),
-        # Where the settings live in a pipeline: the app reads and writes them there, and nowhere else.
-        "sinks": settings_sinks(),
-    }
-
-
 def register(routes, prefix=None):
     """Attach FunUI's routes to an aiohttp route table."""
     P = config.UI_PREFIX if prefix is None else prefix
@@ -163,31 +81,6 @@ def register(routes, prefix=None):
     from . import envelope_http
     envelope_http.register(routes, P)
 
-
-
-    @routes.post(P + "/api/control/release")
-    async def _control_release(req):
-        """Turn a quarantined module back on: {"id": "<module id>"}."""
-        try:
-            body = await req.json()
-        except ValueError:
-            body = None
-        mid = body.get("id") if isinstance(body, dict) else None
-        if not isinstance(mid, str) or mid not in modules().specs:
-            return web.json_response({"detail": "Name a module that is installed."}, status=400)
-        return web.json_response({"released": control_mod.release(mid)})
-
-
-
-    def _pipeline():
-        """Whatever module offers a default pipeline, or nothing.
-
-        Core does not hold one: a default pipeline is feature content, and the
-        point of it being data is that it can be replaced by other data.
-        """
-        for _spec, make in modules().providers("default_pipeline"):
-            return make()
-        return []
 
 
     # A module's own routes live under its id, so two modules can never collide
@@ -220,7 +113,7 @@ def register(routes, prefix=None):
                 status=400)
         slots = body.get("slots")
         if slots is None:
-            slots = _pipeline()
+            slots = []
         malformed = graph_mod.shape_problems(slots)
         if malformed:
             return web.json_response({"problems": malformed}, status=400)
@@ -265,28 +158,6 @@ def register(routes, prefix=None):
         payload["restart_pending"] = False
         return web.json_response(payload)
 
-
-    @routes.get(P + "/api/probe")
-    async def _probe(req):
-        """Which model family a checkpoint file is, before anything loads it.
-
-        Reads a safetensors header off disk -- to_thread because that is
-        real (if small) file I/O -- and asks every installed model module
-        whether the tensor names are its own. Nothing here names a family:
-        that answer comes back from whichever module claimed it.
-        """
-        filename = (req.query.get("file") or "").strip()
-        if not filename:
-            return web.json_response(
-                {"problems": ["which file is named by ?file="]}, status=400)
-        path = probe_mod.resolve_diffusion_model(filename)
-        if path is None:
-            return web.json_response({
-                "module": None, "title": None, "detected": False,
-                "reason": f"{filename}: not found in the models folders",
-            })
-        payload = await asyncio.to_thread(probe_mod.detect, path)
-        return web.json_response(payload)
 
     @routes.get(P + "/api/temp")
     async def _temp(req):

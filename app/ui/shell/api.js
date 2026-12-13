@@ -202,16 +202,6 @@ export const api = {
   trainRunRecord: (id) => call("GET", `${TRAIN}/runs/${encodeURIComponent(id)}`),
   trainLoraUrl: (id, file) => `${BASE}${TRAIN}/runs/${encodeURIComponent(id)}/lora${file ? `?file=${encodeURIComponent(file)}` : ""}`,
   trainForgetRun: (id) => call("DELETE", `${TRAIN}/runs/${encodeURIComponent(id)}`),
-  /** Any graph as a ComfyUI job. -> the prompt id. */
-  async queueGraph(graph) {
-    const res = await fetch("/prompt", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt: graph }) });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok || !body.prompt_id) {
-      const nodes = Object.values(body.node_errors || {}).flatMap((n) => (n.errors || []).map((x) => x.message));
-      throw new Error([(body.error || {}).message, ...nodes].filter(Boolean).join("; ") || `The backend refused the job (HTTP ${res.status})`);
-    }
-    return body.prompt_id;
-  },
   upscaleModels: () => call("GET", "/api/m/render/upscale_models"),
   /** The upscale is a background job of FunUI, not a ComfyUI prompt (that would make ComfyUI drop the workflow's loaded models). -> {job_id}. */
   upscale: (media, model, rtx) => call("POST", "/api/m/render/upscale", { media: { filename: media.filename, subfolder: media.subfolder || "", type: media.type === "temp" ? "temp" : "output" }, model, ...(rtx ? { rtx_options: rtx } : {}) }),

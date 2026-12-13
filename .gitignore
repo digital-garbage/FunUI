@@ -50,8 +50,6 @@ app/playwright-report/
 /phrase_probe.enabled
 /phrase_probe.latest.json
 /log.jsonl
-/console.log
-/console.prev.log
 /remote.json
 
 # Made by install.sh

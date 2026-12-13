@@ -36,6 +36,8 @@ class Runs:
         if session is None:
             raise RuntimeError("No backend is connected.")
         from . import learning
+        from core import log
+        log.new_run()                                  # a warning said once is said again for each new generation
         began = time.perf_counter()
         manifest, pending, notes = learning.prepare(manifest, self.titles())
         _log_notes(notes)

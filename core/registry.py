@@ -72,8 +72,6 @@ class Registry:
             log.warning(spec.source, f"module left out: {why}")
             return
         self.specs[spec.id] = spec
-        from . import control
-        control.remember_loaded(spec)
 
 
 def announcement_of(module, source: str) -> dict:

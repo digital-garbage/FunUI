@@ -134,11 +134,8 @@ def _say(text: str) -> None:
 
 
 def record(level: str, source: str, message: str) -> dict:
-    # Imported here rather than at module level: `run` starts a run by clearing
-    # what this module holds, so a top-level import would be circular.
-    from . import run as run_mod
     entry = {"at": time.time(), "level": level, "source": source,
-             "message": message, "run": run_mod.current()}
+             "message": message, "run": None}
     _records.append(entry)
     _keep(entry)
     _say(_paint(level, line(level, source, message)))
