@@ -23,11 +23,35 @@ export function enhance(app, own) {
     const ld = engine.loading, dl = engine.download;
     return [base, engine.phase === "loading" ? "" : ld ? `Loading ${ld.label}: ${ld.message}` : "", dl ? `Downloading ${dl.label}: ${gb(dl.downloaded || 0)}${dl.total ? ` of ${gb(dl.total)}` : ""}` : "", engine.load_error || ""].filter(Boolean).join(" ");
   };
+  // A load that wants something installed on the backend (llama.cpp for a GGUF model, CUDA parts) stops and says so; nothing is installed
+  // until the person says yes here, and the progress then goes to the corner Notices card.
+  let askedFor = "", note = null, installing = false;
+  const followInstall = (r) => {
+    const need = r.install_needed;
+    if (need && askedFor !== need.what) {
+      askedFor = need.what;
+      c.modal.choice({ title: "Install on the backend?", subtitle: `To run this model the backend needs to install ${need.what}. It happens on the backend, not on this computer, and may take several minutes.`, items: [
+        { id: "yes", label: "Install", hint: "Installs it now and loads the model afterwards." },
+        { id: "no", label: "Cancel", hint: "Nothing is installed; the model stays unloaded." }] }).result.then(async (how) => {
+        if (how !== "yes") return;
+        installing = true;
+        try { await app.api.enhancerEngineAllowInstall(); } catch (err) { installing = false; c.toast.warn({ text: `Could not start the install: ${err.message}` }); return; }
+        refreshEngine();
+      });
+    }
+    const working = installing && (r.phase === "loading" || r.loading);
+    const text = (r.loading && r.loading.message) || r.message || "working";
+    if (working) {
+      if (note) note.update({ title: "Installing for the Prompt enhancer", text }); else note = c.notice.post({ id: "enhancer-install", tone: "info", title: "Installing for the Prompt enhancer", text, onClose: () => { note = null; } });
+    } else if (note) { note.remove(); note = null; }
+    if (installing && !working && !r.install_needed && !r.loading) installing = false;
+  };
   const refreshEngine = () => app.api.enhancerEngine().then((r) => {
     const changed = JSON.stringify(r) !== JSON.stringify(engine);
     const was = engine.phase, hadDownload = Boolean(engine.download);
     const inPlace = changed && r.phase === was && Boolean(r.loading) === Boolean(engine.loading) && Boolean(r.download) === Boolean(engine.download) && statusHint && statusHint.node.isConnected;      // a counter ticking, not a new state: the line alone moves
     engine = r;
+    followInstall(r);
     if ((hadDownload && !r.download) || (changed && !r.download && /downloaded|download failed/.test(r.message || ""))) refreshDownloads();
     if (inPlace) statusHint.node.textContent = engineLine();
     else if (changed && alive && !app.dom.typingIn(page.node)) draw();

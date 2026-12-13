@@ -16,6 +16,24 @@ import sys
 import threading
 import time
 
+class NeedsInstall(RuntimeError):
+    """Something would be installed on the backend (a package, or CUDA parts with apt) and the person has not said yes yet."""
+
+    def __init__(self, what):
+        self.what = what
+        super().__init__(f"FunUI needs your permission to install {what} on the backend. Open Prompt enhancer in the app, press Install, then load the model again.")
+
+
+#: Set when the person has said yes in the app. Until then nothing is installed on their backend behind their back.
+ALLOWED = threading.Event()
+
+
+def require(what):
+    """Stops with NeedsInstall unless the person allowed installs."""
+    if not ALLOWED.is_set():
+        raise NeedsInstall(what)
+
+
 WHEELS = "https://abetlen.github.io/llama-cpp-python/whl/"
 CUDA_WHEELS = (("cu125", (12, 5)), ("cu124", (12, 4)), ("cu123", (12, 3)), ("cu122", (12, 2)), ("cu121", (12, 1)))
 
@@ -78,6 +96,7 @@ def _import():
 
 def _pip(args, say, what, env=None):
     """Run pip with its lines going to `say`, so the install does not look stuck. -> (success, last line)."""
+    require(f"Python packages ({what})")
     proc = subprocess.Popen([sys.executable, "-m", "pip", "install", *args, "--prefer-binary", "--progress-bar", "off"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                             env={**os.environ, **(env or {})})
     last = ""
@@ -156,6 +175,7 @@ def install_toolkit(version, gaps, say) -> bool:
     apt = shutil.which("apt-get")
     if not apt or (hasattr(os, "geteuid") and os.geteuid() != 0):
         return False
+    require("the CUDA toolkit with apt (a few GB, once)")
     say(f"engine: the CUDA toolkit here lacks {', '.join(n for n, _ in gaps)}, which the build needs: installing the whole CUDA toolkit with apt (a few GB, once)")
     env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive"}
 
@@ -184,6 +204,7 @@ def build_for_card(say, capability):
     exe, version = nvcc_version()
     if not exe:
         return False, "no CUDA toolkit (nvcc) was found, which a build for this card needs"
+    require("a build of llama.cpp made for this card (it takes a while)")
     need = TOOLKIT_FOR_12 if needs_own_build(capability) else (11, 0)
     if version < need:
         return False, f"the CUDA toolkit here is {version[0]}.{version[1]} (nvcc), too old for this card: it needs {need[0]}.{need[1]} or newer"
@@ -227,6 +248,7 @@ def ensure_llama(say=lambda text: None):
     fresh = not problem
     restarted = os.path.exists(_marker())
     if fresh:
+        require("llama-cpp-python, the program that runs GGUF models" + (", and the CUDA runtime packages for the graphics card" if card else ""))
         say("GGUF models need llama-cpp-python, which is not installed yet: installing it now (a restart of the backend may be needed afterwards)")
         built = False                                              # the prebuilt wheel first: it is tried in a separate process at load, and only a failure there makes a build
         for url in [index] + ([WHEELS + "cpu"] if card else []):

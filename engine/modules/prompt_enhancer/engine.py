@@ -528,6 +528,7 @@ class Engine:
         self.dl_lock, self._dl_worker = threading.Lock(), None          # downloading alone
         self._jobs, self._source_locks = threading.local(), {}
         self.ld = self.dl = None               # the load and the download that are running now (they run side by side)
+        self.install_needed = None             # what a load wants installed and waits for a yes on: {"what", "source", "precision"}
         self.load_error = ""                   # why the last load failed while an older model kept serving
         self.turns = Turns()                   # one request at a time, first come first served
         self.model = self.tok = None
@@ -557,7 +558,7 @@ class Engine:
         return {"busy": busy, "phase": self.phase, "message": message, "source": shown, "label": label(shown), "device": self.device,
                 "loading": {"source": ld.source, "label": label(ld.source), "message": ld.message or "starting"} if ld else None,
                 "download": {"source": dl.source, "label": label(dl.source), "message": dl.message, "downloaded": size, "total": dl.total} if dl else None,
-                "load_error": self.load_error, "downloaded": size, "total": fetching.total if fetching else 0}
+                "install_needed": self.install_needed, "load_error": self.load_error, "downloaded": size, "total": fetching.total if fetching else 0}
 
     BASE_FILES = ["*.json", "*.jinja", "*.model", "*.txt", "*.tiktoken"]      # a base model's config and tokenizer, never its weights
 
@@ -703,6 +704,7 @@ class Engine:
             job = self.ld = Job(source)
             self._jobs.job = job
             self.load_error = ""
+            self.install_needed = None
             first = self.model is None                                 # nothing serves yet: the page shows the load as the model's own state
             if first:
                 self.source = self.wanted = source
@@ -763,6 +765,9 @@ class Engine:
                     self.phase, self.message = "ready", f"{label(source)} on {self.device}" + (f", {how}" if how else "")
                 _say(f"engine: {label(source)} is ready on {self.device}" + (f" as {how}" if how else "") + f" ({time.time() - started:.0f}s)")
             except Exception as exc:                                # noqa: BLE001 -- said in the status, raised to the caller
+                from . import gguf
+                if isinstance(exc, gguf.NeedsInstall):              # asked in the app: nothing is installed until the person says yes
+                    self.install_needed = {"what": exc.what, "source": source, "precision": precision}
                 if first:
                     self.model = self.tok = None
                     self.phase, self.message = "error", str(exc)

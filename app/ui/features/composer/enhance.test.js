@@ -281,3 +281,21 @@ test("a repo with a single file still lists it in Download", async () => {
   await new Promise((r) => setTimeout(r, 20));
   assert.match(page.node.textContent, /only\.gguf \(1\.0 GB\)/);
 });
+
+test("a load that wants something installed asks first, and only a yes lets the backend install it", async () => {
+  const ps = { slots: () => [{ id: "e", node: "FunUIEnhancePrompt", inputs: {} }], ensureLoaded: async () => {}, save: async () => {}, subscribe: () => () => {} };
+  const allowed = [];
+  const api = { enhancerEngine: async () => ({ phase: "error", message: "needs permission", install_needed: { what: "llama-cpp-python", source: "a/b" } }),
+    enhancerEngineAllowInstall: async () => { allowed.push(1); return {}; }, enhancerEncoders: async () => ({ files: [], families: [] }), enhancerDefaults: async () => ({}), enhancerRuns: async () => ({ runs: [] }) };
+  const page = enhance({ dom: createDom(), pipeline: ps, api }, () => {});
+  document.body.append(page.node);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.match(document.body.textContent, /Install on the backend\?/);
+  assert.match(document.body.textContent, /llama-cpp-python/);
+  assert.equal(allowed.length, 0, "nothing is allowed before the person answers");
+  const yes = [...document.body.querySelectorAll("button")].find((b) => /^Install/.test(b.textContent.trim()));
+  assert.ok(yes, "an Install choice is offered");
+  yes.click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(allowed.length, 1);
+});

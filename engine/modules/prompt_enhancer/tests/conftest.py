@@ -12,3 +12,12 @@ def _history_in_a_temp_folder(tmp_path, monkeypatch):
 def comfyui():
     """v5 tests asked for a ComfyUI to import; the backend needs none."""
     return None
+
+
+@pytest.fixture(autouse=True)
+def _installs_allowed(request):
+    """Tests run as if the person had said yes to installs; the ones about asking clear it themselves."""
+    from engine.modules.prompt_enhancer import gguf
+    gguf.ALLOWED.set()
+    yield
+    gguf.ALLOWED.clear()

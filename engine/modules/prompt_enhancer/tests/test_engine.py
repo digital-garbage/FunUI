@@ -1795,3 +1795,36 @@ def test_a_thrown_away_round_takes_back_only_what_it_wrote():
     live.discard(rid, answer=len("stuck stuck"), thinking=3)
     run = live.runs[rid]
     assert run["answer"] == "Round zero. " and run["thinking"] == ""
+
+
+def test_nothing_is_installed_until_the_person_says_yes(monkeypatch):
+    import importlib.util
+    from engine.modules.prompt_enhancer import gguf
+    gguf.ALLOWED.clear()
+    ran = []
+    monkeypatch.setattr(gguf, "wheel_index", lambda: ("https://x/cu124", True))
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a: None)
+    monkeypatch.setattr(gguf.subprocess, "Popen", lambda *a, **k: ran.append(a))
+    with pytest.raises(gguf.NeedsInstall) as asked:
+        gguf.ensure_llama()
+    assert not ran and "llama-cpp-python" in asked.value.what and "permission" in str(asked.value)
+    with pytest.raises(gguf.NeedsInstall):
+        gguf._pip(["x"], lambda t: None, "installing x")
+    assert not ran
+
+
+def test_a_load_that_wants_an_install_says_so_and_the_yes_route_loads_it_again(monkeypatch):
+    import asyncio
+    from engine.modules.prompt_enhancer import engine as eng, gguf, routes
+    e = eng.Engine()
+    e.install_needed = {"what": "llama-cpp-python", "source": "a/b", "precision": "auto"}
+    assert e.status()["install_needed"]["what"] == "llama-cpp-python"
+    started = []
+    monkeypatch.setattr(eng.ENGINE, "install_needed", {"what": "x", "source": "a/b", "precision": "fp8"})
+    monkeypatch.setattr(eng.ENGINE, "load_async", lambda source, precision="auto": started.append((source, precision)) or True)
+    gguf.ALLOWED.clear()
+    _name, rows = routes.routes()
+    handler = next(fn for m, path, fn in rows if path.endswith("/engine/allow_install"))
+    answer = asyncio.run(handler(None))
+    assert gguf.ALLOWED.is_set() and started == [("a/b", "fp8")] and eng.ENGINE.install_needed is None
+    assert b'"ok": true' in answer.body

@@ -284,6 +284,16 @@ def _routes(table, base, web):
         started = eng.ENGINE.load_async(source, str((body or {}).get("precision") or "auto"))
         return web.json_response({"ok": True, "started": started, **eng.ENGINE.status()})
 
+    @table.post(base + "/engine/allow_install")
+    async def _engine_allow_install(req):
+        """The person said yes to what a load asked to install: from now on this backend may install it, and the load starts again."""
+        from . import engine as eng, gguf
+        gguf.ALLOWED.set()
+        wanted = eng.ENGINE.install_needed or {}
+        eng.ENGINE.install_needed = None
+        started = bool(wanted.get("source")) and eng.ENGINE.load_async(wanted["source"], wanted.get("precision") or "auto")
+        return web.json_response({"ok": True, "started": started, **eng.ENGINE.status()})
+
     @table.post(base + "/engine/download")
     async def _engine_download(req):
         """Download a model's files only, without loading it into memory: {"source": "owner/name::file.gguf|..."}."""
