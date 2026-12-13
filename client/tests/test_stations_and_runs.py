@@ -363,6 +363,7 @@ def test_the_menus_get_every_features_settings_and_only_stations_get_cards():
     by = {m["id"]: m for m in man["modules"]}
     assert by["two_stage"]["settings"] and by["two_stage"]["category"] == "sampling"
     assert by["full_control"]["settings"] and man["control"]["full_control"]["controllable"]
+    assert all(man["control"][m]["controllable"] for m in ("sla", "compile_model")), "a station feature is found and switched like any other"
     assert man["control"]["two_stage"]["controllable"] and man["sinks"] == [{"node": stations.SETTINGS, "input": "settings"}]
     assert by["lora"]["nodes"] and not by["lora"]["settings"]            # a real station: its own card
     assert not by["full_control"]["nodes"] and not by["two_stage"]["nodes"]

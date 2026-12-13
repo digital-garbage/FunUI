@@ -92,7 +92,7 @@ export function createMaintenance({ api, flush }) {
         return c.modal.dialogue({ title: "Not restarted", message: `${res.blocked || (said ? said(res) : "Nothing changed.")} ${res.blocked ? "Restart the backend yourself when the generation has finished." : ""}`.trim(), confirmLabel: "OK", cancelLabel: "Close" }).result;
       }
       const bad = res && res.requirements && res.requirements.ran && !res.requirements.ok;
-      if (bad) { await c.modal.dialogue({ title: "Dependencies failed", message: `${res.requirements.detail || ""}\n\nFunUI was updated, but installing its dependencies failed: it may not load until they are installed by hand. The backend will restart now.`, confirmLabel: "Restart", cancelLabel: "Restart" }).result; }
+      if (bad) { await c.modal.dialogue({ title: "Dependencies failed", message: `${res.requirements.detail || ""}\n\nFunUI was updated, but installing its dependencies failed: it may not load until they are installed by hand. The backend will restart now.`, confirmLabel: "Restart" }).result; }
       const line = said ? said(res) : message;
       card.setText(/Restarting the backend/.test(line) ? line : `${line}\nRestarting the backend…`);
     } catch (err) {

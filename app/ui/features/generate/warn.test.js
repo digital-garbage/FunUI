@@ -29,20 +29,6 @@ test("the No Taste key chip shows only while a learning feature is on and the ke
   assert.equal(chip().hidden, true, "nothing learns, so a missing key changes nothing");
 });
 
-test("the two-sparse-attentions chip shows only when SLA and a native sparse node are both in the pipeline", () => {
-  let slots = [{ id: "loader", node: "FunUILoader", inputs: { sla: true } }, { id: "sa", node: "BlockSparseAttention", inputs: {} }];
-  let listener;
-  const pipeline = { slots: () => slots, allOff: () => false, modulesById: () => ({}), activeModules: () => [], useful: () => false,
-    currentValues: () => ({}), subscribe: (fn) => { listener = fn; return () => {}; } };
-  const host = document.createElement("div");
-  warn.setup({ host, app: { pipeline } });
-  const twice = () => chipFor(/Two sparse attentions/);
-  assert.equal(twice().hidden, false, "both present: said");
-  slots = [{ id: "loader", node: "FunUILoader", inputs: { sla: false } }, { id: "sa", node: "BlockSparseAttention", inputs: {} }];
-  listener();
-  assert.equal(twice().hidden, true, "SLA off: the native node alone is not a clash");
-});
-
 test("the slow-torch chip shows the server's sentence when this build runs int8 slowly, and stays hidden otherwise", async () => {
   const pipeline = { slots: () => [], allOff: () => false, modulesById: () => ({}), activeModules: () => [], useful: () => false,
     currentValues: () => ({}), subscribe: () => () => {} };
@@ -114,9 +100,9 @@ test("the rougher-camera chip shows only while shot camera is active and the cam
 });
 
 test("the PTD chip names what else is on, and only while PTD itself is on", () => {
-  const ptd = { id: "few_step", title: "Few-step" }, sharp = { id: "sharpness", title: "Sharpness" };
-  let values = { few_step: { enabled: true, mode: "ptd" }, sharpness: { enabled: true } }, slots = [{ id: "m", node: "L", inputs: { sla: true } }], listener;
-  const pipeline = { slots: () => slots, allOff: () => false, modulesById: () => ({ few_step: ptd }), activeModules: () => [ptd, sharp],
+  const ptd = { id: "few_step", title: "Few-step" }, sharp = { id: "sharpness", title: "Sharpness" }, sla = { id: "sla", title: "SLA attention" };
+  let values = { few_step: { enabled: true, mode: "ptd" }, sharpness: { enabled: true }, sla: { enabled: true } }, slots = [], listener;
+  const pipeline = { slots: () => slots, allOff: () => false, modulesById: () => ({ few_step: ptd }), activeModules: () => [ptd, sla, sharp],
     useful: () => true, currentValues: () => values, subscribe: (fn) => { listener = fn; return () => {}; } };
   const host = document.createElement("div");
   warn.setup({ host, app: { pipeline } });

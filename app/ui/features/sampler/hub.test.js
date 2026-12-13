@@ -184,7 +184,7 @@ test("each sampling module folds into its own section; steps, sampler and schedu
 });
 
 test("Randomize puts a new random seed into the seed input and stops the fresh seed on every Generate; Use last seed keeps the last one", async () => {
-  const slot = { id: "sampler", node: "S", inputs: { steps: 20, seed: 5 }, roles: [{ at: "generation.sampling", input: "steps", label: "Steps" }, { at: "generation.seed", input: "seed", label: "Seed" }] };
+  const slot = { id: "sampler", node: "S", inputs: { steps: 20, seed: 50 }, roles: [{ at: "generation.sampling", input: "steps", label: "Steps" }, { at: "generation.seed", input: "seed", label: "Seed" }] };
   const saved = [], prefs = {};
   const ps = { slots: () => [slot], activeModules: () => [], useful: () => true, usefulness: () => () => true, currentValues: () => ({}), loading: () => false, loadError: () => null,
     subscribe: () => () => {}, ensureLoaded: async () => {}, save: async (b) => { saved.push(b.inputs.sampler.seed); Object.assign(slot.inputs, b.inputs.sampler); } };

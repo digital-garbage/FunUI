@@ -17,7 +17,7 @@ export const widgetControl = (w, current, set) => {
     // (and with one file there is nothing to change to, so it could never be picked).
     // A list that holds "" offers it as a choice of its own ("no file here", an optional slot): picking it clears the slot.
     const blank = choices.includes("");
-    const options = [...(unset && !blank ? [{ value: "", label: "— choose —" }] : []), ...choices.map((v) => ({ value: v, label: v === "" ? "— none —" : String(v) }))];
+    const options = [...(unset && !blank ? [{ value: "", label: "— choose —" }] : []), ...choices.map((v) => ({ value: v, label: v === "" ? "— none —" : (w.labels && w.labels[String(v)]) || String(v) }))];
     return choices.length ? c.select.md({ label, value: unset ? "" : current, options, onChange: (v) => { if (v !== "" || blank) set(choices.find((x) => String(x) === String(v)) ?? v); } })       // the choice itself: a select gives back text, and the engine needs 8, not "8"
       : c.hint.default({ text: "No choices available — nothing found in the models folder." });
   }
@@ -190,7 +190,7 @@ export const models = (app) => function mount(ctx = {}) {
       const under = w.name === "veda_predictor" ? [vedaRow()] : [];          // the download goes right under the file it fills
       return canTake ? [row, ...under, c.field.default({ label: "↳ or take it from", hint: "Another step's output can drive this value.", control: wiring(slot, w.name, w.type, null, "A value (typed here)") })] : [row, ...under];
     });
-    return [head, ...(slot.station ? [] : structure(slot)), ...sockets, ...rows, ...(!rows.length && !sockets.length ? [c.hint.default({ text: "Nothing to configure on this node." })] : [])];
+    return [head, ...(slot.station ? [] : structure(slot)), ...sockets, ...rows, ...(!rows.length && !sockets.length ? [c.hint.default({ text: "Nothing to configure here." })] : [])];
   };
 
   // One node as a card: what it is, the one or two values that matter, and whether it needs attention.

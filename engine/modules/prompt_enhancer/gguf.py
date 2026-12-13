@@ -21,7 +21,7 @@ class NeedsInstall(RuntimeError):
 
     def __init__(self, what):
         self.what = what
-        super().__init__(f"FunUI needs your permission to install {what} on the backend. Open Prompt enhancer in the app, press Install, then load the model again.")
+        super().__init__(f"FunUI needs your permission to install {what} on the backend. Open Prompt enhancer in the app, press Load model, and agree to the install.")
 
 
 #: Set when the person has said yes in the app. Until then nothing is installed on their backend behind their back.

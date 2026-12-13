@@ -1,5 +1,5 @@
 // Guide frames: pictures from the clips before a shot go into its "Guide frames" input as weak guides (a generate input hook).
-// The choices live in Settings > Engine > Guide frames; the work of laying them in is the pipeline's own node.
+// The choices live in Settings ▸ Models & Pipeline; the work of laying them in is the pipeline's own node.
 import { clipsBefore } from "../../shell/continuity.js";
 
 const guideSlot = (slots) => (slots || []).find((s) => s.node === "FunUIGuideFrames");

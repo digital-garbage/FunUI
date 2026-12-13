@@ -77,7 +77,7 @@ def ui_manifest(caps: dict, local=()) -> dict:
                     "uses_when": dict(public.get("uses_when") or {}), "roles": list(public.get("roles") or ()),
                     "after": [], "before": [], "stage": "", "category": public.get("category", ""), "family": public.get("family", ""), "status": public.get("status", "experimental"),
                     "nodes": [NODE_NAMES.get(module_id, MODULE + module_id)] if station else []})
-        if decl is not None and not station and decl.joins_jobs and decl.settings:
+        if decl is not None and decl.joins_jobs and decl.settings:          # a station module (SLA, Compile) is switched and found like any other: its settings live on its station
             control[ui_id] = {"controllable": True}
     out += [{"id": m, "title": LOCAL_TITLES.get(m, m.capitalize()), "mount": "", "settings": dict(LOCAL_SETTINGS.get(m, {})), "requires": [], "uses": [], "uses_when": {}, "roles": [],
              "after": [], "before": [], "stage": "", "category": LOCAL_CATEGORY.get(m, ""), "family": "", "status": "proven" if m in LOCAL_SETTINGS else "experimental", "nodes": []} for m in local]
@@ -384,7 +384,8 @@ def _widget(key: str, spec: dict, caps: dict) -> dict:
     elif kind == "bool":
         out = {**base, "type": "BOOLEAN", "default": spec["default"]}
     elif kind == "enum":
-        out = {**base, "type": "COMBO", "choices": [o["value"] for o in spec["options"]], "default": spec["default"]}
+        out = {**base, "type": "COMBO", "choices": [o["value"] for o in spec["options"]], "default": spec["default"],
+               "labels": {str(o["value"]): o.get("label") or str(o["value"]) for o in spec["options"]}}
     else:
         out = {**base, "type": "STRING", "multiline": kind == "multiline", "default": spec["default"]}
     if spec.get("when"):

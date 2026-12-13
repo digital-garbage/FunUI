@@ -25,7 +25,7 @@ export function enhance(app, own) {
   };
   // A load that wants something installed on the backend (llama.cpp for a GGUF model, CUDA parts) stops and says so; nothing is installed
   // until the person says yes here, and the progress then goes to the corner Notices card.
-  let askedFor = "", note = null, installing = false;
+  let askedFor = "", note = null, installing = false, dismissed = false;
   const followInstall = (r) => {
     const need = r.install_needed;
     if (need && askedFor !== need.what) {
@@ -33,7 +33,7 @@ export function enhance(app, own) {
       c.modal.choice({ title: "Install on the backend?", subtitle: `To run this model the backend needs to install ${need.what}. It happens on the backend, not on this computer, and may take several minutes.`, items: [
         { id: "yes", label: "Install", hint: "Installs it now and loads the model afterwards." },
         { id: "no", label: "Cancel", hint: "Nothing is installed; the model stays unloaded." }] }).result.then(async (how) => {
-        if (how !== "yes") return;
+        if (how !== "yes") { askedFor = ""; return; }          // asked again the next time a load stops for it
         installing = true;
         try { await app.api.enhancerEngineAllowInstall(); } catch (err) { installing = false; c.toast.warn({ text: `Could not start the install: ${err.message}` }); return; }
         refreshEngine();
@@ -41,10 +41,10 @@ export function enhance(app, own) {
     }
     const working = installing && (r.phase === "loading" || r.loading);
     const text = (r.loading && r.loading.message) || r.message || "working";
-    if (working) {
-      if (note) note.update({ title: "Installing for the Prompt enhancer", text }); else note = c.notice.post({ id: "enhancer-install", tone: "info", title: "Installing for the Prompt enhancer", text, onClose: () => { note = null; } });
+    if (working && !dismissed) {
+      if (note) note.update({ title: "Installing for the Prompt enhancer", text }); else note = c.notice.post({ id: "enhancer-install", tone: "info", title: "Installing for the Prompt enhancer", text, onClose: () => { note = null; dismissed = true; } });
     } else if (note) { note.remove(); note = null; }
-    if (installing && !working && !r.install_needed && !r.loading) installing = false;
+    if (installing && !working && !r.install_needed && !r.loading) { installing = false; dismissed = false; }
   };
   const refreshEngine = () => app.api.enhancerEngine().then((r) => {
     const changed = JSON.stringify(r) !== JSON.stringify(engine);

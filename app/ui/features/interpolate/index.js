@@ -28,7 +28,7 @@ export default {
       if (!fg) return void c.toast.warn({ text: `${RTX} needs an NVIDIA RTX card on Windows or Linux, so it is not available here.` });
       const pick = await c.modal.choice({ title: "Nothing to interpolate with yet", items: [fg.state === "pending"
         ? { id: "modules", label: `${RTX} is switched on`, hint: "Being installed now. The backend restarts by itself when it is finished and the page reloads." }
-        : { id: "modules", label: `Install ${RTX}`, hint: "Switch it on in Settings ▸ Modules. It needs nvidia-vfx 0.2 or newer and moves an older one up." }] }).result;
+        : { id: "modules", label: `Install ${RTX}`, hint: "Switch it on in Settings ▸ Models & Pipeline. It needs nvidia-vfx 0.2 or newer and moves an older one up." }] }).result;
       if (pick) app.openSettings(pick);
     }
 
@@ -41,7 +41,7 @@ export default {
       try {
         // Only counts when this machine has it on right now: a project saved elsewhere may still say "always"
         if (!(await app.api.frameGeneration().then((r) => Boolean(r.rtx)).catch(() => false)))
-          return void (pressed ? suggest() : told || (told = true, c.toast.warn({ text: `${RTX} is not available on this machine (or is switched off in Settings ▸ Modules). Interpolate "always" is skipped.` })));       // once, not at every render
+          return void (pressed ? suggest() : told || (told = true, c.toast.warn({ text: `${RTX} is not available on this machine (or is switched off in Settings ▸ Models & Pipeline). Interpolate "always" is skipped.` })));       // once, not at every render
         c.toast.info({ text: `Interpolating with ${RTX}…` });
         const out = await interpolate(app.api, media, opts());
         derived(media, out, "interpolate");
@@ -94,7 +94,7 @@ export default {
             c.settingsRow.default({ label: "Quality", hint: "Fast is for a quick look, Best for the final video.", control: c.select.md({ label: "Quality", value: o.mode, onChange: (v) => set("mode", v),
               options: r.rtx.modes.map((m) => ({ value: m, label: modeLabel(m) })) }) }),
             c.toggle.default({ label: "10-bit processing", hint: "More precise colour inside the interpolation. The saved video stays 8-bit.", checked: o.tenbit, onChange: (v) => set("tenbit", v) }),
-          ] : r === null ? [] : [c.banner.warn({ text: !r.rtx_offered ? `${RTX} needs an NVIDIA RTX card on Windows or Linux, so it is not available here.` : `${RTX} is not installed or is switched off: switch it on in Settings ▸ Modules and restart the backend.` })]),
+          ] : r === null ? [] : [c.banner.warn({ text: !r.rtx_offered ? `${RTX} needs an NVIDIA RTX card on Windows or Linux, so it is not available here.` : `${RTX} is not installed or is switched off: switch it on in Settings ▸ Models & Pipeline and restart the backend.` })]),
         ]);
       };
       paint(null);

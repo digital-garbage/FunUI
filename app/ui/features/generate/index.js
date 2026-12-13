@@ -80,7 +80,7 @@ export default {
         // A project's pipeline still going in is the one this run uses, not the last one's.
         // a typed value is already live and is never waited on; only a pipeline still going in, or a node change, is
         const ready = app.pipeline.readyToRun || app.pipeline.settled;
-        if (ready && !(await ready())) { tell("Not started: this project's pipeline, or a node change in it, is still on its way. The backend is slow to answer; try again in a moment."); return; }
+        if (ready && !(await ready())) { tell("Not started: this project's pipeline, or a change to it, is still on its way. The backend is slow to answer; try again in a moment."); return; }
         if (app.pipelineOwned && !app.pipelineOwned()) { tell(`Not started: ${(app.pipelineWhy && app.pipelineWhy()) || "this project's pipeline is not loaded yet."}`); return; }
         // The pipeline as it is NOW, at the click: every shot of this run uses it, whatever is opened or edited meanwhile.
         const frozen = structuredClone(app.pipeline.slots() || []);

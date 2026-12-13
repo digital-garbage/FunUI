@@ -28,10 +28,10 @@ export default {
       let all = []; try { all = await app.api.addons(); } catch { /* no add-on list: the model way alone */ }
       const vsr = all.find((a) => a.id === "nvidia_vsr");
       const items = [
-        ...(vsr ? [vsr.state === "installed" ? { id: "editor", label: "Use NVIDIA RTX Super Resolution", hint: "It is installed: pick it as the Engine in Settings ▸ Editor." }
+        ...(vsr ? [vsr.state === "installed" ? { id: "editor", label: "Use NVIDIA RTX Super Resolution", hint: "It is installed: pick it as the Engine on the Upscale page." }
           : vsr.state === "pending" ? { id: "modules", label: "NVIDIA RTX Super Resolution is switched on", hint: "Being installed now. The backend restarts by itself when it is finished and the page reloads." }
-          : { id: "modules", label: "Install NVIDIA RTX Super Resolution", hint: "Native upscaling, no model file needed. Switch it on in Settings ▸ Modules." }] : []),
-        { id: "editor", label: "Download an upscale model", hint: "Put an upscale model (.safetensors) in the backend's models/upscale_models folder, then pick it in Settings ▸ Editor." }];
+          : { id: "modules", label: "Install NVIDIA RTX Super Resolution", hint: "Native upscaling, no model file needed. Switch it on in Settings ▸ Models & Pipeline." }] : []),
+        { id: "editor", label: "Download an upscale model", hint: "Put an upscale model (.safetensors) in the backend's models/upscale_models folder, then pick it on the Upscale page." }];
       const pick = await c.modal.choice({ title: "Nothing to upscale with yet", items }).result;
       if (pick) app.openSettings(pick);
     }
@@ -47,9 +47,9 @@ export default {
       try {
         // RTX only counts when this machine has it on right now: a project saved elsewhere may still say "rtx"
         if (rtxOn() && !(await app.api.upscaleModels().then((r) => Boolean(r.rtx)).catch(() => false)))
-          return void (gaveUp(media, "upscale"), c.toast.warn({ text: `${RTX} is not available on this machine (or is switched off in Settings ▸ Modules). Pick Upscale model as the Engine in Settings ▸ Editor.` }));
+          return void (gaveUp(media, "upscale"), c.toast.warn({ text: `${RTX} is not available on this machine (or is switched off in Settings ▸ Models & Pipeline). Pick Upscale model as the Engine on the Upscale page.` }));
         const model = rtxOn() ? RTX : p.pref("upscaleModel", "");
-        if (!model) return void (pressed ? suggest() : (gaveUp(media, "upscale"), c.toast.warn({ text: "Upscale: pick a model or NVIDIA RTX Super Resolution in Settings ▸ Editor." })));
+        if (!model) return void (pressed ? suggest() : (gaveUp(media, "upscale"), c.toast.warn({ text: "Upscale: pick a model or NVIDIA RTX Super Resolution on the Upscale page." })));
         c.toast.info({ text: `Upscaling with ${model}…` });
         if (model !== RTX) { heavy.add(key); app.has.add("upscale.model"); }          // Generate waits: an upscale model shares the backend's model memory
         const out = await upscale(app.api, media, model, undefined, rtxOn() ? rtxOpts() : undefined);
@@ -69,7 +69,7 @@ export default {
       if (!media) return put();
       const working = busy.has(keyOf(media)) || wentThrough(media, "upscale");
       put(c.button.sm({ label: busy.has(keyOf(media)) ? "Upscaling…" : wentThrough(media, "upscale") ? "Upscaled" : "Upscale", tone: "ghost", disabled: working,
-        title: "Upscale this video with the engine picked in Settings ▸ Editor; it replaces the render", onClick: () => run(media, true) }).node);
+        title: "Upscale this video with the engine picked on the Upscale page; it replaces the render", onClick: () => run(media, true) }).node);
     }
 
     // "Always": a render that appears after the project was opened is upscaled. What was there on open is left alone.
@@ -115,10 +115,10 @@ export default {
           c.hint.default({ text: "Runs an upscale over a finished video and replaces the render with the result." }),
           c.settingsRow.default({ label: "Upscale", hint: "Never, with a button beside the rating, or on every new render.", control: c.select.md({ label: "Upscale", value: p.pref("upscaleMode", "never"),
             options: [{ value: "never", label: "Never" }, { value: "button", label: "When I press Upscale" }, { value: "always", label: "Always, when a render finishes" }], onChange: (v) => p.setPref("upscaleMode", v) }) }),
-          c.settingsRow.default({ label: "Engine", hint: r && r.rtx ? "An upscale model from a file, or the RTX card's own upscaler." : r && r.rtx_offered ? "An upscale model from a file. NVIDIA RTX Super Resolution can be switched on in Settings ▸ Modules." : "An upscale model from a file.",
+          c.settingsRow.default({ label: "Engine", hint: r && r.rtx ? "An upscale model from a file, or the RTX card's own upscaler." : r && r.rtx_offered ? "An upscale model from a file. NVIDIA RTX Super Resolution can be switched on in Settings ▸ Models & Pipeline." : "An upscale model from a file.",
             control: c.select.md({ label: "Engine", value: chosen, onChange: (v) => { p.setPref("upscaleEngine", v); paint(info); },
               options: [{ value: "model", label: "Upscale model" }, ...(r && r.rtx ? [{ value: "rtx", label: RTX }] : chosen === "rtx" ? [{ value: "rtx", label: `${RTX} (not installed)` }] : [])] }) }),
-          ...(chosen === "rtx" ? (r && r.rtx ? rtxRows(r) : [c.banner.warn({ text: r && !r.rtx_offered ? `${RTX} needs an NVIDIA RTX card on Windows or Linux, so it is not available here. Pick Upscale model.` : `${RTX} is not installed or is switched off: switch it on in Settings ▸ Modules and restart the backend.` })])
+          ...(chosen === "rtx" ? (r && r.rtx ? rtxRows(r) : [c.banner.warn({ text: r && !r.rtx_offered ? `${RTX} needs an NVIDIA RTX card on Windows or Linux, so it is not available here. Pick Upscale model.` : `${RTX} is not installed or is switched off: switch it on in Settings ▸ Models & Pipeline and restart the backend.` })])
             : [c.settingsRow.default({ label: "Model", hint: "From the backend's models/upscale_models folder (the upscale_models folder of a ComfyUI install it reads works too).", control: models === null ? c.text.sm({ text: "Loading…" })
               : c.select.md({ label: "Model", value: p.pref("upscaleModel", ""), onChange: (v) => p.setPref("upscaleModel", v),
                 options: [{ value: "", label: models.length ? "— pick a model —" : "Nothing in models/upscale_models" }, ...models.map((m) => ({ value: m, label: m })),

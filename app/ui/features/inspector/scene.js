@@ -66,6 +66,6 @@ export function sceneRows(p, app) {
       ] }),
       drift(sc, open)], `${(effFrames(sc, open) / effFps(sc, open)).toFixed(1)} s`)] : []),
     group("", c.checkboxRow.default({ label: "Exclude from full generation", hint: "Generate leaves this scene out.", checked: Boolean(sc.excluded), onChange: (v) => p.setScene(sc.id, "excluded", v) })),
-    c.banner.info({ text: "Made with the project's pipeline and Engine settings", action: { label: "Engine settings →", onClick: () => app.openSettings && app.openSettings("engine") } }),
+    c.banner.info({ text: "Made with the project's pipeline and module settings", action: { label: "Models & Pipeline →", onClick: () => app.openSettings && app.openSettings("engine") } }),
   ];
 }

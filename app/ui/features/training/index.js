@@ -1,4 +1,4 @@
-// "Training": make a LoRA from your own media and rated results. An add-on (Settings > Modules); the window is absent until it is on.
+// "Training": make a LoRA from your own media and rated results. An add-on (Settings ▸ Models & Pipeline); the window is absent until it is on.
 // Four steps in one window: Data (optional), Tags, Train, Results. A training set is saved, so each step can be left and come back to.
 import { composer as c } from "../../composer/composer.js";
 import { dataStep } from "./data.js";

@@ -30,15 +30,14 @@ export default {
     // Each warning is an entry of the corner card while its condition holds: closed by hand it stays closed until the condition
     // goes away and comes back. `hidden` and `title` are what the checks below set, as they did on the old buttons.
     const chip = warning("prompt", "Nothing encodes your prompt", "This pipeline has no prompt input: the scene text is not sent.");
-    const plain = warning("plain", "Enhancements off", "Disable all enhancements is on: runs use the plain pipeline. Switch it off in Settings ▸ Modules.", () => app.openSettings?.("modules"));
-    const keyless = warning("keyless", "No Taste key", "A feature that learns from ratings is on, but no Taste key is set: ratings teach nothing. Name one in Settings ▸ Engine ▸ System.", () => app.openSettings?.("engine"));
+    const plain = warning("plain", "Enhancements off", "Disable all enhancements is on: runs use the plain pipeline. Switch it off in Settings ▸ Models & Pipeline.", () => app.openSettings?.("modules"));
+    const keyless = warning("keyless", "No Taste key", "A feature that learns from ratings is on, but no Taste key is set: ratings teach nothing. Name one in Settings ▸ Refinement & Taste.", () => app.openSettings?.("engine"));
     // Two sparse attentions at once: the pipeline's own SLA and a native Model Sparse Attention node. Both run on
     // every block; the native one's dense fall-throughs print their own log lines, and nothing else says it is there.
-    const twice = warning("twice", "Two sparse attentions", "SLA and another sparse attention feature are both in this pipeline. Both sparsify attention; remove one.");
     // A torch build that halves int8 speed on this GPU (cu12x on Blackwell). Asked once: the build cannot change while ComfyUI runs.
     const slow = warning("slow", "Slow torch for int8", "", () => app.maintenance?.cuda13(slow.title), "Fix");
     // Shot camera runs without spaCy, but aims its moves with plain word rules.
-    const rough = warning("rough", "Camera targets rougher", "spaCy is off, so camera moves aim less well. Switch on Automatic camera and focus in Settings ▸ Modules.", () => app.openSettings?.("modules"));
+    const rough = warning("rough", "Camera targets rougher", "spaCy is off, so camera moves aim less well. Switch on Automatic camera and focus in Settings ▸ Models & Pipeline.", () => app.openSettings?.("modules"));
     // PTD runs its own four to eight hops and was trained without these: SLA, and any other enhancement that is on.
     const ptd = warning("ptd", "PTD with other features", "", () => app.openSettings?.("engine"));
     // Few-step and Two stages together: the schedule is cut by the Two stages settings, not the one the adapter was trained for.
@@ -71,11 +70,6 @@ export default {
     const codeTimer = setInterval(askCode, 30000);          // the backend may connect after the page opened, or be switched by hand
     if (codeTimer && codeTimer.unref) codeTimer.unref();
     const draw = (slots) => { chip.hidden = !(slots && !slots.some((s) => (s.roles || []).some((r) => r.at === "generation.prompt"))); };
-    const drawTwice = (slots) => {
-      const native = (slots || []).some((s) => /SparseAttention/.test(String(s.node || "")));
-      const sla = (slots || []).some((s) => (s.inputs || {}).sla === true);
-      twice.hidden = !(native && sla);
-    };
     const drawPlain = () => {
       const ps = app.pipeline, taste = ps.modulesById?.().taste;
       plain.hidden = !ps.allOff?.();
@@ -89,7 +83,6 @@ export default {
       const ps = app.pipeline, values = ps.currentValues(), mod = ps.modulesById?.().few_step;
       if (!mod || ps.allOff?.() || !ps.activeModules().includes(mod) || (values.few_step || {}).enabled !== true || (values.few_step || {}).mode !== "ptd") { ptd.hidden = true; return; }
       const others = ps.activeModules().filter((m) => m.id !== "few_step" && (values[m.id] || {}).enabled === true && ps.useful(m)).map((m) => m.title || m.id);
-      if ((ps.slots() || []).some((s) => (s.inputs || {}).sla === true)) others.unshift("SLA attention");
       ptd.hidden = !others.length;
       ptd.title = `PTD was trained without these, and they can spoil its pictures: ${others.join(", ")}. Switch them off if the result looks wrong.`;
     };
@@ -106,8 +99,7 @@ export default {
     drawMixed();
     drawRough();
     draw(app.pipeline.slots());
-    drawTwice(app.pipeline.slots());
-    const off = app.pipeline.subscribe ? app.pipeline.subscribe(() => { draw(app.pipeline.slots()); drawTwice(app.pipeline.slots()); drawPlain(); drawPtd(); drawMixed(); drawRough(); }) : undefined;
-    return () => { [chip, plain, keyless, twice, slow, rough, ptd, mixed, other].forEach((w) => w.destroy()); gone = true; clearTimeout(retry); clearInterval(codeTimer); if (typeof off === "function") off(); };
+    const off = app.pipeline.subscribe ? app.pipeline.subscribe(() => { draw(app.pipeline.slots()); drawPlain(); drawPtd(); drawMixed(); drawRough(); }) : undefined;
+    return () => { [chip, plain, keyless, slow, rough, ptd, mixed, other].forEach((w) => w.destroy()); gone = true; clearTimeout(retry); clearInterval(codeTimer); if (typeof off === "function") off(); };
   },
 };

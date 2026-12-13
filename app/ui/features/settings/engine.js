@@ -12,7 +12,7 @@ export const engine = (app) => function mount() {
   function draw() {
     if (ps.loading()) return page.set([c.hint.default({ text: "Loading…" })]);
     if (ps.loadError()) return page.set([c.banner.warn({ text: `Could not load Engine settings: ${ps.loadError()}` })]);
-    if (ps.allOff()) return page.set([c.banner.info({ text: "All enhancements are disabled for this project, so there is nothing to set. Turn them back on in Settings ▸ Modules." })]);
+    if (ps.allOff()) return page.set([c.banner.info({ text: "All enhancements are disabled for this project, so there is nothing to set. Turn them back on in Settings ▸ Models & Pipeline." })]);
     const ok = ps.usefulness(), withSettings = ps.activeModules().filter((m) => Object.values(m.settings || {}).some((spec) => spec.home !== "project") && ok(m));     // nothing would read the rest
     const cats = CATEGORIES.filter(([k]) => withSettings.some((m) => (m.category || "") === k));
     const gOff = ps.guidanceOff();
