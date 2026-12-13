@@ -126,3 +126,22 @@ def test_reference_row_lora_on_one_part_of_a_fused_qkv_layer_adds_to_its_own_col
         want = plain.clone()
         want[1:3, 4:8] += x[1:3] @ down.T @ up.T
     assert torch.allclose(got, want, atol=1e-5)
+
+
+@pytest.mark.parametrize("error", [RuntimeError("size mismatch"), KeyError("weight")])
+def test_any_crash_of_a_module_is_named_after_it(monkeypatch, error):
+    import types
+    import sys
+    from shared.contract import validate
+    decl = validate({"contract": 2, "id": "crash", "title": "Crash", "side": "server", "station": "load"})
+    server = types.ModuleType("fake_crash.server")
+
+    def load(run):
+        raise error
+    server.load = load
+    monkeypatch.setitem(sys.modules, "fake_crash", types.ModuleType("fake_crash"))
+    monkeypatch.setitem(sys.modules, "fake_crash.server", server)
+    st = Stations({"plan": [{"station": "load", "module": "crash"}], "settings": {"crash": {}}}, {"crash": (decl, "fake_crash")})
+    with pytest.raises(JobFailed) as err:
+        st.join("load", None, RunHooks(), model=None)
+    assert err.value.module == "crash" and err.value.reason

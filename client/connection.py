@@ -34,6 +34,13 @@ class ServerError(RuntimeError):
         self.status = status
 
 
+class CorruptDownload(ServerError):
+    """The bytes that arrived do not hash to the name they were asked by: asking again once or twice can help, a line that is down it is not."""
+
+    def __init__(self, message: str):
+        super().__init__(0, message)
+
+
 def file_sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with open(path, "rb") as f:
@@ -92,13 +99,18 @@ class Connection:
             ctx.check_hostname = False                    # the certificate is pinned: the address (an IP) need not be on it
             self.lane_openers[base] = urllib.request.build_opener(_NoRedirect(), urllib.request.HTTPSHandler(context=ctx))
 
+    LANE_REST = 60.0                                   # seconds a lane that just failed a piece is left alone
+
+    def _rested(self, base: str) -> bool:
+        return time.monotonic() - self.__dict__.setdefault("_lane_bad", {}).get(base, -1e9) > self.LANE_REST
+
     def _door(self) -> Optional[str]:
-        """The direct door for files, when there is a live one."""
-        return next((b for b, ok in list(self.lanes) if b in self.lane_keys and ok()), None)
+        """The direct door for files, when there is a live one that has not just failed."""
+        return next((b for b, ok in list(self.lanes) if b in self.lane_keys and ok() and self._rested(b)), None)
 
     def _lane(self) -> Optional[str]:
         """The base url for the next download piece: the main route and each live lane in turn."""
-        live = [b for b, ok in list(self.lanes) if ok()]
+        live = [b for b, ok in list(self.lanes) if ok() and self._rested(b)]
         if not live:
             return None
         direct = [b for b in live if b in self.lane_keys]
@@ -228,6 +240,7 @@ class Connection:
         """One byte range of an asset, asked again while the server is busy or the line breaks. -> (status, headers, data)"""
         tries = 0
         while True:
+            lane = None
             try:
                 self._tl.wait = None
                 began = time.perf_counter()
@@ -245,12 +258,16 @@ class Connection:
                     raise ServerError(0, f"The direct door answered {status}.")
                 return status, headers, data
             except OSError as exc:                                   # a connection reset while the body was read
+                if lane:
+                    self.__dict__.setdefault("_lane_bad", {})[lane] = time.monotonic()
                 exc = ServerError(0, f"The connection broke during the answer ({type(exc).__name__}).")
                 if tries >= RETRIES:
                     raise exc from None
                 tries += 1
                 self._pause(tries, should_stop)
             except ServerError as exc:
+                if lane and exc.status in (0, 502, 503, 504):
+                    self.__dict__.setdefault("_lane_bad", {})[lane] = time.monotonic()
                 if exc.status not in (0, 502, 503, 504) or tries >= RETRIES:
                     raise
                 tries += 1                                       # a busy or restarting server: what is already here is kept, the rest is asked for again
@@ -302,7 +319,7 @@ class Connection:
             part.unlink()
             if resumed:                                          # a partial file from an interrupted try can have a gap in it: ask for the whole file once
                 return self._download(sha, dest, should_stop, fresh=True)
-            raise ServerError(0, "A downloaded result did not match its hash and was thrown away.")
+            raise CorruptDownload("A downloaded result did not match its hash and was thrown away.")
         size = part.stat().st_size
         os.replace(part, dest)
         took = time.perf_counter() - began

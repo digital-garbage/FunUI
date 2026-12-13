@@ -62,7 +62,6 @@ How does it do it?
 - **Prompt management:** build your shortcuts (keywords that expand into full sentences and act like wildcards), use variables (type $variable_name in the prompt and it's replaced with its value), prepend and append text to each scene's prompt with Prefix and Postfix, and split scenes on timeline automatically with Cut words in your prompt.
 - **Advanced prompt enhancement:** a language model rewrites each prompt, can look at the scene's picture or the last frame of the previous scene, and keeps one running conversation across your scenes, with long ones summarised automatically. Chat with it, leave comments on its rewrites, pass it your ratings, and keep Notes it can edit itself. Every instruction it is given is editable, with macros such as `[[PREVIOUS_MODEL_OUTPUT]]` and `[[LAST_USER_COMMENT]]` that fill in from your conversation. For the Enhancer and the Helper, the recommended models are Ternary-Bonsai (currently by far the best for both) and Gemma 4.
 - **Projects:** switch between different pipelines in one click.
-- **Presets:** built-in starting points save you time on generic tasks.
 - **Controls:** fast access to sampler settings, project settings and customizable picker wheel - what's most used is most accessible.
 - **Features:** lots of operations such as upscaling, interpolation, inference speedup techniques, mixed precision - already built-in or can be activated and installed within 3 clicks.
 - **Designed to tend to your taste:** rate resulting videos and compatible features will react according to your ratings, gradually changing outputs according to your preferences.
@@ -82,7 +81,7 @@ Composer holds the whole story in one box. A cut word splits it into scenes, `$v
 
 ### Start a project in three steps
 
-The Project Setup Wizard picks your look, names the project and loads the pipeline of the model you will use. No tabs, one step at a time.
+The Project Setup Wizard picks your look, names the project and offers a short tour. No tabs, one step at a time.
 
 <p align="center"><img src="docs/images/wizard.jpg" alt="Project Setup Wizard" width="900"></p>
 
@@ -93,10 +92,8 @@ Each model comes as a few fixed stations: model, prompt, size, sampling. Pick a 
 
 ### Every module, one place
 
-Modules announce their own settings, so Engine settings is always complete. Turn any module on or off in Settings > Modules.
+Modules announce their own settings, so Models & Pipeline is always complete. Turn any module on or off in Settings ▸ Models & Pipeline.
 
-<p align="center"><img src="docs/images/engine.jpg" alt="Engine settings" width="900"></p>
-<p align="center"><img src="docs/images/modules.jpg" alt="Modules" width="900"></p>
 
 ### Quick sampler settings
 
@@ -112,7 +109,7 @@ Press the middle mouse button anywhere and your most used actions fan out under 
 
 ### Train your own LoRA (add-on)
 
-Teach the model your style from your own media and results you rated. Pick the data, describe each item, press Start. It is an add-on you switch on in Settings > Modules, and it has been run on MiniMax H3 only.
+Teach the model your style from your own media and results you rated. Pick the data, describe each item, press Start. It is an add-on you switch on in Settings ▸ Models & Pipeline, and it has been run on MiniMax H3 only.
 
 <p align="center"><img src="docs/images/training-data.jpg" alt="LoRA training, data step" width="900"></p>
 <p align="center"><img src="docs/images/training-tags.jpg" alt="LoRA training, tags step" width="900"></p>
@@ -124,7 +121,7 @@ Teach the model your style from your own media and results you rated. Pick the d
 
 ## Models
 
-FunUI's own backend runs Hailuo MiniMax-H3 and Stable Diffusion 1.5, matching ComfyUI's results, and on an RTX PRO 6000 at roughly its speed. Hailuo MiniMax-H3 Image and Lightricks LTX 2.3 and 2.5 come back as they are ported.
+FunUI's own backend runs Hailuo MiniMax-H3 and Stable Diffusion 1.5, matching ComfyUI's results, and on an RTX PRO 6000 at roughly its speed. Lightricks LTX 2.3 and 2.5 come back as they are ported.
 
 ## Documentation
 
@@ -174,7 +171,6 @@ I express my deepest gratitude to everyone who inspired FunUI, helped with its d
 - [Veda](https://github.com/veda-sparse/Veda-on-ComfyUI) by veda-sparse (MIT; paper "Veda: Scalable Video Diffusion via Distilled Sparse Attention", Han, Yang, Hu, Mei, Jiang and Qi, ICML 2026, arXiv 2605.30325) and its training code [Miowtion](https://github.com/veda-sparse/Miowtion) (MIT) — the "veda" method of the loader's sparse attention (tiling, tile plans, predictor scoring and tile selection) is rewritten from their code; its INT8 kernel derives from [SageAttention](https://github.com/thu-ml/SageAttention) 1.0.6 by Jintao Zhang and Haofeng Huang (BSD-3-Clause). Licence notices in `engine/modules/sla/VEDA-NOTICE.txt`. The Veda predictor files are not part of FunUI: they stay under the MiniMax H3 Community License and are downloaded by you, on your click, from their official Hugging Face repositories;
 - CosPert (arXiv 2611.22318) — the idea of a small structured push on the attention input at the first step, which decides the layout, behind the Attention explorer's layout modes; here the push is a fixed set of modes that your ratings choose from;
 - ComfyUI-MiniMaxH3_LatentUpscaler by Tr1dae — the tiled H3 decode and the X2 Detail VAE output handling are ported from its "VAE Decode (fast)";
-- [JoyAI-Echo](https://github.com/jd-opensource/JoyAI-Echo) by jd-opensource — the cross-shot memory idea behind the Guide frames "Memory" mode;
 - the authors of the papers behind the sampling modules: ALG (arXiv 2506.08456), FreeSliders (2511.00103), Decisiveness (2510.01184), BachVid (2510.21696) and KV-Lock "When to Lock Attention" (2603.09657) for the Identity bank, momentum (2602.20360), "Pulling The REINS" (2606.17257) STAS (2603.17825) and GSRS (2610.21129, Dai, Chen, Wen, Zhuang, Chen, Zeng: the rising sparsity schedule in SLA);
 - [OpenCut](https://github.com/opencut-app/opencut-classic) — the in-browser non-linear video editor whose UI and interaction patterns inspired FunUI's timeline studio;
 - [Inter](https://github.com/rsms/inter) and IBM Plex Mono — the fonts of the app (SIL Open Font License; copies in `app/assets/fonts`);

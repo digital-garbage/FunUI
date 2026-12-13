@@ -12,13 +12,14 @@ Start it with `funui`. It opens in your browser at `http://127.0.0.1:8189/fun/` 
 
 ## 3. Make a project
 
-**File ▸ Project Setup Wizard** has three steps (Back and Continue sit in its footer): choose your look, name the project and pick the model, then say yes to the tour if you want a walk through the screen (Help ▸ Start tour runs it again).
+**File ▸ Project Setup Wizard** has three steps (Back and Continue sit in its footer): choose your look, name the project, then say yes to the tour if you want a walk through the screen (Help ▸ Start tour runs it again).
 
 | Model | State |
 |---|---|
 | MiniMax H3 | Text to video with sound. Matches ComfyUI's results, at roughly the same speed on an RTX PRO 6000. |
 | Stable Diffusion 1.5 | Text to picture (held as a clip). |
-| MiniMax H3-Image, LTX 2.3 and 2.5 | Coming back as they are ported to FunUI's backend. |
+| MiniMax H3-Image | Text to picture. |
+| LTX 2.3 and 2.5 | Coming back as they are ported to FunUI's backend. |
 
 ## 4. Pick your files
 
@@ -38,7 +39,7 @@ Click **◆ Composer** (right end of the timeline header) and write all scenes i
 - **⏱ Sampler** (right end of the same header) holds steps, sampler, scheduler, seed and the common switches. While a run goes, the step count shows to its left.
 - No picture needed: on H3, a scene with no source image is generated from text alone.
 
-Watch the Log window if nothing happens: any module that fails says why there, and the rest of the run goes on without it.
+Watch the Log window if nothing happens: a feature that fails says why there.
 
 ## 7. Cut, render, export
 
@@ -46,7 +47,7 @@ Trim and split clips on the timeline. The **＋ Add** menu in the timeline toolb
 
 ## 8. Teach it your taste (optional)
 
-Rate a result with **Rate scene...** in the timeline header, next to **Takes ×N...** (liked, disliked, bad image, bad composition). **Upscale** and **Interpolate** appear beside it once you set them to "When I press" in their settings. Set a **Taste key** (the ⚠ chip on the timeline points to it: **Settings ▸ Engine ▸ System**), a name for what the ratings teach, such as a style or a character. Without a key nothing is remembered. **Settings ▸ Refinement & Taste** lists, exports and deletes keys.
+Rate a result with **Rate scene...** in the timeline header, next to **Takes ×N...** (liked, disliked, bad image, bad composition). **Upscale** and **Interpolate** appear beside it once you set them to "When I press" in their settings. Set a **Taste key** (the ⚠ chip on the timeline points to it: **Settings ▸ Refinement & Taste**), a name for what the ratings teach, such as a style or a character. Without a key nothing is remembered. **Settings ▸ Refinement & Taste** lists, exports and deletes keys.
 
 **What learns from ratings.** Only features that say so in their hint: for example Taste steering (REINS), Attention explorer, Decisiveness, Taste prompt nudge, Velocity bias, EchoShift and First-step seed search. Each run keeps a compact numeric summary of how the model behaved (no pictures or text). When you rate that run, the summary is filed under your key as liked or disliked. A learning feature then pushes new runs toward the liked summaries and away from the disliked ones. Newer ratings count more than old ones, so your taste can move. Everything stays on your computer.
 
@@ -54,7 +55,7 @@ Rate a result with **Rate scene...** in the timeline header, next to **Takes ×N
 
 ## 9. Features marked experimental
 
-**Settings ▸ Modules** switches each feature on or off. Several features are experimental: built and run, but not yet proven over many runs. If a module fails while generating, the run carries on without it, the Log says why, and the module stays off until its code changes and the backend restarts, or you turn it back on in Settings ▸ Modules.
+**Settings ▸ Models & Pipeline** switches each feature on or off. Several features are experimental: built and run, but not yet proven over many runs. If a feature fails while generating, that run stops and the Log says why. The feature then stays off for later runs until you press Turn back on beside it in Settings ▸ Models & Pipeline.
 
 ## If something goes wrong
 
@@ -64,6 +65,5 @@ Rate a result with **Rate scene...** in the timeline header, next to **Takes ×N
 
 ## Known limits in 5.2
 
-- LTX is tested with the two presets above (LTX 2.3, and LTX 2.5 by hand); most other enhancements have not been tried on LTX yet and are hidden there until they have.
-- In the H3 preset the scene picture sets the video's shape only; it is not a start frame.
-- For first steps on a smaller picture and the rest at full size, use **Two stages** in Settings > Engine > Sampling. It works on H3 and is marked experimental. "Finish at full size by: Steppe upscaler" draws the whole clip at half the size and lets a small Steppe network (a file from TensorForger/Steppe-H3-Video in `latent_upscale_models`) make it twice as big, and optionally twice the frame rate (48 a second), with no second sampling.
+- The Start picture slot sets the video's shape only; it is not a start frame. Use First frame for that.
+- For first steps on a smaller picture and the rest at full size, use **Two stages** in Settings ▸ Models & Pipeline. It works on H3 and is marked experimental. "Finish at full size by: Steppe upscaler" draws the whole clip at half the size and lets a small Steppe network (a file from TensorForger/Steppe-H3-Video in `latent_upscale_models`) make it twice as big, and optionally twice the frame rate (48 a second), with no second sampling.

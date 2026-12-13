@@ -169,6 +169,11 @@ class Stations:
             except (ValueError, FileNotFoundError) as exc:
                 from .jobs import JobFailed
                 raise JobFailed(str(exc), stage=station, module=module_id) from None
+            except Exception as exc:  # noqa: BLE001 -- any other crash of a module is named after the module
+                from .jobs import Cancelled, JobFailed, Paused, _Stop
+                if isinstance(exc, (JobFailed, Cancelled, Paused, _Stop, MemoryError)) or type(exc).__name__ == "OutOfMemoryError":
+                    raise                         # stops, memory and finished failures keep their own handling
+                raise JobFailed(str(exc) or type(exc).__name__, stage=station, module=module_id) from exc
             self.done.append(f"{station}:{module_id}")
 
 

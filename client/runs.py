@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-from .connection import ServerError
+from .connection import CorruptDownload, ServerError
 
 EXT = {"picture": ".png", "video": ".mp4", "audio": ".wav"}
 LIVE = ("queued", "running")
@@ -384,6 +384,11 @@ class Runs:
 
     def _line_down(self, exc, job_id: str) -> bool:
         """Whether a failed copy is only the connection being gone (so it is tried again), for a while."""
+        if isinstance(exc, CorruptDownload):             # not a dead line: a few more tries, then the result is reported as failed
+            with self.lock:
+                entry = self.jobs[job_id]
+                entry["corrupt_tries"] = entry.get("corrupt_tries", 0) + 1
+                return entry["corrupt_tries"] < 3
         down = isinstance(exc, OSError) or (isinstance(exc, ServerError) and exc.status == 0) or "went away" in str(exc)
         if not down:
             return False

@@ -1,7 +1,7 @@
 """Optional features that need packages the pack does not force on anyone.
 
-A person switches one on in Settings ▸ Modules; nothing is installed then. The wish is written to
-addons.json, and the next ComfyUI start installs what is missing (before any module imports it),
+A person switches one on in Settings ▸ Models & Pipeline; nothing is installed then. The wish is written to
+addons.json, and the next backend start installs what is missing (before any module imports it),
 through the same never-moves-anything-installed path an update uses (update.install_lines).
 
 State of an add-on: available (not wanted, not installed), pending (wanted, not installed yet),

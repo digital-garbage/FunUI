@@ -95,11 +95,11 @@ def direct_certificate(state: Path):
     cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key()).serial_number(x509.random_serial_number())
             .not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(now + datetime.timedelta(days=3650)).sign(key, hashes.SHA256()))
     pem = cert.public_bytes(serialization.Encoding.PEM)
-    key_file.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
-    try:
-        os.chmod(key_file, 0o600)
-    except OSError:
-        pass
+    secret = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    key_file.unlink(missing_ok=True)
+    fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)       # never readable by others, not even briefly
+    with os.fdopen(fd, "wb") as f:
+        f.write(secret)
     cert_file.write_bytes(pem)
     return cert_file, key_file, pem.decode(), hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).hexdigest()
 
@@ -200,6 +200,8 @@ class Supervisor:
                 await asyncio.sleep(0.3)
             code = self.proc.poll()
             await asyncio.to_thread(reap_llama)        # a worker that left (crashed, ended, restarting) leaves no llama-server holding the card
+            while self.holding and not self.exiting:          # a forced update is still moving the code: look at it after it has moved
+                await asyncio.sleep(0.2)
             if self.exiting or code == 0:
                 break
             if code == RESTART_CODE or code_mark() != self.code:

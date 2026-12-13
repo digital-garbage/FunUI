@@ -304,9 +304,7 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
                                  tooltip=f"The {part.replace('_', ' ')} file, from the backend's model folders."))
         if model is not None and len(weight_choices(family, caps)) > 1:
             widgets.append(combo("weights", weight_choices(family, caps), required=False,
-                                 tooltip="int8: the big layers are stored as int8 with rotation, about half the memory. fp8: the same layers as plain float8, also about half. mxfp8: the middle blocks run in FP8 on the "
-                                         "tensor cores of a Blackwell card. fp8_rot: the middle blocks in plain FP8 with one scale per tensor after a rotation. "
-                                         "fp8_fast: the same without the rotation, a little less exact. fp8_rot_fp4: the fp8_rot layers, and the small first stage of Two stages in FP4 with a small exact helper part (a little less exact; the full-size stage stays FP8). int8_fp4: int8, and the small first stage of Two stages in plain FP4 (least exact there; the full-size stage is exactly int8). All approximate the file; stored keeps it exact."))
+                                 tooltip="How the model's big layers are stored while it runs. stored keeps the file exactly. int8 and fp8 use about half the memory. The mx and fp4 choices are faster still on a Blackwell card and a little less exact."))
         for kind, words in (("attention", "How attention is computed. sdpa is PyTorch's own and always right; sage and flash are other attention kernels, used where installed, with small differences."),
                             ("precision", "The numbers the model computes in. bf16 is the usual choice; fp16 can be a little more exact on cards without bf16; fp32 is slow and large.")):
             if model is not None and len(provider_choices(kind, caps)) > 1:
@@ -340,7 +338,7 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
         title = "Sampling"
     elif node == START:
         widgets = [{"name": "media_id", "type": "STRING", "multiline": False, "default": "", "required": False,
-                    "tooltip": "The picture the shot starts from. Empty: the shot is made from the prompt alone."}]
+                    "tooltip": "Sets the shape (width and height) of the video from this picture. It is not the first frame: use First frame for that."}]
         title = "Start picture"
     elif node in (FIRST, LAST):
         first = node == FIRST
@@ -361,7 +359,7 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
         title = "Taste key"
     elif node == SETTINGS:
         widgets = [{"name": "settings", "type": "STRING", "multiline": True, "default": "{}", "required": False,
-                    "tooltip": "The settings of the features in the Engine and Sampler menus. Change them there."}]
+                    "tooltip": "The settings of the features in Models & Pipeline and the Sampler. Change them there."}]
         title = "Settings"
     elif module_of(node, modules(caps)):
         decl = modules(caps)[module_of(node, modules(caps))]
@@ -612,7 +610,7 @@ def _media_of(slots: List[dict]) -> Dict[str, list]:
 def taste_of(slots: List[dict]) -> Optional[dict]:
     """The Taste key the run teaches, as {"key", "freeze"}, or None when none is named."""
     t = _by_id(slots).get("taste") or {}
-    kept = tree_of(slots).get("taste") or {}                  # the Taste key setting of Settings ▸ Engine is kept in the settings tree
+    kept = tree_of(slots).get("taste") or {}                  # the Taste key setting of Models & Pipeline is kept in the settings tree
     key = str(t.get("key") or kept.get("key") or "").strip()
     # The tree is what the menus edit, so it wins; the station's own copy only counts when the tree says nothing. Reading "either one is on"
     # left a key frozen for good: switching freeze off in the menu could never undo an older "on" kept in the station.
@@ -701,6 +699,6 @@ def hold_failed(error) -> bool:
     if not module or "out of memory" in reason.lower() or "interrupt" in reason.lower():
         return False
     decl = modules({}).get(module)
-    if decl is None or is_station(decl):          # a loader or a station is the model's structure: a run without it is no run
+    if decl is None or (is_station(decl) and not (decl.joins_jobs and decl.settings)):          # a module with no switch of its own is the model's structure: a run without it is no run
         return False
     return control.hold(module, reason or "it raised an error")

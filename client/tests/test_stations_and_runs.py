@@ -997,3 +997,10 @@ def test_a_module_that_fails_a_run_stays_off_until_it_is_released(tmp_path, monk
     assert control.release("full_control") is True
     assert "quarantine" not in stations.ui_manifest(caps)["control"]["full_control"]
     assert "full_control" not in stations.switched_off({}, caps)
+
+
+def test_a_failing_station_module_with_a_switch_is_held_too():
+    from core import control
+    assert stations.hold_failed({"module": "sla", "reason": "kernel crashed"}) is True
+    assert "sla" in control.held()
+    control.release("sla")

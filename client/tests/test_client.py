@@ -522,3 +522,22 @@ def test_a_download_piece_survives_a_reset_and_a_wrong_answer_from_the_door_and_
     monkeypatch.setattr(conn, "_request", lambda *a, **k: (503, {}, b""))
     with pytest.raises(connection.DownloadStopped):
         conn._piece("s", 0, 2, should_stop=lambda: True)
+
+
+def test_a_door_that_failed_a_piece_is_left_alone_for_a_while():
+    from client.connection import Connection
+    conn = Connection("http://127.0.0.1:1", key="k")
+    conn.add_lane("http://127.0.0.1:2", key="k", alive=lambda: True)
+    assert conn._lane() == "http://127.0.0.1:2"
+    conn.__dict__.setdefault("_lane_bad", {})["http://127.0.0.1:2"] = time.monotonic()
+    assert conn._lane() is None and conn._door() is None
+
+
+def test_a_corrupt_download_is_not_waited_out_like_a_dead_line():
+    from client.connection import CorruptDownload
+    from client.runs import Runs
+    runs = Runs.__new__(Runs)
+    runs.lock = threading.RLock()
+    runs.jobs = {"j": {}}
+    answers = [runs._line_down(CorruptDownload("bad"), "j") for _ in range(4)]
+    assert answers == [True, True, False, False]
