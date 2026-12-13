@@ -1,6 +1,6 @@
 // Engine: the settings every installed module has volunteered, by category.
 import { composer as c } from "../../composer/composer.js";
-import { settingRow, whenSatisfied } from "./field.js";
+import { chooser, settingRow, whenSatisfied } from "./field.js";
 
 const CATEGORIES = [["continuity", "Continuity"], ["guidance", "Guidance"], ["conditioning", "Conditioning"], ["sampling", "Sampling"], ["post", "Post"], ["system", "System"], ["", "Other"]];
 
@@ -31,7 +31,7 @@ export const engine = (app) => function mount() {
         checked: ps.cameraOff(), onChange: (on) => ps.setCameraOff(on).then(draw) }) : null,
       ...(category === "guidance" && gOff ? [c.hint.default({ text: "Guidance enhancements are disabled for this project. Their settings are hidden, not lost." })]
         : withSettings.filter((m) => (m.category || "") === category).flatMap((m) => [c.label.section({ text: m.title || m.id }),
-          ...Object.entries(m.settings).filter(([, spec]) => spec.home !== "project" && whenSatisfied(values, m.id, spec.when)).map(([name, spec]) => settingRow(m.id, name, spec, values, change, ps.blocks?.()))])),
+          ...Object.entries(m.settings).filter(([, spec]) => spec.home !== "project" && whenSatisfied(values, m.id, spec.when)).map(([name, spec]) => settingRow(m.id, name, spec, values, change, ps.blocks?.(), chooser(app)))])),
     ].filter(Boolean));
   }
   draw();

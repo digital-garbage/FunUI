@@ -43,7 +43,7 @@ SETTINGS = {
         "type": "enum", "default": "off",
         "options": [{"value": "off", "label": "Off"}, {"value": "text", "label": "Text"}, {"value": "picture", "label": "Picture"}],
         "label": "Watermark",
-        "hint": "Adds a text or a picture from the media bin in one corner of the finished video. It appears in the saved file only, not in the Preview.",
+        "hint": "Adds a text or a picture in one corner of the finished video. It appears in the saved file only, not in the Preview.",
     },
     "watermark_text": {
         "type": "text", "default": "", "label": "Watermark text", "when": {"watermark": "text"},
@@ -55,7 +55,7 @@ SETTINGS = {
     },
     "watermark_picture": {
         "type": "path", "default": "", "label": "Watermark picture", "when": {"watermark": "picture"},
-        "hint": "A picture file on this computer. A transparent PNG keeps its transparency.",
+        "hint": "Press Choose file to pick a picture, or type the path of one on this computer. A transparent PNG keeps its transparency.",
     },
     "watermark_corner": {
         "type": "enum", "default": "bottom-right", "label": "Corner", "when": {"watermark": ["text", "picture"]},

@@ -53,3 +53,16 @@ def test_a_picture_watermark_travels_from_the_client(tmp_path):
     assert not torch.allclose(v["pictures"], clip())
     with pytest.raises(LookupError):
         part.prepare(learning.PrepareRun("output_save", {"watermark": "picture", "watermark_picture": ""}, None))
+
+
+def test_a_picture_chosen_in_settings_is_read_from_the_kept_media(tmp_path, monkeypatch):
+    from PIL import Image
+    from core import config, media
+    monkeypatch.setattr(config, "MEDIA_DIR", tmp_path)
+    shot = tmp_path / "src.png"
+    Image.fromarray(np.full((8, 8, 4), 255, np.uint8), "RGBA").save(shot)
+    kept = media.save_upload("mark.png", shot.read_bytes())
+    got, _ = part.prepare(learning.PrepareRun("output_save", {"watermark": "picture", "watermark_picture": f"media:{kept['id']}"}, None))
+    assert "picture" in got
+    with pytest.raises(LookupError, match="choose it again"):
+        part.prepare(learning.PrepareRun("output_save", {"watermark": "picture", "watermark_picture": "media:" + "0" * 12}, None))

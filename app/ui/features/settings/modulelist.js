@@ -2,7 +2,7 @@
 // on/off switch, its install state and every setting it offers. (The old Modules and Engine pages are folded into this.)
 import { composer as c } from "../../composer/composer.js";
 import { RESTART_HINT } from "../addons/index.js";
-import { settingRow, whenSatisfied } from "./field.js";
+import { chooser, settingRow, whenSatisfied } from "./field.js";
 
 // Which kind of module comes first: what changes the picture most, then what supports it.
 const ORDER = [["sampling", "Sampling"], ["guidance", "Guidance"], ["continuity", "Continuity"], ["conditioning", "Conditioning"], ["post", "Post"], ["system", "System"], ["", "Other"]];
@@ -78,7 +78,7 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
       : c.toggle.default({ label: `Use ${name(m)}`, hint: ps.allOff() ? "Off: all enhancements are disabled" : "Off for this project only when switched off here.",
         checked: !ps.allOff() && !ps.isOff(m.id), disabled: ps.allOff(), onChange: (on) => ps.setOff(m.id, !on).then(redraw) });
     const on = local || (!control.quarantine && !ps.allOff() && !ps.isOff(m.id));
-    const rows = on ? Object.entries(m.settings || {}).filter(([, spec]) => spec.home !== "project" && whenSatisfied(values, m.id, spec.when)).map(([key, spec]) => settingRow(m.id, key, spec, values, change, ps.blocks?.())) : [];
+    const rows = on ? Object.entries(m.settings || {}).filter(([, spec]) => spec.home !== "project" && whenSatisfied(values, m.id, spec.when)).map(([key, spec]) => settingRow(m.id, key, spec, values, change, ps.blocks?.(), chooser(app))) : [];
     const files = on ? slotOf(m.id) : null;          // the node this module brings (a file to pick, a model to load): it is part of the module now
     return [head ? c.inset.group({ rows: [head] }) : null, files ? c.inset.group({ label: "Files", rows: files }) : null, rows.length ? c.inset.group({ label: "Settings", rows }) : null].filter(Boolean);
   }

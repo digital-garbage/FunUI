@@ -13,6 +13,12 @@ def prepare(run):
     path = str(run.settings.get("watermark_picture") or "").strip()
     if not path:
         raise LookupError("Watermark is set to Picture but no picture is picked")
+    if path.startswith("media:"):                       # a picture chosen in Settings is kept with the media; its value names it
+        from core import media
+        found = media.path_for(path[6:])
+        if found is None:
+            raise LookupError("the Watermark picture is no longer kept by FunUI: choose it again")
+        path = str(found)
     try:
         from PIL import Image
         with Image.open(path) as im:

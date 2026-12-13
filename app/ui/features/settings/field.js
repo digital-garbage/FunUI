@@ -9,7 +9,18 @@ export { clampBlocks };
 /** A `when` clause names sibling settings on the same module that must hold a value for the row to show. */
 export const whenSatisfied = (values, id, when) => !when || Object.entries(when).every(([k, v]) => (Array.isArray(v) ? v : [v]).includes((values[id] || {})[k]));
 
-export function settingRow(id, name, spec, values, onChange, blocks = null) {
+/** What a file setting's "Choose file…" does: the browser's own chooser, the file stored with the project's media, and the value
+ *  `media:<id>` that the computer running FunUI turns back into that file. Returns the value, or null when nothing was chosen. */
+export const chooser = (app) => async (accept) => {
+  const file = await app.dom.pickFile(accept);
+  if (!file) return null;
+  const res = await app.api.uploadMedia([file]);
+  const got = (res.media || [])[0];
+  if (!got) throw new Error((res.problems || [])[0] || "The file was not kept.");
+  return `media:${got.id}`;
+};
+
+export function settingRow(id, name, spec, values, onChange, blocks = null, choose = null) {
   const label = spec.label || name;
   const fits = spec.model_blocks && Number.isInteger(blocks) && blocks > 0;
   const hint = (spec.hint ? spec.hint + (spec.unit ? ` (${spec.unit})` : "") : spec.unit || "") + (fits ? ` This model has blocks 0-${blocks - 1}.` : "");
@@ -30,6 +41,13 @@ export function settingRow(id, name, spec, values, onChange, blocks = null) {
       : c.number.md({ label, value, min: spec.min, max: spec.max, step, precision: spec.type === "int" ? 0 : undefined, onChange: set });
   } else if (spec.type === "enum") control = c.select.md({ label, value, options: (spec.options || []).map((o) => ({ value: o.value, label: o.label || String(o.value) })), onChange: set });
   else if (spec.type === "color") control = c.color.swatch({ label, value: value || undefined, onChange: set });
-  else control = (spec.type === "multiline" ? c.textarea.md({ label, value: value || "", rows: 3, onCommit: set }) : c.input.md({ label, value: value || "", onCommit: set }));
+  else if (spec.type === "path" && choose) {
+    const shown = typeof value === "string" && value.startsWith("media:") ? "A picture kept with FunUI" : value || "";
+    const input = c.input.md({ label, value: shown, onCommit: (v) => set(v === "A picture kept with FunUI" ? value : v) });
+    const pick = c.button.sm({ label: "Choose file…", tone: "ghost", onClick: async () => {
+      try { const got = await choose(spec.accept || "image/*"); if (got) set(got); } catch (err) { c.toast.warn({ text: `Could not use that file: ${err.message}` }); }
+    } });
+    control = c.region.stack({ gap: "xs", children: [input, pick] });
+  } else control = (spec.type === "multiline" ? c.textarea.md({ label, value: value || "", rows: 3, onCommit: set }) : c.input.md({ label, value: value || "", onCommit: set }));
   return c.settingsRow.default({ label, hint, control });
 }

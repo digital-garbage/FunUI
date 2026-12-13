@@ -52,3 +52,13 @@ test("a choice whose options are numbers is stored as that number, not as the se
   select.value = "2"; fire(select, "change");
   assert.deepEqual(got, [2]);
 });
+
+test("a file setting offers Choose file, keeps the file with the media and stores media:<id>", async () => {
+  const { chooser } = await import("./field.js");
+  const sent = [];
+  const app = { dom: { pickFile: async () => ({ name: "m.png" }) }, api: { uploadMedia: async (f) => { sent.push(f); return { media: [{ id: "abc" }], problems: [] }; } } };
+  assert.equal(await chooser(app)("image/*"), "media:abc");
+  assert.equal(sent.length, 1);
+  assert.equal(await chooser({ dom: { pickFile: async () => null }, api: {} })(), null);
+  await assert.rejects(chooser({ dom: { pickFile: async () => ({}) }, api: { uploadMedia: async () => ({ media: [], problems: ["too big"] }) } })(), /too big/);
+});
