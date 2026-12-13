@@ -79,3 +79,25 @@ def test_forgetting_the_last_remote_stops_it_being_tried_again(tmp_path):
     backend.forget()
     assert backend.public()["remembered"] == "" and backend.stopped is True
     assert "remote" not in find.Memory(tmp_path).get()
+
+
+def test_restart_passes_the_chosen_mode_to_the_backend(tmp_path, monkeypatch):
+    """The Restart dialog's "clean" and "keep" reach the backend as asked; anything else is "keep"."""
+    backend, app = make(tmp_path, monkeypatch, lambda *a, **k: None)
+    sent = []
+
+    class Conn:
+        def _json(self, method, path, body, ok=()):
+            sent.append((path, body))
+            return {"restarting": True}
+
+    session = Session()
+    session.conn = Conn()
+    backend.session = session
+
+    async def go():
+        async with TestClient(TestServer(app)) as tc:
+            for body in ({"mode": "clean"}, {"mode": "keep"}, {"mode": "rm -rf"}, {}):
+                await tc.post("/fun/api/git/restart", json=body)
+    asyncio.run(go())
+    assert [b["mode"] for _p, b in sent] == ["clean", "keep", "keep", "keep"]

@@ -189,11 +189,15 @@ export function createMaintenance({ api, flush }) {
     async restart() {
       let waiting = []; try { waiting = (await api.addons()).filter((a) => a.state === "pending").map((a) => a.title); } catch { /* not knowing is not a reason to refuse */ }
       const installs = waiting.length ? `\n\nOn the way up it will also download and install: ${waiting.join(", ")}. That can take a few minutes more.` : "";
-      if (!(await ask("Restart backend", `Restart now? The server is down for 10–40 s. This page reloads when it is back.${installs}`))) return;
+      const how = await c.modal.choice({ title: "Restart backend", subtitle: `The server is down for 10–40 s. This page reloads when it is back.${installs}`, items: [
+        { id: "keep", label: "Restart and keep", hint: "Keeps the backend's temporary files." },
+        { id: "clean", label: "Restart and clean", hint: "Also deletes the backend's temporary files (unfinished uploads and in-between files). Your media bin and kept results stay." },
+        { id: "cancel", label: "Cancel" }] }).result;
+      if (!how || how === "cancel") return;
       const action = async () => {
         let drop = false;
         for (;;) {
-          try { return await api.git("restart", drop ? { drop_queue: true } : undefined); }
+          try { return await api.git("restart", { mode: how, ...(drop ? { drop_queue: true } : {}) }); }
           catch (err) {
             if (drop || !(err && err.status === 409 && err.body && err.body.busy)) throw err;      // only "busy" is asked about
             const stop = await c.modal.dialogue({ title: "A generation is running", message: "The backend did not restart because it is busy. Stopping the run loses it. Or wait, and restart when it has finished.", confirmLabel: "Stop the run and restart", cancelLabel: "Wait" }).result;

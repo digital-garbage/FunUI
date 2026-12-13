@@ -12,10 +12,22 @@ test("Restart backend says it is restarting once, not twice", async () => {
   const m = createMaintenance({ api, flush: async () => {} });
   m.restart();
   await tick();
-  [...document.querySelectorAll("button")].find((b) => /Go ahead/.test(b.textContent)).click();
+  [...document.querySelectorAll("button")].find((b) => /Restart and keep/.test(b.textContent)).click();
   await tick(100);
   const said = (document.body.textContent.match(/Restarting the backend…/g) || []).length;
   assert.equal(said, 1, "the working card repeats the restarting line");
+});
+test("Restart backend offers keep, clean and cancel, and sends the one picked", async () => {
+  const { createMaintenance } = await import("./maintenance.js");
+  const sent = [];
+  const api = { git: async (action, body) => { sent.push([action, body]); return { ok: true, restarting: true }; }, health: async () => { throw new Error("down"); } };
+  createMaintenance({ api, flush: async () => {} }).restart();
+  await tick();
+  const labels = [...document.querySelectorAll("button")].map((b) => b.textContent);
+  assert.ok(["Restart and keep", "Restart and clean", "Cancel"].every((l) => labels.some((x) => x.includes(l))), labels.join("|"));
+  [...document.querySelectorAll("button")].find((b) => /Restart and clean/.test(b.textContent)).click();
+  await tick(100);
+  assert.deepEqual(sent[0], ["restart", { mode: "clean" }]);
 });
 test("Restart backend says which modules it will install on the way up", async () => {
   const { createMaintenance } = await import("./maintenance.js");
@@ -23,7 +35,7 @@ test("Restart backend says which modules it will install on the way up", async (
   createMaintenance({ api, flush: async () => {} }).restart();
   await tick(100);
   const text = document.body.textContent;
-  [...document.querySelectorAll("button")].find((b) => /Go ahead/.test(b.textContent))?.click();
+  [...document.querySelectorAll("button")].find((b) => /Restart and keep/.test(b.textContent))?.click();
   assert.match(text, /download and install: Sharp Hands/);
   assert.doesNotMatch(text, /Other/);
 });

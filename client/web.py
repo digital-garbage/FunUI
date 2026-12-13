@@ -513,8 +513,9 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
         except ValueError:
             body = {}
         drop = isinstance(body, dict) and body.get("drop_queue") is True
+        mode = "clean" if isinstance(body, dict) and body.get("mode") == "clean" else "keep"
         try:
-            await off(lambda: session.conn._json("POST", "/api/restart", {"mode": "keep", "drop_queue": drop}, ok=(200, 202)))
+            await off(lambda: session.conn._json("POST", "/api/restart", {"mode": mode, "drop_queue": drop}, ok=(200, 202)))
         except Exception as exc:  # noqa: BLE001  the backend's own sentence is the answer
             busy = "Jobs are running or waiting" in str(exc)
             return web.json_response({"detail": str(exc), "busy": busy}, status=409)
