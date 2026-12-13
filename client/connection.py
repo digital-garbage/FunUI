@@ -76,13 +76,21 @@ class Connection:
         self._tl = threading.local()
         self.lanes = []                                          # (base url, alive()) of extra routes to the same server, for download pieces
         self.lane_keys = {}
+        self.lane_openers = {}                                   # an https lane's opener, which trusts only that lane's certificate
         self._turn = 0                             # per request thread: how long the server took to start answering
 
-    def add_lane(self, base: str, alive=lambda: True, key: Optional[str] = None) -> None:
-        """Another route to the same server for download pieces; `key` when that route asks for one (the direct door)."""
-        self.lanes.append((base.rstrip("/"), alive))
+    def add_lane(self, base: str, alive=lambda: True, key: Optional[str] = None, certificate: Optional[str] = None) -> None:
+        """Another route to the same server for download pieces; `key` when that route asks for one (the direct door).
+        `certificate` (PEM) is the one certificate an https route is trusted by: nothing else is accepted on it."""
+        base = base.rstrip("/")
+        self.lanes.append((base, alive))
         if key:
-            self.lane_keys[base.rstrip("/")] = key
+            self.lane_keys[base] = key
+        if certificate:
+            import ssl
+            ctx = ssl.create_default_context(cadata=certificate)
+            ctx.check_hostname = False                    # the certificate is pinned: the address (an IP) need not be on it
+            self.lane_openers[base] = urllib.request.build_opener(_NoRedirect(), urllib.request.HTTPSHandler(context=ctx))
 
     def _door(self) -> Optional[str]:
         """The direct door for files, when there is a live one."""
@@ -111,7 +119,7 @@ class Connection:
         req = urllib.request.Request((base or self.base) + path, data=body, method=method, headers=h)
         began = time.perf_counter()
         try:
-            with self.opener.open(req, timeout=timeout) as resp:
+            with (self.lane_openers.get(base) or self.opener).open(req, timeout=timeout) as resp:
                 self._tl.wait = time.perf_counter() - began
                 return resp.status, dict(resp.headers), resp.read()
         except urllib.error.HTTPError as exc:

@@ -129,6 +129,8 @@ def control(a, argv) -> int:
         args.append("--always-key")
     if a.address:
         args += ["--address", a.address]
+    if a.direct:
+        os.environ["FUNUI_DIRECT"] = "1"
     sup = Supervisor(root, a.host, a.port, args, a.parent_pid, worker_port=port, always_key=a.always_key)
     sup.worker_args = args
     if a.parent_pid:
@@ -231,6 +233,7 @@ def main(argv=None):
     p.add_argument("--no-comfy-search", action="store_true")
     p.add_argument("--device", default="auto")
     p.add_argument("--always-key", action="store_true", help="ask for the key even on this machine")
+    p.add_argument("--direct", action="store_true", help="open the encrypted direct door for file transfers on a rental that forwards a port (off unless asked)")
     p.add_argument("--address", default="", help="the public address to print in the link, for example a tunnel name")
     p.add_argument("--parent-pid", type=int, default=0, help="stop when this process is gone (set by the client)")
     p.add_argument("--worker", action="store_true", help="run the server itself (the control process starts it this way)")

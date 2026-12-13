@@ -52,6 +52,46 @@ def direct_doors(env=None) -> list:
     return [(DIRECT_PORT, given)] if given else found
 
 
+def direct_wanted(env=None) -> bool:
+    """The direct door is opt-in: FunUI starts it only when the person asked (the --direct flag, or FUNUI_DIRECT=1)."""
+    env = os.environ if env is None else env
+    return (env.get("FUNUI_DIRECT") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def direct_certificate(state: Path):
+    """The door's own certificate and key (made once, kept in state/), as (cert file, key file, cert PEM, sha256 of the certificate).
+    Traffic on the door is encrypted; the client trusts exactly this certificate, which it is given over the SSH connection."""
+    import datetime
+    import hashlib
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+    state = Path(state)
+    state.mkdir(parents=True, exist_ok=True)
+    cert_file, key_file = state / "direct.crt", state / "direct.key"
+    try:
+        pem = cert_file.read_bytes()
+        cert = x509.load_pem_x509_certificate(pem)
+        if key_file.is_file() and cert.not_valid_after_utc > datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=30):
+            return cert_file, key_file, pem.decode(), hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).hexdigest()
+    except (OSError, ValueError):
+        pass
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "FunUI direct door")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key()).serial_number(x509.random_serial_number())
+            .not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(now + datetime.timedelta(days=3650)).sign(key, hashes.SHA256()))
+    pem = cert.public_bytes(serialization.Encoding.PEM)
+    key_file.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    try:
+        os.chmod(key_file, 0o600)
+    except OSError:
+        pass
+    cert_file.write_bytes(pem)
+    return cert_file, key_file, pem.decode(), hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).hexdigest()
+
+
 def direct_address(env=None) -> str:
     """The public "ip:port" a rental forwards to DIRECT_PORT, read from the provider's own variables ("" when it forwards none):
     Vast.ai (PUBLIC_IPADDR, VAST_TCP_PORT_8191), RunPod (RUNPOD_PUBLIC_IP, RUNPOD_TCP_PORT_8191), or FUNUI_DIRECT_ADDRESS set by hand."""
@@ -89,7 +129,9 @@ class Supervisor:
         self.starts: List[float] = []
         self.runner: Optional[asyncio.Task] = None
         self.lock = None
-        self.doors = direct_doors()           # forwarded ports the direct download door may take
+        self.direct_on = direct_wanted()      # the door is opt-in
+        self.doors = direct_doors() if self.direct_on else []          # forwarded ports the direct download door may take
+        self.direct_cert = ""                 # the door's certificate (PEM), given to the client over the SSH connection
         self.direct = ""                      # "ip:port" of the direct download door once it is open
         self.direct_site = None
         self.route = ""                       # the line that says how files travel, said again in each new worker's log
@@ -381,13 +423,22 @@ class Supervisor:
         runner = web.AppRunner(app, access_log=None)
         await runner.setup()
         try:
-            site = web.TCPSite(runner, host, port)
+            import ssl
+            cert_file, key_file, self.direct_cert, _fp = direct_certificate(self.root / "state")
+            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls.minimum_version = ssl.TLSVersion.TLSv1_2
+            tls.load_cert_chain(str(cert_file), str(key_file))
+            site = web.TCPSite(runner, host, port, ssl_context=tls)
             await site.start()
+        except ImportError:
+            await runner.cleanup()
+            self.direct_why = "the direct door needs the cryptography package, which is not installed here"
+            return False
         except OSError:
             await runner.cleanup()                     # something else listens there: the next forwarded port is tried
             return False
         self.direct_site, self.direct = runner, public
-        self.route = f"File transfers go over {self.direct} (port {port} here); SSH is the fallback."
+        self.route = f"File transfers go over {self.direct} (port {port} here, encrypted); SSH is the fallback."
         log.info(self.route)
         return True
 
@@ -397,7 +448,7 @@ class Supervisor:
             return web.json_response({"error": "Asked from this machine only."}, status=403)
         if not self.direct or self.direct_site is None:
             return web.json_response({"address": "", "why": self.direct_why})
-        return web.json_response({"address": self.direct, "key": self.key})
+        return web.json_response({"address": self.direct, "key": self.key, "certificate": self.direct_cert})
 
     # --- running --------------------------------------------------------------------------------
 
@@ -418,7 +469,8 @@ class Supervisor:
                 if await self.open_direct(port=here, public=public):
                     break
             else:
-                self.direct_why = "every forwarded port is in use on the server" if self.doors else "the server forwards no port FunUI can see"
+                self.direct_why = ("the direct door is off: start the server with --direct to turn it on" if not self.direct_on
+                                   else self.direct_why or ("every forwarded port is in use on the server" if self.doors else "the server forwards no port FunUI can see"))
                 self.route = f"File transfers go over SSH: {self.direct_why}."
                 log.info(self.route)
             self.runner = asyncio.ensure_future(self.keep_worker())          # after the door: each worker's log names the way files go

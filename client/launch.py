@@ -155,16 +155,20 @@ def open_direct(session: Session) -> None:
         address, key = (got or {}).get("address") or "", (got or {}).get("key") or ""
         if not address or not key:
             return (got or {}).get("why") or "the backend has no direct port open"
-        base = f"http://{address}"
+        certificate = (got or {}).get("certificate") or ""
+        if not certificate:
+            return "the direct port is not encrypted by this backend, so FunUI does not use it (update the backend)"
+        base = f"https://{address}"
         try:
-            req = urllib.request.Request(base + "/api/direct/ping", headers={"Authorization": f"Bearer {key}"})
-            with urllib.request.urlopen(req, timeout=8) as resp:
-                if resp.status != 200:
-                    return f"the direct port {address} answered {resp.status}"
+            probe = Connection(session.conn.base)                 # only its opener is used: it trusts the one certificate the backend gave over SSH
+            probe.add_lane(base, key=key, certificate=certificate)
+            status, _h, _d = probe._request("GET", "/api/direct/ping", base=base, timeout=8)
+            if status != 200:
+                return f"the direct port {address} answered {status}"
         except Exception as exc:  # noqa: BLE001 -- not reachable from here (a firewall, a wrong forward): the usual way
             return f"the direct port {address} does not answer from this computer ({type(exc).__name__})"
         if not session.closing:
-            session.conn.add_lane(base, lambda: not session.closing, key=key)
+            session.conn.add_lane(base, lambda: not session.closing, key=key, certificate=certificate)
             session.direct = address
         return ""
 
