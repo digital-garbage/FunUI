@@ -400,3 +400,25 @@ test("a module that comes with an add-on not yet on the backend opens on an Inst
   assert.deepEqual(calls, [["codec_pruning", true]]);
   page.node.remove(); document.body.replaceChildren();
 });
+
+test("a size the project owns shows the project's value and an edit writes the project, not only the step", async () => {
+  const slots = [{ id: "s", node: "SizeLoader", group: "Loaders", inputs: { width: 512 }, roles: [{ at: "project.video", input: "width", label: "Width" }] }];
+  const saved = [], fields = [], videos = [];
+  const ps = { slots: () => slots, snapshot: () => ({ slots }), ensureLoaded: async () => {}, subscribe: () => () => {}, restore: async () => ({ refused: [] }),
+    loading: () => false, loadError: () => null, saveNotes: () => [], incomplete: () => [], refused: () => [], queueable: () => false, removedIds: () => [], offered: () => [],
+    save: async (b) => { saved.push(b); } };
+  const project = { project: {}, video: { width: 768 }, setField: (k, v) => fields.push([k, v]), setVideo: (k, v) => videos.push([k, v]) };
+  const page = models({ dom: createDom(), pipeline: ps, project, api: { describeNodes: async () => ({ nodes: { SizeLoader: { widgets: [{ name: "pick", type: "COMBO", choices: ["a", "b"] }, { name: "width", type: "INT", default: 64 }] } } }) } })();
+  document.body.append(page.node);
+  await new Promise((r) => setTimeout(r, 0));
+  const links = [...page.node.querySelectorAll(".cx-link[data-link]")];
+  (links.find((l) => /S/.test(l.textContent)) || links[0]).click();
+  await new Promise((r) => setTimeout(r, 0));
+  const box = document.body.querySelector("input[type=number], input[inputmode], .cx-number input, input:not([type=checkbox])");
+  assert.ok(box, "the width row is drawn");
+  assert.equal(String(box.value).replace(/\D/g, ""), "768");
+  box.value = "896";
+  box.dispatchEvent(new Event("change", { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(videos, [["width", 896]]);
+});

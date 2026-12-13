@@ -2,6 +2,7 @@
 // The server refuses what would not build (a type that does not fit, a loop) and says why; the reason is shown and nothing changes.
 import { composer as c } from "../../composer/composer.js";
 import { moduleRows } from "./modulelist.js";
+import { DRIVEN } from "../../shell/scenes.js";
 import { labelOf, showing, shownValues, sourcesFor } from "./wiring.js";
 
 const SEP = "\0", NEW_GROUP = "\0new";
@@ -65,6 +66,27 @@ export const models = (app) => function mount(ctx = {}) {
       if (fill && Object.keys(fill).length) await ps.save({ inputs: { [slot.id]: fill } });
     }
     say([...(ps.refused() || []), ...ps.saveNotes()].join(" "));
+  };
+  // A value the project owns (the size, the length, the resolution basis) is read from and written to the project: Generate
+  // sends the project's value, so a copy kept only in the step would show one number and run another.
+  const projectOwned = (slot, name) => (slot.roles || []).find((r) => r.input === name && (r.at === "project.video" || r.at === "project.resolution_basis"));
+  const projectValue = (slot, name, fallback) => {
+    const role = projectOwned(slot, name), p = app.project;
+    if (!role || !p || !p.project) return fallback;
+    const field = role.at === "project.resolution_basis" ? "resolution_basis" : DRIVEN[role.drives];
+    const now = field ? p.project[field] : (p.video || {})[role.input] ?? (p.video || {})[role.was];
+    return now === undefined || now === null ? fallback : now;
+  };
+  const setProjectOwned = (slot, name) => {
+    const own = setInput(slot, name);
+    return async (value) => {
+      const role = projectOwned(slot, name), p = app.project;
+      if (role && p && p.project) {
+        const field = role.at === "project.resolution_basis" ? "resolution_basis" : DRIVEN[role.drives];
+        if (field) p.setField(field, value); else p.setVideo(role.input, value);
+      }
+      await own(value);          // the step keeps its own copy too, so the two never disagree
+    };
   };
   async function structural(body) {
     const res = await ps.edit(body);
@@ -159,9 +181,10 @@ export const models = (app) => function mount(ctx = {}) {
     const rows = (spec.widgets || []).filter((w) => !gone.has(w.name) && !(w.shows || []).some((x) => gone.has(x.input)) && showing(w, slot, spec)).flatMap((w) => {
       const cur = slot.inputs && slot.inputs[w.name];
       if (fed(cur)) return [c.field.default({ label: w.name, hint: "Fed by another step: change it there, or pick “A value” to type one here.", control: wiring(slot, w.name, w.type, cur, "A value (typed here)") })];
-      const value = cur !== undefined ? cur : w.default;
-      const row = w.type === "BOOLEAN" ? c.toggle.default({ label: w.label || w.name, hint: w.tooltip || "", checked: Boolean(value), onChange: setInput(slot, w.name) })
-        : c.settingsRow.default({ label: w.label || w.name, hint: w.tooltip || "", control: widgetControl(w, value, setInput(slot, w.name)) });
+      const value = projectValue(slot, w.name, cur !== undefined ? cur : w.default);
+      const setter = projectOwned(slot, w.name) ? setProjectOwned(slot, w.name) : setInput(slot, w.name);
+      const row = w.type === "BOOLEAN" ? c.toggle.default({ label: w.label || w.name, hint: w.tooltip || "", checked: Boolean(value), onChange: setter })
+        : c.settingsRow.default({ label: w.label || w.name, hint: w.tooltip || "", control: widgetControl(w, value, setter) });
       const appOwned = (slot.roles || []).some((r) => r.input === w.name && r.at !== "project.video");       // the app writes it: wiring it elsewhere would make every Generate refuse
       const canTake = !appOwned && (w.type !== "COMBO" || (w.choices || []).length) && sourcesFor(slot, w.type, slotsNow(), specs).length;
       const under = w.name === "veda_predictor" ? [vedaRow()] : [];          // the download goes right under the file it fills
