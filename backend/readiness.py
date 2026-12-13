@@ -10,6 +10,9 @@ import subprocess
 from typing import List
 
 
+SHOWN = {"comfy_kitchen": "compiled kernels"}          # the package's import name is not what the page calls it
+
+
 def _row(level: str, text: str) -> dict:
     return {"level": level, "text": text}
 
@@ -144,7 +147,7 @@ def compat_rows() -> List[dict]:
         if importlib.util.find_spec(name) is None:
             continue
         ok, why = _import_probe(name)
-        rows.append(_row("ok", f"{name} loads with this torch.") if ok else _row("fail", f"{name} is installed but does not load with this torch: {why}"))
+        rows.append(_row("ok", f"{SHOWN.get(name, name)} loads with this torch.") if ok else _row("fail", f"{SHOWN.get(name, name)} is installed but does not load with this torch: {why}"))
     try:
         from core import torch_swap
         risky = torch_swap.at_risk()
@@ -198,13 +201,13 @@ def collect(speed: bool = False) -> List[dict]:
                              ("scipy", True, "some samplers need it"), ("triton", False, "the Triton attention kernels need it (NVIDIA only)"),
                              ("comfy_kitchen", False, "the compiled attention kernel and MXFP8 need it")):
         if importlib.util.find_spec(name) is None:
-            rows.append(_row("fail" if need else "warn", f"The Python package {name} is not installed" + (f" ({note})." if note else ".")))
+            rows.append(_row("fail" if need else "warn", f"The Python package {SHOWN.get(name, name)} is not installed" + (f" ({note})." if note else ".")))
             continue
         try:
             module = importlib.import_module(name)
             version = getattr(module, "__version__", "")
         except Exception as exc:  # noqa: BLE001
-            rows.append(_row("fail" if need else "warn", f"The Python package {name} is installed but does not load: {exc}"))
+            rows.append(_row("fail" if need else "warn", f"The Python package {SHOWN.get(name, name)} is installed but does not load: {exc}"))
             continue
         if name == "comfy_kitchen":
             text = kitchen_backends()

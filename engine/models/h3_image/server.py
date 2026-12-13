@@ -187,8 +187,9 @@ def run(manifest, ctx) -> dict:
     if precision not in TEXT_PRECISIONS:
         raise ValueError(f"The text encoder runs in {', '.join(TEXT_PRECISIONS)}; {precision!r} is not one of them.")
     weights_kind = manifest["model"].get("weights", "stored")
-    if weights_kind not in WEIGHTS:
-        raise ValueError(f"MiniMax H3-Image weights are {' or '.join(WEIGHTS)}; {weights_kind!r} is not one of them.")
+    if weights_kind not in WEIGHTS:             # a format this model has no fast path for: it runs as stored, said and never refused
+        ctx.note("MiniMax H3-Image", f"{weights_kind} weights have no fast path for this model; it runs on the plain path")
+        weights_kind = "stored"
     if weights_kind == "mxfp8":
         from backend.quant import mxfp8_fast
         if not mxfp8_fast(ctx.device):             # still runs, on the plain (slower) path: said, never refused

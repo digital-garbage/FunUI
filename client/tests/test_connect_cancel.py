@@ -101,3 +101,23 @@ def test_restart_passes_the_chosen_mode_to_the_backend(tmp_path, monkeypatch):
                 await tc.post("/fun/api/git/restart", json=body)
     asyncio.run(go())
     assert [b["mode"] for _p, b in sent] == ["clean", "keep", "keep", "keep"]
+
+
+def test_a_backend_that_does_not_answer_can_be_forced_like_a_busy_one(tmp_path, monkeypatch):
+    backend, app = make(tmp_path, monkeypatch, lambda *a, **k: None)
+
+    class Conn:
+        def _json(self, method, path, body, ok=()):
+            raise RuntimeError("The server did not answer in time. Try again and agree to stop what it is doing to force it.")
+
+    session = Session()
+    session.conn = Conn()
+    backend.session = session
+    got = {}
+
+    async def go():
+        async with TestClient(TestServer(app)) as tc:
+            r = await tc.post("/fun/api/git/restart", json={})
+            got["status"], got["body"] = r.status, await r.json()
+    asyncio.run(go())
+    assert got["status"] == 409 and got["body"]["busy"] is True

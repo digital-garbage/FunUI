@@ -224,7 +224,7 @@ class Connection:
                 if answer["done"]:
                     return sha
 
-    def _piece(self, sha: str, start: int, end: int):
+    def _piece(self, sha: str, start: int, end: int, should_stop: Optional[Callable[[], bool]] = None):
         """One byte range of an asset, asked again while the server is busy or the line breaks. -> (status, headers, data)"""
         tries = 0
         while True:
@@ -241,12 +241,29 @@ class Connection:
                     self._routes.add(lane or "")
                 if status in (502, 503, 504):
                     raise ServerError(status, f"The server answered {status}.")
+                if lane and status not in (200, 206):                # the direct door answers wrongly (another key, another service): the main route takes over
+                    raise ServerError(0, f"The direct door answered {status}.")
                 return status, headers, data
+            except OSError as exc:                                   # a connection reset while the body was read
+                exc = ServerError(0, f"The connection broke during the answer ({type(exc).__name__}).")
+                if tries >= RETRIES:
+                    raise exc from None
+                tries += 1
+                self._pause(tries, should_stop)
             except ServerError as exc:
                 if exc.status not in (0, 502, 503, 504) or tries >= RETRIES:
                     raise
                 tries += 1                                       # a busy or restarting server: what is already here is kept, the rest is asked for again
-                time.sleep(min(2.0 * tries, 10.0))
+                self._pause(tries, should_stop)
+
+    @staticmethod
+    def _pause(tries: int, should_stop) -> None:
+        """The wait before asking again, in short steps so Stop is heard during it."""
+        end = time.monotonic() + min(2.0 * tries, 10.0)
+        while time.monotonic() < end:
+            if should_stop and should_stop():
+                raise DownloadStopped()
+            time.sleep(0.1)
 
     def download(self, sha: str, dest: Path, should_stop: Optional[Callable[[], bool]] = None) -> Path:
         """One download at a time on a connection: its pieces, routes and stop test are kept on the connection, so a second one
@@ -267,7 +284,7 @@ class Connection:
         part = dest.with_name(f".{sha[:16]}.part")               # one partial file per asset, never another's
         have = part.stat().st_size if part.exists() and not fresh else 0
         resumed = have > 0
-        status, headers, data = self._piece(sha, have, have + min(self.chunk, DIRECT_FIRST if self._door() else FIRST) - 1)      # small: it is asked for alone, to learn the size
+        status, headers, data = self._piece(sha, have, have + min(self.chunk, DIRECT_FIRST if self._door() else FIRST) - 1, should_stop)      # small: it is asked for alone, to learn the size
         if status == 416:
             if not part.exists():
                 part.touch()                                    # an empty file has no byte range to ask for
@@ -313,7 +330,7 @@ class Connection:
             def one(r):
                 if self._should_stop():
                     raise DownloadStopped()
-                status, _h, data = self._piece(sha, r[0], r[1])
+                status, _h, data = self._piece(sha, r[0], r[1], self._should_stop)
                 if status != 206 or len(data) != r[1] - r[0] + 1:
                     raise ServerError(status, f"The server answered {status} for a piece of a result file.")
                 with open(part, "r+b") as g:              # a handle of its own: a shared position would mix the pieces

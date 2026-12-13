@@ -1,12 +1,4 @@
-from backend.supervisor import DIRECT_PORT, direct_address
-
-
-def test_the_direct_door_is_found_from_the_rental_providers_own_variables():
-    assert direct_address({}) == ""
-    assert direct_address({"PUBLIC_IPADDR": "1.2.3.4", f"VAST_TCP_PORT_{DIRECT_PORT}": "41234"}) == "1.2.3.4:41234"
-    assert direct_address({"RUNPOD_PUBLIC_IP": "5.6.7.8", f"RUNPOD_TCP_PORT_{DIRECT_PORT}": "10001"}) == "5.6.7.8:10001"
-    assert direct_address({"PUBLIC_IPADDR": "1.2.3.4"}) == ""                       # an address but no forwarded door: nothing
-    assert direct_address({"FUNUI_DIRECT_ADDRESS": "host:99", "PUBLIC_IPADDR": "1.2.3.4", f"VAST_TCP_PORT_{DIRECT_PORT}": "1"}) == "host:99"
+from backend.supervisor import DIRECT_PORT
 
 
 def test_any_forwarded_port_can_be_the_door_8191_first_and_never_ssh():
@@ -86,3 +78,24 @@ def test_the_door_is_encrypted_and_only_the_certificate_given_over_ssh_is_truste
         await sup.direct_site.cleanup()
     asyncio.run(go())
     assert seen == {"good": 200, "other": "refused", "plain": "refused"}
+
+
+def test_a_key_that_does_not_match_its_certificate_is_made_again_and_a_locked_folder_is_said(tmp_path):
+    import asyncio
+    from backend.supervisor import Supervisor, direct_certificate
+    cert, key, _pem, fp = direct_certificate(tmp_path)
+    assert direct_certificate(tmp_path)[3] == fp                     # kept while it fits
+    other = tmp_path / "other"
+    direct_certificate(other)
+    key.write_bytes((other / "direct.key").read_bytes())             # a key from another pair
+    assert direct_certificate(tmp_path)[3] != fp                     # made again, so the door can start
+
+    async def go(root):
+        sup = object.__new__(Supervisor)
+        sup.key, sup.direct_site, sup.direct, sup.root, sup.direct_why, sup.direct_cert = "k" * 40, None, "", root, "", ""
+        ok = await sup.open_direct("127.0.0.1", 0, "a:1")
+        return ok, sup.direct_why
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    ok, why = asyncio.run(go(blocker))                                # state/ cannot be made under a file
+    assert not ok and "could not start" in why

@@ -58,6 +58,17 @@ def direct_wanted(env=None) -> bool:
     return (env.get("FUNUI_DIRECT") or "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def _pair(cert, key_file) -> bool:
+    """Whether the key file holds the key this certificate was made for (a crash between the two writes leaves them apart)."""
+    from cryptography.hazmat.primitives import serialization
+    try:
+        key = serialization.load_pem_private_key(Path(key_file).read_bytes(), None)
+        same = serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+        return key.public_key().public_bytes(*same) == cert.public_key().public_bytes(*same)
+    except (OSError, ValueError, TypeError):
+        return False
+
+
 def direct_certificate(state: Path):
     """The door's own certificate and key (made once, kept in state/), as (cert file, key file, cert PEM, sha256 of the certificate).
     Traffic on the door is encrypted; the client trusts exactly this certificate, which it is given over the SSH connection."""
@@ -73,7 +84,8 @@ def direct_certificate(state: Path):
     try:
         pem = cert_file.read_bytes()
         cert = x509.load_pem_x509_certificate(pem)
-        if key_file.is_file() and cert.not_valid_after_utc > datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=30):
+        ends = getattr(cert, "not_valid_after_utc", None) or cert.not_valid_after.replace(tzinfo=datetime.timezone.utc)      # older cryptography has only the naive one
+        if key_file.is_file() and ends > datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=30) and _pair(cert, key_file):
             return cert_file, key_file, pem.decode(), hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).hexdigest()
     except (OSError, ValueError):
         pass
@@ -92,17 +104,6 @@ def direct_certificate(state: Path):
     return cert_file, key_file, pem.decode(), hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).hexdigest()
 
 
-def direct_address(env=None) -> str:
-    """The public "ip:port" a rental forwards to DIRECT_PORT, read from the provider's own variables ("" when it forwards none):
-    Vast.ai (PUBLIC_IPADDR, VAST_TCP_PORT_8191), RunPod (RUNPOD_PUBLIC_IP, RUNPOD_TCP_PORT_8191), or FUNUI_DIRECT_ADDRESS set by hand."""
-    env = os.environ if env is None else env
-    given = (env.get("FUNUI_DIRECT_ADDRESS") or "").strip()
-    if given:
-        return given
-    for ip, port in (("PUBLIC_IPADDR", f"VAST_TCP_PORT_{DIRECT_PORT}"), ("RUNPOD_PUBLIC_IP", f"RUNPOD_TCP_PORT_{DIRECT_PORT}")):
-        if env.get(ip) and env.get(port):
-            return f"{env[ip].strip()}:{env[port].strip()}"
-    return ""
 UPDATE_SECONDS = 900.0               # an update is git and pip: it gets this long while the worker still answers health
 ASK_SECONDS = 10.0                  # how long the worker has to answer stop, restart or update before it is ended
 HEALTH_SECONDS = 3.0
@@ -349,7 +350,7 @@ class Supervisor:
             return await self.proxy(request, body=raw, timeout=wait)
         except asyncio.TimeoutError:
             if not drop:
-                return web.json_response({"error": "The server is busy and did not answer. Choose to drop what runs to force it."}, status=504)
+                return web.json_response({"error": "The server did not answer in time. Try again and agree to stop what it is doing to force it."}, status=504)
         return await self.force(action, body)
 
     async def answers(self) -> bool:
@@ -422,21 +423,24 @@ class Supervisor:
         app.router.add_get("/api/direct/ping", ping)
         runner = web.AppRunner(app, access_log=None)
         await runner.setup()
+        import ssl
         try:
-            import ssl
             cert_file, key_file, self.direct_cert, _fp = direct_certificate(self.root / "state")
             tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             tls.minimum_version = ssl.TLSVersion.TLSv1_2
             tls.load_cert_chain(str(cert_file), str(key_file))
             site = web.TCPSite(runner, host, port, ssl_context=tls)
             await site.start()
-        except ImportError:
+        except (ImportError, AttributeError):
             await runner.cleanup()
-            self.direct_why = "the direct door needs the cryptography package, which is not installed here"
+            self.direct_why = "the direct door needs a newer cryptography package than the one installed here"
             return False
-        except OSError:
-            await runner.cleanup()                     # something else listens there: the next forwarded port is tried
-            return False
+        except OSError as exc:
+            await runner.cleanup()
+            if isinstance(exc, (PermissionError, ssl.SSLError)) or getattr(exc, "errno", 0) not in (98, 48, 10048):
+                self.direct_why = f"the direct door could not start ({exc})"
+                return False
+            return False                               # something else listens there: the next forwarded port is tried
         self.direct_site, self.direct = runner, public
         self.route = f"File transfers go over {self.direct} (port {port} here, encrypted); SSH is the fallback."
         log.info(self.route)

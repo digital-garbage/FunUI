@@ -517,7 +517,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
         try:
             await off(lambda: session.conn._json("POST", "/api/restart", {"mode": mode, "drop_queue": drop}, ok=(200, 202)))
         except Exception as exc:  # noqa: BLE001  the backend's own sentence is the answer
-            busy = "Jobs are running or waiting" in str(exc)
+            busy = "Jobs are running or waiting" in str(exc) or "did not answer" in str(exc)          # a worker that does not answer can be forced too
             return web.json_response({"detail": str(exc), "busy": busy}, status=409)
         return web.json_response({"restarting": True, "restarted": True})
 

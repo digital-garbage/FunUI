@@ -496,3 +496,29 @@ def test_two_downloads_on_one_connection_take_turns(served, tmp_path):
     [t.start() for t in threads]
     [t.join(20) for t in threads]
     assert got == {0: blobs[0], 1: blobs[1]}
+
+
+def test_a_download_piece_survives_a_reset_and_a_wrong_answer_from_the_door_and_hears_stop(monkeypatch):
+    import pytest
+    from client import connection
+    conn = connection.Connection("http://127.0.0.1:1")
+    monkeypatch.setattr(connection.time, "sleep", lambda s: None)
+    conn.add_lane("http://door:1", key="k")
+    seen = []
+
+    def request(method, path, headers=None, timeout=0, base=None, **_):
+        seen.append(base)
+        if len(seen) == 1:
+            return 401, {}, b""                      # the door answers wrongly
+        if len(seen) == 2:
+            raise ConnectionResetError("reset")      # a reset mid-body
+        conn._tl.wait = 0.0
+        return 206, {}, b"abc"
+    monkeypatch.setattr(conn, "_request", request)
+    import threading
+    conn._lock, conn._pieces, conn._routes = threading.Lock(), [], set()
+    conn._tl.wait = None
+    assert conn._piece("s", 0, 2)[2] == b"abc" and seen[0] == "http://door:1" and seen[1:] == [None, None]
+    monkeypatch.setattr(conn, "_request", lambda *a, **k: (503, {}, b""))
+    with pytest.raises(connection.DownloadStopped):
+        conn._piece("s", 0, 2, should_stop=lambda: True)

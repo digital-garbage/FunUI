@@ -200,7 +200,7 @@ export function createMaintenance({ api, flush }) {
           try { return await api.git("restart", { mode: how, ...(drop ? { drop_queue: true } : {}) }); }
           catch (err) {
             if (drop || !(err && err.status === 409 && err.body && err.body.busy)) throw err;      // only "busy" is asked about
-            const stop = await c.modal.dialogue({ title: "A generation is running", message: "The backend did not restart because it is busy. Stopping the run loses it. Or wait, and restart when it has finished.", confirmLabel: "Stop the run and restart", cancelLabel: "Wait" }).result;
+            const stop = await c.modal.dialogue({ title: "The backend is busy", message: "The backend did not restart because it is busy or not answering. Forcing it stops whatever it is doing and loses a running generation. Or wait, and restart when it has finished.", confirmLabel: "Stop the run and restart", cancelLabel: "Wait" }).result;
             if (!stop) return { restarting: false, quiet: true };
             drop = true;
           }
