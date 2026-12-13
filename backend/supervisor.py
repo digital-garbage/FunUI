@@ -328,7 +328,11 @@ class Supervisor:
             if not isinstance(body, dict) or body.get("mode") not in ("clean", "keep"):
                 return web.json_response({"error": "Say whether to clean or keep."}, status=400)
             await asyncio.to_thread(self.kill)
-            return web.json_response({"restarting": True, "forced": True, "mode": body["mode"]}, status=202)
+            cleaned = 0
+            if body["mode"] == "clean":                              # the worker is gone, so its temp folder can be emptied from here
+                from .assets import Assets
+                cleaned = await asyncio.to_thread(Assets(self.root).clean_temp)
+            return web.json_response({"restarting": True, "forced": True, "mode": body["mode"], "cleaned": cleaned}, status=202)
         if action == "stop":
             self.exiting = True
             await asyncio.to_thread(self.kill)

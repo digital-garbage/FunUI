@@ -108,8 +108,13 @@ def test_hung_worker_is_replaced_on_restart_with_drop(front, monkeypatch):
             old = sup.proc.pid
             async with s.post(base + "/api/restart", json={"mode": "keep"}) as r:
                 assert r.status == 504                                   # nothing dropped without being asked
-            async with s.post(base + "/api/restart", json={"mode": "keep", "drop_queue": True}) as r:
-                assert r.status == 202 and (await r.json())["forced"] is True
+            leftover = sup.root / "temp" / "job.part"
+            leftover.parent.mkdir(parents=True, exist_ok=True)
+            leftover.write_bytes(b"x")
+            async with s.post(base + "/api/restart", json={"mode": "clean", "drop_queue": True}) as r:
+                said = await r.json()
+                assert r.status == 202 and said["forced"] is True and said["cleaned"] == 1
+            assert not leftover.exists()                                 # a forced "clean" empties temp like a normal one
             for _ in range(100):                                        # a new worker took its place
                 if sup.proc.pid != old and sup.proc.poll() is None:
                     break
