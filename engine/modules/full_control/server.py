@@ -1,4 +1,4 @@
-WARNING = "full control is ON: nothing is being refused or guarded, and any consequences of these settings are yours"
+WARNING = "full control is ON: settings that look wrong are not stopped or guarded, and any consequences of them are yours. A size the model cannot take, or a clip bigger than the whole memory, is still refused"
 
 
 def is_on(manifest) -> bool:

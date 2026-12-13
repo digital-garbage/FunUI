@@ -595,7 +595,10 @@ class Engine:
         if source.startswith("comfy:"):
             name, _, base = source[6:].partition("@")
             path = comfy_file(name)
-            target = os.path.join(models_dir(), "comfy__" + re.sub(r"[^\w.\-]+", "_", os.path.splitext(os.path.basename(path))[0]))
+            tag = re.sub(r"[^\w.\-]+", "_", os.path.splitext(os.path.basename(path))[0])
+            if base.strip():                                  # a different base is a different config: it gets its own folder
+                tag += "__" + re.sub(r"[^\w.\-]+", "_", base.strip())
+            target = os.path.join(models_dir(), "comfy__" + tag)
             job.dir = target
             if os.path.exists(os.path.join(target, ".complete")):
                 return os.path.join(target, "base"), path

@@ -198,7 +198,7 @@ def _summary(run, st, cfg, rs):
         run.note(f"seconds per model call: first {times[0][2]:.1f} s" +
                  (f", the other {len(rest)} average {sum(rest) / len(rest):.1f} s ({', '.join(f'{t:.1f}' for t in rest)})" if rest else ""))
     if st["failed"]:
-        run.note(f"the {_SHOWN.get(cfg['engine'], cfg['engine'])} kernel failed once and that run went on with full attention: {st['failed']}")
+        run.note(f"the {_SHOWN.get(cfg['engine'], cfg['engine'])} failed once and that run went on with full attention: {st['failed']}")
     st["history"].clear()
 
 
@@ -226,10 +226,11 @@ def make_attention(st, cfg, rs, memory=None):
             if callable(getattr(mem, "kill", None)):
                 mem.kill()
             torch.cuda.empty_cache()
+            st["layer"] -= 1                                  # the retry is the same layer, not the next
             try:
                 return sparse(q, k, v, info)
             except Exception as exc:  # noqa: BLE001 -- the second try may fail in any way: full attention takes over
-                st["failed"] = (f"out of memory twice in step {st.get('step', '?')}: {exc}" if isinstance(exc, torch.OutOfMemoryError)
+                st["failed"] = (f"out of memory twice: {exc}" if isinstance(exc, torch.OutOfMemoryError)
                                 else f"{type(exc).__name__} after an out-of-memory retry: {exc}")
                 log.warning("SLA %s failed twice, full attention from here this run", _SHOWN.get(cfg["engine"], cfg["engine"]))
                 st["dense_now"] = True

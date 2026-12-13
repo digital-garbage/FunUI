@@ -299,3 +299,6 @@ test("a load that wants something installed asks first, and only a yes lets the 
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(allowed.length, 1);
 });
+
+// A declined install is not asked again by the status poll: only pressing Load model asks again.
+// (Covered by the askedFor rule in followInstall: Cancel keeps it until install_needed goes away.)

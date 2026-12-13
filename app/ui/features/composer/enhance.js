@@ -28,12 +28,13 @@ export function enhance(app, own) {
   let askedFor = "", note = null, installing = false, dismissed = false;
   const followInstall = (r) => {
     const need = r.install_needed;
+    if (!need) askedFor = "";
     if (need && askedFor !== need.what) {
       askedFor = need.what;
       c.modal.choice({ title: "Install on the backend?", subtitle: `To run this model the backend needs to install ${need.what}. It happens on the backend, not on this computer, and may take several minutes.`, items: [
         { id: "yes", label: "Install", hint: "Installs it now and loads the model afterwards." },
         { id: "no", label: "Cancel", hint: "Nothing is installed; the model stays unloaded." }] }).result.then(async (how) => {
-        if (how !== "yes") { askedFor = ""; return; }          // asked again the next time a load stops for it
+        if (how !== "yes") return;          // declined: not asked again until the person presses Load model again or the backend no longer needs it
         installing = true;
         try { await app.api.enhancerEngineAllowInstall(); } catch (err) { installing = false; c.toast.warn({ text: `Could not start the install: ${err.message}` }); return; }
         refreshEngine();
@@ -140,14 +141,14 @@ export function enhance(app, own) {
         const rows = (list) => c.region.stack({ gap: "xs", children: list.map((f) => c.checkboxRow.default({ label: `${f.name} (${gb(f.size)})${have(f) ? ", downloaded" : ""}`, checked: picked.includes(f.name), disabled: free(), onChange: (x) => choose(f.name, x) })) });
         const listed = Boolean(r) && (sel.length > 0 || Boolean(r.file));
         return [
-          (statusHint = c.hint.default({ text: engineSet ? engineLine() : "No model chosen: the pipeline's own text encoder writes the rewrites, and it cannot chat." })),
+          (statusHint = c.hint.default({ text: engineSet ? engineLine() : "No model chosen: nothing is rewritten. Pick an Engine model below." })),
           c.collapsible.default({ label: "Download", open: folds.dl, onToggle: (o) => { folds.dl = o; }, body: c.region.stack({ gap: "xs", children: [
             ...(listed ? [c.hint.default({ text: "Nothing checked downloads the whole repo. Pick one model file (a new pick replaces it) and its mmproj for pictures. Only missing files download." }), rows(sel)] : []),
             c.toolbar.default({ items: [c.button.sm({ label: "Download", tone: "ghost", title: "Download the model's files only (the checked ones); nothing is loaded into memory and the loaded model stays", disabled: free(engineSet) || Boolean(engine.download), onClick: () => app.api.enhancerEngineDownload(val("engine_model", "")).then((r) => { watchUntil = Date.now() + 15000; if (r && r.started === false) c.toast.warn({ text: "Not started: a download is still running. Try again when it ends." }); refreshEngine(); refreshDownloads(); }).catch((e) => c.toast.warn({ text: `Could not start downloading: ${e.message}` })) })] })] }) }),
           c.collapsible.default({ label: "Load", open: folds.ld, onToggle: (o) => { folds.ld = o; }, body: c.region.stack({ gap: "xs", children: [
             c.hint.default({ text: "Every downloaded model. Check the one to load; the loaded model keeps working until the new one's files are in place, then it is unloaded first." }),
             ...(downloads.length ? [c.region.stack({ gap: "xs", children: downloads.map((m) => { const src = m.source || m.name.replace("__", "/"); return c.checkboxRow.default({ label: `${m.name.replace("__", "/")}: ${gb(m.size)}${m.loaded ? " (loaded)" : ""}`, checked: pickNow() === src, disabled: free(), onChange: (x) => { loadPick = x ? src : ""; draw(); } }); }) })] : [c.hint.default({ text: "Nothing is downloaded yet. Loading downloads the model typed above first." })]),
-            c.toolbar.default({ items: [c.button.sm({ label: "Load model", disabled: free(engineSet || pickNow()) || Boolean(engine.loading), onClick: () => { const src = pickNow() || val("engine_model", ""); if ((downloads.find((m) => (m.source || m.name.replace("__", "/")) === src) || {}).loaded && engine.phase === "ready") return c.toast.info({ text: "That model is already loaded." }); (pickNow() ? set("engine_model", src) : Promise.resolve()).then(() => app.api.enhancerEngineLoad(src, val("precision", "auto"))).then(() => { watchUntil = Date.now() + 15000; return refreshEngine(); }).catch((e) => c.toast.warn({ text: `Could not start loading: ${e.message}` })); } }),
+            c.toolbar.default({ items: [c.button.sm({ label: "Load model", disabled: free(engineSet || pickNow()) || Boolean(engine.loading), onClick: () => { askedFor = ""; const src = pickNow() || val("engine_model", ""); if ((downloads.find((m) => (m.source || m.name.replace("__", "/")) === src) || {}).loaded && engine.phase === "ready") return c.toast.info({ text: "That model is already loaded." }); (pickNow() ? set("engine_model", src) : Promise.resolve()).then(() => app.api.enhancerEngineLoad(src, val("precision", "auto"))).then(() => { watchUntil = Date.now() + 15000; return refreshEngine(); }).catch((e) => c.toast.warn({ text: `Could not start loading: ${e.message}` })); } }),
               c.button.sm({ label: "Delete", tone: "ghost", title: "Remove the checked model's downloaded files from disk", disabled: !pickNow() || Boolean(engine.loading), onClick: () => forget(downloads.find((m) => (m.source || m.name.replace("__", "/")) === pickNow())) }),
               c.button.sm({ label: "Unload", tone: "ghost", disabled: free(engineSet) || engine.phase !== "ready", onClick: () => app.api.enhancerEngineUnload().then(refreshEngine) })] })] }) })]; })(),
       c.collapsible.default({ label: "Main settings", open: folds.main, onToggle: (o) => { folds.main = o; }, body: c.region.stack({ gap: "xs", children: [

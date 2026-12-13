@@ -1227,6 +1227,8 @@ def mp4_bytes(pictures: torch.Tensor, wav: bytes, fps: int, job: str, encode=Non
         raise ValueError("The save options are an encoder (auto, gpu, cpu), a codec (h264, h265, av1) and a quality (standard, high, maximum).")
     attempts = ([True] if encode["encoder"] != "cpu" and not _GPU_ENCODER_REFUSED else []) + [False]      # a card that refused once keeps refusing: later videos go straight to the CPU
     why = None
+    if encode["encoder"] != "cpu" and _GPU_ENCODER_REFUSED and note:
+        note("saved on the CPU: the graphics card's encoder refused to start earlier in this backend session")
     for gpu in attempts:
         try:
             data = _encode_mp4(pictures, wav, fps, job, video_codec_args(encode["codec"], gpu, encode["quality"]))
