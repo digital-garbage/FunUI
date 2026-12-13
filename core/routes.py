@@ -312,31 +312,6 @@ def register(routes, prefix=None):
             return web.json_response({"problems": problems}, status=400)
         return web.json_response({"media": saved, "problems": problems})
 
-    @routes.post(P + "/api/mirror/media")
-    async def _media_mirror(req):
-        """A copy of a media file under the id another FunUI gave it: how a remote machine receives what the local project holds.
-        Multipart: an `id` field, then the file. Answers with whether it is held now."""
-        reader = await req.multipart()
-        mid, saved = None, False
-        while True:
-            part = await reader.next()
-            if part is None:
-                break
-            if part.name == "id":
-                mid = (await part.text()).strip()
-            elif part.filename:
-                if media.get(mid or ""):
-                    await part.release()
-                    saved = True
-                    continue
-                data = bytes(await part.read(decode=False))
-                try:
-                    await asyncio.to_thread(media.save_upload, part.filename, data, None, mid)
-                    saved = True
-                except ValueError as exc:
-                    return web.json_response({"problems": [str(exc)]}, status=400)
-        return web.json_response({"held": bool(saved and mid and media.get(mid))})
-
     @routes.get(P + "/api/media/{mid}/file")
     async def _media_file(req):
         path = media.path_for(req.match_info["mid"])
@@ -520,7 +495,7 @@ def register(routes, prefix=None):
 
     # ── story ─────────────────────────────────────────────────────────────
     # All scenes as one box, cut by marker words -- see core/story.py. Split
-    # and join live here, not in the browser, so there is one implementation.
+    # lives here, not in the browser, so there is one implementation (the browser joins on its own).
 
     @routes.get(P + "/api/story/markers")
     async def _story_markers(_req):
@@ -547,17 +522,6 @@ def register(routes, prefix=None):
         if not isinstance(body, dict) or not isinstance(body.get("text", ""), str):
             return web.json_response({"problems": ["send {text: string}"]}, status=400)
         return web.json_response({"scenes": story.split(body.get("text", ""))})
-
-    @routes.post(P + "/api/story/join")
-    async def _story_join(req):
-        try:
-            body = await req.json()
-        except Exception:  # noqa: BLE001
-            return web.json_response({"problems": ["that is not JSON"]}, status=400)
-        scenes = body.get("scenes") if isinstance(body, dict) else None
-        if not isinstance(scenes, list) or not all(isinstance(x, str) for x in scenes):
-            return web.json_response({"problems": ["send {scenes: [string, ...]}"]}, status=400)
-        return web.json_response({"text": story.join(scenes)})
 
     @routes.post(P + "/api/prompt/expand")
     async def _prompt_expand(req):

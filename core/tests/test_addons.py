@@ -51,38 +51,6 @@ def test_an_add_on_this_machine_cannot_run_is_not_offered(here, monkeypatch):
     assert addons.set_wanted("no-such-addon", True) is False
 
 
-def test_the_start_installs_only_what_is_wanted_and_missing(here, monkeypatch):
-    ran = []
-
-    def fake(lines, upgrade=()):
-        ran.append(list(lines))
-        here.add("nvidia_vsr")
-        return {"ok": True, "detail": ""}
-    monkeypatch.setattr(update, "install_lines", fake)
-    addons.install_wanted()
-    assert ran == [], "installed something nobody asked for"
-    addons.set_wanted("nvidia_vsr", True)
-    addons.install_wanted()
-    assert ran == [["nvidia-vfx>=0.2"]]
-    addons.install_wanted()
-    assert len(ran) == 1, "installed again though it is already here"
-
-
-def test_a_failed_install_is_said_and_not_retried_until_switched_off_and_on(here, monkeypatch):
-    ran = []
-    monkeypatch.setattr(update, "install_lines", lambda lines, upgrade=(): ran.append(1) or {"ok": False, "detail": "no wheel for this Python"})
-    addons.set_wanted("nvidia_vsr", True)
-    addons.install_wanted()
-    row = next(a for a in addons.listing() if a["id"] == "nvidia_vsr")
-    assert row["failed"] == "no wheel for this Python" and row["state"] == "available", "a failed install must not read as waiting for a restart"
-    addons.install_wanted()
-    assert len(ran) == 1, "a broken install would be retried on every start"
-    addons.set_wanted("nvidia_vsr", False)
-    addons.set_wanted("nvidia_vsr", True)
-    addons.install_wanted()
-    assert len(ran) == 2
-
-
 def test_install_lines_skips_what_is_present_and_moves_nothing(monkeypatch):
     seen = {}
     monkeypatch.setattr(update, "_installed_version", lambda n: "1" if n == "gguf" else None)

@@ -30,7 +30,7 @@ Put model files in the backend's `~/FunUI/models` (`checkpoints`, `diffusion_mod
 
 ## 5. Write the story
 
-Click **◆ Composer** (right end of the timeline header) and write all scenes in one box, separated by the cut word (see the Cuts tab). Each piece becomes one clip on the timeline. Composer also keeps `$variables`, templates and shortcuts, and has an optional **Enhance** tab: a language model rewrites each finished prompt. On H3, pick a chat encoder (for example Gemma 4) under Enhance ▸ Encoder, because H3's own encoder cannot write prose. Leave Encoder family at its default unless your encoder belongs to another family (Gemma 4 worked with the default).
+Click **Composer** (right end of the timeline header) and write all scenes in one box, separated by the cut word (see the Cuts tab). Each piece becomes one clip on the timeline. Composer also keeps `$variables`, templates and shortcuts, and has an optional **Enhance** tab: a language model rewrites each finished prompt. On H3, pick a chat encoder (for example Gemma 4) under Enhance ▸ Encoder, because H3's own encoder cannot write prose. Leave Encoder family at its default unless your encoder belongs to another family (Gemma 4 worked with the default).
 
 ## 6. Generate
 
@@ -43,7 +43,7 @@ Watch the Log window if nothing happens: a feature that fails says why there.
 
 ## 7. Cut, render, export
 
-Trim and split clips on the timeline. The **＋ Add** menu in the timeline toolbar adds a scene, a video clip or audio track from the bin, an effect or transition, or a text or picture overlay. **⧉ Render** (timeline header) joins the timeline into one file; **⤓ Export** (toolbar) downloads the picked clip (picture only: a clip whose sound was separated is silent there, Render mixes it).
+Trim and split clips on the timeline. The **＋ Add** menu in the timeline toolbar adds a scene, a video clip or audio track from the bin, an effect or transition, or a text or picture overlay. **Render** (timeline header) joins the timeline into one file; **⤓ Export** (toolbar) downloads the picked clip (picture only: a clip whose sound was separated is silent there, Render mixes it).
 
 ## 8. Teach it your taste (optional)
 
@@ -51,7 +51,7 @@ Rate a result with **Rate scene...** in the timeline header, next to **Takes ×N
 
 **What learns from ratings.** Only features that say so in their hint: for example Taste steering (REINS), Attention explorer, Decisiveness, Taste prompt nudge, Velocity bias, EchoShift and First-step seed search. Each run keeps a compact numeric summary of how the model behaved (no pictures or text). When you rate that run, the summary is filed under your key as liked or disliked. A learning feature then pushes new runs toward the liked summaries and away from the disliked ones. Newer ratings count more than old ones, so your taste can move. Everything stays on your computer.
 
-**How much you need.** It differs per feature and the hint says so. Most need at least 2 liked and 2 disliked runs under the same key. Taste prompt nudge and similar prompt-based ones need 3 liked clips. First-step seed search needs 10 rated clips with both kinds. Until there is enough, the feature does nothing and the Log tells you it needs more ratings. "Learn what I like" in LoRA training works differently: it trains a LoRA on your liked clips.
+**How much you need.** It differs per feature and the hint says so. Most need at least 2 liked and 2 disliked runs under the same key. Taste prompt nudge and similar prompt-based ones need 3 liked clips. First-step seed search needs 10 rated clips with both kinds. Until there is enough, the feature does nothing and the Log tells you it needs more ratings. LoRA training works differently: choose Liked results as the data and it trains a LoRA on your liked clips.
 
 ## 9. Features marked experimental
 
@@ -63,7 +63,7 @@ Rate a result with **Rate scene...** in the timeline header, next to **Takes ×N
 - Wrong look: Settings ▸ Appearance. Lost a layout: View ▸ Reset Layout. Lost a project: File ▸ Open recent.
 - A bug or a missing feature: please open an [issue](https://github.com/digital-garbage/FunUI/issues).
 
-## Known limits in 5.2
+## Known limits
 
 - The Start picture slot sets the video's shape only; it is not a start frame. Use First frame for that.
 - For first steps on a smaller picture and the rest at full size, use **Two stages** in Settings ▸ Models & Pipeline. It works on H3 and is marked experimental. "Finish at full size by: Steppe upscaler" draws the whole clip at half the size and lets a small Steppe network (a file from TensorForger/Steppe-H3-Video in `latent_upscale_models`) make it twice as big, and optionally twice the frame rate (48 a second), with no second sampling.

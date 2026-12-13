@@ -279,6 +279,6 @@ def poster(src: str, out_jpg: str, height: int = 96) -> None:
 def temp_file(name: str) -> str:
     base = comfy_dir("temp")
     if not base:
-        raise ClipError("ComfyUI's temp folder is not available here, so nothing can be written for playback.")
+        raise ClipError("The temp folder is not available here, so nothing can be written for playback.")
     Path(base).mkdir(parents=True, exist_ok=True)
     return os.path.join(base, name)

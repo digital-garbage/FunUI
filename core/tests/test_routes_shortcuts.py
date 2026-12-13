@@ -122,8 +122,8 @@ def test_prompt_expand_on_a_non_object_body_is_a_400(server):
 
 
 def test_story_split_join_and_markers_over_http(server):
-    _, joined = _request(server, "POST", "/fun/api/story/join", {"scenes": ["a", "", "b"]})
-    status, split = _request(server, "POST", "/fun/api/story/split", {"text": joined["text"]})
+    from core import story
+    status, split = _request(server, "POST", "/fun/api/story/split", {"text": story.join(["a", "", "b"])})
     assert status == 200 and split["scenes"] == ["a", "", "b"]
 
     status, saved = _request(server, "POST", "/fun/api/story/markers", {"markers": ["cut"]})
@@ -135,7 +135,6 @@ def test_story_split_join_and_markers_over_http(server):
 def test_story_rejects_bad_bodies_and_an_empty_marker_list(server):
     assert _request(server, "POST", "/fun/api/story/markers", {"markers": []})[0] == 400
     assert _request(server, "POST", "/fun/api/story/split", {"text": 5})[0] == 400
-    assert _request(server, "POST", "/fun/api/story/join", {"scenes": [1]})[0] == 400
 
 
 def test_categories_export_import_over_http(server):

@@ -46,10 +46,7 @@ _AUDIO_EXT = frozenset({".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac", ".opus"
 #: not on this list is rejected before it reaches a filename.
 ALLOWED_EXT = _IMAGE_EXT | _VIDEO_EXT | _AUDIO_EXT
 
-#: Matches ComfyUI's own --max-upload-size default (100MB): FunUI's routes
-#: ride on ComfyUI's Application in production, which already refuses a bigger
-#: body before this ever runs. A larger number here would be a limit this
-#: store claims to enforce but never gets the chance to.
+#: The biggest file the media store takes (100 MB). FunUI's own check: the web server's body limit is higher.
 MAX_BYTES = 100 * 1024 * 1024
 
 
