@@ -227,7 +227,7 @@ def from_state_dict(sd, dtype=None):
     if any(".q.weight" in str(k) or ".proj_out.weight" in str(k) for k in sd):
         raise ValueError(
             "this H3 latent upscaler has attention blocks, which this loader does not build "
-            "— use the companion custom node for that checkpoint")
+            "and FunUI cannot run this file yet: pick another upscaler file")
     model = H3LatentResizer3D(**detect_config(sd))
     model.load_state_dict(sd, strict=True)
     model.eval().requires_grad_(False)

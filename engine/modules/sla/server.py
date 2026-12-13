@@ -198,7 +198,7 @@ def _summary(run, st, cfg, rs):
         run.note(f"seconds per model call: first {times[0][2]:.1f} s" +
                  (f", the other {len(rest)} average {sum(rest) / len(rest):.1f} s ({', '.join(f'{t:.1f}' for t in rest)})" if rest else ""))
     if st["failed"]:
-        run.note(f"the {cfg['engine']} kernel failed once and that run went on with full attention: {st['failed']}")
+        run.note(f"the {_SHOWN.get(cfg['engine'], cfg['engine'])} kernel failed once and that run went on with full attention: {st['failed']}")
     st["history"].clear()
 
 
@@ -228,15 +228,16 @@ def make_attention(st, cfg, rs, memory=None):
             torch.cuda.empty_cache()
             try:
                 return sparse(q, k, v, info)
-            except torch.OutOfMemoryError as exc:
-                st["failed"] = f"out of memory twice in step {st.get('step', '?')}: {exc}"
-                log.warning("SLA %s ran out of memory twice, full attention from here this run", cfg["engine"])
+            except Exception as exc:  # noqa: BLE001 -- the second try may fail in any way: full attention takes over
+                st["failed"] = (f"out of memory twice in step {st.get('step', '?')}: {exc}" if isinstance(exc, torch.OutOfMemoryError)
+                                else f"{type(exc).__name__} after an out-of-memory retry: {exc}")
+                log.warning("SLA %s failed twice, full attention from here this run", _SHOWN.get(cfg["engine"], cfg["engine"]))
                 st["dense_now"] = True
                 return dense()
         except Exception as exc:  # noqa: BLE001 -- a bad kernel must not end the run
             if st["failed"] is None:
                 st["failed"] = f"{type(exc).__name__}: {exc}"
-                log.warning("SLA %s kernel failed, full attention from here this run", cfg["engine"], exc_info=True)
+                log.warning("SLA %s kernel failed, full attention from here this run", _SHOWN.get(cfg["engine"], cfg["engine"]), exc_info=True)
             st["dense_now"] = True
             return dense()
 

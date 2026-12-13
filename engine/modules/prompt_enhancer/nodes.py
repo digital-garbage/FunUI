@@ -105,6 +105,7 @@ def _chat_reply(conversation, message, *, stop, notes="", prompts=None, comments
     """One live answer in a conversation, from the encoder the person picked. -> {"ok", "reply", "status"}. The exchange joins the conversation."""
     key = str(conversation or "").strip()
     editing, editor, text_mode, actions = False, None, False, None
+    engine_failed, engine_model_was = None, ""
     if not key:
         return {"ok": False, "reply": "", "status": "no conversation"}
     engine_model = "" if use_comfy else (str(engine_model or "").strip() or (f"comfy:{encoder_file}" if encoder_file else ""))
@@ -115,7 +116,7 @@ def _chat_reply(conversation, message, *, stop, notes="", prompts=None, comments
         except Exception as e:                                      # noqa: BLE001
             if not encoder_file:
                 return {"ok": False, "reply": "", "status": f"could not load the engine model {engine_model}: {e}"}
-            engine_model = ""                                       # an older project's encoder: ComfyUI's own loader reads it
+            engine_failed, engine_model = e, ""                     # an older project's encoder file: a stand-in may still read it; if not, the engine's own reason is said
         else:
             clip = EngineClip(ENGINE, on_event, live="chat", cache=speed.get("prefix_cache", True), lookup=speed.get("lookup_tokens", 0), compiled=speed.get("compile_decode", False))
             if helper and on_event:                                  # the helper acts on the project: each call is asked of the person
@@ -141,7 +142,8 @@ def _chat_reply(conversation, message, *, stop, notes="", prompts=None, comments
         try:
             clip = _own_encoder(encoder_file, encoder_family)
         except Exception as e:                                      # noqa: BLE001
-            return {"ok": False, "reply": "", "status": f"could not load the encoder {encoder_file}: {e}"}
+            why = engine_failed if engine_failed is not None else e
+            return {"ok": False, "reply": "", "status": f"could not load the model {encoder_file}: {why}"}
     state = CONVOS.setdefault(key, {"summary": "", "turns": collections.deque(maxlen=en.CONVO_KEEP), "seen": set()})
     CONVOS.move_to_end(key)
     sheet = __import__(__package__ + ".rules", fromlist=["sheet"]).sheet(rules) if editing else ""
@@ -442,6 +444,7 @@ def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_le
             return (text, "prefix/postfix not found")
         body = text[len(pre):len(text) - len(post)].strip()
     engine_model = "" if use_comfy else (str(engine_model or "").strip() or (f"comfy:{encoder_file}" if encoder_file else ""))          # a file picked from ComfyUI's list runs on the engine
+    engine_failed = None
     if engine_model:
         try:
             ENGINE.serve(engine_model, precision)
@@ -452,13 +455,14 @@ def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_le
                 _log({"prompt_id": _prompt_id(), "status": f"could not load the engine model {engine_model}: {e}", "before": text,
                       "after": text, "thinking": "", "sent": "", "ok": False})
                 return (text, "engine failed")
-            engine_model = ""                                   # the encoder file is read by _own_encoder below
+            engine_failed, engine_model = e, ""                 # the encoder file is read by _own_encoder below; if that cannot, the engine's own reason is said
     if not engine_model and encoder_file:
         try:
             clip = _own_encoder(encoder_file, encoder_family)
         except Exception as e:                                  # noqa: BLE001 -- the prompt must still go through
-            log.warning("FunUI Prompt enhancer", f"could not load {encoder_file}: {e}; the original prompt is used")
-            _log({"prompt_id": _prompt_id(), "status": f"could not load the encoder {encoder_file}: {e}", "before": text,
+            why = engine_failed if engine_failed is not None else e
+            log.warning("FunUI Prompt enhancer", f"could not load {encoder_file}: {why}; the original prompt is used")
+            _log({"prompt_id": _prompt_id(), "status": f"could not load the model {encoder_file}: {why}", "before": text,
                   "after": text, "thinking": "", "sent": "", "ok": False})
             return (text, "encoder failed")
     if clip is None:

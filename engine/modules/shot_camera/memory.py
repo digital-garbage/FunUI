@@ -7,7 +7,7 @@ Silent until MIN_PROMPTS prompts have been seen: one prompt's words are not a ha
 seen again counts nothing, so regenerating does not inflate a word.
 
 Self-contained: no dependency on the host pack. One store per user, at
-`<ComfyUI user dir>/shot_camera/focus_memory.json` (else `~/.shot_camera/focus_memory.json`);
+`$FUNUI_DATA/shot_camera/focus_memory.json` (else `~/.funui/shot_camera/focus_memory.json`);
 the SHOT_CAMERA_MEMORY environment variable names another file. Delete the file to forget.
 """
 

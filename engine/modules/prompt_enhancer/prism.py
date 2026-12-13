@@ -207,6 +207,7 @@ def ensure_server(say=lambda text: None, cuda=False) -> str:
     found = server_exe(root)
     if found:
         return found
+    gguf.require("PrismML's llama.cpp, fetched from GitHub and built on the backend (it takes a while, and may first install the CUDA toolkit with apt, a few GB)")
     for tool in ("git", "cmake"):
         if shutil.which(tool) is None:
             raise RuntimeError(f"{tool} is needed to build PrismML's llama.cpp for this model and was not found (apt install {tool})")

@@ -86,7 +86,7 @@ SETTINGS = {
     "camera": {"type": "enum", "options": [{"value": v, "label": v.capitalize()} for v in ("static", "pan", "dolly", "orbit")], "default": "static",
                "label": "Camera move", "hint": "Experimental. The adapter was trained with camera poses; this gives it a simple move to follow.", "when": _SPARK},
     "camera_amount": {"type": "float", "default": 1.0, "min": 0.0, "max": 3.0, "step": 0.1, "label": "Camera move amount",
-                      "hint": "Pan and orbit: 20 degrees a second per unit. Dolly: units a second along the view.", "when": _SPARK},
+                      "hint": "Pan and orbit: turn 20 degrees a second for each unit. Dolly: units a second along the view.", "when": _SPARK},
     # Mix Forcing
     "mix_history": {"type": "int", "default": 12, "min": 1, "max": 12, "label": "Past chunks kept", "ui": "slider",
                     "hint": "The LoRA was trained with up to 12. Fewer use less memory. Each chunk sees one prompt (use Timed prompts) and the "

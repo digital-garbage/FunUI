@@ -204,7 +204,7 @@ def build_for_card(say, capability):
     exe, version = nvcc_version()
     if not exe:
         return False, "no CUDA toolkit (nvcc) was found, which a build for this card needs"
-    require("a build of llama.cpp made for this card (it takes a while)")
+    require("a build of llama.cpp made for this card (it takes a while, and may first install the CUDA toolkit with apt, a few GB)")
     need = TOOLKIT_FOR_12 if needs_own_build(capability) else (11, 0)
     if version < need:
         return False, f"the CUDA toolkit here is {version[0]}.{version[1]} (nvcc), too old for this card: it needs {need[0]}.{need[1]} or newer"
@@ -823,7 +823,7 @@ def load(path, *, cuda, context=0, say=lambda text: None):
             try:
                 rebuild_for_card(RuntimeError("this llama.cpp build has no graphics-card support."), say, force=True)
             except RuntimeError as exc:
-                if "Restart the backend" in str(exc):
+                if "Restart the backend" in str(exc) or isinstance(exc, NeedsInstall):
                     raise
                 say(f"engine: {exc}")
         make_room(path, projector, say)

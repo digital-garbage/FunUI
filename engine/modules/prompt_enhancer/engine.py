@@ -424,8 +424,13 @@ def label(source):
     return f"{repo} ({len(files)} files)" if files else source.partition("@")[0]
 
 
-def comfy_interrupted() -> bool:
+def job_stopped() -> bool:
     """Whether the job being served was told to stop. False outside a job."""
+    from . import nodes
+    try:
+        nodes.CANCEL()
+    except Exception:                                   # noqa: BLE001 -- the job's own "stopped" signal, whatever its type
+        return True
     return False
 
 
@@ -433,7 +438,7 @@ ASKING = threading.local()                    # `.stop`: the flag of the Helper 
 
 
 class Cancel(threading.Event):
-    """A request's stop flag. With `interruptible`, ComfyUI's own interrupt (the Stop button) sets it too: used for a rewrite that runs inside a generation."""
+    """A request's stop flag. With `interruptible`, the job's Stop sets it too: used for a rewrite that runs inside a generation."""
 
     def __init__(self, interruptible=False, also=None):
         super().__init__()
@@ -441,7 +446,7 @@ class Cancel(threading.Event):
         self.also = also                          # another flag that stops it too: the Helper's own Stop, for the request this thread is serving
 
     def is_set(self):
-        return super().is_set() or (self.interruptible and comfy_interrupted()) or (self.also is not None and self.also.is_set())
+        return super().is_set() or (self.interruptible and job_stopped()) or (self.also is not None and self.also.is_set())
 
 
 class Turns:

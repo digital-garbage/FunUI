@@ -29,7 +29,7 @@ SETTINGS = {
              "hint": "pi-H3: Lakonik's 2 or 4 step adapters, from the pi_h3 folder. PTD: 4 to 8 hops, from the ptd folder. "
                      "AnyFlow 2: NVIDIA's 4 step LoRAs, picked from the loras folder.", "when": _ON},
     "pi_adapter": {"type": "model", "kind": "pi_adapter", "default": "", "label": "pi-H3 adapter file",
-                   "hint": "A pi_h3 2 or 4 step adapter from the pi_h3 folder. Made for the stock FL2VA base; on a merged model lower the strength.",
+                   "hint": "A pi_h3 2 or 4 step adapter from the pi_h3 folder. Made for the stock base model; on a merged model lower the strength.",
                    "when": _PI},
     "pi_strength": {"type": "float", "default": 1.0, "min": 0.0, "max": 1.0, "step": 0.05, "label": "Adapter strength", "ui": "slider",
                     "hint": "1 = the file as trained. Lower blends it with your model's own weights; try it on a merged or finetuned model.",

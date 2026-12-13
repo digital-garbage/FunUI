@@ -25,7 +25,7 @@ SETTINGS = {
                 "hint": "Leaves the tokens of the reference pictures and clips that a video codec finds static or flat out of every step, so the references cost less. "
                         "Meant for the CodecOPSD LoRA; without it the picture can change, most for clips."},
     "clip_drop": {"type": "float", "default": 0.7, "min": 0.3, "max": 0.9, "step": 0.05, "label": "Clip tokens left out", "ui": "slider",
-                  "hint": "The share of a reference clip's tokens left out. 0.7 is what the CodecOPSD LoRA was trained with; other values are untested.",
+                  "hint": "The share of a reference clip's tokens left out. 0.7 is what the CodecOPSD LoRA was trained with.",
                   "when": _ON},
     "pictures": {"type": "bool", "default": True, "label": "Prune pictures too",
                  "hint": "Reference pictures lose their flat areas as well. Off: only clips are pruned.", "when": _ON},

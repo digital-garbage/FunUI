@@ -662,7 +662,7 @@ def test_a_model_is_named_short_in_the_status():
 def test_comfy_stop_cancels_a_rewrite_but_not_chat(monkeypatch):
     from engine.modules.prompt_enhancer import engine as eng
     stopped = {"on": False}
-    monkeypatch.setattr(eng, "comfy_interrupted", lambda: stopped["on"])
+    monkeypatch.setattr(eng, "job_stopped", lambda: stopped["on"])
     rewrite, chat = eng.Cancel(True), eng.Cancel(False)
     assert not rewrite.is_set() and not chat.is_set()
     stopped["on"] = True
@@ -1828,3 +1828,20 @@ def test_a_load_that_wants_an_install_says_so_and_the_yes_route_loads_it_again(m
     answer = asyncio.run(handler(None))
     assert gguf.ALLOWED.is_set() and started == [("a/b", "fp8")] and eng.ENGINE.install_needed is None
     assert b'"ok": true' in answer.body
+
+
+def test_stop_of_the_job_ends_a_rewrite_and_prismml_asks_before_it_fetches_anything(monkeypatch):
+    from engine.modules.prompt_enhancer import engine as eng, gguf, nodes, prism
+    def stop():
+        raise RuntimeError("stopped")
+    monkeypatch.setattr(nodes, "CANCEL", stop)
+    assert eng.Cancel(interruptible=True).is_set() and not eng.Cancel(interruptible=False).is_set()
+    monkeypatch.setattr(nodes, "CANCEL", lambda: None)
+    assert not eng.Cancel(interruptible=True).is_set()
+    gguf.ALLOWED.clear()
+    ran = []
+    monkeypatch.setattr(prism, "server_exe", lambda root: "")
+    monkeypatch.setattr(prism, "_run", lambda *a, **k: ran.append(a) or (True, ""))
+    with pytest.raises(gguf.NeedsInstall) as asked:
+        prism.ensure_server(lambda t: None)
+    assert not ran and "PrismML" in asked.value.what
