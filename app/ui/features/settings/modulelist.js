@@ -139,7 +139,7 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
   const kindOf = (category) => (ORDER.find(([k]) => k === category) || ORDER[ORDER.length - 1])[1];
   // A typed word matches the start of a word in a name ("up" finds Upscale, not Setup or "speed up" in a hint).
   const words = (text) => text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-  const find = (q) => { const values = ps.currentValues(); return entries().filter((e) => e.kind === "module" || e.kind === "addon").flatMap((e) => {
+  const find = (q) => { if (!words(q).length) return []; const values = ps.currentValues(); return entries().filter((e) => e.kind === "module" || e.kind === "addon").flatMap((e) => {
     const where = [e.family, kindOf(e.category)].filter(Boolean)[0] || "";
     const found = [{ id: e.id, label: e.title, hint: where, keywords: `${e.id} ${e.family} ${e.category}` }];
     const drawn = (e.state === "on" || e.state === "idle") && e.m;          // a switched-off, failed or not installed module draws no setting rows

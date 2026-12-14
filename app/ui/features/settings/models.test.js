@@ -256,7 +256,11 @@ test("a module that brings a node shows it inside the module's window, not as a 
   assert.match(row.textContent, /not set/, "the row says what the module's node still needs");
   row.click();
   await new Promise((r) => setTimeout(r, 5));
-  assert.match(document.body.textContent, /lora_name/, "its file choice is in the module's window");
+  const win = [...document.body.querySelectorAll(".cx-modal")].pop();
+  assert.ok(win, "the module's window is open");
+  assert.match(win.textContent, /Use LoRA/, "its switch is in the window");
+  assert.match(win.textContent, /Files/, "the node's files have their own group");
+  assert.match(win.textContent, /lora_name/, "its file choice is in the module's window, not only in the list behind it");
   page.node.remove(); document.body.replaceChildren();
 });
 

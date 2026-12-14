@@ -213,7 +213,7 @@ export const models = (app) => function mount(ctx = {}) {
     const slot = visible().find((x) => x.module === id);
     if (!slot) return null;
     if (short) { const s = summary(slot); return /not set|nothing picked|Not installed/.test(s) ? s : null; }
-    return [...status(slot.id), ...slotBlock(slot).slice(1)];
+    return [...status(slot.id), ...slotBlock(slot).slice(1)].filter(Boolean);
   };
   const mods = moduleRows(app, openEditor, slotOf);
   const slotEditor = (slot) => openEditor(label(slot), () => {
