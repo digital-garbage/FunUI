@@ -198,7 +198,7 @@ def _summary(run, st, cfg, rs):
         run.note(f"seconds per model call: first {times[0][2]:.1f} s" +
                  (f", the other {len(rest)} average {sum(rest) / len(rest):.1f} s ({', '.join(f'{t:.1f}' for t in rest)})" if rest else ""))
     if st["failed"]:
-        run.note(f"the {_SHOWN.get(cfg['engine'], cfg['engine'])} failed once and that run went on with full attention: {st['failed']}")
+        run.note(f"the {_SHOWN.get(cfg['engine'], cfg['engine'])} failed once, and the failed steps went on with full attention: {st['failed']}")
     st["history"].clear()
 
 
@@ -238,7 +238,7 @@ def make_attention(st, cfg, rs, memory=None):
         except Exception as exc:  # noqa: BLE001 -- a bad kernel must not end the run
             if st["failed"] is None:
                 st["failed"] = f"{type(exc).__name__}: {exc}"
-                log.warning("SLA %s kernel failed, full attention from here this run", _SHOWN.get(cfg["engine"], cfg["engine"]), exc_info=True)
+                log.warning("SLA: the %s failed, this step went on with full attention", _SHOWN.get(cfg["engine"], cfg["engine"]), exc_info=True)
             st["dense_now"] = True
             return dense()
 

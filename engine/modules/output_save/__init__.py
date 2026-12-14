@@ -3,7 +3,7 @@
 Ported from v5 (Engine > Post). Every one is off (or neutral) by default. The look (contrast, brightness, saturation, edge smoothing)
 is applied to the decoded frames before they are saved; contrast and brightness are measured ONCE on a sample of the whole clip and
 applied as one fixed curve (a per-frame auto-level would pump and flicker). The watermark (a text or a picture in one corner) runs last,
-so nothing before it can touch the mark. It appears in the saved file only, not in the Preview.
+so nothing before it can touch the mark. It is part of the saved video, so the Preview shows it too.
 """
 
 CONTRACT = 2
@@ -43,7 +43,7 @@ SETTINGS = {
         "type": "enum", "default": "off",
         "options": [{"value": "off", "label": "Off"}, {"value": "text", "label": "Text"}, {"value": "picture", "label": "Picture"}],
         "label": "Watermark",
-        "hint": "Adds a text or a picture in one corner of the finished video. It appears in the saved file only, not in the Preview.",
+        "hint": "Adds a text or a picture in one corner of the finished video. It is part of the saved video, so the Preview shows it too.",
     },
     "watermark_text": {
         "type": "text", "default": "", "label": "Watermark text", "when": {"watermark": "text"},
