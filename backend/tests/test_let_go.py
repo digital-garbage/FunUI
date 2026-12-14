@@ -49,3 +49,42 @@ def test_a_new_model_pushes_the_old_one_out_before_it_loads():
     assert cache.get("a") is not None
     assert cache.get("b") is None                       # a miss: "a" is already gone, before "b" is built
     assert [e for e in mem.log if e[0] == "discard"] and not cache.items
+
+
+def test_an_extra_part_no_run_asked_for_is_not_kept():
+    from backend.runner import ModelCache
+
+    class Mem:
+        def register(self, *a, **k):
+            pass
+
+        def discard(self, name):
+            pass
+
+    cache = ModelCache(Mem(), limit=3)
+    cache.begin()
+    cache.add("upscaler", object(), {"net": torch.nn.Linear(1, 1)})
+    cache.add("vae", object(), {"net": torch.nn.Linear(1, 1)})
+    cache.trim()
+    assert set(cache.items) == {"upscaler", "vae"}      # both were asked for in the run that loaded them
+    cache.begin()
+    assert cache.get("vae") is not None                 # the next run asks for the VAE only
+    cache.trim()
+    assert set(cache.items) == {"vae"}
+
+
+def test_a_part_of_a_module_this_request_does_not_use_goes_at_its_start():
+    from backend.runner import ModelCache
+
+    class Mem:
+        def register(self, *a, **k):
+            pass
+
+        def discard(self, name):
+            pass
+
+    cache = ModelCache(Mem(), limit=4)
+    cache.add(("two_stage", "upscaler", "x"), object(), {"net": torch.nn.Linear(1, 1)})
+    cache.add(("h3", "decode_vae", "y"), object(), {"net": torch.nn.Linear(1, 1)})
+    cache.keep_only_for({"decode_vae"}, {"two_stage", "decode_vae", "corrector"})
+    assert set(cache.items) == {("h3", "decode_vae", "y")}

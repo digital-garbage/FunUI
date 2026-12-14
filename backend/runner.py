@@ -52,10 +52,12 @@ class ModelCache:
         self.memory, self.limit = memory, max(1, limit)
         self.items: Dict[Any, Any] = {}
         self.parts: Dict[Any, List[str]] = {}
+        self.touched: set = set()                       # the keys the current job asked for
 
     def get(self, key):
         if key in self.items:
             self.items[key] = self.items.pop(key)       # most recently used goes last
+            self.touched.add(key)
             return self.items[key]
         while len(self.items) >= self.limit:            # a different model is about to load: the old one goes first, from the card and the host alike
             self._drop(next(iter(self.items)))
@@ -77,7 +79,24 @@ class ModelCache:
                 self.memory.forget(full)
             raise
         self.items[key], self.parts[key] = (model, names), done
+        self.touched.add(key)
         return names
+
+    def begin(self) -> None:
+        self.touched = set()
+
+    def keep_only_for(self, modules, known) -> None:
+        """At the start of a request: a part whose module is not in this request is not needed and goes now. A part is named by a key
+        that holds its module's id (any place in it); `known` is every module id there is."""
+        for key in list(self.items):
+            owner = next((x for x in (key if isinstance(key, tuple) else (key,)) if isinstance(x, str) and x in known), None)
+            if owner is not None and owner not in modules:
+                self._drop(key)
+
+    def trim(self) -> None:
+        """What the job that just ended did not ask for is not kept: it is not needed now and nothing says the next one will."""
+        for key in [k for k in self.items if k not in self.touched]:
+            self._drop(key)
 
     def _drop(self, key) -> None:
         self.items.pop(key, None)
@@ -275,6 +294,8 @@ class Runner:
             self._take_the_card(job, control, stations)
             with self.exclusive, torch.inference_mode():
                 self.exclusive.release()                              # the turn taken above; the with-block holds its own
+                self.extras.keep_only_for({m for _at, m, *_rest in stations.steps}, set(self.modules))
+                self.extras.begin()
                 self.memory.new_job()                  # inside the lock: a queued job must not reset the report of a training run that holds the card
                 try:
                     results = model_server.run(manifest, ctx)
@@ -337,6 +358,10 @@ class Runner:
             raise JobFailed(str(exc), stage="prepare") from None
         finally:
             hooks.close()
+            try:
+                self.extras.trim()                      # a part a module loaded beside the model stays only while runs keep asking for it
+            except Exception:                           # noqa: BLE001 -- freeing must never hide the run's own result
+                log.warning("could not trim the loaded extras", exc_info=True)
             job.memory = self.memory.report.to_dict()
             job.notes = list(stations.notes)
         return results
