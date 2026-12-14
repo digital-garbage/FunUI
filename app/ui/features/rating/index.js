@@ -12,7 +12,7 @@ export function notTaught(r, ps) {
   const taste = ps.modulesById && ps.modulesById().taste;
   const keyless = r.reason === "nothing" && taste && ps.useful(taste) && !String((ps.currentValues().taste || {}).key || "").trim();
   // two facts, both true, not a claimed cause: the key on screen now may not be the one the run had
-  return keyless ? "Taste not taught: this run captured nothing, and no Taste key is set. Ratings teach only under a key: name one in Settings ▸ Refinement & Taste." : `Taste not taught: ${r.why}.`;
+  return keyless ? "Taste not taught: this run captured nothing, and no Taste key is set. Ratings teach only under a key: name one in Settings ▸ Models & Pipeline, under System ▸ Taste key." : `Taste not taught: ${r.why}.`;
 }
 
 /** The project's scenes as menu entries, numbered as the timeline numbers them. */

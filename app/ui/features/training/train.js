@@ -87,7 +87,7 @@ export function trainStep({ app, session, go, ui }) {
       num("rank", "Rank", "How much it can learn. Higher holds more detail and makes a bigger file.", { min: 1, max: 128, step: 1 }),
       num("save_every", "Save a copy every (steps)", "0 saves only the finished LoRA. Otherwise a copy of the LoRA so far goes to your loras folder every this many steps, named like yourname_step200, so you can pick the best moment.", { min: 0, max: 100000, step: 10 }),
       num("preview_strength", "Preview strength", "How strongly the LoRA is applied in previews. 1 is the usual; use a negative value (for example -1) to see a LoRA trained to be subtracted. Only for previews: it is not part of the training.", { min: -10, max: 10, step: 0.1, precision: 2 }),
-      num("preview_every", "Preview every (steps)", "0 never. Otherwise training waits every this many steps while your pipeline makes a picture or clip with the LoRA so far (the picked scene, the project's own settings), then carries on. Needs a LoRA loader in the pipeline; each wait loads the models again.", { min: 0, max: 100000, step: 10 })] }),
+      num("preview_every", "Preview every (steps)", "0 never. Otherwise training waits every this many steps while your pipeline makes a picture or clip with the LoRA so far (the picked scene, the project's own settings), then carries on. Needs the LoRA module in the pipeline; each wait loads the models again.", { min: 0, max: 100000, step: 10 })] }),
     c.group.default({ label: "Pictures and clips", rows: [
       num("resolution", "Size", "Pixels per side. Everything is fitted to about this area.", { min: 64, max: 2048, step: 32 }),
       flag("aspect_buckets", "Keep each shape", "A few size groups instead of one shape for all. Not used for H3."),
@@ -144,7 +144,7 @@ export function monitor(ui) {
     run.state === "training" ? c.progress.bar({ value: done, max: total, label: "Training progress" }) : run.state === "queued" ? c.progress.indeterminate({ label: "Waiting for the backend" }) : null,
     lines.length ? c.hint.default({ text: lines.join(" · ") }) : null,
     run.error ? c.inlineError.default({ text: run.error }) : null,
-    run.lora ? c.banner.info({ text: `Saved as ${run.lora}. Pick it in a LoRA loader to try it.` }) : null,
+    run.lora ? c.banner.info({ text: `Saved as ${run.lora}. Pick it in the LoRA module of Models & Pipeline to try it.` }) : null,
     previews,
     chart,
     stepChart,

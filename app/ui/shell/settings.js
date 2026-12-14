@@ -43,8 +43,8 @@ export function createSettings({ menubar }) {
 
     function show(pick) {
       // The Modules and Engine pages are folded into Models & Pipeline; links that still name them land there.
-      const at = pick === "modules" || pick === "engine" ? "models" : pick;
-      spec = sections.find((x) => x.id === at) || sections[0];
+      const want = pick === "modules" || pick === "engine" ? "models" : pick;
+      spec = sections.find((x) => x.id === want) || sections[0];
       if (!spec) return;
       const mine = spec;
       drop(trail);

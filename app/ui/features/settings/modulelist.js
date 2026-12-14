@@ -137,15 +137,16 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
   const ids = () => new Set(entries().filter((e) => e.kind === "module").map((e) => e.id));
   // Search: every module, and every setting of every module by its own name. -> [{id, label, hint, keywords}]. A setting's id is "module|setting".
   const kindOf = (category) => (ORDER.find(([k]) => k === category) || ORDER[ORDER.length - 1])[1];
-  const find = (q) => entries().filter((e) => e.kind === "module" || e.kind === "addon").flatMap((e) => {
+  const find = (q) => { const values = ps.currentValues(); return entries().filter((e) => e.kind === "module" || e.kind === "addon").flatMap((e) => {
     const where = [e.family, kindOf(e.category)].filter(Boolean)[0] || "";
     const found = [{ id: e.id, label: e.title, hint: where, keywords: `${e.id} ${e.family} ${e.category}` }];
-    for (const [key, spec] of Object.entries((e.m && e.m.settings) || {})) {
-      if (!shownSetting(spec)) continue;
+    const drawn = (e.state === "on" || e.state === "idle") && e.m;          // a switched-off, failed or not installed module draws no setting rows
+    for (const [key, spec] of Object.entries(drawn ? e.m.settings || {} : {})) {
+      if (!shownSetting(spec) || !whenSatisfied(values, e.id, spec.when)) continue;          // a setting hidden by another one's value is not offered either
       found.push({ id: `${e.id}|${key}`, label: spec.label || key, hint: `${e.title} · ${kindOf(e.category)}`, keywords: `${key} ${spec.hint || ""} ${e.id}` });
     }
     return found;
-  }).filter((i) => `${i.label} ${i.keywords}`.toLowerCase().includes(q));
+  }).filter((i) => `${i.label} ${i.keywords}`.toLowerCase().includes(q)); };
   // Opens a module's window; for a setting, then scrolls to that row and marks it for a moment.
   const open = (id, redraw) => {
     const [moduleId, key] = String(id).split("|");

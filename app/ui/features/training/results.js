@@ -25,7 +25,7 @@ export function resultsStep({ app, ui }) {
     list,
     c.group.default({ label: chosen.name || "LoRA", rows: [c.region.stack({ gap: "lg", children: [
       c.hint.default({ text: facts }),
-      rec && rec.lora ? c.banner.info({ text: `File: ${rec.lora}. Pick it in a LoRA loader to use it.` }) : null,
+      rec && rec.lora ? c.banner.info({ text: `File: ${rec.lora}. Pick it in the LoRA module of Models & Pipeline to use it.` }) : null,
       rec && rec.error ? c.inlineError.default({ text: rec.error }) : null,
       rec && rec.resumable && ["error", "stopped"].includes(rec.state) ? c.banner.info({ text: `The state at step ${rec.steps || 0} or earlier is kept. Restore and continue picks the training up from it with the Train step's current settings.` }) : null,
       chart, stepTimes(rec && rec.times), c.hint.default({ text: settings }),

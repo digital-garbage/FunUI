@@ -437,3 +437,15 @@ test("a size the project owns shows the project's value and an edit writes the p
   await new Promise((r) => setTimeout(r, 0));
   assert.deepEqual(videos, [["width", 896]]);
 });
+
+test("search offers only settings the module's page draws: none from a switched-off module, none hidden by another setting", async () => {
+  const { moduleRows } = await import("./modulelist.js");
+  const mods = { a: { id: "a", title: "Alpha", category: "sampling", settings: { mode: { label: "Mode", type: "text", default: "x" }, deep: { label: "Deep strength", type: "float", default: 1, when: { mode: "y" } } } },
+    b: { id: "b", title: "Beta", category: "sampling", settings: { power: { label: "Power", type: "float", default: 1 } } } };
+  const ps = { modulesById: () => mods, control: () => ({ a: { controllable: true }, b: { controllable: true } }), usefulness: () => () => true,
+    isOff: (id) => id === "b", allOff: () => false, currentValues: () => ({ a: { mode: "x" } }) };
+  const finder = moduleRows({ dom: createDom(), pipeline: ps, api: {} }, () => {});
+  assert.deepEqual(finder.find("strength").map((h) => h.id), [], "a setting hidden by the mode is not offered");
+  assert.deepEqual(finder.find("power").map((h) => h.id), [], "a switched-off module offers no setting rows");
+  assert.deepEqual(finder.find("mode").map((h) => h.id), ["a|mode"]);
+});
