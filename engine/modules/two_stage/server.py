@@ -200,6 +200,11 @@ def _load_steppe(run):
     return net, (lambda: run.ctx.memory.use(name))
 
 
+def _stops(exc) -> bool:
+    """A stop, a cancel or running out of memory is not a refused file: it goes on up."""
+    return isinstance(exc, (MemoryError, KeyboardInterrupt)) or type(exc).__name__ in ("OutOfMemoryError", "OutOfMemory", "Cancelled", "Paused", "_Stop", "JobFailed")
+
+
 def sample(run) -> None:
     s = run.settings
     upscaler, use = None, None
@@ -213,7 +218,9 @@ def sample(run) -> None:
             upscaler, parts = run.ctx.extra(key, lambda: _load_upscaler(path), lambda net: {"two_stage.upscaler": net})
             name = parts["two_stage.upscaler"]
             use = lambda: run.ctx.memory.use(name)
-        except (ValueError, FileNotFoundError) as exc:          # a refused file is the file's problem, not the module's: the run goes on without it
+        except Exception as exc:          # a refused file is the file's problem, not the module's: the run goes on without it
+            if _stops(exc):
+                raise
             run.note(f"the latent upscaler was left out: {exc}. The hand-over is enlarged by Bicubic instead.")
             s = {**s, "resize": "bicubic"}
             upscaler, use = None, None
@@ -221,7 +228,9 @@ def sample(run) -> None:
     if s.get("finish_by") == "steppe":
         try:
             steppe = _load_steppe(run)
-        except (ValueError, FileNotFoundError) as exc:
+        except Exception as exc:
+            if _stops(exc):
+                raise
             run.note(f"the Steppe upscaler was left out: {exc}. The run finishes with a second sampling pass instead.")
             s = {**s, "finish_by": "sampling"}
     stages = Stages(s, run.note, upscaler, use, steppe)

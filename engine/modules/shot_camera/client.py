@@ -4,8 +4,6 @@ learned comes back."""
 
 import json
 
-KIND = "shot_camera"
-
 
 def memory():
     """The camera's memory module, pointed at this computer's file beside the Taste keys."""

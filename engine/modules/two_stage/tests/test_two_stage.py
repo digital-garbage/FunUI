@@ -212,3 +212,11 @@ def test_few_steps_are_split_between_the_stages_not_stretched():
     st3 = Stages({"steps": 2, "refine_steps": 3, "size": 0.7}, notes.append)
     st3.values = {"few_step": True}
     assert st3.plan(sig, 64, 64)["cut"] == 2, "four steps split in the ratio 2 to 3 stay whole steps"
+
+
+def test_a_stop_or_running_out_of_memory_is_not_a_refused_file():
+    from engine.modules.two_stage.server import _stops
+    class OutOfMemoryError(Exception):
+        pass
+    assert _stops(OutOfMemoryError()) and _stops(MemoryError())
+    assert not _stops(ValueError("not an upscaler")) and not _stops(RuntimeError("junk file"))

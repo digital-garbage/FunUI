@@ -343,8 +343,9 @@ def run(env: Env) -> dict:
                 ctx.note("Streaming", f"the timed prompt at {start:g} s was not used: chunks change the prompt only at their start, every "
                                       f"{cf / env.fps:.1f} s, and none came close enough to {start:g} s ({text[:60]})")
         if hasattr(ctx, "partial"):
-            if final_encode and (final_encode.get("codec", "h264") != "h264" or final_encode.get("encoder", "cpu") != "cpu"):
-                ctx.note("Save", "this run is sent to your computer in parts, so it is saved as H.264 from the CPU; the Encoder and Codec choice applies to runs that are not streamed")
+            if final_encode and (final_encode.get("codec") == "av1" or final_encode.get("encoder") == "gpu"):
+                ctx.note("Save", "this run is sent to your computer in parts that are joined as they are, so they stay CPU " + ("H.265" if final_encode.get("codec") == "h265" else "H.264")
+                         + ": AV1 and the GPU encoder apply to runs that are not streamed")
             _push(ctx, video, heard, rate, n * cf, S, sent_parts, wait=True)      # what is left unsent, and every part before it is out
             return {"video_parts": list(sent_parts)}                  # the app joins the parts on its own computer: nothing is decoded or joined here
         saved = video.snapshot(wav)
