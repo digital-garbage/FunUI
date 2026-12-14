@@ -449,3 +449,13 @@ test("search offers only settings the module's page draws: none from a switched-
   assert.deepEqual(finder.find("power").map((h) => h.id), [], "a switched-off module offers no setting rows");
   assert.deepEqual(finder.find("mode").map((h) => h.id), ["a|mode"]);
 });
+
+test("search matches the start of a word in a name, not any letters inside a hint", async () => {
+  const { moduleRows } = await import("./modulelist.js");
+  const mods = { two_stage: { id: "two_stage", title: "Two stages", category: "sampling", settings: { s: { label: "Draw small", type: "bool", default: false, hint: "Draws small first to speed up the run." } } },
+    markup: { id: "markup", title: "Prompt markup", category: "post", settings: {} } };
+  const ps = { modulesById: () => mods, control: () => ({ two_stage: { controllable: true }, markup: { controllable: true } }), usefulness: () => () => true,
+    isOff: () => false, allOff: () => false, currentValues: () => ({}) };
+  const finder = moduleRows({ dom: createDom(), pipeline: ps, api: {} }, () => {});
+  assert.deepEqual(finder.find("up").map((h) => h.label), [], "'speed up' inside a hint does not count");
+});

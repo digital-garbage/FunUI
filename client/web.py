@@ -801,7 +801,9 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
         if not isinstance(shown, str):
             return web.json_response({"detail": "Name a module."}, status=400)
         mid = next((k for k, v in stations.UI_IDS.items() if v == shown), shown)
-        return web.json_response({"released": control.release(mid)})
+        if not control.release(mid):
+            return web.json_response({"detail": "The module could not be turned back on: the folder where FunUI keeps its state cannot be written."}, status=500)
+        return web.json_response({"released": True})
 
     @modcalls.route("*", P + "/api/m/{module}/{tail:.*}")
     async def _module_call(req):

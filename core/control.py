@@ -44,7 +44,7 @@ def _write(entries: Dict[str, dict]) -> None:
         os.replace(tmp, path)
     except OSError as exc:
         _mem.update(entries)
-        log.warning("module control", f"could not write {path.name}: {exc}. The module is off for this session only.")
+        log.warning("module control", f"could not write {path.name}: {exc}. The module's state is kept for this session only.")
 
 
 def hold(module_id: str, reason: str) -> bool:
@@ -72,4 +72,4 @@ def release(module_id: str) -> bool:
             return False
         del entries[module_id]
         _write(entries)
-    return True
+        return module_id not in _read()          # false when the file could not be changed: the module is still off

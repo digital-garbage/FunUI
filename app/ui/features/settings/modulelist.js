@@ -137,16 +137,18 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
   const ids = () => new Set(entries().filter((e) => e.kind === "module").map((e) => e.id));
   // Search: every module, and every setting of every module by its own name. -> [{id, label, hint, keywords}]. A setting's id is "module|setting".
   const kindOf = (category) => (ORDER.find(([k]) => k === category) || ORDER[ORDER.length - 1])[1];
+  // A typed word matches the start of a word in a name ("up" finds Upscale, not Setup or "speed up" in a hint).
+  const words = (text) => text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
   const find = (q) => { const values = ps.currentValues(); return entries().filter((e) => e.kind === "module" || e.kind === "addon").flatMap((e) => {
     const where = [e.family, kindOf(e.category)].filter(Boolean)[0] || "";
     const found = [{ id: e.id, label: e.title, hint: where, keywords: `${e.id} ${e.family} ${e.category}` }];
     const drawn = (e.state === "on" || e.state === "idle") && e.m;          // a switched-off, failed or not installed module draws no setting rows
     for (const [key, spec] of Object.entries(drawn ? e.m.settings || {} : {})) {
       if (!shownSetting(spec) || !whenSatisfied(values, e.id, spec.when)) continue;          // a setting hidden by another one's value is not offered either
-      found.push({ id: `${e.id}|${key}`, label: spec.label || key, hint: `${e.title} · ${kindOf(e.category)}`, keywords: `${key} ${spec.hint || ""} ${e.id}` });
+      found.push({ id: `${e.id}|${key}`, label: spec.label || key, hint: `${e.title} · ${kindOf(e.category)}`, keywords: `${key} ${e.id}` });
     }
     return found;
-  }).filter((i) => `${i.label} ${i.keywords}`.toLowerCase().includes(q)); };
+  }).filter((i) => { const have = words(`${i.label} ${i.keywords}`); return words(q).every((w) => have.some((h) => h.startsWith(w))); }); };
   // Opens a module's window; for a setting, then scrolls to that row and marks it for a moment.
   const open = (id, redraw) => {
     const [moduleId, key] = String(id).split("|");
