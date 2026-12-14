@@ -49,6 +49,12 @@ class LiveVideo:
             self.video_args = cpu
 
     @staticmethod
+    def _container(video_args: list) -> str:
+        """The container a segment is written in: AV1 goes in mp4, because ffmpeg's mov writer can stall on it; the rest in mov."""
+        codec = video_args[video_args.index("-c:v") + 1] if "-c:v" in video_args else ""
+        return "mp4" if "av1" in codec else "mov"
+
+    @staticmethod
     def _joinable(args: list) -> list:
         """The encoder's arguments made so that no frame comes out of order: parts joined as they are keep picture and sound together."""
         args = list(args)
@@ -65,18 +71,19 @@ class LiveVideo:
         n, h, w, _ = pictures.shape
         if n == 0:
             return
-        target = Path(self.dir.name) / f"seg{len(self.segments):05d}.mov"
+        target = Path(self.dir.name) / f"seg{len(self.segments):05d}.{'mp4' if self._container(self.video_args) == 'mp4' else 'mov'}"
         sound = target.with_suffix(".wav")
         if wav:
             sound.write_bytes(wav)
 
         def build(video_args):
+            fmt = self._container(video_args)
             if wav:
                 return [server.ffmpeg_path(), "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
                         "-r", str(self.fps), "-i", "-", "-i", str(sound), "-map", "0:v", "-map", "1:a", *video_args,
-                        "-c:a", "pcm_s16le", "-af", "apad", "-t", f"{n / self.fps:.5f}", "-f", "mov", str(target)]
+                        "-c:a", "pcm_s16le", "-af", "apad", "-t", f"{n / self.fps:.5f}", "-f", fmt, str(target)]
             return [server.ffmpeg_path(), "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
-                    "-r", str(self.fps), "-i", "-", *video_args, "-an", "-f", "mov", str(target)]
+                    "-r", str(self.fps), "-i", "-", *video_args, "-an", "-f", fmt, str(target)]
         pictures = (pictures.detach().clamp(0, 1) * 255.0).round_().to(torch.uint8).cpu()    # a quarter of the host memory of the floats while it waits
         self._backlog()
 
@@ -114,9 +121,10 @@ class LiveVideo:
         root = Path(self.dir.name)
         listing = root / f"part{self.sent}.txt"
         listing.write_text("".join(f"file '{p.name}'\n" for p in fresh))
-        out = root / f"part{self.sent}.mov"
+        fmt = "mp4" if any(p.suffix == ".mp4" for p in fresh) else "mov"
+        out = root / f"part{self.sent}.{fmt}"
         cmd = [server.ffmpeg_path(), "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy",
-               "-f", "mov", str(out)]
+               "-f", fmt, str(out)]
         done = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=root, preexec_fn=_gently)
         if done.returncode != 0 or not out.is_file():
             raise ValueError("ffmpeg could not join a part of the growing video: " + done.stderr.decode(errors="replace")[-400:])
