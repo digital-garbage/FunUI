@@ -110,7 +110,7 @@
   --tile-col: 190px;  --tile-min-h: 84px;  --cell-default: 96px;
   --cell-glyph-min: 18px;  --cell-glyph-max: 34px;
   --field-min-w: 220px;  --menu-min-w: 180px;  --note-max-w: 260px;  --split-pane-min: 260px;
-  --dialog-w: 420px;  --popover-max-w: 480px;  --popover-wide-w: 720px;  --drawer-min-w: 268px;  --drawer-max-w: 360px;
+  --dialog-w: 420px;  --popover-max-w: 480px;  --popover-wide-w: 520px;  --drawer-min-w: 268px;  --drawer-max-w: 360px;
   --settings-rail-w: 232px;  --modal-h: 660px;  --settings-h: 680px;
   --window-field-max-h: 200px;  --listbox-max-h: 200px;  --textarea-max-h: 240px;  --split-min-h: 120px;
 }

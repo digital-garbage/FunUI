@@ -164,6 +164,8 @@ export const models = (app) => function mount(ctx = {}) {
     if (spec === null) return "Not installed";
     const first = (spec.widgets || [])[0], shown = (spec.widgets || []).map((w) => (slot.inputs || {})[w.name]).filter((v) => typeof v === "string" && v && v !== "default" && v !== "disabled" && v !== "None" && !fed(v)).slice(0, 2);
     if (first && first.type === "COMBO" && !(slot.inputs || {})[first.name]) return `${first.label || plain(first.name)} not set`;
+    const own = (spec.widgets || []).find((w) => w.name === "enabled" && w.type === "BOOLEAN");          // a module with a switch of its own is on or off by that switch
+    if (slot.module && own) return (slot.inputs || {}).enabled === undefined ? (own.default ? "On" : "Off") : (slot.inputs.enabled ? "On" : "Off");
     if (slot.module && !shown.length) return "nothing picked: off";          // a feature card with no file is not part of the run
     return shown.length ? shown.join(" · ") : `${(spec.widgets || []).length} setting${(spec.widgets || []).length === 1 ? "" : "s"}`;
   };

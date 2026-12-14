@@ -292,7 +292,6 @@ def main(argv=None):
     print(f"FunUI server {BACKEND_VERSION} on {shown_host}:{a.public_port or a.port}, device {server.runner.device}.", flush=True)
     for install in server.library.comfy:
         print(f"Using models from the ComfyUI folder {install} (read only).", flush=True)
-    import sys
     shown_key = server.key if sys.__stdout__ is not None and sys.__stdout__.isatty() else "<the key is in the file named key in the state folder>"      # a file or a launcher's log must not keep the password
     link = f"{scheme}://{where}/fun/?key={shown_key}"
     if a.address or shown_host not in ("127.0.0.1", "localhost", "::1"):

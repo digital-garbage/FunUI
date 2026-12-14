@@ -470,3 +470,26 @@ test("a model step with no file found is still listed, and says which folder to 
   const spec = { widgets: [{ name: "denoiser", type: "COMBO", choices: [] }] };
   assert.equal(needsChoice(slot, spec, false), true);
 });
+
+test("a module that has a switch of its own reads On or Off by that switch, not “nothing picked”", async () => {
+  for (const [enabled, word] of [[true, /On$/], [false, /Off$/]]) {
+    const slots = [{ id: "m", node: "FunUIDiffusionModelLoader", group: "Loaders", inputs: { model_name: "h3.safetensors" } },
+      { id: "compile", node: "FunUICompile", group: "Loaders", station: true, module: "compile_model", inputs: { enabled } }];
+    const mod = { id: "compile_model", title: "Compile the model", category: "system", settings: { enabled: {} } };
+    const ps = { slots: () => slots, snapshot: () => ({ slots }), ensureLoaded: async () => {}, subscribe: () => () => {}, restore: async () => ({ refused: [] }),
+      loading: () => false, loadError: () => null, saveNotes: () => [], incomplete: () => [], refused: () => [], queueable: () => true, removedIds: () => [], offered: () => [],
+      modulesById: () => ({ compile_model: mod }), control: () => ({ compile_model: { controllable: true } }), usefulness: () => () => true, isOff: () => false, allOff: () => false,
+      currentValues: () => ({ compile_model: { enabled } }), setOff: async () => {}, setAllOff: async () => {}, refreshControl: async () => {} };
+    const nodes = { FunUIDiffusionModelLoader: { widgets: [{ name: "model_name", type: "COMBO", choices: ["h3.safetensors"] }] },
+      FunUICompile: { widgets: [{ name: "enabled", type: "BOOLEAN", default: false }] } };
+    const page = models({ dom: createDom(), pipeline: ps, api: { describeNodes: async () => ({ nodes }) } })();
+    document.body.append(page.node);
+    await new Promise((r) => setTimeout(r, 5));
+    await openKind("System");
+    const row = [...document.body.querySelectorAll(".cx-link")].find((b) => /Compile the model/.test(b.textContent));
+    assert.ok(row, "the module has its row");
+    assert.doesNotMatch(row.textContent, /nothing picked/);
+    assert.match(row.textContent, word);
+    document.body.replaceChildren();
+  }
+});
