@@ -395,7 +395,7 @@ def guess_base(filename):
                 return mid
         except Exception:                                           # noqa: BLE001 -- the next one
             continue
-    raise ValueError(f"no Hugging Face model named '{core}' was found for its config: say which Hugging Face model it was made from (owner/name) in the Engine model box")
+    raise ValueError(f"no Hugging Face model named '{core}' was found for its config: name the base model in the Engine model box as comfy:{os.path.basename(filename)}@owner/name")
 
 
 def write_embedded_tokenizer(weights, folder) -> bool:

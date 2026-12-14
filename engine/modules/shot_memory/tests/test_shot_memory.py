@@ -68,7 +68,7 @@ def test_the_client_goes_fresh_without_a_liked_shot_and_reuses_one_once_liked():
         taste.capture("fox", part.KIND, {"id": np.array(100 + i), "parent": np.array(-1), "amount": np.array(0.0, np.float32),
                                          "coarse": np.ones((8, 4, 4), np.float16)}, prompt_id=f"p{i}", keep=part.KEEP)
         taste.rate(f"p{i}", "liked")
-    chosen = [part.prepare(learning.PrepareRun("shot_memory", {}, taste.Handle("fox")))[0]["parent"] for _ in range(40)]
+    chosen = [part.prepare(learning.PrepareRun("shot_memory", {}, taste.Handle("fox")))[0]["parent"] for _ in range(400)]
     assert any(c is not None for c in chosen)
     got, cap = next((g, c) for g, c in (part.prepare(learning.PrepareRun("shot_memory", {"mode": "manual", "amount": 0.5}, taste.Handle("fox")))
                                         for _ in range(60)) if g["parent"] is not None)

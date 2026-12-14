@@ -85,13 +85,6 @@ def _routes(table, base, web):
         if body is None:
             return web.json_response({"ok": False, "reply": "", "status": "a conversation and a message are needed"}, status=400)
         args = chat_args(body)
-        if not args["engine_model"]:                     # ComfyUI's encoder shares its memory with a generation; the engine has its own
-            try:
-                from server import PromptServer
-                if PromptServer.instance.prompt_queue.get_tasks_remaining() > 0:
-                    return web.json_response({"ok": False, "reply": "", "status": "a generation is running: the encoder shares its memory, so the reply waits for it"}, status=409)
-            except Exception:                                       # noqa: BLE001 -- not inside ComfyUI: nothing to wait for
-                pass
         result = await asyncio.get_running_loop().run_in_executor(None, lambda: nodes.chat_reply(body["conversation"], body["message"], **args))
         return web.json_response(result, status=200 if result["ok"] else 422)
 
