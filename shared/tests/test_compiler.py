@@ -85,7 +85,7 @@ def test_missing_component_file_is_named():
     p = project()
     del p["model"]["files"]["vae"]
     plan = compile_plan(p, [], MODELS, server())
-    assert any("vae file" in r for r in plan.refusals)
+    assert any("VAE file" in r for r in plan.refusals)
 
 
 def test_server_without_the_family_refuses():

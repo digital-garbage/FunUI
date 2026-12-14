@@ -121,7 +121,7 @@ Teach the model your style from your own media and results you rated. Pick the d
 
 ## Models
 
-FunUI's own backend runs Hailuo MiniMax-H3 and Stable Diffusion 1.5, matching ComfyUI's results, and on an RTX PRO 6000 at roughly its speed. Lightricks LTX 2.3 and 2.5 come back as they are ported.
+FunUI's own backend runs MiniMax H3 and Stable Diffusion 1.5, matching ComfyUI's results, and on an RTX PRO 6000 at roughly its speed. Lightricks LTX 2.3 and 2.5 come back as they are ported.
 
 ## Documentation
 

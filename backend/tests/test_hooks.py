@@ -160,3 +160,15 @@ def test_a_module_that_says_it_is_idle_is_not_counted_as_unreached():
     assert fake.unreached() == ["post:quiet"]
     fake.idle = {"quiet": lambda settings: True}
     assert fake.unreached() == []
+
+
+def test_the_access_key_is_not_kept_in_the_log_file(tmp_path, monkeypatch):
+    import sys
+    from backend import logfile
+    out, err = sys.stdout, sys.stderr
+    try:
+        path = logfile.install(tmp_path)
+        print("Open it on this computer with: http://127.0.0.1:8190/fun/?key=SECRETKEY123", flush=True)
+    finally:
+        sys.stdout, sys.stderr = out, err
+    assert "SECRETKEY123" not in path.read_text(encoding="utf-8") and "?key=" in path.read_text(encoding="utf-8")

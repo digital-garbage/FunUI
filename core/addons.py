@@ -104,6 +104,9 @@ def _read() -> dict | None:
         data = json.loads(config.ADDONS_FILE.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             raise ValueError("it is not a list of add-ons")
+        if not isinstance(data.get("wanted", []), list) or not all(isinstance(i, str) for i in data.get("wanted", [])) \
+                or not isinstance(data.get("failed", {}), dict):
+            raise ValueError("an entry is in the wrong shape")
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as exc:          # not silently: the choices in it would be gone, so it is set aside and said

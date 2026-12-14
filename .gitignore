@@ -35,6 +35,7 @@ app/playwright-report/
 /markers.json
 /quarantine.json*
 /quarantine.tmp
+*.tmp
 /addons.json*
 /addons.tmp
 /shortcut_categories.json

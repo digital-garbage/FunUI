@@ -59,7 +59,7 @@ Rate a result with **Rate scene...** in the timeline header, next to **Takes ×N
 
 ## If something goes wrong
 
-- Nothing happens: check the backend chip at the top right and the Log window.
+- Nothing happens: check the Status button at the top right and the Log window.
 - Wrong look: Settings ▸ Appearance. Lost a layout: View ▸ Reset Layout. Lost a project: File ▸ Open recent.
 - A bug or a missing feature: please open an [issue](https://github.com/digital-garbage/FunUI/issues).
 

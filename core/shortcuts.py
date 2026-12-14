@@ -108,10 +108,26 @@ def listing() -> list[Shortcut]:
         return []
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError, UnicodeDecodeError):
+        if not isinstance(data, list):
+            raise ValueError("it is not a list")
+    except (json.JSONDecodeError, OSError, UnicodeDecodeError, ValueError) as exc:
+        _set_aside(p, exc)
         return []  # an unreadable library is not a reason to have no list
-    items = data if isinstance(data, list) else []
-    return [Shortcut.from_dict(it) for it in items]
+    return [Shortcut.from_dict(it) for it in data]
+
+
+def _set_aside(p, exc) -> None:
+    """A damaged library is kept as a copy before anything can overwrite it, once, and said."""
+    bad = p.with_name(p.name + ".bad")
+    if bad.exists():
+        return
+    try:
+        import shutil
+        shutil.copy2(p, bad)
+        from . import log
+        log.alert("shortcuts", f"the shortcut library could not be read ({exc}); a copy was kept as {bad.name}.")
+    except OSError:
+        pass
 
 
 def _save_all(items: list[Shortcut]) -> None:

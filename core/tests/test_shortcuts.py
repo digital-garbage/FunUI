@@ -368,3 +368,13 @@ def test_alternatives_are_plain_text_unless_the_caller_reads_the_glyphs():
     items = [shortcuts.Shortcut("dance", ["dance"], ["she dances"]), shortcuts.Shortcut("zoom", ["zoom"], ["the camera zooms in"])]
     assert shortcuts.expand("dance|zoom", shortcuts=items) == "she dances | the camera zooms in"           # a training caption, a pipeline without Prompt markup
     assert shortcuts.expand("dance|zoom", shortcuts=items, alternatives=True) == "⟦she dances¦the camera zooms in⟧"
+
+
+def test_a_damaged_shortcut_library_is_copied_aside_before_a_save_replaces_it(tmp_path, monkeypatch):
+    from core import config, shortcuts
+    path = tmp_path / "shortcuts.json"
+    monkeypatch.setattr(config, "SHORTCUTS_FILE", path)
+    monkeypatch.setattr(config, "ROOT", tmp_path)
+    path.write_text('{"not": "a list"}', encoding="utf-8")
+    assert shortcuts.listing() == []
+    assert (tmp_path / "shortcuts.json.bad").read_text(encoding="utf-8") == '{"not": "a list"}'
