@@ -997,7 +997,8 @@ def _run(manifest, ctx) -> dict:
 
     refs_first = None
     stages_in = sample_values.get("stages")
-    if refs and stages_in is not None and getattr(stages_in, "shrink_refs", False) and any(b["kind"] == "image" for b in ref_plan["blocks"]):
+    if refs and stages_in is not None and getattr(stages_in, "shrink_refs", False) and any(b["kind"] == "image" for b in ref_plan["blocks"]) \
+            and not any(b["kind"] == "video" for b in ref_plan["blocks"]):          # a clip among the references stays full size, so the pictures stay beside it
         ratio = stages_in.small_ratio(shapes[0][-2], shapes[0][-1])
         if ratio < 1.0:
             from . import references
