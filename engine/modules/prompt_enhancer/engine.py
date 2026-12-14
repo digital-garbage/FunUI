@@ -1,8 +1,7 @@
 """The prompt enhancer's own text engine, on transformers.
 
-ComfyUI's text generation answers only when it is finished and offers no say over what the model writes. This engine
-loads a Hugging Face model of its own, streams what it writes as it forms (thinking and answer apart), and reads the
-tool calls a Gemma 4 model writes. It is optional: with no engine model set, the enhancer keeps using ComfyUI's encoder.
+This engine loads a Hugging Face model of its own, streams what it writes as it forms (thinking and answer apart), and
+reads the tool calls a Gemma 4 model writes. With no engine model set, the enhancer asks for one to be picked.
 
 Nothing here imports torch or transformers until a model is asked for, so a machine without them loads the module.
 """

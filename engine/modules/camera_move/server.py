@@ -92,7 +92,8 @@ def sample(run) -> None:
         """Read at the first model call: the run's own inputs (the seed, any start picture) are known only once sampling has begun."""
         live["checked"] = True
         payload = state.payload if isinstance(state.payload, dict) else {}
-        if payload.get("cond_video_latents") or payload.get("keyframes"):
+        starts = len(payload.get("cond_video_latents") or []) - len([r for r in (payload.get("refs") or []) if "latent" in r])    # reference pictures are not a start picture
+        if starts > 0 or payload.get("keyframes"):
             live["off"] = True
             run.note("inactive: the start picture is not empty (a start video or keyframes), so the picture is not moved")
         live["seed"] = int(payload.get("seed") or 0)

@@ -21,5 +21,5 @@ SWITCH = "enabled"
 
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Measure the run",
-                "hint": "Logs how grainy the picture is and how much it changes each step, and compares with the last run of the same seed, steps and size."},
+                "hint": "Logs how grainy the picture is and how much it changes each step, and compares with the run before it when that one used the same seed, steps and size."},
 }

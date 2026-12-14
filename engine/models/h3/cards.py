@@ -307,7 +307,7 @@ class Cards:
             self.say(f"A step on {len(self.active)} cards failed ({type(exc).__name__}); after it: " + ", ".join(left) + ".")
 
     def _speed(self) -> None:
-        """The measured speed of a card-to-card copy, said once: the number to read when a rental is slower than expected."""
+        """The measured speed of a card-to-card copy, said once: the number to read when copies are slower than expected."""
         a = self.active[0]
         if a.type != "cuda":
             return

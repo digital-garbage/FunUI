@@ -64,3 +64,12 @@ def test_a_start_picture_or_keyframes_stand_the_move_down_and_an_empty_list_does
     seen = []
     call_at(hooks, 2, 5, lambda m, s: (seen.append(m.clone()), m)[1], x)
     assert not torch.equal(seen[0], x)                              # an empty cond_video_latents list is a plain run: the model saw the moved picture
+
+
+def test_reference_pictures_alone_do_not_stand_the_move_down():
+    x = torch.randn(1, 4, 3, 6, 6)
+    payload = {"cond_video_latents": [torch.zeros(1)], "refs": [{"latent": torch.zeros(1)}]}
+    hooks = setup(payload=payload, pan_x=0.5, step=1)
+    seen = []
+    call_at(hooks, 2, 5, lambda m, s: (seen.append(m.clone()), m)[1], x)
+    assert not torch.equal(seen[0], x)

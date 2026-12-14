@@ -14,7 +14,7 @@ INERT_SHARE = 0.03      # below this share of a step's input noise a push cannot
 
 def k_of(level):
     """Slider -10..+10 to k. Not mirrored: a loosening k bites far harder than a committing one, so -10 is 0.96 and
-    +10 is 1.04, which push a 4-step run about equally. Judged by eye on a rental: 1.04 is stable, 1.06 overkill."""
+    +10 is 1.04, which push a 4-step run about equally. 1.04 is stable, 1.06 is overkill."""
     return 1.04 ** (level / 10.0) if level >= 0 else 0.96 ** (-level / 10.0)
 
 

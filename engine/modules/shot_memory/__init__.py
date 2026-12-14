@@ -7,7 +7,7 @@ per 4x4-latent cell per channel, averaged over the whole clip) waits beside your
 liked shot (its coarse noise blended into the fresh noise, the fine noise always fresh so the details are new) or starts
 fresh. Both choices learn from ratings (Thompson draws, made on this computer when the run is sent): whether reusing beats
 fresh for this key, which liked shot, and how strongly. A liked child is a shot in its own right, so good shots breed.
-The noise stays unit Gaussian. Zero model calls. Sound noise is never touched. Needs a Taste key. Validated on a GPU in v5.
+The noise stays unit Gaussian. Zero model calls. Sound noise is never touched. Needs a Taste key.
 """
 
 CONTRACT = 2
