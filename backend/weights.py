@@ -109,6 +109,60 @@ def load(path, prefix: str = "", keys: Optional[Iterable[str]] = None, dtype: Op
     return out
 
 
+_warm_started: set = set()
+_WARM_CHUNK, _WARM_THREADS = 64 << 20, 4
+
+
+def _available_memory() -> int:
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
+
+
+def warm(path) -> bool:
+    """Start reading a file front to back in a few threads, so the system keeps it in memory before the first tensor is needed.
+    A memory-mapped file otherwise comes in page by page the first time, which on a network disk is several times slower than one
+    long read. Only where the file fits in the free memory with room to spare; the reads change nothing. -> whether a read started."""
+    path = str(path)
+    if path in _warm_started or not hasattr(os, "pread"):
+        return False
+    try:
+        size = os.stat(path).st_size
+    except OSError:
+        return False
+    if size < _WARM_CHUNK or size * 5 > _available_memory() * 3:          # small anyway, or it would push other things out
+        return False
+    _warm_started.add(path)
+    nxt, lock = [0], threading.Lock()
+
+    def run():
+        try:
+            fd = os.open(path, os.O_RDONLY)
+        except OSError:
+            return
+        try:
+            if hasattr(os, "posix_fadvise"):
+                os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_SEQUENTIAL)
+            while True:
+                with lock:
+                    at, nxt[0] = nxt[0], nxt[0] + _WARM_CHUNK
+                if at >= size:
+                    return
+                os.pread(fd, _WARM_CHUNK, at)
+        except OSError:
+            return
+        finally:
+            os.close(fd)
+    for i in range(_WARM_THREADS):
+        threading.Thread(target=run, daemon=True, name=f"funui-warm-{i}").start()
+    return True
+
+
 def mapped(path, prefix: str = "", packed: bool = False) -> Dict[str, torch.Tensor]:
     """Tensors under `prefix` that read straight from the file (memory-mapped), never copied in.
 
@@ -121,6 +175,7 @@ def mapped(path, prefix: str = "", packed: bool = False) -> Dict[str, torch.Tens
     if gguf_weights.is_gguf(path):
         return gguf_weights.load(path, prefix, packed=packed)       # packed: quantized weights stay as bytes (denoisers)
     tensors, _ = header(path)
+    warm(path)
     with open(path, "rb") as f:
         start = 8 + int.from_bytes(f.read(8), "little")
         size = os.fstat(f.fileno()).st_size
