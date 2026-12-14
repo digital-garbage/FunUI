@@ -8,6 +8,12 @@ test.before(async () => { setupDom(); ({ models } = await import("./models.js"))
 test.after(() => teardownDom());
 test.afterEach(() => { document.body.replaceChildren(); });
 
+// A kind of module (Sampling, Guidance, ...) is one row on the page; its modules are on the page it opens.
+const openKind = async (label) => {
+  [...document.body.querySelectorAll(".cx-link")].find((r) => (r.querySelector(".cx-link-label") || {}).textContent === label).click();
+  await new Promise((r) => setTimeout(r, 5));
+};
+
 test("Revert goes back to the pipeline of the project now open, not the one open when the page was", async () => {
   let live = "A", heard, restored;
   const ps = { slots: () => [{ id: "model", node: "L", inputs: { file: live } }], snapshot: () => ({ slots: [{ id: "model", node: "L", inputs: { file: live } }] }),
@@ -242,9 +248,10 @@ test("a module that brings a node shows it inside the module's window, not as a 
   const page = models({ dom: createDom(), pipeline: ps, api: { describeNodes: async () => ({ nodes }) } })();
   document.body.append(page.node);
   await new Promise((r) => setTimeout(r, 5));
+  await openKind("Conditioning");
   const parts = [...page.node.querySelectorAll(".cx-link[data-link] .cx-link-label")].map((n) => n.textContent).join("|");
   assert.ok(!/Lora/i.test(parts), `the LoRA node is not listed as a part: ${parts}`);
-  const row = [...page.node.querySelectorAll(".cx-link")].find((b) => /LoRA/.test(b.textContent));
+  const row = [...document.body.querySelectorAll(".cx-link")].find((b) => /LoRA/.test(b.textContent));
   assert.ok(row, "the module has its own row");
   assert.match(row.textContent, /not set/, "the row says what the module's node still needs");
   row.click();
@@ -263,10 +270,11 @@ test("modules of one family are one row that opens the list of them", async () =
   const page = models({ dom: createDom(), pipeline: ps, api: { describeNodes: async () => ({ nodes: {} }) } })();
   document.body.append(page.node);
   await new Promise((r) => setTimeout(r, 5));
-  const labels = () => [...page.node.querySelectorAll(".cx-link .cx-link-label")].map((n) => n.textContent);
+  await openKind("Guidance");
+  const labels = () => [...document.body.querySelectorAll(".cx-link .cx-link-label")].map((n) => n.textContent);
   assert.ok(labels().includes("Taste") && !labels().includes("Taste slider"), `the two Taste modules are one row: ${labels()}`);
   assert.ok(labels().includes("Lone"), "a family of one stays a plain row");
-  const row = [...page.node.querySelectorAll(".cx-link")].find((b) => /^Taste/.test(b.textContent));
+  const row = [...document.body.querySelectorAll(".cx-link")].find((b) => /^Taste/.test(b.textContent));
   assert.match(row.textContent, /1 of 2 on/);
   row.click();
   await new Promise((r) => setTimeout(r, 5));
@@ -311,16 +319,19 @@ test("search finds a module by name, family and the name of one of its settings,
     isOff: () => false, allOff: () => false, currentValues: () => ({}), setOff: async () => {}, setAllOff: async () => {}, refreshControl: async () => {} };
   const app = { dom: createDom(), pipeline: ps, api: { describeNodes: async () => ({ nodes: {} }) } };
   const finder = moduleRows(app, () => {});
-  assert.deepEqual(finder.find("sla").map((h) => h.id), ["sla"]);
+  assert.deepEqual(finder.find("sla").map((h) => h.id), ["sla", "sla|topk"], "the module, and its setting by the module's id");
   assert.deepEqual(finder.find("attention").map((h) => h.id), ["sla"], "by family");
-  assert.deepEqual(finder.find("keep share").map((h) => h.id), ["sla"], "by a setting's name");
+  assert.deepEqual(finder.find("keep share").map((h) => h.id), ["sla|topk"], "a setting is found by its own name, not through its module");
+  assert.equal(finder.find("keep share")[0].hint, "SLA attention · Sampling", "and says where it lives");
   assert.deepEqual(finder.find("nothing like it"), []);
   const page = models(app)();
   document.body.append(page.node);
   await new Promise((r) => setTimeout(r, 5));
-  page.reveal("sla");
-  await new Promise((r) => setTimeout(r, 5));
+  page.reveal("sla|topk");
+  await new Promise((r) => setTimeout(r, 120));
   assert.match(document.body.textContent, /Use SLA attention/, "its own page is open");
+  const row = document.body.querySelector('[data-setting="sla.topk"]');
+  assert.ok(row && row.classList.contains("cx-found"), "the setting's row is marked");
   page.node.remove(); document.body.replaceChildren();
 });
 
@@ -333,7 +344,8 @@ test("a module that lives on this computer (the Taste key) is listed with its se
   const page = models({ dom: createDom(), pipeline: ps, api: { describeNodes: async () => ({ nodes: {} }) } })();
   document.body.append(page.node);
   await new Promise((r) => setTimeout(r, 5));
-  const row = [...page.node.querySelectorAll(".cx-link")].find((r) => /Taste key/.test(r.textContent));
+  await openKind("System");
+  const row = [...document.body.querySelectorAll(".cx-link")].find((r) => /Taste key/.test(r.textContent));
   assert.ok(row, "the Taste key is listed");
   row.click();
   await new Promise((r) => setTimeout(r, 5));
@@ -354,7 +366,8 @@ test("a module whose own enabled setting is off is enabled but inactive (Off); o
   const page = models({ dom: createDom(), pipeline: ps, api: { describeNodes: async () => ({ nodes: {} }) } })();
   document.body.append(page.node);
   await new Promise((r) => setTimeout(r, 5));
-  const rows = [...page.node.querySelectorAll(".cx-link")].map((r) => r.textContent);
+  await openKind("Sampling");
+  const rows = [...document.body.querySelectorAll(".cx-link")].map((r) => r.textContent);
   assert.deepEqual(rows.filter((t) => /Alpha|Beta|Delta/.test(t)), ["BetaOn", "AlphaOff", "DeltaDisabled"]);
   page.node.remove(); document.body.replaceChildren();
 });
@@ -370,7 +383,8 @@ test("an add-on that is not on the backend has an Install button, and Try again 
   const page = models({ dom: createDom(), pipeline: ps, api })();
   document.body.append(page.node);
   await new Promise((r) => setTimeout(r, 10));
-  [...page.node.querySelectorAll(".cx-link")].find((r) => /Codec pruning/.test(r.textContent)).click();
+  await openKind("Other");
+  [...document.body.querySelectorAll(".cx-link")].find((r) => /Codec pruning/.test(r.textContent)).click();
   await new Promise((r) => setTimeout(r, 5));
   assert.match(document.body.textContent, /pip could not build the wheel/);
   [...document.querySelectorAll("button")].find((b) => b.textContent === "Try again").click();
@@ -391,7 +405,8 @@ test("a module that comes with an add-on not yet on the backend opens on an Inst
   const page = models({ dom: createDom(), pipeline: ps, api })();
   document.body.append(page.node);
   await new Promise((r) => setTimeout(r, 10));
-  const row = [...page.node.querySelectorAll(".cx-link")].find((r) => /Codec pruning/.test(r.textContent));
+  await openKind("Sampling");
+  const row = [...document.body.querySelectorAll(".cx-link")].find((r) => /Codec pruning/.test(r.textContent));
   assert.match(row.textContent, /Not installed/);
   row.click();
   await new Promise((r) => setTimeout(r, 5));

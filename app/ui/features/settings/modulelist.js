@@ -7,6 +7,9 @@ import { chooser, settingRow, whenSatisfied } from "./field.js";
 // Which kind of module comes first: what changes the picture most, then what supports it.
 const ORDER = [["sampling", "Sampling"], ["guidance", "Guidance"], ["continuity", "Continuity"], ["conditioning", "Conditioning"], ["post", "Post"], ["system", "System"], ["", "Other"]];
 
+// The settings a person edits here: the app writes the others itself, and Project settings holds the project's own.
+const shownSetting = (spec) => spec.home !== "project" && spec.home !== "app";
+
 export const moduleRows = (app, edit, slotOf = () => null) => {
   const ps = app.pipeline;
   let addons = [];
@@ -78,7 +81,11 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
       : c.toggle.default({ label: `Use ${name(m)}`, hint: ps.allOff() ? "Off: all enhancements are disabled" : "On unless you switch it off here. The switch applies to this project only.",
         checked: !ps.allOff() && !ps.isOff(m.id), disabled: ps.allOff(), onChange: (on) => ps.setOff(m.id, !on).then(redraw) });
     const on = local || (!control.quarantine && !ps.allOff() && !ps.isOff(m.id));
-    const rows = on ? Object.entries(m.settings || {}).filter(([, spec]) => spec.home !== "project" && spec.home !== "app" && whenSatisfied(values, m.id, spec.when)).map(([key, spec]) => settingRow(m.id, key, spec, values, change, ps.blocks?.(), chooser(app))) : [];
+    const rows = on ? Object.entries(m.settings || {}).filter(([, spec]) => shownSetting(spec) && whenSatisfied(values, m.id, spec.when)).map(([key, spec]) => {
+      const row = settingRow(m.id, key, spec, values, change, ps.blocks?.(), chooser(app));
+      if (row && row.node) row.node.dataset.setting = `${m.id}.${key}`;          // search finds this row by it
+      return row;
+    }) : [];
     const files = on ? slotOf(m.id) : null;          // the node this module brings (a file to pick, a model to load): it is part of the module now
     return [head ? c.inset.group({ rows: [head] }) : null, files ? c.inset.group({ label: "Files", rows: files }) : null, rows.length ? c.inset.group({ label: "Settings", rows }) : null].filter(Boolean);
   }
@@ -98,29 +105,55 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
       }) });
   };
 
-  /** One inset group of link rows per kind of module; a family sits once, under the first kind that has one of its members. */
-  function groups(redraw) {
+  /** The kinds of module, each with the rows it holds; a family sits once, under the first kind that has one of its members. */
+  function parts(redraw) {
     const all = entries(), kinds = ORDER.map(([key]) => key);
     const families = {};
     for (const e of all) if (e.family) (families[e.family] ||= []).push(e);
     const real = Object.keys(families).filter((f) => families[f].length > 1);
     const home = (f) => kinds.find((k) => families[f].some((e) => e.category === k));
     return ORDER.map(([key, label]) => {
-      const mine = all.filter((e) => e.category === key && !real.includes(e.family)).sort((a, b) => RANK[a.state] - RANK[b.state] || a.title.localeCompare(b.title));
+      const alone = all.filter((e) => e.category === key && !real.includes(e.family)).sort((a, b) => RANK[a.state] - RANK[b.state] || a.title.localeCompare(b.title));
       const fams = real.filter((f) => home(f) === key).sort();
-      if (!mine.length && !fams.length) return null;
-      return c.inset.group({ label, rows: [...fams.map((f) => familyRow(f, families[f], redraw)), ...mine.map((e) => rowOf(e, redraw))] });
+      if (!alone.length && !fams.length) return null;
+      const members = [...fams.flatMap((f) => families[f]), ...alone];
+      return { key, label, members, rows: [...fams.map((f) => familyRow(f, families[f], redraw)), ...alone.map((e) => rowOf(e, redraw))] };
     }).filter(Boolean);
+  }
+
+  /** One row per kind of module (Sampling, Guidance, ...). Each opens its own page with that kind's modules, so this page stays short. */
+  function groups(redraw) {
+    const list = parts(redraw);
+    if (!list.length) return [];
+    return [c.inset.group({ label: "Features", rows: list.map((p) => {
+      const on = p.members.filter((e) => e.state === "on").length, failed = p.members.some((e) => e.state === "failed");
+      return c.inset.link({ tone: failed ? "danger" : "neutral", label: p.label, value: failed ? "Failed" : on ? `${on} of ${p.members.length} on` : "Off",
+        onClick: () => edit(p.label, () => [c.inset.group({ rows: (parts(redraw).find((x) => x.key === p.key) || { rows: [] }).rows })]) });
+    }) })];
   }
 
   const master = (redraw) => c.toggle.default({ label: "Disable all enhancements", hint: "Switches every module off at once, so you can compare with and without them. Your choices are kept; switch it back off to restore them.",
     checked: ps.allOff(), onChange: (on) => ps.setAllOff(on).then(redraw) });
   const ids = () => new Set(entries().filter((e) => e.kind === "module").map((e) => e.id));
-  // Search: modules by name, id, family and the names of their settings. -> [{id, label, hint, keywords}]
-  const find = (q) => entries().filter((e) => e.kind === "module" || e.kind === "addon").map((e) => {
-    const labels = Object.values((e.m && e.m.settings) || {}).map((x) => x.label || "").join(" ");
-    return { id: e.id, label: e.title, hint: [e.family, ORDER.find(([k]) => k === e.category)?.[1]].filter(Boolean)[0] || "", keywords: `${e.id} ${e.family} ${e.category} ${labels}` };
+  // Search: every module, and every setting of every module by its own name. -> [{id, label, hint, keywords}]. A setting's id is "module|setting".
+  const kindOf = (category) => (ORDER.find(([k]) => k === category) || ORDER[ORDER.length - 1])[1];
+  const find = (q) => entries().filter((e) => e.kind === "module" || e.kind === "addon").flatMap((e) => {
+    const where = [e.family, kindOf(e.category)].filter(Boolean)[0] || "";
+    const found = [{ id: e.id, label: e.title, hint: where, keywords: `${e.id} ${e.family} ${e.category}` }];
+    for (const [key, spec] of Object.entries((e.m && e.m.settings) || {})) {
+      if (!shownSetting(spec)) continue;
+      found.push({ id: `${e.id}|${key}`, label: spec.label || key, hint: `${e.title} · ${kindOf(e.category)}`, keywords: `${key} ${spec.hint || ""} ${e.id}` });
+    }
+    return found;
   }).filter((i) => `${i.label} ${i.keywords}`.toLowerCase().includes(q));
-  const open = (id, redraw) => { const e = entries().find((x) => x.id === id); if (e) edit(e.title, () => detail(entries().find((x) => x.id === id) || e, redraw)); };
+  // Opens a module's window; for a setting, then scrolls to that row and marks it for a moment.
+  const open = (id, redraw) => {
+    const [moduleId, key] = String(id).split("|");
+    const e = entries().find((x) => x.id === moduleId);
+    if (!e) return;
+    edit(e.title, () => detail(entries().find((x) => x.id === moduleId) || e, redraw));
+    if (!key) return;
+    setTimeout(() => app.dom.showSetting(`${moduleId}.${key}`), 60);
+  };
   return { load: loadAddons, groups, master, ids, find, open, waiting: () => addons.filter((a) => a.state === "pending") };
 };

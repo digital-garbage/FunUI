@@ -19,6 +19,15 @@ export function createDom(doc = document) {
     onWindow: (type, fn, opts) => on(win, type, fn, opts),
     /** The browser tab's title, read or set. */
     title: (text) => { if (typeof text === "string") doc.title = text; return doc.title; },
+    /** Scroll to the row of a setting (marked data-setting="module.key") and mark it for a few seconds: what a search hit points at. */
+    showSetting(name, ms = 3000) {
+      const row = [...doc.querySelectorAll("[data-setting]")].find((n) => n.dataset.setting === name);
+      if (!row) return false;
+      if (typeof row.scrollIntoView === "function") row.scrollIntoView({ block: "center" });
+      row.classList.add("cx-found");
+      setTimeout(() => row.classList.remove("cx-found"), ms);
+      return true;
+    },
     /** A dialog is open, so nothing behind it should react. */
     dialogOpen: () => !!doc.querySelector('[role="dialog"]'),
     /** Text is being selected inside `node` (a redraw would cancel the drag). */
