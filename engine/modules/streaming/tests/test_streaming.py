@@ -444,21 +444,3 @@ def test_a_timed_prompt_no_chunk_reaches_is_said(monkeypatch):
     server.run(manifest(85), Ctx())
     said = [n for k, n in saved if k == "note" and "was not used" in n]
     assert len(said) == 2 and "1.5 s" in said[0] and "60 s" in said[1], said
-
-
-def test_the_finished_streamed_file_is_written_again_in_the_chosen_codec_or_kept_with_a_note(monkeypatch):
-    import torch
-    from engine.models.h3 import live, server
-    video = live.LiveVideo(24, "job")
-    notes = []
-    try:
-        video.add(torch.rand(8, 32, 32, 3))
-        h264 = video.snapshot()
-        assert video.transcode(h264, {"encoder": "cpu", "codec": "h264"}) is h264          # already what the parts are
-        again = video.transcode(h264, {"encoder": "cpu", "codec": "h265", "quality": "standard"}, notes.append)
-        assert again != h264 and again[4:8] == b"ftyp" and not notes
-        monkeypatch.setattr(server, "ffmpeg_path", lambda: "false")
-        assert video.transcode(h264, {"encoder": "cpu", "codec": "h265"}, notes.append) is h264
-        assert notes and "H.264 instead" in notes[0]
-    finally:
-        video.close()

@@ -57,8 +57,8 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
     const install = (a) => {
       const installing = a.installing === true, failed = a.failed ? `Could not install: ${a.failed}` : null;
       // Not on the backend: an Install button, always there, so a failed or stuck install can be tried again.
-      return c.inset.group({ rows: [c.settingsRow.default({ label: installing ? "Installing…" : failed ? "Install failed" : "Not installed on the backend",
-        hint: [a.hint, installing ? RESTART_HINT : null, failed].filter(Boolean).join("\n"),
+      return c.inset.group({ rows: [c.settingsRow.default({ label: installing ? "Installing…" : failed ? "Install failed" : "Not installed",
+        hint: [installing || failed ? null : "This module is not installed on the connected backend yet.", a.hint, installing ? RESTART_HINT : null, failed].filter(Boolean).join("\n"),
         control: c.button.sm({ label: failed ? "Try again" : "Install", tone: "primary", disabled: installing, onClick: () => flip(a, true, redraw) }) })] });
     };
     if (e.kind === "addon") {

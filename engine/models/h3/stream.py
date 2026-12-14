@@ -173,7 +173,6 @@ def run(env: Env) -> dict:
     decoder_part = station["video_decoder_part"] or env.names["h3.vae"]
     S._say(ctx, f"streaming {n} chunks of {cf} frames ({lat_n} latent frames), {steps} steps each, {history} chunk(s) of history")
     video = live.LiveVideo(env.fps, ctx.job_id)
-    final_encode = None
     cache = cfg.get("cache")
     mix = cfg.get("mix")                                        # Mix Forcing: its own cache, attention rules and timeline (mixforcing.py)
     if mix is not None:
@@ -302,8 +301,7 @@ def run(env: Env) -> dict:
                     ctx.join("post", model=model, values=post)
                     frames, heard[-1] = post["pictures"], post["sound"]
                     if i == 0 and post.get("encode"):
-                        video.encode_as(post["encode"])                # the quality the save settings ask for, part by part
-                        final_encode = post["encode"]
+                        video.encode_as(post["encode"], lambda text: ctx.note("Save", text))                # the encoder, codec and quality the save settings ask for, part by part
                 video.add(frames, S.wav_bytes(heard[-1], rate) if hasattr(ctx, "partial") else b"")    # encoded beside the next chunk's steps, with its own sound
                 if torch.cuda.is_available():
                     torch.cuda.empty_cache()                       # the next chunk may be another size: no fragments held between chunks
@@ -343,15 +341,9 @@ def run(env: Env) -> dict:
                 ctx.note("Streaming", f"the timed prompt at {start:g} s was not used: chunks change the prompt only at their start, every "
                                       f"{cf / env.fps:.1f} s, and none came close enough to {start:g} s ({text[:60]})")
         if hasattr(ctx, "partial"):
-            if final_encode and (final_encode.get("codec") == "av1" or final_encode.get("encoder") == "gpu"):
-                ctx.note("Save", "this run is sent to your computer in parts that are joined as they are, so they stay CPU " + ("H.265" if final_encode.get("codec") == "h265" else "H.264")
-                         + ": AV1 and the GPU encoder apply to runs that are not streamed")
             _push(ctx, video, heard, rate, n * cf, S, sent_parts, wait=True)      # what is left unsent, and every part before it is out
             return {"video_parts": list(sent_parts)}                  # the app joins the parts on its own computer: nothing is decoded or joined here
-        saved = video.snapshot(wav)
-        if final_encode:
-            saved = video.transcode(saved, final_encode, lambda text: ctx.note("Save", text))      # the Encoder and Codec the person chose, for the finished file
-        return {"video": [ctx.save(saved, "video/mp4")]}
+        return {"video": [ctx.save(video.snapshot(wav), "video/mp4")]}          # the parts are joined as they are: a streamed run never encodes the finished clip again
     finally:
         if cache is not None:
             cache.clear()
