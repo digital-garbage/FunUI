@@ -554,16 +554,19 @@ def project_of(slots: List[dict], caps: dict) -> dict:
     m, p, s, g = by.get("model", {}), by.get("prompt", {}), by.get("size", {}), by.get("sampling", {})
     family = m.get("family")
     model = families(caps).get(family)
-    files = {}
+    files, unread = {}, []
     if model is not None:
         for part in model.components:
             name = m.get(part) or ""
             hit = next((f for f in _files_for(part, caps, model) if f.get("name") == name), None)
             if hit and hit.get("sha256"):
                 files[part] = {"name": name, "sha256": hit["sha256"]}
+            elif hit:
+                unread.append(name)
     sampling = {k: g[k] for k in ("steps", "sampler", "schedule", "cfg", "shift", "audio_shift") if k in g}
     providers = {k: m[k] for k in ("attention", "precision") if m.get(k) in provider_choices(k, caps)}
     return {
+        **({"unread": unread} if unread else {}),
         **({"providers": providers} if providers else {}),
         "model": {"family": family, "mode": "baseline", "files": files,
                   **({"text_precision": g["text_precision"]} if g.get("text_precision") else {}),
@@ -665,9 +668,13 @@ def plan(slots: List[dict], caps: dict, scene_prompt: bool = False) -> dict:
     if scene_prompt and not str(project.get("prompt") or "").strip():
         project["prompt"] = "scene"
     project["settings"], missing = module_settings(slots, caps)
+    waiting = [f"{n} is still being read by the backend (a big file takes a while the first time). Try again in a moment." for n in project.pop("unread", [])]
     fams = families(caps)
     off = switched_off(tree_of(slots), caps)
     p = compiler.compile_plan(project, [d for i, d in modules(caps).items() if i not in off], fams, caps)
+    if waiting:
+        p.refusals[:] = [r for r in p.refusals if not r.endswith("file, and none is picked.")]          # the file is picked, only not read yet
+    p.refusals.extend(waiting)
     p.refusals.extend(missing)
     p.refusals.extend(_missing_on_backend(p.inactive, caps))
     manifest = p.manifest if p.ok and not missing else None

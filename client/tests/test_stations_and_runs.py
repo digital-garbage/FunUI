@@ -1085,3 +1085,11 @@ def test_a_broken_entry_in_the_switched_off_list_is_copied_aside_once(tmp_path, 
     for _ in range(4):
         control.held()
     assert sorted(p.name for p in tmp_path.iterdir()) == ["q.json", "q.json.bad"]
+
+
+def test_a_picked_file_the_backend_has_not_read_yet_is_waited_for_not_called_missing():
+    caps = dict(CAPS, models=[{"name": "sd15.safetensors", "kind": "checkpoint", "sha256": None}])
+    answer = stations.plan(stations.slots_for("sd15", caps), caps)
+    assert not answer["queueable"]
+    assert any("still being read" in r for r in answer["incomplete"])
+    assert not any("none is picked" in r for r in answer["incomplete"])
