@@ -145,3 +145,19 @@ def test_any_crash_of_a_module_is_named_after_it(monkeypatch, error):
     with pytest.raises(JobFailed) as err:
         st.join("load", None, RunHooks(), model=None)
     assert err.value.module == "crash" and err.value.reason
+
+
+def test_a_module_that_says_it_is_idle_is_not_counted_as_unreached():
+    from shared.contract import validate
+    decl = validate({"contract": 2, "id": "quiet", "title": "Quiet", "side": "server", "station": "post"})
+    st = Stations({"plan": [{"station": "post", "module": "quiet"}], "settings": {"quiet": {}}}, {"quiet": (decl, "fake_quiet")}) if False else None
+    # built by hand: one step that never ran, with and without an idle test
+    class Fake(Stations):
+        def __init__(self):
+            self.steps = [("post", "quiet", None, {})]
+            self.done = []
+            self.idle = {}
+    fake = Fake()
+    assert fake.unreached() == ["post:quiet"]
+    fake.idle = {"quiet": lambda settings: True}
+    assert fake.unreached() == []

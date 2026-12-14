@@ -50,7 +50,7 @@ SEND = None
 JOB = lambda: ""                 # noqa: E731
 
 
-def _own_encoder(file, family):
+def _own_encoder(file):
     """A separate encoder file loaded as a clip. The backend runs encoder files on the engine instead (the `comfy:` source), so this
     has nothing to load; it stays the one place a test hands in a stand-in."""
     raise RuntimeError("encoder files run on the engine here: pick the model in the Enhance panel")
@@ -101,14 +101,14 @@ def _pictures(*images):
     return got[0] if len(got) == 1 else (got or None)
 
 
-def _chat_reply(conversation, message, *, stop, notes="", prompts=None, comments=(), engine_model="", on_event=None, rules=None, self_edit=False, speed=None, use_comfy=False, encoder_file="", encoder_family="stable_diffusion", compact=True, context_tokens=0, max_length=400, thinking=False, thinking_budget=0, video_length="", aspect_ratio="", helper=None, **sampling):
+def _chat_reply(conversation, message, *, stop, notes="", prompts=None, comments=(), engine_model="", on_event=None, rules=None, self_edit=False, speed=None, encoder_file="", compact=True, context_tokens=0, max_length=400, thinking=False, thinking_budget=0, video_length="", aspect_ratio="", helper=None, **sampling):
     """One live answer in a conversation, from the encoder the person picked. -> {"ok", "reply", "status"}. The exchange joins the conversation."""
     key = str(conversation or "").strip()
     editing, editor, text_mode, actions = False, None, False, None
     engine_failed, engine_model_was = None, ""
     if not key:
         return {"ok": False, "reply": "", "status": "no conversation"}
-    engine_model = "" if use_comfy else (str(engine_model or "").strip() or (f"comfy:{encoder_file}" if encoder_file else ""))
+    engine_model = str(engine_model or "").strip() or (f"comfy:{encoder_file}" if encoder_file else "")
     speed = speed or {}
     if engine_model:
         try:
@@ -140,7 +140,7 @@ def _chat_reply(conversation, message, *, stop, notes="", prompts=None, comments
         if not encoder_file:
             return {"ok": False, "reply": "", "status": "pick a model in Composer > Enhance: the pipeline's own encoder cannot chat"}
         try:
-            clip = _own_encoder(encoder_file, encoder_family)
+            clip = _own_encoder(encoder_file)
         except Exception as e:                                      # noqa: BLE001
             why = engine_failed if engine_failed is not None else e
             return {"ok": False, "reply": "", "status": f"could not load the model {encoder_file}: {why}"}
@@ -420,9 +420,9 @@ def prepare(text, settings, video_length=""):
 
 def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_length=0, greedy=False,
             temperature=0.7, top_p=0.92, top_k=50, min_p=0.05, repetition_penalty=1.3,
-            presence_penalty=0.0, seed=0, thinking=False, thinking_comments=True, thinking_chat=True, thinking_helper=True, helper_max_length=0, helper_temperature=0.3, thinking_budget=0, encoder_file="", encoder_family="stable_diffusion", image=None, image_2=None, image_3=None, image_4=None, use_image=True, shortcuts="",
+            presence_penalty=0.0, seed=0, thinking=False, thinking_comments=True, thinking_chat=True, thinking_helper=True, helper_max_length=0, helper_temperature=0.3, thinking_budget=0, encoder_file="", image=None, image_2=None, image_3=None, image_4=None, use_image=True, shortcuts="",
             lorebooks="", reference_intro="", name_entries=True, chat="", style="default", scope="whole", last_frame=False, pass_rating=False, comment_button=False, notes="", video_length="", aspect_ratio="", rating_prefix="", rating_scene="", rating_line="", to_chat=False, conversation="", scene="", compact=True, context_tokens=0, head="", tail="",
-            chat_prompt="", notes_prompt="", compact_prompt="", revision_prompt="", conversation_prompt="", turns_prompt="", marks_prompt="", fixed_prompt="", edit_prompt="", self_edit=False, refine_passes=0, refine_prompt="", precision="auto", prefix_cache=True, lookup_tokens=0, compile_decode=False, briefing=False, use_comfy=False, settings=None, clip=None):
+            chat_prompt="", notes_prompt="", compact_prompt="", revision_prompt="", conversation_prompt="", turns_prompt="", marks_prompt="", fixed_prompt="", edit_prompt="", self_edit=False, refine_passes=0, refine_prompt="", precision="auto", prefix_cache=True, lookup_tokens=0, compile_decode=False, briefing=False, settings=None, clip=None):
     from . import engine as _eng
     _eng.ASKING.budget = max(int(thinking_budget or 0), 0)
     if not enabled:
@@ -443,7 +443,7 @@ def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_le
                          "before": text, "after": text, "thinking": "", "sent": "", "ok": False})
             return (text, "prefix/postfix not found")
         body = text[len(pre):len(text) - len(post)].strip()
-    engine_model = "" if use_comfy else (str(engine_model or "").strip() or (f"comfy:{encoder_file}" if encoder_file else ""))          # a file picked from ComfyUI's list runs on the engine
+    engine_model = str(engine_model or "").strip() or (f"comfy:{encoder_file}" if encoder_file else "")          # a file picked from ComfyUI's list runs on the engine
     engine_failed = None
     if engine_model:
         try:
@@ -458,7 +458,7 @@ def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_le
             engine_failed, engine_model = e, ""                 # the encoder file is read by _own_encoder below; if that cannot, the engine's own reason is said
     if not engine_model and encoder_file:
         try:
-            clip = _own_encoder(encoder_file, encoder_family)
+            clip = _own_encoder(encoder_file)
         except Exception as e:                                  # noqa: BLE001 -- the prompt must still go through
             why = engine_failed if engine_failed is not None else e
             log.warning("FunUI Prompt enhancer", f"could not load {encoder_file}: {why}; the original prompt is used")

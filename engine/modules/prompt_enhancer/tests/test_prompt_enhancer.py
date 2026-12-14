@@ -338,7 +338,7 @@ def test_a_live_chat_reply_uses_its_own_prompt_joins_the_conversation_and_is_sho
     node.CONVOS.clear()
     node.RUNS.clear()
     clip = FakeClip("Sure, warmer light it is.")
-    monkeypatch.setattr(node, "_own_encoder", lambda f, fam: clip)
+    monkeypatch.setattr(node, "_own_encoder", lambda f: clip)
     out = node.chat_reply("c:0", "make it warmer?", encoder_file="g.safetensors")
     assert out == {"ok": True, "reply": "Sure, warmer light it is.", "status": out["status"], "remember": [], "forget": [], "compacted": False}
     assert en().CHAT_REPLY_SYSTEM in clip.seen["text"] and en().SYSTEM_PROMPT not in clip.seen["text"] and clip.seen["text"].endswith("make it warmer?")
@@ -355,7 +355,7 @@ def test_a_live_chat_reply_uses_its_own_prompt_joins_the_conversation_and_is_sho
 def test_the_model_edits_the_standing_notes_from_the_chat_and_every_rewrite_carries_them(node, monkeypatch):
     node.CONVOS.clear()
     clip = FakeClip("Done, warmer from now on.\nREMEMBER: warm light\nFORGET: 1")
-    monkeypatch.setattr(node, "_own_encoder", lambda f, fam: clip)
+    monkeypatch.setattr(node, "_own_encoder", lambda f: clip)
     out = node.chat_reply("n:0", "always use warm light", encoder_file="g.safetensors", notes="no rain\n\nwide shots")
     assert out["reply"] == "Done, warmer from now on." and out["remember"] == ["warm light"] and out["forget"] == ["1"]
     assert "1. no rain\n2. wide shots" in clip.seen["text"] and "REMEMBER:" in clip.seen["text"]      # numbered, so a note can be dropped by number
@@ -505,7 +505,7 @@ def test_a_tokenizer_that_reads_the_picture_out_of_kwargs_gets_it():
 
 def test_a_picked_encoder_that_will_not_load_keeps_the_prompt_and_says_why(monkeypatch):
     from engine.modules.prompt_enhancer import nodes
-    def boom(file, family):
+    def boom(file):
         raise RuntimeError("no such family")
     monkeypatch.setattr(nodes, "_own_encoder", boom)
     out = _exec(clip=object(), text="a fox", enabled=True, encoder_file="x.gguf")
@@ -516,7 +516,7 @@ def test_a_picked_encoder_that_will_not_load_keeps_the_prompt_and_says_why(monke
 def test_a_gone_encoder_file_is_text_the_graph_does_not_refuse(comfyui):
     from engine.modules.prompt_enhancer import nodes
     from engine.modules import prompt_enhancer as decl
-    for name in ("encoder_file", "encoder_family"):
+    for name in ("encoder_file",):
         assert decl.SETTINGS[name]["type"] == "text"      # a list would refuse a vanished file even with Enhance off
 
 
@@ -630,7 +630,7 @@ def test_notes_lines_survive_the_markdown_a_small_model_adds():
 def test_a_chat_reply_keeps_the_models_thinking_for_the_chat_tab(node, monkeypatch):
     node.CONVOS.clear()
     node.RUNS.clear()
-    monkeypatch.setattr(node, "_own_encoder", lambda f, fam: FakeClip("<think>warm means orange</think>Sure, warmer."))
+    monkeypatch.setattr(node, "_own_encoder", lambda f: FakeClip("<think>warm means orange</think>Sure, warmer."))
     out = node.chat_reply("c:1", "warmer?", encoder_file="g.safetensors")
     assert out["reply"] == "Sure, warmer." and node.RUNS[-1]["thinking"] == "warm means orange"
 
@@ -721,7 +721,7 @@ def test_every_system_prompt_can_be_replaced_and_empty_means_the_built_in_one(no
     assert "MY REVISION" in rev.seen["text"] and en().CHAT_SYSTEM not in rev.seen["text"]
     # the chat answer and the notes rule, and the note-taker
     chat = FakeClip("Sure.")
-    monkeypatch.setattr(node, "_own_encoder", lambda f, fam: chat)
+    monkeypatch.setattr(node, "_own_encoder", lambda f: chat)
     node.chat_reply("s:1", "hi", encoder_file="g", prompts={"chat_prompt": "MY CHAT", "notes_prompt": "MY NOTES"})
     assert "MY CHAT" in chat.seen["text"] and "MY NOTES" in chat.seen["text"] and en().CHAT_REPLY_SYSTEM not in chat.seen["text"]
     keep = FakeClip("SCENES: x.")
@@ -743,7 +743,7 @@ def test_macros_in_a_system_prompt_become_what_the_conversation_holds(node, monk
     assert "PREV=A grey owl. HIST=- A red fox. NOW=a bat LASTC=no rain ALLC=- warmer PP=an owl N=1. warm light" in text
     # a chat answer sees the message it answers as the last one, and the comments the app sends
     chat = FakeClip("Sure.")
-    monkeypatch.setattr(node, "_own_encoder", lambda f, fam: chat)
+    monkeypatch.setattr(node, "_own_encoder", lambda f: chat)
     node.chat_reply("m:0", "first?", encoder_file="g", comments=["warmer"], prompts={"chat_prompt": "LAST=[[LAST_CHAT_MESSAGE]] OUT=[[PREVIOUS_MODEL_OUTPUT]] C=[[LAST_USER_COMMENT]]"})
     node.chat_reply("m:0", "second?", encoder_file="g", prompts={"chat_prompt": "LAST=[[LAST_CHAT_MESSAGE]] HIST=[[CHAT_MESSAGE_HISTORY]] R=[[LAST_CHAT_REPLY]]"})
     assert "LAST=second? HIST=- first? R=Sure." in chat.seen["text"]
@@ -843,39 +843,6 @@ def test_refine_passes_let_the_model_check_and_improve_its_own_rewrite():
     assert en().enhance(none, "a fox in snow", refine=2, seed=1)[0] == "A fox runs."
     off = ScriptedClip(["A fox runs."])
     assert en().enhance(off, "a fox in snow", seed=1)[0] == "A fox runs." and len(off.asked) == 1       # no passes by default: one call
-
-
-def test_the_comfy_switch_keeps_the_engine_out_of_a_rewrite_and_a_chat(monkeypatch):
-    from engine.modules.prompt_enhancer import nodes
-    loaded = []
-    monkeypatch.setattr(nodes.ENGINE, "load", lambda s, p="auto": loaded.append(s))
-    out = _exec(None, "a fox", enabled=True, engine_model="a/b", use_comfy=True)
-    assert loaded == [] and out.args[0] == "a fox"                                  # no clip to write with here: the prompt passes, the engine was never asked
-    assert nodes.chat_reply("c", "hi", engine_model="a/b", use_comfy=True)["ok"] is False and loaded == []
-
-
-def test_on_the_comfy_path_every_switch_still_reaches_the_encoder_and_the_engine_stays_out(node, monkeypatch):
-    """"Use ComfyUI's text generation instead" with every switch on: notes, comment, rating, the earlier rewrite, the fixed prefix and
-    postfix, and the conversation as real Gemma turns are in the text the encoder is given."""
-    node.CONVOS.clear()
-    asked = []
-    monkeypatch.setattr(node.ENGINE, "load", lambda *a, **k: asked.append(a))
-    gemma = FakeClip("A fox runs through snow.")
-    gemma.tokenizer = type("Gemma4SDTokenizer", (Gemma4_Tokenizer,), {})()
-    rules = "Last output: [[PREVIOUS_MODEL_OUTPUT]] Last comment: [[LAST_USER_COMMENT]] Rating: [[RATING]] Notes: [[NOTES]]"
-    comment = json.dumps([{"id": "1", "comment": "more rain please"}])
-    run = lambda text, scene, chat="": _exec(            # noqa: E731
-        gemma, text, enabled=True, seed=3, engine_model="a/b", use_comfy=True, to_chat=True, conversation="u:0", pass_rating=True, rating_line="Rating: 4/5 stars",
-        scope="own", head="PRE", tail="POST", notes="keep it short", scene=scene, chat=chat, instructions=rules, thinking=True)
-    run("PRE a fox POST", "s0")
-    first = gemma.seen["text"]
-    assert "a fox" in first and "keep it short" in first and "Rating: 4/5 stars" in first and "PRE" in first and "POST" in first
-    run("PRE a fox in rain POST", "s1", comment)
-    second = gemma.seen["text"]
-    assert second.startswith("<|turn>system\n") and "<|turn>user\n" in second           # real Gemma turns, the instructions in the system turn
-    for needed in ("a fox in rain", "more rain please", "keep it short", "Rating: 4/5 stars", "A fox runs through snow.", "PRE", "POST", "<|turn>model\nA fox runs through snow.\nRating: 4/5 stars<turn|>"):
-        assert needed in second, needed
-    assert gemma.seen["thinking"] is True and asked == []
 
 
 def test_the_same_words_inside_a_sentence_are_not_a_repeated_label():

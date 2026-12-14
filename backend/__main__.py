@@ -114,6 +114,17 @@ def _serve(make_app, host: str, port: int) -> None:
             time.sleep(0.5)
 
 
+def _own_address() -> str:
+    """This computer's address on its network, for a link to open from another computer (nothing is sent: a UDP socket only picks the route)."""
+    import socket
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))
+            return s.getsockname()[0]
+    except OSError:
+        return "<this computer's address>"
+
+
 def control(a, argv) -> int:
     """The front door: listens where the server is meant to be reached, and runs the server (the worker) behind it."""
     from .supervisor import Supervisor, free_port
@@ -274,7 +285,9 @@ def main(argv=None):
     for aid in server.install_wanted_addons():
         print(f"Installing the add-on {aid} in the background; the server restarts once when it is in.", flush=True)
     shown_host = a.public_host or a.host
-    where = a.address or f"{shown_host}:{a.public_port or a.port}"
+    if shown_host in ("0.0.0.0", "::"):                   # "every interface" is not an address anyone can open
+        shown_host = _own_address()
+    where = a.address or f"{'[' + shown_host + ']' if ':' in shown_host else shown_host}:{a.public_port or a.port}"
     scheme = "https" if a.address else "http"
     print(f"FunUI server {BACKEND_VERSION} on {shown_host}:{a.public_port or a.port}, device {server.runner.device}.", flush=True)
     for install in server.library.comfy:

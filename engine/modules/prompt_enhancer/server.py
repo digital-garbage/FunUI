@@ -43,8 +43,8 @@ def prepare(run) -> None:
             run.ctx.briefing(None)
     nodes.SEND = send
     run.values["_pictures"] = None
+    settings = {k: v for k, v in settings.items() if k not in ("use_comfy", "encoder_family")}       # older projects saved these two switches; they no longer exist
     try:
-        settings = {k: v for k, v in settings.items() if k != "use_comfy"}       # v6 has no pipeline text generation to hand over: a v5 project's switch means nothing here
         out, status = enhance_prompt(text, **settings, **_pictures(run))
     except Exception as exc:                                      # noqa: BLE001 -- the prompt must still go through
         from backend.jobs import Cancelled

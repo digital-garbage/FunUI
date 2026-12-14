@@ -115,5 +115,5 @@ body { -webkit-font-smoothing: antialiased; letter-spacing: -.003em; }
 /* Settings rows in a popover already carry their own padding and a seam; the stack's 20px gap on top of that left 44px between two controls. */
 .cx-popover .cx-stack:has(> .cx-settings-row) { gap: 0; --cx-gap: 0px; }
 
-/* A setting that search just opened the page for. */
-.cx-found { outline: calc(var(--bw) * 2) solid var(--accent); outline-offset: calc(var(--bw) * -2); background: var(--accent-soft); border-radius: var(--r-3); }
+/* A setting that search just opened the page for: a frame with room around it, so it does not hug the label. */
+.cx-found { outline: calc(var(--bw) * 2) solid var(--accent); outline-offset: var(--sp-2); border-radius: var(--r-3); box-shadow: 0 0 0 var(--sp-2) var(--accent-soft); }

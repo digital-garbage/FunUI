@@ -1004,3 +1004,8 @@ def test_a_failing_station_module_with_a_switch_is_held_too():
     assert stations.hold_failed({"module": "sla", "reason": "kernel crashed"}) is True
     assert "sla" in control.held()
     control.release("sla")
+
+
+def test_turning_back_on_a_module_that_is_not_held_is_not_an_error():
+    from core import control
+    assert control.release("never_held") is True

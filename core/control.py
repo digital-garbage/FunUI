@@ -69,7 +69,7 @@ def release(module_id: str) -> bool:
     with _lock:
         entries = _read()
         if module_id not in entries:
-            return False
+            return True                          # not held: already on
         del entries[module_id]
         _write(entries)
         return module_id not in _read()          # false when the file could not be changed: the module is still off

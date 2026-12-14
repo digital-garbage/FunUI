@@ -268,7 +268,7 @@ class Runner:
                     log.warning("out of memory: the enhancer was stopped, running again")
                     stations.notes.append("The card ran out of memory: the enhancer was stopped and the run went again.")
                     results = model_server.run(manifest, ctx)
-            skipped = [f"{s}:{m}" for s, m, _fn, _v in stations.steps if f"{s}:{m}" not in stations.done]
+            skipped = stations.unreached()
             if skipped:
                 station, module = skipped[0].split(":")
                 raise JobFailed(f"{self.families[family][0].title} never reached the {station} station, so the module "

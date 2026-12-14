@@ -607,7 +607,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
             rows.append(row("warn", f"Only {disk} GB of disk is free on the backend."))
         files = caps.get("models") or []
         if not files:
-            rows.append(row("warn", "The backend found no model files. Put them in its FunUI/models folder (diffusion_models, text_encoders, vae, loras), then rescan in Settings > Models."))
+            rows.append(row("warn", "The backend found no model files. Put them in its FunUI/models folder (checkpoints, diffusion_models, text_encoders, vae, loras). New files appear by themselves."))
         else:
             rows.append(row("ok", f"{len(files)} model files found."))
         for family, decl in sorted(stations.families(caps).items()):

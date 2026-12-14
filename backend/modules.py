@@ -155,6 +155,21 @@ class Stations:
                 return True
         return False
 
+    def unreached(self) -> list:
+        """The "station:module" steps that never ran, leaving out modules that say they are idle with their settings (nothing was lost by skipping them)."""
+        out = []
+        for at, module_id, _fn, settings in self.steps:
+            if f"{at}:{module_id}" in self.done:
+                continue
+            idle = self.idle.get(module_id)
+            try:
+                if idle is not None and idle(settings):
+                    continue
+            except Exception:  # noqa: BLE001 -- a module that cannot tell is taken as needed
+                pass
+            out.append(f"{at}:{module_id}")
+        return out
+
     def join(self, station: str, ctx, hooks, **values) -> None:
         for at, module_id, fn, settings in self.steps:
             if at != station:
@@ -167,8 +182,10 @@ class Stations:
             try:
                 fn(run)
             except (ValueError, FileNotFoundError) as exc:
+                import logging
                 from .jobs import JobFailed
-                raise JobFailed(str(exc), stage=station, module=module_id) from None
+                logging.getLogger(__name__).warning("The module %s refused at the %s station: %s", module_id, station, exc, exc_info=True)
+                raise JobFailed(str(exc) or f"{type(exc).__name__} with no message", stage=station, module=module_id) from exc
             except Exception as exc:  # noqa: BLE001 -- any other crash of a module is named after the module
                 from .jobs import Cancelled, JobFailed, Paused, _Stop
                 if isinstance(exc, (JobFailed, Cancelled, Paused, _Stop, MemoryError)) or type(exc).__name__ in ("OutOfMemoryError", "OutOfMemory"):
