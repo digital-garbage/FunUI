@@ -701,7 +701,7 @@ def hold_failed(error) -> bool:
     from core import control
     module = (error or {}).get("module") if isinstance(error, dict) else ""
     reason = str((error or {}).get("reason") or "") if isinstance(error, dict) else ""
-    if not module or "out of memory" in reason.lower() or "interrupt" in reason.lower():
+    if not module or "out of memory" in reason.lower() or "interrupt" in reason.lower() or "is not on this server" in reason:
         return False
     decl = modules({}).get(module)
     if decl is None or (is_station(decl) and not _switchable(decl)):          # a loader or a station with no switch of its own is the model's structure: a run without it is no run

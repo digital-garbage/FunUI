@@ -11,8 +11,8 @@
 # default: the FunUI folder itself), FUNUI_BRANCH (default milestone in this copy), FUNUI_REPO, FUNUI_TORCH_INDEX (a PyTorch wheel
 # index, to pick the build by hand), FUNUI_NO_START=1 (backend: do not start it at the end),
 # FUNUI_YES=1 (install missing git, Python, ffmpeg or ssh without asking).
-# Running it again updates the same install. Nothing outside these folders is changed, apart from
-# two small launchers in ~/.local/bin.
+# Running it again updates the same install. Outside these folders it only adds two small launchers in
+# ~/.local/bin, a note of the install in ~/.funui/install.json, and a PATH line in ~/.bashrc and ~/.zshrc.
 set -euo pipefail
 
 ROLE="${1:-bundle}"

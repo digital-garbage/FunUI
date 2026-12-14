@@ -1009,3 +1009,45 @@ def test_a_failing_station_module_with_a_switch_is_held_too():
 def test_turning_back_on_a_module_that_is_not_held_is_not_an_error():
     from core import control
     assert control.release("never_held") is True
+
+
+def test_a_module_the_server_does_not_have_is_not_switched_off_as_failed():
+    from core import control
+    assert stations.hold_failed({"module": "sla", "reason": "The module sla is not on this server."}) is False
+    assert "sla" not in control.held()
+
+
+def test_a_list_of_switched_off_modules_in_the_wrong_shape_is_set_aside_and_said(tmp_path, monkeypatch):
+    from core import config, control
+    path = tmp_path / "q.json"
+    monkeypatch.setattr(config, "QUARANTINE_FILE", path)
+    control._mem.clear()
+    path.write_text('["sla", "shot_camera"]', encoding="utf-8")
+    assert control.held() == {}
+    assert (tmp_path / "q.json.bad").exists() and not path.exists()
+
+
+def test_a_page_from_another_site_cannot_drive_the_app(tmp_path):
+    import asyncio
+    from aiohttp.test_utils import TestClient, TestServer
+    from client.web import Backend, build_app
+    backend = Backend(tmp_path, tmp_path / "install")
+
+    async def go():
+        async with TestClient(TestServer(build_app(backend))) as client:
+            host = f"{client.server.host}:{client.server.port}"
+            other = await client.post("/fun/api/control/release", json={"id": "sla"}, headers={"Origin": "https://evil.example"})
+            own = await client.post("/fun/api/control/release", json={"id": "sla"}, headers={"Origin": f"http://{host}"})
+            plain = await client.post("/fun/api/control/release", json={"id": "sla"})
+            return other.status, own.status, plain.status
+    other, own, plain = asyncio.run(go())
+    assert other == 403 and own == 200 and plain == 200
+
+
+def test_a_full_disk_while_copying_a_result_is_not_taken_for_a_lost_line(tmp_path):
+    import errno
+    r = runs_mod.Runs.__new__(runs_mod.Runs)
+    r.lock = threading.RLock()
+    r.jobs = {"j": {}}
+    assert r._line_down(OSError(errno.ENOSPC, "No space left"), "j") is False
+    assert r._line_down(ConnectionResetError("reset"), "j") is True

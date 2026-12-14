@@ -168,14 +168,6 @@ def _torch():
     return info
 
 
-def _comfy_version():
-    try:
-        import comfyui_version
-        return comfyui_version.__version__
-    except Exception:
-        return None
-
-
 def collect():
     """The whole About payload. Static enough that the frontend caches it per load."""
     gpus = _gpus()
@@ -189,7 +181,6 @@ def collect():
         "disk": _disk(),
         "python": platform.python_version(),
         "torch": _torch(),
-        "comfyui": _comfy_version(),
     }
 
 

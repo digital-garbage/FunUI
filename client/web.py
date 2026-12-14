@@ -373,9 +373,24 @@ async def _stream_through(req, conn, path, body, head):
     return resp
 
 
+@web.middleware
+async def same_site_only(req, handler):
+    """A page from another site must not drive this app: a browser always names the page's own site in Origin on a
+    request that changes something, so one that names a different site than this app answers is refused."""
+    if req.method not in ("GET", "HEAD", "OPTIONS"):
+        origin = req.headers.get("Origin")
+        if origin is not None:
+            from urllib.parse import urlsplit
+            named = urlsplit(origin).netloc.lower()
+            ours = {req.headers.get("Host", "").lower(), req.headers.get("X-Forwarded-Host", "").lower()}
+            if named not in ours:
+                return web.json_response({"error": "This request came from another site, so it was refused."}, status=403)
+    return await handler(req)
+
+
 def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application:
     from core import routes as core_routes
-    app = web.Application(client_max_size=1 << 30)
+    app = web.Application(client_max_size=1 << 30, middlewares=[same_site_only])
     table = web.RouteTableDef()
     sockets = set()
     loop_box = {}

@@ -6,6 +6,7 @@ it again) and where its finished files are cached here. Results are downloaded
 once and then served from this computer, so viewing never waits on the network.
 """
 
+import errno
 import threading
 import time
 from pathlib import Path
@@ -389,7 +390,9 @@ class Runs:
                 entry = self.jobs[job_id]
                 entry["corrupt_tries"] = entry.get("corrupt_tries", 0) + 1
                 return entry["corrupt_tries"] < 3
-        down = isinstance(exc, OSError) or (isinstance(exc, ServerError) and exc.status == 0) or "went away" in str(exc)
+        local = isinstance(exc, OSError) and not isinstance(exc, (ConnectionError, TimeoutError)) and exc.errno in (
+            errno.ENOSPC, errno.EFBIG, errno.EDQUOT, errno.EROFS, errno.EACCES, errno.EPERM)       # this computer cannot write the file: asking again will not help
+        down = (isinstance(exc, OSError) and not local) or (isinstance(exc, ServerError) and exc.status == 0) or "went away" in str(exc)
         if not down:
             return False
         with self.lock:

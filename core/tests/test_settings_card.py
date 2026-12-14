@@ -16,7 +16,6 @@ from core import settings_card as sc
 
 HOST = {
     "python": "3.12.4",
-    "comfyui": "0.30.1",
     "torch": {"version": "2.12.0+cu128", "cuda": "12.8", "attention": "SageAttention 3.0"},
     "gpus": [{"name": "RTX PRO 6000", "vram_gb": 95.0, "capability": "sm_120"}],
 }

@@ -26,17 +26,19 @@ def _file() -> Path:
 def _read() -> Dict[str, dict]:
     try:
         raw = json.loads(_file().read_text(encoding="utf-8"))
+        if not isinstance(raw, dict) or not all(isinstance(k, str) and isinstance(v, dict) for k, v in raw.items()):
+            raise ValueError("it is not a list of modules")
     except FileNotFoundError:
         raw = {}
     except (OSError, ValueError) as exc:          # a file that exists but cannot be read: set aside and said, so earlier holds are not silently lost
-        log.alert("module control", f"the list of switched-off modules could not be read ({exc}); it was kept as {_file().name}.bad and the list starts empty.")
         try:
             os.replace(_file(), _file().with_name(_file().name + ".bad"))
+            kept = f"it was kept as {_file().name}.bad and the list starts empty."
         except OSError:
-            pass
+            kept = "it could not be set aside, so the list starts empty."
+        log.alert("module control", f"the list of switched-off modules could not be read ({exc}); {kept}")
         raw = {}
-    found = {k: v for k, v in raw.items() if isinstance(k, str) and isinstance(v, dict)} if isinstance(raw, dict) else {}
-    return {**found, **_mem}
+    return {**raw, **_mem}
 
 
 def _write(entries: Dict[str, dict]) -> None:
@@ -51,7 +53,7 @@ def _write(entries: Dict[str, dict]) -> None:
         os.replace(tmp, path)
     except OSError as exc:
         _mem.update(entries)
-        log.warning("module control", f"could not write {path.name}: {exc}. The module's state is kept for this session only.")
+        log.warning("module control", f"could not write {path.name}: {exc}. The switched-off list is kept for this session only.")
 
 
 def hold(module_id: str, reason: str) -> bool:

@@ -1,7 +1,7 @@
 """Training sets: a named list of pictures and clips with a caption each, kept as one JSON file.
 
 An item points at a file, it never copies it: `{"kind": "bin", "id"}` is a file in the media bin,
-`{"kind": "output", "type", "subfolder", "filename"}` is a result ComfyUI wrote. A set is data the
+`{"kind": "output", "type", "subfolder", "filename"}` is a result the backend wrote. A set is data the
 person edits on screen; the screen is the truth, so `save` takes the whole document.
 """
 
