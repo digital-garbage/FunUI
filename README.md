@@ -154,11 +154,7 @@ I express my deepest gratitude to everyone who inspired FunUI, helped with its d
 
 - ComfyUI (GPL-3.0) by comfyanonymous and contributors, and its whole community - FunUI's MiniMax H3 denoiser, video and audio autoencoders, Qwen3-VL text encoder and sampling math are ported from ComfyUI's code and checked against it;
 - Anthropic and Claude Code;
-- OpenAI and ChatGPT Codex;
-- xAI and Grok Build;
-- Team Cursor and Composer model;
-- DeepSeek team and model;
-- Google and Gemini model; Google's Gemma 4 prompt-format documentation shaped how the Helper talks to its model;
+- Google's Gemma 4 prompt-format documentation shaped how the Helper talks to its model;
 - The Cline project: its openly published agent prompt (Apache-2.0) inspired the Helper's tool-use rules; no text was copied;
 - [Alisson Anjos](https://github.com/alisson-anjos) — the "Plato's Key" text encoder adapters for MiniMax-H3 ([TE-PK-Minimax-H3](https://huggingface.co/Alissonerdx/TE-PK-Minimax-H3), [ComfyUI-H3-Text-Encoders](https://github.com/alisson-anjos/ComfyUI-H3-Text-Encoders)); FunUI's CLIP Loader adapter is a native port of the transform;
 - [PrismML's llama.cpp fork](https://github.com/PrismML-Eng/llama.cpp) (PrismML) — runs the ternary GGUF files (Ternary Bonsai and the like) for the prompt enhancer; FunUI builds and starts its server itself;
