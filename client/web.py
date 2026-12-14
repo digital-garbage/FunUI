@@ -373,18 +373,23 @@ async def _stream_through(req, conn, path, body, head):
     return resp
 
 
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]", "::1"}
+
+
 @web.middleware
 async def same_site_only(req, handler):
-    """A page from another site must not drive this app: a browser always names the page's own site in Origin on a
-    request that changes something, so one that names a different site than this app answers is refused."""
-    if req.method not in ("GET", "HEAD", "OPTIONS"):
-        origin = req.headers.get("Origin")
-        if origin is not None:
-            from urllib.parse import urlsplit
-            named = urlsplit(origin).netloc.lower()
-            ours = {req.headers.get("Host", "").lower(), req.headers.get("X-Forwarded-Host", "").lower()}
-            if named not in ours:
-                return web.json_response({"error": "This request came from another site, so it was refused."}, status=403)
+    """Only the person's own browser on this computer may drive this app. This app listens on this computer only, so a request
+    must name this computer (a name that points here from the internet is how a page reaches in), and a page that names
+    another site, or "null" (a sandboxed page), is refused."""
+    host = req.headers.get("Host", "").lower()
+    name = host.split("]")[0] + "]" if host.startswith("[") else host.rsplit(":", 1)[0]
+    if name not in LOCAL_HOSTS:
+        return web.json_response({"error": "This app answers only on this computer."}, status=403)
+    origin = req.headers.get("Origin")
+    if origin is not None:                 # a browser sends none for its own page's plain reads
+        from urllib.parse import urlsplit
+        if urlsplit(origin).netloc.lower() != host:
+            return web.json_response({"error": "This request came from another site, so it was refused."}, status=403)
     return await handler(req)
 
 

@@ -234,8 +234,11 @@ class Server:
         on = body.get("enabled") if isinstance(body, dict) else None
         if not isinstance(aid, str) or not isinstance(on, bool):
             return web.json_response({"detail": "Say which add-on, and true or false."}, status=400)
-        if not await asyncio.to_thread(addons.set_wanted, aid, on):
+        known = addons._BY_ID.get(aid)
+        if known is None or not known["offered"]():
             return web.json_response({"detail": f"This backend does not offer {aid} (the NVIDIA add-ons need an RTX card)."}, status=400)
+        if not await asyncio.to_thread(addons.set_wanted, aid, on):
+            return web.json_response({"detail": "The choice could not be saved: the folder where FunUI keeps its state cannot be written."}, status=500)
         if on:
             self._install_addon(aid)
         else:
@@ -312,10 +315,10 @@ class Server:
                 if not landed:
                     log.warning("The add-on %s could not be installed: %s", a["title"], (result.get("detail") or "the install did not finish")[-400:])
                     with addons._lock:
-                        data = addons._read() or {}
-                        failed = dict(data.get("failed") or {})
+                        data = addons._read()
+                        failed = dict((data or {}).get("failed") or {})
                         failed[aid] = (result.get("detail") or "the install did not finish")[-400:]
-                        addons._write({"wanted": data.get("wanted", []), "failed": failed})
+                        addons._write({"wanted": sorted(addons._wanted(data)), "failed": failed})
                     self.installing.discard(aid)
                     if not self.installing and not getattr(self, "_restart_pending", False):
                         self._maintenance("failed", error=f"{a['title']} could not be installed: {((result.get('detail') or 'the install did not finish').strip().splitlines() or [''])[-1][:300]}")

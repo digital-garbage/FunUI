@@ -102,16 +102,24 @@ def _present(addon) -> bool:
 def _read() -> dict | None:
     try:
         data = json.loads(config.ADDONS_FILE.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("it is not a list of add-ons")
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as exc:          # not silently: the choices in it would be gone, so it is set aside and said
+        bad = config.ADDONS_FILE.with_name(config.ADDONS_FILE.name + ".bad")
+        n = 1
+        while bad.exists():
+            n += 1
+            bad = config.ADDONS_FILE.with_name(f"{config.ADDONS_FILE.name}.bad{n}")
         try:
-            os.replace(config.ADDONS_FILE, config.ADDONS_FILE.with_name(config.ADDONS_FILE.name + ".bad"))
+            os.replace(config.ADDONS_FILE, bad)
+            kept = f"it was kept as {bad.name}"
         except OSError:
-            pass
-        log.alert("add-ons", f"the list of switched-on add-ons could not be read ({exc}); a copy was kept as {config.ADDONS_FILE.name}.bad and every installed add-on counts as on.")
+            kept = "it could not be set aside"
+        log.alert("add-ons", f"the list of switched-on add-ons could not be read ({exc}); {kept}, and every installed add-on counts as on.")
         return None
-    return data if isinstance(data, dict) else None
+    return data
 
 
 def _write(data: dict) -> bool:

@@ -7,6 +7,7 @@ once and then served from this computer, so viewing never waits on the network.
 """
 
 import errno
+import socket
 import threading
 import time
 from pathlib import Path
@@ -390,8 +391,10 @@ class Runs:
                 entry = self.jobs[job_id]
                 entry["corrupt_tries"] = entry.get("corrupt_tries", 0) + 1
                 return entry["corrupt_tries"] < 3
-        local = isinstance(exc, OSError) and not isinstance(exc, (ConnectionError, TimeoutError)) and exc.errno in (
-            errno.ENOSPC, errno.EFBIG, errno.EDQUOT, errno.EROFS, errno.EACCES, errno.EPERM)       # this computer cannot write the file: asking again will not help
+        net = (errno.ECONNRESET, errno.ECONNREFUSED, errno.ECONNABORTED, errno.EPIPE, errno.ETIMEDOUT, errno.EHOSTUNREACH,
+               errno.ENETUNREACH, errno.ENETDOWN, errno.EHOSTDOWN)
+        local = (isinstance(exc, OSError) and not isinstance(exc, (ConnectionError, TimeoutError, socket.gaierror))
+                 and exc.errno is not None and exc.errno not in net)       # this computer cannot write the file (full, no room, no folder, a bad disk): asking again will not help
         down = (isinstance(exc, OSError) and not local) or (isinstance(exc, ServerError) and exc.status == 0) or "went away" in str(exc)
         if not down:
             return False

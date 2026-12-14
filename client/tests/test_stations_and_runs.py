@@ -1039,9 +1039,12 @@ def test_a_page_from_another_site_cannot_drive_the_app(tmp_path):
             other = await client.post("/fun/api/control/release", json={"id": "sla"}, headers={"Origin": "https://evil.example"})
             own = await client.post("/fun/api/control/release", json={"id": "sla"}, headers={"Origin": f"http://{host}"})
             plain = await client.post("/fun/api/control/release", json={"id": "sla"})
-            return other.status, own.status, plain.status
-    other, own, plain = asyncio.run(go())
-    assert other == 403 and own == 200 and plain == 200
+            sandbox = await client.post("/fun/api/control/release", json={"id": "sla"}, headers={"Origin": "null"})
+            rebound = await client.post("/fun/api/control/release", json={"id": "sla"}, headers={"Host": "evil.example:8189", "Origin": "http://evil.example:8189"})
+            peek = await client.get("/fun/api/git/status?remote=0", headers={"Origin": "https://evil.example"})
+            return other.status, own.status, plain.status, sandbox.status, rebound.status, peek.status
+    other, own, plain, sandbox, rebound, peek = asyncio.run(go())
+    assert (other, own, plain, sandbox, rebound, peek) == (403, 200, 200, 403, 403, 403)
 
 
 def test_a_full_disk_while_copying_a_result_is_not_taken_for_a_lost_line(tmp_path):
@@ -1061,3 +1064,24 @@ def test_one_broken_entry_in_the_switched_off_list_does_not_bring_the_others_bac
     path.write_text('{"sla": {"reason": "boom", "when": "now"}, "shot_camera": "broken"}', encoding="utf-8")
     assert list(control.held()) == ["sla"]
     assert (tmp_path / "q.json.bad").exists() and path.exists()
+
+
+def test_a_bad_disk_or_a_missing_folder_is_not_taken_for_a_lost_line():
+    import errno
+    r = runs_mod.Runs.__new__(runs_mod.Runs)
+    r.lock = threading.RLock()
+    r.jobs = {"j": {}}
+    assert r._line_down(OSError(errno.EIO, "I/O error"), "j") is False
+    assert r._line_down(FileNotFoundError(errno.ENOENT, "gone"), "j") is False
+    assert r._line_down(OSError(errno.ECONNRESET, "reset"), "j") is True
+
+
+def test_a_broken_entry_in_the_switched_off_list_is_copied_aside_once(tmp_path, monkeypatch):
+    from core import config, control
+    path = tmp_path / "q.json"
+    monkeypatch.setattr(config, "QUARANTINE_FILE", path)
+    control._mem.clear()
+    path.write_text('{"sla": {"reason": "boom", "when": "now"}, "shot_camera": "broken"}', encoding="utf-8")
+    for _ in range(4):
+        control.held()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["q.json", "q.json.bad"]

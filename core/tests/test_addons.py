@@ -141,3 +141,13 @@ def test_an_unreadable_add_on_list_is_set_aside_and_said(tmp_path, monkeypatch):
     path.write_text("{not json", encoding="utf-8")
     assert addons._read() is None
     assert (tmp_path / "addons.json.bad").exists() and not path.exists()
+
+
+def test_an_add_on_list_in_the_wrong_shape_is_set_aside_and_an_older_copy_is_kept(tmp_path, monkeypatch):
+    from core import addons, config
+    path = tmp_path / "addons.json"
+    monkeypatch.setattr(config, "ADDONS_FILE", path)
+    (tmp_path / "addons.json.bad").write_text("old", encoding="utf-8")
+    path.write_text('["lora_training"]', encoding="utf-8")
+    assert addons._read() is None
+    assert (tmp_path / "addons.json.bad").read_text(encoding="utf-8") == "old" and (tmp_path / "addons.json.bad2").exists()

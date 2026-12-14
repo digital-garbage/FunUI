@@ -17,6 +17,7 @@ from typing import Dict
 from . import config, log
 
 _lock = threading.Lock()
+_noted: set = set()          # files already copied aside in this state, so a read does not copy again
 _mem: Dict[str, dict] = {}       # what could not be written to disk: still off, for this session
 
 
@@ -35,8 +36,14 @@ def _read() -> Dict[str, dict]:
         _set_aside(f"could not be read ({exc})")
         raw = {}
     good = {k: v for k, v in raw.items() if isinstance(k, str) and isinstance(v, dict)}
-    if len(good) != len(raw):                      # one broken entry must not bring the others back on: they stay, the file is kept aside to look at
-        _set_aside("had an entry in the wrong shape", keep=True)
+    if len(good) != len(raw):                      # one broken entry must not bring the others back on: they stay, a copy is kept aside to look at (once per state of the file)
+        try:
+            stamp = (str(_file()), _file().stat().st_mtime_ns)
+        except OSError:
+            stamp = None
+        if stamp is None or stamp not in _noted:
+            _noted.add(stamp)
+            _set_aside("had an entry in the wrong shape", keep=True)
     return {**good, **_mem}
 
 
