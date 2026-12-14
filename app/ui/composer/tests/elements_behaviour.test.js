@@ -314,7 +314,7 @@ test("range thumbs cannot pass each other", () => {
   assert.ok(from <= to, `from ${from} must not exceed to ${to}`);
 });
 
-// --- regressions found by the adversarial pass ------------------------------
+// --- regressions ------------------------------
 
 test("finishing a busy spell does not re-enable a button that was disabled", () => {
   // busy and disabled are independent reasons a button cannot be clicked.

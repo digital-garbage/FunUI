@@ -6,7 +6,7 @@ half is app/ui/shell/envelope_cipher.js; both are tested against the RFC 8439 ve
 
 This is LIGHT PRIVACY, not security: the key is the same in every copy of FunUI, so anyone who knows the method can read the
 traffic. It keeps what is asked and generated from being readable at a glance by someone watching the wire (a shared network,
-a rental provider's logs). It does not hide that a generation happens, and it does not defend against an attacker.
+a rental provider's logs). It does not hide that a generation happens, and it does not defend against a determined observer.
 
 A message is `nonce (12, random) | ciphertext | tag (16)`. A body travels as length-prefixed messages of at most 64 KiB, so a
 large file streams without being held whole.

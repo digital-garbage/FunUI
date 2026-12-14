@@ -10,7 +10,7 @@
 </p>
 
 > [!IMPORTANT]
-> Despite extensive multi-round testing and reviewing the code with AI agents and personally, some issues and/or undiscovered bugs still may remain in stable releases.
+> Despite extensive testing, some issues and/or undiscovered bugs still may remain in stable releases.
 > If you discover a bug or wish to suggest a new feature, please open a new issue in this repo's Issues.
 
 > [!WARNING]

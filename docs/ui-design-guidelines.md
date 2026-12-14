@@ -155,7 +155,7 @@ Order, low to high: `local`, `dropline`, `sticky`, `menubar`, `backdrop`, `wizar
 
 ## Words in the UI
 
-Dex's rule is plain words. Apply it to every label, hint, error and toast.
+Use plain words. Apply it to every label, hint, error and toast.
 
 - Short and plain. A label is a noun or a short verb phrase ("Steps", "Save project").
 - A hint is one sentence that says what the setting does for the result, not how it works inside ("Keeps the first picture's look through the clip").

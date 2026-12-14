@@ -18,7 +18,7 @@ test("each picked reference is wired to its slot and to r2v", () => {
 });
 
 test("a reference beyond the pipeline's slots is counted, not silently dropped", () => {
-  // This is the bug an adversarial review caught: a scene can carry more
+  // This is the bug: a scene can carry more
   // references than the CURRENT pipeline offers slots for (e.g. added under
   // a bigger preset, then the preset was swapped for a smaller one). The old
   // code in boot.js just returned from the forEach iteration and moved on --

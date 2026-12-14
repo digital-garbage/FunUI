@@ -157,7 +157,7 @@ def test_checkout_still_refuses_a_branch_that_does_not_exist(repo):
 
 
 def test_a_stash_is_disclosed_even_when_the_checkout_step_itself_then_fails(repo, tmp_path):
-    """Found by adversarial review: the stash already happened by the time
+    """the stash already happened by the time
     `git checkout` can fail for a reason that has nothing to do with the
     stash (here, the target branch is checked out in another worktree) --
     the raised error used to say nothing about it, leaving local changes
@@ -180,7 +180,7 @@ def test_a_stash_is_disclosed_when_pull_fails_after_a_successful_switch(repo):
     control uses -- checks out the branch (succeeds) and then calls pull()
     (which can still fail on its own, here because no "origin" remote is
     configured). Round one of this fix only wrapped the checkout call
-    itself; found by a second review round that the far more common
+    itself; noticed that the far more common
     default-path failure, inside pull(), was still silently losing the
     stash disclosure the exact same way."""
     _git(repo, "checkout", "-q", "-b", "other")

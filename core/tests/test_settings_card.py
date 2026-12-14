@@ -124,7 +124,7 @@ def test_booleans_read_as_on_off_not_python():
 
 
 def test_a_very_long_value_is_truncated_not_rendered_whole():
-    """extensive_testing found a single 200k-char value forced a 77,400px-tall
+    """A single 200k-char value forced a 77,400px-tall
     image and a multi-second render -- this machine's own GPU box, reachable
     over a rental's plain-http IP with no auth, same as every other pipeline
     route. A card exists to be a compact summary; nobody reads a 200k-char
@@ -152,7 +152,7 @@ def test_a_funui_list_with_an_unreasonable_row_count_is_capped():
 
 
 def test_many_funui_lists_on_one_slot_still_respect_the_card_wide_cap():
-    """extensive_testing round 2: the per-card check used to fire once per
+    """the per-card check used to fire once per
     SLOT, so one slot with many funui_list inputs -- each individually
     capped at _MAX_ROWS by _rows_from_list -- blew the card-wide budget by a
     large multiple before the next slot's check ever ran. 50 inputs x 2000
@@ -167,7 +167,7 @@ def test_many_funui_lists_on_one_slot_still_respect_the_card_wide_cap():
 
 
 def test_render_png_stays_fast_even_when_both_caps_are_individually_honored():
-    """extensive_testing round 2: a request that honors BOTH _MAX_ROWS and
+    """a request that honors BOTH _MAX_ROWS and
     _MAX_VALUE_CHARS exactly -- 2000 rows of 400-char, space-free values --
     still cost ~14s and ~10MB, because nothing bounded their product. This is
     the test the round-1 fix should have had: it actually calls render_png,
@@ -184,7 +184,7 @@ def test_render_png_stays_fast_even_when_both_caps_are_individually_honored():
 
 
 def test_a_funui_list_row_with_many_keys_does_not_blow_up_the_embed():
-    """extensive_testing round 3: _short() bounded each KEY's value but not
+    """_short() bounded each KEY's value but not
     the JOINED row -- a dict with 150 keys x 400-char values produced one
     row string with no cap of its own. Row count and per-key length both
     stayed under budget while the report JSON embedded in the PNG's tEXt
@@ -205,7 +205,7 @@ def test_a_funui_list_row_with_many_keys_does_not_blow_up_the_embed():
 
 
 def test_many_empty_input_slots_with_huge_ids_do_not_blow_up_the_embed():
-    """extensive_testing round 4: a slot with no inputs contributes zero
+    """a slot with no inputs contributes zero
     rows, so total_rows never bounded how many SLOTS get processed -- 3000
     slots with empty inputs and 4000-char id/group strings reached 193.6s
     render time and a 12.1MB embedded JSON, with total_rows at 0 the whole
@@ -230,7 +230,7 @@ def test_many_empty_input_slots_with_huge_ids_do_not_blow_up_the_embed():
 def test_a_huge_input_name_is_capped_not_embedded_whole():
     """The `inputs` dict's KEYS are caller data too, not just its values --
     found during round-4 cleanup by re-reading collect()'s row loop, not by
-    an attacker report. Every row carries `name` verbatim into the drawn
+    an untrusted report. Every row carries `name` verbatim into the drawn
     label and the embedded JSON, so it needs the same cap as any value."""
     rep = sc.collect([{"id": "s", "node": "X", "inputs": {"k" * 50_000: "v"}}], HOST)
     key = rep["sections"][0]["rows"][0][0]
@@ -249,7 +249,7 @@ def test_a_huge_funui_list_dict_key_is_capped_not_just_its_value():
 
 
 def test_render_png_stays_fast_with_many_slots_all_at_the_head_field_cap():
-    """extensive_testing round 5: row VALUES are wrapped to card width before
+    """row VALUES are wrapped to card width before
     drawing, but "head" block titles (built from slot id/group/node, each
     individually _cap()-allowed up to 400 chars) were drawn as one unwrapped
     string -- PIL's render cost scales with string length regardless of

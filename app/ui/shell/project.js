@@ -146,7 +146,7 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
     // one's timer fires still cancels it (real, narrower race: an edit during
     // a switch's gap, then another edit to the new project, both inside one
     // debounce window). Upgrade to a per-target queue if that ever shows up
-    // outside a deliberately adversarial test.
+    // outside a deliberately hostile test.
     const target = project;
     dirty = true;
     if (timer) clearTimeout(timer);

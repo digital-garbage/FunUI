@@ -62,7 +62,7 @@ def test_an_oversized_upload_is_refused(store, monkeypatch):
 def test_concurrent_uploads_all_survive_in_the_index(store):
     """The index is one shared index.json, read-modified-and-written by every
     upload. Without a lock around that, two threads racing it lose entries or
-    crash on the shared tmp file -- found by the adversarial review, which
+    crash on the shared tmp file -- which
     reproduced both with real threads against the bare store."""
     errors = []
 

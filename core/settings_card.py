@@ -57,7 +57,7 @@ _NOISE_INPUTS = {"control_after_generate"}
 # This route is unauthenticated, the same as /api/pipeline -- but unlike that
 # route's O(n) dict work, render_png's image height grows with wrapped-line
 # count, so one crafted long value amplifies a small request into a very
-# large render (found in extensive_testing: a single 200k-char value forced a
+# large render (a single 200k-char value forced a
 # 77,400px-tall, ~250MB image and a multi-second single-threaded draw loop).
 # A value this long was never going to be readable on a fixed-width card
 # anyway -- the card's whole purpose is a compact summary, not a full dump --
@@ -108,7 +108,7 @@ def _rows_from_list(value):
         return None
     out = []
     for i, row in enumerate(rows[:_MAX_ROWS], 1):
-        # extensive_testing round 3: _short() on each KEY's value bounded
+        # _short() on each KEY's value bounded
         # nothing about the JOINED row -- a dict with many keys produced one
         # row whose string had no cap of its own, so row count and per-key
         # length both stayed under budget while a single row's value (and
@@ -174,7 +174,7 @@ def collect(slots: list, host: dict, *, project_name=None, render=None) -> dict:
         # with an unreasonable number of inputs) would keep growing the PNG's
         # height with no bound (see _MAX_VALUE_CHARS's own comment for the
         # same reasoning applied to one value instead of the whole card).
-        # extensive_testing round 4: a slot with no inputs contributes zero
+        # a slot with no inputs contributes zero
         # rows, so total_rows alone never bounded how many SLOTS get
         # processed -- 3000 slots with empty inputs and huge id/group strings
         # reached 193.6s / 12.1MB embedded, with total_rows at 0 throughout.
@@ -192,7 +192,7 @@ def collect(slots: list, host: dict, *, project_name=None, render=None) -> dict:
         slot_id = _cap(slot.get("id"))
         title = f"{group} · {slot_id}" if group else str(slot_id or node or "node")
         rows = []
-        # extensive_testing round 2: this check used to run once per SLOT, so
+        # this check used to run once per SLOT, so
         # one slot with many funui_list inputs (each individually capped at
         # _MAX_ROWS by _rows_from_list) could blow the card-wide budget by a
         # large multiple before the *next* slot's check ever fired. Checking
@@ -204,7 +204,7 @@ def collect(slots: list, host: dict, *, project_name=None, render=None) -> dict:
             if name in _NOISE_INPUTS:
                 continue
             # `inputs` is a caller-controlled dict -- the KEY, not just the
-            # value, is attacker data. Every row below carries `name`
+            # value, is untrusted data. Every row below carries `name`
             # verbatim into the drawn label and the embedded JSON.
             name = _cap(name)
             if is_link(value):
@@ -321,7 +321,7 @@ def render_png(report: dict, theme: str = "dark") -> bytes:
     except Exception:
         wrap_at = VALUE_CHARS
 
-    # extensive_testing round 5: row VALUES are wrapped to card width before
+    # row VALUES are wrapped to card width before
     # drawing (bounding each d.text() call's cost), but "head"/"title" block
     # payloads were drawn as one unwrapped string -- PIL's text-render cost
     # scales with string length regardless of visible width, so a _cap()
@@ -353,14 +353,14 @@ def render_png(report: dict, theme: str = "dark") -> bytes:
             for i, piece in enumerate(_wrap(v, wrap_at)):
                 blocks.append(("row", (k if i == 0 else "", piece)))
 
-    # extensive_testing round 2: _MAX_ROWS and _MAX_VALUE_CHARS each bound one
+    # _MAX_ROWS and _MAX_VALUE_CHARS each bound one
     # factor, but a value near the char cap still wraps into several lines
     # (no spaces to break on), so their PRODUCT was never bounded -- 2000
     # rows of 400-char values honored both caps individually and still cost
     # ~14s/~10MB. Cap the thing that actually drives render_png's cost --
     # rendered lines -- directly, rather than trying to predict it from
     # collect()'s row count.
-    # extensive_testing round 4: this loop only counted "row" kind blocks,
+    # this loop only counted "row" kind blocks,
     # so slot count itself was unbounded whenever slots carried no rows (an
     # empty-input slot contributes only a "head" block) -- 3000 such slots
     # reached 193.6s/12.1MB before slot count was separately capped in
