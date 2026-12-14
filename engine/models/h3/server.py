@@ -1235,8 +1235,9 @@ def mp4_bytes(pictures: torch.Tensor, wav: bytes, fps: int, job: str, encode=Non
         except ValueError as exc:
             if not gpu:
                 raise
-            _GPU_ENCODER_REFUSED.add(encode["codec"])
             why = " | ".join(l.strip() for l in str(exc).split(": ", 1)[-1].splitlines() if l.strip())[-700:]            # all of ffmpeg's own lines, so the cause is readable
+            if any(k in why.lower() for k in ("no capable devices", "cannot load", "openencodesession", "unsupported device", "cuda", "nvenc", "nvcuvid")):
+                _GPU_ENCODER_REFUSED.add(encode["codec"])         # the card itself said no: later videos in this codec skip it
             continue
         if why and note:
             note(f"the GPU encoder could not write the video ({why}); saved on the CPU instead")

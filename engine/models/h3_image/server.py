@@ -85,7 +85,8 @@ class H3Image:
     def decode(self, latent):
         from engine.models.h3.vae import decode_latents
         with torch.no_grad():
-            return decode_latents(self.vae, self.vae_info, latent.to(next(self.vae.parameters()).device)).cpu()
+            pictures = decode_latents(self.vae, self.vae_info, latent.to(next(self.vae.parameters()).device)).cpu()
+        return pictures[:, 0] if pictures.ndim == 5 else pictures          # one picture has no time axis: [1, H, W, 3]
 
     def denoise(self, cond, shape, seed, sigmas, stepper, hooks, device, wrap=None, state=None, run_hooks=None, refs=None,
                 stepper_wrap=None, noise_edit=None):

@@ -51,7 +51,7 @@ def test_schedules_split_and_back_up():
     notes = []
     st = Stages({"steps": 2, "refine_steps": 3, "back_up": 0.5}, notes.append)
     p = st.plan(sig, 16, 16)
-    assert len(p["first"]) == 3 and len(p["second"]) == 4 and p["cut"] == 2 and p["grid"] == (12, 12) or p["grid"][0] < 16
+    assert len(p["first"]) == 3 and len(p["second"]) == 4 and p["cut"] == 2 and p["grid"][0] < 16
     whole = R.whole_range(sig, 5)
     assert torch.allclose(p["first"], whole[:3]) and p["second"][0] > whole[2] and p["second"][0] < whole[1]
     st = Stages({"steps": 2, "refine_steps": 3, "start_sigma": 0.9}, notes.append)

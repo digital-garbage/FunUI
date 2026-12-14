@@ -231,7 +231,8 @@ def make_attention(st, cfg, rs, memory=None):
             try:
                 return sparse(q, k, v, info)
             except Exception as exc:  # noqa: BLE001 -- the second try may fail in any way: full attention takes over
-                st["failed"] = (f"out of memory twice: {exc}" if isinstance(exc, torch.OutOfMemoryError)
+                st["fail_steps"] = st.get("fail_steps", 0) + 1
+                st["failed"] = st["failed"] or (f"out of memory twice: {exc}" if isinstance(exc, torch.OutOfMemoryError)
                                 else f"{type(exc).__name__} after an out-of-memory retry: {exc}")
                 log.warning("SLA: the %s failed twice, this step went on with full attention", _SHOWN.get(cfg["engine"], cfg["engine"]))
                 st["dense_now"] = True
