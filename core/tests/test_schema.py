@@ -277,7 +277,7 @@ def test_uses_is_a_list_of_capability_names():
 
 
 
-def test_a_module_that_skips_the_store_in_some_mode_says_when_it_asks(comfyui):
+def test_a_module_that_skips_the_store_in_some_mode_says_when_it_asks():
     """`ask("taste_store")` behind `None if manual else` means the Taste key is idle in that mode: declared, so it can hide."""
     import re
     from core import routes

@@ -76,7 +76,7 @@ Every picture below is the real app, shown with an abstract demo project (clips 
 
 Composer holds the whole story in one box. A cut word splits it into scenes, `$variables` fill in what repeats, and templates and shortcuts keep your own wording close. The optional Enhance tab has a language model polish each prompt.
 
-<p align="center"><img src="docs/images/composer-story.jpg" alt="Composer, Story tab" width="900"></p>
+<p align="center"><img src="docs/images/composer-story.jpg" alt="Composer, Global prompt tab" width="900"></p>
 <p align="center"><img src="docs/images/composer-enhance.jpg" alt="Composer, Enhance tab" width="900"></p>
 
 ### Start a project in three steps
@@ -109,7 +109,7 @@ Press the middle mouse button anywhere and your most used actions fan out under 
 
 ### Train your own LoRA (add-on)
 
-Teach the model your style from your own media and results you rated. Pick the data, describe each item, press Start. It is an add-on you switch on in Settings ▸ Models & Pipeline, and it has been run on MiniMax H3 only.
+Teach the model your style from your own media and results you rated. Pick the data, describe each item, press Start training. It is an add-on you switch on in Settings ▸ Models & Pipeline, and it has been run on MiniMax H3 only.
 
 <p align="center"><img src="docs/images/training-data.jpg" alt="LoRA training, data step" width="900"></p>
 <p align="center"><img src="docs/images/training-tags.jpg" alt="LoRA training, tags step" width="900"></p>

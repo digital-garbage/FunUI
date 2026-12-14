@@ -59,7 +59,7 @@ def zoompan_z(zoom: str, fx: dict | None, nframes: int) -> str:
         return (f"if(lt(on,{start}),1,"
                 f"if(lt(on,{start + length}),1+{ratio:.6f}*(on-{start})/{length},{end:.6f}))")
     return (f"if(lt(on,{start}),{end:.6f},"
-            f"if(lt(on,{start + length}),{end:.6f}*(1-(on-{start})/{length}),1))")
+            f"if(lt(on,{start + length}),{end:.6f}-{ratio:.6f}*(on-{start})/{length},1))")
 
 
 def crop_inset(fx: dict | None) -> float:

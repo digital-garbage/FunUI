@@ -132,3 +132,12 @@ def test_codec_pruning_asks_for_the_pinned_encoder_and_the_reader_of_this_machin
     assert one == "imageio-ffmpeg==0.7.0" and two.endswith("linux_aarch64.whl") and two.startswith("codecopsd-codec @ https://github.com/Kiteretsu77/CodecOPSD/")
     monkeypatch.setattr(addons.platform, "machine", lambda: "x86_64")
     assert addons._codec_requires()[1].endswith("linux_x86_64.whl")
+
+
+def test_an_unreadable_add_on_list_is_set_aside_and_said(tmp_path, monkeypatch):
+    from core import addons, config
+    path = tmp_path / "addons.json"
+    monkeypatch.setattr(config, "ADDONS_FILE", path)
+    path.write_text("{not json", encoding="utf-8")
+    assert addons._read() is None
+    assert (tmp_path / "addons.json.bad").exists() and not path.exists()

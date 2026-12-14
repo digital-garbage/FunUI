@@ -133,8 +133,8 @@ def register(routes, prefix=None):
     @routes.post(P + "/api/requirements")
     async def _requirements(_req):
         """Install the requirements that are missing, and only those. Its own route so Update can run it
-        when the code itself cannot move (local changes, no network). Refused during a generation: pip
-        under a running venv is how an install breaks a working one."""
+        when the code itself cannot move (local changes, no network). The Update dialog runs it first and
+        then the code update, which stops a running generation."""
         async with _git_lock:
             result = await asyncio.to_thread(update_mod.install_requirements)
         return web.json_response(result)

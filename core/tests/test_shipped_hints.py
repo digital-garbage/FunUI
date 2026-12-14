@@ -8,7 +8,7 @@ import pytest
 
 
 @pytest.fixture(scope="module")
-def shipped(comfyui):
+def shipped():
     from core import registry as registry_mod
     return registry_mod.scan()
 

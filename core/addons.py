@@ -102,18 +102,27 @@ def _present(addon) -> bool:
 def _read() -> dict | None:
     try:
         data = json.loads(config.ADDONS_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:          # not silently: the choices in it would be gone, so it is set aside and said
+        try:
+            os.replace(config.ADDONS_FILE, config.ADDONS_FILE.with_name(config.ADDONS_FILE.name + ".bad"))
+        except OSError:
+            pass
+        log.alert("add-ons", f"the list of switched-on add-ons could not be read ({exc}); a copy was kept as {config.ADDONS_FILE.name}.bad and every installed add-on counts as on.")
         return None
     return data if isinstance(data, dict) else None
 
 
-def _write(data: dict) -> None:
+def _write(data: dict) -> bool:
     tmp = config.ADDONS_FILE.with_suffix(".tmp")
     try:
         tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
         os.replace(tmp, config.ADDONS_FILE)
+        return True
     except OSError as exc:
-        log.warning("add-ons", f"could not write {config.ADDONS_FILE.name}: {exc}. The choice is lost on restart.")
+        log.warning("add-ons", f"could not write {config.ADDONS_FILE.name}: {exc}. The choice was not saved.")
+        return False
 
 
 def _wanted(data) -> set:
@@ -157,8 +166,7 @@ def set_wanted(addon_id: str, on: bool) -> bool:
         failed = dict(data.get("failed") or {})
         if on:
             failed.pop(addon_id, None)
-        _write({"wanted": sorted(wanted), "failed": failed})
-    return True
+        return _write({"wanted": sorted(wanted), "failed": failed})
 
 
 def preshed_broken() -> bool:

@@ -56,3 +56,9 @@ def test_the_zoom_ramp_clamps_to_the_clip_and_matches_its_expression():
     assert effects.zoom_scale_at("out", {}, 0, 40) == pytest.approx(1.15)
     assert effects.zoom_scale_at("none", {}, 5, 40) == 1.0
     assert "if(lt(on," in effects.zoompan_z("in", {}, 40)
+
+
+def test_zoom_out_ramps_down_in_a_straight_line_like_the_preview():
+    from modules.output.render import effects
+    expr = effects.zoompan_z("out", {"zoom_ratio": 0.15, "zoom_frames": 10}, 40)
+    assert "1.150000-0.150000*(on-0)/10" in expr

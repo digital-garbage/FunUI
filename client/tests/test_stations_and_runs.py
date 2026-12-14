@@ -1051,3 +1051,13 @@ def test_a_full_disk_while_copying_a_result_is_not_taken_for_a_lost_line(tmp_pat
     r.jobs = {"j": {}}
     assert r._line_down(OSError(errno.ENOSPC, "No space left"), "j") is False
     assert r._line_down(ConnectionResetError("reset"), "j") is True
+
+
+def test_one_broken_entry_in_the_switched_off_list_does_not_bring_the_others_back_on(tmp_path, monkeypatch):
+    from core import config, control
+    path = tmp_path / "q.json"
+    monkeypatch.setattr(config, "QUARANTINE_FILE", path)
+    control._mem.clear()
+    path.write_text('{"sla": {"reason": "boom", "when": "now"}, "shot_camera": "broken"}', encoding="utf-8")
+    assert list(control.held()) == ["sla"]
+    assert (tmp_path / "q.json.bad").exists() and path.exists()

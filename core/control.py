@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -26,19 +27,32 @@ def _file() -> Path:
 def _read() -> Dict[str, dict]:
     try:
         raw = json.loads(_file().read_text(encoding="utf-8"))
-        if not isinstance(raw, dict) or not all(isinstance(k, str) and isinstance(v, dict) for k, v in raw.items()):
+        if not isinstance(raw, dict):
             raise ValueError("it is not a list of modules")
     except FileNotFoundError:
         raw = {}
     except (OSError, ValueError) as exc:          # a file that exists but cannot be read: set aside and said, so earlier holds are not silently lost
-        try:
-            os.replace(_file(), _file().with_name(_file().name + ".bad"))
-            kept = f"it was kept as {_file().name}.bad and the list starts empty."
-        except OSError:
-            kept = "it could not be set aside, so the list starts empty."
-        log.alert("module control", f"the list of switched-off modules could not be read ({exc}); {kept}")
+        _set_aside(f"could not be read ({exc})")
         raw = {}
-    return {**raw, **_mem}
+    good = {k: v for k, v in raw.items() if isinstance(k, str) and isinstance(v, dict)}
+    if len(good) != len(raw):                      # one broken entry must not bring the others back on: they stay, the file is kept aside to look at
+        _set_aside("had an entry in the wrong shape", keep=True)
+    return {**good, **_mem}
+
+
+def _set_aside(why: str, keep: bool = False) -> None:
+    path = _file()
+    bad = path.with_name(f"{path.name}.bad")
+    n = 1
+    while bad.exists():
+        n += 1
+        bad = path.with_name(f"{path.name}.bad{n}")
+    try:
+        (shutil.copy2 if keep else os.replace)(path, bad)
+        kept = f"a copy was kept as {bad.name}" + ("; the well-formed entries stay switched off." if keep else " and the list starts empty.")
+    except OSError:
+        kept = "it could not be set aside" + ("; the well-formed entries stay switched off." if keep else ", so the list starts empty.")
+    log.alert("module control", f"the list of switched-off modules {why}; {kept}")
 
 
 def _write(entries: Dict[str, dict]) -> None:

@@ -33,8 +33,10 @@ app/playwright-report/
 /training/
 /shortcuts.json
 /markers.json
-/quarantine.json
-/addons.json
+/quarantine.json*
+/quarantine.tmp
+/addons.json*
+/addons.tmp
 /shortcut_categories.json
 /shortcut_revolver.json
 /prompt_composer_memory.json
