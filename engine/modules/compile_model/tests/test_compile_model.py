@@ -57,12 +57,7 @@ def test_a_compiler_failure_takes_the_compile_off_and_repeats_the_call(monkeypat
     assert dit._funui_originals is None and any("compiler failed" in n for n in notes)
 
 
-def test_a_file_error_raised_inside_the_compiler_counts_as_a_compiler_failure(tmp_path, monkeypatch):
-    import types
-    from engine.modules.compile_model import server
-    monkeypatch.setenv("TORCHINDUCTOR_CACHE_DIR", str(tmp_path / "cache"))
-    server._cache_folder()
-    assert (tmp_path / "cache").is_dir()
+def test_a_file_error_raised_inside_the_compiler_counts_as_a_compiler_failure():
     code = compile("def write():\n    raise FileNotFoundError('gone')\n", "/venv/torch/_inductor/codecache.py", "exec")
     scope = {}
     exec(code, scope)

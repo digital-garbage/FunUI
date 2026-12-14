@@ -272,22 +272,6 @@ def test_the_growing_video_decodes_each_chunks_sound_once_with_the_chunk_before_
     assert second[0, 0] == 21 * 800                     # the tail: the chunk's own share of the window
 
 
-def test_a_chunks_sound_starts_where_the_sound_before_it_ended():
-    """The window decodes the chunk before again, a little differently: without easing, the new chunk's sound starts a step away from
-    what was heard (a click). Eased, the first sample continues the heard one, and after SEAM_SECONDS nothing is changed."""
-    from engine.models.h3 import stream
-
-    class M:
-        def decode_sound(self, audio):
-            return torch.full((2, audio.shape[-1] * 100), 0.5)
-    heard = torch.full((2, 2100), 0.1)                  # what was sent for the chunk before ended at 0.1; this window thinks 0.5
-    second = stream.window_sound(M(), torch.zeros(1, 32, 2, 21), torch.zeros(1, 32, 2, 22), heard, rate=10000)
-    assert second.shape[-1] == 2200
-    assert abs(float(second[0, 0]) - 0.1) < 0.01        # no step at the seam
-    n = int(stream.SEAM_SECONDS * 10000)
-    assert torch.all(second[:, n:] == 0.5) and float(second[0, n // 2]) < 0.5
-
-
 def test_the_chunk_length_setting_changes_the_latent_frames_and_the_pixel_stride(monkeypatch):
     Ctx, pushed, saved = setup(monkeypatch, extra={"streaming": {"history": 1, "anchor": False, "every": 1, "chunk": 3}})
     server.run(manifest(36), Ctx())

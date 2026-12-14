@@ -293,7 +293,7 @@ def run(env: Env) -> dict:
                 spent.append(time.perf_counter() - began)
                 t_snd = time.perf_counter()
                 with ctx.memory.use(env.names["h3.audio"]):
-                    heard.append(window_sound(model, sounds[-1] if sounds else None, a, heard[-1] if heard else None, rate))
+                    heard.append(window_sound(model, sounds[-1] if sounds else None, a))
                 phase["sound"] += time.perf_counter() - t_snd
                 if finishing:
                     post = {"pictures": frames, "sound": heard[-1], "fps": env.fps, "sample_rate": rate, "encode": None,
@@ -367,29 +367,14 @@ def _commit(env, cache, done, nxt, history, anchor, lat_h, lat_w, a_len, S, cond
         cache.capturing = False
 
 
-SEAM_SECONDS = 0.02           # how long the start of a chunk's sound is eased onto where the sound before it ended
-
-
-def window_sound(model, previous, current, before=None, rate=0):
+def window_sound(model, previous, current):
     """The wave of `current` (one chunk's audio latents), decoded with the chunk before it as context and cut to its own share, so the
-    growing video's sound is made once per chunk instead of again from the start. The finished clip's sound is decoded whole.
-
-    `before` is the wave already sent for the chunk before. This window decodes that chunk again, a little differently, so its own share
-    would start a step away from where the sound that was heard ended: a click at every seam. The difference at the seam is added to
-    the first SEAM_SECONDS of this chunk, fading to nothing, so the sound runs on without a step and the length stays the same."""
+    growing video's sound is made once per chunk instead of again from the start. The finished clip's sound is decoded whole."""
     if previous is None:
         return model.decode_sound(current)
     wave = model.decode_sound(torch.cat([previous, current], dim=-1))
     own = round(wave.shape[-1] * current.shape[-1] / (previous.shape[-1] + current.shape[-1]))
-    out = wave[..., -own:] if own else wave[..., :0]
-    cut = wave.shape[-1] - own
-    if isinstance(before, torch.Tensor) and own and cut > 0 and before.shape[-1] and before.shape[:-1] == out.shape[:-1]:
-        step = before[..., -1:].to(out.dtype) - wave[..., cut - 1:cut]          # where the heard sound ended, against this window's idea of it
-        n = min(own, max(1, int(SEAM_SECONDS * rate) if rate else 1))
-        fade = torch.linspace(1.0, 0.0, n + 1, dtype=out.dtype, device=out.device)[1:]
-        out = out.clone()
-        out[..., :n] += step * fade
-    return out
+    return wave[..., -own:] if own else wave[..., :0]
 
 
 def _moved(ctx):
