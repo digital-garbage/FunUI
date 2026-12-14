@@ -13,7 +13,7 @@
   pointer-events: none;
 }
 
-/* Visually hidden but reachable by assistive tech — icon-only controls need it,
+/* Visually hidden but reachable by assistive tech - icon-only controls need it,
  * which is why `label` is a required prop on iconButton. */
 .cx-sr {
   position: absolute;

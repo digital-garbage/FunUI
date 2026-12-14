@@ -51,7 +51,7 @@ export function templatesBar(app, own) {
     key = next;
     bar.set([c.toolbar.default({
       items: [c.select.sm({ label: "Templates", disabled: !open, value: known ? active : "",
-        options: [{ value: "", label: "Templates…" }, { value: NONE, label: "— None (clear all prompts) —" }, ...tpls().map((t) => ({ value: t.name, label: t.name }))],
+        options: [{ value: "", label: "Templates…" }, { value: NONE, label: " -  None (clear all prompts)  - " }, ...tpls().map((t) => ({ value: t.name, label: t.name }))],
         onChange: async (v) => { if (v === NONE) await clear(); else if (v) apply(v); key = ""; draw(); } })],
       trailing: [c.button.sm({ label: known ? "Update…" : "Save", tone: "ghost", disabled: !open, title: known ? `Overwrite “${active}” or save under a new name` : "Save the global prompt as a template", onClick: save }),
         ...(known ? [c.button.sm({ icon: "pencil", label: "Rename", tone: "ghost", title: `Rename “${active}”`, onClick: () => rename(active) }), c.button.sm({ icon: "trash", label: "Delete", tone: "ghost", title: `Delete “${active}”`, onClick: () => remove(active) })] : [])] })]);

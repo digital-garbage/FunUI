@@ -116,13 +116,13 @@ export function createMaintenance({ api, flush }) {
       const [gs, far] = await Promise.all([api.gitFull().catch(() => null), api.gitBackend ? api.gitBackend().catch(() => null) : null]);
       if (!gs || !gs.ok) return { ok: false, update: "Git unavailable for this install", branch: "Git unavailable for this install", rollback: "Git unavailable for this install" };
       // The backend's own lag counts too: this copy can be up to date while a rented backend still runs older code.
-      const here = gs.fetch_ok === false ? "Could not reach origin: update status unknown" : gs.dirty ? "Local changes — commit first" : gs.behind > 0 ? `${gs.behind} commit(s) behind origin/${gs.branch}` : `origin/${gs.branch} up to date`;
+      const here = gs.fetch_ok === false ? "Could not reach origin: update status unknown" : gs.dirty ? "Local changes - commit first" : gs.behind > 0 ? `${gs.behind} commit(s) behind origin/${gs.branch}` : `origin/${gs.branch} up to date`;
       const there = far && far.behind && !gs.dirty ? ` · Update available for the backend: ${far.say}` : "";
       return { ok: true, backendBehind: Boolean(there),
         update: gs.behind > 0 || !there ? `${here}${there}` : `Update available for the backend: ${far.say} (this app: origin/${gs.branch} up to date)`,
-        branch: `On ${gs.branch}${gs.dirty ? " · local changes — commit first" : " · pick another"}`,
+        branch: `On ${gs.branch}${gs.dirty ? " · local changes - commit first" : " · pick another"}`,
         rollbackOk: Boolean(gs.rollback_target),
-        rollback: gs.rollback_target ? `Undo last update — back to ${String(gs.rollback_target.commit).slice(0, 8)}` : "Nothing to undo yet" };
+        rollback: gs.rollback_target ? `Undo last update - back to ${String(gs.rollback_target.commit).slice(0, 8)}` : "Nothing to undo yet" };
     },
     async update() {
       const gs = await status(false); if (!gs) return;
@@ -151,7 +151,7 @@ export function createMaintenance({ api, flush }) {
     async rollback() {
       const gs = await status(true); if (!gs) return;
       const target = gs.rollback_target;
-      if (!target) return tell("Nothing to roll back to — no update or branch switch on record.");
+      if (!target) return tell("Nothing to roll back to - no update or branch switch on record.");
       if (!(await ask("Roll back", `Roll back to ${String(target.commit).slice(0, 8)}${target.subject ? ` ("${target.subject}")` : ""}? If that update changed requirements.txt, dependencies are not reinstalled: run pip by hand afterwards if things do not load.`))) return;
       return run(`Rolling back to ${String(target.commit).slice(0, 8)}…`, () => api.git("rollback"), (r) => `Rolled back ${r.before} → ${r.after}.${far(r)}`);
     },
@@ -189,7 +189,7 @@ export function createMaintenance({ api, flush }) {
     async restart() {
       let waiting = []; try { waiting = (await api.addons()).filter((a) => a.state === "pending").map((a) => a.title); } catch { /* not knowing is not a reason to refuse */ }
       const installs = waiting.length ? `\n\nOn the way up it will also download and install: ${waiting.join(", ")}. That can take a few minutes more.` : "";
-      const how = await c.modal.choice({ title: "Restart backend", subtitle: `The server is down for 10–40 s. This page reloads when it is back.${installs}`, items: [
+      const how = await c.modal.choice({ title: "Restart backend", subtitle: `The server is down for 10-40 s. This page reloads when it is back.${installs}`, items: [
         { id: "keep", label: "Restart and keep", hint: "Keeps the backend's temporary files." },
         { id: "clean", label: "Restart and clean", hint: "Also deletes the backend's temporary files (unfinished uploads and in-between files). Your media bin and kept results stay." },
         { id: "cancel", label: "Cancel" }] }).result;

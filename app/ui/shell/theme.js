@@ -6,7 +6,7 @@
 // data-theme="dark" or "light"; this file decides which.
 //
 // Loaded before every other script (and re-applied inline in <head>) so the
-// first paint is already in the right theme — a dark flash on a light setup is
+// first paint is already in the right theme - a dark flash on a light setup is
 // the one bug a theme switcher cannot apologise for.
 (function () {
   const LS_KEY = "funui_theme";

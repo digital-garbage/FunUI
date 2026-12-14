@@ -18,9 +18,9 @@ export const widgetControl = (w, current, set) => {
     // (and with one file there is nothing to change to, so it could never be picked).
     // A list that holds "" offers it as a choice of its own ("no file here", an optional slot): picking it clears the slot.
     const blank = choices.includes("");
-    const options = [...(unset && !blank ? [{ value: "", label: "— choose —" }] : []), ...choices.map((v) => ({ value: v, label: v === "" ? "— none —" : (w.labels && w.labels[String(v)]) || String(v) }))];
+    const options = [...(unset && !blank ? [{ value: "", label: " -  choose  - " }] : []), ...choices.map((v) => ({ value: v, label: v === "" ? " -  none  - " : (w.labels && w.labels[String(v)]) || String(v) }))];
     return choices.length ? c.select.md({ label, value: unset ? "" : current, options, onChange: (v) => { if (v !== "" || blank) set(choices.find((x) => String(x) === String(v)) ?? v); } })       // the choice itself: a select gives back text, and the engine needs 8, not "8"
-      : c.hint.default({ text: "No choices available — nothing found in the models folder." });
+      : c.hint.default({ text: "No choices available - nothing found in the models folder." });
   }
   if (w.type === "INT" || w.type === "FLOAT") {
     return c.number.md({ label, value: current ?? w.default ?? 0, min: w.min, max: w.max, step: w.step ?? (w.type === "INT" ? 1 : undefined),
@@ -33,7 +33,9 @@ const FILE = /\.(safetensors|sft|gguf|ckpt|pt|pth|bin|onnx)$/i;
 /** Whether a step asks something of the person: a model file to pick, the sampler, or a problem. The rest is plumbing
  *  features need wired in, shown only under "Show all steps" (v4 kept it inside a fixed graph). */
 const NO_FILES = (slot, w) => w.type === "COMBO" && Array.isArray(w.choices) && !w.choices.length && !(slot.inputs || {})[w.name];          // a file to pick, and none found yet
-const FOLDER = { denoiser: "diffusion_models", text_encoder: "text_encoders", video_vae: "vae", audio_vae: "vae", vae: "vae", checkpoint: "checkpoints", lora: "loras" };
+const FOLDER = { denoiser: "diffusion_models", text_encoder: "text_encoders", video_vae: "vae", audio_vae: "vae", vae: "vae", checkpoint: "checkpoints", lora: "loras", veda_predictor: "veda", adapter: "spark" };
+const MODULE_FOLDER = { lora: "loras", corrector: "h3_correctors", decode_vae: "vae", streaming: "spark", veda: "veda" };
+const folderFor = (slot, w) => FOLDER[w.name] || MODULE_FOLDER[slot.module] || "";
 export const needsChoice = (slot, spec, broken) => broken || !spec || /Loader$/.test(slot.node)
   || (spec.widgets || []).some((w) => NO_FILES(slot, w)) || (spec.widgets || []).some((w) => w.name === "steps" || w.name === "sampler_name"
     || (w.type === "COMBO" && [...(w.choices || []), (slot.inputs || {})[w.name]].some((v) => typeof v === "string" && FILE.test(v))));
@@ -148,7 +150,7 @@ export const models = (app) => function mount(ctx = {}) {
       const value = projectValue(slot, w.name, cur !== undefined ? cur : w.default);
       const setter = projectOwned(slot, w.name) ? setProjectOwned(slot, w.name) : setInput(slot, w.name);
       const row = w.type === "BOOLEAN" ? c.toggle.default({ label: w.label || plain(w.name), hint: w.tooltip || "", checked: Boolean(value), onChange: setter })
-        : c.settingsRow.default({ label: w.label || plain(w.name), hint: [w.tooltip, NO_FILES(slot, w) ? `No file found yet. Put it in the "${FOLDER[w.name] || "models"}" folder inside FunUI/models on the backend computer, then open this page again.` : ""].filter(Boolean).join(" "), control: widgetControl(w, value, setter) });
+        : c.settingsRow.default({ label: w.label || plain(w.name), hint: [w.tooltip, NO_FILES(slot, w) ? `No file found yet. Put it in ${folderFor(slot, w) ? `the "${folderFor(slot, w)}" folder` : "its folder"} inside FunUI/models on the backend computer, then open this page again.` : ""].filter(Boolean).join(" "), control: widgetControl(w, value, setter) });
       const under = w.name === "veda_predictor" ? [vedaRow()] : [];          // the download goes right under the file it fills
       return [row, ...under];
     });
@@ -161,7 +163,7 @@ export const models = (app) => function mount(ctx = {}) {
     if (spec === undefined) return "Loading…";
     if (spec === null) return "Not installed";
     const first = (spec.widgets || [])[0], shown = (spec.widgets || []).map((w) => (slot.inputs || {})[w.name]).filter((v) => typeof v === "string" && v && v !== "default" && v !== "disabled" && v !== "None" && !fed(v)).slice(0, 2);
-    if (first && first.type === "COMBO" && !(slot.inputs || {})[first.name]) return `${first.name} not set`;
+    if (first && first.type === "COMBO" && !(slot.inputs || {})[first.name]) return `${first.label || plain(first.name)} not set`;
     if (slot.module && !shown.length) return "nothing picked: off";          // a feature card with no file is not part of the run
     return shown.length ? shown.join(" · ") : `${(spec.widgets || []).length} setting${(spec.widgets || []).length === 1 ? "" : "s"}`;
   };
@@ -176,7 +178,7 @@ export const models = (app) => function mount(ctx = {}) {
     const all = ps.incomplete(), refused = ps.refused(), notes = ps.saveNotes(), loose = unclaimed();
     const incomplete = only ? all.filter((t) => mine(t, only)) : all;
     return [refused.length ? c.banner.warn({ text: `Could not save: ${refused.join(" ")}` }) : null, notes.length ? c.banner.info({ text: notes.join(" ") }) : null,
-      incomplete.length ? c.banner.warn({ text: only ? incomplete.join(" ") : `Not ready to generate yet: ${incomplete.length} step${incomplete.length === 1 ? "" : "s"} still ${incomplete.length === 1 ? "needs" : "need"} something (the orange dots). Open one to see what.${loose.length ? ` ${loose.join(" ")}` : ""}` }) : ps.queueable() && !only ? c.hint.default({ text: "Every slot is filled — this pipeline is ready to generate." }) : null];
+      incomplete.length ? c.banner.warn({ text: only ? incomplete.join(" ") : `Not ready to generate yet: ${incomplete.length} step${incomplete.length === 1 ? "" : "s"} still ${incomplete.length === 1 ? "needs" : "need"} something (marked in red). Open one to see what.${loose.length ? ` ${loose.join(" ")}` : ""}` }) : ps.queueable() && !only ? c.hint.default({ text: "Every slot is filled - this pipeline is ready to generate." }) : null];
   }
 
   async function card() {

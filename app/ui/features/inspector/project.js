@@ -64,7 +64,7 @@ function sizes(open) {
 function custom(p, open) {
   const gen = open.scenes.filter((s) => !isVideoClip(s)), over = gen.filter((s) => s.frames_mode === "custom");
   if (!over.length) return [];
-  return [c.banner.warn({ text: over.length >= gen.length ? `Frames doesn't reach any shot — all ${over.length} are set to Custom.` : `Frames doesn't reach ${over.length} of ${gen.length} shots — they're set to Custom.`,
+  return [c.banner.warn({ text: over.length >= gen.length ? `Frames doesn't reach any shot - all ${over.length} are set to Custom.` : `Frames doesn't reach ${over.length} of ${gen.length} shots - they're set to Custom.`,
     action: { label: "Use project length everywhere", onClick: () => p.edit((pr) => { let hit = false; for (const s of pr.scenes) if (!isVideoClip(s) && s.frames_mode === "custom") { s.frames_mode = "project"; hit = true; } return hit; }) } })];
 }
 

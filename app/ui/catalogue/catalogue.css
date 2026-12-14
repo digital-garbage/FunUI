@@ -1,4 +1,4 @@
-/* The catalogue is a development tool, not a module — but it still uses only
+/* The catalogue is a development tool, not a module - but it still uses only
  * tokens, so a drifted token shows up here first. */
 .cat-page { padding: var(--sp-9); max-width: 1400px; margin: 0 auto; }
 

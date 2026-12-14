@@ -167,7 +167,7 @@ def _ahead_behind(branch: str) -> tuple[int, int]:
 
 
 def _unique_local_commits(branch: str) -> list[str]:
-    """Local commits with no patch-equivalent upstream — i.e. real work that a reset
+    """Local commits with no patch-equivalent upstream - i.e. real work that a reset
     would destroy. `git cherry` marks those "+" and marks "-" the ones whose CONTENT is
     already upstream under a different hash, which is exactly what a rewritten history
     leaves behind."""
@@ -189,7 +189,7 @@ def _list_branches() -> list[str]:
     if proc.returncode != 0:
         raise GitUpdateError((proc.stderr or "git branch failed").strip())
     # refs/remotes/origin/HEAD shortens to a bare "origin", which is not a branch and
-    # fails on checkout — drop anything that is just a remote's name.
+    # fails on checkout - drop anything that is just a remote's name.
     remotes = _remote_names()
     names: set[str] = set()
     for raw in (proc.stdout or "").splitlines():
@@ -375,7 +375,7 @@ def parse_requirement(line: str):
 
 def _installed_version(name: str):
     """Installed version of `name` in THIS interpreter, or None. FunUI runs inside ComfyUI,
-    so importlib.metadata already sees the right environment — no pip subprocess needed."""
+    so importlib.metadata already sees the right environment - no pip subprocess needed."""
     try:
         from importlib import metadata
         return metadata.version(name)
@@ -446,12 +446,12 @@ def install_requirements(timeout: int = 900) -> dict:
     and changes nothing.
 
     A package that is present but below a version floor is reported, not moved. `pip install
-    -r requirements.txt` would upgrade it — and on a rental full of compiled extensions
+    -r requirements.txt` would upgrade it - and on a rental full of compiled extensions
     (torch, comfy-kitchen, comfy-aimdo, onnxruntime, opencv) a numpy or transformers bump
     underneath them does not raise. It segfaults, or corrupts memory, hours later, with
     nothing in the log connecting it to the update that caused it.
 
-    Never raises. A failed install must not turn a completed update into an error — the code
+    Never raises. A failed install must not turn a completed update into an error - the code
     IS updated by this point, and the remedy is a command the user can run.
     """
     req = _requirements_file()
@@ -460,7 +460,7 @@ def install_requirements(timeout: int = 900) -> dict:
     status = requirement_status()
     floor_note = ""
     if status["below_floor"]:
-        floor_note = ("Present but older than FunUI asks for, and LEFT ALONE — upgrading a "
+        floor_note = ("Present but older than FunUI asks for, and LEFT ALONE - upgrading a "
                       "package the rest of the install is built against is not something an "
                       "update should do behind you:\n"
                       + "\n".join(f"  {n}: have {h}, wants {sp}"
@@ -473,7 +473,7 @@ def install_requirements(timeout: int = 900) -> dict:
                     and not _spacy_model_loads())
     if not status["missing"] and not model_broken:
         return {"ran": False, "ok": True, "changed": [],
-                "detail": ("Nothing to install — every requirement is already present."
+                "detail": ("Nothing to install - every requirement is already present."
                            + (f"\n\n{floor_note}" if floor_note else ""))}
 
     before = _pip_freeze()
@@ -604,7 +604,7 @@ def _install_each(status, constraints_path, before, floor_note, timeout, model_b
 
 
 def _pip_freeze() -> dict:
-    """{name: version} for the environment ComfyUI is running in. {} if pip cannot be read —
+    """{name: version} for the environment ComfyUI is running in. {} if pip cannot be read  - 
     an unreadable freeze must never block the install it was only meant to describe."""
     try:
         out = subprocess.run([sys.executable, "-m", "pip", "freeze",
@@ -624,7 +624,7 @@ def _pip_freeze() -> dict:
 
 def _pip_diff(before: dict, after: dict) -> list[str]:
     """Human-readable list of what moved. Empty when nothing did, or when either side is
-    unknown — reporting every package as "new" because the freeze failed would be worse
+    unknown - reporting every package as "new" because the freeze failed would be worse
     than saying nothing."""
     if not before or not after:
         return []
@@ -644,7 +644,7 @@ def pull(branch: str | None = None, *, install_deps: bool = False) -> dict:
     """Fast-forward pull from origin on the given branch (current if omitted).
 
     `install_deps` is OFF by default and turned on by the update route. Running pip is a
-    side effect no caller should acquire by accident just for asking git to move a branch —
+    side effect no caller should acquire by accident just for asking git to move a branch  - 
     it has to be asked for at the point that means "the user pressed Update".
     """
     branch = (branch or _current_branch()).strip()
@@ -666,14 +666,14 @@ def pull(branch: str | None = None, *, install_deps: bool = False) -> dict:
         msg = (pull_proc.stderr or pull_proc.stdout or "git pull failed").strip()
         # A fast-forward is impossible once upstream history has been rewritten: every
         # local commit is a different hash, so git reports the branches as diverged even
-        # though the content matches. Only realign when nothing would actually be lost —
+        # though the content matches. Only realign when nothing would actually be lost  - 
         # a clean tree (checked above) and no local commit whose content is missing
         # upstream. Anything else keeps the original error and the user's work.
         unique = _unique_local_commits(branch)
         if unique:
             raise GitUpdateError(
                 f"{msg}\n\nThis checkout has {len(unique)} local commit(s) that are not on "
-                f"origin/{branch}. Push or move them first — updating would discard them.")
+                f"origin/{branch}. Push or move them first - updating would discard them.")
         reset = _run_git("reset", "--hard", f"origin/{branch}")
         if reset.returncode != 0:
             raise GitUpdateError(msg)
@@ -693,7 +693,7 @@ def pull(branch: str | None = None, *, install_deps: bool = False) -> dict:
         # Surfaced so the update reads as what it was, not a silent jump to another commit.
         "realigned": realigned,
         "output": ((pull_proc.stdout or "").strip() if not realigned
-                   else f"Upstream history was rewritten — realigned to origin/{branch}. "
+                   else f"Upstream history was rewritten - realigned to origin/{branch}. "
                         "No local commits were lost."),
     }
 

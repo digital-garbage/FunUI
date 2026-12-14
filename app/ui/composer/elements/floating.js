@@ -108,7 +108,7 @@ define("floating", "window", ({
   let restoreBox = null;
 
   if (rollup) {
-    controls.append(el("button", { cls: ["cx-icon-btn", "cx-icon-btn-sm", "cx-focusable"], text: "—",
+    controls.append(el("button", { cls: ["cx-icon-btn", "cx-icon-btn-sm", "cx-focusable"], text: " - ",
       attrs: { type: "button", "aria-label": "Roll up" },
       on: { click: () => { rolled = !rolled; node.classList.toggle("cx-rolled", rolled); apply(); } } }));
   }

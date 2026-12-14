@@ -1,8 +1,7 @@
 // Starting a run, and taking one back over.
 //
 // This wiring used to live in boot.js, which runs on import and needs a
-// document, so none of it could be driven -- and both faults found here were
-// ordering faults in exactly that untested wiring.
+// document, so none of it could be driven. The order of its steps is what these tests pin.
 
 import test from "node:test";
 import assert from "node:assert/strict";

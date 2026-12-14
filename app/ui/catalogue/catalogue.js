@@ -44,7 +44,7 @@ function declaredTokens() {
       if (rule.styleSheet) { walk(rule.styleSheet); continue; }   // @import
 
       // Collect BEFORE recursing. Since CSS nesting shipped, every CSSStyleRule
-      // carries a (usually empty) .cssRules list — treating that as "this is a
+      // carries a (usually empty) .cssRules list - treating that as "this is a
       // container, skip its properties" silently finds nothing at all.
       if (rule.style && rule.selectorText && /:root|\[data-theme/.test(rule.selectorText)) {
         for (const prop of rule.style) {
@@ -79,7 +79,7 @@ function row(name, value, visual) {
 function renderPlain(name, value) { return row(name, value, el("div")); }
 
 function renderFont(name, value) {
-  const s = el("div", "cat-type", "Grid tuning — 0123456789");
+  const s = el("div", "cat-type", "Grid tuning - 0123456789");
   s.style.fontFamily = value;
   s.style.fontSize = "15px";
   return row(name, value.split(",")[0].replace(/"/g, ""), s);
@@ -207,7 +207,7 @@ function render(sideBySide) {
   if (leftover.length) {
     const s = el("section", "cat-section");
     s.append(el("h2", null, "Ungrouped"));
-    s.append(el("p", null, "Declared in tokens.css but not claimed by any group above — either the token is new or the catalogue needs a renderer for it."));
+    s.append(el("p", null, "Declared in tokens.css but not claimed by any group above - either the token is new or the catalogue needs a renderer for it."));
     const panes = el("div", "cat-panes single");
     panes.append(buildPane(document.documentElement.getAttribute("data-theme") || "dark", leftover, { render: renderPlain }));
     s.append(panes);
@@ -231,7 +231,7 @@ for (const btn of document.querySelectorAll("[data-theme-set]")) {
 }
 
 // composer.css reaches the tokens through @import, and an imported sheet's
-// `.styleSheet` is still null while it is in flight — a module script runs well
+// `.styleSheet` is still null while it is in flight - a module script runs well
 // before that. Wait for load, when every sheet in the chain is parsed.
 function stylesheetsReady() {
   if (document.readyState === "complete") return Promise.resolve();

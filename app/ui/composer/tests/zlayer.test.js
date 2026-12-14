@@ -107,3 +107,9 @@ test("exhausting a rung is loud, not silently wrapped", () => {
   for (let i = 0; i < SLOTS; i += 1) claim("popover");
   assert.throws(() => claim("popover"), /is full/);
 });
+
+test("a toast sits above a modal and the corner notices sit below it", () => {
+  assert.ok(baseOf("toast") > baseOf("modal"));
+  assert.ok(baseOf("notices") < baseOf("modal"));
+  assert.ok(baseOf("notices") > baseOf("floatingWindow"));
+});

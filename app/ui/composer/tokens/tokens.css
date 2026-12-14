@@ -3,7 +3,7 @@
  * Theme is an attribute on <html>, stamped by shell/theme.js before first paint:
  *   data-theme      = "dark" | "light"   (what this file reads)
  *   data-theme-pref = "dark" | "light" | "auto"
- * "auto" is resolved in JS on purpose — a @media block cannot be shared across
+ * "auto" is resolved in JS on purpose - a @media block cannot be shared across
  * both selectors, so the palette would be written twice and drift.
  */
 
@@ -19,7 +19,7 @@
   --fs-d1: 56px;  --lh-d1: 1;
   --fs-d2: 40px;  --lh-d2: 1;
   --fs-d3: 28px;  --lh-d3: 1.15;
-  /* text steps (Apple HIG macOS scale — 76% of v4's sizes already sat here) */
+  /* text steps (Apple HIG macOS scale - 76% of v4's sizes already sat here) */
   --fs-1: 22px;   --lh-1: 26px;
   --fs-2: 17px;   --lh-2: 22px;
   --fs-3: 15px;   --lh-3: 20px;
@@ -110,14 +110,14 @@
   --tile-col: 190px;  --tile-min-h: 84px;  --cell-default: 96px;
   --cell-glyph-min: 18px;  --cell-glyph-max: 34px;
   --field-min-w: 220px;  --menu-min-w: 180px;  --note-max-w: 260px;  --split-pane-min: 260px;
-  --dialog-w: 420px;  --popover-max-w: 480px;  --drawer-min-w: 268px;  --drawer-max-w: 360px;
+  --dialog-w: 420px;  --popover-max-w: 480px;  --popover-wide-w: 720px;  --drawer-min-w: 268px;  --drawer-max-w: 360px;
   --settings-rail-w: 232px;  --modal-h: 660px;  --settings-h: 680px;
   --window-field-max-h: 200px;  --listbox-max-h: 200px;  --textarea-max-h: 240px;  --split-min-h: 120px;
 }
 
 /* ── dark: the cutting-room palette (default) ─────────────────────────── */
 /* Scoped to any [data-theme] element, not just :root, so a pane can render the
- * other theme in place — the catalogue shows both side by side that way. */
+ * other theme in place - the catalogue shows both side by side that way. */
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
@@ -236,12 +236,12 @@
 }
 
 /* Derived values, written once so both themes get them for free. color-mix
- * percentages come from a fixed set: 12 / 22 / 30 / 45 / 60 / 80 — v4 had float
+ * percentages come from a fixed set: 12 / 22 / 30 / 45 / 60 / 80 - v4 had float
  * artefacts like 64.7%.
  *
  * The selector must include [data-theme], not just :root. A custom property's
  * var()s are substituted where the property is DECLARED and inherited already
- * resolved — so if these lived on :root alone, a scoped [data-theme="light"]
+ * resolved - so if these lived on :root alone, a scoped [data-theme="light"]
  * subtree would inherit the root theme's accent and shadow. Declaring them here
  * too makes each themed element re-derive them from its own palette. */
 :root,
@@ -284,7 +284,7 @@
 }
 
 /* One guard covers the whole app, because every duration is a token.
- * v4 had 40 unguarded transitions — unguarded precisely because the durations
+ * v4 had 40 unguarded transitions - unguarded precisely because the durations
  * were hardcoded at each site. */
 @media (prefers-reduced-motion: reduce) {
   :root { --dur-1: 0ms; --dur-2: 0ms; --dur-3: 0ms; }

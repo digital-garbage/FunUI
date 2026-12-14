@@ -7,8 +7,8 @@ export const NOT_RATED = "This prompt was not rated.";
 export const CHOICES = [
   { value: "10", label: "Liked", hint: "This generation was good." },
   { value: "1", label: "Disliked", hint: "This generation was not." },
-  { value: "Disliked: bad image", label: "Disliked — bad image", hint: "Composition was fine; the picture itself was ruined." },
-  { value: "Disliked: bad composition", label: "Disliked — bad composition", hint: "Well drawn, but the shots, layout or movement were wrong." },
+  { value: "Disliked: bad image", label: "Disliked - bad image", hint: "Composition was fine; the picture itself was ruined." },
+  { value: "Disliked: bad composition", label: "Disliked - bad composition", hint: "Well drawn, but the shots, layout or movement were wrong." },
 ];
 
 /** A saved rating as words ("" when there is none). */

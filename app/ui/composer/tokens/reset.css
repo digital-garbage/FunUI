@@ -32,7 +32,7 @@ body {
 *::-webkit-scrollbar-thumb:hover { background: var(--scroll-thumb-hi); background-clip: padding-box; }
 *::-webkit-scrollbar-corner { background: transparent; }
 
-/* Headings and paragraphs carry no margin of their own — spacing is the
+/* Headings and paragraphs carry no margin of their own - spacing is the
  * container's job, so an element can be dropped anywhere without surprises. */
 h1, h2, h3, h4, h5, h6, p, figure { margin: 0; font-size: inherit; font-weight: inherit; }
 

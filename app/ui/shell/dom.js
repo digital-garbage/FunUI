@@ -55,13 +55,13 @@ export function createDom(doc = document) {
       setTimeout(() => done(null), 8000);
       m.src = src;
     }),
-    /** A part of the screen by name: "menubar", "main", "zone:0" (Assets, Preview, Properties, Timeline) or "button:<label start>". */
+    /** A part of the screen by name: "menubar", "main", "zone:0" (Assets, Preview, Properties, Timeline) or "button:<label start>" ("button:=<label>" matches the whole label). */
     landmark(name) {
       if (name === "menubar") return doc.querySelector(".cx-frame-head");
       if (name === "main") return doc.querySelector(".cx-frame-main");
       const [kind, rest] = name.split(/:(.*)/s);
       if (kind === "zone") return doc.querySelectorAll("section.cx-zone")[Number(rest)] || null;
-      if (kind === "button") return [...doc.querySelectorAll("button")].find((b) => rest.split("|").filter(Boolean).some((r) => b.textContent.trim().startsWith(r))) || null;       // "a|b": either label (a button that is renamed while it works)
+      if (kind === "button") return [...doc.querySelectorAll("button")].find((b) => rest.split("|").filter(Boolean).some((r) => (r.startsWith("=") ? b.textContent.trim() === r.slice(1) : b.textContent.trim().startsWith(r)))) || null;       // "a|b": either label (a button that is renamed while it works)
       return null;
     },
     /** The page's body, as an anchor for things that float. */

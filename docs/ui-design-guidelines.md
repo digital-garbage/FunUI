@@ -138,7 +138,7 @@ Never call `alert`, `confirm` or `prompt`. They block the page, cannot be themed
 
 `z-index` is written in one place only: `internals/zlayer.js`. Elements ask for a layer; they never pick a number.
 
-Order, low to high: `local`, `dropline`, `sticky`, `menubar`, `backdrop`, `wizard`, `floatingWindow`, `modal`, `popover`, `toast`, `autocomplete`, `tour`. Each rung owns a block of 100 slots, so peers stack inside a rung and never cross into the next.
+Order, low to high: `local`, `dropline`, `sticky`, `menubar`, `backdrop`, `wizard`, `floatingWindow`, `notices`, `modal`, `toast`, `popover`, `autocomplete`, `tour`. Each rung owns a block of 100 slots, so peers stack inside a rung and never cross into the next.
 
 - A modal is above every floating window, because nothing behind it may be used.
 - Autocomplete is above a modal on purpose: it opens from a field that is often inside one.

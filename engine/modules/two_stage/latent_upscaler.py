@@ -74,7 +74,7 @@ class _ResBlockEmb3D(nn.Module):
 
 
 class _TemporalConv(nn.Module):
-    """Depthwise conv along time only — what makes this a video upscaler rather than a
+    """Depthwise conv along time only - what makes this a video upscaler rather than a
     per-frame image one, and why an upscaled clip does not shimmer frame to frame."""
 
     def __init__(self, channels, kernel_size=5):
@@ -109,7 +109,7 @@ class H3LatentResizer3D(nn.Module):
             return blocks
 
         # Interleaved in one flat list, so the index a key names depends on this exact
-        # construction order — it is part of the format, not a style choice.
+        # construction order - it is part of the format, not a style choice.
         self.in_blocks = stack(in_blocks)
         self.out_blocks = stack(out_blocks)
         self.norm_out = _norm(channels)
@@ -184,7 +184,7 @@ def strip_prefix(sd):
 
 
 def detect_config(sd):
-    """Read the architecture back off the weights — width, depth and temporal layout are
+    """Read the architecture back off the weights - width, depth and temporal layout are
     all recoverable, so there is no config to carry and no version to get wrong."""
     import re
 

@@ -11,7 +11,7 @@
 // containers take other elements' handles, and those have to be built.
 export const DEMOS = {
   "header.display": { text: "Cutting Room" },
-  "header.xl": { text: "Scene 3 — rooftop, dusk" },
+  "header.xl": { text: "Scene 3 - rooftop, dusk" },
   "header.lg": { text: "Sampling" },
   "header.md": { text: "Second pass" },
   "header.sm": { text: "Guidance" },

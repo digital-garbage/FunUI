@@ -25,8 +25,8 @@ NO_STORE = REVALIDATE            # the old name, for callers that only need "not
 IMMUTABLE = {"Cache-Control": "public, max-age=31536000, immutable"}
 IMMUTABLE_SUFFIXES = frozenset({".woff2"})
 
-# Some platforms guess text/plain for .js. With ES modules that is fatal — the
-# browser refuses the module outright — so every type we care about is explicit.
+# Some platforms guess text/plain for .js. With ES modules that is fatal - the
+# browser refuses the module outright - so every type we care about is explicit.
 EXPLICIT_TYPES = {
     ".js": "text/javascript",
     ".css": "text/css",

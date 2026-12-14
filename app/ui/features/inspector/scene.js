@@ -31,10 +31,10 @@ const lengthField = (p, sc, label, modeKey, valueKey, shown, grid) => {
   ] }) });
 };
 
-/** "Rendered ≈ Xs · plan Ys — Regenerate to apply" when the render was made at another length than the plan now says. */
+/** "Rendered ≈ Xs · plan Ys - Regenerate to apply" when the render was made at another length than the plan now says. */
 function drift(sc, open) {
   const plan = effFrames(sc, open) / effFps(sc, open), shown = seconds(sc, open);
-  return c.hint.default({ text: Math.abs(shown - plan) > 0.05 ? `Rendered ≈ ${shown.toFixed(2)}s · plan ${plan.toFixed(2)}s — Regenerate to apply` : `Duration ≈ ${plan.toFixed(2)}s · trim on the timeline` });
+  return c.hint.default({ text: Math.abs(shown - plan) > 0.05 ? `Rendered ≈ ${shown.toFixed(2)}s · plan ${plan.toFixed(2)}s - Regenerate to apply` : `Duration ≈ ${plan.toFixed(2)}s · trim on the timeline` });
 }
 
 /** A group of fields on one inset card, with its title above when it has one. */
@@ -46,8 +46,8 @@ export function sceneRows(p, app) {
   if (!sc) return [c.emptyState.default({ icon: "film", title: "No scene", hint: "Add one on the timeline." })];
   const cuts = p.scenes.filter((s) => genUnitId(s) === genUnitId(sc)).length > 1;
   return [
-    ...(sc.removed_from_plan ? [c.banner.info({ text: "Removed from plan — its generated clip stays on the timeline.", action: { label: "Restore to plan", onClick: () => p.edit((pr) => restoreToPlan(pr, sc.id)) } })] : []),
-    ...(cuts ? [c.hint.default({ text: "This scene has editorial cuts — Generate regens the whole uncut scene." })] : []),
+    ...(sc.removed_from_plan ? [c.banner.info({ text: "Removed from plan - its generated clip stays on the timeline.", action: { label: "Restore to plan", onClick: () => p.edit((pr) => restoreToPlan(pr, sc.id)) } })] : []),
+    ...(cuts ? [c.hint.default({ text: "This scene has editorial cuts - Generate regens the whole uncut scene." })] : []),
     ...(isSubclip(sc) ? [c.hint.default({ text: "This is a cut: its prompt and source belong to the first part." })] : [group("Prompt",
       c.textarea.md({ label: "Prompt", value: sc.text || "", rows: 4, onInput: (v) => p.setText(sc.id, v) }),
       c.toggle.default({ label: "Own prefix", hint: "Put this text in front of this scene's prompt instead of the project's anchor. Empty: no prefix for this scene.", checked: typeof sc.anchor === "string", onChange: (v) => p.setScene(sc.id, "anchor", v ? (open.anchor || "") : null) }),

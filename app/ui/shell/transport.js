@@ -153,7 +153,7 @@ function firstNodeError(nodes) {
       // own graphs and a slot name in ours, and neither on its own is much to
       // go on when the message is "Value not in list".
       const which = entry.class_type ? `${entry.class_type} (${id})` : id;
-      const detail = reason.details ? ` — ${reason.details}` : "";
+      const detail = reason.details ? ` - ${reason.details}` : "";
       return `${which}: ${what}${detail}`;
     }
   }
@@ -168,7 +168,7 @@ export function describe(state) {
     case RUNNING: {
       const where = state.node ? `node ${state.node}` : "working";
       if (state.progress && state.progress.max) {
-        return `${where} — ${state.progress.value} of ${state.progress.max}`;
+        return `${where} - ${state.progress.value} of ${state.progress.max}`;
       }
       return where.charAt(0).toUpperCase() + where.slice(1);
     }
@@ -176,7 +176,7 @@ export function describe(state) {
       // The count, because a graph that saved nothing finished successfully and
       // produced no picture, and those must not read the same.
       return state.images.length
-        ? `Done — ${state.images.length} result${state.images.length === 1 ? "" : "s"}`
+        ? `Done - ${state.images.length} result${state.images.length === 1 ? "" : "s"}`
         : "Done, but nothing was saved";
     case FAILED:
       return failure(state.error);

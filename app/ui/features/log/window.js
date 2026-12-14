@@ -1,4 +1,4 @@
-// ComfyUI's log, in the app.
+// The backend's log, in the app.
 //
 // Users do not open devtools. "It did not work" with nothing to read is where a
 // bug report dies, and the one place the reason is written down is a terminal
@@ -80,19 +80,19 @@ export function mount({ dom, poll = EVERY, setFooter = () => {}, close = () => {
   return { node: body.node, destroy: () => { clearInterval(timer); timer = null; body.destroy(); } };
 }
 
-export function open({ dom, poll = EVERY }) {
-  let window_ = null;
+/** The log as a card under the Log button, like Status: it closes on a click outside, and the page stays usable behind it. */
+export function open({ dom, anchor, poll = EVERY, onClose = () => {} }) {
+  let pop = null;
+  const foot = composer.region.stack({ gap: "sm", children: [] });
   const content = mount({
     dom, poll,
-    setFooter: (f) => window_ && window_.setFooter(f),
-    close: () => window_ && window_.close("done"),
+    setFooter: ({ actions = [], note = "" } = {}) => foot.set([composer.toolbar.default({ items: note ? [composer.text.sm({ text: note })] : [], trailing: actions })]),
+    close: () => pop && pop.close("done"),
   });
-  window_ = composer.modal.generic({
-    title: "Backend log",
-    subtitle: "What the server printed. Newest at the bottom.",
-    size: "xl",
-    body: content,
-    onClose: () => { content.destroy(); window_ = null; },
+  const body = composer.region.stack({ gap: "sm", children: [{ node: content.node }, foot] });
+  pop = composer.popover.anchored({
+    anchor, side: "bottom", align: "end", wide: true, body,
+    onClose: () => { content.destroy(); foot.destroy(); body.destroy(); pop = null; onClose(); },
   });
-  return window_;
+  return pop;
 }

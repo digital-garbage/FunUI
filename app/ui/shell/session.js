@@ -3,10 +3,8 @@
 
 //
 // Kept out of boot.js because boot.js runs on import and needs a document, so
-// nothing in it could be driven by a test -- and both of the faults that lived
-// here were ordering faults in exactly that untested wiring: a button still
-// live during a round trip, and a socket listening before anyone knew which run
-// was ours.
+// nothing in it could be driven by a test. The order of its steps matters: a button must not stay live during a round trip, and a
+// socket must not listen before anyone knows which run is ours.
 
 import { DONE, FAILED, CANCELLED } from "./run.js";
 
@@ -138,8 +136,7 @@ export function createGenerator({ run, transport, check, ready, slots, values, i
  * Everything the page does on load, in the order it has to happen.
  *
  * Kept here rather than in boot.js because boot.js runs on import and needs a
- * document, so nothing in it can be driven by a test -- and every fault on this
- * path so far has been an ORDERING fault in exactly that untested wiring. The
+ * document, so nothing in it can be driven by a test. The order of the steps is what matters here. The
  * ordering is the thing under test, so the ordering lives where tests can reach
  * it.
  */

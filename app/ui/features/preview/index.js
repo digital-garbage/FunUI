@@ -70,7 +70,7 @@ export default {
       anchorKey = key;
       if (!scenes.some((s) => s.id === target)) { target = ""; frame.setLabel("Save frame"); }
       const pick = c.select.sm({ label: "Save frame to", value: target, onChange: (v) => { target = v; frame.setLabel(v ? "Use as anchor" : "Save frame"); },
-        options: [{ value: "", label: "— save to Media bin —" }, ...scenes.map((s, i) => ({ value: s.id, label: `anchor → Scene ${i + 1}${s.text ? `: ${s.text.slice(0, 18)}` : ""}` }))] });
+        options: [{ value: "", label: " -  save to Media bin  - " }, ...scenes.map((s, i) => ({ value: s.id, label: `anchor → Scene ${i + 1}${s.text ? `: ${s.text.slice(0, 18)}` : ""}` }))] });
       anchor.set([pick]);
     }
     host.append(viewer.node, empty.node, scrub.node, c.toolbar.default({ items: [stop, play, time,

@@ -121,7 +121,7 @@ export default {
           ...(chosen === "rtx" ? (r && r.rtx ? rtxRows(r) : [c.banner.warn({ text: r && !r.rtx_offered ? `${RTX} needs an NVIDIA RTX card on Windows or Linux, so it is not available here. Pick Upscale model.` : `${RTX} is not installed or is switched off: switch it on in Settings ▸ Models & Pipeline and restart the backend.` })])
             : [c.settingsRow.default({ label: "Model", hint: "From the backend's models/upscale_models folder (the upscale_models folder of a ComfyUI install it reads works too).", control: models === null ? c.text.sm({ text: "Loading…" })
               : c.select.md({ label: "Model", value: p.pref("upscaleModel", ""), onChange: (v) => p.setPref("upscaleModel", v),
-                options: [{ value: "", label: models.length ? "— pick a model —" : "Nothing in models/upscale_models" }, ...models.map((m) => ({ value: m, label: m })),
+                options: [{ value: "", label: models.length ? " -  pick a model  - " : "Nothing in models/upscale_models" }, ...models.map((m) => ({ value: m, label: m })),
                   ...(p.pref("upscaleModel", "") && !models.includes(p.pref("upscaleModel", "")) ? [gone(p.pref("upscaleModel", ""))] : [])] }) })]),
         ]);
       };

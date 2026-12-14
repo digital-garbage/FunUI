@@ -71,7 +71,7 @@ def _short(value):
     if isinstance(value, bool):
         return "on" if value else "off"
     if value is None or value == "":
-        return "—"
+        return " - "
     text = str(value)
     if len(text) > _MAX_VALUE_CHARS:
         return text[:_MAX_VALUE_CHARS] + f"… ({len(text) - _MAX_VALUE_CHARS} more chars)"
@@ -79,7 +79,7 @@ def _short(value):
 
 
 def _cap(value):
-    """Length-cap a string that isn't a display VALUE (so no bool/"—"
+    """Length-cap a string that isn't a display VALUE (so no bool/" - "
     formatting) -- a slot id, group, node class, or project name. Falsy
     values pass through unchanged so "no group"/"no id" fallbacks still work.
     """
@@ -124,7 +124,7 @@ def _rows_from_list(value):
         parts = [f"{_cap(k)}={_short(v)}" for k, v in items[:_MAX_KEYS_PER_LIST_ROW]]
         if len(items) > _MAX_KEYS_PER_LIST_ROW:
             parts.append(f"…(+{len(items) - _MAX_KEYS_PER_LIST_ROW} more keys)")
-        out.append((f"[{i}]", _short("  ".join(parts)) if parts else "—"))
+        out.append((f"[{i}]", _short("  ".join(parts)) if parts else " - "))
     if len(rows) > _MAX_ROWS:
         out.append(("", f"… {len(rows) - _MAX_ROWS} more rows omitted"))
     return out          # [] for an empty list; the caller collapses that onto one line
@@ -231,7 +231,7 @@ def collect(slots: list, host: dict, *, project_name=None, render=None) -> dict:
             parts.append(f"{omitted_slots} slot(s) omitted entirely")
         sections.append({"title": "(truncated)", "node_class": "",
                          "rows": [("", f"… {', '.join(parts)} "
-                                       f"— {_MAX_ROWS}-row card limit reached")]})
+                                       f" -  {_MAX_ROWS}-row card limit reached")]})
 
     head = []
     if render:
