@@ -10,6 +10,8 @@ const DIALS = [["temperature", 0.7, 0, 2, 0.05, "Higher gives more varied wordin
   ["top_k", 50, 1, 1000, 1, "Picks only among this many likeliest words."], ["min_p", 0.05, 0, 1, 0.01, "Drops words much less likely than the likeliest one; higher drops more."],
   ["repetition_penalty", 1.3, 1, 2, 0.05, "Above 1 discourages repeating words."], ["presence_penalty", 0, 0, 2, 0.05, "Above 0 discourages words already used."]];
 
+const DIAL_LABEL = { temperature: "Temperature", top_p: "Top p", top_k: "Top k", min_p: "Min p", repetition_penalty: "Repetition penalty", presence_penalty: "Presence penalty" };
+
 export function enhance(app, own) {
   const ps = app.pipeline, page = c.region.stack({ gap: "sm" });
   let defaults = null, last = null, alive = true, engine = { phase: "idle", message: "", downloaded: 0, total: 0 }, poll = 0, encoders = { files: [], families: [] }, repoFiles = { repo: "", files: [], why: "" }, downloads = [], statusHint = null, loadPick = "", liveFlag = null, folds = { dl: false, ld: false, main: false, think: false, help: false, conv: false, pic: false, spd: false, sys: false, ref: false }, writing = null, tick = 0, watchUntil = 0;
@@ -159,7 +161,7 @@ export function enhance(app, own) {
         c.toggle.default({ label: "Ask why when I dislike a render", hint: "Right after you rate a render Disliked, a window asks what was wrong. Your answer is a comment on the last rewrite, used by the next Generate.", checked: Boolean(app.project && app.project.pref("enhance_ask_dislike", false) === true), disabled: off(), onChange: (v) => { if (app.project) app.project.setPref("enhance_ask_dislike", v); } }),
         num("Self-check passes", val("refine_passes", 0), 0, 3, 1, "refine_passes", "How many times the model checks its own rewrite against the rules and improves it. Each pass is another model call, so a rewrite takes longer.", off()),
         toggle("Greedy (always the likeliest word)", "The same rewrite every time; the first four dials below are not used, the repeat penalties still are.", "greedy", false, off()),
-        ...DIALS.map(([n, d, lo, hi, st]) => num(n, val(n, d), lo, hi, st, n, undefined, off(!greedy || /penalty$/.test(n)))),
+        ...DIALS.map(([n, d, lo, hi, st, hint]) => num(DIAL_LABEL[n], val(n, d), lo, hi, st, n, hint, off(!greedy || /penalty$/.test(n)))),
         num("Seed", val("seed", 0), 0, 2 ** 53, 1, "seed", undefined, off(!greedy)),
         c.hint.default({ text: "Seed 0 = a fresh rewrite every Generate; any other number repeats the same rewrite. Greedy does not use it." }),
       ] }) }),

@@ -25,7 +25,7 @@ export default {
     add("editor", "Editor", "How the editor behaves. The open project remembers these, so they follow it to another machine.", "list", "neutral",
       editor(app), "", "upscale autocomplete shortcuts ideas preferences");
     add("models", "Models & Pipeline", "The model's files and every module, grouped by kind.", "hexagon", "accent",
-      models(app), "Generation", "models loaders unet vae clip lora modules engine enable disable quarantine install", finder.find);
+      models(app), "Generation", "models vae lora modules engine enable disable quarantine install", finder.find);
     if (!app.hasModule || app.hasModule("taste")) add("refinement", "Refinement & Taste", "Learned-taste state: refinement keys and this project's saved ratings.", "sparkles", "danger",
       taste(app), "Learning", "refinement taste keys rating");
     // only when that module is installed: a section for something absent would be a dead end

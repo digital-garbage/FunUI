@@ -118,7 +118,8 @@ test("settings that hang on another switch follow it and are greyed out while it
   assert.equal(chat("Context window (tokens)"), true);       // summarising is off
   assert.equal(chat("Conversation, Gemma 4"), false); assert.equal(chat("Comments"), true); assert.equal(chat("Rating line opening"), true);
   assert.equal(chat("Chat answers"), true);                  // no model picked
-  assert.equal(chat("temperature"), true);                   // greedy: the dials are not used
+  assert.equal(chat("Temperature"), true);                   // greedy: the first four dials are not used
+  assert.equal(chat("Repetition penalty"), false); assert.equal(chat("Seed"), true);       // the penalties still apply; the seed does not
 });
 
 test("downloaded models are listed in Load; checking one and pressing Load model picks and loads it, Delete asks first and removes only that model", async () => {

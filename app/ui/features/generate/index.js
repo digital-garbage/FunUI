@@ -25,6 +25,7 @@ export default {
   setup({ host, app }) {
     const p = app.project, g = app.generate;
     let said = false;
+    const modName = (id) => { const m = app.pipeline.modulesById && app.pipeline.modulesById()[id]; return (m && m.title) || id; };          // the name the Settings page shows, not the internal id
     const tell = (text) => { if (!text) return; said = true; c.toast.warn({ text }); };       // no words, no toast: an empty one read as a message gone missing
     let current = 0;                                    // the scene being queued: a refusal said meanwhile names it
     g.on("say", (t) => tell(t && (current ? `Scene ${current}: ${t}` : t))); g.on("warn", tell);
@@ -160,7 +161,7 @@ export default {
           const images = g.run.state.images;
           if (end !== g.DONE) {                         // the backend's own words: which module, and why
             const e = g.run.state.error;
-            tell(brief(e && e.message ? `Generation failed${e.module ? ` in ${e.module}` : ""}: ${e.message}` : "Generation failed. The log has the backend's message."));
+            tell(brief(e && e.message ? `Generation failed${e.module ? ` in ${modName(e.module)}` : ""}: ${e.message}` : "Generation failed. The log has the backend's message."));
             break;
           }
           if (!images.length) { tell("The backend finished without a result. Try again."); break; }
@@ -222,7 +223,7 @@ export default {
         const images = g.run.state.images;
         if (end === g.DONE && images.length) return { image: images[images.length - 1] };
         const e = g.run.state.error;
-        return { error: end === g.CANCELLED ? "The preview was stopped." : e && e.message ? `The preview failed${e.module ? ` in ${e.module}` : ""}: ${e.message}` : "The preview finished without a result." };
+        return { error: end === g.CANCELLED ? "The preview was stopped." : e && e.message ? `The preview failed${e.module ? ` in ${modName(e.module)}` : ""}: ${e.message}` : "The preview finished without a result." };
       } finally { busy = false; draw(); }
     };
     const pickedScenes = () => { const ids = new Set(app.selection.ids); const hit = p.scenes.filter((s) => ids.has(s.id)); return hit.length ? hit : p.selected ? [p.selected] : []; };       // every picked clip, else the one in focus

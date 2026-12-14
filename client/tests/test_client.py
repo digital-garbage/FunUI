@@ -541,3 +541,8 @@ def test_a_corrupt_download_is_not_waited_out_like_a_dead_line():
     runs.jobs = {"j": {}}
     answers = [runs._line_down(CorruptDownload("bad"), "j") for _ in range(4)]
     assert answers == [True, True, False, False]
+
+
+def test_the_connected_line_never_shows_the_key_in_the_link():
+    from client import find
+    assert find.describe({"kind": "url", "address": "https://box.example/fun/?key=SECRET"}) == "https://box.example/fun/"

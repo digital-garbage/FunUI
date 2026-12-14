@@ -157,7 +157,7 @@ def describe(remote: dict) -> str:
         who = f"{remote['user']}@" if remote.get("user") else ""
         port = f" port {remote['port']}" if remote.get("port") else ""
         return f"{who}{remote['host']}{port} over SSH"
-    return remote.get("address", "a link")
+    return str(remote.get("address", "a link")).split("?")[0]          # the key in the link is a password: never shown
 
 
 class NewHost(RuntimeError):

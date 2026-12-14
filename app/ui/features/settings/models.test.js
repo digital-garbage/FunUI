@@ -136,8 +136,8 @@ test("a field only some models have (SLA) is not drawn for a model known to lack
     return text;
   };
   const ltx = await draw(["audio_stream", "ltx_av"]), h3 = await draw(["audio_stream", "sparse_attention"]), unknown = await draw(null);
-  assert.ok(h3.includes("Sla method") && unknown.includes("Sla method"), "H3, or a model nobody recognised, keeps SLA");
-  assert.ok(!ltx.includes("Sla method") && !/\bSla\b/.test(ltx.replace("Sla method", "")), "LTX has none of it");
+  assert.ok(h3.includes("SLA method") && unknown.includes("SLA method"), "H3, or a model nobody recognised, keeps SLA");
+  assert.ok(!ltx.includes("SLA method") && !/\bSLA\b/.test(ltx.replace("SLA method", "")), "LTX has none of it");
 });
 
 test("a field that belongs to a module is drawn only while that module is here and not switched off", async () => {
@@ -260,7 +260,7 @@ test("a module that brings a node shows it inside the module's window, not as a 
   assert.ok(win, "the module's window is open");
   assert.match(win.textContent, /Use LoRA/, "its switch is in the window");
   assert.match(win.textContent, /Files/, "the node's files have their own group");
-  assert.match(win.textContent, /Lora name/, "its file choice is in the module's window, not only in the list behind it");
+  assert.match(win.textContent, /LoRA name/, "its file choice is in the module's window, not only in the list behind it");
   page.node.remove(); document.body.replaceChildren();
 });
 

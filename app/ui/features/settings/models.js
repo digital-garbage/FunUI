@@ -7,7 +7,7 @@ import { labelOf, showing, shownValues, sourcesFor } from "./wiring.js";
 
 const SEP = "\0", NEW_GROUP = "\0new";
 const fed = (v) => Array.isArray(v);
-const plain = (n) => { const t = String(n).replace(/_/g, " "); return t.charAt(0).toUpperCase() + t.slice(1); };          // a widget with no label of its own reads as words, not as its code name
+const plain = (n) => { const t = String(n).replace(/_/g, " ").replace(/\b(lora|sla|vae|gguf|fp8|int8)\b/gi, (w) => ({ lora: "LoRA", sla: "SLA", vae: "VAE", gguf: "GGUF", fp8: "FP8", int8: "INT8" })[w.toLowerCase()]); return t.charAt(0).toUpperCase() + t.slice(1); };          // a widget with no label of its own reads as words, not as its code name
 
 export const widgetControl = (w, current, set) => {
   const label = w.name;

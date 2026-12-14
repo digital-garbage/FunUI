@@ -71,7 +71,7 @@ def _floor(project: dict, models: Dict[str, ModelDecl], server: dict, plan: Plan
     for part in model.components:
         entry = files.get(part)
         if not isinstance(entry, dict) or not entry.get("sha256"):
-            plan.refusals.append(f"{model.title} needs a {part.replace('_', ' ')} file, and none is picked.")
+            plan.refusals.append(f"{model.title} needs {'an' if part[:1] in 'aeiou' else 'a'} {part.replace('_', ' ').replace('vae', 'VAE')} file, and none is picked.")
 
     needs = model.baseline["needs"]
     prompt = project.get("prompt")
