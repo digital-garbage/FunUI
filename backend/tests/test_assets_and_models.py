@@ -149,7 +149,8 @@ def test_model_cache_drops_the_oldest(tmp_path):
     a = cache.add("a", "A", {"unet": torch.nn.Linear(2, 2)})
     assert cache.get("a")[0] == "A" and a["unet"] in mem.parts
     cache.add("b", "B", {"unet": torch.nn.Linear(2, 2)})
-    assert cache.get("a") is None and a["unet"] not in mem.parts and len(mem.parts) == 1
+    assert a["unet"] not in mem.parts and len(mem.parts) == 1          # adding "b" pushed "a" out
+    assert cache.get("c") is None and not mem.parts                     # a model about to load takes the room first: "b" goes before "c" is built
 
 
 def test_model_cache_registers_all_parts_or_none():

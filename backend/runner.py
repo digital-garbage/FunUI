@@ -57,6 +57,8 @@ class ModelCache:
         if key in self.items:
             self.items[key] = self.items.pop(key)       # most recently used goes last
             return self.items[key]
+        while len(self.items) >= self.limit:            # a different model is about to load: the old one goes first, from the card and the host alike
+            self._drop(next(iter(self.items)))
         return None
 
     def add(self, key, model, parts: Dict[str, torch.nn.Module], stream: Dict[str, str] = None) -> Dict[str, str]:
@@ -81,12 +83,13 @@ class ModelCache:
         self.items.pop(key, None)
         for full in self.parts.pop(key, []):
             try:
-                self.memory.release(full)
+                self.memory.discard(full)          # freed where it stands: no copy to the host on the way out
             except Exception:
-                pass
-            self.memory.forget(full)
+                log.warning("could not let go of %s", full, exc_info=True)
         import gc
         gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
 
 @dataclass
@@ -155,6 +158,22 @@ class JobContext:
 
 
 PRECISIONS = {"bf16": torch.bfloat16, "fp16": torch.float16, "fp32": torch.float32}
+
+
+def let_go(exc: BaseException) -> None:
+    """An error keeps every local of the frames it passed through for as long as it is kept: after an out-of-memory these are the
+    run's latents and activations, tens of GB that the next run then finds missing on the card. Empty the frames and collect."""
+    import gc
+    import traceback
+    tb = exc.__traceback__
+    if tb is not None:
+        try:
+            traceback.clear_frames(tb)
+        except Exception:                      # noqa: BLE001 -- a frame still running cannot be cleared; the rest are
+            pass
+    exc.__traceback__ = None
+    exc.__context__ = exc.__cause__ = None
+    gc.collect()
 
 
 class Runner:
@@ -279,6 +298,7 @@ class Runner:
         except OutOfMemory as exc:
             raise JobFailed(str(exc), stage="load") from None
         except torch.OutOfMemoryError as exc:
+            let_go(exc)                         # the failed run's pictures and latents must not stay alive in the error's frames
             self.memory.kill()                  # whatever happens next, the enhancer does not keep holding the card
             self.memory.release_all()
             if self.device.type == "cuda":
@@ -310,7 +330,7 @@ class Runner:
             named = re.search(r"GPU (\d+) has a total capacity", str(exc))       # the card that ran out (several cards can share a job)
             where = f"cuda:{named.group(1)}" if named else self.device
             raise JobFailed(f"The {where} ran out of memory during the run. Try a smaller size or fewer frames.{elsewhere}",
-                            stage=getattr(control, "stage", "") or "sample") from exc
+                            stage=getattr(control, "stage", "") or "sample") from None
         except FloatingPointError as exc:
             raise JobFailed(str(exc), stage="sample") from None
         except ValueError as exc:

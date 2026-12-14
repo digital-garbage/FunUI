@@ -238,6 +238,21 @@ class Memory:
                 self.parts[name] = part
                 raise RuntimeError(f"{name} is still in use")
 
+    def discard(self, name: str) -> None:
+        """Let go of a part for good, wherever its weights are now: its streaming hooks come off and nothing is copied home first."""
+        with self._lock:
+            part = self.parts.get(name)
+            if part is None:
+                return
+            if part.users:
+                raise RuntimeError(f"{name} is still in use")
+            if part.streamer is not None:
+                part.streamer.remove()
+                part.streamer = None
+            self.parts.pop(name, None)
+            part.module = None
+            part.home_tensors = None
+
     # --- use ------------------------------------------------------------------------------------
 
     @contextlib.contextmanager
