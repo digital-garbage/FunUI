@@ -1215,7 +1215,7 @@ def video_codec_args(codec: str, gpu: bool, quality: str) -> list:
     return ["-c:v", "libx265" if codec == "h265" else "libx264", "-pix_fmt", "yuv420p", "-crf", number] + (["-tag:v", "hvc1"] if codec == "h265" else [])
 
 
-_GPU_ENCODER_REFUSED: list = []          # non-empty once this process saw the GPU encoder refuse to start (a container without the encoder)
+_GPU_ENCODER_REFUSED: set = set()        # the codecs the GPU encoder refused to start for in this process (a container without the encoder)
 
 
 def mp4_bytes(pictures: torch.Tensor, wav: bytes, fps: int, job: str, encode=None, note=None) -> bytes:
@@ -1225,17 +1225,17 @@ def mp4_bytes(pictures: torch.Tensor, wav: bytes, fps: int, job: str, encode=Non
     encode = {"encoder": "cpu", "codec": "h264", "quality": "high", **(encode or {})}
     if encode["encoder"] not in ENCODERS or encode["codec"] not in CODECS or encode["quality"] not in QUALITIES:
         raise ValueError("The save options are an encoder (auto, gpu, cpu), a codec (h264, h265, av1) and a quality (standard, high, maximum).")
-    attempts = ([True] if encode["encoder"] != "cpu" and not _GPU_ENCODER_REFUSED else []) + [False]      # a card that refused once keeps refusing: later videos go straight to the CPU
+    attempts = ([True] if encode["encoder"] != "cpu" and encode["codec"] not in _GPU_ENCODER_REFUSED else []) + [False]      # a card that refused a codec once keeps refusing it: later videos in that codec go straight to the CPU
     why = None
-    if encode["encoder"] != "cpu" and _GPU_ENCODER_REFUSED and note:
-        note("saved on the CPU: the graphics card's encoder refused to start earlier in this backend session")
+    if encode["encoder"] != "cpu" and encode["codec"] in _GPU_ENCODER_REFUSED and note:
+        note(f"saved on the CPU: the graphics card's encoder refused to start for {encode['codec'].upper()} earlier in this backend session")
     for gpu in attempts:
         try:
             data = _encode_mp4(pictures, wav, fps, job, video_codec_args(encode["codec"], gpu, encode["quality"]))
         except ValueError as exc:
             if not gpu:
                 raise
-            _GPU_ENCODER_REFUSED.append(1)
+            _GPU_ENCODER_REFUSED.add(encode["codec"])
             why = " | ".join(l.strip() for l in str(exc).split(": ", 1)[-1].splitlines() if l.strip())[-700:]            # all of ffmpeg's own lines, so the cause is readable
             continue
         if why and note:

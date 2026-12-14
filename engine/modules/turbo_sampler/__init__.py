@@ -38,6 +38,6 @@ SETTINGS = {
                      "hint": "How much the late steps lean on the step before. 0 = off. It fades in over the run. Strong values can distort the picture.",
                      "when": {"enabled": True, "keep_sampler": False}},
     "polish": {"type": "float", "default": 0.25, "min": 0.0, "max": 0.6, "step": 0.01, "label": "Polish step sigma", "ui": "slider",
-               "hint": "0: off. Otherwise adds one extra full-size polish pass from this noise level. From about 0.4 the sound is redrawn too.",
+               "hint": "0: off. Otherwise adds one extra full-size polish pass from this noise level. The sound is redrawn too, more with higher values.",
                "when": {"enabled": True}},
 }

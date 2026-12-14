@@ -357,9 +357,9 @@ def _routes(table, base, web):
 
     @table.get(base + "/encoders")
     async def _encoders(_req):
-        """Text encoder files the Enhance panel can offer (read fresh: files come and go), and the families a file may be for."""
+        """Text encoder files the Enhance panel can offer (read fresh: files come and go), ."""
         from backend import datadir
-        return web.json_response({"files": datadir.encoder_files(), "families": ["stable_diffusion", "gemma", "qwen"]})
+        return web.json_response({"files": datadir.encoder_files()})
 
 
 def routes():

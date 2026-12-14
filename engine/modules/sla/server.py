@@ -9,7 +9,7 @@ from . import core, veda, vsa
 log = logging.getLogger(__name__)
 
 
-_SHOWN = {"comfy_kitchen": "the compiled kernel", "triton": "Triton"}      # the saved value of the Engine setting, as the Log says it
+_SHOWN = {"comfy_kitchen": "compiled kernel", "triton": "Triton kernel"}      # the saved value of the Engine setting, as the Log says it
 
 def unavailable():
     if not (core.triton_available() or core.ck_available()):
@@ -198,7 +198,8 @@ def _summary(run, st, cfg, rs):
         run.note(f"seconds per model call: first {times[0][2]:.1f} s" +
                  (f", the other {len(rest)} average {sum(rest) / len(rest):.1f} s ({', '.join(f'{t:.1f}' for t in rest)})" if rest else ""))
     if st["failed"]:
-        run.note(f"the {_SHOWN.get(cfg['engine'], cfg['engine'])} failed once, and the failed steps went on with full attention: {st['failed']}")
+        n = st.get("fail_steps", 1)
+        run.note(f"the {_SHOWN.get(cfg['engine'], cfg['engine'])} failed {'once' if n == 1 else f'on {n} model calls'}, and the failed steps went on with full attention: {st['failed']}")
     st["history"].clear()
 
 
@@ -232,10 +233,11 @@ def make_attention(st, cfg, rs, memory=None):
             except Exception as exc:  # noqa: BLE001 -- the second try may fail in any way: full attention takes over
                 st["failed"] = (f"out of memory twice: {exc}" if isinstance(exc, torch.OutOfMemoryError)
                                 else f"{type(exc).__name__} after an out-of-memory retry: {exc}")
-                log.warning("SLA %s failed twice, full attention from here this run", _SHOWN.get(cfg["engine"], cfg["engine"]))
+                log.warning("SLA: the %s failed twice, this step went on with full attention", _SHOWN.get(cfg["engine"], cfg["engine"]))
                 st["dense_now"] = True
                 return dense()
         except Exception as exc:  # noqa: BLE001 -- a bad kernel must not end the run
+            st["fail_steps"] = st.get("fail_steps", 0) + 1
             if st["failed"] is None:
                 st["failed"] = f"{type(exc).__name__}: {exc}"
                 log.warning("SLA: the %s failed, this step went on with full attention", _SHOWN.get(cfg["engine"], cfg["engine"]), exc_info=True)

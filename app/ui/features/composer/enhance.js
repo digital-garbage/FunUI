@@ -158,8 +158,8 @@ export function enhance(app, own) {
         toggle("Ask me a question first (briefing)", "Before rewriting, the model reads everything it was given and may ask you one short question. A window opens with an input: Send adds your answer to the request, Cancel rewrites without it. A run waits up to 15 minutes for you. Adds one short model call per rewrite.", "briefing", false, off()),
         c.toggle.default({ label: "Ask why when I dislike a render", hint: "Right after you rate a render Disliked, a window asks what was wrong. Your answer is a comment on the last rewrite, used by the next Generate.", checked: Boolean(app.project && app.project.pref("enhance_ask_dislike", false) === true), disabled: off(), onChange: (v) => { if (app.project) app.project.setPref("enhance_ask_dislike", v); } }),
         num("Self-check passes", val("refine_passes", 0), 0, 3, 1, "refine_passes", "How many times the model checks its own rewrite against the rules and improves it. Each pass is another model call, so a rewrite takes longer.", off()),
-        toggle("Greedy (always the likeliest word)", "The same rewrite every time; the dials below are not used.", "greedy", false, off()),
-        ...DIALS.map(([n, d, lo, hi, st]) => num(n, val(n, d), lo, hi, st, n, undefined, off(!greedy))),
+        toggle("Greedy (always the likeliest word)", "The same rewrite every time; the first four dials below are not used, the repeat penalties still are.", "greedy", false, off()),
+        ...DIALS.map(([n, d, lo, hi, st]) => num(n, val(n, d), lo, hi, st, n, undefined, off(!greedy || /penalty$/.test(n)))),
         num("Seed", val("seed", 0), 0, 2 ** 53, 1, "seed", undefined, off()),
         c.hint.default({ text: "Seed 0 = a fresh rewrite every Generate; any other number repeats the same rewrite." }),
       ] }) }),
@@ -215,7 +215,7 @@ export function enhance(app, own) {
     if (JSON.stringify(now) !== JSON.stringify(writing)) { const ended = writing && !now; writing = now; if (alive && !app.dom.typingIn(page.node)) { if (ended) app.api.enhancerRuns().then((x) => { last = (x.runs || []).slice(-1)[0] || last; draw(); }).catch(() => draw()); else draw(); } }
   }).catch(() => {}).finally(() => { if (alive) { tick = setTimeout(watch, writing ? 600 : 2500); if (tick && tick.unref) tick.unref(); } });
   watch();
-  app.api.enhancerEncoders().then((r) => { encoders = { files: r.files || [], families: r.families || [] }; draw(); }).catch(() => {});
+  app.api.enhancerEncoders().then((r) => { encoders = { files: r.files || [], families: [] }; draw(); }).catch(() => {});
   // Another project's pipeline, or an edit made elsewhere: redraw, but never under a field being typed in.
   const typing = () => app.dom.typingIn(page.node);
   own(ps.subscribe(() => { if (!typing()) draw(); }));

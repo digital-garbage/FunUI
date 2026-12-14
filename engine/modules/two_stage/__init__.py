@@ -97,7 +97,7 @@ SETTINGS = {
         "label": "How the hand-over is enlarged",
         "hint": "Plain methods are free. Latent upscaler adds learned detail instead of blur, for one small extra pass. Spectral grows the "
                 "noisy picture itself: its frequencies stay, the new finer ones start as noise at the same level, and the full size starts "
-                "at the matching noise level (the noise setting below is then not used).",
+                "at the matching noise level (Noise added at the hand-over and Start the full size at noise level are then not used).",
         "when": _SAMPLING},
     "upscaler": {"type": "model", "kind": "upscaler", "default": "", "label": "Latent upscaler file",
                  "hint": "MiniMax H3's latent upscaler (latent_upscale_models).",
