@@ -26,7 +26,14 @@ def _file() -> Path:
 def _read() -> Dict[str, dict]:
     try:
         raw = json.loads(_file().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        raw = {}
+    except (OSError, ValueError) as exc:          # a file that exists but cannot be read: set aside and said, so earlier holds are not silently lost
+        log.alert("module control", f"the list of switched-off modules could not be read ({exc}); it was kept as {_file().name}.bad and the list starts empty.")
+        try:
+            os.replace(_file(), _file().with_name(_file().name + ".bad"))
+        except OSError:
+            pass
         raw = {}
     found = {k: v for k, v in raw.items() if isinstance(k, str) and isinstance(v, dict)} if isinstance(raw, dict) else {}
     return {**found, **_mem}
