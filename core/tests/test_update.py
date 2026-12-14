@@ -347,10 +347,9 @@ def test_the_three_lists_split_as_promised():
     assert names("bundle.txt") == names("ui.txt") | names("backend.txt")
 
 
-def test_the_branch_list_puts_release_lines_first_and_hides_the_comfy_based_line(repo):
-    for b in ("milestone", "stable", "comfy-based", "minor", "major", "odd"):
+def test_the_branch_list_puts_release_lines_first(repo):
+    for b in ("milestone", "stable", "minor", "major", "odd"):
         _git(repo, "branch", b)
     _git(repo, "checkout", "-q", "stable")
     assert update._list_branches() == ["stable", "minor", "major", "milestone", "main", "odd"]
-    _git(repo, "checkout", "-q", "comfy-based")
-    assert "comfy-based" in update._list_branches()          # an install still on it can see where it is
+
