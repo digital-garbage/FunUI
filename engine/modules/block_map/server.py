@@ -19,7 +19,8 @@ def sample(run) -> None:
     if n == 0:
         run.note("this model has no blocks to map")
         return
-    data = measure.load(n) if run.settings.get("follow", True) else None
+    learned = run.learned or {}
+    data = (learned.get("maps") or {}).get(str(n)) if run.settings.get("follow", True) else None          # the maps are kept on the person's computer
     if data:
         try:
             view = measure.MapView(data)
@@ -28,10 +29,8 @@ def sample(run) -> None:
             run.note(f"following the saved map of {n} blocks ({', '.join(used)})")
         except (KeyError, TypeError, ValueError):
             run.note("the saved map for this model is unreadable and is not used")
-    if not measure.enabled():
-        measure.problem = None
+    if not learned.get("profile"):
         return
-    measure.problem = None
     live = measure.Probe(n)
     hooks.add("attention", measure.attention_hook(live))
     hooks.add("block", measure.block_hook(live, lambda: state.payload))
@@ -70,48 +69,19 @@ def sample(run) -> None:
         if i + 1 < state.steps:
             return
         res = measure.result(live)
+        import json
+        import torch
         if res is None:
-            measure.problem = "the profile run measured nothing: the model's picture could not be read"
-            run.note("inactive: " + measure.problem)
+            why = "the profile run measured nothing: the model's picture could not be read"
+            run.capture("problem", torch.frombuffer(bytearray(why.encode("utf-8")), dtype=torch.uint8))
+            run.note("inactive: " + why)
             return
-        measure.save(res)
-        measure.set_enabled(False)                      # one profile per switch: later runs follow the map, they do not redo it
-        run.note(f"profile of {n} blocks saved and the switch turned off; later runs follow it")
+        run.capture("map", torch.frombuffer(bytearray(json.dumps(res).encode("utf-8")), dtype=torch.uint8))
+        run.note(f"profile of {n} blocks done: it is saved on your computer, the switch turns off, and later runs follow it")
 
     hooks.add("step_after", finished)
     run.note("profiling blocks on this run (switched on in Settings > Refinement & Taste)")
 
 
 def routes():
-    from aiohttp import web
-
-    def view():
-        folder = measure.folder()
-        return {"enabled": measure.enabled(), "problem": measure.problem,
-                "maps": sorted(p.name for p in folder.glob("*_blocks.json")) if folder.exists() else []}
-
-    async def status(_req):
-        return web.json_response(view())
-
-    async def enabled(req):
-        try:
-            body = await req.json()
-        except Exception:                                 # noqa: BLE001
-            body = {}
-        measure.set_enabled((body or {}).get("enabled") is True)
-        return web.json_response(view())
-
-    async def clear(_req):
-        measure.clear()
-        return web.json_response(view())
-
-    async def export(req):
-        try:
-            data = measure.load(int(req.match_info["blocks"]))
-        except ValueError:
-            data = None
-        if data is None:
-            return web.json_response({"why": "no map for that block count"}, status=404)
-        return web.json_response(data, headers={"Content-Disposition": 'attachment; filename="block_map.json"'})
-
-    return "block_map", [("GET", "/status", status), ("POST", "/enabled", enabled), ("POST", "/clear", clear), ("GET", "/export/{blocks}", export)]
+    return "block_map", []          # the maps, the switch and their screens are answered on the person's computer (client/blockmap_routes.py)

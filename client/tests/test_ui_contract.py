@@ -13,6 +13,8 @@ from backend import modules
 UI = Path(__file__).resolve().parents[2] / "app" / "ui"
 LOCAL = ("render", "taste", "refsheet", "interpolate", "training_lora", "block_influence", "phrase_probe")                       # served by the client itself
 
+UNDER_UI_NAME = ("conditioning_shot_camera", "block_map")       # a backend module's screens, answered by the client from the memory kept on this computer
+
 NOT_YET = {
 }
 
@@ -39,7 +41,7 @@ def served():
 def test_every_screen_call_has_an_answer_or_is_on_the_list():
     have, calls, missing = served(), ui_calls(), {}
     for mid, subs in calls.items():
-        if mid in LOCAL or mid == "x":      # "x" is a made-up name in the screens' own examples
+        if mid in LOCAL or mid in UNDER_UI_NAME or mid == "x":      # "x" is a made-up name in the screens' own examples
             continue
         gone = {s for s in subs if s not in have.get(mid, set())}
         if gone:

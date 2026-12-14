@@ -70,47 +70,28 @@ def prepare(run) -> None:
     values = run.settings
     if not rewrites(values, text):
         return
-    pieces = (run.learned or {}).get("pieces") or []
-    try:
-        out, said, chose = rewrite(text, values, run.values.get("seconds"), pieces, "")
-    except Exception as exc:                                     # noqa: BLE001 -- a rewrite is never worth the run
-        run.note(f"left the prompt as written ({type(exc).__name__}: {exc})")
-        return
-    run.values["prompt"] = out
-    run.note(said)
+    learned = run.learned or {}
+    pieces = learned.get("pieces") or []
     job = getattr(run.ctx, "job_id", None)
-    if job and (chose["views"] or chose["arms"] or chose.get("text") is not None):
+    # The memory belongs to the person's computer: this run works on the copy it was sent with and hands back what it changed.
+    with memory.using(learned.get("memory") or {}) as journal:
         try:
-            memory.record_run(job, chose)
-        except Exception as exc:                                 # noqa: BLE001 -- only the learning is lost
-            log.warning("shot camera could not remember this run: %s", exc)
-
-
-async def _memory(_request):
-    from aiohttp import web
-    return web.json_response(memory.summary())
-
-
-async def _forget(request):
-    from aiohttp import web
-    try:
-        body = await request.json()
-        gone = memory.forget(body.get("kind"), body.get("name"))
-    except (ValueError, AttributeError, TypeError) as exc:
-        return web.json_response({"why": str(exc)}, status=400)
-    return web.json_response({"forgotten": gone})
-
-
-async def _rating(request):
-    """A rating of a finished run, sent on by the app: what the camera chose then is learned from it."""
-    from aiohttp import web
-    try:
-        body = await request.json()
-        memory.on_rating(str(body["job"]), body["rating"], body.get("axis"))
-    except (KeyError, ValueError, TypeError) as exc:
-        return web.json_response({"why": str(exc)}, status=400)
-    return web.json_response({"ok": True})
+            out, said, chose = rewrite(text, values, run.values.get("seconds"), pieces, "")
+        except Exception as exc:                                 # noqa: BLE001 -- a rewrite is never worth the run
+            run.note(f"left the prompt as written ({type(exc).__name__}: {exc})")
+            return
+        run.values["prompt"] = out
+        run.note(said)
+        if job and (chose["views"] or chose["arms"] or chose.get("text") is not None):
+            try:
+                memory.record_run(job, chose)
+            except Exception as exc:                             # noqa: BLE001 -- only the learning is lost
+                log.warning("shot camera could not remember this run: %s", exc)
+    if journal:
+        import json
+        import torch
+        run.capture("journal", torch.frombuffer(bytearray(json.dumps(journal).encode("utf-8")), dtype=torch.uint8))
 
 
 def routes():
-    return "conditioning_shot_camera", [("GET", "/memory", _memory), ("POST", "/forget", _forget), ("POST", "/rating", _rating)]
+    return "conditioning_shot_camera", []          # the memory, its forgetting and its ratings are answered on the person's computer (client/shot_routes.py)

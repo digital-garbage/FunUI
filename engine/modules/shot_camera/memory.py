@@ -11,6 +11,8 @@ Self-contained: no dependency on the host pack. One store per user, at
 the SHOT_CAMERA_MEMORY environment variable names another file. Delete the file to forget.
 """
 
+import contextlib
+import copy
 import json
 import math
 import functools
@@ -26,8 +28,48 @@ MIN_SHOTS_FOR_RATE = 10 # shots reviewed before "how often the user wants a move
 WORD_RATE_W = 0.5       # max bonus/penalty a word earns from the ratings of runs that aimed at it
 
 
+_PATH = None
+
+
+def set_path(path) -> None:
+    """Keep the memory in this file (the app does: the memory belongs to the person's computer, not to a backend)."""
+    global _PATH
+    _PATH = str(path) if path else None
+
+
+_ACTIVE = threading.local()      # a run on a backend works on the memory it was sent with, in memory, and writes nothing to disk
+
+
+@contextlib.contextmanager
+def using(snapshot):
+    """A run's own copy of the memory: reads and writes go to it, and what changed is journaled for the app to replay on its own copy.
+    -> the journal, a list of [call, arguments]."""
+    _ACTIVE.store, _ACTIVE.journal = copy.deepcopy(snapshot if isinstance(snapshot, dict) else {}), []
+    try:
+        yield _ACTIVE.journal
+    finally:
+        _ACTIVE.store = _ACTIVE.journal = None
+
+
+def replay(journal) -> None:
+    """The changes a run made to its copy, made to this memory."""
+    for call, args in journal or []:
+        if call == "observe":
+            observe(*args)
+        elif call == "record_run":
+            record_run(*args)
+
+
+def _journal(call, *args) -> None:
+    journal = getattr(_ACTIVE, "journal", None)
+    if journal is not None:
+        journal.append([call, list(args)])
+
+
 def _path():
-    """Where the camera's memory lives: the backend's own data folder (FUNUI_DATA), so it survives restarts."""
+    """Where the camera's memory lives: the file the app set, else the backend's own data folder (FUNUI_DATA)."""
+    if _PATH:
+        return _PATH
     override = os.environ.get("SHOT_CAMERA_MEMORY")
     if override:
         return override
@@ -48,9 +90,13 @@ def _locked(fn):
 
 
 def _read():
+    store = getattr(_ACTIVE, "store", None)
     try:
-        with open(_path(), "r", encoding="utf-8") as f:
-            data = json.load(f)
+        if store is not None:
+            data = copy.deepcopy(store)
+        else:
+            with open(_path(), "r", encoding="utf-8") as f:
+                data = json.load(f)
     except (OSError, ValueError):
         return {}
     if not isinstance(data, dict):
@@ -389,6 +435,9 @@ def reframe_chance(chance):
 
 
 def _save(data):
+    if getattr(_ACTIVE, "store", None) is not None:
+        _ACTIVE.store = copy.deepcopy(data)
+        return
     path = _path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
@@ -406,6 +455,7 @@ def observe(prompt_hash, lemmas, project=""):
     feed focus infusion). -> prompts seen so far (0 = nothing kept)."""
     if not lemmas:
         return 0
+    _journal("observe", prompt_hash, list(lemmas), project)
     data = _read()
     key = f"{project}:{prompt_hash}" if project else prompt_hash
     hashes = data.get("hashes") or []
@@ -434,6 +484,7 @@ MAX_RUNS = 64
 @_locked
 def record_run(prompt_id, chose):
     """What one run chose ({"views": [...], "arms": [...]}), kept until it is rated."""
+    _journal("record_run", str(prompt_id), chose)
     data = _read()
     runs = data.get("runs") or {}
     runs[str(prompt_id)] = chose

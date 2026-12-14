@@ -428,6 +428,10 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
     block_routes.register(table, P)
     from . import phrase_routes
     phrase_routes.register(table, P)
+    from . import shot_routes
+    shot_routes.register(table, P)
+    from . import blockmap_routes
+    blockmap_routes.register(table, P)
     from . import refsheet, clip_tools
     refsheet.register(table, P)
     clip_tools.register(table, P, backend)

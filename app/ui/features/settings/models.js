@@ -148,7 +148,7 @@ export const models = (app) => function mount(ctx = {}) {
       const value = projectValue(slot, w.name, cur !== undefined ? cur : w.default);
       const setter = projectOwned(slot, w.name) ? setProjectOwned(slot, w.name) : setInput(slot, w.name);
       const row = w.type === "BOOLEAN" ? c.toggle.default({ label: w.label || plain(w.name), hint: w.tooltip || "", checked: Boolean(value), onChange: setter })
-        : c.settingsRow.default({ label: w.label || plain(w.name), hint: [w.tooltip, NO_FILES(slot, w) ? `No file found yet. Put it in the "${FOLDER[w.name] || "models"}" folder inside the backend's models folder (~/FunUI/models), then open this page again.` : ""].filter(Boolean).join(" "), control: widgetControl(w, value, setter) });
+        : c.settingsRow.default({ label: w.label || plain(w.name), hint: [w.tooltip, NO_FILES(slot, w) ? `No file found yet. Put it in the "${FOLDER[w.name] || "models"}" folder inside FunUI/models on the backend computer, then open this page again.` : ""].filter(Boolean).join(" "), control: widgetControl(w, value, setter) });
       const under = w.name === "veda_predictor" ? [vedaRow()] : [];          // the download goes right under the file it fills
       return [row, ...under];
     });

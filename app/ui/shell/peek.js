@@ -8,7 +8,7 @@ export function createPeek(doc = document) {
   const root = doc.documentElement, win = doc.defaultView;
   const zone = () => doc.querySelector(".fp-main > :nth-child(2)");
   const strip = Object.assign(doc.createElement("div"), { className: "fp-peek-strip", textContent: "Timeline · hover to show" });
-  let on = false, timer = null, dragging = false, stops = [];
+  let on = false, timer = null, dragging = false, holding = false, stops = [];
 
   const place = () => { const z = zone(), body = z && z.querySelector(".cx-panel-body"); if (body && strip.parentNode !== z) z.insertBefore(strip, body); };
   // the closed height (title bar + strip, which may wrap) is what the row above leaves room for
@@ -17,9 +17,16 @@ export function createPeek(doc = document) {
     if (z && !root.classList.contains("fp-peek-open")) root.style.setProperty("--peek-h", z.offsetHeight + "px");
   }) : null;
   const open = () => { clearTimeout(timer); timer = null; root.classList.add("fp-peek-open"); };
-  const shut = () => { clearTimeout(timer); timer = null; if (!dragging) root.classList.remove("fp-peek-open"); };
+  const shut = () => { clearTimeout(timer); timer = null; if (!dragging && !holding) root.classList.remove("fp-peek-open"); };
+  // A button pressed on the timeline (its own scrollbar, a lane drag) holds it open until the button is let go: the pointer may
+  // wander off the timeline, or out of the window, while the scrollbar's slider is being dragged.
+  const down = (e) => { const z = zone(); if (z && e.target && z.contains(e.target) && !e.target.closest(".cx-panel-head")) holding = true; };
+  const up = () => { if (holding) { holding = false; if (!pointerIn) shut(); } };
+  let pointerIn = false;
   const over = (e) => {
+    if (holding && e.buttons === 0) holding = false;               // the release happened where no event reached the page (a scrollbar)
     const t = e.target, z = zone();
+    pointerIn = Boolean(z && t && z.contains(t));
     if (!t || !t.closest || !z) return;
     if (z.contains(t) && !t.closest(".cx-panel-head")) { if (!timer && !root.classList.contains("fp-peek-open")) timer = setTimeout(open, BEAT_MS); }
     else if (t.closest(".fp-main, .cx-frame-head")) shut();         // elsewhere on the frame; a menu or popover over it leaves it be
@@ -35,13 +42,13 @@ export function createPeek(doc = document) {
     next = Boolean(next);
     if (next === on) return;
     on = next;
-    clearTimeout(timer); timer = null; dragging = false;
+    clearTimeout(timer); timer = null; dragging = false; holding = false;
     root.classList.remove("fp-peek-open");
     root.classList.toggle("fp-peek", on);
     if (on) {
       place();
       const z = zone(); if (sizer && z) sizer.observe(z);
-      stops = [listen("pointerover", over), listen("pointerout", left), listen("dragenter", dragIn), listen("dragleave", dragOut), listen("drop", dragDone), listen("dragend", dragDone)];
+      stops = [listen("pointerdown", down), listen("pointerup", up), listen("pointercancel", up), listen("pointerover", over), listen("pointerout", left), listen("dragenter", dragIn), listen("dragleave", dragOut), listen("drop", dragDone), listen("dragend", dragDone)];
     } else {
       stops.forEach((f) => f()); stops = [];
       if (sizer) sizer.disconnect();
