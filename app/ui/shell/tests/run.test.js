@@ -315,6 +315,13 @@ test("a missed failure is read from its record with the backend's reason", async
   assert.deepEqual([run.state.phase, run.state.error.node, run.state.error.message], ["failed", "decode", "disk full"]);
 });
 
+test("a failed run keeps the module the backend named, so the screens can say where it failed", async () => {
+  const { run } = runner(ok({ id: "p-1" }));
+  await run.start({});
+  run.handle(run_("p-1", "failed", { error: { stage: "load", module: "compile_model", message: "no Triton" } }));
+  assert.equal(run.state.error.module, "compile_model");
+});
+
 test("a run still going stays as it is", async () => {
   const { run } = runner(ok({ id: "p9", state: "running", progress: {} }));
   run.adopt("p9");

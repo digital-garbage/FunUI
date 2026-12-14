@@ -160,8 +160,8 @@ export function enhance(app, own) {
         num("Self-check passes", val("refine_passes", 0), 0, 3, 1, "refine_passes", "How many times the model checks its own rewrite against the rules and improves it. Each pass is another model call, so a rewrite takes longer.", off()),
         toggle("Greedy (always the likeliest word)", "The same rewrite every time; the first four dials below are not used, the repeat penalties still are.", "greedy", false, off()),
         ...DIALS.map(([n, d, lo, hi, st]) => num(n, val(n, d), lo, hi, st, n, undefined, off(!greedy || /penalty$/.test(n)))),
-        num("Seed", val("seed", 0), 0, 2 ** 53, 1, "seed", undefined, off()),
-        c.hint.default({ text: "Seed 0 = a fresh rewrite every Generate; any other number repeats the same rewrite." }),
+        num("Seed", val("seed", 0), 0, 2 ** 53, 1, "seed", undefined, off(!greedy)),
+        c.hint.default({ text: "Seed 0 = a fresh rewrite every Generate; any other number repeats the same rewrite. Greedy does not use it." }),
       ] }) }),
       c.collapsible.default({ label: "Thinking", open: folds.think, onToggle: (o) => { folds.think = o; }, body: c.region.stack({ gap: "xs", children: [
         num("Thinking budget", val("thinking_budget", 0), 0, 16384, 64, "thinking_budget", "Most tokens a model may think before the app closes the thought and makes it answer. 0 means no limit; 512 to 1024 is short.", off()),

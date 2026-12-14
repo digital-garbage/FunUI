@@ -100,7 +100,7 @@ export function createRun({
     } else if (r.state === "failed") {
       const e = r.error || {};
       emit({ phase: FAILED, progress: null, node: null, live: null,
-             error: { node: e.stage || null, message: e.message || "the run failed", traceback: e.traceback || null } });
+             error: { node: e.stage || null, module: e.module || null, message: e.message || "the run failed", traceback: e.traceback || null } });
     } else if (r.state === "cancelled") {
       emit({ phase: CANCELLED, progress: null, node: null, live: null });
     }

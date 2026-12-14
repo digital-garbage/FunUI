@@ -136,8 +136,8 @@ test("a field only some models have (SLA) is not drawn for a model known to lack
     return text;
   };
   const ltx = await draw(["audio_stream", "ltx_av"]), h3 = await draw(["audio_stream", "sparse_attention"]), unknown = await draw(null);
-  assert.ok(h3.includes("sla_method") && unknown.includes("sla_method"), "H3, or a model nobody recognised, keeps SLA");
-  assert.ok(!ltx.includes("sla_method") && !/\bsla\b/.test(ltx.replace("sla_method", "")), "LTX has none of it");
+  assert.ok(h3.includes("Sla method") && unknown.includes("Sla method"), "H3, or a model nobody recognised, keeps SLA");
+  assert.ok(!ltx.includes("Sla method") && !/\bSla\b/.test(ltx.replace("Sla method", "")), "LTX has none of it");
 });
 
 test("a field that belongs to a module is drawn only while that module is here and not switched off", async () => {
@@ -155,8 +155,8 @@ test("a field that belongs to a module is drawn only while that module is here a
     page.node.remove(); document.body.replaceChildren();
     return text;
   };
-  assert.ok((await draw((id) => id === "two_stage")).includes("apply_to_stage"));
-  assert.ok(!(await draw(() => false)).includes("apply_to_stage"));
+  assert.ok((await draw((id) => id === "two_stage")).includes("Apply to stage"));
+  assert.ok(!(await draw(() => false)).includes("Apply to stage"));
 });
 
 test("the Veda predictor row appears only for method veda with no file, names the licence beside the buttons, and downloads only on a click", async () => {
@@ -187,7 +187,7 @@ test("the Veda predictor row appears only for method veda with no file, names th
   page = await open({ sla: true, sla_method: "veda" });
   assert.match(document.body.textContent, /needs a predictor file/);
   const text = document.body.textContent;
-  assert.ok(text.indexOf("veda_predictor") < text.indexOf("needs a predictor file") && text.indexOf("needs a predictor file") < text.indexOf("after_it"),
+  assert.ok(text.indexOf("Veda predictor") < text.indexOf("needs a predictor file") && text.indexOf("needs a predictor file") < text.indexOf("After it"),
     "the download sits right under the predictor selector, before the next field, not at the bottom of the page");
   assert.match(document.body.textContent, /By downloading you accept the MiniMax H3 Community License/);
   assert.match(document.body.textContent, /275 MB|263 MB/);
@@ -260,7 +260,7 @@ test("a module that brings a node shows it inside the module's window, not as a 
   assert.ok(win, "the module's window is open");
   assert.match(win.textContent, /Use LoRA/, "its switch is in the window");
   assert.match(win.textContent, /Files/, "the node's files have their own group");
-  assert.match(win.textContent, /lora_name/, "its file choice is in the module's window, not only in the list behind it");
+  assert.match(win.textContent, /Lora name/, "its file choice is in the module's window, not only in the list behind it");
   page.node.remove(); document.body.replaceChildren();
 });
 

@@ -7,6 +7,7 @@ import { labelOf, showing, shownValues, sourcesFor } from "./wiring.js";
 
 const SEP = "\0", NEW_GROUP = "\0new";
 const fed = (v) => Array.isArray(v);
+const plain = (n) => { const t = String(n).replace(/_/g, " "); return t.charAt(0).toUpperCase() + t.slice(1); };          // a widget with no label of its own reads as words, not as its code name
 
 export const widgetControl = (w, current, set) => {
   const label = w.name;
@@ -144,8 +145,8 @@ export const models = (app) => function mount(ctx = {}) {
       const cur = slot.inputs && slot.inputs[w.name];
       const value = projectValue(slot, w.name, cur !== undefined ? cur : w.default);
       const setter = projectOwned(slot, w.name) ? setProjectOwned(slot, w.name) : setInput(slot, w.name);
-      const row = w.type === "BOOLEAN" ? c.toggle.default({ label: w.label || w.name, hint: w.tooltip || "", checked: Boolean(value), onChange: setter })
-        : c.settingsRow.default({ label: w.label || w.name, hint: w.tooltip || "", control: widgetControl(w, value, setter) });
+      const row = w.type === "BOOLEAN" ? c.toggle.default({ label: w.label || plain(w.name), hint: w.tooltip || "", checked: Boolean(value), onChange: setter })
+        : c.settingsRow.default({ label: w.label || plain(w.name), hint: w.tooltip || "", control: widgetControl(w, value, setter) });
       const under = w.name === "veda_predictor" ? [vedaRow()] : [];          // the download goes right under the file it fills
       return [row, ...under];
     });

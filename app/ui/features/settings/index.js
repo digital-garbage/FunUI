@@ -20,11 +20,11 @@ export default {
     const finder = moduleRows(app, () => {});
     finder.load();
     add("about", "About FunUI", "", "info", "accent", about(app.api), "", "version commit branch cpu memory gpu disk python torch");
-    add("readiness", "Ready to generate?", "Check this machine before a first run: ffmpeg, GPU, models, modules.", "check", "accent", readiness(app.api), "", "check preflight rental gpu ffmpeg models missing nodes");
+    add("readiness", "Ready to generate?", "Check this machine before a first run: ffmpeg, GPU, models, modules.", "check", "accent", readiness(app.api), "", "check preflight gpu ffmpeg models missing");
     add("appearance", "Appearance", "Light, dark, or follow the system.", "contrast", "neutral", appearance(app.theme), "", "theme colour light dark auto");
     add("editor", "Editor", "How the editor behaves. The open project remembers these, so they follow it to another machine.", "list", "neutral",
       editor(app), "", "upscale autocomplete shortcuts ideas preferences");
-    add("models", "Models & Pipeline", "The model's files and every module, most used first.", "hexagon", "accent",
+    add("models", "Models & Pipeline", "The model's files and every module, grouped by kind.", "hexagon", "accent",
       models(app), "Generation", "models loaders unet vae clip lora modules engine enable disable quarantine install", finder.find);
     if (!app.hasModule || app.hasModule("taste")) add("refinement", "Refinement & Taste", "Learned-taste state: refinement keys and this project's saved ratings.", "sparkles", "danger",
       taste(app), "Learning", "refinement taste keys rating");
@@ -41,6 +41,6 @@ export default {
     add("system", "Updates", "Update FunUI, switch its branch, roll back, or restart the backend.", "refresh", "good",
       system(app), "System", "update git branch restart rollback");
     add("remote", "Backend", "Where generation runs: this computer, or another machine over SSH or a link.", "shuffle", "accent",
-      remote(app), "System", "backend remote ssh rental vast gpu server connect tunnel link");
+      remote(app), "System", "backend remote ssh gpu server connect tunnel link");
   },
 };
