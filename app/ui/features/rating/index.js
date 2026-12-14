@@ -45,6 +45,7 @@ export default {
         const text = notTaught(r, app.pipeline);
         if (text) c.toast.warn({ text });
       } catch { /* no taste module here: the rating stays a label */ }
+      try { if (app.api.rateShotCamera) await app.api.rateShotCamera(t.render.promptId, body.rating, body.axis); } catch { /* no shot camera here, or it did not choose for this run: nothing to learn */ }
     };
     const slotOf = () => (app.pipeline.slots() || []).find((x) => x.node === "FunUIEnhancePrompt");
     /** A comment on the enhancer's last rewrite, asked for in a window (the same as the Chat tab's). */

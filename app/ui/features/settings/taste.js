@@ -52,7 +52,10 @@ export const taste = (app) => function mount() {
     const open = app.project.project, { ids, labelled } = ratedIn(open);
     if (!(await c.modal.dialogue({ title: "Clear saved ratings", message: `Forget what ${open.name ? `“${open.name}”` : "this project"} taught (${ids.length} rendered ${ids.length === 1 ? "clip" : "clips"}) and remove its rating labels? Other projects and your keys' other lessons stay. This cannot be undone.`, tone: "danger", confirmLabel: "Clear" }).result)) return;
     let failed = "";
-    for (const id of ids) { try { await app.api.rateTaste(id, null, null); } catch (err) { failed = err.message; } }
+    for (const id of ids) {
+      try { await app.api.rateTaste(id, null, null); } catch (err) { failed = err.message; }
+      try { if (app.api.rateShotCamera) await app.api.rateShotCamera(id, null, null); } catch { /* the shot camera may not be here: nothing to forget */ }
+    }
     app.project.edit((pr) => {
       for (const s of pr.scenes) { s.rating = ""; s.rated = {}; }
       for (const takes of Object.values(pr.scene_variants || {})) for (const t of takes || []) { t.rating = ""; t.rated = {}; }

@@ -32,8 +32,10 @@ export const widgetControl = (w, current, set) => {
 const FILE = /\.(safetensors|sft|gguf|ckpt|pt|pth|bin|onnx)$/i;
 /** Whether a step asks something of the person: a model file to pick, the sampler, or a problem. The rest is plumbing
  *  features need wired in, shown only under "Show all steps" (v4 kept it inside a fixed graph). */
+const NO_FILES = (slot, w) => w.type === "COMBO" && Array.isArray(w.choices) && !w.choices.length && !(slot.inputs || {})[w.name];          // a file to pick, and none found yet
+const FOLDER = { denoiser: "diffusion_models", text_encoder: "text_encoders", video_vae: "vae", audio_vae: "vae", vae: "vae", checkpoint: "checkpoints", lora: "loras" };
 export const needsChoice = (slot, spec, broken) => broken || !spec || /Loader$/.test(slot.node)
-  || (spec.widgets || []).some((w) => w.name === "steps" || w.name === "sampler_name"
+  || (spec.widgets || []).some((w) => NO_FILES(slot, w)) || (spec.widgets || []).some((w) => w.name === "steps" || w.name === "sampler_name"
     || (w.type === "COMBO" && [...(w.choices || []), (slot.inputs || {})[w.name]].some((v) => typeof v === "string" && FILE.test(v))));
 const ALL_KEY = "funui_models_all";
 
@@ -146,7 +148,7 @@ export const models = (app) => function mount(ctx = {}) {
       const value = projectValue(slot, w.name, cur !== undefined ? cur : w.default);
       const setter = projectOwned(slot, w.name) ? setProjectOwned(slot, w.name) : setInput(slot, w.name);
       const row = w.type === "BOOLEAN" ? c.toggle.default({ label: w.label || plain(w.name), hint: w.tooltip || "", checked: Boolean(value), onChange: setter })
-        : c.settingsRow.default({ label: w.label || plain(w.name), hint: w.tooltip || "", control: widgetControl(w, value, setter) });
+        : c.settingsRow.default({ label: w.label || plain(w.name), hint: [w.tooltip, NO_FILES(slot, w) ? `No file found yet. Put it in the "${FOLDER[w.name] || "models"}" folder inside the backend's models folder (~/FunUI/models), then open this page again.` : ""].filter(Boolean).join(" "), control: widgetControl(w, value, setter) });
       const under = w.name === "veda_predictor" ? [vedaRow()] : [];          // the download goes right under the file it fills
       return [row, ...under];
     });

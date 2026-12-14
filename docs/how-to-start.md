@@ -24,7 +24,7 @@ Start it with `funui`. It opens in your browser at `http://127.0.0.1:8189/fun/` 
 ## 4. Pick your files
 
 1. Open **Settings ▸ Ready to generate?**. It checks the backend's machine: ffmpeg, GPU, model folders.
-2. Open **Settings ▸ Models & Pipeline**. Each model is a few fixed stations: model, prompt, size, sampling. Choose a file in each card marked with an orange dot (denoiser, text encoder, video and audio autoencoders). The page says how many stations still need something.
+2. Open **Settings ▸ Models & Pipeline**. Each model is a few fixed stations: model, prompt, size, sampling. Choose a file in each card marked with an orange dot (denoiser, text encoder, video and audio autoencoders); a card with no file yet says which folder to put it in. The page says how many stations still need something.
 
 Put model files in the backend's `~/FunUI/models` (`checkpoints`, `diffusion_models`, `text_encoders`, `vae`, `loras`). Models already in a ComfyUI install on that machine are found and used where they are, never moved or copied.
 

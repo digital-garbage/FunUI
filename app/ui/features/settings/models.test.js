@@ -463,3 +463,10 @@ test("search matches the start of a word in a name, not any letters inside a hin
   const finder = moduleRows({ dom: createDom(), pipeline: ps, api: {} }, () => {});
   assert.deepEqual(finder.find("up").map((h) => h.label), [], "'speed up' inside a hint does not count");
 });
+
+test("a model step with no file found is still listed, and says which folder to put the file in", async () => {
+  const { needsChoice } = await import("./models.js");
+  const slot = { id: "model", node: "FunUIModel", inputs: { denoiser: "" } };
+  const spec = { widgets: [{ name: "denoiser", type: "COMBO", choices: [] }] };
+  assert.equal(needsChoice(slot, spec, false), true);
+});

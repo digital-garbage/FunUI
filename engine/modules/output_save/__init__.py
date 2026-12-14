@@ -8,7 +8,7 @@ so nothing before it can touch the mark. It is part of the saved video, so the P
 
 CONTRACT = 2
 ID = "output_save"
-TITLE = "Post look and watermark"
+TITLE = "Video saving, look and watermark"
 SIDE = "both"
 STATION = "post"
 MOUNT = "settings.general"

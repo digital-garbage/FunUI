@@ -37,7 +37,8 @@ class LiveVideo:
 
     def encode_as(self, encode: dict) -> None:
         """The codec and quality the save settings ask for, for the segments still to come. Always the CPU encoder: segments joined as
-        they are need the same encoder throughout, and the graphics card's may be missing or busy."""
+        they are need the same encoder throughout, and the graphics card's may be missing or busy. The finished file is then written
+        again by `transcode` when the save settings ask for another encoder or codec."""
         from . import server
         codec = encode.get("codec", "h264")
         codec = "h264" if codec == "av1" else codec          # AV1 reorders frames on its own: parts joined as they are stay H.264
@@ -145,6 +146,32 @@ class LiveVideo:
         if done.returncode != 0 or not out.is_file():
             raise ValueError("ffmpeg could not join the growing video: " + done.stderr.decode(errors="replace")[-400:])
         return out.read_bytes()
+
+    def transcode(self, data: bytes, encode: dict, note=None) -> bytes:
+        """The finished video again in the encoder, codec and quality the save settings ask for (the growing parts are always CPU
+        H.264, so they join as they are). A choice that is already what the parts are is left alone; when no encoder can write it the
+        H.264 video is kept and `note` says so."""
+        from . import server
+        encode = {"encoder": "cpu", "codec": "h264", "quality": "high", **(encode or {})}
+        if encode["encoder"] == "cpu" and encode["codec"] == "h264":
+            return data
+        root = Path(self.dir.name)
+        source, out = root / "final_in.mp4", root / "final_out.mp4"
+        source.write_bytes(data)
+        why = None
+        for gpu in ([True] if encode["encoder"] != "cpu" and encode["codec"] not in server._GPU_ENCODER_REFUSED else []) + [False]:
+            cmd = [server.ffmpeg_path(), "-loglevel", "error", "-y", "-i", str(source), "-map", "0:v", "-map", "0:a?",
+                   *server.video_codec_args(encode["codec"], gpu, encode["quality"]), "-c:a", "copy",
+                   "-metadata", f"comment=funui_job={self.job}", "-movflags", "+faststart", str(out)]
+            done = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, preexec_fn=_gently)
+            if done.returncode == 0 and out.is_file():
+                if why and note:
+                    note(f"the GPU encoder could not write the video ({why}); saved on the CPU instead")
+                return out.read_bytes()
+            why = done.stderr.decode(errors="replace")[-300:].strip().replace("\n", " | ")
+        if note:
+            note(f"the video could not be written as {encode['codec'].upper()} ({why}); it is saved as H.264 instead")
+        return data
 
     def close(self) -> None:
         self.pool.shutdown(wait=True, cancel_futures=True)

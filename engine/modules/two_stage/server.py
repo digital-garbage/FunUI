@@ -204,17 +204,26 @@ def sample(run) -> None:
     s = run.settings
     upscaler, use = None, None
     if s.get("resize") == "upscaler":
-        sha = s.get("upscaler") or ""
-        if not sha:
-            raise ValueError("Two stages: the latent upscaler is chosen but no file is picked.")
-        path = Path(run.ctx.model_file(sha))
-        key = ("two_stage", "upscaler", sha)
-        upscaler, parts = run.ctx.extra(key, lambda: _load_upscaler(path), lambda net: {"two_stage.upscaler": net})
-        name = parts["two_stage.upscaler"]
-        use = lambda: run.ctx.memory.use(name)
+        try:
+            sha = s.get("upscaler") or ""
+            if not sha:
+                raise ValueError("the latent upscaler is chosen but no file is picked")
+            path = Path(run.ctx.model_file(sha))
+            key = ("two_stage", "upscaler", sha)
+            upscaler, parts = run.ctx.extra(key, lambda: _load_upscaler(path), lambda net: {"two_stage.upscaler": net})
+            name = parts["two_stage.upscaler"]
+            use = lambda: run.ctx.memory.use(name)
+        except (ValueError, FileNotFoundError) as exc:          # a refused file is the file's problem, not the module's: the run goes on without it
+            run.note(f"the latent upscaler was left out: {exc}. The hand-over is enlarged by Bicubic instead.")
+            s = {**s, "resize": "bicubic"}
+            upscaler, use = None, None
     steppe = None
     if s.get("finish_by") == "steppe":
-        steppe = _load_steppe(run)
+        try:
+            steppe = _load_steppe(run)
+        except (ValueError, FileNotFoundError) as exc:
+            run.note(f"the Steppe upscaler was left out: {exc}. The run finishes with a second sampling pass instead.")
+            s = {**s, "finish_by": "sampling"}
     stages = Stages(s, run.note, upscaler, use, steppe)
     stages.values = run.values
     if steppe is not None:
