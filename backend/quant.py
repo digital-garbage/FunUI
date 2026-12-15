@@ -499,8 +499,12 @@ def _use_kitchen(device, name: str):
 
 def _turn_off(name: str, why: str) -> None:
     import logging
+    if "OutOfMemory" in why or "out of memory" in why.lower():
+        # a full card is a passing state, not a bad kernel: this call goes the plain way, the next one tries the fast kernel again
+        logging.getLogger("funui.quant").warning("%s: the card was full, this call uses the plain path (%s)", name, why[:200])
+        return
     _BROKEN.add(name)
-    logging.getLogger("funui.quant").warning("%s turned off for this run, the plain path is used instead (%s)", name, why)
+    logging.getLogger("funui.quant").warning("%s turned off until the backend restarts, the plain path is used instead (%s)", name, why)
 
 
 def mxfp8_fast(device) -> bool:

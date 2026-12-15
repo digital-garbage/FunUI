@@ -88,3 +88,13 @@ def test_a_part_of_a_module_this_request_does_not_use_goes_at_its_start():
     cache.add(("h3", "decode_vae", "y"), object(), {"net": torch.nn.Linear(1, 1)})
     cache.keep_only_for({"decode_vae"}, {"two_stage", "decode_vae", "corrector"})
     assert set(cache.items) == {("h3", "decode_vae", "y")}
+
+
+def test_a_full_card_does_not_turn_a_fast_kernel_off_for_good():
+    from backend import quant
+    quant._BROKEN.discard("int8_swiglu")
+    quant._turn_off("int8_swiglu", "OutOfMemoryError: CUDA out of memory. Tried to allocate 462.00 MiB")
+    assert "int8_swiglu" not in quant._BROKEN
+    quant._turn_off("int8_swiglu", "RuntimeError: no kernel for this card")
+    assert "int8_swiglu" in quant._BROKEN
+    quant._BROKEN.discard("int8_swiglu")
