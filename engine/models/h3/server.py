@@ -1040,6 +1040,12 @@ def _run(manifest, ctx) -> dict:
     lazy = finish_lazy(model.denoiser, ctx.device, ctx.memory.parts.get(names["h3.dit"])) if hasattr(model, "denoiser") else 0
     if lazy:
         _say(ctx, f"{lazy} layers made int8 from the file's weights in {time.perf_counter() - began:.1f} s{_host('host memory')}")
+    if hasattr(model, "denoiser") and weights in ("fp8_rot_fp4", "int8_fp4"):
+        from backend.quant import Int8RotLinear
+        drafts = sum(1 for m in model.denoiser.modules() if isinstance(m, Int8RotLinear) and m.draft is not None)
+        total = sum(1 for m in model.denoiser.modules() if isinstance(m, Int8RotLinear))
+        ctx.note("MiniMax H3", f"fp4 first stage: {drafts} of {total} int8 layers hold their fp4 copy"
+                 + ("" if drafts and getattr(model.denoiser, "fp4_draft", False) else "; the first stage runs on the plain int8 path"))
     if settle:
         ctx.memory.settle(names["h3.dit"])
         _say(ctx, f"the denoiser lives on the card ({ctx.memory.parts[names['h3.dit']].bytes / 2**30:.0f} GiB), with no copy in host memory{_host('host memory')}")
