@@ -303,10 +303,13 @@ class Runner:
                     # Someone outside the manager (the enhancer's model) may hold the card: when it lets go, the run goes again once.
                     self.memory.release_all()
                     killed = self.memory.kill()
-                    if not (self.memory._yield() or killed):
+                    freed = self.memory._yield() or killed
+                    moved = self.memory.unsettle_idle()           # parts that sit on the card with no work left give it back
+                    if not (freed or moved):
                         raise
-                    log.warning("out of memory: the enhancer was stopped, running again")
-                    stations.notes.append("The card ran out of memory: the enhancer was stopped and the run went again.")
+                    log.warning("out of memory: %s, running again", "the enhancer was stopped" if freed else "idle parts went back to the host")
+                    stations.notes.append("The card ran out of memory: " + ("the enhancer was stopped" if freed else "parts that were not working went back to the host")
+                                          + " and the run went again.")
                     results = model_server.run(manifest, ctx)
             skipped = stations.unreached()
             if skipped:

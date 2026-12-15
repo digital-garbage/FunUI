@@ -221,3 +221,23 @@ def test_a_holder_that_cannot_let_go_does_not_stop_the_run():
     mem.register("net", net)
     with mem.use("net"):
         pass
+
+
+def test_a_settled_part_nobody_uses_gives_the_card_back_when_the_working_part_needs_room():
+    big, work = Net(), Net()
+    size = sum(p.numel() * p.element_size() for p in big.parameters())
+    free = {"bytes": size}                                   # the card is full: one weight's worth is free
+
+    mem = Memory(device="cpu", reserve_bytes=0, force_moves=True, free_bytes=lambda d: free["bytes"])
+    mem.register("idle", big)
+    mem.register("work", work)
+    mem.parts["idle"].settled, mem.parts["idle"].on_device = True, True       # the card is the idle part's home
+    real = mem.unsettle
+
+    def unsettle(part):
+        real(part)
+        free["bytes"] += size
+    mem.unsettle = unsettle
+    with mem.use("work", working_bytes=size * 2):
+        pass
+    assert not mem.parts["idle"].settled, "the idle part kept the card while the working one needed room"

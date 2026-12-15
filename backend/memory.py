@@ -208,6 +208,9 @@ class Memory:
         free = self.free_bytes(self.device)
         if free is not None and free - needed < self.reserve and self.yielders:
             self._yield()
+            free = self.free_bytes(self.device)
+        if free is not None and free - needed < self.reserve:
+            self.unsettle_idle(needed, keep)               # what is not working right now gives the card back: the work comes first
 
     def register(self, name: str, module: torch.nn.Module, stream: str = "", working_bytes: int = 0) -> Part:
         with self._lock:
@@ -399,6 +402,19 @@ class Memory:
         part.home_tensors = _home_copies(part.module)
         if self.device.type == "cuda":
             torch.cuda.empty_cache()
+
+    def unsettle_idle(self, needed: int = 0, keep: str = "") -> bool:
+        """Settled parts that nobody is using go back to the host, least recently used first, until `needed` bytes (and the reserve) are
+        free. needed=0 with no limit lets every one of them go. -> whether a part was moved."""
+        moved = False
+        free = self.free_bytes(self.device)
+        for part in sorted((p for p in self.parts.values() if p.settled and not p.users and p.name != keep), key=lambda p: p.last_used):
+            if needed and free is not None and free - needed >= self.reserve:
+                break
+            self.unsettle(part)
+            moved = True
+            free = self.free_bytes(self.device)
+        return moved
 
     def room_for_outside(self, needed: int) -> None:
         """Someone outside the manager (a clip tool) needs `needed` bytes of the card: settled parts go back to the host, least recently used first,
