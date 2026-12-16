@@ -986,3 +986,21 @@ test("an edit still queued when another project opens is dropped and says so, wh
     assert.ok(PS.saveNotes().some((n) => /another project was opened/.test(n)), `the drop is told (fresh: ${fresh})`);
   }
 });
+
+test("H3 hides unsupported controls without erasing a project's saved Detail setting", async () => {
+  const ps = load([]);
+  const detail = { id: "sharpen", unavailable_for: ["h3"], settings: { enabled: { default: false } } };
+  lastApi.modules = async () => ({ modules: [detail, { id: "reins" }], sinks: [{ node: "FunUI Settings", input: "settings" }] });
+  lastApi.pipeline = async () => ({ slots: [
+    { id: "model", node: "FunUI Model", inputs: { family: "h3" } },
+    { id: "settings", node: "FunUI Settings", inputs: { settings: JSON.stringify({ sharpen: { enabled: true } }) } },
+  ], incomplete: [], refused: [], queueable: true });
+  await ps.ensureLoaded();
+  assert.deepEqual(Object.keys(ps.modulesById()), ["reins"]);
+  assert.deepEqual(ps.activeModules().map((m) => m.id), ["reins"]);
+  assert.equal(ps.hasModule("sharpen"), false);
+  assert.equal(ps.useful(detail), false);
+  await ps.save({ inputs: { model: { family: "sd15" } } });
+  assert.equal(ps.hasModule("sharpen"), true);
+  assert.equal(ps.currentValues().sharpen.enabled, true);
+});

@@ -1093,3 +1093,13 @@ def test_a_picked_file_the_backend_has_not_read_yet_is_waited_for_not_called_mis
     assert not answer["queueable"]
     assert any("still being read" in r for r in answer["incomplete"])
     assert not any("none is picked" in r for r in answer["incomplete"])
+
+
+def test_h3_unavailable_controls_follow_real_compiler_requirements_even_offline():
+    families = catalog.family_decls()
+    for caps in ({}, {"families": families}):
+        cards = {m["id"]: m for m in stations.ui_manifest(caps)["modules"]}
+        hidden = {i for i, m in cards.items() if "h3" in m.get("unavailable_for", [])}
+        assert hidden == {"sharpen", "block_repeat", "q_steer", "phrase_probe", "shadow_negative"}
+        assert not (hidden & {"reins", "sharpness", "attention_bandit", "echoshift"})
+        assert "sd15" not in cards["sharpen"]["unavailable_for"]

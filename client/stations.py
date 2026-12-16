@@ -66,6 +66,8 @@ def ui_manifest(caps: dict, local=()) -> dict:
     out, control = [], {}
     from core import control as quarantine
     failed = quarantine.held()
+    # Apply the H3 compiler gate in the editor too, including when editing offline.
+    h3 = families(caps).get("h3") or families({"families": catalog.family_decls()}).get("h3")
     for module_id, public in sorted(catalog.module_decls().items()):
         try:
             decl = validate({"contract": 2, **public}, source=f"backend:{module_id}")
@@ -79,6 +81,8 @@ def ui_manifest(caps: dict, local=()) -> dict:
                     "uses_when": dict(public.get("uses_when") or {}), "roles": list(public.get("roles") or ()),
                     "after": [], "before": [], "stage": "", "category": public.get("category", ""), "family": public.get("family", ""), "status": public.get("status", "experimental"),
                     "nodes": [NODE_NAMES.get(module_id, MODULE + module_id)] if station else []})
+        if h3 and decl and decl.joins_jobs and not _usable(decl, h3):
+            out[-1]["unavailable_for"] = ["h3"]
         if decl is not None and decl.joins_jobs and decl.settings:          # a station module (SLA, Compile) is switched and found like any other: its settings live on its station
             control[ui_id] = {"controllable": True, **({"quarantine": failed[module_id]} if module_id in failed else {})}
     out += [{"id": m, "title": LOCAL_TITLES.get(m, m.capitalize()), "mount": "", "settings": dict(LOCAL_SETTINGS.get(m, {})), "requires": [], "uses": [], "uses_when": {}, "roles": [],

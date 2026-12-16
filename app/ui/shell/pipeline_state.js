@@ -385,7 +385,18 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   // Which modules this project turned off (a reserved entry of the same settings tree), and which
   // the server has quarantined after a fault. Neither shows in Engine settings or the quick bar.
   let controlState = {};
+  // Use the live station selection, even before a model file is picked. Keep the full
+  // catalogue for settings round trips so switching families never clears a preset.
+  function unavailable(m) {
+    if (!m?.unavailable_for?.length) return false;
+    const family = slots?.find((s) => s.node === "FunUI Model")?.inputs?.family;
+    return m.unavailable_for.includes(family);
+  }
+  function offeredModules() {
+    return Object.fromEntries(Object.entries(modulesById).filter(([, m]) => !unavailable(m)));
+  }
   function isOff(id) {
+    if (unavailable(modulesById[id])) return true;
     const off = (currentValues()._off || {}).modules;
     return Array.isArray(off) && off.includes(id);
   }
@@ -449,7 +460,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
         return !seen.has(u.id) && (!("enabled" in (u.settings || {})) || v.enabled) && Object.entries(u.uses_when || {}).every(([k, want]) => (Array.isArray(want) ? want : [want]).includes(v[k]))
           && (u.nodes || []).every(has) && check(u, new Set([...seen, u.id]));
       };
-      return (!(m.nodes || []).length || m.nodes.some(has)) && (!(m.roles || []).length || m.roles.some(filled))
+      return !unavailable(m) && (!(m.nodes || []).length || m.nodes.some(has)) && (!(m.roles || []).length || m.roles.some(filled))
         && (m.serves || []).every((cap) => users.some((u) => u.uses.includes(cap) && working(u)));
     };
     return (m) => check(m, new Set([m.id]));
@@ -459,7 +470,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   function activeModules() {
     if (allOff()) return [];
     const list = (currentValues()._off || {}).modules, off = new Set(Array.isArray(list) ? list : []);      // read once, not once per module
-    return Object.values(modulesById).filter((m) => !off.has(m.id) && !isQuarantined(m.id));
+    return Object.values(modulesById).filter((m) => !unavailable(m) && !off.has(m.id) && !isQuarantined(m.id));
   }
 
   // Patch ONE field and save the WHOLE tree. place() (core/graph.py) writes
@@ -789,7 +800,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
 
   return {
     ensureLoaded, reloadModules, recheck, writeRefusals: () => writeRefusals, save, edit, restore, snapshot, setGroup, setBypass, adopt, settled, readyToRun, subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, valuesAlreadyPlaced, currentValues, setModuleValue,
-    modulesById: () => modulesById,
+    modulesById: offeredModules,
     setEditGuard: (fn) => { editGuard = fn; }, adoptedOk: () => adoptedOk, unreachable: () => slots === null || unreachableLast, refusal: () => refusalLast, activeModules, useful, usefulness, isOff, setOff, allOff, setAllOff, cameraOff, setCameraOff, guidanceOff, setGuidanceOff, refreshControl, control: () => controlState,
     removedIds: () => [...removed],
     whole: () => whole,
