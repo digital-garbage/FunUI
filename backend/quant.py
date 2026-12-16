@@ -776,6 +776,53 @@ def _parent(model: nn.Module, path: str):
     return model, last
 
 
+def _expand_w6a8(out, layer, rows, cols, tag):
+    """Decode Comfy's uniform six-bit planes to the rotated INT8 GEMM grid once.
+
+    Layout reference: comfy_kitchen/tensor/w4a8_packed.py and backends/eager/w4a8_int8.py.
+    Keep the per-output scale separate for Int8RotLinear.
+    """
+    group = int(tag.get("group_size", 16))
+    rotation = int(tag.get("convrot_groupsize", 256))
+    if (group < 4 or cols % group or (16 % group and group % 16) or cols % 32
+            or rotation < 4 or cols % rotation or rotation & (rotation - 1) or rotation.bit_length() % 2 == 0):
+        raise ValueError(f"{layer}: invalid w6a8_int8 width {cols}, group_size {group} or convrot_groupsize {rotation}")
+    if f"{layer}.weight_codebook" in out:
+        raise ValueError(f"{layer}: uniform w6a8_int8 cannot use a codebook")
+
+    def take(name, shape):
+        t = out.pop(f"{layer}.{name}", None)
+        if t is None or tuple(t.shape) != shape:
+            raise ValueError(f"{layer}: w6a8_int8 needs {name} of shape {shape}, got {None if t is None else tuple(t.shape)}")
+        return t
+
+    packed = take("weight", (rows, 3 * cols // 4))
+    rel = take("weight_s_rel", (rows, cols // group))
+    channel = take("weight_s_channel", (rows,))
+    if packed.dtype not in (torch.int8, torch.uint8):
+        raise ValueError(f"{layer}: expected byte-packed w6a8_int8 weights")
+    if rel.dtype == torch.uint8:
+        rel = rel.view(torch.float8_e4m3fn)
+    if not rel.is_floating_point() or not channel.is_floating_point():
+        raise ValueError(f"{layer}: invalid w6a8_int8 scale dtype")
+    weight = torch.empty((rows, cols), dtype=torch.int8, device=packed.device)
+    # Bound temporary float storage even for wide fused QKV and MLP layers.
+    chunk = max(1, (1 << 20) // cols)
+    for i in range(0, rows, chunk):
+        data = packed[i:i + chunk].view(torch.uint8)
+        low, high = data.split((cols // 2, cols // 4), dim=1)
+        codes = weight[i:i + chunk]
+        for j in range(4):
+            nibble = (low[:, j // 2::2] >> (4 * (j % 2))) & 15
+            codes[:, j::4] = nibble | (((high >> (2 * j)) & 3) << 4)
+        values = codes.view(len(data), -1, group).float().sub_(32)
+        values.mul_(rel[i:i + chunk].float().unsqueeze(-1)).round_().clamp_(-127, 127)
+        codes.copy_(values.view_as(codes))
+    out[f"{layer}.weight"] = weight
+    out[f"{layer}.weight_scale"] = channel.float().reshape(rows, 1)
+    return rotation
+
+
 def install_quantized(model: nn.Module, state: Dict[str, torch.Tensor], device=None,
                       full_precision: bool = False) -> Dict[str, torch.Tensor]:
     """Swap every Linear the state dict says is quantized for its quantized twin.
@@ -824,8 +871,11 @@ def install_quantized(model: nn.Module, state: Dict[str, torch.Tensor], device=N
                              "which this FunUI does not read yet.")
         elif not isinstance(old, nn.Linear):
             raise ValueError(f"{layer} is quantized but is not a Linear layer in the model.")
-        elif fmt == "int8_tensorwise":
-            group = int(tag.get("convrot_groupsize", 256)) if tag.get("convrot") else 0
+        elif fmt in ("int8_tensorwise", "w6a8_int8"):
+            if fmt == "w6a8_int8":
+                group = _expand_w6a8(out, layer, old.out_features, old.in_features, tag)
+            else:
+                group = int(tag.get("convrot_groupsize", 256)) if tag.get("convrot") else 0
             new = Int8RotLinear(old.in_features, old.out_features, old.bias is not None, group,
                                 bias_dtype=old.bias.dtype if old.bias is not None else torch.float32, device=where)
             new.exact_input = full_precision
@@ -849,7 +899,7 @@ def install_quantized(model: nn.Module, state: Dict[str, torch.Tensor], device=N
                               bias_dtype=old.bias.dtype if old.bias is not None else torch.float32, device=where)
         else:
             raise ValueError(f"{layer} uses the weight format {fmt!r}, which this FunUI does not run yet. It runs int8_tensorwise (with or without "
-                             "rotation), float8_e4m3fn (one scale for the tensor), mxfp8, nvfp4 and GGUF files.")
+                             "rotation), w6a8_int8, float8_e4m3fn (one scale for the tensor), mxfp8, nvfp4 and GGUF files.")
         setattr(parent, name, new)
     return out
 

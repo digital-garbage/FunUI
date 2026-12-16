@@ -1044,7 +1044,14 @@ def config_from_state_dict(state_dict, metadata=None, key_prefix=""):
 
     def shape(name):
         v = state_dict[key_prefix + name]
-        return tuple(v.shape if hasattr(v, "shape") else v)
+        dims = tuple(v.shape if hasattr(v, "shape") else v)
+        if name.endswith(".weight") and key_prefix + name.removesuffix(".weight") + ".weight_s_rel" in keys:
+            tag = state_dict.get(key_prefix + name.removesuffix(".weight") + ".comfy_quant")
+            if isinstance(tag, torch.Tensor) and not tag.is_meta:
+                from backend.quant import read_tag
+                if read_tag(tag).get("format") == "w6a8_int8":
+                    return (dims[0], dims[1] * 4 // 3)
+        return dims
 
     if key_prefix + "video_patch_proj.weight" not in keys or key_prefix + "condition_proj.weight" not in keys:
         return None
