@@ -32,6 +32,15 @@ def generate(learned, settings, blocks=6, steps=3):
     return out[0], caps.get("reins", {}), run
 
 
+def test_enabled_steering_reports_when_it_is_only_learning():
+    hooks = RunHooks()
+    model = tiny_h3(blocks=6)
+    for strength, expected in [(0.0, "strength is zero"), (0.5, "no steering direction")]:
+        run = ModuleRun("reins", {"strength": strength}, hooks, None, model=model, learned={"dirs": {}, "steer": [2]})
+        server.sample(run)
+        assert expected in run.notes[0]
+
+
 def test_every_block_is_recorded_and_ratings_give_a_direction_that_pushes_the_named_blocks():
     plain, caps, run = generate({"dirs": {}, "steer": [2, 3]}, {"strength": 0.5})
     assert set(caps) == {str(b) for b in range(6)} and learning.decode_array(caps["2"]).shape[0] > 0

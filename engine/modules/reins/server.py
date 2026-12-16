@@ -18,6 +18,13 @@ def sample(run) -> None:
     state = run.hooks.state
     cast, live = {}, {"pushed": 0, "seen": set()}
 
+    if strength <= 0:
+        run.note("enabled: learning only (strength is zero)")
+    elif not dirs:
+        run.note("enabled: learning only; no steering direction is available for the selected blocks yet")
+    else:
+        run.note(f"enabled: ready to steer {len(dirs)} block(s) at strength {strength:g}")
+
     def hook(inner, i, x):
         out = inner(x)
         span = B.video_rows(state.payload)
