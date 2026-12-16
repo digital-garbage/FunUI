@@ -8,6 +8,8 @@ from typing import Callable, Dict, Optional
 
 import torch
 
+from .h3_adaptive import h3_adaptive
+
 Denoise = Callable[[torch.Tensor, torch.Tensor], torch.Tensor]
 
 
@@ -117,7 +119,7 @@ def consistency(denoise, x, sigmas, hooks=None):
             x = ms.noise_scaling(nxt.reshape(1).to(x.device), noise, d0)
     return x
 
-STEPPERS: Dict[str, Callable] = {"consistency": consistency, "euler": euler, "dpmpp_2m": dpmpp_2m,
+STEPPERS: Dict[str, Callable] = {"h3_adaptive": h3_adaptive, "consistency": consistency, "euler": euler, "dpmpp_2m": dpmpp_2m,
                                  "dflow_ord1": _dflow(1, False), "dflow_ord2": _dflow(2, False), "dflow_ord2_ab2": _dflow(2, True)}
 
 

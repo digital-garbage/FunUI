@@ -101,6 +101,14 @@ Steps, sampler, scheduler, seed and the common switches are one click away from 
 
 <p align="center"><img src="docs/images/sampler.jpg" alt="Quick sampler settings" width="900"></p>
 
+#### Short MiniMax H3 runs
+
+Try `h3_adaptive` with `h3_balanced`. In **Two stages**, use 5 small steps and 3 full-size steps for quality, or 3 and 2 for previews. Leave both full-size menus on **Same as the first stage**, use spectral resizing and leave **Finish the video in the first stage** off. For exactly eight or five denoiser evaluations, disable the optional **Turbo sampler** module. It can replace the selected sampler and add a polish pass. Turbo checkpoints still work.
+
+The sampler starts with Euler at each resolution and estimates how fast the video velocity is changing. It reduces extrapolation when the trend is unreliable. Audio keeps the Euler update. The schedule divides progress equally between unshifted time and the average of the video and audio noise levels, then recalculates the remaining steps after spectral resizing. This is an experimental FunUI pairing. Quality across checkpoints still needs full-model testing.
+
+The full-size menus also accept independent overrides. `beta57` uses the [RES4LYF](https://github.com/ClownsharkBatwing/RES4LYF/blob/main/__init__.py) beta preset with parameters 0.5 and 0.7.
+
 ### Picker wheel
 
 Press the middle mouse button anywhere and your most used actions fan out under the pointer. Release on one to run it. Which actions appear is up to you.

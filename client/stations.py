@@ -101,9 +101,9 @@ def module_of(node, mods) -> Optional[str]:
     return node[len(MODULE):] if node.startswith(MODULE) and node[len(MODULE):] in mods else None
 NONE = "None"
 from shared import samplers as _names
-SAMPLERS = {"h3": _names.SAMPLERS + _names.H3_EXTRA}          # the steppers a family offers; the others get the common list
+SAMPLERS = {"h3": _names.H3_SAMPLERS}          # the steppers a family offers; the others get the common list
 DEFAULT_SAMPLERS = _names.SAMPLERS
-SCHEDULES = {}                                                 # every family offers all the schedulers
+SCHEDULES = {"h3": _names.H3_SCHEDULERS}
 # The four groups the pipeline is shown in (tabs), as in v5. A feature sits in the group of the station it joins.
 GROUPS = {"load": "Loaders", "prepare": "Preparation", "sample": "Sampling", "decode": "Render", "post": "Render", "save": "Render"}
 TEXT_PRECISIONS = ("fp32", "bf16", "fp16")

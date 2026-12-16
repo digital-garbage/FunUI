@@ -60,6 +60,10 @@ def joined(own, second):
     own = own.to(device=second.device, dtype=second.dtype).clone()
     if len(own) != len(second):
         return None
+    # A different scheduler (e.g. simple after h3_balanced) can put the next
+    # point above the hand-off. Fit its remaining shape to the available range.
+    if len(own) > 1 and own[0] > 0 and own[1] >= second[0]:
+        own *= second[0] / own[0]
     own[0] = second[0]
     if len(own) > 1 and bool((own[1:] >= own[:-1]).any()):
         return None

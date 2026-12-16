@@ -247,3 +247,35 @@ def test_a_stop_or_running_out_of_memory_is_not_a_refused_file():
         pass
     assert _stops(OutOfMemoryError()) and _stops(MemoryError())
     assert not _stops(ValueError("not an upscaler")) and not _stops(RuntimeError("junk file"))
+
+
+def test_full_size_menus_track_the_main_h3_menus():
+    from client import catalog, stations
+    caps = {"families": catalog.family_decls()}
+    main = {w["name"]: w for w in stations.describe(stations.SAMPLING, caps, "h3")["widgets"]}
+    stage = catalog.module_decls()["two_stage"]["settings"]
+    for field, option in (("sampler", "sampler2"), ("schedule", "scheduler2")):
+        assert [item["value"] for item in stage[option]["options"]] == ["", *main[field]["choices"]]
+
+
+@pytest.mark.parametrize("small,full", [(3, 2), (5, 3)])
+def test_full_size_choices_execute_for_short_refinements(small, full):
+    from backend.sampling import schedules
+    from shared.samplers import H3_SAMPLERS, H3_SCHEDULERS
+    ms = S.ModelSamplingAV()
+    base = schedules.h3_balanced(ms, small + full)
+    for name in H3_SCHEDULERS:
+        notes = []
+        st = Stages({"steps": small, "refine_steps": full, "scheduler2": name}, notes.append)
+        tail = st.plan(base, 40, 40, ms)["second"]
+        assert not notes and len(tail) == full + 1 and tail[-1] == 0 and (tail[:-1] > tail[1:]).all(), name
+    for name in H3_SAMPLERS:
+        st = Stages({"steps": small, "refine_steps": full, "sampler2": name}, lambda _: None)
+        tail = st.plan(base, 40, 40, ms)["second"]
+        stepper = st.stepper(steppers.euler)
+        assert stepper is steppers.STEPPERS[name]
+        seen = []
+        hooks = {"sampling": ms, "seed": 5, "stage": (small, small + full, True),
+                 "step_after": [lambda i, x, d: seen.append(i)]}
+        out = stepper(lambda x, sigma: .1*x + .4, torch.ones(1, 1, 64), tail, hooks)
+        assert torch.isfinite(out).all() and seen == list(range(full)), name

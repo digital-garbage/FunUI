@@ -370,13 +370,16 @@ class H3:
                                                       sigma_shift_video=ms.shift, sigma_shift_audio=ms.audio_shift, **extra))
                 return ms.calculate_denoised(sigma.reshape(-1)[:1], out, xp)
 
+            def video_of(packed):
+                parts = S.unpack_latents(packed, shp)
+                return parts[0], lambda v: S.pack_latents([v, *parts[1:]])[0]
+
+            if state is not None:
+                state.video_of = video_of
+            if state is None or step_hooks.get("video_of") is None:
+                step_hooks["video_of"] = video_of
             if wrap is not None:
                 denoise, step_fn = wrap("model_call", denoise), wrap("loop", step_fn)
-                if state is not None:
-                    def video_of(packed):
-                        parts = S.unpack_latents(packed, shp)
-                        return parts[0], lambda v: S.pack_latents([v, *parts[1:]])[0]
-                    state.video_of = video_of
             with torch.no_grad():
                 return step_fn(denoise, x, sig.to(device), step_hooks)
 
@@ -488,8 +491,12 @@ class H3:
             grown, at_new = c2s.expand(video, (shapes[0][2], shapes[0][-2], shapes[0][-1]), at, gen)
             audio = c2s.renoise(audio, at, at_new, gen)
             t2 = _time.perf_counter()
-            second = second.clone()
-            second[0] = at_new
+            if plan.get("balanced_tail"):
+                from backend.sampling.schedules import h3_balanced
+                second = h3_balanced(ms, len(second) - 1, at_new)
+            else:
+                second = second.clone()
+                second[0] = at_new
             x, _ = S.pack_latents([grown.to(got.dtype), audio.to(got.dtype)])
             x = x.to(device)
             seen.pop("x0", None)
@@ -975,6 +982,9 @@ def _run(manifest, ctx) -> dict:
                      "text_tags": getattr(cond, "token_tags", None), "prompt": getattr(cond, "embeds", None)}       # Two stages may hand its plan here; the prompt is read-only
     _say(ctx, "setting up the run's modules (attention, adapters, schedule)")
     ctx.join("sample", model=model, values=sample_values)
+    # Do not regenerate a grid owned or bent by an adapter or a schedule hook.
+    if not hooks.has("schedule"):
+        sample_values["base_schedule"] = settings["schedule"]
     sigmas = hooks.schedule(base_sigmas)                              # the modules that bend the schedule have registered by now
     hooks.state.steps = len(sigmas) - 1
 

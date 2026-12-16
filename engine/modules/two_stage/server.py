@@ -45,7 +45,10 @@ class Stages:
             return self._steppe_plan(sigmas, h, w)
         if self.c2s:
             return self._c2s_plan(sigmas, h, w, frames)
+        from backend.sampling import schedules
+
         follows = bool(self.values.get("few_step"))
+        balanced = not follows and sampling is not None and self.values.get("base_schedule") == "h3_balanced"
         if follows:
             # Few-step brought its own few steps: they are split between the stages in the ratio set here, not stretched to this module's own counts.
             total = len(sigmas) - 1
@@ -54,7 +57,8 @@ class Stages:
                       "The schedule is cut by these settings and is not the one the adapter was trained for.")
         elif self.refine:
             # Keep the split tied to the module's requested counts, regardless of the incoming scheduler's length.
-            sigmas = R.whole_range(sigmas, self.steps + self.refine)
+            count = self.steps + self.refine
+            sigmas = schedules.h3_balanced(sampling, count) if balanced else R.whole_range(sigmas, count)
         total = len(sigmas) - 1
         if not follows:
             cut = max(1, total - self.refine) if self.refine and self.finish else self.steps
@@ -63,8 +67,10 @@ class Stages:
         grid = R.small_grid(h, w, self.size)
         if grid == (h, w):
             return "the first stage would be as large as the full picture"
-        first = R.whole_range(sigmas, self.steps) if self.finish and self.refine and not follows else sigmas[:cut + 1]
         clean_handoff = self.finish and self.refine and not follows
+        first = sigmas[:cut + 1]
+        if clean_handoff:
+            first = schedules.h3_balanced(sampling, self.steps) if balanced else R.whole_range(sigmas, self.steps)
         second = R.backed_up(sigmas, cut, self.back_up, self.start, clean_handoff=clean_handoff)
         if self.start and abs(float(second[0]) - self.start) > 1e-4:
             stop = 0.0 if clean_handoff else float(sigmas[cut])
@@ -72,16 +78,18 @@ class Stages:
                       + (f"a level below it cannot take noise away and the full size starts at {float(second[0]):.2f}"
                          if self.start <= stop else f"the full size starts at {float(second[0]):.2f}, just short of "
                                                     f"the previous step's own level"))
-        if self.scheduler2 and sampling is not None:
-            from backend.sampling import schedules
-            own = schedules.SCHEDULES[self.scheduler2](sampling, total)[cut:]
+        balanced_tail = balanced if not self.scheduler2 else self.scheduler2 == "h3_balanced" and sampling is not None
+        if balanced_tail:
+            second = schedules.h3_balanced(sampling, len(second) - 1, float(second[0]))
+        elif self.scheduler2 and sampling is not None:
+            own = R.whole_range(schedules.SCHEDULES[self.scheduler2](sampling, total), total)[cut:]
             got = R.joined(own, second)
             if got is None:
                 self.note(f"the full size's scheduler {self.scheduler2} cannot join the hand-over, so the first "
                           f"stage's is used")
             else:
                 second = got
-        return {"first": first, "second": second, "cut": cut, "grid": grid}
+        return {"first": first, "second": second, "cut": cut, "grid": grid, "balanced_tail": balanced_tail}
 
     def _c2s_plan(self, sigmas, h, w, frames):
         from . import c2s

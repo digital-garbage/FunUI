@@ -8,6 +8,8 @@ and the remaining steps finish there. This is the cross-resolution schedule of N
 (arXiv 2609.35110). The model runs the stages itself; this module says how.
 """
 
+from shared.samplers import H3_SAMPLERS, H3_SCHEDULERS
+
 CONTRACT = 2
 ID = "two_stage"
 TITLE = "Two stages"
@@ -23,6 +25,12 @@ _ON = {"enabled": True}
 _SAMPLING = {"enabled": True, "finish_by": "sampling"}
 _STEPPE = {"enabled": True, "finish_by": "steppe"}
 _C2S = {"enabled": True, "finish_by": "c2s"}
+
+
+def _choices(names):
+    return [{"value": "", "label": "Same as the first stage"}] + [{"value": name, "label": name} for name in names]
+
+
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Two stages",
                 "hint": "Runs the first steps on a smaller picture and the last at full size: cheaper steps, same final size."},
@@ -102,13 +110,9 @@ SETTINGS = {
     "upscaler": {"type": "model", "kind": "upscaler", "default": "", "label": "Latent upscaler file",
                  "hint": "MiniMax H3's latent upscaler (latent_upscale_models).",
                  "when": {"enabled": True, "finish_by": "sampling", "resize": "upscaler"}},
-    "sampler2": {"type": "enum", "default": "", "options": [
-        {"value": "", "label": "Same as the first stage"}, {"value": "euler", "label": "euler"},
-        {"value": "dpmpp_2m", "label": "dpmpp_2m"}],
+    "sampler2": {"type": "enum", "default": "", "options": _choices(H3_SAMPLERS),
         "label": "Sampler for the full size", "hint": "Another sampler for the last steps.", "when": _SAMPLING},
-    "scheduler2": {"type": "enum", "default": "", "options": [
-        {"value": "", "label": "Same as the first stage"}, {"value": "normal", "label": "normal"},
-        {"value": "karras", "label": "karras"}, {"value": "simple", "label": "simple"}],
+    "scheduler2": {"type": "enum", "default": "", "options": _choices(H3_SCHEDULERS),
         "label": "Scheduler for the full size",
         "hint": "Another scheduler for the last steps. If it cannot join the hand-over, the first stage's is used and "
                 "the Log says so.", "when": _SAMPLING},
