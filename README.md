@@ -10,11 +10,11 @@
 </p>
 
 > [!IMPORTANT]
-> Despite extensive testing, some issues and/or undiscovered bugs still may remain in stable releases.
+> Some issues or undiscovered bugs may remain in stable releases.
 > If you discover a bug or wish to suggest a new feature, please open a new issue in this repo's Issues.
 
 > [!WARNING]
-> Helper (LLM-based project control) is still a work in progress. Result is not guaranteed. Model can loop, misunderstand the intent or misuse a tool - by enabling Helper, you acknowledge all risks of LLM having control over your project files. Please review each change before accepting it.
+> Helper is still a work in progress. It may loop, misunderstand your intent or misuse a tool. Review every proposed change before accepting it.
 
 ## Installation
 
@@ -169,7 +169,7 @@ I express my deepest gratitude to everyone who inspired FunUI, helped with its d
 - pi-H3 few-step support (2 and 4 steps) is ported from [pi-H3](https://huggingface.co/Lakonik/pi-H3) and [ComfyUI-piFlow](https://github.com/Lakonik/ComfyUI-piFlow) by Hansheng Chen (Lakonik) (Apache-2.0; paper arXiv 2611.22287); licence notice in `engine/modules/few_step/pi_h3`;
 - PTD few-step support for MiniMax H3 is ported from [ComfyUI-PTD-Compact](https://github.com/Nynxz/ComfyUI-PTD-Compact) by Nynxz (Apache-2.0), which builds on [ComfyUI-PTD](https://github.com/vita-epfl/PTD-inference) by EPFL VITA Lab (Apache-2.0; paper "Parametric Trajectory Distillation for Few-Step Video Generation", arXiv 2610.11498) and on ComfyUI-MiniMaxH3-PTD by taobao-content-ai (Apache-2.0); licence notice in `engine/modules/few_step/ptd`;
 - AnyFlow 2.0 few-step support is ported from NVIDIA's [AnyFlow](https://github.com/NVlabs/AnyFlow) (Apache-2.0; paper "AnyFlow 2.0: Large-Scale Video Diffusion Distillation with Distributional Trajectory Regression", arXiv 2612.05524), reading the [sfumato-ai conversion](https://huggingface.co/sfumato-ai/AnyFlow2-H3-safetensors) of its adapters; licence notice in `engine/modules/few_step/anyflow`;
-- NVIDIA and the NVIDIA Video Effects SDK (`nvidia-vfx`, NVIDIA's own licence) - RTX Super Resolution in Upscale and RTX Frame Generation in Interpolate run on it; FunUI installs it only when you switch the add-on on;
+- NVIDIA and the NVIDIA Video Effects SDK (`nvidia-vfx`, NVIDIA's own licence) - the NVIDIA RTX add-on provides Super Resolution in Upscale and Frame Generation in Interpolate; FunUI installs it only when you switch the add-on on;
 - NVIDIA and the authors of Sol-H3 (arXiv 2609.35110, NVlabs/Sana, Apache-2.0) - the MXFP8 loader option (which blocks stay in bf16) and the Two stages setting (the cross-resolution schedule) follow its recipe;
 - Tero Karras, Miika Aittala, Timo Aila and Samuli Laine (Elucidating the Design Space of Diffusion-Based Generative Models, arXiv 2206.00364) - the churn idea (fresh noise added during sampling) behind the Turbo sampler's fresh-noise step;
 - Don Mitchell and Arun Netravali (the cubic filter family, SIGGRAPH 1988), Edwin Catmull and Raphael Rom (the Catmull-Rom spline, 1974) and Claude Duchon (the Lanczos window, 1979) - the Mitchell, Catmull-Rom and Lanczos choices when Two stages resizes the latent;
