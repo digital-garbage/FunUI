@@ -351,10 +351,10 @@ class H3:
             extra["attend"] = run_hooks.wrap("attention", attention_providers.function(provider))
         if run_hooks is not None and run_hooks.has("block"):
             extra["block"] = [lambda i, x, inner: run_hooks.wrap_block(i, inner)(x)]
-        if state is not None:
-            state.payload = payload
 
         def run_stage(shp, x, sig, step_fn, step_hooks, payload=payload, on_call=None):
+            if state is not None:
+                state.payload = payload  # Resized pins and references give this stage its own block row layout.
             step_hooks = {**step_hooks, "sampling": ms, "seed": seed}          # fresh-noise samplers draw from the job's seed
             def denoise(xp, sigma):
                 if on_call is not None:

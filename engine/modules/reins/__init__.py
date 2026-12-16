@@ -17,7 +17,7 @@ MOUNT = "generation.sampling"
 CATEGORY = "guidance"
 FAMILY = "Taste"
 STATUS = "experimental"
-REQUIRES = ["block_rows"]
+REQUIRES = ["video_stream"]
 HOOKS = ["block"]
 SWITCH = "enabled"
 
