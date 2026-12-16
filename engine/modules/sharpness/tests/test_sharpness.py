@@ -61,3 +61,62 @@ def test_a_new_size_is_never_compared_with_the_smaller_one_before_it():
 def test_amount_zero_adds_no_hook():
     hooks, run = install(amount=0.0)
     assert not hooks.has("model_call") and run.notes == ["amount 0: nothing to do"]
+
+
+def edge(strength, size=8):
+    x = torch.ones(1, 4, 2, size, size)
+    x[:, :, 0, :, :size // 2] -= strength
+    x[:, :, 0, :, size // 2:] += strength
+    return x
+
+
+def test_advanced_boosts_a_growing_edge_only_in_its_frame_and_window():
+    hooks, _ = install(method="advanced", amount=1, last_part=0.35)
+    answers = [edge(v) for v in (0, 0.04, 0.08, 0.12)]
+    got = calls(hooks, answers)
+    assert all(torch.equal(got[i], answers[i]) for i in (0, 1))
+    for i in (2, 3):
+        assert (got[i][:, :, 0, :, 4] > answers[i][:, :, 0, :, 4]).all()
+        assert (got[i][:, :, 0, :, 3] < answers[i][:, :, 0, :, 3]).all()
+        assert torch.equal(got[i][:, :, 1], answers[i][:, :, 1])
+        assert torch.equal(got[i][..., :3], answers[i][..., :3])
+    # History uses the model's predictions, not our previous boost.
+    assert torch.allclose(got[2] - answers[2], got[3] - answers[3], atol=1e-6)
+
+
+@pytest.mark.parametrize("strengths", [(0.24, 0.20, 0.16, 0.12), (0, 0.1, 0.04, 0.12), (0.1,) * 4])
+def test_advanced_leaves_fading_reversing_and_static_detail_alone(strengths):
+    hooks, _ = install(method="advanced", amount=1, last_part=0.25)
+    answers = [edge(v) + i * 0.25 for i, v in enumerate(strengths)]
+    assert torch.allclose(calls(hooks, answers)[-1], answers[-1], atol=1e-6)
+
+
+def test_advanced_two_step_limit_audio_and_resolution_reset():
+    hooks, _ = install(method="advanced", amount=1, last_part=0.05)
+    v, a = edge(0.9), torch.randn(1, 8, 5)
+    packed, shapes = S.pack_latents([v, a])
+    hooks.state.video_of = lambda p: (lambda parts: (parts[0], lambda nv: S.pack_latents([nv, *parts[1:]])[0]))(S.unpack_latents(p, shapes))
+    before = S.pack_latents([edge(0), a])[0]
+    out = calls(hooks, [before, packed], steps=2)[1]
+    video, sound = S.unpack_latents(out, shapes)
+    assert torch.equal(sound, a) and not torch.equal(video, v)
+    assert ((video - v).norm(dim=1) <= 0.05 * v.norm(dim=1) + 1e-6).all()
+    hooks, _ = install(method="advanced", amount=1, last_part=1)
+    answers = [edge(0.1, 4), edge(0.2, 4), edge(0.3), edge(0.4)]
+    out = calls(hooks, answers)
+    assert torch.equal(out[2], answers[2]) and not torch.equal(out[3], answers[3])
+
+
+def test_advanced_does_not_learn_from_probes_or_second_calls_in_one_step():
+    hooks, _ = install(method="advanced", amount=1, last_part=1)
+    hooks.state.steps = 3
+    fn = hooks.wrap("model_call", lambda x, s: x)
+    for i in range(3):
+        hooks.state.step = i
+        hooks.state.probing = True
+        probe = edge(0.9)
+        assert fn(probe, None) is probe
+        hooks.state.probing = False
+        got = fn(edge(i * 0.1), None)
+        assert fn(probe, None) is probe
+    assert (got[:, :, 0, :, 4] > 1.2).all()
