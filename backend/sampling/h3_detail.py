@@ -40,7 +40,7 @@ class Detail:
         # Fade noise reuse on smooth ramps, where residuals are near zero.
         support = (8 * torch.minimum(common, room) / (high - low + 1e-6)).clamp_max(1)
         self.weight = 0.05 * agreement * support
-        delta = 0.03 * agreement * torch.minimum(common, room) * detail.sign()
+        delta = 0.06 * agreement * torch.minimum(common, room) * detail.sign()
         return rebuild((x + delta).to(video.dtype))
 
     def refresh(self, fresh):
