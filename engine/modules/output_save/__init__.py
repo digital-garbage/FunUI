@@ -22,7 +22,7 @@ SETTINGS = {
         "type": "enum", "default": "off",
         "options": [{"value": "off", "label": "Off"}, {"value": "light", "label": "Light"}, {"value": "strong", "label": "Strong"}],
         "label": "Smooth jagged edges",
-        "hint": "Smooths jagged edges by softening only high-contrast ones. Slower on a CPU for 4K clips.",
+        "hint": "Smooths jagged edges by softening only high-contrast ones. Bypassed while Clarity sharpens the video.",
     },
     "auto_contrast": {
         "type": "bool", "default": False,

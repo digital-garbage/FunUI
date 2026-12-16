@@ -100,6 +100,8 @@ def apply(images, values, picture=None, look=None):
 
 def post(run) -> None:
     values = dict(run.settings)
+    if run.values.get("clarity_applied"):
+        values["smoothing"] = "off"
     picture = None
     packed = (run.learned or {}).get("picture")
     if packed:
