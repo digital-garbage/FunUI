@@ -24,7 +24,7 @@ FIELDS = {
     "status": "STATUS", "roles": "ROLES", "switch": "SWITCH",
 }
 
-CATEGORIES = frozenset({"continuity", "guidance", "conditioning", "sampling", "post", "system"})
+CATEGORIES = frozenset({"continuity", "guidance", "conditioning", "sampling", "post", "system", "model"})
 
 _ID = re.compile(r"^[a-z][a-z0-9_]*$")
 _OWN_VALUE = re.compile(r"^([a-z][a-z0-9_]*)\.([a-z][a-z0-9_]*)$")

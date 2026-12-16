@@ -95,6 +95,33 @@ export const models = (app) => function mount(ctx = {}) {
   };
   const confirm = (title, message, tone) => c.modal.dialogue({ title, message, tone, confirmLabel: title.split(" ")[0] }).result;
 
+  const attentionRows = () => mods.attention().filter((a) => a.state !== "installed").map((a) => {
+    if (a.state === "restart_required") return c.settingsRow.default({ label: a.title, hint: "Available after the backend restarts.",
+      control: c.button.sm({ label: "Restart backend…", tone: "primary", onClick: () => app.maintenance.restart().catch((err) => c.toast.warn({ text: err.message })) }),
+    });
+    const compiling = a.state === "source_required";
+    const busy = a.state === "pending";
+    const hint = a.failed || (compiling
+      ? "No compatible precompiled wheel was found on the backend."
+      : busy ? "The backend is preparing this dependency." : "Install this optional dependency on the connected backend.");
+    return c.settingsRow.default({ label: a.title, hint,
+      control: c.button.sm({ label: busy ? "Installing…" : compiling ? "Compile…" : a.failed ? "Try again" : "Install", tone: "primary", disabled: busy,
+        onClick: async () => {
+          if (compiling && !await c.modal.dialogue({ title: `Compile ${a.title} from source?`,
+            message: "This can take a while and needs the CUDA toolkit and a C++ compiler on the backend. The backend checks for a wheel again before building.",
+            confirmLabel: "Compile from source" }).result) return;
+          try {
+            await api.setAddon(a.id, true, compiling ? { compile_source: true, wheel_check: a.wheel_check } : {});
+            await mods.load(true);
+            draw();
+          } catch (err) {
+            c.toast.warn({ text: err.message });
+          }
+        },
+      }),
+    });
+  });
+
   const visible = () => slotsNow().filter((s) => !s.hidden);          // the settings holder is a slot the menus use, not a station to show
 
   // A part the backend does not have: said plainly. FunUI runs only its own modules.
@@ -151,7 +178,7 @@ export const models = (app) => function mount(ctx = {}) {
       const setter = projectOwned(slot, w.name) ? setProjectOwned(slot, w.name) : setInput(slot, w.name);
       const row = w.type === "BOOLEAN" ? c.toggle.default({ label: w.label || plain(w.name), hint: w.tooltip || "", checked: Boolean(value), onChange: setter })
         : c.settingsRow.default({ label: w.label || plain(w.name), hint: [w.tooltip, NO_FILES(slot, w) ? `No file found yet. Put it in ${folderFor(slot, w) ? `the "${folderFor(slot, w)}" folder` : "its folder"} inside FunUI/models on the backend computer, then open this page again.` : ""].filter(Boolean).join(" "), control: widgetControl(w, value, setter) });
-      const under = w.name === "veda_predictor" ? [vedaRow()] : [];          // the download goes right under the file it fills
+      const under = w.name === "veda_predictor" ? [vedaRow()] : w.name === "attention" ? attentionRows() : [];
       return [row, ...under];
     });
     return [head, ...rows, ...(!rows.length ? [c.hint.default({ text: "Nothing to configure here." })] : [])];
@@ -252,7 +279,8 @@ export const models = (app) => function mount(ctx = {}) {
         onClick: () => openEditor(title, () => [c.inset.group({ rows: members().map(linkOf) })]) });
     };
     const rowsOf = (list) => { const seen = new Set(); return list.flatMap((x) => { const k = kind(x); if (!k || counts[k] < 2) return [linkOf(x)]; if (seen.has(k)) return []; seen.add(k); return [foldRow(k, x)]; }); };
-    const modelGroups = everything ? [...new Set(shown.map((x) => x.group || "Other"))].map((g) => c.inset.group({ label: g, rows: rowsOf(shown.filter((x) => (x.group || "Other") === g)) })) : shown.length ? [c.inset.group({ label: "Model", rows: rowsOf(shown) })] : [];
+    const modelRows = [...rowsOf(shown), ...mods.modelRows(draw)];
+    const modelGroups = modelRows.length ? [c.inset.group({ label: "Model", rows: modelRows })] : [];
     const adv = [
       ps.setAllOff ? mods.master(draw) : null,
       c.inset.link({ label: "Revert", note: "Put back what was here when this page was opened", onClick: async () => { const r = await ps.restore(opened); say(r.refused.length ? r.refused[0] : ""); } }),
@@ -269,10 +297,11 @@ export const models = (app) => function mount(ctx = {}) {
   page.node.addEventListener("focusout", () => setTimeout(() => { if (!typing()) draw(); }));
   draw();
   mods.load().then(draw);
+  const unhear = app.on ? app.on((what) => { if (what === "installs") mods.load(true).then(() => { if (!typing()) draw(); }); }) : null;
   ps.ensureLoaded().then(async () => { opened = ps.snapshot(); await describe(); if (ps.refreshControl) await ps.refreshControl(); draw(); });
   off = ps.subscribe((_s, kind) => {
     if (kind === "load") opened = ps.snapshot();          // another project's pipeline went in: Revert goes back to that one
     if (!typing()) { describe().then(draw); }
   });
-  return { node: page.node, reveal: (id) => mods.open(id, draw), destroy: () => { gone = true; off && off(); editors.slice().forEach((e) => e.win && e.win.close("done")); page.node.remove(); } };
+  return { node: page.node, reveal: (id) => mods.open(id, draw), destroy: () => { gone = true; off && off(); unhear && unhear(); editors.slice().forEach((e) => e.win && e.win.close("done")); page.node.remove(); } };
 };

@@ -305,10 +305,12 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
         if model is not None and len(weight_choices(family, caps)) > 1:
             widgets.append(combo("weights", weight_choices(family, caps), required=False,
                                  tooltip="How the model's big layers are stored while it runs. stored keeps the file exactly. int8 and fp8 use about half the memory. The mx and fp4 choices are faster still on a Blackwell card and a little less exact."))
-        for kind, words in (("attention", "How attention is computed. sdpa is PyTorch's own and always right; sage and flash are other attention kernels, used where installed, with small differences."),
-                            ("precision", "The numbers the model computes in. bf16 is the usual choice; fp16 can be a little more exact on cards without bf16; fp32 is slow and large.")):
-            if model is not None and len(provider_choices(kind, caps)) > 1:
-                widgets.append(combo(kind, provider_choices(kind, caps), required=False, tooltip=words))
+        widgets.append(combo("attention", provider_choices("attention", caps) or ["sdpa"], required=False, default="sdpa",
+                             labels={"sdpa": "PyTorch SDPA (automatic)", "sage": "SageAttention", "flash": "FlashAttention"},
+                             tooltip="How the denoiser computes dense attention. Unsupported calls use PyTorch SDPA."))
+        if model is not None and len(provider_choices("precision", caps)) > 1:
+            widgets.append(combo("precision", provider_choices("precision", caps), required=False,
+                                 tooltip="The numbers the model computes in. bf16 is the usual choice; fp16 can be a little more exact on cards without bf16; fp32 is slow and large."))
         title = "Model"
     elif node == PROMPT:
         widgets = [{"name": "text", "type": "STRING", "multiline": True, "default": "", "required": True}]

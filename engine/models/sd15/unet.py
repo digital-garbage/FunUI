@@ -136,10 +136,10 @@ class Step(nn.ModuleList):
         return x
 
 
-def sdpa(q, k, v, heads):
+def sdpa(q, k, v, heads, kernel=F.scaled_dot_product_attention):
     b, n, d = q.shape
     q, k, v = (t.view(b, -1, heads, d // heads).transpose(1, 2) for t in (q, k, v))
-    out = F.scaled_dot_product_attention(q, k, v)
+    out = kernel(q, k, v)
     return out.transpose(1, 2).reshape(b, n, d)
 
 

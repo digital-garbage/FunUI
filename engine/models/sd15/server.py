@@ -1,16 +1,17 @@
 """Server side of the SD 1.5 model: read a checkpoint, encode prompts, denoise, decode."""
 
+from functools import partial
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import torch
 
-from backend import weights
+from backend import attention, weights
 from backend.sampling.discrete import DiscreteEps
 
 from . import clip as clip_mod
 from . import tokenizer as tok_mod
-from .unet import UNet
+from .unet import CrossAttention, UNet, sdpa
 from .vae import SCALE, AutoencoderKL
 
 UNET, CLIP, VAE = "model.diffusion_model.", "cond_stage_model.transformer.", "first_stage_model."
@@ -152,6 +153,11 @@ def run(manifest, ctx) -> dict:
     else:
         model, names = hit
     hooks = ctx.hooks
+    provider = getattr(hooks.state, "attention", attention.SDPA)
+    attend = sdpa if provider == attention.SDPA else partial(sdpa, kernel=attention.function(provider))
+    for layer in model.unet.modules():
+        if isinstance(layer, CrossAttention):
+            layer.attend = attend
     ctx.join("load", model=model)
 
     ctx.check_cancel()

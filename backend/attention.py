@@ -13,6 +13,7 @@ import torch.nn.functional as F
 log = logging.getLogger(__name__)
 SDPA = "sdpa"
 HALF = (torch.float16, torch.bfloat16)
+IMPORTS = {"sage": ("sageattention", "sageattn"), "flash": ("flash_attn", "flash_attn_func")}
 
 
 def _present(name: str) -> bool:
@@ -22,15 +23,16 @@ def _present(name: str) -> bool:
         return False
 
 
+def supports_optional(device: torch.device) -> bool:
+    return bool(device.type == "cuda" and torch.cuda.is_available()
+                and torch.cuda.get_device_capability(device)[0] >= 8)
+
+
 def available(device: torch.device) -> list:
     """The attention providers this machine can run, PyTorch's first."""
-    names = [SDPA]
-    if device.type == "cuda" and torch.cuda.is_available() and torch.cuda.get_device_capability(device)[0] >= 8:      # Ampere or newer
-        if _present("sageattention"):
-            names.append("sage")
-        if _present("flash_attn"):
-            names.append("flash")
-    return names
+    if not supports_optional(device):
+        return [SDPA]
+    return [SDPA, *(name for name, (module, _) in IMPORTS.items() if _present(module))]
 
 
 def sdpa(q, k, v, info=None):

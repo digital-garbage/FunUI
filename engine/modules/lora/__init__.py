@@ -10,7 +10,7 @@ TITLE = "LoRA"
 SIDE = "server"
 STATION = "load"
 MOUNT = "station.lora"
-CATEGORY = "system"
+CATEGORY = "model"
 STATUS = "experimental"
 
 MAX = 8

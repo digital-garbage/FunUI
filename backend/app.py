@@ -25,7 +25,7 @@ from aiohttp import WSMsgType, web
 
 from shared import manifest as manifest_mod
 
-from . import attention
+from . import attention, attention_install
 from .assets import MAX_CHUNK, AssetError
 from .jobs import Paused, Queue
 from .modules import UNAVAILABLE
@@ -90,6 +90,7 @@ class Server:
         self.key = load_key(state)
         self.backend_version = backend_version
         self.always_key = always_key
+        self.attention_installs = {}
         self.installing = set()               # add-ons being installed now
         self._pip_lock = __import__("threading").Lock()     # pip runs one install at a time: two at once change the same packages under each other
         self.maint = {"phase": "idle", "what": [], "detail": "", "since": 0.0, "error": "", "current": "", "finished": [], "progress": {}}       # what the pages show while an install or restart blocks the queue
@@ -195,7 +196,8 @@ class Server:
             "modules": sorted(self.runner.modules),
             "module_decls": {m: d.to_public() for m, (d, _pkg) in sorted(self.runner.modules.items())},
             "modules_unavailable": dict(sorted(UNAVAILABLE.items())),
-            "providers": {"attention": attention.available(self.runner.device), "engine": ["native"], "precision": ["bf16", "fp16", "fp32"],
+            "providers": {"attention": [name for name in attention.available(self.runner.device)
+                                         if self.attention_installs.get(f"attention_{name}", {}).get("state") not in ("failed", "restart_required")], "engine": ["native"], "precision": ["bf16", "fp16", "fp32"],
                           "weights": ["stored", "int8", "fp8", "mxfp8", "fp8_fast", "fp8_rot", "fp8_rot_fp4", "int8_fp4"]},
             "models": self._models_now(),
             "training": {f: {"title": m["title"], "step": m["step"], "algorithms": m["algorithms"]} for f, m in self.trainer.info()["families"].items()},
@@ -217,6 +219,15 @@ class Server:
         for a in out:
             if a["id"] in self.installing:
                 a["state"], a["installing"] = "pending", True
+        if attention_install.offered(self.runner.device):
+            available = attention.available(self.runner.device)
+            for aid, title in attention_install.TITLES.items():
+                state = self.attention_installs.get(aid, {})
+                status = ("pending" if aid in self.installing else state.get("state") or
+                          ("installed" if aid.removeprefix("attention_") in available else "available"))
+                out.append({"id": aid, "title": title, "kind": "attention", "state": status,
+                            "installing": status == "pending", "failed": state.get("failed"),
+                            "wheel_check": state.get("wheel_check")})
         return out
 
     async def addons_get(self, request):
@@ -234,6 +245,15 @@ class Server:
         on = body.get("enabled") if isinstance(body, dict) else None
         if not isinstance(aid, str) or not isinstance(on, bool):
             return web.json_response({"detail": "Say which add-on, and true or false."}, status=400)
+        if aid in attention_install.TITLES:
+            if not on or not attention_install.offered(self.runner.device):
+                return web.json_response({"detail": "This backend cannot install that attention method."}, status=400)
+            compile_source = body.get("compile_source") is True
+            check = self.attention_installs.get(aid, {}).get("wheel_check")
+            if compile_source and (not check or body.get("wheel_check") != check):
+                return web.json_response({"detail": "Check for a precompiled wheel before requesting a source build."}, status=409)
+            self._install_attention(aid, compile_source)
+            return web.json_response({"addons": await asyncio.to_thread(self.addons_view), "restart_needed": self.addon_restart})
         known = addons._BY_ID.get(aid)
         if known is None or not known["offered"]():
             return web.json_response({"detail": f"This backend does not offer {aid} (the NVIDIA add-ons need an RTX card)."}, status=400)
@@ -262,7 +282,8 @@ class Server:
         refuses new jobs with the same words (a job already running finishes first); a failed install gives the queue back."""
         import time
         from core import addons
-        what = sorted(addons._BY_ID[i]["title"] for i in self.installing if i in addons._BY_ID) or list(self.maint.get("what") or [])
+        titles = {**{a["id"]: a["title"] for a in addons.ADDONS}, **attention_install.TITLES}
+        what = sorted(titles[i] for i in self.installing if i in titles) or list(self.maint.get("what") or [])
         if phase != self.maint["phase"]:
             self.maint["since"] = time.time()
         self.maint.update(phase=phase, detail=detail, error=error, what=what if phase != "idle" else [])
@@ -288,6 +309,53 @@ class Server:
             self.maint.update(detail=text[:200])
         if note.feed(text, time.time()):
             self.maint.update(current=title, progress=note.snapshot())
+
+    def _install_attention(self, aid: str, allow_source: bool) -> None:
+        import importlib
+        import logging
+        import threading
+
+        name = aid.removeprefix("attention_")
+        previous = self.attention_installs.get(aid, {}).get("state")
+        if aid in self.installing or (previous != "failed" and name in attention.available(self.runner.device)):
+            return
+        if not self.installing:
+            self.maint["errors"] = []
+        self.installing.add(aid)
+        self.attention_installs.pop(aid, None)
+        self._maintenance("installing", "Checking for a precompiled attention wheel.")
+        title = attention_install.TITLES[aid]
+        logger = logging.getLogger(__name__)
+
+        def work():
+            note = PipNote()
+
+            def line(text):
+                if not text.startswith("Progress "):
+                    logger.info("%s: %s", title, text)
+                self._pip_line(title, note, text)
+
+            try:
+                with self._pip_lock:
+                    status = attention_install.install(name, allow_source, line)
+                    importlib.invalidate_caches()
+                self.attention_installs[aid] = {"state": status}
+                if status == "source_required":
+                    self.attention_installs[aid]["wheel_check"] = secrets.token_urlsafe()
+                if status == "installed":
+                    self.attention_installs[aid]["state"] = "restart_required"
+                    self.addon_restart = True
+            except Exception as exc:  # noqa: BLE001 -- show pip and lookup failures in the Model panel
+                logger.warning("%s install failed: %s", title, exc)
+                self.attention_installs[aid] = {"state": "failed", "failed": str(exc)}
+                self.maint.setdefault("errors", []).append(f"{title} could not be installed.")
+            finally:
+                self.installing.discard(aid)
+                if not self.installing:
+                    errors = self.maint.get("errors") or []
+                    self._maintenance("failed" if errors else "idle", error="\n".join(errors))
+
+        threading.Thread(target=work, daemon=True, name=f"funui-{aid}").start()
 
     def _install_addon(self, aid: str) -> None:
         import importlib

@@ -5,7 +5,7 @@ import { RESTART_HINT } from "../addons/index.js";
 import { chooser, settingRow, whenSatisfied } from "./field.js";
 
 // Which kind of module comes first: what changes the picture most, then what supports it.
-const ORDER = [["sampling", "Sampling"], ["guidance", "Guidance"], ["continuity", "Continuity"], ["conditioning", "Conditioning"], ["post", "Post"], ["system", "System"], ["", "Other"]];
+const ORDER = [["model", "Model"], ["sampling", "Sampling"], ["guidance", "Guidance"], ["continuity", "Continuity"], ["conditioning", "Conditioning"], ["post", "Post"], ["system", "System"], ["", "Other"]];
 
 // The settings a person edits here: the app writes the others itself, and Project settings holds the project's own.
 const shownSetting = (spec) => spec.home !== "project" && spec.home !== "app";
@@ -13,7 +13,8 @@ const shownSetting = (spec) => spec.home !== "project" && spec.home !== "app";
 export const moduleRows = (app, edit, slotOf = () => null) => {
   const ps = app.pipeline;
   let addons = [];
-  const loadAddons = () => !app.api.addons ? Promise.resolve() : app.api.addons().then((a) => { addons = a; }).catch(() => {});
+  const loadAddons = (fresh = false) => !app.api.addons ? Promise.resolve() : app.api.addons(fresh).then((a) => { addons = a; }).catch(() => {});
+  const attention = () => addons.filter((a) => a.kind === "attention");
   const remember = (id, on) => { const now = app.project.pref("addons", []) || [], next = on ? [...new Set([...now, id])] : now.filter((i) => i !== id); app.project.setPref("addons", next); };
   const name = (m) => m.title || m.id;
 
@@ -37,7 +38,7 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
       return { kind: "module", id: m.id, m, title: name(m), category: m.category || "", family: m.family || "", state: held ? "failed" : missing ? (addon.installing === true ? "installing" : "available") : off ? "off" : idle ? "idle" : "on", held, addon: missing ? addon : null };
     });
     const ids = new Set(list.map((e) => e.id));
-    for (const a of addons) if (!ids.has(a.id)) list.push({ kind: "addon", id: a.id, a, title: a.title, category: a.category || "", state: a.state === "installed" ? "on" : a.state === "pending" ? "installing" : a.state === "disabled" ? "off" : "available" });
+    for (const a of addons) if (a.kind !== "attention" && !ids.has(a.id)) list.push({ kind: "addon", id: a.id, a, title: a.title, category: a.category || "", state: a.state === "installed" ? "on" : a.state === "pending" ? "installing" : a.state === "disabled" ? "off" : "available" });
     return list;
   }
   // Enabled modules say whether they really take part (On) or sit idle (Off); switched-off ones are tagged Disabled and sink to the end.
@@ -123,7 +124,7 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
 
   /** One row per kind of module (Sampling, Guidance, ...). Each opens its own page with that kind's modules, so this page stays short. */
   function groups(redraw) {
-    const list = parts(redraw);
+    const list = parts(redraw).filter((p) => p.key !== "model");
     if (!list.length) return [];
     return [c.inset.group({ label: "Features", rows: list.map((p) => {
       const on = p.members.filter((e) => e.state === "on").length, failed = p.members.some((e) => e.state === "failed");
@@ -158,5 +159,6 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
     if (!key) return;
     setTimeout(() => app.dom.showSetting(`${moduleId}.${key}`), 60);
   };
-  return { load: loadAddons, groups, master, ids, find, open, waiting: () => addons.filter((a) => a.state === "pending") };
+  const modelRows = (redraw) => parts(redraw).find((p) => p.key === "model")?.rows || [];
+  return { load: loadAddons, attention, modelRows, groups, master, ids, find, open, waiting: () => addons.filter((a) => a.state === "pending") };
 };
