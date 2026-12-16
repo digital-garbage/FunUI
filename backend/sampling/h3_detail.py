@@ -30,9 +30,18 @@ class Detail:
         # Only reinforce components with matching polarity and similar magnitude.
         common = torch.minimum(old.abs(), detail.abs())
         agreement = (1 - (detail - old).abs() / (common + 1e-6)).clamp_min(0)
-        self.weight = 0.15 * agreement
-        delta = 0.08 * agreement * common * detail.sign()
-        return rebuild((video.float() + delta).to(video.dtype))
+        # Agreement alone also rewards flat patches and isolated spots. Only
+        # adjust transitions with headroom on both sides in this frame.
+        x = video.float()
+        flat = x.flatten(0, 2).unsqueeze(1)
+        high = F.max_pool2d(flat, 3, 1, 1).reshape_as(x)
+        low = -F.max_pool2d(-flat, 3, 1, 1).reshape_as(x)
+        room = torch.minimum(high - x, x - low)
+        # Fade noise reuse on smooth ramps, where residuals are near zero.
+        support = (8 * torch.minimum(common, room) / (high - low + 1e-6)).clamp_max(1)
+        self.weight = 0.05 * agreement * support
+        delta = 0.03 * agreement * torch.minimum(common, room) * detail.sign()
+        return rebuild((x + delta).to(video.dtype))
 
     def refresh(self, fresh):
         video, rebuild = self.split(fresh)

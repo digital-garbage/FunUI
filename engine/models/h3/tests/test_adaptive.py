@@ -102,7 +102,8 @@ def test_detail_only_refines_stable_video_on_full_grid(small, full):
     assert torch.equal(plan["first"], base[:small+1])
     assert 0 < plan["second"][-2] < base[-2]
     video = torch.zeros(1, 2, 3, 5, 7)
-    video[..., 3:] = 1
+    video[..., 3] = 0.25  # soft transition with room to refine
+    video[..., 4:] = 1
     start, shapes = pack_latents([video, torch.ones(1, 3, 2, 4)])
     def split(x):
         v, a = unpack_latents(x, shapes)
@@ -136,3 +137,18 @@ def test_detail_rejects_unstable_edges():
     detail.refresh(x)
     assert torch.equal(detail.predict(-x), -x)
     assert torch.equal(detail.refresh(-x), -x)
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float16, torch.bfloat16])
+def test_detail_preserves_flat_ramps_spots_and_hard_edges(dtype):
+    from backend.sampling.h3_detail import Detail
+    x = torch.zeros(1, 1, 5, 9, 9, dtype=dtype)
+    x[:, :, 1, 4, 4] = 1
+    x[:, :, 2, 4, 4] = -1
+    x[:, :, 3, :, 4:] = 1
+    x[:, :, 4] = torch.arange(9) / 8
+    d = Detail(lambda v: (v, lambda y: y))
+    d.predict(x)
+    d.refresh(torch.ones_like(x))
+    assert torch.equal(d.predict(x), x)
+    assert torch.equal(d.refresh(torch.zeros_like(x)), torch.zeros_like(x))
