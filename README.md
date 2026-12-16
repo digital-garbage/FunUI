@@ -41,7 +41,7 @@ curl -fsSL https://raw.githubusercontent.com/digital-garbage/FunUI/stable/instal
 Paste the line into a terminal (Terminal on macOS, any terminal on Linux) and press Enter. When it finishes:
 
 - **Full bundle or UI only:** open a new terminal, type `funui` and press Enter. FunUI opens in your browser. (`~/FunUI/funui.sh` does the same.)
-- **Backend only:** it is already running when the installer ends. After a reboot, type `funui-backend` in a terminal. Then, on your own computer, open FunUI and connect in **Settings > Backend** with that machine's ssh address.
+- **Backend only:** start it in a terminal with `funui-backend`; its logs stay visible and Ctrl+C stops it. To start it when installation finishes, add `--run-after-installation` to the install command. Then, on your own computer, open FunUI and connect in **Settings > Backend** with that machine's ssh address.
 - **Everything on one remote machine, no SSH:** run `funui-backend --host 0.0.0.0` there and open the link it prints (`http://<its address>:8190/fun/?key=...`) in your browser. On a rental behind a gateway the printed address can be a private one: start with `--address <public name>` to print an `https://<public name>/fun/?key=...` link instead (for a tunnel or gateway that serves it). Anyone who can reach that port and has the key can use it, so open the port only to yourself.
 - **Faster downloads from a rental:** on a rental that forwards a port to you, start the backend with `funui-backend --direct` (it then listens on every network interface, protected by the key and the encryption) and results come straight over the internet, encrypted, beside the SSH connection. It is off unless you ask, and SSH carries everything if the port does not answer.
 
