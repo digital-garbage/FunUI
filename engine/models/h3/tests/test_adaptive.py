@@ -50,16 +50,18 @@ def test_consistency_on_both_streams_with_independent_stage_noise(dtype):
 
 @pytest.mark.parametrize("small,full", [(5, 3), (3, 2)])
 @pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16])
-def test_native_two_stage_sampling_has_one_evaluation_per_step_and_resets_history(small, full, dtype):
+@pytest.mark.parametrize("sampler,schedule", [("h3_adaptive", "h3_balanced"), ("h3_detail", "h3_refine")])
+def test_native_two_stage_sampling_has_one_evaluation_per_step_and_resets_history(small, full, dtype, sampler, schedule):
     model = tiny_h3(blocks=2)
     model.denoiser.to(dtype)
     model.denoiser.dtype = dtype
     cond = H3Conditioning(torch.randn(1, 4, 48, generator=torch.Generator().manual_seed(1)).to(dtype), torch.ones(4, dtype=torch.long))
     shapes = [torch.Size([1, 8, 3, 8, 12]), torch.Size([1, 6, 2, 5])]
     stages = Stages({"steps": small, "refine_steps": full, "size": .5}, lambda _: None)
-    stages.values["base_schedule"] = "h3_balanced"
+    stages.values["base_schedule"] = schedule
+    grid = schedules.SCHEDULES[schedule]
     # Deliberately different main step count. The two-stage grid must use the actual budget.
-    base = schedules.h3_balanced(model.sampling, 20)
+    base = grid(model.sampling, 20)
 
     def run():
         hooks = RunHooks()
@@ -70,16 +72,67 @@ def test_native_two_stage_sampling_has_one_evaluation_per_step_and_resets_histor
             return raw[-1]
         def after(i, x, clean):
             steps.append(i)
-            assert torch.equal(clean, raw[-1])
+            if sampler == "h3_adaptive" or i <= small:
+                assert torch.equal(clean, raw[-1])
         hooks.add("model_call", observe)
         hooks.add("step_after", after)
-        out = model.denoise(cond, shapes, 3, base, steppers.STEPPERS["h3_adaptive"], hooks.stepper(), torch.device("cpu"),
+        out = model.denoise(cond, shapes, 3, base, steppers.STEPPERS[sampler], hooks.stepper(), torch.device("cpu"),
                             wrap=hooks.wrap, state=hooks.state, run_hooks=hooks, stages=stages, note=lambda _: None)
         assert len(calls) == small + full and steps == list(range(small + full))
-        assert torch.allclose(torch.tensor(calls[:small]), schedules.h3_balanced(model.sampling, small + full)[:small])
-        assert torch.allclose(torch.tensor(calls[small:]), schedules.h3_balanced(model.sampling, full, calls[small])[:-1])
+        assert torch.allclose(torch.tensor(calls[:small]), grid(model.sampling, small + full)[:small])
+        if schedule == "h3_balanced":
+            assert torch.allclose(torch.tensor(calls[small:]), schedules.h3_balanced(model.sampling, full, calls[small])[:-1])
+        else:
+            assert torch.allclose(torch.tensor(calls[small+1:]), grid(model.sampling, small + full)[small+1:-1])
         for stream, shape in zip(out, shapes):
             assert stream.shape == shape and torch.isfinite(stream).all()
         return out
 
     assert all(torch.equal(a, b) for a, b in zip(run(), run()))
+
+
+@pytest.mark.parametrize("small,full", [(3, 2), (5, 3)])
+def test_detail_only_refines_stable_video_on_full_grid(small, full):
+    from engine.models.h3.sampling import pack_latents, unpack_latents
+    ms = ModelSamplingAV()
+    st = Stages({"steps": small, "refine_steps": full}, lambda _: None)
+    st.values["base_schedule"] = "h3_refine"
+    plan = st.plan(schedules.h3_refine(ms, 20), 40, 40, ms)
+    base = schedules.linear_quadratic(ms, small + full)
+    assert torch.equal(plan["first"], base[:small+1])
+    assert 0 < plan["second"][-2] < base[-2]
+    video = torch.zeros(1, 2, 3, 5, 7)
+    video[..., 3:] = 1
+    start, shapes = pack_latents([video, torch.ones(1, 3, 2, 4)])
+    def split(x):
+        v, a = unpack_latents(x, shapes)
+        return v, lambda y: pack_latents([y, a])[0]
+    def run(fn, stage, grid):
+        calls = []
+        def predict(x, sigma):
+            calls.append(x.clone())
+            return start.clone()
+        out = fn(predict, start, grid, {"sampling": ms, "stage": stage, "video_of": split})
+        assert len(calls) == len(grid)-1
+        return [unpack_latents(x, shapes) for x in calls + [out]]
+    for offset, grid in [(0, plan["first"]), (small, plan["second"])]:
+        stage = (offset, small+full, bool(offset))
+        ref = run(steppers.h3_adaptive, stage, grid)
+        got = run(steppers.h3_detail, stage, grid)
+        for (_, a), (_, b) in zip(ref, got):
+            assert torch.equal(a, b)
+        if offset:
+            assert not torch.equal(ref[-1][0], got[-1][0])
+            assert torch.equal(got[-1][0][..., :2], video[..., :2])
+        else:
+            assert all(torch.equal(a, b) for (a, _), (b, _) in zip(ref, got))
+
+
+def test_detail_rejects_unstable_edges():
+    from backend.sampling.h3_detail import Detail
+    detail = Detail(lambda v: (v, lambda y: y))
+    x = torch.randn(1, 2, 3, 5, 7)
+    detail.predict(x)
+    detail.refresh(x)
+    assert torch.equal(detail.predict(-x), -x)
+    assert torch.equal(detail.refresh(-x), -x)

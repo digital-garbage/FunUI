@@ -49,6 +49,14 @@ class Stages:
 
         follows = bool(self.values.get("few_step"))
         balanced = not follows and sampling is not None and self.values.get("base_schedule") == "h3_balanced"
+        refine_grid = not follows and sampling is not None and self.values.get("base_schedule") == "h3_refine"
+        def grid_for(n):
+            if balanced:
+                return schedules.h3_balanced(sampling, n)
+            if refine_grid:
+                return schedules.h3_refine(sampling, n)
+            return R.whole_range(sigmas, n)
+
         if follows:
             # Few-step brought its own few steps: they are split between the stages in the ratio set here, not stretched to this module's own counts.
             total = len(sigmas) - 1
@@ -58,7 +66,7 @@ class Stages:
         elif self.refine:
             # Keep the split tied to the module's requested counts, regardless of the incoming scheduler's length.
             count = self.steps + self.refine
-            sigmas = schedules.h3_balanced(sampling, count) if balanced else R.whole_range(sigmas, count)
+            sigmas = grid_for(count)
         total = len(sigmas) - 1
         if not follows:
             cut = max(1, total - self.refine) if self.refine and self.finish else self.steps
@@ -70,7 +78,7 @@ class Stages:
         clean_handoff = self.finish and self.refine and not follows
         first = sigmas[:cut + 1]
         if clean_handoff:
-            first = schedules.h3_balanced(sampling, self.steps) if balanced else R.whole_range(sigmas, self.steps)
+            first = grid_for(self.steps)
         second = R.backed_up(sigmas, cut, self.back_up, self.start, clean_handoff=clean_handoff)
         if self.start and abs(float(second[0]) - self.start) > 1e-4:
             stop = 0.0 if clean_handoff else float(sigmas[cut])

@@ -93,7 +93,7 @@ def _dflow(order: int, ramp: bool) -> Callable:
     return sample
 
 
-def consistency(denoise, x, sigmas, hooks=None):
+def consistency(denoise, x, sigmas, hooks=None, *, detail=None):
     """Few-step consistency sampling: each step takes the clean guess, then noises it back to the next level with fresh noise
     (from a seeded generator, moved to x's device and dtype). The model's own noise scaling is needed, so a model whose run does not
     hand it over cannot use this sampler. Idea: consistency models (Song et al., arXiv 2303.01469); the four-level use follows SparkStreamer."""
@@ -107,6 +107,8 @@ def consistency(denoise, x, sigmas, hooks=None):
             changed = hook(i, sigmas[i], x)
             x = changed if changed is not None else x
         d0 = denoise(x, sigmas[i] * s_in)
+        if detail is not None:
+            d0 = detail.predict(d0)
         for hook in (hooks or {}).get("step_after") or []:
             hook(i, x, d0)
         nxt = sigmas[i + 1]
@@ -114,11 +116,22 @@ def consistency(denoise, x, sigmas, hooks=None):
             x = d0
         else:
             noise = torch.randn(x.shape, generator=gen, dtype=torch.float32).to(device=x.device, dtype=x.dtype)
+            if detail is not None:
+                noise = detail.refresh(noise)
             x = ms.noise_scaling(nxt.reshape(1).to(x.device), noise, d0)
     return x
 
 
-def h3_adaptive(denoise, x, sigmas, hooks=None):
+def h3_detail(denoise, x, sigmas, hooks=None):
+    from .h3_detail import Detail
+    split = (hooks or {}).get("video_of")
+    stage = (hooks or {}).get("stage")
+    # Leave composition alone on the smaller grid.
+    detail = Detail(split) if split and (not stage or stage[2]) else None
+    return h3_adaptive(denoise, x, sigmas, hooks, detail=detail)
+
+
+def h3_adaptive(denoise, x, sigmas, hooks=None, *, detail=None):
     """Run Consistency with independent noise streams across H3 resolutions."""
 
     # Each resolution starts a new loop. Restarting the same generator would
@@ -129,10 +142,10 @@ def h3_adaptive(denoise, x, sigmas, hooks=None):
     if offset:
         seed = int(hooks.get("seed") or 0)
         hooks = {**hooks, "seed": (seed + offset * 0x9E3779B9) % (1 << 63)}
-    return consistency(denoise, x, sigmas, hooks)
+    return consistency(denoise, x, sigmas, hooks, detail=detail)
 
 
-STEPPERS: Dict[str, Callable] = {"h3_adaptive": h3_adaptive, "consistency": consistency, "euler": euler, "dpmpp_2m": dpmpp_2m,
+STEPPERS: Dict[str, Callable] = {"h3_detail": h3_detail, "h3_adaptive": h3_adaptive, "consistency": consistency, "euler": euler, "dpmpp_2m": dpmpp_2m,
                                  "dflow_ord1": _dflow(1, False), "dflow_ord2": _dflow(2, False), "dflow_ord2_ab2": _dflow(2, True)}
 
 

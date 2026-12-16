@@ -135,6 +135,15 @@ def linear_quadratic(ms, steps: int, threshold_noise: float = 0.025, linear_step
     return torch.FloatTensor(schedule) * float(ms.sigma_max)
 
 
+def h3_refine(ms, steps: int) -> torch.Tensor:
+    """Keep linear_quadratic composition and lower the last evaluation's noise slightly."""
+    grid = linear_quadratic(ms, steps)
+    if steps >= 3:
+        # Move at most a quarter of the preceding interval, capped at 10%.
+        grid[-2] -= min(0.1 * grid[-2], 0.25 * (grid[-3] - grid[-2]))
+    return grid
+
+
 def kl_optimal(ms, steps: int) -> torch.Tensor:
     """Evenly spaced in arctan sigma (AUTOMATIC1111 PR 15608)."""
     lo, hi = float(ms.sigma_min), float(ms.sigma_max)
@@ -146,5 +155,5 @@ def kl_optimal(ms, steps: int) -> torch.Tensor:
     return sigmas
 
 
-SCHEDULES.update({"sgm_uniform": sgm_uniform, "exponential": exponential, "ddim_uniform": ddim_uniform, "beta": beta, "beta57": beta57, "h3_balanced": h3_balanced,
+SCHEDULES.update({"sgm_uniform": sgm_uniform, "exponential": exponential, "ddim_uniform": ddim_uniform, "beta": beta, "beta57": beta57, "h3_balanced": h3_balanced, "h3_refine": h3_refine,
                   "linear_quadratic": linear_quadratic, "kl_optimal": kl_optimal})

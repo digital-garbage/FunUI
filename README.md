@@ -107,6 +107,8 @@ Try `h3_adaptive` with `linear_quadratic`. In **Two stages**, use 5 small steps 
 
 The revised `h3_adaptive` uses Consistency for both video and audio. It matches `consistency` at the first resolution and uses a separate deterministic noise sequence after resizing. Existing presets using this sampler will produce different results. The optional `h3_balanced` schedule divides progress between unshifted time and the average of the video and audio noise levels, then recalculates the remaining steps after spectral resizing. Quality across checkpoints still needs full-model testing.
 
+For experimental video detail, choose `h3_detail` and `h3_refine` with the same stage settings. The sampler leaves the small stage alone. At full resolution it compares local contrast across successive clean predictions within each frame. Where they agree it adds up to 8% of the shared contrast and reuses up to 15% of the previous video noise amplitude on intermediate updates. Two-step refinement only applies the contrast adjustment. Audio follows the same Consistency update. The scheduler keeps the linear-quadratic grid except for a slightly lower final nonzero noise level shared by both streams.
+
 The full-size menus also accept independent overrides. `beta57` uses the [RES4LYF](https://github.com/ClownsharkBatwing/RES4LYF/blob/main/__init__.py) beta preset with parameters 0.5 and 0.7.
 
 ### Picker wheel
