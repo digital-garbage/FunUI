@@ -63,3 +63,26 @@ test("a failed module is reported and a successful file download still offers a 
   assert.equal(app.backendSetupRunning, false);
   stop();
 });
+
+test("an unfinished Veda download holds the selected backend update", async () => {
+  let model = "absent", updates = 0;
+  const app = {
+    api: {
+      backend: async () => ({ phase: "connected" }), addons: async () => [],
+      gitBackend: async () => ({ behind: true }), gitBackendSwitch: async () => { updates++; return { restarting: true }; },
+      vedaState: async () => ({ models: [{ id: "r2va", title: "R2VA", size: 100, state: model }], license: { name: "test licence", url: "https://example.com" } }),
+      vedaDownload: async () => { model = "downloading"; }, health: async () => ({ maintenance: { phase: "idle" } }),
+    },
+    pipeline: { ensureLoaded: async () => {}, currentValues: () => ({ sla: { enabled: true, method: "veda" } }) },
+    project: { pref: () => [] }, dom: { openTab: () => {} }, installs: {}, maintenance: { restart: async () => {} },
+  };
+  const stop = backendSetupNotice(app);
+  await tick(); click("Check backend…"); await tick(); click("Apply selected"); await tick();
+  assert.equal(updates, 0);
+  assert.equal(app.backendSetupRunning, true);
+  model = "ready";
+  await new Promise((r) => setTimeout(r, 1600));
+  assert.equal(updates, 1);
+  assert.equal(app.backendSetupRunning, false);
+  stop();
+});
