@@ -358,6 +358,17 @@ test("a module that lives on this computer (the Taste key) is listed with its se
   page.node.remove(); document.body.replaceChildren();
 });
 
+test("Continuity settings that live in Project do not leave an empty Models & Pipeline section", async () => {
+  const { moduleRows } = await import("./modulelist.js");
+  const continuity = { id: "continuity", title: "Continuity", category: "continuity", settings: {
+    carry: { home: "project" }, tail_video: { home: "project" }, tail_audio: { home: "project" },
+  } };
+  const ps = { modulesById: () => ({ continuity }), control: () => ({}), usefulness: () => () => true, currentValues: () => ({}) };
+  const rows = moduleRows({ pipeline: ps, api: {} }, () => {});
+  assert.deepEqual(rows.groups(), []);
+  assert.deepEqual(rows.find("continuity"), []);
+});
+
 test("a module whose own enabled setting is off is enabled but inactive (Off); only its switch or Disable all makes it Disabled", async () => {
   const mods = { a: { id: "a", title: "Alpha", category: "sampling", settings: { enabled: { type: "bool", default: false } } },
     b: { id: "b", title: "Beta", category: "sampling", settings: { enabled: { type: "bool", default: true } } },
@@ -475,7 +486,7 @@ test("a module that has a switch of its own reads On or Off by that switch, not 
   for (const [enabled, word] of [[true, /On$/], [false, /Off$/]]) {
     const slots = [{ id: "m", node: "FunUIDiffusionModelLoader", group: "Loaders", inputs: { model_name: "h3.safetensors" } },
       { id: "compile", node: "FunUICompile", group: "Loaders", station: true, module: "compile_model", inputs: { enabled } }];
-    const mod = { id: "compile_model", title: "Compile the model", category: "system", settings: { enabled: {} } };
+    const mod = { id: "compile_model", title: "Compile the model", category: "model", settings: { enabled: {} } };
     const ps = { slots: () => slots, snapshot: () => ({ slots }), ensureLoaded: async () => {}, subscribe: () => () => {}, restore: async () => ({ refused: [] }),
       loading: () => false, loadError: () => null, saveNotes: () => [], incomplete: () => [], refused: () => [], queueable: () => true, removedIds: () => [], offered: () => [],
       modulesById: () => ({ compile_model: mod }), control: () => ({ compile_model: { controllable: true } }), usefulness: () => () => true, isOff: () => false, allOff: () => false,
@@ -485,9 +496,9 @@ test("a module that has a switch of its own reads On or Off by that switch, not 
     const page = models({ dom: createDom(), pipeline: ps, api: { describeNodes: async () => ({ nodes }) } })();
     document.body.append(page.node);
     await new Promise((r) => setTimeout(r, 5));
-    await openKind("System");
     const row = [...document.body.querySelectorAll(".cx-link")].find((b) => /Compile the model/.test(b.textContent));
     assert.ok(row, "the module has its row");
+    assert.match(document.body.textContent, /Model/);
     assert.doesNotMatch(row.textContent, /nothing picked/);
     assert.match(row.textContent, word);
     document.body.replaceChildren();

@@ -5,7 +5,7 @@ import { RESTART_HINT } from "../addons/index.js";
 import { chooser, settingRow, whenSatisfied } from "./field.js";
 
 // Which kind of module comes first: what changes the picture most, then what supports it.
-const ORDER = [["model", "Model"], ["sampling", "Sampling"], ["guidance", "Guidance"], ["continuity", "Continuity"], ["conditioning", "Conditioning"], ["post", "Post"], ["system", "System"], ["", "Other"]];
+const ORDER = [["model", "Model"], ["sampling", "Sampling"], ["guidance", "Guidance"], ["conditioning", "Conditioning"], ["post", "Post"], ["system", "System"], ["", "Other"]];
 
 // The settings a person edits here: the app writes the others itself, and Project settings holds the project's own.
 const shownSetting = (spec) => spec.home !== "project" && spec.home !== "app";
@@ -19,7 +19,7 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
   const name = (m) => m.title || m.id;
 
   // A module that lives on this computer (the Taste key) has settings but no switch and nothing for the backend to run: it is always listed.
-  const localOnly = (m, control) => !control[m.id] && Object.keys(m.settings || {}).length > 0;
+  const localOnly = (m, control) => !control[m.id] && Object.values(m.settings || {}).some(shownSetting);
 
   /** Every module this machine knows: those in the pipeline, then add-ons that can be installed or are switched off. */
   function entries() {
