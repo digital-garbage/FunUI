@@ -186,7 +186,7 @@ I express my deepest gratitude to everyone who inspired FunUI, helped with its d
 - Daniel Bolya and Judy Hoffman ([ToMe](https://arxiv.org/abs/2210.09461), [ToMeSD](https://arxiv.org/abs/2303.17604), MIT) and Ethan Smith et al. ([ToDo](https://arxiv.org/abs/2402.13573)) - the idea behind Token merging: similar tokens share one pass through the big layers; FunUI's version is its own code.
 - Sulphur AI ([SulphurAI/Sulphur-3](https://huggingface.co/SulphurAI/Sulphur-3)) - the H3 corrector setting: its trained corrector files and its ComfyUI nodes (network, residual cap) are the model for FunUI's own version, which reads the same files;
 - The Turbo sampler (stochastic flow step, polish step) rests on consistency models (Song, Dhariwal, Chen, Sutskever; arXiv 2303.01469), latent consistency models (Luo, Tan, Huang, Li, Zhao; arXiv 2310.04378) and the ancestral noise injection of k-diffusion by Katherine Crowson; its second-order late steps reuse Distilled Flow;
-- [comfy-kitchen](https://github.com/Comfy-Org/comfy-kitchen) (Apache-2.0) - the int8 rotated weight format (Hadamard rotation per group of 256) that the native backend reads;
+- [comfy-kitchen](https://github.com/Comfy-Org/comfy-kitchen) (Apache-2.0) - the int8 rotated weight format (Hadamard rotation per group of 256) and optional INT8 attention used by the native backend;
 - Qwen team (Alibaba, Apache-2.0) - the Qwen tokenizer vocabulary and merge files used by the H3 text encoder;
 
 Without all of you, this project would've been impossible.

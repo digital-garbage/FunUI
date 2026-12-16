@@ -30,9 +30,16 @@ def supports_optional(device: torch.device) -> bool:
 
 def available(device: torch.device) -> list:
     """The attention providers this machine can run, PyTorch's first."""
+    choices = [SDPA]
+    try:
+        import comfy_kitchen
+        if callable(getattr(comfy_kitchen, "int8_attention", None)) and comfy_kitchen.int8_attention_is_available(device):
+            choices.append("comfy_kitchen")
+    except (ImportError, AttributeError, RuntimeError, OSError):
+        pass
     if not supports_optional(device):
-        return [SDPA]
-    return [SDPA, *(name for name, (module, _) in IMPORTS.items() if _present(module))]
+        return choices
+    return [*choices, *(name for name, (module, _) in IMPORTS.items() if _present(module))]
 
 
 def sdpa(q, k, v, info=None):
@@ -77,10 +84,16 @@ def _flash_call(q, k, v):
     return flash_attn_func(q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2)).transpose(1, 2)
 
 
+def _kitchen_call(q, k, v):
+    import comfy_kitchen
+    return comfy_kitchen.int8_attention(q, k, v)
+
+
 _sage, _flash = _guarded("sage", _sage_call), _guarded("flash", _flash_call)
+_kitchen = _guarded("comfy_kitchen", _kitchen_call)
 
 
-FUNCTIONS = {SDPA: sdpa, "sage": _sage, "flash": _flash}
+FUNCTIONS = {SDPA: sdpa, "sage": _sage, "flash": _flash, "comfy_kitchen": _kitchen}
 
 
 def function(name: str):

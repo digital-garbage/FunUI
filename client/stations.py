@@ -306,7 +306,7 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
             widgets.append(combo("weights", weight_choices(family, caps), required=False,
                                  tooltip="How the model's big layers are stored while it runs. stored keeps the file exactly. int8 and fp8 use about half the memory. The mx and fp4 choices are faster still on a Blackwell card and a little less exact."))
         widgets.append(combo("attention", provider_choices("attention", caps) or ["sdpa"], required=False, default="sdpa",
-                             labels={"sdpa": "PyTorch SDPA (automatic)", "sage": "SageAttention", "flash": "FlashAttention"},
+                             labels={"sdpa": "PyTorch SDPA (automatic)", "sage": "SageAttention", "flash": "FlashAttention", "comfy_kitchen": "Comfy Kitchen INT8"},
                              tooltip="How the denoiser computes dense attention. Unsupported calls use PyTorch SDPA."))
         if model is not None and len(provider_choices("precision", caps)) > 1:
             widgets.append(combo("precision", provider_choices("precision", caps), required=False,

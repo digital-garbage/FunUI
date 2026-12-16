@@ -18,6 +18,30 @@ def test_pytorchs_attention_is_the_only_one_without_a_card_or_the_packages():
     assert attention.function("nope") is attention.sdpa and attention.function("") is attention.sdpa
 
 
+def test_comfy_kitchen_attention_availability_layout_and_fallback(monkeypatch):
+    calls = []
+    pkg = types.ModuleType("comfy_kitchen")
+    pkg.int8_attention_is_available = lambda device: device.type == "cuda"
+    pkg.int8_attention = lambda q, k, v: calls.append((q.shape, k.shape, v.shape)) or q
+    monkeypatch.setitem(sys.modules, "comfy_kitchen", pkg)
+    monkeypatch.setattr(attention, "supports_optional", lambda device: False)
+    assert attention.available(torch.device("cuda")) == ["sdpa", "comfy_kitchen"]
+    assert attention.available(torch.device("cpu")) == ["sdpa"]
+    q, k, v = qkv(torch.bfloat16)
+    monkeypatch.setattr(torch.Tensor, "is_cuda", property(lambda self: True))
+    assert attention.function("comfy_kitchen")(q, k, v) is q
+    assert calls == [(q.shape, k.shape, v.shape)]
+    monkeypatch.setattr(attention, "sdpa", lambda *args: "fallback")
+    monkeypatch.setattr(pkg, "int8_attention", lambda *args: (_ for _ in ()).throw(RuntimeError("kernel failed")))
+    attention._failed.discard("comfy_kitchen")
+    try:
+        assert attention.function("comfy_kitchen")(q, k, v) == "fallback"
+        assert "comfy_kitchen" in attention._failed
+    finally:
+        attention._failed.discard("comfy_kitchen")
+        attention.WHY.pop("comfy_kitchen", None)
+
+
 def test_a_provider_that_is_installed_is_offered_on_a_card_and_takes_half_precision_calls(monkeypatch):
     seen = []
     pkg = types.ModuleType("sageattention")
