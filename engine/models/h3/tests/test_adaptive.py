@@ -152,3 +152,35 @@ def test_detail_preserves_flat_ramps_spots_and_hard_edges(dtype):
     d.refresh(torch.ones_like(x))
     assert torch.equal(d.predict(x), x)
     assert torch.equal(d.refresh(torch.zeros_like(x)), torch.zeros_like(x))
+
+
+@pytest.mark.parametrize("axis", [-1, -2])
+def test_detail_recovers_displaced_edges_without_trails_or_noise_reuse(axis):
+    from backend.sampling.h3_detail import Detail
+    x = torch.zeros(1, 2, 4, 9, 13)
+    for frame in range(4):
+        x[:, :, frame, :, 4+frame] = .25
+        x[:, :, frame, :, 5+frame:] = 1
+    if axis == -2:
+        x = x.transpose(-1, -2)
+    old = x.roll(1, axis)
+    d = Detail(lambda v: (v, lambda y: y))
+    d.predict(old)
+    out = d.predict(x)
+    transition = x == .25
+    assert torch.all(out[transition] < x[transition])
+    assert torch.equal(out[~transition], x[~transition])
+    # Single-frame runs exercise the original same-position rule.
+    for t in range(x.shape[2]):
+        ref = Detail(lambda v: (v, lambda y: y))
+        ref.predict(old[:, :, t:t+1])
+        baseline = ref.predict(x[:, :, t:t+1])
+        assert torch.equal(d.weight[:, :, t:t+1], ref.weight)
+        assert (out[:, :, t:t+1] - baseline).abs().max() > .003
+    # Identical frames with a shifted prediction alone do not imply motion.
+    frozen = x[:, :, :1].expand_as(x)
+    d.predict(frozen.roll(1, axis))
+    ref = Detail(lambda v: (v, lambda y: y))
+    ref.predict(frozen[:, :, :1].roll(1, axis))
+    expected = ref.predict(frozen[:, :, :1]).expand_as(frozen)
+    assert torch.equal(d.predict(frozen), expected)
