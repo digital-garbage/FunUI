@@ -80,7 +80,7 @@ def test_native_two_stage_sampling_has_one_evaluation_per_step_and_resets_histor
             return raw[-1]
         def after(i, x, clean):
             steps.append(i)
-            if i in (0, small):
+            if i in (0, small - 1, small, small + full - 1):
                 assert torch.equal(clean, raw[-1])
         hooks.add("model_call", observe)
         hooks.add("step_after", after)
@@ -94,3 +94,13 @@ def test_native_two_stage_sampling_has_one_evaluation_per_step_and_resets_histor
         return out
 
     assert all(torch.equal(a, b) for a, b in zip(run(), run()))
+
+
+def test_local_edge_reversal_is_protected_even_in_a_large_steady_field():
+    from backend.sampling.h3_adaptive import _predict
+    previous = torch.ones(1, 1, 2048)
+    v = previous.clone()
+    v[..., :3] = torch.tensor([-0.5, 0., 0.1])
+    predicted, _ = _predict(v, previous, None, torch.tensor(2.), None)
+    assert torch.equal(predicted[..., :2], v[..., :2])
+    assert 0.09 - 1e-6 <= predicted[..., 2].item() < 0.1

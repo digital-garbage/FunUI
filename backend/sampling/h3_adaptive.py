@@ -1,6 +1,6 @@
 """H3 Adaptive: a limited, variable-step velocity predictor for short rectified flows.
 
-One evaluation per interval. The first interval at each size is Euler. Subsequent
+One evaluation per interval. The first and last intervals at each size are Euler. Interior
 video steps extrapolate the velocity only as far as recent evaluations support.
 The audio stream follows the model's own packed Euler update throughout.
 """
@@ -28,9 +28,13 @@ def _predict(v, previous, last_change, ratio, previous_ratio):
         expected = previous_ratio * last_change
         error = _norm(change - expected)
         trust = (1 - error / (distance + _norm(expected)).clamp_min(1e-8)).clamp(0, 1)
-    # Limit the correction to half the mean speed of the last two evaluations.
-    gain = torch.minimum(0.5 * ratio.clamp(max=2) * trust, 0.25 * speed / distance.clamp_min(1e-8))
-    return v + gain * change, change
+    # A clip-wide norm can hide a reversal at a moving contour. Limit each
+    # component independently and do not extrapolate through a sign change.
+    gain = 0.25 * ratio.clamp(max=2) * trust
+    limit = 0.1 * torch.minimum(v.abs(), previous.abs())
+    correction = (gain * change).clamp(-limit, limit)
+    return v + torch.where(v * previous > 0, correction, 0.), change
+
 
 
 def h3_adaptive(denoise, x, sigmas, hooks=None):
@@ -45,21 +49,21 @@ def h3_adaptive(denoise, x, sigmas, hooks=None):
             if replacement is not None:
                 x = replacement
         clean = denoise(x, sigma * s_in)
-        # Half-precision networks still benefit from float32 differences at closely spaced sigmas.
         s = sigma.float().clamp_min(1e-8)
-        h = s - nxt.float()
-        picture, rebuild = split(clean) if split else (clean, lambda y: y)
-        noisy = split(x)[0] if split else x
-        velocity = (picture.float() - noisy.float()) / s
-        if previous is not None:
-            ratio = h / prev_h.clamp_min(1e-8)
-            predicted, change = _predict(velocity, previous, change, ratio, prev_ratio)
-            # Express the correction as a clean prediction for the step hooks and
-            # for non-spectral hand-offs, which take this prediction instead of x.
-            picture = picture.float() + s * (predicted - velocity)
-            clean = rebuild(picture.to(clean.dtype))
-            prev_ratio = ratio
-        previous, prev_h = velocity, h
+        # Pass the model's own prediction to the resize or decoder. A final
+        # extrapolation has no later evaluation at this size to repair it.
+        if i < len(sigmas) - 2:
+            h = s - nxt.float()
+            picture, rebuild = split(clean) if split else (clean, lambda y: y)
+            noisy = split(x)[0] if split else x
+            velocity = (picture.float() - noisy.float()) / s
+            if previous is not None:
+                ratio = h / prev_h.clamp_min(1e-8)
+                predicted, change = _predict(velocity, previous, change, ratio, prev_ratio)
+                picture = picture.float() + s * (predicted - velocity)
+                clean = rebuild(picture.to(clean.dtype))
+                prev_ratio = ratio
+            previous, prev_h = velocity, h
         for hook in hooks.get("step_after") or ():
             hook(i, x, clean)
         # The stage can stop above zero. Keep the residual noise at that exact level.
