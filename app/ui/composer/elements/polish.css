@@ -27,6 +27,8 @@ body { -webkit-font-smoothing: antialiased; letter-spacing: -.003em; }
 .cx-btn:hover:not(:disabled) { background: var(--hover); border-color: transparent; }
 .cx-btn-primary { background: var(--accent); border-color: transparent; color: var(--on-accent); font-weight: var(--fw-semibold); box-shadow: none; }
 .cx-btn-primary:hover:not(:disabled) { background: var(--accent-solid-hover); border-color: transparent; }
+.cx-btn-good, .cx-settings-row .cx-btn-good { color: var(--good); background: color-mix(in srgb, var(--good) 16%, var(--elev-2)); border-color: transparent; }
+.cx-btn-good:hover:not(:disabled), .cx-settings-row .cx-btn-good:hover:not(:disabled) { background: color-mix(in srgb, var(--good) 26%, var(--elev-2)); }
 .cx-btn-ghost { background: var(--press-rest); border-color: var(--press-edge); }
 .cx-btn-ghost:hover:not(:disabled) { background: var(--hover); border-color: var(--press-edge); }
 .cx-btn.cx-on { background: var(--accent-soft); border-color: transparent; color: var(--accent-text); }

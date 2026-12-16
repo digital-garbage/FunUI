@@ -12,6 +12,7 @@ export const system = (app) => function mount() {
   m.hints().then((h) => rows.forEach((r) => {
     if (!r.hint) return;
     r.button.node.disabled = !h.ok || (r.hint === "rollback" && !h.rollbackOk);
+    if (r.hint === "update") r.button.setTone(h.ok && h.updateAvailable ? "good" : "neutral");
     r.row.setHint(h[r.hint]);
   }));
   return c.inset.group({ rows: rows.map((r) => r.row) });

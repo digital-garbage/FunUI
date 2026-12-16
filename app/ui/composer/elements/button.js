@@ -10,7 +10,7 @@ import { glyphNode } from "../internals/icons.js";
 import { setText } from "../internals/text.js";
 import { roving } from "../internals/focus.js";
 
-const TONES = new Set(["neutral", "primary", "danger", "ghost", "plain", "render"]);
+const TONES = new Set(["neutral", "primary", "good", "danger", "ghost", "plain", "render"]);
 
 function base(size, { label, onClick, tone = "neutral", icon, disabled = false, busy = false, type = "button", title, pressed } = {}) {
   if (!TONES.has(tone)) throw new RangeError(`Unknown button tone "${tone}". Known: ${[...TONES].join(", ")}.`);
@@ -46,6 +46,12 @@ function base(size, { label, onClick, tone = "neutral", icon, disabled = false, 
   return {
     node,
     setLabel: (value) => setText(text, value),
+    setTone(value) {
+      if (!TONES.has(value)) throw new RangeError(`Unknown button tone "${value}".`);
+      node.classList.remove(`cx-btn-${tone}`);
+      tone = value;
+      node.classList.add(`cx-btn-${tone}`);
+    },
     setBusy(value) {
       isBusy = Boolean(value);
       sync();

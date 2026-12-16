@@ -112,8 +112,11 @@ test("Update says an update is available when only the backend runs older code",
   const h = await m.hints();
   assert.match(h.update, /^Update available for the backend: The backend runs older code/);
   assert.equal(h.backendBehind, true);
+  assert.equal(h.updateAvailable, true);
   const same = createMaintenance({ api: { gitFull: async () => gs, gitBackend: async () => ({ behind: false, say: "" }) }, flush: async () => {} });
   assert.equal((await same.hints()).update, "origin/milestone up to date");
+  assert.equal((await same.hints()).updateAvailable, false);
   const both = createMaintenance({ api: { gitFull: async () => ({ ...gs, behind: 2 }), gitBackend: async () => ({ behind: true, say: "x." }) }, flush: async () => {} });
   assert.match((await both.hints()).update, /^2 commit\(s\) behind origin\/milestone · Update available for the backend: x\.$/);
+  assert.equal((await both.hints()).updateAvailable, true);
 });

@@ -93,4 +93,7 @@
 }
 .cx-btn-render:hover:not(:disabled) { filter: brightness(1.08); }
 
+.cx-btn-good { color: var(--good); border-color: var(--good); background: color-mix(in srgb, var(--good) 15%, transparent); font-weight: var(--fw-semibold); }
+.cx-btn-good:hover:not(:disabled) { background: color-mix(in srgb, var(--good) 25%, transparent); }
+
 .cx-btn.cx-on, .cx-rail-item.cx-on { font-weight: var(--fw-semibold); }

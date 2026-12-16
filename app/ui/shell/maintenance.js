@@ -117,7 +117,7 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
       // The backend's own lag counts too: this copy can be up to date while a rented backend still runs older code.
       const here = gs.fetch_ok === false ? "Could not reach origin: update status unknown" : gs.dirty ? "Local changes - commit first" : gs.behind > 0 ? `${gs.behind} commit(s) behind origin/${gs.branch}` : `origin/${gs.branch} up to date`;
       const there = far && far.behind && !gs.dirty ? ` · Update available for the backend: ${far.say}` : "";
-      return { ok: true, backendBehind: Boolean(there),
+      return { ok: true, backendBehind: Boolean(there), updateAvailable: Boolean(there || (gs.fetch_ok !== false && !gs.dirty && gs.behind > 0)),
         update: gs.behind > 0 || !there ? `${here}${there}` : `Update available for the backend: ${far.say} (this app: origin/${gs.branch} up to date)`,
         branch: `On ${gs.branch}${gs.dirty ? " · local changes - commit first" : " · pick another"}`,
         rollbackOk: Boolean(gs.rollback_target),
