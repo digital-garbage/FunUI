@@ -8,8 +8,6 @@ from typing import Callable, Dict, Optional
 
 import torch
 
-from .h3_adaptive import h3_adaptive
-
 Denoise = Callable[[torch.Tensor, torch.Tensor], torch.Tensor]
 
 
@@ -118,6 +116,21 @@ def consistency(denoise, x, sigmas, hooks=None):
             noise = torch.randn(x.shape, generator=gen, dtype=torch.float32).to(device=x.device, dtype=x.dtype)
             x = ms.noise_scaling(nxt.reshape(1).to(x.device), noise, d0)
     return x
+
+
+def h3_adaptive(denoise, x, sigmas, hooks=None):
+    """Run Consistency with independent noise streams across H3 resolutions."""
+
+    # Each resolution starts a new loop. Restarting the same generator would
+    # replay the small grid's random numbers in a differently shaped latent.
+    # Keep first-stage and single-stage output identical to Consistency.
+    hooks = hooks or {}
+    offset = (hooks.get("stage") or (0,))[0]
+    if offset:
+        seed = int(hooks.get("seed") or 0)
+        hooks = {**hooks, "seed": (seed + offset * 0x9E3779B9) % (1 << 63)}
+    return consistency(denoise, x, sigmas, hooks)
+
 
 STEPPERS: Dict[str, Callable] = {"h3_adaptive": h3_adaptive, "consistency": consistency, "euler": euler, "dpmpp_2m": dpmpp_2m,
                                  "dflow_ord1": _dflow(1, False), "dflow_ord2": _dflow(2, False), "dflow_ord2_ab2": _dflow(2, True)}
