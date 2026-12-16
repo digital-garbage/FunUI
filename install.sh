@@ -9,14 +9,24 @@
 #
 # Settings, all optional: FUNUI_DIR (where FunUI goes, default ~/FunUI), FUNUI_DATA (models, results,
 # default: the FunUI folder itself), FUNUI_BRANCH (default stable), FUNUI_REPO, FUNUI_TORCH_INDEX (a PyTorch wheel
-# index, to pick the build by hand), FUNUI_NO_START=1 (backend: do not start it at the end),
+# index, to pick the build by hand), --run-after-installation (start the backend in this terminal after setup),
 # FUNUI_YES=1 (install missing git, Python, ffmpeg or ssh without asking).
 # Running it again updates the same install. Nothing outside these folders is changed, apart from
 # two small launchers in ~/.local/bin.
 set -euo pipefail
 
-ROLE="${1:-bundle}"
+ROLE=bundle
+if [ "$#" -gt 0 ] && [[ "$1" != --* ]]; then ROLE="$1"; shift; fi
 case "$ROLE" in bundle|ui|backend) ;; *) echo "Say which install: bundle, ui or backend." >&2; exit 2 ;; esac
+RUN_AFTER_INSTALL=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --run-after-installation) RUN_AFTER_INSTALL=1 ;;
+    *) echo "Unknown option: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+[ "$ROLE" != ui ] || [ "$RUN_AFTER_INSTALL" -eq 0 ] || { echo "--run-after-installation needs a backend install." >&2; exit 2; }
 
 DIR="${FUNUI_DIR:-$HOME/FunUI}"
 DATA="${FUNUI_DATA:-$DIR}"
@@ -179,23 +189,31 @@ echo
 [ -n "${NEWTERM:-}" ] && say "Open a new terminal first (or use the full path) so the funui command is found."
 case "$ROLE" in
   bundle)
-    say "FunUI is installed. To start it, type in a terminal: funui   (or run $BIN/funui)"
-    echo "It opens in your browser and starts its backend on its own. Models go in $DIR/models (ComfyUI's model folders are found too)." ;;
+    say "FunUI is installed. Start the backend in this terminal: $BIN/funui-backend"
+    echo "Its logs stay visible here; press Ctrl+C to stop it. Then open another terminal and run: funui"
+    echo "Models go in $DIR/models (ComfyUI's model folders are found too)."
+    if [ "$RUN_AFTER_INSTALL" -eq 1 ]; then
+      if curl -fsS -o /dev/null "http://127.0.0.1:8190/api/health" 2>/dev/null; then
+        echo "A backend is already running on port 8190; no second backend was started."
+      else
+        say "Starting the backend in this terminal. Press Ctrl+C to stop it."
+        exec "$BIN/funui-backend"
+      fi
+    fi ;;
   ui)
     say "FunUI is installed. To start it, type in a terminal: funui   (or run $BIN/funui)"
     echo "It opens in your browser and finds a backend on its own; for one on another machine, use Settings > Backend." ;;
   backend)
     say "The FunUI backend is installed. Models go in $DIR/models (ComfyUI's model folders are found too)."
-    if [ -z "${FUNUI_NO_START:-}" ]; then
+    echo "Start it in this terminal with: $BIN/funui-backend"
+    echo "Its logs stay visible here; press Ctrl+C to stop it."
+    if [ "$RUN_AFTER_INSTALL" -eq 1 ]; then
       if curl -fsS -o /dev/null "http://127.0.0.1:8190/api/health" 2>/dev/null; then
-        echo "A backend is already running on port 8190; restart it from the app (Settings > Updates) to use this version."
+        echo "A backend is already running on port 8190; no second backend was started. Restart it from the app (Settings > Updates) to use this version."
       else
-        nohup "$BIN/funui-backend" >> "$DATA/backend-start.log" 2>&1 &
-        echo "Started it in the background (log: $DATA/backend.log). It listens on this machine only, port 8190."
-        echo "After a reboot, start it again by typing: funui-backend"
+        say "Starting the backend in this terminal. Press Ctrl+C to stop it."
+        exec "$BIN/funui-backend"
       fi
-    else
-      echo "To start it, type in a terminal: funui-backend   (or run $BIN/funui-backend)"
     fi
     echo "From your computer, open FunUI and connect in Settings > Backend with this machine's ssh address." ;;
 esac
