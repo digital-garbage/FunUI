@@ -6,6 +6,16 @@ let files;
 test.before(async () => { setupDom(); ({ files } = await import("./files.js")); });
 test.after(() => teardownDom());
 
+test("Files shows a loading state while it waits for backend data", async () => {
+  let finish;
+  const waiting = new Promise((resolve) => { finish = resolve; });
+  const page = files({ api: { libraryFiles: () => waiting, tasteKeys: async () => ({ keys: [] }) } });
+  assert.match(page.node.textContent, /Loading project files from the backend/);
+  finish({ dir: "/x", files: [] });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.doesNotMatch(page.node.textContent, /Loading project files from the backend/);
+});
+
 test("Files lists the library files and the taste keys; with no taste module it shows the library alone", async () => {
   const lib = { dir: "/x", files: [{ name: "shortcuts.json", size: 2048 }] };
   const page = files({ api: { libraryFiles: async () => lib, tasteKeys: async () => ({ keys: ["portraits"] }) } });

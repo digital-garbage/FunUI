@@ -24,7 +24,7 @@ def state(aid):
 
 
 def test_nothing_is_wanted_until_asked(here):
-    assert state("nvidia_vsr") == "available" and state("camera") == "available"
+    assert state("nvidia_rtx") == "available" and state("camera") == "available"
     assert not addons.enabled("camera")
 
 
@@ -34,20 +34,19 @@ def test_what_was_installed_before_add_ons_existed_stays_on(here):
 
 
 def test_switching_on_waits_for_the_restart_and_off_keeps_the_packages(here):
-    assert addons.set_wanted("nvidia_vsr", True)
-    assert state("nvidia_vsr") == "pending" and not addons.enabled("nvidia_vsr")
-    here.add("nvidia_vsr")                                   # the restart installed it
-    assert state("nvidia_vsr") == "installed" and addons.enabled("nvidia_vsr")
-    addons.set_wanted("nvidia_vsr", False)
-    assert state("nvidia_vsr") == "disabled" and not addons.enabled("nvidia_vsr")
+    assert addons.set_wanted("nvidia_rtx", True)
+    assert state("nvidia_rtx") == "pending" and not addons.enabled("nvidia_rtx")
+    here.add("nvidia_rtx")                                   # the restart installed it
+    assert state("nvidia_rtx") == "installed" and addons.enabled("nvidia_rtx")
+    addons.set_wanted("nvidia_rtx", False)
+    assert state("nvidia_rtx") == "disabled" and not addons.enabled("nvidia_rtx")
 
 
 def test_an_add_on_this_machine_cannot_run_is_not_offered(here, monkeypatch):
-    for gone in ("nvidia_vsr", "nvidia_framegen"):
-        monkeypatch.setitem(addons._BY_ID[gone], "offered", lambda: False)
+    monkeypatch.setitem(addons._BY_ID["nvidia_rtx"], "offered", lambda: False)
     monkeypatch.setitem(addons._BY_ID["codec_pruning"], "offered", lambda: False)
     assert [a["id"] for a in addons.listing()] == ["camera", "lora_training"]
-    assert addons.set_wanted("nvidia_vsr", True) is False
+    assert addons.set_wanted("nvidia_rtx", True) is False
     assert addons.set_wanted("no-such-addon", True) is False
 
 
@@ -63,11 +62,11 @@ def test_install_lines_skips_what_is_present_and_moves_nothing(monkeypatch):
 
 
 def test_an_add_on_this_machine_cannot_run_is_not_enabled_even_if_wanted_and_installed(here, monkeypatch):
-    here.add("nvidia_vsr")
-    addons.set_wanted("nvidia_vsr", True)
-    assert addons.enabled("nvidia_vsr")
-    monkeypatch.setitem(addons._BY_ID["nvidia_vsr"], "offered", lambda: False)     # the folder moved to a machine without the card
-    assert not addons.enabled("nvidia_vsr")
+    here.add("nvidia_rtx")
+    addons.set_wanted("nvidia_rtx", True)
+    assert addons.enabled("nvidia_rtx")
+    monkeypatch.setitem(addons._BY_ID["nvidia_rtx"], "offered", lambda: False)     # the folder moved to a machine without the card
+    assert not addons.enabled("nvidia_rtx")
 
 
 def test_lora_training_starts_on_when_its_package_is_already_there(here):
@@ -90,18 +89,28 @@ def test_preshed_3_0_14_is_flagged_and_older_is_not(monkeypatch):
         assert addons.preshed_broken() is bad
 
 
-def test_frame_generation_is_a_separate_switch_on_the_same_package():
-    vsr, fg = addons._BY_ID["nvidia_vsr"], addons._BY_ID["nvidia_framegen"]
-    assert vsr["requires"] == fg["requires"] == ("nvidia-vfx>=0.2",)       # neither add-on can ask for the 0.1 that has no frame generation
-    assert fg["floors"] == {"nvidia-vfx": "0.2"} and "floors" not in vsr
+def test_rtx_upscaling_and_frame_generation_share_one_add_on_and_require_a_compatible_package():
+    rtx = addons._BY_ID["nvidia_rtx"]
+    assert rtx["title"] == "NVIDIA RTX"
+    assert rtx["requires"] == ("nvidia-vfx>=0.2",)
+    assert rtx["floors"] == {"nvidia-vfx": "0.2"}
 
 
-def test_an_old_nvidia_vfx_is_present_for_super_resolution_but_not_for_frame_generation(monkeypatch):
+def test_an_old_nvidia_vfx_is_not_present_for_the_combined_rtx_add_on(monkeypatch):
     monkeypatch.setattr(addons.importlib.util, "find_spec", lambda m: object())
     for have, ok in (("0.1.0.1", False), ("0.2.0.0", True), ("0.10.0", True)):
         monkeypatch.setattr(update, "_installed_version", lambda n, have=have: have)
-        assert addons._present(addons._BY_ID["nvidia_framegen"]) is ok
-        assert addons._present(addons._BY_ID["nvidia_vsr"]) is True
+        assert addons._present(addons._BY_ID["nvidia_rtx"]) is ok
+
+
+def test_legacy_rtx_switches_in_addons_file_migrate_to_the_combined_id(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "ADDONS_FILE", tmp_path / "addons.json")
+    monkeypatch.setattr(addons, "_present", lambda _a: True)
+    monkeypatch.setitem(addons._BY_ID["nvidia_rtx"], "offered", lambda: True)
+    config.ADDONS_FILE.write_text(json.dumps({"wanted": ["nvidia_vsr", "nvidia_framegen"]}), encoding="utf-8")
+
+    assert addons._wanted(addons._read()) == {"nvidia_rtx"}
+    assert addons.enabled("nvidia_vsr")
 
 
 def _pip(monkeypatch, installed, freeze):

@@ -21,7 +21,6 @@ import { composer as c } from "./composer/composer.js";
 import { startLoading } from "./shell/loading.js";
 import { install as lightPrivacy } from "./shell/envelope.js";
 
-// Light privacy (shell/envelope.js) is built but switched off until it is confirmed flawless on a rental: call lightPrivacy() to turn it on.
 void lightPrivacy;
 
 // Browser settings saved under the old name (FunPack, before 5.0.3) are carried over once.
@@ -50,11 +49,20 @@ selection.on(() => say("select"));
 const app = { editorSettings: [], timelineLanes: [], timelineView: {}, monitor: {}, mediaMenu: [], addMenu: [], mediaPeek: {}, sceneSections: [], clipTags: [], has: new Set(), actions: [], inputHooks: [], beforeRun: [], promptPrefix: [], lastRun: { typed: undefined, n: 0 }, runner: {}, project, pipeline, pipelineOwned: link.owns, pipelineWhy: link.why, generate, api, on, say, title: frame.setZoneTitle, selection, playhead: createPlayhead(), theme: window.ComposerTheme, dock: createDock(), maintenance: createMaintenance({ api, flush: async () => { await project.flush(); if (project.unsaved) throw new Error("Your latest edits could not be saved, so nothing was changed. Try again in a moment."); } }), keys: createKeys(), dom: createDom(), peek: createPeek(), resetLayout: () => { frame.resetLayout(); app.dock.reset(); } };
 // Which backend modules the server has (loaded, even if this model cannot use them). Unknown (server down) = assume all, so nothing is hidden by a failed fetch.
 app.backendHold = { text: "" };
-app.installs = { state: null, key: "" };       // the backend's install state (what, stage, file, speed), for the install card
+app.installs = { state: null, key: "", prompted: false };       // the backend's install state and whether its restart prompt was shown
 watchRestarts({ api, flush: async () => { await project.flush(); if (project.unsaved) throw new Error("unsaved"); },
   onBlock: (st) => { const text = (st && st.text) || ""; if (text !== app.backendHold.text) { app.backendHold.text = text; say("maintenance"); } },
   onFailed: (error) => c.toast.warn({ text: error }),
-  onState: (m) => { const key = JSON.stringify(m); if (key !== app.installs.key) { app.installs.key = key; app.installs.state = m; say("installs"); } } });
+  onState: (m, restartNeeded) => {
+    const state = { ...(m || {}), restart_needed: restartNeeded };
+    const key = JSON.stringify(state);
+    if (key !== app.installs.key) { app.installs.key = key; app.installs.state = state; say("installs"); }
+    if (!restartNeeded) app.installs.prompted = false;
+    else if (state.phase !== "installing" && !app.installs.prompted) {
+      app.installs.prompted = true;
+      app.maintenance.restart().catch((err) => c.toast.warn({ text: err.message }));
+    }
+  } });
 const installed = await Promise.race([api.modules(), new Promise((_, no) => setTimeout(() => no(new Error("slow")), 4000))])      // a stalled server must not leave the page blank
   .then((m) => (Array.isArray(m.modules) ? new Set([...m.modules, ...(m.incompatible || [])].map((x) => x.id)) : null)).catch(() => null);
 app.hasModule = (id) => !installed || installed.has(id);

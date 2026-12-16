@@ -48,7 +48,7 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
   const flip = async (a, on, redraw) => {
     try {
       addons = await app.api.setAddon(a.id, on); remember(a.id, on);
-      if (on && addons.some((x) => x.id === a.id && x.state === "pending")) c.toast.info({ text: `${a.title} is being installed now. The backend restarts by itself when the install is finished, and this page reloads then.`, duration: 10000 });
+      if (on && addons.some((x) => x.id === a.id && x.state === "pending")) c.toast.info({ text: `${a.title} is being installed. FunUI will ask before restarting when the install finishes.`, duration: 10000 });
     } catch (err) { c.toast.warn({ text: `Could not change ${a.title}: ${err.message}` }); }
     redraw();
   };
@@ -125,12 +125,19 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
   /** One row per kind of module (Sampling, Guidance, ...). Each opens its own page with that kind's modules, so this page stays short. */
   function groups(redraw) {
     const list = parts(redraw).filter((p) => p.key !== "model");
-    if (!list.length) return [];
-    return [c.inset.group({ label: "Features", rows: list.map((p) => {
+    const restart = app.installs && app.installs.state && app.installs.state.restart_needed;
+    const installing = app.installs && app.installs.state && app.installs.state.phase === "installing";
+    const reminder = restart ? c.inset.group({ label: "Backend", rows: [c.settingsRow.default({
+      label: "Restart needed for add-ons",
+      hint: "Installed add-ons will be available after a backend restart. You can keep generating on the current backend until then.",
+      control: c.button.sm({ label: "Restart…", tone: "primary", disabled: installing, onClick: () => app.maintenance.restart() }),
+    })] }) : null;
+    if (!list.length) return reminder ? [reminder] : [];
+    return [reminder, c.inset.group({ label: "Features", rows: list.map((p) => {
       const on = p.members.filter((e) => e.state === "on").length, failed = p.members.some((e) => e.state === "failed");
       return c.inset.link({ tone: failed ? "danger" : "neutral", label: p.label, value: failed ? "Failed" : on ? `${on} of ${p.members.length} on` : "Off",
         onClick: () => edit(p.label, () => [c.inset.group({ rows: (parts(redraw).find((x) => x.key === p.key) || { rows: [] }).rows })]) });
-    }) })];
+    }) })].filter(Boolean);
   }
 
   const master = (redraw) => c.toggle.default({ label: "Disable all enhancements", hint: "Switches every module off at once, so you can compare with and without them. Your choices are kept; switch it back off to restore them.",

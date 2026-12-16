@@ -29,6 +29,13 @@ test("Restart backend offers keep, clean and cancel, and sends the one picked", 
   await tick(100);
   assert.deepEqual(sent[0], ["restart", { mode: "clean" }]);
 });
+test("Restart backend cannot open while an add-on is installing", async () => {
+  const { createMaintenance } = await import("./maintenance.js");
+  const api = { health: async () => ({ maintenance: { phase: "installing" } }) };
+  await createMaintenance({ api, flush: async () => {} }).restart();
+  assert.equal([...document.querySelectorAll("button")].some((b) => /Restart and keep|Restart and clean/.test(b.textContent)), false);
+  assert.match(document.body.textContent, /Wait for the add-on install to finish/);
+});
 test("Restart backend says which modules it will install on the way up", async () => {
   const { createMaintenance } = await import("./maintenance.js");
   const api = { addons: async () => [{ title: "Sharp Hands", state: "pending" }, { title: "Other", state: "installed" }], git: async () => ({ ok: true, restarting: true }), health: async () => { throw new Error("down"); } };
@@ -82,18 +89,19 @@ test("the hard reload fetches the page's files past the cache before it reloads"
 
 test("an install holds Generate with the reason, keeps holding while the backend restarts, and a failure lets go with its reason", async () => {
   const { watchRestarts } = await import("./maintenance.js");
-  let h = { ok: true, boot: "a", backend: "x", maintenance: { phase: "installing", message: "Installing Fake. The backend restarts afterwards.", detail: "Collecting thing" } };
-  let t = 0; const held = [], failed = [];
-  const w = watchRestarts({ api: { health: async () => h }, flush: async () => {}, reload: () => {}, now: () => t, giveUp: 1000, onBlock: (s) => held.push(s), onFailed: (e) => failed.push(e) });
+  let h = { ok: true, boot: "a", backend: "x", addon_restart: false, maintenance: { phase: "installing", message: "Installing Fake. FunUI will ask before restarting.", detail: "Collecting thing" } };
+  let t = 0; const held = [], failed = [], restart = [];
+  const w = watchRestarts({ api: { health: async () => h }, flush: async () => {}, reload: () => {}, now: () => t, giveUp: 1000, onBlock: (s) => held.push(s), onFailed: (e) => failed.push(e), onState: (_m, needed) => restart.push(needed) });
   await tick(); await w.look();
   assert.match(held[held.length - 1].text, /Installing Fake.*Collecting thing/);
   h = { ok: true, boot: "a", backend: "", maintenance: null }; t = 500; await w.look();
   assert.match(held[held.length - 1].text, /restarting/, "down while it restarts: still held");
   t = 5000; await w.look();
   assert.equal(held[held.length - 1].lost, true, "no answer for too long: a way out is named");
-  h = { ok: true, boot: "a", backend: "x", maintenance: { phase: "failed", error: "Fake could not be installed: no match" } }; await w.look();
+  h = { ok: true, boot: "a", backend: "x", addon_restart: true, maintenance: { phase: "failed", error: "Fake could not be installed: no match" } }; await w.look();
   assert.equal(held[held.length - 1], null, "failed: released");
   assert.deepEqual(failed, ["Fake could not be installed: no match"]);
+  assert.equal(restart.at(-1), true, "a successful sibling can leave a restart needed after a failure");
   w.stop();
 });
 

@@ -26,11 +26,11 @@ export default {
     // Pressed with nothing to upscale with: say what would fix it, and take the person there.
     async function suggest() {
       let all = []; try { all = await app.api.addons(); } catch { /* no add-on list: the model way alone */ }
-      const vsr = all.find((a) => a.id === "nvidia_vsr");
+      const vsr = all.find((a) => a.id === "nvidia_rtx");
       const items = [
-        ...(vsr ? [vsr.state === "installed" ? { id: "editor", label: "Use NVIDIA RTX Super Resolution", hint: "It is installed: pick it as the Engine on the Upscale page." }
-          : vsr.state === "pending" ? { id: "modules", label: "NVIDIA RTX Super Resolution is switched on", hint: "Being installed now. The backend restarts by itself when it is finished and the page reloads." }
-          : { id: "modules", label: "Install NVIDIA RTX Super Resolution", hint: "Native upscaling, no model file needed. Switch it on in Settings ▸ Models & Pipeline." }] : []),
+        ...(vsr ? [vsr.state === "installed" ? { id: "editor", label: "Use NVIDIA RTX upscaling", hint: "It is installed: pick it as the Engine on the Upscale page." }
+          : vsr.state === "pending" ? { id: "modules", label: "NVIDIA RTX is switched on", hint: "Being installed now. FunUI asks before restarting when it is finished." }
+          : { id: "modules", label: "Install NVIDIA RTX", hint: "AI upscaling and frame interpolation, no model file needed. Switch it on in Settings ▸ Models & Pipeline." }] : []),
         { id: "editor", label: "Download an upscale model", hint: "Put an upscale model (.safetensors) in the backend's models/upscale_models folder, then pick it on the Upscale page." }];
       const pick = await c.modal.choice({ title: "Nothing to upscale with yet", items }).result;
       if (pick) app.openSettings(pick);

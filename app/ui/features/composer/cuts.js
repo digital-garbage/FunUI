@@ -1,5 +1,6 @@
 // Cuts: the words that cut a story into scenes. The first is the one written between scenes.
 import { composer as c } from "../../composer/composer.js";
+import { loadState } from "../../shell/load_state.js";
 
 export function cuts(app) {
   const page = c.region.stack({ gap: "sm" });
@@ -18,6 +19,7 @@ export function cuts(app) {
     c.hint.default({ text: "One per line. A whole word typed in the Global prompt starts a new scene and is never part of a scene's text. The first is the one written between scenes." }),
     c.button.sm({ label: "Save", tone: "primary", onClick: save }),
   ]);
+  page.set([loadState("Loading cut words from the backend…")]);
   app.api.storyMarkers().then((r) => { words = (r.markers || []).join("\n"); draw(); }).catch((err) => page.set([c.banner.warn({ text: `Could not load the cut words: ${err.message}` })]));
   return page;
 }

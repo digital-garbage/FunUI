@@ -103,6 +103,25 @@ def test_restart_passes_the_chosen_mode_to_the_backend(tmp_path, monkeypatch):
     assert [b["mode"] for _p, b in sent] == ["clean", "keep", "keep", "keep"]
 
 
+def test_health_proxy_carries_addon_restart_state(tmp_path, monkeypatch):
+    backend, app = make(tmp_path, monkeypatch, lambda *a, **k: None)
+
+    class Conn:
+        def health(self):
+            return {"boot": "backend-1", "maintenance": {"phase": "idle"}, "addon_restart": True}
+
+    session = Session()
+    session.conn = Conn()
+    backend.session = session
+
+    async def go():
+        async with TestClient(TestServer(app)) as tc:
+            response = await tc.get("/fun/api/health")
+            return await response.json()
+
+    assert asyncio.run(go())["addon_restart"] is True
+
+
 def test_a_backend_that_does_not_answer_can_be_forced_like_a_busy_one(tmp_path, monkeypatch):
     backend, app = make(tmp_path, monkeypatch, lambda *a, **k: None)
 

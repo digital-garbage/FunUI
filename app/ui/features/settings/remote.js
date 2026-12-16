@@ -2,7 +2,9 @@
 // here, or the last remote one); this section shows which, and connects another over SSH or by the link a backend
 // prints. Projects, media and shortcuts always stay on this computer; only the work of generating goes there.
 import { composer as c } from "../../composer/composer.js";
+import { forgetSystem } from "./about.js";
 import { parseAddress } from "./remote_address.js";
+import { loadState } from "../../shell/load_state.js";
 
 const WHERE = { running: "a backend already running on this computer", started: "the backend installed on this computer",
   remote: "a remote backend" };
@@ -10,6 +12,7 @@ const WHERE = { running: "a backend already running on this computer", started: 
 export const remote = (app) => function mount() {
   const api = app.api;
   const body = c.region.stack({ gap: "sm", label: "Backend" });
+  body.set([loadState("Checking the backend connection…")]);
   let form = null, pending = null;           // pending: {remote, fingerprints} while a new SSH host waits to be trusted
 
   const field = (label, props, hint) => {
@@ -25,7 +28,7 @@ export const remote = (app) => function mount() {
     const tried = (s.tried || []).map((t) => c.hint.default({ text: `· ${t}` }));
     if (s.phase === "connected") {            // a backend is connected: nothing to fill in, only the way to let it go
       body.set([head, ...tried, ...(message ? [c.hint.default({ text: message })] : []),
-        c.inset.group({ rows: [c.inset.link({ label: "Disconnect", chevron: false, onClick: async () => draw(await api.backendDisconnect()) })] })]);
+        c.inset.group({ rows: [c.inset.link({ label: "Disconnect", chevron: false, onClick: async () => { const s = await api.backendDisconnect(); forgetSystem(); draw(s); } })] })]);
       watch(s);
       return;
     }
@@ -64,7 +67,7 @@ export const remote = (app) => function mount() {
         const now = await api.backend();
         if (now.phase === "connected" && JSON.stringify(now.tried || []) !== before) draw(now);
         else if (now.phase === "connected") watch(now);
-        else draw(now);
+        else { forgetSystem(); draw(now); }
       } catch (_err) { /* the page was closed or the app is restarting: nothing to redraw */ }
     }, 5000);
     if (timer && typeof timer.unref === "function") timer.unref();
@@ -74,6 +77,7 @@ export const remote = (app) => function mount() {
     body.set([c.hint.default({ text: "Reconnecting…" })]);
     try {
       draw(await api.backendReconnect());
+      forgetSystem();
       app.pipeline && app.pipeline.reload && app.pipeline.reload();
     } catch (err) {
       draw(await api.backend().catch(() => ({ phase: "none" })), err.message);
@@ -98,6 +102,7 @@ export const remote = (app) => function mount() {
       const s = await api.backendConnect(trust ? { ...target, trust } : target);
       pending = null;
       draw(s);
+      forgetSystem();
       app.pipeline && app.pipeline.reload && app.pipeline.reload();
     } catch (err) {
       if (err.status === 409 && err.body && err.body.fingerprints) pending = { fingerprints: err.body.fingerprints };

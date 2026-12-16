@@ -2,7 +2,6 @@
 // reload, so edits are saved first and a card holds the screen until the server answers again.
 import { composer as c } from "../composer/composer.js";
 
-const BRANCH_NOTES = { stable: "Tested releases", minor: "Hotfixes and small changes", major: "Big new features, before they reach stable", milestone: "Large changes to how FunUI works" };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Cmd+Shift+R from the page: every file this page loaded is fetched again past the browser's copy (which replaces it),
@@ -43,7 +42,7 @@ export function watchRestarts({ api, flush, reload = () => hardReload(), every =
     if (going) return;
     let h; try { h = await api.health(); } catch { if (mem.active && now() - mem.seen > giveUp) follow({ backend: "" }); return; }
     if (!h || !h.boot) return;
-    if (onState) onState(h.maintenance || null);
+    if (onState) onState(h.maintenance || null, Boolean(h.addon_restart));
     follow(h);
     const changed = (boot !== null && h.boot !== boot) || (h.backend && backend && h.backend !== backend);
     if (boot === null) boot = h.boot;
@@ -162,8 +161,7 @@ export function createMaintenance({ api, flush }) {
       const risk = plan && plan.at_risk && plan.at_risk.length ? `\n\nBuilt for the current torch or CUDA and possibly in need of a reinstall afterwards: ${plan.at_risk.join(", ")}.` : "";
       const head = plan ? `${plan.why}\nNow: torch ${plan.version}+${plan.current || "?"}.` : (why || "");
       if (!(await ask("Switch torch to a newer CUDA build", `${head}${risk}\n\nDownload that build of the same torch, torchvision and torchaudio versions (several GB), install it, check it imports, and restart the backend. If it fails, the old build is put back. This can take 10+ minutes.`.trim()))) return;
-      // Started, then polled: the download outlives one request through a rental's proxy. A server that comes back
-      // with no job and no result has restarted on its own after a success -- run() then waits for it and reloads.
+      // Keep checking until the operation reports a result or the server restarts.
       const action = async (card) => {
         await api.torchSwap(plan && plan.tag);
         for (;;) {
@@ -187,6 +185,12 @@ export function createMaintenance({ api, flush }) {
       return run("Switching the backend's code…", action, (r) => r.say || "");
     },
     async restart() {
+      try {
+        const health = await api.health();
+        if (health && health.maintenance && health.maintenance.phase === "installing") {
+          return tell("Wait for the add-on install to finish before restarting the backend.");
+        }
+      } catch { /* the restart request remains the final authority if status is unavailable */ }
       let waiting = []; try { waiting = (await api.addons()).filter((a) => a.state === "pending").map((a) => a.title); } catch { /* not knowing is not a reason to refuse */ }
       const installs = waiting.length ? `\n\nOn the way up it will also download and install: ${waiting.join(", ")}. That can take a few minutes more.` : "";
       const how = await c.modal.choice({ title: "Restart backend", subtitle: `The server is down for 10-40 s. This page reloads when it is back.${installs}`, items: [

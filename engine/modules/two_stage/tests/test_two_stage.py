@@ -60,6 +60,33 @@ def test_schedules_split_and_back_up():
     assert isinstance(Stages({"size": 0.95, "steps": 1, "refine_steps": 1}, notes.append).plan(sig, 2, 2), str)
 
 
+def test_finished_first_stage_recalculates_the_split_and_honors_a_lower_start_sigma():
+    sig = torch.tensor([1.0, 0.99, 0.97, 0.94, 0.90, 0.85, 0.78, 0.68, 0.55, 0.40, 0.25, 0.12, 0.0])
+    notes = []
+    st = Stages({"steps": 5, "refine_steps": 3, "finish_first": True, "start_sigma": 0.6}, notes.append)
+
+    plan = st.plan(sig, 16, 16)
+
+    assert plan["cut"] == 5
+    assert len(plan["first"]) == 6 and float(plan["first"][-1]) == 0.0
+    assert len(plan["second"]) == 4
+    assert abs(float(plan["second"][0]) - 0.6) < 1e-6
+    assert bool((plan["second"][1:] < plan["second"][:-1]).all())
+    assert not any("not used as set" in note for note in notes)
+
+
+def test_finished_first_stage_can_start_below_the_original_cut_sigma():
+    sig = torch.tensor([1.0, 0.96, 0.88, 0.0])
+    notes = []
+    st = Stages({"steps": 1, "refine_steps": 3, "finish_first": True, "start_sigma": 0.6}, notes.append)
+
+    plan = st.plan(sig, 16, 16)
+
+    assert abs(float(plan["second"][0]) - 0.6) < 1e-6
+    assert bool((plan["second"][1:] < plan["second"][:-1]).all())
+    assert not any("not used as set" in note for note in notes)
+
+
 def test_h3_latent_upscaler_loads_from_its_own_weights_and_doubles():
     net = LU.H3LatentResizer3D(in_channels=24, in_blocks=2, out_blocks=2, channels=32)
     sd = {"upscaler." + k: v for k, v in net.state_dict().items()}

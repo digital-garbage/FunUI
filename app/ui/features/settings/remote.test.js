@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createDom } from "../../shell/dom.js";
 import { setupDom, teardownDom } from "../../composer/tests/_dom.js";
+import { forgetSystem, machine } from "./about.js";
 
 let remote;
 test.before(async () => { setupDom(); ({ remote } = await import("./remote.js")); });
@@ -33,17 +34,17 @@ test("no backend says so, and that everything else still works", async () => {
   assert.ok(!buttons(page).some((b) => b.textContent.includes("Disconnect")));
 });
 
-test("an SSH address is sent as typed, rental ssh line included", async () => {
+test("an SSH address is sent as typed, including a custom port", async () => {
   const sent = [];
   const page = mount({
     backend: async () => ({ phase: "none" }),
     backendConnect: async (t) => { sent.push(t); return { phase: "connected", how: "remote", where: "http://127.0.0.1:5555" }; },
   });
   await later();
-  type(page, "SSH address", "ssh -p 39317 root@ssh1.vast.ai");
+  type(page, "SSH address", "ssh -p 39317 root@ssh1.example.net");
   click(page, "Connect");
   await later();
-  assert.deepEqual(sent[0], { kind: "ssh", host: "root@ssh1.vast.ai", port: 39317 });
+  assert.deepEqual(sent[0], { kind: "ssh", host: "root@ssh1.example.net", port: 39317 });
   assert.ok(page.node.textContent.includes("a remote backend"));
 });
 
@@ -71,10 +72,68 @@ test("a link is used when one is pasted", async () => {
   const sent = [];
   const page = mount({ backend: async () => ({ phase: "none" }), backendConnect: async (t) => { sent.push(t); return { phase: "connected", how: "remote" }; } });
   await later();
-  type(page, "Or a link", "https://a.trycloudflare.com/fun/?key=k");
+  type(page, "Or a link", "https://backend.example.com/fun/?key=k");
   click(page, "Connect");
   await later();
-  assert.deepEqual(sent[0], { kind: "url", address: "https://a.trycloudflare.com/fun/?key=k" });
+  assert.deepEqual(sent[0], { kind: "url", address: "https://backend.example.com/fun/?key=k" });
+});
+
+test("connecting refreshes the machine details shown by About", async () => {
+  forgetSystem();
+  let systems = 0;
+  const api = {
+    system: async () => ({ host: ++systems === 1 ? "old backend" : "new backend" }),
+    backend: async () => ({ phase: "none" }),
+    backendConnect: async () => ({ phase: "connected", how: "remote" }),
+  };
+  const page = mount(api);
+  await later();
+  assert.equal((await machine(api)).host, "old backend");
+  type(page, "SSH address", "root@new-box");
+  click(page, "Connect");
+  await later();
+  assert.equal((await machine(api)).host, "new backend");
+  assert.equal(systems, 2);
+  forgetSystem();
+});
+
+test("reconnecting refreshes the machine details shown by About", async () => {
+  forgetSystem();
+  let systems = 0;
+  const api = {
+    system: async () => ({ host: ++systems === 1 ? "old backend" : "new backend" }),
+    backend: async () => ({ phase: "none", last: "root@new-box" }),
+    backendReconnect: async () => ({ phase: "connected", how: "remote" }),
+  };
+  const page = mount(api);
+  await later();
+  assert.equal((await machine(api)).host, "old backend");
+  click(page, "Reconnect to");
+  await later();
+  assert.equal((await machine(api)).host, "new backend");
+  assert.equal(systems, 2);
+  forgetSystem();
+});
+
+test("disconnecting clears the machine details shown by About", async () => {
+  forgetSystem();
+  let systems = 0;
+  const api = {
+    system: async () => {
+      if (++systems === 1) return { host: "old backend" };
+      throw new Error("no backend connected");
+    },
+    backend: async () => ({ phase: "connected", how: "remote" }),
+    backendDisconnect: async () => ({ phase: "none" }),
+  };
+  const page = mount(api);
+  await later();
+  assert.equal((await machine(api)).host, "old backend");
+  click(page, "Disconnect");
+  await later();
+  assert.equal(await machine(api), null);
+  assert.equal(systems, 2);
+  forgetSystem();
 });
 
 test("a connected backend hides the address, key and link rows and the Connect buttons, leaving only Disconnect", async () => {

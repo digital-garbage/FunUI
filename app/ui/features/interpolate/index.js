@@ -24,10 +24,10 @@ export default {
     // Pressed with nothing to interpolate with: say what would fix it, and take the person there.
     async function suggest() {
       let all = []; try { all = await app.api.addons(); } catch { /* no add-on list */ }
-      const fg = all.find((a) => a.id === "nvidia_framegen");
+      const fg = all.find((a) => a.id === "nvidia_rtx");
       if (!fg) return void c.toast.warn({ text: `${RTX} needs an NVIDIA RTX card on Windows or Linux, so it is not available here.` });
       const pick = await c.modal.choice({ title: "Nothing to interpolate with yet", items: [fg.state === "pending"
-        ? { id: "modules", label: `${RTX} is switched on`, hint: "Being installed now. The backend restarts by itself when it is finished and the page reloads." }
+        ? { id: "modules", label: `${RTX} is switched on`, hint: "Being installed now. FunUI asks before restarting when it is finished." }
         : { id: "modules", label: `Install ${RTX}`, hint: "Switch it on in Settings ▸ Models & Pipeline. It needs nvidia-vfx 0.2 or newer and moves an older one up." }] }).result;
       if (pick) app.openSettings(pick);
     }
@@ -57,7 +57,7 @@ export default {
       if (!media) return put();
       const done = wentThrough(media, "interpolate"), working = busy.has(keyOf(media));
       put(c.button.sm({ label: working ? "Interpolating…" : done ? "Interpolated" : "Interpolate", tone: "ghost", disabled: working || done,
-        title: "Add in-between frames to this video with NVIDIA RTX Frame Generation; it replaces the render", onClick: () => run(media, true) }).node);
+        title: "Add in-between frames to this video with NVIDIA RTX; it replaces the render", onClick: () => run(media, true) }).node);
     }
 
     // Upscale goes first when both are on "always"; when it cannot (no model, no RTX, an error) the render is interpolated as it is

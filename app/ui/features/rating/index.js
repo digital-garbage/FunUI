@@ -9,6 +9,9 @@ import { CHOICES, FORGET, nameOf, tasteOf } from "./choices.js";
  *  set: both are said. Any other reason is the server's own. */
 export function notTaught(r, ps) {
   if (!(r && r.why)) return "";
+  const enhancer = (ps.slots && ps.slots() || []).find((slot) => slot.node === "FunUIEnhancePrompt");
+  const enhancerInputs = (enhancer && enhancer.inputs) || {};
+  if (enhancerInputs.enabled && enhancerInputs.pass_rating) return "";
   const taste = ps.modulesById && ps.modulesById().taste;
   const keyless = r.reason === "nothing" && taste && ps.useful(taste) && !String((ps.currentValues().taste || {}).key || "").trim();
   // two facts, both true, not a claimed cause: the key on screen now may not be the one the run had

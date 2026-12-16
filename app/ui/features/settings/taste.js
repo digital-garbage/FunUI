@@ -1,6 +1,7 @@
 // Refinement & Taste: the refinement keys FunUI has learned from your ratings. Keys are files: carry one to another machine
 // as a zip, or delete one to start that taste over.
 import { composer as c } from "../../composer/composer.js";
+import { loadState } from "../../shell/load_state.js";
 
 /** Every clip of a project that carries a rating: the run ids its renders and earlier takes came from (what the learned rows
  *  are filed under) and how many scenes and takes hold a rating label. */
@@ -70,6 +71,7 @@ export const taste = (app) => function mount() {
     const open = app.project && app.project.project, rated = ratedIn(open);
     page.set([
       error ? c.banner.warn({ text: `Could not read the keys: ${error}` }) : null,
+      keys === null ? loadState("Loading saved keys from the backend…") : null,
       keys && !keys.length && !error ? c.emptyState.default({ icon: "sparkles", title: "No keys yet", hint: "A key appears once you rate a render with learning on." }) : null,
       ...(keys || []).map((name) => c.settingsRow.default({ label: name, hint: "Taste key: what your ratings taught under this name", control: c.toolbar.default({ items: [
         c.button.sm({ label: "⤓ Export", tone: "ghost", onClick: () => exportKey(name) }),

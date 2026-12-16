@@ -31,3 +31,22 @@ test("a dislike asks what was wrong when that is switched on and the enhancer is
     assert.equal(await run(true, true, "Liked"), false);
   } finally { teardownDom(); }
 });
+
+test("a rating sent to the enabled enhancer does not claim that Taste taught it", async () => {
+  const { setupDom, teardownDom } = await import("../../composer/tests/_dom.js");
+  setupDom();
+  try {
+    const { notTaught } = await import("./index.js");
+    const result = { reason: "nothing", why: "this run captured nothing: no learning feature acted on it" };
+    const pipeline = (inputs) => ({
+      slots: () => [{ node: "FunUIEnhancePrompt", inputs }],
+      modulesById: () => ({ taste: {} }),
+      useful: () => false,
+      currentValues: () => ({ taste: {} }),
+    });
+
+    assert.equal(notTaught(result, pipeline({ enabled: true, pass_rating: true })), "");
+    assert.match(notTaught(result, pipeline({ enabled: true, pass_rating: false })), /^Taste not taught:/);
+    assert.match(notTaught(result, pipeline({ enabled: false, pass_rating: true })), /^Taste not taught:/);
+  } finally { teardownDom(); }
+});

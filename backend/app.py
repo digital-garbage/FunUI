@@ -93,10 +93,11 @@ class Server:
         self.attention_installs = {}
         self.installing = set()               # add-ons being installed now
         self._pip_lock = __import__("threading").Lock()     # pip runs one install at a time: two at once change the same packages under each other
-        self.maint = {"phase": "idle", "what": [], "detail": "", "since": 0.0, "error": "", "current": "", "finished": [], "progress": {}}       # what the pages show while an install or restart blocks the queue
+        self.maint = {"phase": "idle", "what": [], "detail": "", "since": 0.0, "error": "", "errors": [], "current": "", "finished": [], "progress": {}}       # what the pages show while an install or restart blocks the queue
         self._maint_msg = ""                  # the refusal text this install set on the queue (cleared only if it is still the one set)
         self.boot = __import__("uuid").uuid4().hex     # names this run of the process: a page that sees it change knows the server restarted
         self.addon_restart = False            # an add-on changed: a restart makes it count
+        self.restart_scheduled = False         # closes the install window before the delayed process restart
         self.restart_fn = restart_fn          # replaces this process with a fresh one; set by __main__
         self.sockets: Set[web.WebSocketResponse] = set()
         self.loop: Optional[asyncio.AbstractEventLoop] = None
@@ -187,6 +188,7 @@ class Server:
                                   "python": platform.python_version(), "torch": torch.__version__,
                                   "device": str(self.runner.device), "busy": self.queue.busy(),
                                   "maintenance": dict(self.maint),
+                                  "addon_restart": self.addon_restart,
                                   "code": code_state()})
 
     async def capabilities(self, request):
@@ -245,6 +247,8 @@ class Server:
         on = body.get("enabled") if isinstance(body, dict) else None
         if not isinstance(aid, str) or not isinstance(on, bool):
             return web.json_response({"detail": "Say which add-on, and true or false."}, status=400)
+        if self.restart_scheduled:
+            return web.json_response({"detail": "The backend is restarting. Try changing add-ons when it is back."}, status=409)
         if aid in attention_install.TITLES:
             if not on or not attention_install.offered(self.runner.device):
                 return web.json_response({"detail": "This backend cannot install that attention method."}, status=400)
@@ -257,8 +261,14 @@ class Server:
         known = addons._BY_ID.get(aid)
         if known is None or not known["offered"]():
             return web.json_response({"detail": f"This backend does not offer {aid} (the NVIDIA add-ons need an RTX card)."}, status=400)
+        was_wanted = await asyncio.to_thread(lambda: aid in addons._wanted(addons._read()))
+        if self.restart_scheduled:
+            return web.json_response({"detail": "The backend is restarting. Try changing add-ons when it is back."}, status=409)
         if not await asyncio.to_thread(addons.set_wanted, aid, on):
             return web.json_response({"detail": "The choice could not be saved: the folder where FunUI keeps its state cannot be written."}, status=500)
+        if self.restart_scheduled:
+            await asyncio.to_thread(addons.set_wanted, aid, was_wanted)
+            return web.json_response({"detail": "The backend is restarting. Try changing add-ons when it is back."}, status=409)
         if on:
             self._install_addon(aid)
         else:
@@ -279,7 +289,7 @@ class Server:
 
     def _maintenance(self, phase: str, detail: str = "", error: str = "") -> None:
         """What the pages show: idle, installing, restart_pending, restarting or failed. While an install or restart is under way the queue
-        refuses new jobs with the same words (a job already running finishes first); a failed install gives the queue back."""
+        refuses new jobs with the same words; after installs settle, generation resumes until the person chooses to restart."""
         import time
         from core import addons
         titles = {**{a["id"]: a["title"] for a in addons.ADDONS}, **attention_install.TITLES}
@@ -291,7 +301,7 @@ class Server:
             self.maint.update(current="", finished=[], progress={})
         names = ", ".join(what)
         if phase in ("installing", "restart_pending", "restarting"):
-            text = (f"Installing {names}. The backend restarts afterwards; Generate is back when it is ready." if phase == "installing"
+            text = (f"Installing {names}. FunUI will ask before restarting when the install is finished." if phase == "installing"
                     else f"{names} is installed. The backend restarts when the running job ends; Generate is back when it is ready." if phase == "restart_pending"
                     else f"The backend is restarting for {names}. Generate is back when it is ready.")
             self._maint_msg = self.queue.paused = text
@@ -365,6 +375,8 @@ class Server:
         if aid in self.installing or addons._present(a):
             self.addon_restart = True
             return
+        if not self.installing:
+            self.maint["errors"] = []
         self.installing.add(aid)
         self._maintenance("installing", "Starting the install.")
         import logging
@@ -382,31 +394,32 @@ class Server:
                 landed = addons._present(a) or bool(result.get("ran") and result.get("ok"))       # pip finished: the next process sees it, even if this one cannot yet
                 if not landed:
                     log.warning("The add-on %s could not be installed: %s", a["title"], (result.get("detail") or "the install did not finish")[-400:])
+                    failure = f"{a['title']} could not be installed: {((result.get('detail') or 'the install did not finish').strip().splitlines() or [''])[-1][:300]}"
                     with addons._lock:
                         data = addons._read()
                         failed = dict((data or {}).get("failed") or {})
                         failed[aid] = (result.get("detail") or "the install did not finish")[-400:]
                         addons._write({"wanted": sorted(addons._wanted(data)), "failed": failed})
                     self.installing.discard(aid)
-                    if not self.installing and not getattr(self, "_restart_pending", False):
-                        self._maintenance("failed", error=f"{a['title']} could not be installed: {((result.get('detail') or 'the install did not finish').strip().splitlines() or [''])[-1][:300]}")
+                    self.maint["errors"].append(failure)
+                    if not self.installing:
+                        self._maintenance("failed", error="\n".join(self.maint["errors"]))
                 else:
                     log.info("The add-on %s is installed.", a["title"])
                     self.addon_restart = True
                     self.installing.discard(aid)
                     self.maint["what"] = sorted(set(self.maint.get("what") or []) | {a["title"]})
                     self.maint["finished"] = sorted(set(self.maint.get("finished") or []) | {a["title"]})
-                    if self.installing:
-                        pass                                  # another install still runs: the restart waits for the last one
-                    else:
-                        self._maintenance("restart_pending")
-                        self.restart_when_idle(f"to use the add-on {a['title']}")
+                    if not self.installing:
+                        errors = self.maint.get("errors") or []
+                        self._maintenance("failed" if errors else "idle", error="\n".join(errors))
             except Exception as exc:  # noqa: BLE001 -- the reason is shown with the add-on
                 import logging
                 logging.getLogger(__name__).warning("add-on %s: %s", aid, exc)
                 self.installing.discard(aid)
-                if not self.installing and self.maint["phase"] == "installing":
-                    self._maintenance("failed", error=f"{a['title']} could not be installed: {exc}")
+                self.maint["errors"].append(f"{a['title']} could not be installed: {exc}")
+                if not self.installing:
+                    self._maintenance("failed", error="\n".join(self.maint["errors"]))
             finally:
                 self.installing.discard(aid)
         threading.Thread(target=work, daemon=True, name=f"funui-addon-{aid}").start()
@@ -587,11 +600,17 @@ class Server:
             return web.json_response({"error": "Say whether to clean or keep."}, status=400)
         if self.restart_fn is None:
             return web.json_response({"error": "This server was not started in a way that can restart itself."}, status=409)
+        if self.restart_scheduled:
+            return web.json_response({"error": "The backend is already restarting."}, status=409)
+        if self.installing:
+            return web.json_response({"error": "An add-on is still installing. Wait for it to finish before restarting.",
+                                      "installing": sorted(self.installing)}, status=409)
         drop = body.get("drop_queue") is True
         busy = self._busy_now()
         if (busy["running"] or busy["waiting"]) and not drop:
             return web.json_response({"error": "Jobs are running or waiting. Let them finish, or choose to drop them.",
                                       **busy}, status=409)
+        self.restart_scheduled = True
         self.queue.paused = "The server is restarting. Send the job again in a moment."
         going = False
         try:
@@ -603,12 +622,19 @@ class Server:
             if (busy["running"] or busy["waiting"]) and not drop:
                 return web.json_response({"error": "A job arrived meanwhile, so the server did not restart.", **busy},
                                          status=409)
+            if self.installing:
+                return web.json_response({"error": "An add-on is still installing. Wait for it to finish before restarting.",
+                                          "installing": sorted(self.installing)}, status=409)
             cleaned = await asyncio.to_thread(self.assets.clean_temp) if body["mode"] == "clean" else 0
+            if self.installing:
+                return web.json_response({"error": "An add-on started installing, so the backend did not restart.",
+                                          "installing": sorted(self.installing)}, status=409)
             going = True
         except Exception as exc:
             return web.json_response({"error": f"The restart stopped: {type(exc).__name__}: {exc}"}, status=500)
         finally:
             if not going:
+                self.restart_scheduled = False
                 self.queue.paused = ""                                # never left refusing jobs after a failed restart
         self._broadcast({"type": "restarting", "mode": body["mode"]})
         asyncio.get_running_loop().call_later(0.3, self._do_restart)
@@ -687,6 +713,7 @@ class Server:
         try:
             self.restart_fn()
         except Exception as exc:                  # could not replace the process: carry on as before, and say so
+            self.restart_scheduled = False
             self.queue._stop = False
             self.queue.paused = ""
             self.queue.start()

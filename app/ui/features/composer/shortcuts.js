@@ -1,6 +1,7 @@
 // Shortcuts: the library of trigger -> replacement phrases, expanded into a prompt when it is generated.
 import { composer as c } from "../../composer/composer.js";
 import { scrollParent } from "../../shell/chatkit.js";
+import { loadState } from "../../shell/load_state.js";
 
 const lines = (text) => String(text || "").split("\n").map((l) => l.trim()).filter(Boolean);
 
@@ -147,6 +148,7 @@ export function shortcuts(app, own) {
     ]);
     if (sc && top) { sc.scrollTop = top; requestAnimationFrame(() => { sc.scrollTop = top; }); }
   }
+  page.set([loadState("Loading shortcuts from the backend…")]);
   app.api.shortcuts().then(draw).catch((err) => page.set([c.banner.warn({ text: `Could not load shortcuts: ${err.message}` })]));
   return page;
 }

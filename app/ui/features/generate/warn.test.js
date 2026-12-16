@@ -76,29 +76,6 @@ test("the slow-torch warning is asked again until the backend answers, not once 
   stop();
 });
 
-test("the rougher-camera chip shows only while shot camera is active and the camera add-on is not installed", async () => {
-  const cam = { id: "conditioning_shot_camera" };
-  let active = [cam], listener;
-  const pipeline = { slots: () => [], allOff: () => false, modulesById: () => ({ conditioning_shot_camera: cam }), activeModules: () => active,
-    useful: () => false, currentValues: () => ({}), subscribe: (fn) => { listener = fn; return () => {}; } };
-  const rough = (host) => chipFor(/Camera targets rougher/);
-  const tick = () => new Promise((r) => setTimeout(r, 0));
-  let state = "available";
-  const host = document.createElement("div");
-  let opened = null;
-  warn.setup({ host, app: { pipeline, openSettings: (id) => { opened = id; }, api: { addons: async () => [{ id: "camera", state }] } } });
-  await tick();
-  assert.equal(rough(host).hidden, false, "camera on, spaCy absent: said");
-  rough(host).click();
-  assert.equal(opened, "modules");
-  state = "installed"; listener(); await tick();
-  assert.equal(rough(host).hidden, true, "spaCy installed and on");
-  state = "disabled"; listener(); await tick();
-  assert.equal(rough(host).hidden, false, "spaCy installed but switched off");
-  active = []; listener(); await tick();
-  assert.equal(rough(host).hidden, true, "shot camera not in use: nothing to say");
-});
-
 test("the PTD chip names what else is on, and only while PTD itself is on", () => {
   const ptd = { id: "few_step", title: "Few-step" }, sharp = { id: "sharpness", title: "Sharpness" }, sla = { id: "sla", title: "SLA attention" };
   let values = { few_step: { enabled: true, mode: "ptd" }, sharpness: { enabled: true }, sla: { enabled: true } }, slots = [], listener;

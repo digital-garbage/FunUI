@@ -1,5 +1,6 @@
 // Files: what FunUI keeps on disk for prompts (the shortcut library, cut words) and the taste keys, to see and delete. As v4's tab.
 import { composer as c } from "../../composer/composer.js";
+import { loadState } from "../../shell/load_state.js";
 
 const size = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 
@@ -7,6 +8,7 @@ export function files(app) {
   const page = c.region.stack({ gap: "sm" });
   const sure = (title, message) => c.modal.dialogue({ title, message: `${message} This cannot be undone.`, tone: "danger", confirmLabel: "Delete" }).result;
   async function draw() {
+    page.set([loadState("Loading project files from the backend…")]);
     let lib, keys = null;
     try { lib = await app.api.libraryFiles(); } catch (err) { return page.set([c.banner.warn({ text: `Could not list the files: ${err.message}` })]); }
     try { keys = (await app.api.tasteKeys()).keys || []; } catch { /* no taste module: no keys to show */ }

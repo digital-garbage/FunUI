@@ -36,8 +36,6 @@ export default {
     // every block; the native one's dense fall-throughs print their own log lines, and nothing else says it is there.
     // A torch build that halves int8 speed on this GPU (cu12x on Blackwell). Asked once: the build cannot change while ComfyUI runs.
     const slow = warning("slow", "Slow torch for int8", "", () => app.maintenance?.cuda13(slow.title), "Fix");
-    // Shot camera runs without spaCy, but aims its moves with plain word rules.
-    const rough = warning("rough", "Camera targets rougher", "spaCy is off, so camera moves aim less well. Switch on Automatic camera and focus in Settings ▸ Models & Pipeline.", () => app.openSettings?.("modules"));
     // PTD runs its own four to eight hops and was trained without these: SLA, and any other enhancement that is on.
     const ptd = warning("ptd", "PTD with other features", "", () => app.openSettings?.("engine"));
     // Few-step and Two stages together: the schedule is cut by the Two stages settings, not the one the adapter was trained for.
@@ -86,20 +84,11 @@ export default {
       ptd.hidden = !others.length;
       ptd.title = `PTD was trained without these, and they can spoil its pictures: ${others.join(", ")}. Switch them off if the result looks wrong.`;
     };
-    let asking = 0;
-    const drawRough = () => {
-      const ps = app.pipeline, cam = ps.modulesById?.().conditioning_shot_camera, ask = ++asking;
-      if (!cam || !ps.activeModules().includes(cam) || ps.allOff?.()) { rough.hidden = true; return; }
-      Promise.resolve().then(() => app.api?.addons?.()).then((all) => {
-        if (ask === asking) rough.hidden = !all || all.some((a) => a.id === "camera" && a.state === "installed");
-      }).catch(() => {});                                   // no add-on list: say nothing
-    };
     drawPlain();
     drawPtd();
     drawMixed();
-    drawRough();
     draw(app.pipeline.slots());
-    const off = app.pipeline.subscribe ? app.pipeline.subscribe(() => { draw(app.pipeline.slots()); drawPlain(); drawPtd(); drawMixed(); drawRough(); }) : undefined;
-    return () => { [chip, plain, keyless, slow, rough, ptd, mixed, other].forEach((w) => w.destroy()); gone = true; clearTimeout(retry); clearInterval(codeTimer); if (typeof off === "function") off(); };
+    const off = app.pipeline.subscribe ? app.pipeline.subscribe(() => { draw(app.pipeline.slots()); drawPlain(); drawPtd(); drawMixed(); }) : undefined;
+    return () => { [chip, plain, keyless, slow, ptd, mixed, other].forEach((w) => w.destroy()); gone = true; clearTimeout(retry); clearInterval(codeTimer); if (typeof off === "function") off(); };
   },
 };

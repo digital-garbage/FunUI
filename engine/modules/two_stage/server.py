@@ -52,10 +52,9 @@ class Stages:
             cut = min(max(1, round(total * self.steps / max(1, self.steps + self.refine))), max(1, total - 1))
             self.note(f"Few-step is on: its {total} step(s) are split into {cut} at the small size and {total - cut} at the full size. "
                       "The schedule is cut by these settings and is not the one the adapter was trained for.")
-        elif self.refine and not self.finish:
+        elif self.refine:
+            # Keep the split tied to the module's requested counts, regardless of the incoming scheduler's length.
             sigmas = R.whole_range(sigmas, self.steps + self.refine)
-        elif self.refine and self.finish and self.refine >= len(sigmas) - 1:
-            sigmas = R.whole_range(sigmas, self.refine + 1)
         total = len(sigmas) - 1
         if not follows:
             cut = max(1, total - self.refine) if self.refine and self.finish else self.steps
@@ -65,9 +64,10 @@ class Stages:
         if grid == (h, w):
             return "the first stage would be as large as the full picture"
         first = R.whole_range(sigmas, self.steps) if self.finish and self.refine and not follows else sigmas[:cut + 1]
-        second = R.backed_up(sigmas, cut, self.back_up, self.start)
+        clean_handoff = self.finish and self.refine and not follows
+        second = R.backed_up(sigmas, cut, self.back_up, self.start, clean_handoff=clean_handoff)
         if self.start and abs(float(second[0]) - self.start) > 1e-4:
-            stop = float(sigmas[cut])
+            stop = 0.0 if clean_handoff else float(sigmas[cut])
             self.note(f"start level {self.start:g} not used as set: the first stage stops at {stop:.2f}, so "
                       + (f"a level below it cannot take noise away and the full size starts at {float(second[0]):.2f}"
                          if self.start <= stop else f"the full size starts at {float(second[0]):.2f}, just short of "

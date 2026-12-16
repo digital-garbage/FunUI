@@ -56,11 +56,8 @@ def _codec_machine() -> bool:
 
 
 ADDONS = (
-    {"id": "nvidia_vsr", "title": "NVIDIA RTX Super Resolution",
-     "hint": "Native upscaling for images and videos. Installs NVIDIA's own package, under its licence.",
-     "requires": ("nvidia-vfx>=0.2",), "modules": ("nvvfx",), "offered": _nvidia_gpu},
-    {"id": "nvidia_framegen", "title": "NVIDIA RTX Frame Generation",
-     "hint": "Adds in-between frames to finished videos (x2 to x4). Needs an RTX card and nvidia-vfx 0.2 or newer.",
+    {"id": "nvidia_rtx", "title": "NVIDIA RTX",
+     "hint": "AI upscaling and frame interpolation for finished images and videos. Installs NVIDIA's nvidia-vfx package under its licence.",
      "requires": ("nvidia-vfx>=0.2",), "modules": ("nvvfx",), "floors": {"nvidia-vfx": "0.2"}, "offered": _nvidia_gpu},
     {"id": "camera", "title": "Automatic camera and focus",
      "hint": "Lets Shot camera aim camera moves, cuts, transitions and focus at the right things in your prompts, using spaCy.",
@@ -73,6 +70,7 @@ ADDONS = (
      "requires": ("onnxruntime>=1.17",), "modules": ("onnxruntime",), "offered": lambda: True},
 )
 _BY_ID = {a["id"]: a for a in ADDONS}
+_LEGACY_IDS = {"nvidia_vsr": "nvidia_rtx", "nvidia_framegen": "nvidia_rtx"}
 
 
 def _version_tuple(v) -> tuple:
@@ -140,12 +138,13 @@ def _wanted(data) -> set:
     """What was asked for. With no file yet, whatever is already installed counts as wanted: the packs
     people installed before add-ons existed must not go quiet."""
     if data is not None and isinstance(data.get("wanted"), list):
-        return {i for i in data["wanted"] if i in _BY_ID}
+        return {_LEGACY_IDS.get(i, i) for i in data["wanted"] if i in _BY_ID or i in _LEGACY_IDS}
     return {a["id"] for a in ADDONS if _present(a)}
 
 
 def enabled(addon_id: str) -> bool:
     """Wanted and installed: the only state in which code may use the add-on."""
+    addon_id = _LEGACY_IDS.get(addon_id, addon_id)
     a = _BY_ID.get(addon_id)
     return bool(a) and a["offered"]() and addon_id in _wanted(_read()) and _present(a)
 

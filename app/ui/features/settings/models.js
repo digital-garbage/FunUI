@@ -287,7 +287,7 @@ export const models = (app) => function mount(ctx = {}) {
 ].filter(Boolean);
     const waiting = mods.waiting();
     page.set([note ? c.banner.warn({ text: note }) : null, ...status(),
-      waiting.length ? c.banner.info({ text: `Installing ${waiting.map((a) => a.title).join(", ")} now. The backend restarts by itself when the install is finished, and this page reloads then.` }) : null,
+      waiting.length ? c.banner.info({ text: `Installing ${waiting.map((a) => a.title).join(", ")} now. FunUI asks before restarting when the install is finished.` }) : null,
       !slots.length ? c.emptyState.default({ icon: "hexagon", title: "No pipeline loaded", hint: "Is a backend connected (Settings ▸ Backend)?" }) : null,
       ...modelGroups, ...mods.groups(draw), c.inset.group({ label: "Advanced", rows: adv })].filter(Boolean));
     refreshEditor();
