@@ -56,7 +56,7 @@ export function watchRestarts({ api, flush, reload = () => hardReload(), every =
   return { look, stop: () => { going = true; }, timer: timers.set(look, every) };
 }
 
-export function createMaintenance({ api, flush }) {
+export function createMaintenance({ api, flush, setupRunning = () => false }) {
   const tell = (text) => c.toast.warn({ text });
 
   // -> git status when it is usable, else says why and returns null
@@ -124,6 +124,7 @@ export function createMaintenance({ api, flush }) {
         rollback: gs.rollback_target ? `Undo last update - back to ${String(gs.rollback_target.commit).slice(0, 8)}` : "Nothing to undo yet" };
     },
     async update() {
+      if (setupRunning()) return tell("Wait for backend setup to finish first.");
       const gs = await status(false); if (!gs) return;
       const branch = gs.branch || "stable";
       // Local changes stop the code from moving, not the packages: the requirements check still runs, on its own.
@@ -140,6 +141,7 @@ export function createMaintenance({ api, flush }) {
       return run(`Pulling origin/${branch}…`, action, (r) => `${r.updated ? `Updated ${r.before} → ${r.after}.` : "Already up to date, restarting anyway."}${deps(r)}${far(r)}`);
     },
     async switchBranch() {
+      if (setupRunning()) return tell("Wait for backend setup to finish first.");
       const gs = await status(true); if (!gs) return;
       if (!(gs.branches || []).length) return tell("No git branches found.");
       const branch = await c.modal.choice({ title: "Switch FunUI branch", items: gs.branches.map((b) => ({ id: b, label: b, hint: [b === gs.branch ? "current" : "", BRANCH_NOTES[b]].filter(Boolean).join(" · ") })) }).result;
@@ -148,6 +150,7 @@ export function createMaintenance({ api, flush }) {
       return run(`Switching to ${branch}…`, () => api.git("checkout", { branch }), (r) => `On ${branch}${r.updated ? ` (${r.before} → ${r.after})` : ", already up to date"}.${deps(r)}${far(r)}`);
     },
     async rollback() {
+      if (setupRunning()) return tell("Wait for backend setup to finish first.");
       const gs = await status(true); if (!gs) return;
       const target = gs.rollback_target;
       if (!target) return tell("Nothing to roll back to - no update or branch switch on record.");
@@ -176,6 +179,7 @@ export function createMaintenance({ api, flush }) {
     },
     /** The connected backend runs other code than this app. Only after a yes: it moves to this app's branch and commit and restarts once. `say` is what differs. */
     async alignBackend(say) {
+      if (setupRunning()) return tell("Wait for backend setup to finish first.");
       if (!(await ask("Switch the backend's code", `${say || "The backend runs other code than this app."}\n\nSwitch it to this app's branch and commit and restart it? It is down for a minute. If a generation is running there, nothing changes.`))) return;
       const action = async () => {
         const got = await api.gitBackendSwitch();
@@ -185,6 +189,7 @@ export function createMaintenance({ api, flush }) {
       return run("Switching the backend's code…", action, (r) => r.say || "");
     },
     async restart() {
+      if (setupRunning()) return tell("Wait for backend setup to finish first.");
       try {
         const health = await api.health();
         if (health && health.maintenance && health.maintenance.phase === "installing") {

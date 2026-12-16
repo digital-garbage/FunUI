@@ -2,6 +2,7 @@
 // (done, installing now, waiting), and for the one running: the stage, the file and the download speed.
 // The numbers come from the backend's maintenance state (what pip says), asked once a second only while an install runs.
 import { composer as c, anchorNotices } from "../../composer/composer.js";
+import { backendSetupNotice } from "./setup.js";
 
 const UNITS = ["B", "kB", "MB", "GB"];
 export const size = (n) => { let v = Number(n) || 0, i = 0; while (v >= 1000 && i < UNITS.length - 1) { v /= 1000; i += 1; } return `${i ? v.toFixed(v < 10 ? 1 : 0) : Math.round(v)} ${UNITS[i]}`; };
@@ -26,6 +27,7 @@ export default {
   setup({ host, app }) {
     // The corner card sits above the right end of this row, where the Composer button is.
     const unanchor = anchorNotices(() => { const last = host.lastElementChild; return last ? last.getBoundingClientRect() : null; });
+    const stopSetup = backendSetupNotice(app);
     const body = c.region.stack({ gap: "md" });
     let entry = null, state = null, timer = null;
     const draw = () => {
@@ -51,6 +53,6 @@ export default {
     };
     const off = app.on ? app.on((what) => { if (what === "installs") { fresh(app.installs && app.installs.state); follow(); } }) : () => {};
     if (app.installs && app.installs.state) { fresh(app.installs.state); follow(); }
-    return () => { off(); unanchor(); if (timer) clearInterval(timer); if (entry) entry.remove(); };
+    return () => { stopSetup(); off(); unanchor(); if (timer) clearInterval(timer); if (entry) entry.remove(); };
   },
 };

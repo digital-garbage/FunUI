@@ -1,0 +1,131 @@
+import { composer as c } from "../../composer/composer.js";
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Wait for an asynchronous install or download to reach a terminal state.
+async function until(read, pending) {
+  const end = Date.now() + 30 * 60 * 1000;
+  while (Date.now() < end) {
+    const state = await read();
+    if (!pending(state)) return state;
+    await wait(1500);
+  }
+  throw new Error("The operation is still running. Check its progress before restarting.");
+}
+
+export function backendSetupNotice(app) {
+  let entry = null, connected = false, stopped = false, dismissed = false;
+  const notice = () => {
+    if (entry || dismissed || !connected) return;
+    entry = c.notice.post({ id: "backend-setup", tone: "info", title: "Backend setup",
+      text: "Check the connected backend for files, modules and updates used by this project.",
+      action: c.button.sm({ label: "Check backend…", tone: "primary", onClick: open }),
+      onClose: () => { entry = null; dismissed = true; } });
+  };
+  const checkConnection = async () => {
+    try {
+      const status = await app.api.backend();
+      if (stopped) return;
+      const now = status.phase === "connected";
+      if (!now && connected) { if (entry) entry.remove(); entry = null; dismissed = false; }
+      connected = now;
+      notice();
+    } catch { /* retry when the client answers */ }
+  };
+
+  async function open() {
+    const body = c.region.stack({ gap: "md" });
+    body.set([c.hint.default({ text: "Checking the backend…" })]);
+    const win = c.modal.stacked({ title: "Check backend", size: "md", sheet: true, body });
+    try {
+      await app.pipeline.ensureLoaded();
+      const [addons, lag, veda] = await Promise.all([
+        app.api.addons(true), app.api.gitBackend(), app.api.vedaState().catch(() => null),
+      ]);
+      const wanted = app.project.pref("addons", []) || [];
+      const normalized = wanted.map((id) => id === "nvidia_vsr" || id === "nvidia_framegen" ? "nvidia_rtx" : id);
+      const items = addons.filter((a) => normalized.includes(a.id) && ["available", "disabled"].includes(a.state))
+        .map((a) => ({ id: `addon:${a.id}`, title: `Install or enable ${a.title}`, kind: "addon", value: a.id, selected: true }));
+      const settings = app.pipeline.currentValues() || {};
+      if (settings.sla?.enabled && settings.sla.method === "veda" && veda) {
+        for (const model of veda.models || []) if (model.state === "absent" || model.state === "error") {
+          items.push({ id: `veda:${model.id}`, title: `Download Veda ${model.title}`, kind: "veda", value: model.id, selected: true, hint: `${Math.round(model.size / 1048576)} MB. ${model.hint || ""}` });
+        }
+      }
+      if (lag?.behind) items.push({ id: "update", title: "Update backend to this app's version", kind: "update", selected: true, hint: lag.say });
+      const rows = items.map((item) => c.toggle.default({ label: item.title, hint: item.hint || "", checked: true, onChange: (value) => { item.selected = value; } }));
+      if (items.some((item) => item.kind === "veda")) rows.push(c.settingsRow.default({ label: `Downloading accepts the ${veda.license.name}`,
+        hint: "Review the licence before downloading.", control: c.button.sm({ label: "Read licence", tone: "ghost", onClick: () => app.dom.openTab(veda.license.url) }) }));
+      body.set(rows.length ? [c.inset.group({ rows })] : [c.hint.default({ text: "No missing project modules, managed files or backend update found." })]);
+      win.setFooter({ actions: [c.button.sm({ label: "Close", tone: "ghost", onClick: () => win.close() }),
+        ...(items.length ? [c.button.sm({ label: "Apply selected", tone: "primary", onClick: () => { win.close(); run(items.filter((item) => item.selected)); } })] : [])] });
+    } catch (err) {
+      body.set([c.hint.default({ text: `Could not check the backend: ${err.message}` })]);
+      win.setFooter({ actions: [c.button.sm({ label: "Close", onClick: () => win.close() })] });
+    }
+  }
+
+  async function run(items) {
+    if (!items.length || app.backendSetupRunning) return;
+    app.backendSetupRunning = true;
+    const failures = [], finished = [];
+    const progress = c.notice.post({ id: "backend-setup-progress", tone: "info", title: "Preparing backend", text: "Starting selected actions…" });
+    const say = (text) => progress.update({ title: "Preparing backend", text });
+    try {
+      // The update endpoint restarts the backend, so it must run after every install and download.
+      for (const item of items.filter((x) => x.kind !== "update")) {
+        say(item.title);
+        try {
+          if (item.kind === "addon") {
+            await app.api.setAddon(item.value, true);
+            const result = await until(() => app.api.addons(true), (list) => list.some((a) => a.installing || a.state === "pending"));
+            const state = result.find((a) => a.id === item.value);
+            const health = await app.api.health();
+            const installed = ["installed", "disabled"].includes(state?.state) || (health?.maintenance?.finished || []).includes(item.title.replace("Install or enable ", ""));
+            if (!state || state.failed || !installed) throw new Error(state?.failed || "Installation did not finish successfully.");
+          } else {
+            await app.api.vedaDownload(item.value);
+            const state = await until(() => app.api.vedaState(), (s) => (s.models || []).some((m) => m.id === item.value && m.state === "downloading"));
+            const model = (state.models || []).find((m) => m.id === item.value);
+            if (!model || model.state !== "ready") throw new Error(model?.error || "Download did not finish successfully.");
+          }
+          finished.push(item.title);
+        } catch (err) { failures.push(`${item.title}: ${err.message}`); }
+      }
+      let safeToRestart = false;
+      try {
+        await until(async () => {
+          const [health, files] = await Promise.all([app.api.health(), app.api.vedaState()]);
+          return { health, files };
+        }, ({ health, files }) => health?.maintenance?.phase === "installing" || (files.models || []).some((m) => m.state === "downloading"));
+        safeToRestart = true;
+      } catch (err) { failures.push(`Could not confirm that all operations finished: ${err.message}`); }
+      let restarted = false;
+      if (items.some((item) => item.kind === "update")) {
+        say("Updating backend…");
+        try {
+          if (!safeToRestart) throw new Error("The backend update will be available after the other operations finish.");
+          if (failures.length && !await c.modal.dialogue({ title: "Some actions failed", message: `${failures.join("\n")}\n\nContinue with the backend update and restart?`, confirmLabel: "Update and restart", cancelLabel: "Later" }).result) {
+            throw new Error("Update postponed.");
+          }
+          const result = await app.api.gitBackendSwitch();
+          if (result.blocked) throw new Error(result.say || "The backend could not be updated.");
+          restarted = Boolean(result.restarting);
+          if (restarted) finished.push("Backend updated");
+        } catch (err) { failures.push(`Backend update: ${err.message}`); }
+      }
+      progress.update({ title: failures.length ? "Backend setup finished with errors" : "Backend setup finished",
+        tone: failures.length ? "warn" : "info", text: [...finished, ...failures].join("\n") || "Nothing changed." });
+      if (!restarted && safeToRestart && finished.length) {
+        app.installs.prompted = true;
+        app.backendSetupRunning = false;
+        await app.maintenance.restart();
+      }
+    } finally { app.backendSetupRunning = false; }
+  }
+
+  checkConnection();
+  const timer = setInterval(checkConnection, 5000);
+  if (timer.unref) timer.unref();
+  return () => { stopped = true; clearInterval(timer); if (entry) entry.remove(); };
+}

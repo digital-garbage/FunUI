@@ -1,0 +1,65 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { setupDom, teardownDom } from "../../composer/tests/_dom.js";
+
+let backendSetupNotice, resetNotices;
+test.before(async () => {
+  setupDom();
+  ({ backendSetupNotice } = await import("./setup.js"));
+  ({ _resetNotices: resetNotices } = await import("../../composer/elements/notice.js"));
+});
+test.after(() => teardownDom());
+test.afterEach(() => { resetNotices(); document.body.replaceChildren(); });
+const tick = () => new Promise((r) => setTimeout(r, 10));
+const click = (label) => [...document.querySelectorAll("button")].find((b) => b.textContent.includes(label)).click();
+
+test("the backend notice opens selected actions and updates only after installs and downloads finish", async () => {
+  const calls = [];
+  let addon = "available", model = "absent";
+  const app = {
+    api: {
+      backend: async () => ({ phase: "connected" }),
+      addons: async () => [{ id: "camera", title: "Camera", state: addon }],
+      setAddon: async () => { calls.push("install"); addon = "installed"; },
+      gitBackend: async () => ({ behind: true, say: "Other version" }),
+      gitBackendSwitch: async () => { calls.push("update"); return { restarting: true }; },
+      vedaState: async () => ({ models: [{ id: "r2va", title: "R2VA", size: 100, state: model }], license: { name: "test licence", url: "https://example.com" } }),
+      vedaDownload: async () => { calls.push("download"); model = "ready"; },
+      health: async () => ({ maintenance: { phase: "idle" } }),
+    },
+    pipeline: { ensureLoaded: async () => {}, currentValues: () => ({ sla: { enabled: true, method: "veda" } }) },
+    project: { pref: () => ["camera"] }, dom: { openTab: () => {} }, installs: {}, maintenance: { restart: async () => calls.push("restart") },
+  };
+  const stop = backendSetupNotice(app);
+  await tick();
+  click("Check backend…");
+  await tick();
+  assert.match(document.body.textContent, /Install or enable Camera/);
+  assert.match(document.body.textContent, /Download Veda R2VA/);
+  assert.match(document.body.textContent, /test licence/);
+  click("Apply selected");
+  await tick();
+  assert.deepEqual(calls, ["install", "download", "update"]);
+  assert.equal(app.backendSetupRunning, false);
+  stop();
+});
+
+test("a failed module is reported and a successful file download still offers a restart", async () => {
+  let model = "absent", restarts = 0;
+  const app = {
+    api: {
+      backend: async () => ({ phase: "connected" }), addons: async () => [{ id: "camera", title: "Camera", state: "available" }],
+      setAddon: async () => { throw new Error("network failed"); }, gitBackend: async () => ({ behind: false }),
+      vedaState: async () => ({ models: [{ id: "r2va", title: "R2VA", size: 100, state: model }], license: { name: "test licence", url: "https://example.com" } }),
+      vedaDownload: async () => { model = "ready"; }, health: async () => ({ maintenance: { phase: "idle" } }),
+    },
+    pipeline: { ensureLoaded: async () => {}, currentValues: () => ({ sla: { enabled: true, method: "veda" } }) },
+    project: { pref: () => ["camera"] }, dom: { openTab: () => {} }, installs: {}, maintenance: { restart: async () => { restarts++; } },
+  };
+  const stop = backendSetupNotice(app);
+  await tick(); click("Check backend…"); await tick(); click("Apply selected"); await tick();
+  assert.match(document.body.textContent, /network failed/);
+  assert.equal(restarts, 1);
+  assert.equal(app.backendSetupRunning, false);
+  stop();
+});
