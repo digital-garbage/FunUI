@@ -121,7 +121,7 @@ export function projectRows(p, slots, api, app = {}) {
       pictureFit(p, slots),
       ...custom(p, open)], size.length ? size.map((x) => x.now).join(" × ") : `${frames.now ?? ""}`, true),
     ...frameCarry(app),
-    fold("project-prompt", "Prompt", [c.field.default({ label: "Anchor", hint: "Put in front of every scene's prompt.", control: c.textarea.md({ label: "Anchor", value: p.anchor, rows: 2, onInput: (v) => p.setAnchor(v) }) }),
+    fold("project-prompt", "Prompt", [c.field.default({ label: "Prefix", hint: "Put in front of every scene's prompt.", control: c.textarea.md({ label: "Prefix", value: p.anchor, rows: 2, onInput: (v) => p.setAnchor(v) }) }),
       c.field.default({ label: "Negative prompt", hint: "What to steer away from. A model that ignores negative prompts (MiniMax H3) uses it only with Shadow negative or Negative erase on.", control: c.textarea.md({ label: "Negative prompt", value: p.negative, rows: 2, onInput: (v) => p.setNegative(v) }) }),
       c.toggle.default({ label: "Postfix", hint: "Appended to every scene (a style or quality tag, say).", checked: open.postfix_enabled !== false, onChange: (v) => p.setField("postfix_enabled", v) }),
       c.toggle.default({ label: "Number shots", hint: "Write sh on its own between shots, such as \"MPOV sh WALKIN sh GREET\": each sh becomes the next [Shot 1], [Shot 2] and so on when the prompt is sent.", checked: (((p.project || {}).editor_settings || {}).shot_numbers === true), onChange: (v) => p.setPref && p.setPref("shot_numbers", v) }),

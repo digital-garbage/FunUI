@@ -29,6 +29,8 @@ export default {
     const button = c.button.sm({ label: "Status", tone: "neutral", title: "Project saving, backend connection and live load", onClick: () => {
       if (pop) return pop.close();
       pop = c.popover.anchored({ anchor: button, side: "bottom", align: "end", onClose: () => { pop = null; }, body });
+      pop.node.style.setProperty("--inset-min-w", "0px");
+      pop.node.style.width = "min(280px, 90vw)";
       draw(); readLoad();
     } });
     const row = (label, text, hint) => c.settingsRow.default({ label, hint, control: c.text.sm({ text }) });

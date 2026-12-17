@@ -30,7 +30,7 @@ export function templatesBar(app, own) {
     return true;
   });
   const clear = async () => {
-    if (!(await c.modal.dialogue({ title: "Clear the global prompt", message: "Empties the anchor and every scene's text, and stops using the current template. Variables and postfix are left alone. Undo restores it.", confirmLabel: "Clear", tone: "danger" }).result)) return;
+    if (!(await c.modal.dialogue({ title: "Clear the global prompt", message: "Empties the prefix and every scene's text, and stops using the current template. Variables and postfix are left alone. Undo restores it.", confirmLabel: "Clear", tone: "danger" }).result)) return;
     p.edit((pr) => { pr.anchor = ""; storyRoots(pr).forEach((s) => { s.text = ""; }); pr.active_prompt_template = ""; return true; });
   };
   const rename = async (active) => {

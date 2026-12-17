@@ -52,7 +52,7 @@ export const story = (app, own) => {
       area.dispatchEvent(new Event("input", { bubbles: true }));
     } })] }),
     box, warn,
-    c.hint.default({ text: `Scenes are cut at the word “${marker}”. Edits apply to the scenes as you type; the anchor is its own field.` }),
+    c.hint.default({ text: `Scenes are cut at the word “${marker}”. Edits apply to the scenes as you type; the prefix is its own field.` }),
     c.collapsible.default({ label: "+ Variables", body: variablesPanel(app, own) }),
   ] });
 };

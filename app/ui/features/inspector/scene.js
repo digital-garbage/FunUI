@@ -14,7 +14,7 @@ const MODES = [{ value: "project", label: "Project default" }, { value: "timelin
 const mediaField = (app, p, sc, { label, hint, key, multiple, kinds, empty }) => {
   const ids = multiple ? sc[key] || [] : sc[key] ? [sc[key]] : [];
   const set = (next) => p.setScene(sc.id, key, multiple ? next : next[0] || null);
-  const full = ids.length ? namesOf(ids, app.api, () => app.say("bin")).join(", ") : empty, shownNames = c.text.sm({ text: `◇  ${full}` });
+  const full = ids.length ? namesOf(ids, app.api, () => app.say("bin")).join(", ") : empty, shownNames = c.text.sm({ text: full });
   shownNames.node.title = full;
   return c.field.default({ label, hint, control: c.toolbar.default({
     items: [shownNames],
@@ -50,7 +50,7 @@ export function sceneRows(p, app) {
     ...(cuts ? [c.hint.default({ text: "This scene has editorial cuts - Generate regens the whole uncut scene." })] : []),
     ...(isSubclip(sc) ? [c.hint.default({ text: "This is a cut: its prompt and source belong to the first part." })] : [group("Prompt",
       c.textarea.md({ label: "Prompt", value: sc.text || "", rows: 4, onInput: (v) => p.setText(sc.id, v) }),
-      c.toggle.default({ label: "Own prefix", hint: "Put this text in front of this scene's prompt instead of the project's anchor. Empty: no prefix for this scene.", checked: typeof sc.anchor === "string", onChange: (v) => p.setScene(sc.id, "anchor", v ? (open.anchor || "") : null) }),
+      c.toggle.default({ label: "Own prefix", hint: "Put this text in front of this scene's prompt instead of the project's prefix. Empty: no prefix for this scene.", checked: typeof sc.anchor === "string", onChange: (v) => p.setScene(sc.id, "anchor", v ? (open.anchor || "") : null) }),
       ...(typeof sc.anchor === "string" ? [c.textarea.md({ label: "Prefix of this scene", value: sc.anchor, rows: 2, onInput: (v) => p.setScene(sc.id, "anchor", v) })] : []))]),
     fold("scene-pictures", "Pictures", [mediaField(app, p, sc, { label: "Aspect ratio source", hint: "The scene's picture. Its shape sets the aspect ratio; the project's Width and Height set the size.",
       key: "source_image", multiple: false, kinds: ["image", "video"], empty: "none" }),
@@ -66,6 +66,6 @@ export function sceneRows(p, app) {
       ] }),
       drift(sc, open)], `${(effFrames(sc, open) / effFps(sc, open)).toFixed(1)} s`)] : []),
     group("", c.checkboxRow.default({ label: "Exclude from full generation", hint: "Generate leaves this scene out.", checked: Boolean(sc.excluded), onChange: (v) => p.setScene(sc.id, "excluded", v) })),
-    c.banner.info({ text: "Made with the project's pipeline and module settings", action: { label: "Models & Pipeline →", onClick: () => app.openSettings && app.openSettings("engine") } }),
+    c.banner.info({ text: "Generation uses the project's model and enhancement settings.", action: { label: "Models & Pipeline →", onClick: () => app.openSettings && app.openSettings("engine") } }),
   ];
 }
