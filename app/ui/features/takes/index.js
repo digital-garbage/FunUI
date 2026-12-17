@@ -12,7 +12,7 @@ export default {
   needs: ["project", "selection", "runner"],
   setup({ host, app }) {
     const p = app.project;
-    const many = c.iconButton.sm({ icon: "film", label: "Generate this many variations of the same prompt with different seeds",
+    const many = c.iconButton.toolbar({ icon: "film", label: "Generate this many variations of the same prompt with different seeds",
       onClick: async () => {
         const sc = p.selected;
         if (!sc || !isGenerative(sc)) return c.toast.warn({ text: "Pick a generated scene first." });

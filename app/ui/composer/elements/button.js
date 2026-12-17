@@ -73,7 +73,7 @@ for (const size of ["xl", "lg", "md", "sm", "menu"]) define("button", size, (pro
 
 // Icon-only controls take `label` as their accessible name, not as decoration.
 // Making it required is the cheapest way to stop a toolbar of unlabelled glyphs.
-for (const size of ["md", "sm", "micro"]) {
+for (const size of ["md", "sm", "micro", "toolbar"]) {
   define("iconButton", size, ({ icon, label, onClick, tone = "ghost", disabled, pressed } = {}) => {
     if (!label) throw new TypeError("iconButton needs a label: it is the accessible name and the tooltip.");
     const node = el("button", {

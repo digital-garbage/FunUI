@@ -61,10 +61,10 @@ export default {
     retryButton.node.hidden = true;
     const empty = c.emptyState.default({ icon: "clapper", title: "No video yet", hint: "Generate a video or add it from Media bin" });
     const scrub = c.slider.sm({ label: "Playback position", min: 0, max: 1, step: 0.01, onChange: (v) => { if (live) { const lv = video(); if (lv) lv.currentTime = v; } else head.set(v); } });
-    const stop = c.iconButton.sm({ icon: "stop", label: "Stop", onClick: () => { pause(); if (live) { const lv = video(); if (lv) lv.currentTime = 0; liveTick(); } else head.set(0); } });
-    const play = c.iconButton.sm({ icon: "play", label: "Play", onClick: () => (playing ? pause() : start()) });
+    const stop = c.iconButton.toolbar({ icon: "stop", label: "Stop", onClick: () => { pause(); if (live) { const lv = video(); if (lv) lv.currentTime = 0; liveTick(); } else head.set(0); } });
+    const play = c.iconButton.toolbar({ icon: "play", label: "Play", onClick: () => (playing ? pause() : start()) });
     const time = c.text.sm({ text: timecode(0, 25) });
-    const frame = c.iconButton.sm({ icon: "camera", label: "Save frame", disabled: true, onClick: saveFrame });
+    const frame = c.iconButton.toolbar({ icon: "camera", label: "Save frame", disabled: true, onClick: saveFrame });
     let target = "", anchorKey = "";
     const anchor = c.region.stack({ gap: "none" });       // the "save frame to" choice: the bin, or a scene's i2v anchor
     function drawAnchor() {

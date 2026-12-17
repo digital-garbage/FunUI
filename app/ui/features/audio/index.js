@@ -13,9 +13,9 @@ export default {
     const draw = () => {
       const open = p.project, sc = open && sel.focus ? open.scenes.find((s) => s.id === sel.focus) : null;
       const lane = open && sc ? trackFor(open, sc.id) : null;
-      put(c.iconButton.sm({ icon: "audio", label: "Separate audio into its own track", disabled: !(open && sc && hasEmbeddedAudio(sc, open)),
+      put(c.iconButton.toolbar({ icon: "audio", label: "Separate audio into its own track", disabled: !(open && sc && hasEmbeddedAudio(sc, open)),
           onClick: () => p.edit((pr) => separate(pr, sel.focus)) }).node,
-        c.iconButton.sm({ icon: "trash", label: "Remove separated audio track", tone: "danger", disabled: !lane,
+        c.iconButton.toolbar({ icon: "trash", label: "Remove separated audio track", tone: "danger", disabled: !lane,
           onClick: () => p.edit((pr) => removeTrack(pr, lane.id)) }).node,
         c.chip.neutral({ label: sel.ids.length ? `${sel.ids.length} clip${sel.ids.length > 1 ? "s" : ""} selected` : "no clip selected" }).node);
     };
