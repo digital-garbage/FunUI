@@ -32,11 +32,11 @@ def test_custom_markers_persist_and_join_uses_the_first():
     assert story.join(["a", "b"]) == "a\nCut\nb"
 
 
-def test_empty_marker_list_uses_blank_lines_and_persists():
+def test_empty_marker_list_does_not_split_and_persists():
     story.save_markers([])
     assert story.markers() == []
-    assert story.join(["a", "b"]) == "a\n\nb"
-    assert story.split("a\n\nb") == ["a", "b"]
+    assert story.join(["a", "b"]) == "a"
+    assert story.split("a\n\nb") == ["a\n\nb"]
     assert story.split("a qcut b") == ["a qcut b"]
 
 

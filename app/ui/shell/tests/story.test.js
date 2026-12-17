@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyStory, clash, joinStory, match, shownStory, storyRoots } from "../story.js";
+import { applyStory, applyUnsplitStory, clash, joinStory, match, shownStory, storyRoots } from "../story.js";
 
 const proj = () => ({ scenes: [{ id: "a", text: "one" }, { id: "b", text: "two" }, { id: "v", text: "", source: { type: "video", media_ref: "m" } }, { id: "c", text: "three" }], scene_renders: {}, scene_ghosts: [] });
 const texts = (p) => p.scenes.map((s) => `${s.id}:${s.text}`);
@@ -125,7 +125,9 @@ test("the shown list, not the plan, decides who a part is when the plan moved me
 });
 
 
-test("with no cut words the global prompt joins scenes with blank lines", () => {
+test("with no cut words editing leaves other scenes intact", () => {
   const p = { scenes: [{ id: "a", text: "first" }, { id: "b", text: "second" }] };
-  assert.equal(joinStory(p, ""), "first\n\nsecond");
+  assert.equal(joinStory(p, ""), "first");
+  assert.equal(applyUnsplitStory(p, "first\n\nmore"), true);
+  assert.deepEqual(p.scenes.map((s) => s.text), ["first\n\nmore", "second"]);
 });

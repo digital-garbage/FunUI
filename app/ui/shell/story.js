@@ -16,7 +16,19 @@ export const storyRoots = (p) => {
   return out;
 };
 
-export const joinStory = (p, marker = "qcut") => storyRoots(p).map((s) => (s.text || "").trim()).join(marker ? `\n${marker}\n` : "\n\n");
+export const joinStory = (p, marker = "qcut") => {
+  const roots = storyRoots(p);
+  return marker ? roots.map((s) => (s.text || "").trim()).join(`\n${marker}\n`) : (roots[0]?.text || "");
+};
+
+/** Without cut words, edit the first scene and leave all other scenes intact. */
+export function applyUnsplitStory(p, text) {
+  const first = storyRoots(p)[0];
+  if (!first) return applyStory(p, [text]);
+  if (first.text === text) return false;
+  first.text = text;
+  return true;
+}
 
 const words = (t) => new Set(String(t).toLowerCase().match(/[\p{L}\p{N}]+/gu) || []);
 const likeness = (a, b) => { const x = words(a), y = words(b); let n = 0; for (const w of x) if (y.has(w)) n += 1; return x.size + y.size - n ? n / (x.size + y.size - n) : 0; };
@@ -47,7 +59,7 @@ export const shownStory = (p) => storyRoots(p).map((r) => ({ id: r.id, text: r.t
 
 /** The first scene whose own text holds a cut word: the story would show it as two scenes. */
 export const clash = (p, words) => {
-  if (!words.length) return storyRoots(p).find((s) => /\n\s*\n/.test(s.text || "")) || null;
+  if (!words.length) return null;
   const re = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${words.map((w) => w.trim().split(/\s+/).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+")).join("|")})(?![\\p{L}\\p{N}_])`, "iu");
   return storyRoots(p).find((s) => re.test(s.text || "")) || null;
 };

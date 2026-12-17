@@ -1,6 +1,6 @@
 // Composer: the floating "prompt craft" window. Opens from the timeline header; its tabs are the ones v4 had.
 import { composer as c } from "../../composer/composer.js";
-import { applyStory, clash, joinStory, shownStory } from "../../shell/story.js";
+import { applyStory, applyUnsplitStory, clash, joinStory, shownStory } from "../../shell/story.js";
 import { shortcuts } from "./shortcuts.js";
 import { cuts } from "./cuts.js";
 import { enhance } from "./enhance.js";
@@ -24,13 +24,13 @@ export const story = (app, own) => {
     try {
       const { scenes } = await app.api.storySplit(text);
       if (mine !== asked || !p.project || p.project.id !== pid) return;     // typed more meanwhile, or another project opened: not for this one
-      p.edit((pr) => applyStory(pr, scenes, shown));
+      p.edit((pr) => words.length ? applyStory(pr, scenes, shown) : applyUnsplitStory(pr, text));
       if (p.project) shown = shownStory(p.project);
     } catch (err) { c.toast.warn({ text: `Could not split the global prompt: ${err.message}` }); }
   }
   app.api.storyMarkers().then((r) => { words = r.markers || words; marker = words[0] || ""; sync(); }).catch(() => {});
   function sync() {
-    warn.setText(p.project && clash(p.project, words) ? (words.length ? `A scene's own text contains a cut word (${words.join(", ")}), so the global prompt shows it as two scenes. Remove the word from that scene.` : "A scene contains a blank line, which separates scenes when no cut words are set. Editing the global prompt may split it.") : "");
+    warn.setText(p.project && clash(p.project, words) ? `A scene's own text contains a cut word (${words.join(", ")}), so the global prompt shows it as two scenes. Remove the word from that scene.` : "");
     if (!p.project || app.dom.focusOn(area) || timer) return;           // never rewrite the box while it is being typed in
     const next = joinStory(p.project, marker);
     if (area.value !== next) box.setValue(next);

@@ -3,7 +3,7 @@
 `Scene.text` stays the truth (core/projects.py). A story is only a second way
 to look at and edit the same scenes: `join` lays them out with a marker between
 each, `split` reads that text back into scenes. Cut words are optional. Without
-them, a blank line separates scenes. A marker is a word the person types
+them, the prompt remains a single scene. A marker is a word the person types
 (`qcut` by default); it is consumed on split, so a cut is never part of
 any scene's text, and only typed words cut -- shortcut expansion happens later
 (core/prompt_build.py) and never moves a boundary.
@@ -45,7 +45,7 @@ def _clean(raw) -> list[str]:
 
 
 def save_markers(raw) -> list[str]:
-    """Save cut words. An empty list uses blank lines between scenes."""
+    """Save cut words. An empty list disables splitting."""
     if not isinstance(raw, list):
         raise ValueError("cut words must be a list")
     clean = _clean(raw)
@@ -66,11 +66,12 @@ def _pattern(words: list[str]):
 
 def split(text: str, words: list[str] | None = None) -> list[str]:
     chosen = markers() if words is None else words
-    parts = _pattern(chosen).split(str(text or "")) if chosen else str(text or "").replace("\r\n", "\n").split("\n\n")
+    parts = _pattern(chosen).split(str(text or "")) if chosen else [str(text or "")]
     return [p.strip() for p in parts]
 
 
 def join(scenes, words: list[str] | None = None) -> str:
     chosen = markers() if words is None else words
-    separator = f"\n{chosen[0]}\n" if chosen else "\n\n"
-    return separator.join(str(s or "").strip() for s in scenes)
+    if not chosen:
+        return str(next(iter(scenes), "") or "").strip()
+    return f"\n{chosen[0]}\n".join(str(s or "").strip() for s in scenes)
