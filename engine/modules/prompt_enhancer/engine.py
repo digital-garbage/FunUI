@@ -15,7 +15,7 @@ import shutil
 import threading
 import time
 
-from core import log
+from core import log, log_policy
 
 THINK_BUDGET = 3000      # tokens a thinking model may reason in, on top of the length setting for its answer
 REPO_FILES = ["*.json", "*.safetensors", "*.jinja", "*.model", "*.txt", "*.tiktoken"]      # no GGUF or other copies of the same weights
@@ -120,10 +120,11 @@ def same_model(a, b):
     return key(parts[0]) == key(parts[1])
 
 
-def _say(message):
+def _say(message, *, essential=False):
     """A line in FunUI's log: the engine does not run through ComfyUI, so this is how its loading and writing can be followed there."""
     try:
-        log.info("FunUI Prompt enhancer", message)
+        if essential or log_policy.xverbose:
+            log.info("FunUI Prompt enhancer", message)
     except Exception:                                               # noqa: BLE001 -- a log line never stops the model
         pass
 
@@ -718,7 +719,7 @@ class Engine:
                 self.phase = "loading"
             started = time.time()
             job.message = f"looking for {source}"
-            _say(f"engine: loading {source} (the first time downloads it)")
+            _say(f"engine: loading {source} (the first time downloads it)", essential=True)
             try:
                 folder, weights = self._fetch(source)
                 weighted = bool(weights)
@@ -780,7 +781,7 @@ class Engine:
                     self.phase, self.message = "error", str(exc)
                 else:
                     self.load_error = f"could not load {label(source)}: {exc}"          # the old model is still there and still serves
-                _say(f"engine: could not load {source}: {exc}")
+                _say(f"engine: could not load {source}: {exc}", essential=True)
                 raise
             finally:
                 self.ld = None
@@ -817,7 +818,7 @@ class Engine:
                 _say(f"engine: downloaded {source}")
                 done = f"downloaded {label(source)}"
             except Exception as exc:                                # noqa: BLE001 -- said in the status, raised to the caller
-                _say(f"engine: could not download {source}: {exc}")
+                _say(f"engine: could not download {source}: {exc}", essential=True)
                 failed = f"download failed: {exc}"
                 if idle and self.ld is None:
                     self.phase, self.message = "error", failed
@@ -1071,7 +1072,7 @@ class Engine:
                     except Exception:                               # noqa: BLE001 -- a model that cannot do the speed-ups still answers, the plain way
                         if compiled and not self.compile_off and stats["steps"] <= 2 and not self.cancel.is_set():
                             self.compile_off = True                 # this model or card cannot: off until the model is loaded again
-                            _say("engine: the compiled writing step did not work here, writing the plain way from now on")
+                            _say("engine: the compiled writing step did not work here, writing the plain way from now on", essential=True)
                             self._snap = None
                             run(False)
                             return

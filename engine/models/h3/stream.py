@@ -171,7 +171,7 @@ def run(env: Env) -> dict:
     station = {"video_decoder": None, "video_decoder_part": None}
     ctx.join("decode", model=model, values=station)
     decoder_part = station["video_decoder_part"] or env.names["h3.vae"]
-    S._say(ctx, f"streaming {n} chunks of {cf} frames ({lat_n} latent frames), {steps} steps each, {history} chunk(s) of history")
+    S._say(ctx, f"streaming {n} chunks of {cf} frames ({lat_n} latent frames), {steps} steps each, {history} chunk(s) of history", compact="Streaming")
     video = live.LiveVideo(env.fps, ctx.job_id)
     cache = cfg.get("cache")
     mix = cfg.get("mix")                                        # Mix Forcing: its own cache, attention rules and timeline (mixforcing.py)

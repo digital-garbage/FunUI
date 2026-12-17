@@ -6,6 +6,8 @@ promises every job gets: out of memory, NaN or a missing file is a job error wit
 a plain sentence, never a crash of the server.
 """
 
+from core import log_policy
+
 import importlib
 import logging
 import os
@@ -284,6 +286,10 @@ class Runner:
             raise JobFailed(f"{len(missing)} input file(s) never reached the server.", stage="prepare")
         _decl, package = self.families[family]
         model_server = importlib.import_module(f"{package}.server")
+        if not log_policy.xverbose:
+            enabled = ", ".join(dict.fromkeys(stations.enhancements()))
+            if enabled:
+                log.info("job %s: enhancements: %s", job.id[:8], enabled)
         hooks = RunHooks()
         ctx = JobContext(job.id, self.memory, self.device, self.dtype(manifest), control, self.library, self.assets, self.cache,
                          hooks=hooks, stations=stations, extras=self.extras)

@@ -7,6 +7,8 @@ never silently rerun. The same manifest is the same job: sending it again
 returns the job that already exists, and a finished one keeps its results.
 """
 
+from core import log_policy
+
 import json
 import logging
 import os
@@ -111,6 +113,9 @@ class RunControl:
             return
         every = 1 if total <= 40 else max(1, total // 20)
         if done % every and done != total:
+            return
+        if not log_policy.xverbose:
+            log.info("job %s: %s %d of %d (%d%%)", self._job.id[:8], stage, done, total, 100 * done // total)
             return
         now = time.time()
         started = getattr(self, "_stage_at", None)
@@ -420,7 +425,7 @@ class Queue:
             job = self.jobs[pick]
             self._save_order()
             job.state, job.started, job.progress = "running", time.time(), {}
-            log.info("job %s started: %s", job.id[:8], _describe(job.manifest))
+            log.info("job %s started: %s", job.id[:8], _describe(job.manifest) if log_policy.xverbose else (job.manifest.get("model") or {}).get("family", "generation"))
             self._running = RunControl(self, job)
             self._changed(job)
             return job

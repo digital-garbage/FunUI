@@ -4,6 +4,8 @@ Files are memory-mapped, so a model bigger than the machine's memory still runs 
 the system keeps the parts in use and reads the rest again from disk.
 """
 
+from core import log_policy
+
 import contextlib
 import io
 import os
@@ -729,9 +731,10 @@ def _host(label: str) -> str:
         return ""
 
 
-def _say(ctx, text: str) -> None:
+def _say(ctx, text: str, compact: str = "") -> None:
     """A line for the backend's log (a context that has no log line is fine: tests). Each line also marks where a stage began."""
-    getattr(ctx, "say", lambda _t: None)(text)
+    if log_policy.xverbose or compact:
+        getattr(ctx, "say", lambda _t: None)(text if log_policy.xverbose else compact)
     marks = getattr(ctx, "stage_marks", None)
     if isinstance(marks, list):
         marks.append((text, time.perf_counter()))
@@ -870,16 +873,16 @@ def _run(manifest, ctx) -> dict:
     key = ("h3", tuple(sorted(shas.items())), str(ctx.dtype), weights)
     hit = ctx.cache.get(key)
     if hit is None:
-        _say(ctx, f"loading MiniMax H3 ({weights} weights) to {ctx.device}")
+        _say(ctx, f"loading MiniMax H3 ({weights} weights) to {ctx.device}", compact="Loading MiniMax H3")
         dtype = torch.float32 if ctx.device.type == "cpu" else ctx.dtype
         model = H3({p: ctx.model_file(s) for p, s in shas.items()}, dtype=dtype, weights=weights, device=ctx.device)
         if model.weights_note:
             ctx.note("MiniMax H3", model.weights_note)
         names = ctx.cache.add(key, model, model.parts(), stream={"h3.dit": "blocks", "h3.text": "model.layers"})
-        _say(ctx, "model loaded")
+        _say(ctx, "model loaded", compact="Model loaded")
     else:
         model, names = hit
-        _say(ctx, "the model is already loaded")
+        _say(ctx, "the model is already loaded", compact="Using loaded model")
     hooks = ctx.hooks
     _attach_cards(model, ctx, manifest)
     ctx.join("load", model=model)
@@ -890,7 +893,7 @@ def _run(manifest, ctx) -> dict:
                 "media": (manifest.get("inputs") or {}).get("media") or {}}                 # the prompt enhancer may rewrite it here
     _say(ctx, "preparing the prompt and pictures (the prompt enhancer works here)")
     ctx.join("prepare", model=model, values=prepared)
-    _say(ctx, "encoding the prompt" + (f" with {len(pictures_in)} picture(s)" if pictures_in else ""))
+    _say(ctx, "encoding the prompt" + (f" with {len(pictures_in)} picture(s)" if pictures_in else ""), compact="Encoding prompt")
     markup, spoken = None, prepared["prompt"]
     if prepared.get("markup"):                                        # Prompt markup: (word:1.5) and [a|b] come out before the encoder reads the text
         from shared import markup as mk
@@ -1086,7 +1089,7 @@ def _run(manifest, ctx) -> dict:
     ctx.memory.release(names["h3.dit"])
     steppe_frames = False
     if stages_in is not None and getattr(stages_in, "steppe", None) is not None:        # the clip was drawn small: a Steppe network makes it big (and fast), then the VAE decodes it
-        _say(ctx, "enlarging the clip with the Steppe network" + _host("host memory"))
+        _say(ctx, "enlarging the clip with the Steppe network" + _host("host memory"), compact="Upscaling")
         began = time.perf_counter()
         small_size = tuple(video.shape[-2:])
         video, steppe_frames = stages_in.steppe_finish(video, shapes[0][-2], shapes[0][-1], seed=manifest["seed"])
@@ -1103,7 +1106,7 @@ def _run(manifest, ctx) -> dict:
     from backend import attention as attention_providers
     for name, why in attention_providers.WHY.items():
         ctx.note("Attention", f"{name} attention did not run on this card ({why}); PyTorch's attention ran instead")
-    _say(ctx, ("decoding sound" if made is not None else "decoding picture and sound") + _host("host memory"))
+    _say(ctx, ("decoding sound" if made is not None else "decoding picture and sound") + _host("host memory"), compact="Decoding video and audio")
     with (contextlib.nullcontext() if made is not None else ctx.memory.use(decoder_part)), ctx.memory.use(names["h3.audio"]):
         pictures, sound = model.decode(video, audio, decoder=station["video_decoder"], pixels=made)
     if not (torch.isfinite(pictures).all() and torch.isfinite(sound).all()):
@@ -1114,7 +1117,7 @@ def _run(manifest, ctx) -> dict:
     ctx.join("post", model=model, values=station)
     pictures, fps, sound = station["pictures"], station["fps"], station["sound"]
     ctx.join("save", model=model)
-    _say(ctx, f"saving {pictures.shape[0]} frames at {fps} fps")
+    _say(ctx, f"saving {pictures.shape[0]} frames at {fps} fps", compact="Saving video")
     wav = wav_bytes(sound, model.audio_vae.sample_rate)
     audio_sha = ctx.save(wav, "audio/wav")                        # kept even if the video cannot be written
     video = mp4_bytes(pictures, wav, fps, ctx.job_id, **({"encode": station["encode"], "note": lambda t: ctx.note("Save", t)} if station.get("encode") else {}))

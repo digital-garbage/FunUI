@@ -6,6 +6,8 @@ exporting a selection, and the final stitch with its seams, effects, audio and
 overlays. It runs inside the app on the files the backend sent; the ffmpeg parts are tested against real ffmpeg.
 """
 
+from core import log_policy
+
 import asyncio
 import os
 import time
@@ -109,7 +111,7 @@ def routes(table, base, web):
         if not isinstance(scene_id, str) or not media.is_id(mid) or isinstance(ref, bool) or not isinstance(ref, int) or ref < 1:
             return bad("Send {scene_id, media_id, reference}.")
         entry = media.get(mid) or {}
-        log.info("Continuity", f"last frame of the clip before scene {projects.safe_part(scene_id)[:40]} ({proj.id[:8]}) -> reference {ref}: {entry.get('name', mid)} [{mid}]")
+        log_policy.detail(log, "Continuity", f"last frame of the clip before scene {projects.safe_part(scene_id)[:40]} ({proj.id[:8]}) -> reference {ref}: {entry.get('name', mid)} [{mid}]")
         return web.json_response({"ok": True})
 
     @table.post(base + "/jobs/{job}/stop")

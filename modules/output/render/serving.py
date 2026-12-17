@@ -12,6 +12,8 @@ Two rules this layer exists to keep (each cost a release in v4):
 
 from __future__ import annotations
 
+from core import log_policy
+
 import asyncio
 import hashlib
 import mimetypes
@@ -296,7 +298,7 @@ def last_frame(project, scene_id: str, render: dict | None = None, window: dict 
         brightness, peak = files.judge(exact)
         with open(exact, "rb") as fh:
             entry = media.save_scratch(f"last_frame_{projects.safe_part(scene_id)[:12]}.png", fh.read(), os.path.dirname(exact))
-        log.info("Continuity", f"took the lossless last frame of scene {projects.safe_part(scene_id)[:40]} -> {entry['filename']} (brightness {brightness:.0f})")
+        log_policy.detail(log, "Continuity", f"took the lossless last frame of scene {projects.safe_part(scene_id)[:40]} -> {entry['filename']} (brightness {brightness:.0f})")
         _frames[key] = (entry["id"], brightness, peak)
         return {"media_id": entry["id"], "brightness": brightness, "dark": brightness < DARK_MEAN and peak < DARK_PEAK}
     out = files.temp_file(f"funui_last_{projects.safe_part(project.id)[:8]}_{projects.safe_part(scene_id)}_{int(time.time() * 1000)}.png")
@@ -309,7 +311,7 @@ def last_frame(project, scene_id: str, render: dict | None = None, window: dict 
             os.remove(out)
         except OSError:
             pass
-    log.info("Continuity", f"took the last frame of scene {projects.safe_part(scene_id)[:40]} -> {entry['filename']} (brightness {brightness:.0f})")
+    log_policy.detail(log, "Continuity", f"took the last frame of scene {projects.safe_part(scene_id)[:40]} -> {entry['filename']} (brightness {brightness:.0f})")
     _frames[key] = (entry["id"], brightness, peak)
     return {"media_id": entry["id"], "brightness": brightness, "dark": brightness < DARK_MEAN and peak < DARK_PEAK}
 
@@ -374,7 +376,7 @@ def tail(project, scene_id: str, render: dict | None = None, window: dict | None
         dst = files.temp_file(f"funui_tail_{stem}_{int(time.time() * 1000)}.wav")
         cmd = [files.ffmpeg(), *base, "-vn"] + (["-af", "areverse"] if reverse else []) + ["-c:a", "pcm_s16le", dst]
         _carry_file(media, files, cmd, dst, f"tail_{stem}.wav", out, "audio_id")
-    log.info("Continuity", f"took the last {count} frame(s) ({span:.2f} s at {fps:g} fps) of scene {stem} from {'the file as generated' if raw else 'the render'}"
+    log_policy.detail(log, "Continuity", f"took the last {count} frame(s) ({span:.2f} s at {fps:g} fps) of scene {stem} from {'the file as generated' if raw else 'the render'}"
              + (", with sound" if out["video_id"] and has_sound else "") + (", sound alone" if out["audio_id"] else ""))
     return out
 

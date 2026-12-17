@@ -200,7 +200,7 @@ def run(manifest, ctx) -> dict:
     key = ("h3_image", tuple(sorted(shas.items())), str(ctx.dtype), weights_kind)
     hit = ctx.cache.get(key)
     if hit is None:
-        _say(ctx, f"loading MiniMax H3-Image ({weights_kind} weights) to {ctx.device}")
+        _say(ctx, f"loading MiniMax H3-Image ({weights_kind} weights) to {ctx.device}", compact="Loading MiniMax H3-Image")
         dtype = torch.float32 if ctx.device.type == "cpu" else ctx.dtype
         model = H3Image({p: ctx.model_file(s) for p, s in shas.items()}, dtype=dtype, weights=weights_kind, device=ctx.device)
         if model.weights_note:
@@ -222,7 +222,7 @@ def run(manifest, ctx) -> dict:
         vision = [resize(p, *size_within_area(p.shape[2], p.shape[1], PH3_VISION_PIXELS)) for p in originals]
     else:
         vision = [resize(p, *size_short_edge(p.shape[2], p.shape[1], IMAGE_REF_SHORT_EDGE, IMAGE_REF_SHORT_EDGE)) for p in originals]
-    _say(ctx, "encoding the prompt" + (f" with {len(vision)} picture(s)" if vision else ""))
+    _say(ctx, "encoding the prompt" + (f" with {len(vision)} picture(s)" if vision else ""), compact="Encoding prompt")
     with ctx.memory.use(names["h3i.text"], working_bytes=TEXT_WORKING):
         cond = model.encode(prepared["prompt"], precision, images=vision)
     ctx.check_cancel()
@@ -261,7 +261,7 @@ def run(manifest, ctx) -> dict:
     ctx.check_cancel()
     ctx.memory.release(names["h3i.dit"])
     ctx.join("decode", model=model)
-    _say(ctx, "decoding the picture")
+    _say(ctx, "decoding the picture", compact="Decoding image")
     with ctx.memory.use(names["h3i.vae"]):
         pixels = model.decode(latent)
     if not torch.isfinite(pixels).all():

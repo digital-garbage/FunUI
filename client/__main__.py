@@ -6,6 +6,8 @@
     python -m client url "https://name.trycloudflare.com/fun/?key=..."
 """
 
+from core import log_policy
+
 import argparse
 import sys
 import time
@@ -39,10 +41,13 @@ def main(argv=None):
     ur = sub.add_parser("url")
     ur.add_argument("address")
     ur.add_argument("--key", default="", help="better: paste the printed link, so the key is not typed on its own")
+    for parser in (ui, lo, sh, ur):
+        log_policy.add_flag(parser)
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv or argv[0].startswith("-") and argv[0] not in ("-h", "--help"):
         argv = ["ui", *argv]
     a = p.parse_args(argv)
+    log_policy.xverbose = a.xverbose
     if a.mode == "ui":
         from . import web
         web.serve(a.port, Path(a.state).expanduser(), Path(a.install_file).expanduser(), not a.no_browser)

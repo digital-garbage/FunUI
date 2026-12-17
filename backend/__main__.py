@@ -3,6 +3,8 @@
     python -m backend --root <FunUI folder> [--host 127.0.0.1] [--port 8190] [--comfy ~/ComfyUI] [--device auto]
 """
 
+from core import log_policy
+
 import argparse
 import logging
 import os
@@ -132,6 +134,8 @@ def control(a, argv) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     port = free_port()
     args = ["--root", str(root), "--host", "127.0.0.1", "--device", a.device, "--public-port", str(a.port), "--public-host", a.host]
+    if a.xverbose:
+        args.append("--xverbose")
     for comfy in a.comfy:
         args += ["--comfy", comfy]
     if a.no_comfy_search:
@@ -250,7 +254,9 @@ def main(argv=None):
     p.add_argument("--worker", action="store_true", help="run the server itself (the control process starts it this way)")
     p.add_argument("--public-port", type=int, default=0, help="the port the control process listens on, for the printed link")
     p.add_argument("--public-host", default="", help="the address the control process listens on, for the printed link")
+    log_policy.add_flag(p)
     a = p.parse_args(argv)
+    log_policy.xverbose = a.xverbose
     if not a.worker:
         return control(a, argv)
     from . import logfile

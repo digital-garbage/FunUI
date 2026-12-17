@@ -6,6 +6,8 @@ it again) and where its finished files are cached here. Results are downloaded
 once and then served from this computer, so viewing never waits on the network.
 """
 
+from core import log_policy
+
 import errno
 import socket
 import threading
@@ -54,6 +56,8 @@ class Runs:
         with self.lock:
             self.jobs[job["id"]] = {"client": client_id, "extra": dict(extra or {}), "seen": job, "outputs": None,
                                     "learning": pending}
+        if not log_policy.xverbose:
+            log.info("Run", f"Job {job['id'][:8]} submitted")
         self._say(job["id"])
         return job["id"]
 
@@ -171,6 +175,13 @@ class Runs:
             changed = before != (job.get("state"), job.get("progress"), job.get("briefing"))
             ended = changed and before[0] in LIVE and job.get("state") not in LIVE
         if ended:
+            if not log_policy.xverbose:
+                from core import log
+                start, end = job.get("started"), job.get("finished")
+                elapsed = f" in {end-start:.1f}s" if start and end else ""
+                reason = (job.get("error") or {}).get("reason")
+                report = log.warning if job.get("state") == "failed" else log.info
+                report("Run", f"Job {job_id[:8]} {job.get('state')}{elapsed}" + (f" — {reason}" if reason else ""))
             _log_notes(job.get("notes") or [])
             if job.get("state") == "failed":
                 try:
@@ -459,10 +470,6 @@ class Runs:
         raise TimeoutError(job_id)
 
 
-# Words in a module's note that mean it did less than asked: those are alerts in the Log, the rest is information.
-_LESS = ("NOTHING", "left out", "without a place", "not applied", "not applied yet")
-
-
 def _log_notes(notes) -> None:
     """What the job's modules said, into the FunUI log, as v5 modules wrote it there themselves."""
     try:
@@ -472,4 +479,7 @@ def _log_notes(notes) -> None:
     for note in notes:
         module, _, text = str(note).partition(": ")
         source = f"FunUI {module}" if text else "FunUI"
-        (log.alert if any(w in note for w in _LESS) else log.info)(source, text or note)
+        if log_policy.alert(note):
+            log.alert(source, text or note)
+        elif log_policy.xverbose:
+            log.info(source, text or note)

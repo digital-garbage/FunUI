@@ -7,6 +7,8 @@
           and opens with its key.
 """
 
+from core import log_policy
+
 import os
 import subprocess
 import sys
@@ -86,6 +88,8 @@ def local(root: Path, port: int = 0, extra: List[str] = (), python: str = sys.ex
     port = port or free_port()
     cmd = [python, "-m", "backend", "--root", str(root), "--host", "127.0.0.1", "--port", str(port),
            "--parent-pid", str(os.getpid()), *extra]
+    if log_policy.xverbose:
+        cmd.append("--xverbose")
     env = dict(os.environ, PYTHONPATH=str(REPO) + os.pathsep + os.environ.get("PYTHONPATH", ""))
     folder = Path(root).expanduser()
 

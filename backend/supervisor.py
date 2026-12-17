@@ -10,6 +10,8 @@ anywhere else is passed on with `X-Forwarded-For` (which the worker counts as "n
 passed on unchanged.
 """
 
+from core import log_policy
+
 import asyncio
 import json
 import logging
@@ -151,8 +153,8 @@ class Supervisor:
     def spawn(self) -> None:
         env = dict(os.environ)
         self.proc = subprocess.Popen(self.command(), env=env, stdin=subprocess.DEVNULL, cwd=os.getcwd())
-        log.info("The worker started (process %s, port %s).", self.proc.pid, self.worker_port)
-        if self.route:
+        log_policy.detail(log, "The worker started (process %s, port %s).", self.proc.pid, self.worker_port)
+        if self.route and log_policy.xverbose:
             asyncio.ensure_future(self.say_route(self.proc))
 
     async def say_route(self, proc) -> None:
@@ -445,7 +447,7 @@ class Supervisor:
             return False                               # something else listens there: the next forwarded port is tried
         self.direct_site, self.direct = runner, public
         self.route = f"File transfers go over {self.direct} (port {port} here, encrypted); SSH is the fallback."
-        log.info(self.route)
+        log_policy.detail(log, self.route)
         return True
 
     async def direct_info(self, request: web.Request):
@@ -478,7 +480,7 @@ class Supervisor:
                 self.direct_why = ("the direct door is off: start the server with --direct to turn it on" if not self.direct_on
                                    else self.direct_why or ("every forwarded port is in use on the server" if self.doors else "the server forwards no port FunUI can see"))
                 self.route = f"File transfers go over SSH: {self.direct_why}."
-                log.info(self.route)
+                log_policy.detail(log, self.route)
             self.runner = asyncio.ensure_future(self.keep_worker())          # after the door: each worker's log names the way files go
 
         async def stop(app):

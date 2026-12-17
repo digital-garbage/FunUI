@@ -11,6 +11,8 @@ plan put there run in plan order. Whatever they register lives on the job's RunH
 is gone when the job ends.
 """
 
+from core import log_policy
+
 import importlib
 import logging
 import pkgutil
@@ -53,7 +55,7 @@ def feature_modules() -> Dict[str, Any]:
             why = f"its server part did not load ({type(exc).__name__}: {exc})"
         if why:
             UNAVAILABLE[decl.id] = why
-            log.info("module %s not offered here: %s", decl.id, why)
+            log_policy.detail(log, "module %s not offered here: %s", decl.id, why)
             continue
         out[decl.id] = (decl, name)
     return out
@@ -89,7 +91,10 @@ class ModuleRun:
         self.notes.append(text)
         if self.sink is not None:
             self.sink(text)
-        log.info("%s: %s", self.id, text)
+        if log_policy.alert(text):
+            log.warning("%s: %s", self.id, text)
+        else:
+            log_policy.detail(log, "%s: %s", self.id, text)
 
 
 MAX_CAPTURE = 16 << 20         # bytes of one captured array (a banked clip latent is the large one)
@@ -141,6 +146,17 @@ class Stations:
     def has(self, *stations: str) -> bool:
         """Whether the plan has a module that joins any of these stations."""
         return any(at in stations for at, *_rest in self.steps)
+
+    def enhancements(self):
+        """Enabled modules, excluding settings the module declares idle."""
+        for _, key, _, settings in self.steps:
+            idle = self.idle.get(key)
+            try:
+                if idle and idle(settings):
+                    continue
+            except Exception:
+                pass
+            yield self.titles[key]
 
     def busy(self, *stations: str) -> bool:
         """Whether a module at these stations would change anything: one that says it is idle with its settings is not counted."""
