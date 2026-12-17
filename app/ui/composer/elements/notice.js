@@ -26,7 +26,7 @@ function place() {
   if (r && r.width) {
     card.style.right = `${Math.max(0, window.innerWidth - r.right)}px`;
     card.style.bottom = `${Math.max(0, window.innerHeight - r.top)}px`;
-    card.style.maxBlockSize = `calc(${Math.max(0, r.top)}px - 2 * var(--menubar-h) - var(--sp-4))`;          // never taller than the room above what it sits on
+    card.style.maxBlockSize = `min(320px, calc(${Math.max(0, r.top)}px - 2 * var(--menubar-h) - var(--sp-4)))`;          // never taller than the room above what it sits on
   } else { card.style.right = ""; card.style.bottom = ""; card.style.maxBlockSize = ""; }
   frame = raf(place);
 }

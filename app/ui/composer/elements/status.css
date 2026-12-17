@@ -100,8 +100,7 @@
 .cx-toasts {
   position: fixed; inset-inline-end: var(--gutter); inset-block-end: var(--sp-9);
   inline-size: min(var(--notice-w), calc(100vw - 2 * var(--gutter)));
-  block-size: min(320px, calc(100vh - 2 * var(--gutter)));
-  max-block-size: calc(100vh - 2 * var(--gutter));
+  max-block-size: min(320px, calc(100vh - 2 * var(--gutter)));
   display: flex; flex-direction: column;
   border: var(--bw) solid var(--line); border-radius: var(--r-5); background: var(--elev-3); box-shadow: var(--shadow-2);
   animation: cx-rise var(--dur-2) var(--ease-standard);
