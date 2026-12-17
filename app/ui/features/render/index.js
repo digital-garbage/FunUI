@@ -12,17 +12,17 @@ export default {
   modules: ["render"],
   setup({ host, app }) {
     const p = app.project;
-    let busy = false, node = null;
+    let busy = false, node = null, status = "Rendering…";
     const tell = (text) => c.toast.warn({ text });
 
     async function render() {
       const open = p.project, { clips, missing } = clipSpecs(open);
       if (!clips.length) return tell("Nothing to render: generate at least one clip first.");
       if (missing) tell(`${missing} scene(s) have no render yet and are left out.`);
-      busy = true; draw();
+      busy = true; status = "Rendering…"; draw();
       try {
         await p.flush();
-        const state = await runJob(`${RENDER}/projects/${open.id}/render`, { clips, real_fps: p.pref("renderRealFps", false) === true });
+        const state = await runJob(`${RENDER}/projects/${open.id}/render`, { clips, real_fps: p.pref("renderRealFps", false) === true }, (next) => { if (status !== next) { status = next; draw(); } });
         if (state.state !== "done") return tell(state.detail || "The render failed.");
         const { media } = await call("POST", `${RENDER}/import-clip`, { clip: state.media });
         if (app.say) app.say("media");                   // the bin shows it now
@@ -30,13 +30,13 @@ export default {
       } catch (err) { tell(err.message); } finally { busy = false; draw(); }
     }
     function draw() {
-      const next = c.button.sm({ icon: busy ? undefined : "clapper", label: busy ? "Rendering…" : "Render", tone: "render", title: "Join the generated clips into one video and save it in the media bin", disabled: busy || !p.project, onClick: render }).node;
+      const next = c.button.sm({ icon: busy ? undefined : "clapper", label: busy ? status : "Render", tone: "render", title: "Join the generated clips into one video and save it in the media bin", disabled: busy || !p.project, onClick: render }).node;
       if (node) node.replaceWith(next); else host.append(next);
       node = next;
     }
     app.editorSettings.push(() => c.region.stack({ gap: "md", children: [
       c.label.section({ text: "Render" }),
-      c.toggle.default({ label: "Keep the clips' own frame rate", hint: "Off: the final video uses the project's frame rate. On: the fastest clip's rate, so no frames are dropped.",
+      c.toggle.default({ label: "Keep the clips' own frame rate", hint: "Off: the final video uses the project's frame rate. On: it uses the fastest clip's frame rate. Clips with a different rate are adjusted to match.",
         checked: p.pref("renderRealFps", false) === true, onChange: (v) => p.setPref("renderRealFps", v) })] }));
     draw();
     const offered = offer(app, { id: "render-final", label: "Render", icon: "clapper", run: () => { if (!busy && p.project) render(); } });

@@ -10,6 +10,8 @@ import { inPlace } from "../../shell/place.js";
 import * as edits from "../../shell/edits.js";
 import { videoLane, audioLane, framesAt } from "./lanes.js";
 
+export const clipAtPlayhead = (project, time) => segments(project).find((s) => s.kind === "scene" && time > s.start && time < s.start + s.dur);
+
 const ZOOM = [20, 40, 80, 160, 320];
 const sceneIds = (p) => segments(p).filter((s) => s.kind === "scene").map((s) => s.id);
 
@@ -76,12 +78,11 @@ const tools = {
   setup({ host, app }) {
     const p = app.project, sel = app.selection, head = app.playhead;
     const put = inPlace(host);
-    const split = () => {       // the selected clip, at the playhead if it is over it, else in the middle
+    const split = () => {       // Split the clip under the playhead, independent of selection
       if (!p.project) return;
-      const seg = segments(p.project).find((s) => s.id === sel.focus && s.kind === "scene");
-      if (!seg) return;
-      const inside = head.at > seg.start && head.at < seg.start + seg.dur;
-      if (!p.edit((pr) => edits.split(pr, seg.id, inside ? framesAt(seg.scene, pr, head.at - seg.start) : undefined, gridFor(app)))) c.toast.warn({ text: "Too close to the clip's edge to cut there." });
+      const seg = clipAtPlayhead(p.project, head.at);
+      if (!seg) return c.toast.warn({ text: "Place the playhead inside a clip to split it." });
+      if (!p.edit((pr) => edits.split(pr, seg.id, framesAt(seg.scene, pr, head.at - seg.start), gridFor(app)))) c.toast.warn({ text: "Too close to the clip's edge to cut there." });
     };
     // One "Add" for everything that can go on the timeline: a scene, a clip or sound from the bin, an effect, an overlay.
     const addButton = c.button.menu({ icon: "plus", label: "Add", tone: "ghost", onClick: () => {

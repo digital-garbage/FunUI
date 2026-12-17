@@ -50,12 +50,16 @@ export default {
     let retry = { key: "", n: 0 }, retryTimer = null;
     // A clip that fails to load (its file still on its way, the server busy cutting it) is asked for again a few times before it is given up.
     const viewer = c.viewer.media({ kind: "video", empty: "", controls: false, loop: false, onError: () => {
-      if (live || !shown || retry.n >= 5) return;
+      if (live || !shown) return;
+      if (retry.n >= 5) { retryButton.setLabel("Retry preview"); retryButton.node.hidden = false; c.toast.warn({ text: "Preview could not be loaded. Try again when the video is ready." }); return; }
+      retryButton.node.hidden = false; retryButton.setLabel("Preparing preview…");
       const key = shown;
       clearTimeout(retryTimer);
       retryTimer = setTimeout(() => { if (shown !== key) return; retry = { key, n: retry.key === key ? retry.n + 1 : 1 }; shown = ""; sync(); }, 1000 * 2 ** Math.min(retry.n, 3));
     } });
-    const empty = c.emptyState.default({ icon: "clapper", title: "No render yet", hint: "Use Generate in the timeline header" });
+    const retryButton = c.button.sm({ label: "Retry preview", onClick: () => { retry = { key: "", n: 0 }; retryButton.node.hidden = true; shown = ""; sync(); } });
+    retryButton.node.hidden = true;
+    const empty = c.emptyState.default({ icon: "clapper", title: "No video yet", hint: "Generate a video or add it from Media bin" });
     const scrub = c.slider.sm({ label: "Playback position", min: 0, max: 1, step: 0.01, onChange: (v) => { if (live) { const lv = video(); if (lv) lv.currentTime = v; } else head.set(v); } });
     const stop = c.iconButton.sm({ icon: "stop", label: "Stop", onClick: () => { pause(); if (live) { const lv = video(); if (lv) lv.currentTime = 0; liveTick(); } else head.set(0); } });
     const play = c.iconButton.sm({ icon: "play", label: "Play", onClick: () => (playing ? pause() : start()) });
@@ -73,7 +77,7 @@ export default {
         options: [{ value: "", label: " -  save to Media bin  - " }, ...scenes.map((s, i) => ({ value: s.id, label: `anchor → Scene ${i + 1}${s.text ? `: ${s.text.slice(0, 18)}` : ""}` }))] });
       anchor.set([pick]);
     }
-    host.append(viewer.node, empty.node, scrub.node, c.toolbar.default({ items: [stop, play, time,
+    host.append(viewer.node, empty.node, retryButton.node, scrub.node, c.toolbar.default({ items: [stop, play, time,
       anchor, frame] }).node);
 
     let playing = false, shown = null, seg = null, from = 0, quiet = false;
@@ -90,10 +94,11 @@ export default {
       shown = key; from = src ? src.from : 0;
       viewer.node.hidden = !src; empty.node.hidden = Boolean(src);
       frame.setDisabled(!src);
-      if (retry.key !== key) retry = { key, n: 0 };
+      if (retry.key !== key) { retry = { key, n: 0 }; retryButton.node.hidden = true; clearTimeout(retryTimer); }
       const again = retry.n ? `${src && src.url.includes("?") ? "&" : "?"}try=${retry.n}` : "";      // a new address, so the browser asks again
       viewer.setSource(src ? (src.picture ? src.url + again : `${src.url}${again}#t=${src.from}`) : null, src && src.picture ? "image" : "video");
       const v = viewer.element;
+      if (v) v.addEventListener(src && src.picture ? "load" : "loadeddata", () => { retryButton.node.hidden = true; retryButton.setLabel("Retry preview"); });
       if (!v || v.tagName !== "VIDEO") return;           // a picture has no clock of its own: the playhead's does the timing
       v.addEventListener("timeupdate", () => onTime(v));
       v.addEventListener("ended", () => { if (playing && seg) head.set(seg.start + seg.dur); });

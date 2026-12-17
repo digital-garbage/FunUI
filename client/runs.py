@@ -154,7 +154,7 @@ class Runs:
             error = seen.get("error")
             if isinstance(error, dict) and "message" not in error:       # the backend says `reason`; the app reads `message`
                 error = dict(error, message=error.get("reason") or "the run failed")
-            return {"id": job_id, "state": seen.get("state"), "progress": seen.get("progress") or {},
+            return {"id": job_id, "state": seen.get("state"), "started": seen.get("started"), "progress": seen.get("progress") or {},
                     "error": error, "client": j["client"], "extra": dict(j["extra"]),
                     "outputs": j["outputs"], "notes": list(seen.get("notes") or []),
                     "briefing": seen.get("briefing"), "live": j.get("live")}

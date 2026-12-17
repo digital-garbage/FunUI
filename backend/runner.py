@@ -147,6 +147,8 @@ class JobContext:
 
     def join(self, station: str, **values) -> None:
         """The model's run reached `station`: the plan's modules for it run now, in plan order."""
+        if station in ("load", "prepare", "decode", "post", "save"):
+            self.control.progress(0, 0, station)
         if self.stations is not None:
             self.stations.join(station, self, self.hooks, **values)
 
@@ -304,6 +306,7 @@ class Runner:
                 self.extras.begin()
                 self.memory.new_job()                  # inside the lock: a queued job must not reset the report of a training run that holds the card
                 try:
+                    control.progress(0, 0, "load")
                     results = model_server.run(manifest, ctx)
                 except torch.OutOfMemoryError:
                     # Someone outside the manager (the enhancer's model) may hold the card: when it lets go, the run goes again once.
@@ -316,6 +319,7 @@ class Runner:
                     log.warning("out of memory: %s, running again", "the enhancer was stopped" if freed else "idle parts went back to the host")
                     stations.notes.append("The card ran out of memory: " + ("the enhancer was stopped" if freed else "parts that were not working went back to the host")
                                           + " and the run went again.")
+                    control.progress(0, 0, "load")
                     results = model_server.run(manifest, ctx)
             skipped = stations.unreached()
             if skipped:

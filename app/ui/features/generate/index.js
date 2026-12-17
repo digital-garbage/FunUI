@@ -30,7 +30,7 @@ export default {
     let current = 0;                                    // the scene being queued: a refusal said meanwhile names it
     g.on("say", (t) => tell(t && (current ? `Scene ${current}: ${t}` : t))); g.on("warn", tell);
     g.on("hold", () => { held = true; draw(); }); g.on("release", () => { held = false; draw(); });   // while the page asks ComfyUI whether a run is already going          // the pipeline check's refusals: said where the person is looking
-    let busy = false, stopped = false, held = false, lastStop = 0, tools = 0;          // tools: Upscale and Interpolate jobs the backend side still runs, also for a page that was reloaded meanwhile
+    let busy = false, stopped = false, held = false, lastStop = 0, tools = 0, toolKinds = [];          // tools: Upscale and Interpolate jobs the backend side still runs, also for a page that was reloaded meanwhile
     const blocked = () => (app.backendHold && app.backendHold.text) || "";       // the backend installs an add-on or restarts: nothing new starts
 
     const record = (pid, unit, image, frames, promptId, text) => { app.lastRun.n += 1; return p.editFor(pid, (pr) => {
@@ -235,14 +235,15 @@ export default {
     const cardShows = () => { const ph = app.installs && app.installs.state && app.installs.state.phase; return ph === "installing" || ph === "restart_pending" || ph === "restarting"; };
     function draw() {
       const open = p.project;
-      const picked = open ? pickedScenes().length : 0, key = `${busy}|${held}|${blocked()}|${g.state().phase}|${Boolean(open)}|${picked}|${jobsRunning()}|${tools}`;
+      const picked = open ? pickedScenes().length : 0, key = `${busy}|${held}|${blocked()}|${g.state().phase}|${Boolean(open)}|${picked}|${jobsRunning()}|${tools}|${toolKinds.join(",")}`;
       if (key === drawn) return;          // progress ticks must not rebuild the buttons
       drawn = key;
       const why = blocked();
       const working = busy || held || jobsRunning() > 0 || tools > 0 || g.state().phase === QUEUED || g.state().phase === RUNNING;     // also a run this page did not start; an Upscale or Interpolate holds the card too, so Generate stays on "Generating…" until it ends or is stopped
-      const go = c.button.sm({ icon: working ? undefined : "play", label: working ? "Generating…" : "Generate", tone: "primary", disabled: working || Boolean(why) || !open, title: why || "Generate every scene on the timeline, except left-out scenes and video clips. An earlier render of a scene stays as a take.",
+      const activity = g.state().phase === QUEUED ? "Queued…" : g.state().phase === RUNNING || busy || held ? "Generating…" : jobsRunning() || tools ? toolKinds.length === 1 && toolKinds[0] === "upscale" ? "Upscaling…" : toolKinds.length === 1 && toolKinds[0] === "interpolate" ? "Interpolating…" : "Processing video…" : "Generate";
+      const go = c.button.sm({ icon: working ? undefined : "play", label: activity, tone: "primary", disabled: working || Boolean(why) || !open, title: why || "Generate every scene on the timeline, except left-out scenes and video clips. An earlier render of a scene stays as a take.",
         onClick: () => runUnits(unitsOf(p.scenes)) });
-      const one = c.button.sm({ label: picked > 1 ? `Selected (${picked})` : "Selected", disabled: working || Boolean(why) || !picked, title: why || "Generate only the picked scenes", onClick: () => runUnits(unitsOf(pickedScenes())) });
+      const one = c.button.sm({ label: picked > 1 ? `Generate selected (${picked})` : "Generate selected", disabled: working || Boolean(why) || !picked, title: why || "Generate only the picked scenes", onClick: () => runUnits(unitsOf(pickedScenes())) });
       const stop = c.button.sm({ label: "■ Stop", tone: "danger", title: "Stop the run that is going, and any Upscale or Interpolate in progress. A streamed run ends now and keeps what is finished; double click to discard it instead.", onClick: () => {
         stopJobs();
         if (app.api.stopToolJobs) app.api.stopToolJobs().catch(() => {});
@@ -285,7 +286,7 @@ export default {
       });
     });
     draw();
-    const askTools = () => { Promise.resolve().then(() => app.api.toolJobs && app.api.toolJobs()).then((r) => { const n = r && Array.isArray(r.running) ? r.running.length : 0; if (n !== tools) { tools = n; draw(); } }).catch(() => {}); };
+    const askTools = () => { Promise.resolve().then(() => app.api.toolJobs && app.api.toolJobs()).then((r) => { const n = r && Array.isArray(r.running) ? r.running.length : 0; const kinds = r && Array.isArray(r.kinds) ? r.kinds : []; if (n !== tools || kinds.join() !== toolKinds.join()) { tools = n; toolKinds = kinds; draw(); } }).catch(() => {}); };
     askTools();
     const toolTimer = setInterval(askTools, 3000);
     if (toolTimer && toolTimer.unref) toolTimer.unref();

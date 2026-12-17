@@ -20,6 +20,7 @@ from .connection import DownloadStopped, ServerError, file_sha256
 SUBFOLDERS = {"upscale": "funui_upscaled", "interpolate": "funui_interpolated"}
 RTX_UPSCALE = "NVIDIA RTX Super Resolution"
 BUSY_MODELS = [0]            # upscale-model jobs queued or running here (a reloaded page asks)
+TOOL_KINDS = {}
 TOOL_JOBS = set()            # every Upscale and Interpolate job queued or running here: Generate stays on "Generating" while one is, also on a reloaded page
 
 
@@ -124,7 +125,11 @@ def register(table, base: str, backend) -> None:
         job = jobs.new(stoppable=True)
         task = asyncio.create_task(jobs.run(job, run_tool, backend, tool, media, model, options, error=(ToolFailed, ValueError), stoppable=True, exclusive=True))
         TOOL_JOBS.add(job)
-        task.add_done_callback(lambda _t: TOOL_JOBS.discard(job))
+        TOOL_KINDS[job] = tool
+        def finished(_task):
+            TOOL_JOBS.discard(job)
+            TOOL_KINDS.pop(job, None)
+        task.add_done_callback(finished)
         if models:
             BUSY_MODELS[0] += 1
             task.add_done_callback(lambda _t: BUSY_MODELS.__setitem__(0, max(0, BUSY_MODELS[0] - 1)))
@@ -153,7 +158,7 @@ def register(table, base: str, backend) -> None:
 
     @table.get(base + "/api/m/render/tool_jobs")
     async def _tool_jobs(_req):
-        return web.json_response({"running": sorted(TOOL_JOBS)})
+        return web.json_response({"running": sorted(TOOL_JOBS), "kinds": sorted({TOOL_KINDS[j] for j in TOOL_JOBS if j in TOOL_KINDS})})
 
     @table.post(base + "/api/m/render/tool_jobs/stop")
     async def _stop_tool_jobs(_req):

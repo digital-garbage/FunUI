@@ -34,3 +34,12 @@ test("a picture render's still names the run that made it, so a reused file name
   assert.notEqual(thumb("run-1"), thumb("run-2"));
   assert.equal(new URL(thumb("run-2"), "http://x").searchParams.get("v"), "run-2");
 });
+
+test("split target follows the playhead and excludes gaps and clip edges", async () => {
+  const { clipAtPlayhead } = await import("./index.js");
+  const p = { num_frames_per_scene: 100, frame_rate: 25, scenes: [{ id: "a", gap_after_sec: 1 }, { id: "b" }] };
+  assert.equal(clipAtPlayhead(p, 1).id, "a");
+  assert.equal(clipAtPlayhead(p, 6).id, "b");
+  assert.equal(clipAtPlayhead(p, 4.5), undefined);
+  assert.equal(clipAtPlayhead(p, 0), undefined);
+});

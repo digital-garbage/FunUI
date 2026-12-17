@@ -16,13 +16,16 @@ export default {
     let since = 0;
     const draw = () => {
       const s = g.state(), working = s.phase === QUEUED || s.phase === RUNNING;
-      if (working && !since) since = Date.now();
+      if (working && !since) since = s.started ? s.started * 1000 : Date.now();
+      if (working && s.started) since = s.started * 1000;
       if (!working) since = 0;
       bar.setHidden(!working);
       if (!working) { return; }
       const pr = s.progress;
       bar.setValue(pr && pr.max ? (pr.value / pr.max) * 100 : 0);
-      bar.setText(`${s.phase === QUEUED ? "Queued" : pr && pr.max ? `Step ${pr.value}/${pr.max}` : "Running"} · ${elapsed(Date.now() - since)}`);
+      const names = { load: "Loading model", prepare: "Preparing inputs", sample: "Sampling", decode: "Decoding", post: "Finishing video", save: "Saving", transfer: "Transferring result" };
+      const label = s.phase === QUEUED ? "Queued" : names[s.node] || "Preparing";
+      bar.setText(`${label}${pr && pr.max ? ` · Step ${pr.value}/${pr.max}` : ""} · ${elapsed(Date.now() - since)}`);
 
     };
     const off = g.subscribe(draw);

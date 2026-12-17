@@ -44,7 +44,7 @@ export function createRun({
 } = {}) {
   const listeners = new Set();
   let state = {
-    phase: IDLE, promptId: null, progress: null, images: [], audio: [],
+    phase: IDLE, promptId: null, started: null, progress: null, images: [], audio: [],
     error: null, node: null,
     // A longer-and-longer copy of the video a streaming run is making ({filename, frames, total, n}): the same file name each time, so n tells it changed.
     live: null,
@@ -91,10 +91,10 @@ export function createRun({
     else if (r.state === "running") {
       const p = r.progress || {};
       const live = r.live || null;
-      emit({ phase: RUNNING, node: p.stage || null, progress: p.total ? { value: p.done || 0, max: p.total } : state.progress,
+      emit({ phase: RUNNING, started: r.started || null, node: p.stage || null, progress: p.total ? { value: p.done || 0, max: p.total } : null,
              ...(((state.live && state.live.n) || 0) !== ((live && live.n) || 0) ? { live } : {}) });
     } else if (r.state === "done") {
-      if (!r.outputs) return;                    // finished on the backend, still on its way to this computer
+      if (!r.outputs) { emit({ phase: RUNNING, started: r.started || null, node: "transfer", progress: null }); return; }
       const o = r.outputs;
       emit({ images: [...(o.images || []), ...(o.video || [])], audio: o.audio || [], phase: DONE, progress: null, node: null, live: null });
     } else if (r.state === "failed") {
@@ -272,7 +272,7 @@ export function createRun({
       listen();
       pending = [];
       cancelWanted = false;
-      emit({ phase: QUEUED, promptId: null, progress: null, images: [], audio: [], live: null,
+      emit({ phase: QUEUED, promptId: null, started: null, progress: null, images: [], audio: [], live: null,
              error: null, node: null });
 
       let response;
@@ -330,7 +330,7 @@ export function createRun({
       // A job waiting its turn is queued, not running. Saying "working" over a
       // run that has not started is the same small lie as saying "cancelled"
       // over one that has not stopped.
-      emit({ phase: running ? RUNNING : QUEUED, images: [], audio: [], live: null,
+      emit({ phase: running ? RUNNING : QUEUED, started: null, images: [], audio: [], live: null,
              error: null, node: null });
       settle(promptId);
       reconcile();                              // a run that finished before this page heard of it
@@ -341,7 +341,7 @@ export function createRun({
     reset() {
       pending = [];
       cancelWanted = false;
-      emit({ phase: IDLE, promptId: null, progress: null, images: [],
+      emit({ phase: IDLE, promptId: null, started: null, progress: null, images: [],
              audio: [], error: null, node: null, live: null });
     },
   };

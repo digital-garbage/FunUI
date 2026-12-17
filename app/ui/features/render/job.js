@@ -6,14 +6,14 @@ export const RENDER = "/api/m/render";
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function runJob(path, body) {
+export async function runJob(path, body, onStatus = () => {}) {
   const { job_id: job } = await call("POST", path, body);
   let state;
   let blips = 0;
   // A poll the server did not answer (a restart, a proxy's page) is asked again: the job runs on without the page.
   do {
     await wait(1500);
-    try { state = await call("GET", `${path}/${job}`); blips = 0; } catch (err) { if (err.status && err.status < 500 || ++blips > 20) throw err; state = { state: "running" }; }
+    try { state = await call("GET", `${path}/${job}`); blips = 0; onStatus(state.state === "queued" ? "Render queued…" : "Rendering…"); } catch (err) { if (err.status && err.status < 500 || ++blips > 20) throw err; onStatus("Reconnecting to render…"); state = { state: "running" }; }
   } while (state.state === "queued" || state.state === "running");
   return state;
 }
