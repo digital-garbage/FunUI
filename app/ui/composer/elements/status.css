@@ -100,6 +100,7 @@
 .cx-toasts {
   position: fixed; inset-inline-end: var(--gutter); inset-block-end: var(--sp-9);
   inline-size: min(var(--notice-w), calc(100vw - 2 * var(--gutter)));
+  block-size: min(320px, calc(100vh - 2 * var(--gutter)));
   max-block-size: calc(100vh - 2 * var(--gutter));
   display: flex; flex-direction: column;
   border: var(--bw) solid var(--line); border-radius: var(--r-5); background: var(--elev-3); box-shadow: var(--shadow-2);
@@ -109,7 +110,7 @@
 .cx-notices-title { font-size: var(--fs-4); line-height: var(--lh-4); font-weight: var(--fw-semibold); }
 .cx-notices-count { font-size: var(--fs-5); color: var(--muted); }
 .cx-notices-gap { flex: 1 1 auto; }
-.cx-notices-list { overflow-y: auto; min-block-size: 0; display: flex; flex-direction: column; }
+.cx-notices-list { flex: 1 1 auto; overflow-y: auto; min-block-size: 0; display: flex; flex-direction: column; }
 .cx-toast { display: flex; flex-direction: column; border-block-end: var(--bw) solid var(--line); font-size: var(--fs-5); line-height: var(--lh-5); color: var(--text); }
 .cx-toast:last-child { border-block-end: 0; }
 .cx-notice-head {

@@ -13,8 +13,8 @@ const BASIS_HINT = { short: "With Short side: the clip's shorter side is the sma
   area: "With Pixel count only: the clip has about Width × Height pixels; the scene's picture sets the shape. 1024 × 1024 and a 16:9 picture make 1376 × 768." };
 
 /** For a model that fits the scene picture's shape to Width and Height: what those two numbers mean. */
-const basis = (p, slots) => (slots || []).some((s) => (s.roles || []).some((r) => r.at === "project.resolution_basis")) ? c.field.default({ label: "Resolution is the", hint: BASIS_HINT[p.project.resolution_basis] || BASIS_HINT.short,
-  control: c.select.md({ label: "Resolution is the", options: BASES, value: BASES.some((b) => b.value === p.project.resolution_basis) ? p.project.resolution_basis : "area", onChange: (v) => p.setField("resolution_basis", v) }) }) : null;
+const basis = (p, slots) => (slots || []).some((s) => (s.roles || []).some((r) => r.at === "project.resolution_basis")) ? c.field.default({ label: "Adapt aspect ratio and resolution to", hint: BASIS_HINT[p.project.resolution_basis] || BASIS_HINT.short,
+  control: c.select.md({ label: "Adapt aspect ratio and resolution to", options: BASES, value: BASES.some((b) => b.value === p.project.resolution_basis) ? p.project.resolution_basis : "area", onChange: (v) => p.setField("resolution_basis", v) }) }) : null;
 
 /** For a pipeline that fits the start picture to the clip's shape: crop, pad or stretch (every such pipeline reads this one setting). */
 const FITS = [{ value: "crop", label: "Crop" }, { value: "pad", label: "Pad" }, { value: "stretch", label: "Stretch" }];

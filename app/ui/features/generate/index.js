@@ -68,6 +68,15 @@ export default {
     };
     async function runUnits(units, times = 1, once = {}) {
       if (blocked()) { tell(blocked()); return; }
+      if (app.api.backend) {
+        try {
+          const backend = await app.api.backend();
+          if (backend && backend.phase === "none") {
+            c.notice.post({ id: "connect-backend", tone: "warn", title: "Connect a backend", text: "A backend is needed to generate video. Connect one in Settings.", action: c.button.sm({ label: "Open backend settings", onClick: () => app.openSettings?.("remote") }) }).open(true);
+            return;
+          }
+        } catch { /* the normal queue error explains a connection that cannot be checked */ }
+      }
       if (busy) { tell("A run is already going: wait for it, or Stop it."); return; }
       if (await upscaling()) { tell("An upscale model is running. It shares the backend's model memory, so Generate when it has finished."); return; }
       if (busy) { tell("A run is already going: wait for it, or Stop it."); return; }       // a second click that came in while the server was asked
@@ -241,9 +250,12 @@ export default {
       const why = blocked();
       const working = busy || held || jobsRunning() > 0 || tools > 0 || g.state().phase === QUEUED || g.state().phase === RUNNING;     // also a run this page did not start; an Upscale or Interpolate holds the card too, so Generate stays on "Generating…" until it ends or is stopped
       const activity = g.state().phase === QUEUED ? "Queued…" : g.state().phase === RUNNING || busy || held ? "Generating…" : jobsRunning() || tools ? toolKinds.length === 1 && toolKinds[0] === "upscale" ? "Upscaling…" : toolKinds.length === 1 && toolKinds[0] === "interpolate" ? "Interpolating…" : "Processing video…" : "Generate";
-      const go = c.button.sm({ icon: working ? undefined : "play", label: activity, tone: "primary", disabled: working || Boolean(why) || !open, title: why || "Generate every scene on the timeline, except left-out scenes and video clips. An earlier render of a scene stays as a take.",
+      const go = c.button.sm({ icon: working ? undefined : "play", label: activity, tone: "primary", disabled: working || Boolean(why) || !open, title: why || "Generate every scene on the timeline, except left-out scenes and video clips. An earlier render of a scene stays as a take. Right-click for Generate selected.",
         onClick: () => runUnits(unitsOf(p.scenes)) });
-      const one = c.button.sm({ label: picked > 1 ? `Generate selected (${picked})` : "Generate selected", disabled: working || Boolean(why) || !picked, title: why || "Generate only the picked scenes", onClick: () => runUnits(unitsOf(pickedScenes())) });
+      go.node.addEventListener("contextmenu", (event) => {
+        event.preventDefault();
+        c.menu.dropdown({ anchor: go, items: [{ id: "selected", label: picked > 1 ? `Generate selected (${picked})` : "Generate selected", disabled: working || Boolean(why) || !picked }], onPick: (id) => { if (id === "selected") runUnits(unitsOf(pickedScenes())); } });
+      });
       const stop = c.button.sm({ label: "■ Stop", tone: "danger", title: "Stop the run that is going, and any Upscale or Interpolate in progress. A streamed run ends now and keeps what is finished; double click to discard it instead.", onClick: () => {
         stopJobs();
         if (app.api.stopToolJobs) app.api.stopToolJobs().catch(() => {});
@@ -252,7 +264,7 @@ export default {
         if (working) { stopped = true; g.cancel(twice); }
       } });
       stop.node.hidden = !working && !jobsRunning() && !tools;
-      put(go.node, one.node, stop.node, ...(why && !cardShows() ? [c.text.sm({ text: why }).node] : []));
+      put(go.node, stop.node, ...(why && !cardShows() ? [c.text.sm({ text: why }).node] : []));
     }
     // A run found after a reload belongs to this page's last session: its result still goes on its clips.
     const claim = ({ sceneId, projectId }) => {

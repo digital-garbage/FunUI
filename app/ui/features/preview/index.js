@@ -64,7 +64,7 @@ export default {
     const stop = c.iconButton.sm({ icon: "stop", label: "Stop", onClick: () => { pause(); if (live) { const lv = video(); if (lv) lv.currentTime = 0; liveTick(); } else head.set(0); } });
     const play = c.iconButton.sm({ icon: "play", label: "Play", onClick: () => (playing ? pause() : start()) });
     const time = c.text.sm({ text: timecode(0, 25) });
-    const frame = c.button.sm({ icon: "pin", label: "Save frame", tone: "ghost", disabled: true, onClick: saveFrame });
+    const frame = c.iconButton.sm({ icon: "camera", label: "Save frame", disabled: true, onClick: saveFrame });
     let target = "", anchorKey = "";
     const anchor = c.region.stack({ gap: "none" });       // the "save frame to" choice: the bin, or a scene's i2v anchor
     function drawAnchor() {
@@ -72,8 +72,8 @@ export default {
       const key = scenes.map((s) => `${s.id}|${(s.text || "").slice(0, 18)}`).join(",") + `|${target}`;
       if (key === anchorKey) return;
       anchorKey = key;
-      if (!scenes.some((s) => s.id === target)) { target = ""; frame.setLabel("Save frame"); }
-      const pick = c.select.sm({ label: "Save frame to", value: target, onChange: (v) => { target = v; frame.setLabel(v ? "Use as anchor" : "Save frame"); },
+      if (!scenes.some((s) => s.id === target)) { target = ""; frame.node.setAttribute("aria-label", "Save frame"); frame.node.title = "Save frame"; }
+      const pick = c.select.sm({ label: "Save frame to", value: target, onChange: (v) => { target = v; frame.node.setAttribute("aria-label", v ? "Use as anchor" : "Save frame"); frame.node.title = v ? "Use as anchor" : "Save frame"; },
         options: [{ value: "", label: " -  save to Media bin  - " }, ...scenes.map((s, i) => ({ value: s.id, label: `anchor → Scene ${i + 1}${s.text ? `: ${s.text.slice(0, 18)}` : ""}` }))] });
       anchor.set([pick]);
     }
@@ -93,7 +93,7 @@ export default {
       if (key === shown) return;
       shown = key; from = src ? src.from : 0;
       viewer.node.hidden = !src; empty.node.hidden = Boolean(src);
-      frame.setDisabled(!src);
+      frame.node.disabled = !src;
       if (retry.key !== key) { retry = { key, n: 0 }; retryButton.node.hidden = true; clearTimeout(retryTimer); }
       const again = retry.n ? `${src && src.url.includes("?") ? "&" : "?"}try=${retry.n}` : "";      // a new address, so the browser asks again
       viewer.setSource(src ? (src.picture ? src.url + again : `${src.url}${again}#t=${src.from}`) : null, src && src.picture ? "image" : "video");
@@ -185,7 +185,7 @@ export default {
       const keep = first ? { time: 0, playing: true } : resumeAt(video());
       live = next;
       shown = "live";
-      viewer.node.hidden = false; empty.node.hidden = true; frame.setDisabled(false);
+      viewer.node.hidden = false; empty.node.hidden = true; frame.node.disabled = false;
       viewer.setSource(next.url, "video");
       const el = video();
       if (!el) return;

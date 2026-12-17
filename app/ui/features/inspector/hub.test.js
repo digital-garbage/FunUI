@@ -115,11 +115,11 @@ test("the Project tab offers Short side / Long side only when the pipeline fits 
   hub.setup({ host, app: { dom: createDom(), project: p, on: (fn) => { fire = fn; return () => {}; }, api: {}, say: () => {}, pipeline: { slots: () => slots } } });
   const tab = () => [...host.querySelectorAll("[role=radio]")].find((b) => b.textContent === "Project").click();
   tab();
-  assert.ok(!host.textContent.includes("Resolution is the"), "a model that takes no picture's shape has nothing to choose");
+  assert.ok(!host.textContent.includes("Adapt aspect ratio and resolution to"), "a model that takes no picture's shape has nothing to choose");
   slots = [{ roles: [...size, { at: "project.resolution_basis", input: "basis" }], inputs: { width: 768, height: 512 } }];
   fire("change");
   tab();
-  assert.ok(host.textContent.includes("Resolution is the") && host.textContent.includes("Pixel count"), "the choice is on the Project tab");
+  assert.ok(host.textContent.includes("Adapt aspect ratio and resolution to") && host.textContent.includes("Pixel count"), "the choice is on the Project tab");
   const shown = [...host.querySelectorAll("input")].map((i) => i.value);
   assert.ok(shown.includes("1344") && shown.includes("768"), "the size saved under the old name shows");
   host.remove();

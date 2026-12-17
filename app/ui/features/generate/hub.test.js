@@ -373,3 +373,24 @@ test("after a page reload Generate reports the video processing still running", 
   assert.match(go().textContent, /Processing video/);
   assert.equal(go().disabled, true);
 });
+
+test("right click Generate offers generation of the selected scene", async () => {
+  const { host, app } = rig("idle");
+  app.selection.ids = ["a"];
+  // Redraw after changing the selection.
+  app.generate.run.state.phase = "queued";
+  app.generate.run.state.phase = "idle";
+  host.querySelector("button").dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  assert.match(document.body.textContent, /Generate selected/);
+});
+
+test("disconnected generation offers backend settings", async () => {
+  const { app } = rig("idle", {}, { backend: async () => ({ phase: "none" }) });
+  let page;
+  app.openSettings = (id) => { page = id; };
+  await app.runner.units(["a"]);
+  assert.match(document.body.textContent, /Connect a backend/);
+  [...document.querySelectorAll("button")].find((b) => b.textContent === "Open backend settings").click();
+  assert.equal(page, "remote");
+  (await import("../../composer/elements/notice.js"))._resetNotices();
+});
