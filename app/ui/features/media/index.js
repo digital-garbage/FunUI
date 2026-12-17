@@ -157,7 +157,7 @@ export default {
     const controls = { sort, view: view, cols: tileSize };
     // Sort, view and tile size share one pop-up behind a button, so the bin keeps its height for the files.
     let looksPop = null;
-    const looks = c.iconButton.sm({ icon: "sliders", label: "Sort and view", onClick: () => {
+    const looks = c.iconButton.md({ icon: "sliders", label: "Sort and view", onClick: () => {
       if (looksPop) return looksPop.close();
       looksPop = c.popover.anchored({ anchor: looks, side: "bottom", align: "end", onClose: () => { looksPop = null; },
         body: c.inset.group({ rows: [c.settingsRow.default({ label: "Sort", control: sort }), c.settingsRow.default({ label: "View", control: view }), c.settingsRow.default({ label: "Tile size", control: tileSize })] }) });

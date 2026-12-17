@@ -45,7 +45,8 @@ export default {
     function draw() {
       const off = busy || !p.project || !sel.ids.length;
       put(c.button.sm({ label: "⤓ Export", tone: "ghost", disabled: off, onClick: exportIt, title: "Join the picked clips and download them (pictures only: a clip whose sound was separated is silent here, Render mixes it)" }).node,
-        c.iconButton.toolbar({ icon: "archive", label: "Save selected clips to media bin", disabled: off, onClick: toBin }).node);
+        c.iconButton.toolbar({ icon: "archive", label: "Save selected clips to media bin", disabled: off, onClick: toBin }).node,
+        c.iconButton.toolbar({ icon: "camera", label: "Save the current frame to media bin", disabled: !app.monitor?.canSaveFrame?.(), onClick: () => app.monitor?.saveFrame?.() }).node);
     }
     draw();
     return app.on(draw);

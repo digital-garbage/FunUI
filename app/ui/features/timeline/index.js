@@ -130,7 +130,7 @@ const count = {
     const put = inPlace(host);
     const draw = () => {
       const open = p.project, scenes = open ? open.scenes : [];
-      put(c.hint.default({ text: `${scenes.length} ${scenes.length === 1 ? "clip" : "clips"} · ${scenes.filter((s) => !s.excluded).length} active` }).node);
+      put(c.hint.default({ text: `${scenes.length} ${scenes.length === 1 ? "clip" : "clips"}` }).node);
     };
     draw();
     return app.on(draw);

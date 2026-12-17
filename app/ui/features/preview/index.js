@@ -64,23 +64,8 @@ export default {
     const stop = c.iconButton.toolbar({ icon: "stop", label: "Stop", onClick: () => { pause(); if (live) { const lv = video(); if (lv) lv.currentTime = 0; liveTick(); } else head.set(0); } });
     const play = c.iconButton.toolbar({ icon: "play", label: "Play", onClick: () => (playing ? pause() : start()) });
     const time = c.text.sm({ text: timecode(0, 25) });
-    const frame = c.iconButton.toolbar({ icon: "camera", label: "Save frame", disabled: true, onClick: saveFrame });
-    let target = "", anchorKey = "";
-    const anchor = c.region.stack({ gap: "none" });       // the "save frame to" choice: the bin, or a scene's i2v anchor
-    function drawAnchor() {
-      const scenes = open() ? open().scenes.filter((s) => !s.excluded && !isVideoClip(s) && !isSubclip(s)) : [];       // only a generated scene can start from a picture
-      const key = scenes.map((s) => `${s.id}|${(s.text || "").slice(0, 18)}`).join(",") + `|${target}`;
-      if (key === anchorKey) return;
-      anchorKey = key;
-      if (!scenes.some((s) => s.id === target)) { target = ""; frame.node.setAttribute("aria-label", "Save frame"); frame.node.title = "Save frame"; }
-      const pick = c.select.sm({ label: "Save frame to", value: target, onChange: (v) => { target = v; frame.node.setAttribute("aria-label", v ? "Use as anchor" : "Save frame"); frame.node.title = v ? "Use as anchor" : "Save frame"; },
-        options: [{ value: "", label: " -  save to Media bin  - " }, ...scenes.map((s, i) => ({ value: s.id, label: `anchor → Scene ${i + 1}${s.text ? `: ${s.text.slice(0, 18)}` : ""}` }))] });
-      anchor.set([pick]);
-    }
-    host.append(viewer.node, empty.node, retryButton.node, scrub.node, c.toolbar.default({ items: [stop, play, time,
-      anchor, frame] }).node);
-
-    let playing = false, shown = null, seg = null, from = 0, quiet = false;
+    host.append(viewer.node, empty.node, retryButton.node, scrub.node, c.toolbar.default({ items: [stop, play, time] }).node);
+    let playing = false, shown = null, seg = null, from = 0, quiet = false, frameReady = false;
     let live = null;          // a streaming run's growing video, shown here with this monitor's own transport while the run goes on
     const open = () => p.project;
     const video = () => (viewer.element && viewer.element.tagName === "VIDEO" ? viewer.element : null);          // null while a picture is on screen
@@ -93,7 +78,7 @@ export default {
       if (key === shown) return;
       shown = key; from = src ? src.from : 0;
       viewer.node.hidden = !src; empty.node.hidden = Boolean(src);
-      frame.node.disabled = !src;
+      if (frameReady !== Boolean(src)) { frameReady = Boolean(src); app.say("preview.frame"); }
       if (retry.key !== key) { retry = { key, n: 0 }; retryButton.node.hidden = true; clearTimeout(retryTimer); }
       const again = retry.n ? `${src && src.url.includes("?") ? "&" : "?"}try=${retry.n}` : "";      // a new address, so the browser asks again
       viewer.setSource(src ? (src.picture ? src.url + again : `${src.url}${again}#t=${src.from}`) : null, src && src.picture ? "image" : "video");
@@ -115,7 +100,6 @@ export default {
       seg = segAt(head.at);
       show(seg);
       head.playing = playing;
-      drawAnchor();
       const v = video();
       if (v && seg) {       // the clip's own sound: its volume, nothing when moved to a lane of its own or dropped by the project
         const sc = seg.scene, vol = sc.audio_separated || (open() || {}).keep_original_audio === false ? 0 : Math.max(0, Math.min(1, sc.audio_volume != null ? +sc.audio_volume : 1));
@@ -149,11 +133,6 @@ export default {
       const { problems, media } = await app.api.uploadMedia([new File([blob], `${(open() || {}).name || "frame"}-${timecode(head.at, 25).replaceAll(":", "-")}.png`, { type: "image/png" })]);
       if (problems && problems.length) return c.toast.warn({ text: problems.join(" ") });
       app.say("media");
-      const made = media && media[media.length - 1];
-      if (target && made && open() && open().scenes.some((s) => s.id === target)) {       // as the chosen scene's i2v anchor
-        p.setScene(target, "source_image", made.id);
-        return c.toast.good({ text: "Frame saved, and set as that scene's anchor." });
-      }
       c.toast.good({ text: "Frame saved to the media bin." });
     }
     // Picking a clip puts the playhead at its start, unless the playhead is already inside it.
@@ -162,6 +141,9 @@ export default {
       if (s && !(head.at >= s.start && head.at < s.start + s.dur)) head.set(s.start); else sync();
     };
     sync();
+    app.monitor.saveFrame = saveFrame;
+    app.monitor.canSaveFrame = () => frameReady;
+    app.say("preview.frame");
     app.monitor.look = (look) => viewer.setLook(look);          // the effects feature draws on the picture through this
     // The growing video of a streaming run: { url, n, frames, total } each time it got longer, null when the run is over. A longer file takes
     // the place of the shorter one where the viewer was, playing on if it was playing.
@@ -185,7 +167,7 @@ export default {
       const keep = first ? { time: 0, playing: true } : resumeAt(video());
       live = next;
       shown = "live";
-      viewer.node.hidden = false; empty.node.hidden = true; frame.node.disabled = false;
+      viewer.node.hidden = false; empty.node.hidden = true; if (!frameReady) { frameReady = true; app.say("preview.frame"); }
       viewer.setSource(next.url, "video");
       const el = video();
       if (!el) return;
@@ -208,6 +190,6 @@ export default {
       else if (what === "open") { pause(); head.set(0); }          // another project: nothing carries over
       else sync();
     })];
-    return () => { clearTimeout(retryTimer); clearInterval(walk); off.forEach((f) => f()); delete app.monitor.look; delete app.monitor.live; viewer.destroy(); };
+    return () => { clearTimeout(retryTimer); clearInterval(walk); off.forEach((f) => f()); delete app.monitor.look; delete app.monitor.live; delete app.monitor.saveFrame; delete app.monitor.canSaveFrame; viewer.destroy(); };
   },
 };
