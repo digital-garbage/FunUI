@@ -90,11 +90,10 @@ const tools = {
       c.menu.dropdown({ anchor: addButton, items, onPick: (id) => { const hit = items.find((i) => i.id === id); if (hit && hit.run) hit.run(); } });
     } });
     const draw = () => {
-      const open = p.project, ids = open ? sel.ids : [];
+      const open = p.project;
       if (addButton.setDisabled) addButton.setDisabled(!open);
       put(c.hint.default({ text: `${clock(head.at)} / ${clock(open ? totalSeconds(open) : 0)}` }).node,
-        addButton.node,
-        c.chip.neutral({ label: ids.length ? `${ids.length} clip${ids.length > 1 ? "s" : ""} selected` : "no clip selected" }).node);
+        addButton.node);
     };
     draw();
     const off = [app.on((what) => (what === "split" ? split() : draw())), head.on(draw)];
