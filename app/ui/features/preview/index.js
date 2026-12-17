@@ -123,7 +123,7 @@ export default {
       }
       if (v && seg && !quiet) {
         const want = from + head.at - seg.start;
-        if (Math.abs(v.currentTime - want) > 0.25) v.currentTime = want;
+        if (Math.abs(v.currentTime - want) > (playing ? 0.25 : 0.01)) v.currentTime = want;
       }
       scrub.setMax(total() || 1);
       scrub.setValue(head.at);

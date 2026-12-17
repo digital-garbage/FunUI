@@ -33,7 +33,8 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
   const gutter = el("div", { cls: "cx-nle-gutter" });
   const ruler = el("div", { cls: "cx-nle-ruler" });
   const laneBox = el("div", { cls: "cx-nle-lanes" });
-  const head = el("div", { cls: "cx-nle-playhead", attrs: { "aria-hidden": "true" } });
+  const grip = el("div", { cls: "cx-nle-playhead-grip", attrs: { "aria-label": "Drag playhead to scrub", title: "Drag to scrub" } });
+  const head = el("div", { cls: "cx-nle-playhead", children: [grip] });
   const content = el("div", { cls: "cx-nle-content", children: [ruler, laneBox, head] });
   const stage = el("div", { cls: "cx-nle-stage", children: [gutter, content] });
   const node = el("div", { cls: "cx-nle", attrs: { role: "application", "aria-label": label }, children: [stage] });
@@ -167,9 +168,13 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
     head.style.insetInlineStart = `${Math.max(0, playhead) * px}px`;
   }
 
-  // The ruler and every lane's empty space seek; a clip's own press selects instead.
+  // Drag the ruler or the head to scrub. Clip gestures remain independent.
+  const seek = ({ x }) => { if (onSeek) onSeek(Math.min(spanOf(), timeAt(x))); };
+  const scrub = (handle) => drag(handle, { onStart: (e) => { node.classList.add("cx-nle-scrubbing"); seek(e); }, onMove: seek,
+    onEnd: () => node.classList.remove("cx-nle-scrubbing") });
+  const stopRuler = scrub(ruler), stopGrip = scrub(grip);
   content.addEventListener("click", (e) => {
-    if (e.target.closest(".cx-nle-clip") || !onSeek) return;
+    if (e.target.closest(".cx-nle-clip, .cx-nle-ruler, .cx-nle-playhead-grip") || !onSeek) return;
     onSeek(Math.min(spanOf(), timeAt(e.clientX)));
   });
 
@@ -189,6 +194,6 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
       playhead = seconds; head.style.insetInlineStart = `${Math.max(0, seconds) * px}px`;
       if (follow) { const x = Math.max(0, seconds) * px + gutter.offsetWidth, w = node.clientWidth; if (x > node.scrollLeft + w - 24 || x < node.scrollLeft + gutter.offsetWidth) node.scrollLeft = Math.max(0, x - w * 0.2); }
     },
-    destroy() { disposers.forEach((d) => d()); if (observer) observer.disconnect(); node.remove(); },
+    destroy() { stopRuler(); stopGrip(); disposers.forEach((d) => d()); if (observer) observer.disconnect(); node.remove(); },
   };
 });
