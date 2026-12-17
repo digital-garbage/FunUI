@@ -20,6 +20,8 @@
 /* An empty zone says so in the middle of it, with the controls kept at its foot. */
 .cx-zone .cx-stack-fill > .cx-empty { flex: 1 1 auto; justify-content: center; }
 
+.fp-inspector-content { padding-block-end: var(--sp-6); }
+
 /* Splitters: thin hit areas straddling the zone borders. */
 .fp-main, .fp-row { position: relative; }   /* side bars live in the row, so they stop above the timeline */
 .fp-split { position: absolute; z-index: 20; background: transparent; touch-action: none; }
