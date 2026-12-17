@@ -4,12 +4,11 @@ import { applyStory, clash, joinStory, shownStory } from "../../shell/story.js";
 import { shortcuts } from "./shortcuts.js";
 import { cuts } from "./cuts.js";
 import { enhance } from "./enhance.js";
-import { build } from "./build.js";
 import { chat, chatHook } from "./chat.js";
 import { files } from "./files.js";
 import { pickShortcut, variablesPanel } from "./storytools.js";
 
-const TABS = [{ value: "story", label: "Global prompt" }, { value: "shortcuts", label: "Shortcuts" }, { value: "build", label: "Build" }, { value: "cuts", label: "Cuts" }, { value: "enhance", label: "Enhance" }, { value: "chat", label: "Chat" }, { value: "files", label: "Files" }];
+const TABS = [{ value: "story", label: "Global prompt" }, { value: "shortcuts", label: "Shortcuts" }, { value: "cuts", label: "Cuts" }, { value: "enhance", label: "Enhance" }, { value: "chat", label: "Chat" }, { value: "files", label: "Files" }];
 
 // The box follows the scenes; typing in it rewrites them (after a short pause, or when focus leaves).
 export const story = (app, own) => {
@@ -59,7 +58,7 @@ export const story = (app, own) => {
 // Tabs whose backend module may be missing.
 const TAB_MODULE = { enhance: "conditioning_prompt_enhancer", chat: "conditioning_prompt_enhancer" };
 
-const sheets = { story, shortcuts, build, cuts,
+const sheets = { story, shortcuts, cuts,
   enhance, chat, files };
 
 export default {
