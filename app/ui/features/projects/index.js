@@ -18,15 +18,16 @@ export default {
       const name = await c.modal.prompt({ title: "New project", label: "Name", value: "Untitled" }).result;
       if (name) await p.newProject(name.trim() || "Untitled");
     } });
-    const fold = c.button.sm({ label: "", tone: "ghost", title: "Show or hide the list of projects", onClick: () => {
+    const fold = c.button.sm({ icon: "chevronRight", label: "Projects", tone: "ghost", title: "Show or hide the list of projects", onClick: () => {
       open = !open;
       try { localStorage.setItem(KEY, open ? "1" : "0"); } catch { /* private window: lasts until reload */ }
       draw();
     } });
+    fold.node.classList.add("fp-projects-toggle");
     host.append(c.toolbar.default({ items: [fold], trailing: [news] }).node, rows.node);
 
     const draw = () => {
-      fold.setLabel(`${open ? "▾" : "▸"} Projects`);
+      fold.node.setAttribute("aria-expanded", String(open));
       rows.node.hidden = !open;
       rows.setItems(known.map((r) => ({ id: r.id, label: p.project && p.project.id === r.id ? p.project.name : r.name, hint: r.scene_count == null ? "" : `${r.scene_count} scene${r.scene_count === 1 ? "" : "s"}` })));
       if (p.project) rows.setValue([p.project.id]);

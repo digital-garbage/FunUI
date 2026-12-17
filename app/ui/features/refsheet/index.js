@@ -75,7 +75,7 @@ export default {
       drawGrid(); status();
     };
 
-    const button = c.button.sm({ label: "Reference sheet…", tone: "ghost", title: `A labelled grid of pictures on white, saved to the media bin (up to ${MAX_SLOTS} slots)`, onClick: open });
+    const button = c.button.sm({ label: "Reference sheet…", tone: "ghost", title: `Generate a labelled grid of pictures on white and save it to the media bin (up to ${MAX_SLOTS} slots)`, onClick: open });
     host.append(button.node);
     return () => { if (win) win.close("gone"); button.destroy(); };
   },

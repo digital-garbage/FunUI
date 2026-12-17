@@ -22,6 +22,11 @@
 
 .fp-inspector-content { padding-block-end: var(--sp-6); }
 
+.fp-projects-toggle .cx-btn-icon { color: var(--text); transition: transform var(--dur-1) var(--ease-standard); }
+.fp-projects-toggle .cx-icon { inline-size: 16px; block-size: 16px; stroke-width: 2.5; }
+.fp-projects-toggle[aria-expanded="true"] .cx-btn-icon { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .fp-projects-toggle .cx-btn-icon { transition: none; } }
+
 /* Splitters: thin hit areas straddling the zone borders. */
 .fp-main, .fp-row { position: relative; }   /* side bars live in the row, so they stop above the timeline */
 .fp-split { position: absolute; z-index: 20; background: transparent; touch-action: none; }

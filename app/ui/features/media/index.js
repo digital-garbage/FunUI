@@ -161,6 +161,9 @@ export default {
       if (looksPop) return looksPop.close();
       looksPop = c.popover.anchored({ anchor: looks, side: "bottom", align: "end", onClose: () => { looksPop = null; },
         body: c.inset.group({ rows: [c.settingsRow.default({ label: "Sort", control: sort }), c.settingsRow.default({ label: "View", control: view }), c.settingsRow.default({ label: "Tile size", control: tileSize })] }) });
+      looksPop.node.style.setProperty("--inset-min-w", "0px");
+      looksPop.node.style.width = "min(280px, 90vw)";
+      looksPop.reposition();
     } });
     bulk.node.hidden = true;
     let connected = false;
