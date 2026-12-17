@@ -7,7 +7,7 @@ import { enhance } from "./enhance.js";
 import { build } from "./build.js";
 import { chat, chatHook } from "./chat.js";
 import { files } from "./files.js";
-import { pickShortcut, templatesBar, variablesPanel } from "./storytools.js";
+import { pickShortcut, variablesPanel } from "./storytools.js";
 
 const TABS = [{ value: "story", label: "Global prompt" }, { value: "shortcuts", label: "Shortcuts" }, { value: "build", label: "Build" }, { value: "cuts", label: "Cuts" }, { value: "enhance", label: "Enhance" }, { value: "chat", label: "Chat" }, { value: "files", label: "Files" }];
 
@@ -44,7 +44,6 @@ export const story = (app, own) => {
   own(() => { flush().finally(() => app.beforeRun.splice(app.beforeRun.indexOf(flush) >>> 0, 1)); });     // closed mid-edit: still waited for
   sync();
   return c.region.stack({ gap: "sm", fill: true, children: [
-    templatesBar(app, own),
     c.toolbar.default({ items: [c.label.section({ text: "Global prompt" })], trailing: [c.button.sm({ label: "+ Add shortcut", tone: "ghost", title: "Insert a shortcut trigger: browse the library", onClick: async () => {
       const trigger = await pickShortcut(app);
       if (!trigger) return;
@@ -78,7 +77,7 @@ export default {
       win = c.floating.window({ id: "composer", title: "Composer", subtitle: "prompt craft", body, width: 420, height: 520, x: 320, y: 90, origin: () => button.node,
         onClose: () => { cleanup(); win = null; } });
     };
-    const button = c.button.sm({ icon: "pencil", label: "Composer", tone: "neutral", title: "Composer: write the whole global prompt, with templates and shortcuts", onClick: () => (win ? win.close() : open()) });
+    const button = c.button.sm({ icon: "pencil", label: "Composer", tone: "neutral", title: "Composer: write the whole global prompt, with variables and shortcuts", onClick: () => (win ? win.close() : open()) });
     // The row reads: whatever other features added, then Sampler, then Composer last at the right edge, whichever feature added its button later.
     const settle = () => {
       const sampler = host.querySelector('[data-row="sampler"]');

@@ -1,65 +1,7 @@
-// What sits around the Story box: saved templates (the scenes), the project's $variables list, and the shortcut picker.
+// The project variables list and shortcut picker.
 import { composer as c } from "../../composer/composer.js";
-import { applyStory, storyRoots } from "../../shell/story.js";
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
-const NONE = "__none__";
-
-/** Templates: pick one to apply, Save snapshots the Story, rename/delete act on the applied one. A region that redraws itself with the project. */
-export function templatesBar(app, own) {
-  const p = app.project, bar = c.region.stack({ gap: "xs" });
-  const ask = (title, value) => c.modal.prompt({ title, label: "Name", value, confirmLabel: "Save" }).result;
-  const tpls = () => (p.project && p.project.prompt_templates) || [];
-  const save = async () => {
-    const open = p.project, active = open.active_prompt_template || "";
-    const name = ((await ask("Template name", tpls().some((t) => t.name === active) ? active : "")) || "").trim();
-    if (!name) return;
-    p.edit((pr) => {
-      const snap = { name, anchor: pr.anchor || "", scenes: storyRoots(pr).map((r) => (r.text || "").trim()) };
-      pr.prompt_templates = [...(pr.prompt_templates || []).filter((t) => t.name !== name), snap];
-      pr.active_prompt_template = name;
-      return true;
-    });
-  };
-  const apply = (name) => p.edit((pr) => {
-    const tpl = (pr.prompt_templates || []).find((t) => t.name === name);
-    if (!tpl) return false;
-    pr.active_prompt_template = name;
-    if (typeof tpl.anchor === "string") pr.anchor = tpl.anchor;
-    applyStory(pr, Array.isArray(tpl.scenes) ? tpl.scenes : [tpl.prompt || ""]);      // an older template is one prompt: it applies as one scene
-    return true;
-  });
-  const clear = async () => {
-    if (!(await c.modal.dialogue({ title: "Clear the global prompt", message: "Empties the prefix and every scene's text, and stops using the current template. Variables and postfix are left alone. Undo restores it.", confirmLabel: "Clear", tone: "danger" }).result)) return;
-    p.edit((pr) => { pr.anchor = ""; storyRoots(pr).forEach((s) => { s.text = ""; }); pr.active_prompt_template = ""; return true; });
-  };
-  const rename = async (active) => {
-    const next = ((await ask("Rename template", active)) || "").trim();
-    if (!next || next === active) return;
-    if (tpls().some((t) => t.name === next)) return c.toast.warn({ text: `A template called “${next}” already exists.` });
-    p.edit((pr) => { pr.prompt_templates.forEach((t) => { if (t.name === active) t.name = next; }); pr.active_prompt_template = next; return true; });
-  };
-  const remove = async (active) => {
-    if (!(await c.modal.dialogue({ title: "Delete template", message: `Delete “${active}”? The scenes stay as they are.`, tone: "danger", confirmLabel: "Delete" }).result)) return;
-    p.edit((pr) => { pr.prompt_templates = pr.prompt_templates.filter((t) => t.name !== active); pr.active_prompt_template = ""; return true; });
-  };
-  let key = "";
-  const draw = () => {
-    const open = p.project, active = open ? open.active_prompt_template || "" : "", known = tpls().some((t) => t.name === active);
-    const next = JSON.stringify([open && open.id, active, tpls().map((t) => t.name)]);
-    if (next === key) return;
-    key = next;
-    bar.set([c.toolbar.default({
-      items: [c.select.sm({ label: "Templates", disabled: !open, value: known ? active : "",
-        options: [{ value: "", label: "Templates…" }, { value: NONE, label: " -  None (clear all prompts)  - " }, ...tpls().map((t) => ({ value: t.name, label: t.name }))],
-        onChange: async (v) => { if (v === NONE) await clear(); else if (v) apply(v); key = ""; draw(); } })],
-      trailing: [c.button.sm({ label: known ? "Update…" : "Save", tone: "ghost", disabled: !open, title: known ? `Overwrite “${active}” or save under a new name` : "Save the global prompt as a template", onClick: save }),
-        ...(known ? [c.button.sm({ icon: "pencil", label: "Rename", tone: "ghost", title: `Rename “${active}”`, onClick: () => rename(active) }), c.button.sm({ icon: "trash", label: "Delete", tone: "ghost", title: `Delete “${active}”`, onClick: () => remove(active) })] : [])] })]);
-  };
-  draw();
-  own(app.on(draw));
-  return bar;
-}
 
 /** `$name` → text, filled in at generation. Rows commit on leaving the field; empty names are dropped on save. */
 const varView = new Map();   // "project:row" -> { s, e, top, focus }: each value box's caret and scroll, kept across redraws and tab switches
