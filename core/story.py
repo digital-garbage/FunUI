@@ -2,8 +2,9 @@
 
 `Scene.text` stays the truth (core/projects.py). A story is only a second way
 to look at and edit the same scenes: `join` lays them out with a marker between
-each, `split` reads that text back into scenes. A marker is a word the person
-types (`qcut` by default); it is consumed on split, so a cut is never part of
+each, `split` reads that text back into scenes. Cut words are optional. Without
+them, a blank line separates scenes. A marker is a word the person types
+(`qcut` by default); it is consumed on split, so a cut is never part of
 any scene's text, and only typed words cut -- shortcut expansion happens later
 (core/prompt_build.py) and never moves a boundary.
 
@@ -29,7 +30,7 @@ def markers() -> list[str]:
         data = json.loads(config.MARKERS_FILE.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError, UnicodeDecodeError):
         return list(DEFAULT_MARKERS)
-    return _clean(data) or list(DEFAULT_MARKERS)
+    return _clean(data) if isinstance(data, list) else list(DEFAULT_MARKERS)
 
 
 def _clean(raw) -> list[str]:
@@ -44,11 +45,10 @@ def _clean(raw) -> list[str]:
 
 
 def save_markers(raw) -> list[str]:
-    """A story with no marker could never be cut, so an empty list is refused
-    rather than quietly replaced by the default."""
+    """Save cut words. An empty list uses blank lines between scenes."""
+    if not isinstance(raw, list):
+        raise ValueError("cut words must be a list")
     clean = _clean(raw)
-    if not clean:
-        raise ValueError("at least one marker word is needed to cut scenes")
     config.ROOT.mkdir(parents=True, exist_ok=True)
     tmp = config.MARKERS_FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(clean, indent=2), encoding="utf-8")
@@ -65,10 +65,12 @@ def _pattern(words: list[str]):
 
 
 def split(text: str, words: list[str] | None = None) -> list[str]:
-    parts = _pattern(words or markers()).split(str(text or ""))
+    chosen = markers() if words is None else words
+    parts = _pattern(chosen).split(str(text or "")) if chosen else str(text or "").replace("\r\n", "\n").split("\n\n")
     return [p.strip() for p in parts]
 
 
 def join(scenes, words: list[str] | None = None) -> str:
-    marker = (words or markers())[0]
-    return f"\n{marker}\n".join(str(s or "").strip() for s in scenes)
+    chosen = markers() if words is None else words
+    separator = f"\n{chosen[0]}\n" if chosen else "\n\n"
+    return separator.join(str(s or "").strip() for s in scenes)

@@ -132,8 +132,8 @@ def test_story_split_join_and_markers_over_http(server):
     assert split["scenes"] == ["x", "y qcut z"]
 
 
-def test_story_rejects_bad_bodies_and_an_empty_marker_list(server):
-    assert _request(server, "POST", "/fun/api/story/markers", {"markers": []})[0] == 400
+def test_story_accepts_empty_marker_list_and_rejects_bad_split(server):
+    assert _request(server, "POST", "/fun/api/story/markers", {"markers": []})[0] == 200
     assert _request(server, "POST", "/fun/api/story/split", {"text": 5})[0] == 400
 
 

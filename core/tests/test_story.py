@@ -32,11 +32,12 @@ def test_custom_markers_persist_and_join_uses_the_first():
     assert story.join(["a", "b"]) == "a\nCut\nb"
 
 
-def test_empty_marker_list_is_refused_and_keeps_the_old_one():
-    story.save_markers(["zap"])
-    with pytest.raises(ValueError):
-        story.save_markers(["  ", 5 and ""])
-    assert story.markers() == ["zap"]
+def test_empty_marker_list_uses_blank_lines_and_persists():
+    story.save_markers([])
+    assert story.markers() == []
+    assert story.join(["a", "b"]) == "a\n\nb"
+    assert story.split("a\n\nb") == ["a", "b"]
+    assert story.split("a qcut b") == ["a qcut b"]
 
 
 def test_unreadable_store_falls_back_to_default():
@@ -46,5 +47,4 @@ def test_unreadable_store_falls_back_to_default():
 
 def test_non_string_markers_are_ignored():
     assert story.save_markers([None, 5, "cut"]) == ["cut"]
-    with pytest.raises(ValueError):
-        story.save_markers([None, 5])
+    assert story.save_markers([None, 5]) == []

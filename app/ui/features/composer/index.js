@@ -29,9 +29,9 @@ export const story = (app, own) => {
       if (p.project) shown = shownStory(p.project);
     } catch (err) { c.toast.warn({ text: `Could not split the global prompt: ${err.message}` }); }
   }
-  app.api.storyMarkers().then((r) => { words = r.markers || words; marker = words[0]; sync(); }).catch(() => {});
+  app.api.storyMarkers().then((r) => { words = r.markers || words; marker = words[0] || ""; sync(); }).catch(() => {});
   function sync() {
-    warn.setText(p.project && clash(p.project, words) ? `A scene's own text contains a cut word (${words.join(", ")}), so the global prompt shows it as two scenes. Remove the word from that scene.` : "");
+    warn.setText(p.project && clash(p.project, words) ? (words.length ? `A scene's own text contains a cut word (${words.join(", ")}), so the global prompt shows it as two scenes. Remove the word from that scene.` : "A scene contains a blank line, which separates scenes when no cut words are set. Editing the global prompt may split it.") : "");
     if (!p.project || app.dom.focusOn(area) || timer) return;           // never rewrite the box while it is being typed in
     const next = joinStory(p.project, marker);
     if (area.value !== next) box.setValue(next);
@@ -52,7 +52,6 @@ export const story = (app, own) => {
       area.dispatchEvent(new Event("input", { bubbles: true }));
     } })] }),
     box, warn,
-    c.hint.default({ text: `Scenes are cut at the word “${marker}”. Edits apply to the scenes as you type; the prefix is its own field.` }),
     c.collapsible.default({ label: "+ Variables", body: variablesPanel(app, own) }),
   ] });
 };

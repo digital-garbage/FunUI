@@ -123,3 +123,9 @@ test("the shown list, not the plan, decides who a part is when the plan moved me
   applyStory(p, ["one!", "two", "three"], shown);
   assert.deepEqual(Object.fromEntries(p.scenes.map((s) => [s.id, s.text])), { a: "one!", b: "two", v: "", c: "three" });       // the ids keep their words; the order is what the box showed
 });
+
+
+test("with no cut words the global prompt joins scenes with blank lines", () => {
+  const p = { scenes: [{ id: "a", text: "first" }, { id: "b", text: "second" }] };
+  assert.equal(joinStory(p, ""), "first\n\nsecond");
+});

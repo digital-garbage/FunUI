@@ -16,7 +16,7 @@ export function cuts(app) {
   const draw = () => page.set([
     c.label.section({ text: "Cut words" }),
     c.textarea.md({ label: "Cut words", rows: 5, value: words, onInput: (v) => { words = v; } }),
-    c.hint.default({ text: "One per line. A whole word typed in the Global prompt starts a new scene and is never part of a scene's text. The first is the one written between scenes." }),
+    c.hint.default({ text: "Optional, one per line. A cut word in the Global prompt starts a new scene. If the list is empty, a blank line separates scenes, including blank lines inside a scene." }),
     c.button.sm({ label: "Save", tone: "primary", onClick: save }),
   ]);
   page.set([loadState("Loading cut words from the backend…")]);
