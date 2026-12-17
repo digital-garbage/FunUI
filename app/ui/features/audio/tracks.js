@@ -5,9 +5,9 @@ import { moveLane, trimLane, removeTrack, splitTrack } from "../../shell/audio.j
 
 const ID = "t:";
 
-export const tracksLane = (p) => (p.audio_tracks || []).length ? {
+export const tracksLane = (p, selected = null, editTrack = null) => (p.audio_tracks || []).length ? {
   id: "tracks", label: "Audio", kind: "audio", move: true,
-  clips: p.audio_tracks.map((t) => ({ id: ID + t.id, start: t.start_sec || 0, dur: t.pinned_dur ?? t.source_dur ?? 1, title: t.label || "Audio", trim: t.kind === "separated" ? t.pinned_dur != null : t.source_dur != null })),
+  clips: p.audio_tracks.map((t) => ({ id: ID + t.id, start: t.start_sec || 0, dur: t.pinned_dur ?? t.source_dur ?? 1, title: t.label || "Audio", head: [], actions: editTrack ? [{ label: "Edit", title: "Edit audio track", onClick: () => editTrack(t.id) }] : [], selected: selected === ID + t.id, trim: t.kind === "separated" ? t.pinned_dur != null : t.source_dur != null })),
 } : null;
 
 export default {
@@ -29,7 +29,7 @@ export default {
       ].filter(Boolean) });
       const win = c.modal.generic({ title: t.label || "Audio track", size: "sm", body });
       win.setFooter({ actions: [
-        c.button.sm({ label: "Remove", tone: "danger", onClick: async () => { if (await c.modal.dialogue({ title: "Remove audio track", message: separated ? "Remove this track? The clip gets its sound back." : "Remove this audio track?", tone: "danger", confirmLabel: "Remove" }).result) { edit((pr) => removeTrack(pr, id)); win.close("done"); } } }),
+        c.button.sm({ label: "Remove", tone: "danger", onClick: async () => { if (await c.modal.dialogue({ title: "Remove audio track", message: separated ? "Remove this audio? The video clip will remain silent." : "Remove this audio track?", tone: "danger", confirmLabel: "Remove" }).result) { edit((pr) => removeTrack(pr, id)); win.close("done"); } } }),
         separated ? null : c.button.sm({ label: "Split at playhead", tone: "ghost", onClick: () => { if (edit((pr) => splitTrack(pr, id, app.playhead.at))) win.close("done"); else c.toast.warn({ text: "Put the playhead inside the track to split it." }); } }),
         c.button.sm({ label: "Cancel", tone: "ghost", onClick: () => win.close("cancel") }),
         c.button.sm({ label: "Save", tone: "primary", onClick: () => { edit((pr) => { const x = pr.audio_tracks.find((y) => y.id === id); if (!x) return false; x.volume = volume; if (!separated) x.start_sec = Math.max(0, start); return true; }); win.close("done"); } }),
@@ -37,8 +37,9 @@ export default {
     }
     const entry = {
       owns: (id) => id.startsWith(ID),
-      lanes: (pr) => [tracksLane(pr)].filter(Boolean),
-      select: (id) => open(id.slice(ID.length)),
+      lanes: (pr) => [tracksLane(pr, app.timelineAudio, open)].filter(Boolean),
+      select: (id) => { app.timelineAudio = id; app.say("timeline.audio.select"); },
+      activate: (id) => open(id.slice(ID.length)),
       move: (id, d) => edit((pr) => moveLane(pr, id.slice(ID.length), d)),
       trim: (id, edge, d) => edit((pr) => trimLane(pr, id.slice(ID.length), edge, d)),
     };

@@ -30,11 +30,11 @@ test("a bin video clip's lane points at the bin file", () => {
   assert.deepEqual([lane.pinned_bin_ref, lane.pinned_media, lane.source_dur, lane.label], ["m1", null, 3, "V3 audio"]);
 });
 
-test("removing the lane gives the clip its sound and volume back", () => {
+test("removing the lane leaves the clip in place and silent", () => {
   const p = proj();
   const lane = separate(p, "b");
   assert.equal(removeTrack(p, lane.id), true);
-  assert.deepEqual([p.scenes[1].audio_separated, p.scenes[1].audio_volume, p.audio_tracks.length], [false, 0.5, 0]);
+  assert.deepEqual([p.scenes[1].audio_separated, p.scenes[1].audio_volume, p.audio_tracks.length], [false, 0, 0]);
   assert.equal(removeTrack(p, "nope"), false);
 });
 

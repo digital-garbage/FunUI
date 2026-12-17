@@ -28,7 +28,12 @@ const stage = {
     const view = c.timeline.stage({
       pxPerSecond: ZOOM[zoom],
       onSeek: (sec) => head.set(sec),
-      onSelect: (id, how) => { const own = owner(id); if (own) own.select(id); else sel.pick(id, how, sceneIds(p.project)); },
+      onSelect: (id, how) => {
+        const own = owner(id);
+        if (id.startsWith("a:") || id.startsWith("t:")) { app.timelineAudio = id; app.say("timeline.audio.select"); }
+        else { app.timelineAudio = null; app.say("timeline.audio.select"); if (own) own.select(id); else sel.pick(id, how, sceneIds(p.project)); }
+      },
+      onActivate: (id) => { const own = owner(id); if (own?.activate) own.activate(id); },
       onMove: (id, d) => { const own = owner(id); if (own) own.move(id, d); },
       onTrim: (id, edge, d) => {
         const own = owner(id);
@@ -53,12 +58,13 @@ const stage = {
       if (!open) return;
       if ((open.scene_ghosts || []).length) edit((pr) => edits.dropEmptyGhosts(pr));
     };
-    const draw = () => { sweep(); const open = p.project; view.setLanes(open ? [videoLane(open, sel.ids, sel.focus, clipActions, ghostActions, (sc) => (app.clipTags || []).flatMap((f) => { try { return f(sc); } catch { return []; } })), audioLane(open, sel.ids), ...extra.flatMap((e) => { try { return e.lanes(open); } catch { return []; } })].filter(Boolean) : []); };       // a feature's lanes failing must not stop the baseline's
+    const draw = () => { sweep(); const open = p.project; view.setLanes(open ? [videoLane(open, app.timelineAudio ? [] : sel.ids, app.timelineAudio ? null : sel.focus, clipActions, ghostActions, (sc) => (app.clipTags || []).flatMap((f) => { try { return f(sc); } catch { return []; } })), audioLane(open, sel.ids, app.timelineAudio), ...extra.flatMap((e) => { try { return e.lanes(open); } catch { return []; } })].filter(Boolean) : []); };       // a feature's lanes failing must not stop the baseline's
     const setZoom = (z) => { zoom = Math.min(ZOOM.length - 1, Math.max(0, z)); view.setZoom(ZOOM[zoom]); };
     host.append(view.node);
     if (app.timelineView) app.timelineView.timeAt = view.timeAt;       // so a drop can say where on the timeline it landed
     const offRun = app.generate && app.generate.subscribe ? app.generate.subscribe(draw) : null;
     const off = [app.on((what) => {
+      if (what === "open" || what === "select") app.timelineAudio = null;
       if (what === "zoom.in") setZoom(zoom + 1); else if (what === "zoom.out") setZoom(zoom - 1);
       else if (what === "zoom.fit") { const total = p.project ? totalSeconds(p.project) : 0; const fit = ZOOM.filter((z) => z * (total + 2) <= view.node.clientWidth); setZoom(fit.length ? ZOOM.indexOf(fit[fit.length - 1]) : 0); }
       else draw();

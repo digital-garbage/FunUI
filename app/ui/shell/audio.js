@@ -31,12 +31,12 @@ export function separate(p, sceneId) {
   return lane;
 }
 
-/** Take a lane away; a separated one gives its clip its sound (and volume) back. */
+/** Remove a track. Removing separated audio leaves its video silent. */
 export function removeTrack(p, id) {
   const t = (p.audio_tracks || []).find((x) => x.id === id);
   if (!t) return false;
   const sc = t.kind === "separated" && (p.scenes || []).find((s) => s.id === t.scene_id);
-  if (sc) { sc.audio_separated = false; if (t.volume != null) sc.audio_volume = t.volume; }
+  if (sc) { sc.audio_separated = false; sc.audio_volume = 0; }
   p.audio_tracks = p.audio_tracks.filter((x) => x.id !== id);
   return true;
 }
