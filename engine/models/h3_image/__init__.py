@@ -19,3 +19,5 @@ BASELINE = {
                  "steps": 6, "sampler": "euler", "schedule": "simple"},
 }
 MODES = {}
+# The weight formats the loader in server.py can make at load (besides the stored ones).
+WEIGHTS = ("mxfp8", "int8", "fp8")

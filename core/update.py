@@ -16,12 +16,22 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import sys
 import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 _BRANCH_PRIORITY = ("stable", "minor", "major", "milestone")
+
+
+GIT_LOCK = threading.Lock()      # one git job on this checkout at a time: the status fetch, requirements, pull, checkout and rollback
+
+
+def serialised(fn, *args, **kw):
+    """Run `fn` while no other git job of this process runs (the routes of core and of the client share this one lock)."""
+    with GIT_LOCK:
+        return fn(*args, **kw)
 
 
 class GitUpdateError(RuntimeError):
@@ -279,8 +289,11 @@ def status(*, remote: bool = True) -> dict:
         branches = _list_branches()
         fetch_ok = False
         if remote:
-            fetch = _run_git("fetch", "--prune", "origin", timeout=20)
-            fetch_ok = fetch.returncode == 0
+            try:
+                fetch = _run_git("fetch", "--prune", "origin", timeout=20)
+                fetch_ok = fetch.returncode == 0
+            except (subprocess.TimeoutExpired, OSError):       # a hung or missing git: the honest answer is "may be out of date"
+                fetch_ok = False
         ahead, behind = _ahead_behind(branch) if fetch_ok else (0, 0)
         return {
             "ok": True,
@@ -416,6 +429,12 @@ def requirement_status() -> dict:
     return out
 
 
+def above_cap(name: str, spec: str) -> bool:
+    """True when `name` is installed at a version its "<" limit rules out (a release known not to work): it has to move down."""
+    have = _installed_version(name)
+    return bool(have and spec and "<" in spec and not _satisfies(have, spec))
+
+
 def _satisfies(have: str, spec: str) -> bool:
     """Whether `have` meets `spec`. Unknown/unparseable -> True, because the fallback of a
     false "outdated" is a warning about a package that is fine."""
@@ -517,7 +536,7 @@ def install_lines(lines, timeout: int = 900, upgrade=(), on_line=None) -> dict:
     """Install the absent ones of these requirement lines, with the same guard as install_requirements:
     nothing already present moves. Never raises. A name in `upgrade` that is installed below the line's
     ">=" floor is moved up to it (and only that package: every other one stays pinned). `on_line(text)` is told each line pip prints."""
-    todo = [l for l in lines if (p := parse_requirement(l)) and (_installed_version(p[0]) is None or (p[0] in upgrade and _below_floor(*p)))]
+    todo = [l for l in lines if (p := parse_requirement(l)) and (_installed_version(p[0]) is None or (p[0] in upgrade and _below_floor(*p)) or above_cap(*p))]
     if not todo:
         return {"ran": False, "ok": True, "changed": [], "detail": "Nothing to install."}
     before = _pip_freeze()

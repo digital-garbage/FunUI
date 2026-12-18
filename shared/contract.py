@@ -221,13 +221,14 @@ class ModelDecl:
     outputs: Tuple[str, ...]          # which of video, audio, picture it makes
     baseline: Dict[str, Any]          # needs + defaults of the minimum valid run
     modes: Dict[str, ModeDecl] = field(default_factory=dict)
+    weights: Tuple[str, ...] = ()     # the weight formats its loader can make at load (besides "stored"); none declared means stored only
     source: str = ""
 
     def to_public(self) -> dict:
         return {
             "family": self.family, "title": self.title, "traits": list(self.traits),
             "components": list(self.components), "outputs": list(self.outputs),
-            "baseline": dict(self.baseline),
+            "baseline": dict(self.baseline), "weights": list(self.weights),
             "modes": {k: {"title": m.title, "adds": list(m.adds), "optional": list(m.optional)}
                       for k, m in self.modes.items()},
         }
@@ -283,12 +284,12 @@ def validate_model(announcement: Dict[str, Any], source: str = "") -> ModelDecl:
     return ModelDecl(
         family=family, title=title, traits=traits, components=components, outputs=outputs,
         baseline={"needs": list(baseline["needs"]), "defaults": dict(defaults_)},
-        modes=modes, source=source)
+        modes=modes, weights=tuple(w for w in _names(announcement, "weights", family) if w != "stored"), source=source)
 
 
 MODEL_FIELDS = {
     "contract": "CONTRACT", "family": "FAMILY", "title": "TITLE", "traits": "TRAITS",
-    "components": "COMPONENTS", "outputs": "OUTPUTS", "baseline": "BASELINE", "modes": "MODES",
+    "components": "COMPONENTS", "outputs": "OUTPUTS", "baseline": "BASELINE", "modes": "MODES", "weights": "WEIGHTS",
 }
 
 

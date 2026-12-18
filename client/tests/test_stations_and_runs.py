@@ -22,7 +22,7 @@ CAPS = {
                "components": ["denoiser", "text_encoder", "video_vae", "audio_vae"], "outputs": ["video", "audio"],
                "baseline": {"needs": ["prompt", "size", "length"], "defaults": {"width": 1280, "height": 768, "length": 124, "fps": 24,
                                                                                 "steps": 50, "sampler": "euler", "schedule": "simple"}},
-               "modes": {}},
+               "modes": {}, "weights": ["mxfp8", "int8", "int8_fp4", "fp8", "fp8_rot", "fp8_rot_fp4", "fp8_fast"]},
     },
     "models": [{"name": "sd15.safetensors", "kind": "checkpoint", "sha256": "a" * 64}],
     "modules": sorted(catalog.module_decls()),                  # a backend that runs every module this app knows
@@ -177,6 +177,14 @@ def test_mxfp8_is_offered_only_where_the_backend_runs_it():
     slots, _ = stations.apply_inputs(stations.slots_for("h3", fast), {"prompt": {"text": "x"}, "model": {"weights": "mxfp8"}})
     assert stations.plan(slots, fast)["prompt"]["model"]["weights"] == "mxfp8"
     assert "weights" not in stations.slots_for("sd15", fast)[0]["inputs"]
+
+
+def test_a_model_offers_the_weight_formats_its_own_loader_declares():
+    offered = {"providers": {"weights": ["stored", "int8", "fp8", "fp8_rot"]}}
+    declared = lambda *w: {"families": {"newmodel": {"weights": list(w)}}, **offered}
+    assert stations.weight_choices("newmodel", declared("int8", "fp8")) == ["stored", "int8", "fp8"]      # any family, not only H3
+    assert stations.weight_choices("newmodel", declared()) == ["stored"]
+    assert stations.weight_choices("newmodel", {"families": {}, **offered}) == ["stored"]
 
 
 def test_a_weights_choice_waits_while_the_backend_has_not_yet_said_what_it_offers():

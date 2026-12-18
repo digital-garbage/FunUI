@@ -167,7 +167,7 @@ def register(table, base: str, backend, runs) -> None:
             lost = len(live["running"]) + len(live["pending"])      # an update restarts anyway: these are stopped with it
             head = await off(u._current_commit)
             try:
-                result = await off(action, **kw) or {}
+                result = await off(u.serialised, action, **kw) or {}
             except u.GitUpdateError as exc:
                 return web.json_response({"detail": str(exc)}, status=400)
             branch, commit = await off(u._current_branch), await off(u._current_commit)

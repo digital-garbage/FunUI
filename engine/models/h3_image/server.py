@@ -25,7 +25,8 @@ IMAGE_SIZE = 2048
 IMAGE_REF_SHORT_EDGE = 1024                    # Qwen sees each picture at a 1024 short edge
 IMAGE_REF_VAE_MAX_SHORT_EDGE = 2048            # the VAE at a short edge within 1024 to 2048
 MAX_REFERENCES = 16
-WEIGHTS = ("stored", "mxfp8", "int8", "fp8")
+from engine.models.h3_image import WEIGHTS as _DECLARED_WEIGHTS
+WEIGHTS = ("stored",) + tuple(_DECLARED_WEIGHTS)
 SAMPLING_KEYS = {"steps": int, "sampler": str, "schedule": str}
 WORKING_PER_TOKEN = 192 << 10
 

@@ -14,6 +14,13 @@ async function until(read, pending) {
   throw new Error("The operation is still running. Check its progress before restarting.");
 }
 
+// A read that fails once or twice while the backend is busy installing is asked again, not counted as a failed install.
+async function retried(read, tries = 4) {
+  for (let i = 1; ; i++) {
+    try { return await read(); } catch (err) { if (i >= tries) throw err; await wait(1000); }
+  }
+}
+
 export function backendSetupNotice(app) {
   let entry = null, connected = false, stopped = false, dismissed = false, hidden = false;
   try { hidden = localStorage.getItem(HIDE_NOTICE) === "1"; } catch { /* Storage may be unavailable. */ }
@@ -88,7 +95,7 @@ export function backendSetupNotice(app) {
         try {
           if (item.kind === "addon") {
             await app.api.setAddon(item.value, true);
-            const result = await until(() => app.api.addons(true), (list) => list.some((a) => a.installing || (a.id === item.value && a.installing == null && a.state === "pending")));
+            const result = await until(() => retried(() => app.api.addons(true)), (list) => list.some((a) => a.installing || (a.id === item.value && a.installing == null && a.state === "pending")));
             const state = result.find((a) => a.id === item.value);
             const health = await app.api.health();
             const installed = ["installed", "disabled", "restart_required"].includes(state?.state) || (health?.maintenance?.finished || []).includes(item.title.replace("Install or enable ", ""));
@@ -111,7 +118,7 @@ export function backendSetupNotice(app) {
         for (let i = 0; i < 4 && !health; i++) {
           try { health = await app.api.health(); } catch (err) { last = err; await wait(1000); }
         }
-        if (!health) throw last || new Error("The backend did not answer.");
+        if (!health) failures.push(`The backend did not answer a state check (${last?.message || "no answer"}); the update below asks the backend, which refuses while an install runs.`);
         return { health, files };
       };
       try {

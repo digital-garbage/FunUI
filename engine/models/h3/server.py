@@ -96,7 +96,8 @@ def load_audio_vae(path):
 # middle blocks only; the first two blocks, the last three, modulation, embeddings, the output layer and the text
 # refiner stay as stored (plain low-precision weights everywhere gave NaN sound).
 MX_KEEP_FIRST, MX_KEEP_LAST = 2, 3
-WEIGHTS = ("stored", "mxfp8", "int8", "int8_fp4", "fp8", "fp8_rot", "fp8_rot_fp4", "fp8_fast")
+from engine.models.h3 import WEIGHTS as _DECLARED_WEIGHTS
+WEIGHTS = ("stored",) + tuple(_DECLARED_WEIGHTS)
 DRAFT_RANK = 32                # the low-rank part beside the fp4 draft weights (SVDQuant uses 32)
 
 

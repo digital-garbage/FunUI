@@ -18,3 +18,5 @@ BASELINE = {
                  "steps": 50, "sampler": "euler", "schedule": "simple", "shift": 0.0, "audio_shift": 0.0},
 }
 MODES = {}
+# The weight formats the loader in server.py can make at load (besides the stored ones).
+WEIGHTS = ("mxfp8", "int8", "int8_fp4", "fp8", "fp8_rot", "fp8_rot_fp4", "fp8_fast")

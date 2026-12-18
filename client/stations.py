@@ -132,8 +132,6 @@ SCHEDULES = {"h3": _names.H3_SCHEDULERS}
 # The four groups the pipeline is shown in (tabs), as in v5. A feature sits in the group of the station it joins.
 GROUPS = {"load": "Loaders", "prepare": "Preparation", "sample": "Sampling", "decode": "Render", "post": "Render", "save": "Render"}
 TEXT_PRECISIONS = ("fp32", "bf16", "fp16")
-# Families whose denoiser can be made MXFP8 at load (the backend says whether its card runs it).
-MXFP8_FAMILIES = ("h3", "h3_image")
 
 
 def provider_choices(kind: str, caps: dict) -> List[str]:
@@ -144,8 +142,10 @@ def provider_choices(kind: str, caps: dict) -> List[str]:
 
 
 def weight_choices(family: str, caps: dict) -> List[str]:
+    """The weight formats to pick from: what the backend's card offers, limited to what this model's own loader declares."""
     offered = (caps.get("providers") or {}).get("weights") or ["stored"]
-    return [w for w in offered if w == "stored" or family in MXFP8_FAMILIES]
+    own = set(((caps.get("families") or {}).get(family) or {}).get("weights") or ())
+    return [w for w in offered if w == "stored" or w in own]
 
 # Which files may fill a part. A model whose one part is the denoiser ships as one checkpoint file.
 PART_KINDS = {"denoiser": ("denoiser",), "text_encoder": ("text_encoder",),

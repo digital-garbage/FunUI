@@ -552,8 +552,10 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
             return web.json_response({"addons": []})
         try:
             return web.json_response(await off(lambda: session.conn._json("GET", "/api/addons")))
-        except Exception:  # noqa: BLE001  an older backend has none
-            return web.json_response({"addons": []})
+        except Exception as exc:  # noqa: BLE001
+            if getattr(exc, "status", None) == 404:               # an older backend has none
+                return web.json_response({"addons": []})
+            return web.json_response({"detail": f"The backend did not answer the add-on list: {exc}"}, status=502)
 
     @table.post(P + "/api/addons")
     async def _addons_set(req):

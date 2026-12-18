@@ -64,19 +64,8 @@ def register(routes, prefix=None):
     """Attach FunUI's routes to an aiohttp route table."""
     P = config.UI_PREFIX if prefix is None else prefix
 
-    # Serializes every git-mutating route (including the remote fetch inside
-    # status). Created fresh here, not at module import: an `asyncio.Lock`
-    # binds to whichever event loop first acquires it, and register() runs
-    # once per real server process but once per TEST too, each on its own
-    # loop -- a module-level lock reused across those raised "bound to a
-    # different event loop" the moment a second test tried it.
-    #
-    # Without it, two requests -- two tabs, or a double-click before the
-    # client's own disable takes effect -- could run two real
-    # `git` subprocesses against the same working tree at once: index.lock
-    # contention at best, a checkout's branch switch interleaved with a
-    # pull's fetch/merge at worst.
-    _git_lock = asyncio.Lock()
+    # Every git job (the status fetch, requirements, and the client's pull, checkout and rollback) runs under update_mod.GIT_LOCK, so two
+    # requests never run two git subprocesses on the same working tree at once.
 
     from . import envelope_http
     envelope_http.register(routes, P)
@@ -135,8 +124,7 @@ def register(routes, prefix=None):
         """Install the requirements that are missing, and only those. Its own route so Update can run it
         when the code itself cannot move (local changes, no network). The Update dialog runs it first and
         then the code update, which stops a running generation."""
-        async with _git_lock:
-            result = await asyncio.to_thread(update_mod.install_requirements)
+        result = await asyncio.to_thread(update_mod.serialised, update_mod.install_requirements)
         return web.json_response(result)
 
     @routes.get(P + "/api/git/status")
@@ -153,8 +141,7 @@ def register(routes, prefix=None):
         # failure, or a false "you have local commits at risk" refusal, that had
         # nothing to do with either fetch's own branch.
         remote = req.query.get("remote", "1") not in ("0", "false", "no")
-        async with _git_lock:
-            payload = await asyncio.to_thread(update_mod.status, remote=remote)
+        payload = await asyncio.to_thread(update_mod.serialised, update_mod.status, remote=remote)
         payload["restart_pending"] = False
         return web.json_response(payload)
 

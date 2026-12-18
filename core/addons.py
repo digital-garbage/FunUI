@@ -90,6 +90,11 @@ def _old(addon) -> bool:
         have = update._installed_version(name)
         if have is not None and _version_tuple(have) < _version_tuple(floor):
             return True
+    from .update import above_cap, parse_requirement
+    for line in addon.get("requires") or ():
+        parsed = parse_requirement(line)
+        if parsed and above_cap(*parsed):           # a release its own "<" limit rules out, such as preshed 3.0.14 for spaCy
+            return True
     return False
 
 
