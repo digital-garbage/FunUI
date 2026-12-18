@@ -148,6 +148,7 @@ test("Don't show again survives reopening the app and keeps the manual check ava
       gitBackend: async () => ({ behind: false }), vedaState: async () => ({ models: [] }) },
     pipeline: { ensureLoaded: async () => {}, currentValues: () => ({}) }, project: { pref: () => [] }, installs: {},
   };
+  globalThis.localStorage = window.localStorage;          // jsdom has it on window only; the page has both
   let stop = backendSetupNotice(app);
   try {
     await tick();
@@ -159,5 +160,5 @@ test("Don't show again survives reopening the app and keeps the manual check ava
     assert.doesNotMatch(document.body.textContent, /Backend setup/);
     await app.installs.openBackendSetup();
     assert.match(document.body.textContent, /No missing project modules/);
-  } finally { stop(); window.localStorage.removeItem("funui_backend_setup_hidden"); }
+  } finally { stop(); localStorage.removeItem("funui_backend_setup_hidden"); delete globalThis.localStorage; }
 });
