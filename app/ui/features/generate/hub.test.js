@@ -291,6 +291,57 @@ test("the Training preview tries the LoRA on the LoRA module, and says where to 
   assert.doesNotMatch(r.error || "", /loader/i);
 });
 
+test("the Training preview uses the new project length without changing the saved LoRA selection", async () => {
+  const requests = [];
+  const { app, doc } = rig("idle", { generate: async (req) => { requests.push(req); return true; } });
+  doc.scenes = [{ id: "a", text: "Fixture", frames_mode: "project" }];
+  const slots = [
+    { id: "size", inputs: { length: 97 }, roles: [{ at: "project.video", drives: "frames", input: "length" }] },
+    { id: "module.lora", module: "lora", inputs: { file_1: "original.safetensors" } },
+  ];
+  app.pipeline.slots = () => slots;
+  for (const length of [97, 129]) {
+    doc.num_frames_per_scene = length;
+    const result = await app.runner.preview({ lora: "training-preview.safetensors" });
+    assert.equal(result.image?.filename, "a.mp4");
+    assert.equal(requests.at(-1).inputs.size.length, length);
+    assert.equal(requests.at(-1).slots[1].inputs.file_1, "training-preview.safetensors");
+  }
+  assert.equal(slots[1].inputs.file_1, "original.safetensors");
+});
+
+test("the guided tour follows Generate when the queued state replaces its button", async (t) => {
+  const { default: tour } = await import("../tour/index.js");
+  let redraw, startTour;
+  const { app, host } = rig("idle", { subscribe: (fn) => { redraw = fn; return () => {}; } });
+  app.has = new Set();
+  app.on = (fn) => { startTour = fn; return () => {}; };
+  document.body.append(host);
+  t.mock.method(window.HTMLElement.prototype, "getBoundingClientRect", () => ({
+    x: 0, y: 0, width: 100, height: 24, top: 0, left: 0, right: 100, bottom: 24,
+  }));
+  const observer = globalThis.MutationObserver, raf = globalThis.requestAnimationFrame;
+  globalThis.MutationObserver = window.MutationObserver;
+  globalThis.requestAnimationFrame = window.requestAnimationFrame.bind(window);
+  const stop = tour.setup({ app });
+  try {
+    startTour("tour.start");
+    const first = document.querySelector(".cx-popover");
+    assert.match(first?.textContent || "", /Generate/);
+    app.generate.run.state.phase = "queued";
+    redraw();
+    assert.match(host.querySelector("#funui-generate").textContent, /Queued/);
+    for (let i = 0; i < 10 && first.isConnected; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(first.isConnected, false);
+    assert.match(document.querySelector(".cx-popover")?.textContent || "", /Generate/);
+  } finally {
+    stop();
+    host.remove();
+    globalThis.MutationObserver = observer;
+    globalThis.requestAnimationFrame = raf;
+  }
+});
+
 test("the next shot waits while an upscale model runs", async () => {
   let queued = 0, busyNow = false, asked = 0;
   const { app } = rig("idle", { generate: async () => { queued += 1; return true; } });

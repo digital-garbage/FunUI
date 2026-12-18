@@ -252,6 +252,7 @@ export default {
       const activity = g.state().phase === QUEUED ? "Queued…" : g.state().phase === RUNNING || busy || held ? "Generating…" : jobsRunning() || tools ? toolKinds.length === 1 && toolKinds[0] === "upscale" ? "Upscaling…" : toolKinds.length === 1 && toolKinds[0] === "interpolate" ? "Interpolating…" : "Processing video…" : "Generate";
       const go = c.button.sm({ icon: working ? undefined : "play", label: activity, tone: "primary", disabled: working || Boolean(why) || !open, title: why || "Generate every scene on the timeline, except left-out scenes and video clips. An earlier render of a scene stays as a take. Right-click for Generate selected.",
         onClick: () => runUnits(unitsOf(p.scenes)) });
+      go.node.id = "funui-generate";
       go.node.addEventListener("contextmenu", (event) => {
         event.preventDefault();
         c.menu.dropdown({ anchor: go, items: [{ id: "selected", label: picked > 1 ? `Generate selected (${picked})` : "Generate selected", disabled: working || Boolean(why) || !picked }], onPick: (id) => { if (id === "selected") runUnits(unitsOf(pickedScenes())); } });
