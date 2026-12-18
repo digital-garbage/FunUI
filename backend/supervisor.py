@@ -340,9 +340,9 @@ class Supervisor:
     async def control(self, request: web.Request):
         """Stop, restart and update: the worker answers them when it can; when it does not within a few seconds and the person chose to
         drop what runs, it is ended and the thing is done here."""
-        raw = await request.read()
         if not self.allowed(request):
             return web.json_response({"error": "This server needs its key. Open the link the server printed."}, status=401)
+        raw = await request.read()
         try:
             body = json.loads(raw or b"null")
         except ValueError:

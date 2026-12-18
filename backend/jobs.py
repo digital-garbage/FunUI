@@ -191,6 +191,11 @@ class Queue:
                 self._save(job)
             elif job.state == "queued":
                 why = self._refusal(job.manifest)
+                try:
+                    if not why and manifest_mod.job_id(job.manifest) != job.id:
+                        why = "This job's plan was changed after it was made, so it is not run."
+                except manifest_mod.ManifestError as exc:
+                    why = str(exc)
                 if why:
                     job.state, job.finished = "failed", time.time()
                     job.error = {"stage": "", "module": "", "reason": why}

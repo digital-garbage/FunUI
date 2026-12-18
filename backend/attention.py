@@ -63,6 +63,9 @@ def _guarded(name, fast):
         try:
             return fast(q, k, v)
         except Exception as exc:                          # noqa: BLE001 -- a kernel this card or build cannot run costs speed, not the run
+            if "OutOfMemory" in type(exc).__name__:
+                log.warning("%s attention: the card was full, this call uses PyTorch's attention", name)
+                return sdpa(q, k, v)                      # a full card is not a broken kernel: it is tried again next call
             _failed.add(name)
             WHY[name] = f"{type(exc).__name__}: {exc}"
             log.warning("%s attention failed (%s: %s); PyTorch's attention from here on", name, type(exc).__name__, exc)

@@ -253,3 +253,15 @@ def test_parts_of_a_growing_result_are_listed_in_order_and_replace_nothing(tmp_p
         assert seen[0]["parts"] == ["a" * 64, "b" * 64] and seen[0]["frames"] == 34 and seen[0]["n"] == 2 and "sha" not in seen[0]
     finally:
         q.stop()
+
+
+def test_a_waiting_job_whose_plan_was_edited_is_not_run(tmp_path):
+    import json
+    q = Queue(tmp_path, lambda j, c: {}, "t")
+    job = q.submit(manifest(1))
+    path = next((tmp_path / "jobs").glob("*.json"))
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["manifest"]["seed"] = 99
+    path.write_text(json.dumps(data), encoding="utf-8")
+    q2 = Queue(tmp_path, lambda j, c: {}, "t")
+    assert q2.get(job.id).state == "failed" and "changed" in q2.get(job.id).error["reason"]

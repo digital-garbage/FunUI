@@ -402,6 +402,8 @@ class NVFP4Linear(nn.Module):
                         return F.linear(h, self.dequantized(dtype), None if self.bias is None else self.bias.to(dtype)).to(x.dtype)
                 return y.reshape(*shape[:-1], self.out_features).to(x.dtype)
             except Exception as exc:                              # noqa: BLE001 -- any failure: the unpacked path, said once
+                if "OutOfMemory" in type(exc).__name__:
+                    _BROKEN.discard("nvfp4-checked")              # the check did not run: it runs on the next call
                 _turn_off("scaled_mm_nvfp4", f"{type(exc).__name__}: {exc}")
         y = F.linear(h, self.dequantized(dtype), None if self.bias is None else self.bias.to(dtype))
         return y.to(x.dtype)
@@ -558,6 +560,8 @@ class MXFP8Linear(nn.Module):
                     return quantize_mxfp8(h)
             return qx, sx
         except Exception as exc:                            # noqa: BLE001 -- any failure: the plain path, said once
+            if "OutOfMemory" in type(exc).__name__:
+                _BROKEN.discard("mxfp8-checked")                # the check did not run: it runs on the next call
             _turn_off("quantize_mxfp8", f"{type(exc).__name__}: {exc}")
             return quantize_mxfp8(h)
 

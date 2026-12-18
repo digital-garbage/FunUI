@@ -47,6 +47,7 @@ def test_a_provider_that_is_installed_is_offered_on_a_card_and_takes_half_precis
     pkg = types.ModuleType("sageattention")
     pkg.sageattn = lambda q, k, v, tensor_layout, is_causal: seen.append((tensor_layout, is_causal)) or q
     monkeypatch.setitem(sys.modules, "sageattention", pkg)
+    monkeypatch.setitem(sys.modules, "comfy_kitchen", None)
     monkeypatch.setattr(pkg, "__spec__", types.SimpleNamespace(name="sageattention"), raising=False)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "get_device_capability", lambda d=None: (8, 6))
@@ -68,3 +69,24 @@ def test_a_provider_that_is_installed_is_offered_on_a_card_and_takes_half_precis
     q, k, v = qkv(torch.float32)
     assert torch.allclose(attention.function("sage")(q, k, v), attention.sdpa(q, k, v))      # fp32 goes to PyTorch's
     assert len(seen) == 1
+
+
+def test_a_full_card_does_not_switch_a_kernel_off():
+    q, k, v = qkv(torch.float32)
+    attention._failed.discard("probe")
+
+    def fast(q, k, v):
+        raise torch.OutOfMemoryError("CUDA out of memory")
+
+    try:
+        run = attention._guarded("probe", fast)
+        monkey = attention._plain
+        attention._plain = lambda *a: False
+        try:
+            run(q, k, v)
+        finally:
+            attention._plain = monkey
+        assert "probe" not in attention._failed
+    finally:
+        attention._failed.discard("probe")
+        attention.WHY.pop("probe", None)

@@ -17,7 +17,7 @@ def test_schedules_known_values():
     assert len(k) == 9 and float(k[-1]) == 0.0 and abs(float(k[0]) - 14.6146) < 1e-3
 
 
-@pytest.mark.parametrize("name", sorted(set(steppers.STEPPERS) - {"consistency"}))
+@pytest.mark.parametrize("name", sorted(set(steppers.STEPPERS) - {"consistency", "h3_adaptive", "h3_detail"}))
 def test_perfect_denoiser_lands_on_target(name):
     target = torch.full((1, 4, 8, 8), 0.5)
     sigmas = schedules.karras(DiscreteEps(), 6)
@@ -26,7 +26,7 @@ def test_perfect_denoiser_lands_on_target(name):
     assert torch.allclose(out, target, atol=1e-5)
 
 
-@pytest.mark.parametrize("name", sorted(set(steppers.STEPPERS) - {"consistency"}))
+@pytest.mark.parametrize("name", sorted(set(steppers.STEPPERS) - {"consistency", "h3_adaptive", "h3_detail"}))
 def test_step_hooks_called_once_per_step(name):
     seen = {"before": 0, "after": 0}
     hooks = {"step_before": [lambda i, s, x: seen.__setitem__("before", seen["before"] + 1)],

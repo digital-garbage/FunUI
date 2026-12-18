@@ -295,6 +295,8 @@ class Runner:
                 log.info("job %s: enhancements: %s", job.id[:8], enabled)
         asked = (manifest.get("providers") or {}).get("attention") or "sdpa"
         attention_provider = asked if asked in attention.available(self.device) else "sdpa"
+        if attention_provider != asked:
+            log.info("job %s: attention %s is not available on this card, using PyTorch's", job.id[:8], asked)
         dtype = self.dtype(manifest)
 
         def start_attempt(stations):

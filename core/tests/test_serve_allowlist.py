@@ -1,4 +1,4 @@
-"""Rule 1, transport half: only the app is served; modules/ never is."""
+"""Transport: only the app is served; modules/ never is."""
 
 import pytest
 
