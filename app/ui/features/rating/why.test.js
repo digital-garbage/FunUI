@@ -12,7 +12,7 @@ test("a dislike asks what was wrong when that is switched on and the enhancer is
       const prefs = { enhance_ask_dislike: ask };
       const app = { project: { project, selected: null, pref: (k, d) => (k in prefs ? prefs[k] : d), setPref: (k, v) => { prefs[k] = v; }, edit: (fn) => fn(project) },
         selection: { focus: "a", pick() {} }, api: { rateTaste: async () => ({}), enhancerRuns: async () => ({ runs: [] }) },
-        pipeline: { slots: () => [{ node: "FunUIEnhancePrompt", id: "e", inputs: { enabled } }] }, lastRun: { n: 0 }, on: () => () => {} };
+        pipeline: { slots: () => [{ node: "FunUIEnhancePrompt", id: "e", inputs: { enabled } }], currentValues: () => ({}), activeModules: () => [{ id: "learner", learns: true, settings: {} }], useful: () => true }, lastRun: { n: 0 }, on: () => () => {} };
       const host = document.createElement("div");
       document.body.append(host);
       rating.setup({ host, app });

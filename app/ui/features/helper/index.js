@@ -22,8 +22,7 @@ export default {
     };
     const offState = helperState.on(state);
     const show = () => { button.node.hidden = app.project.pref("helper", false) !== true; };
-    const first = () => { if (host.firstElementChild !== button.node) host.prepend(button.node); };       // the row starts with the Helper, whichever feature added its button later
-    const keepFirst = typeof MutationObserver === "function" ? new MutationObserver(first) : null;
+    button.node.dataset.row = "helper";       // the Composer button keeps this one beside Sampler, after the status and the current task
     const section = () => c.region.stack({ gap: "sm", children: [
       c.toggle.default({ label: "Helper", hint: "A button that opens a chat where the model can change your project, prompts, shortcuts and settings when you ask. You allow each change first.",
         checked: app.project.pref("helper", false) === true, onChange: async (v) => {
@@ -34,10 +33,9 @@ export default {
         checked: app.project.pref("helper_comments", false) === true, onChange: (v) => { app.project.setPref("helper_comments", v); } }),
       c.banner.warn({ text: RISK })] });
     show();
-    first();
-    if (keepFirst) keepFirst.observe(host, { childList: true });
+    host.append(button.node);
     const off = app.on(show);
     app.editorSettings.push(section);                   // last, so a setup that failed above leaves nothing behind
-    return () => { off(); offState(); if (keepFirst) keepFirst.disconnect(); app.editorSettings.splice(app.editorSettings.indexOf(section) >>> 0, 1); button.destroy(); };
+    return () => { off(); offState(); app.editorSettings.splice(app.editorSettings.indexOf(section) >>> 0, 1); button.destroy(); };
   },
 };

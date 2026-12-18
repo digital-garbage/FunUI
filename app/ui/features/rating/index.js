@@ -64,6 +64,13 @@ export default {
       if (!(taste && taste.rating === "disliked") || app.project.pref("enhance_ask_dislike", false) !== true || !(slot && (slot.inputs || {}).enabled)) return;
       askComment("What was wrong with it?", "The next Generate rewrites again with this applied", "e.g. the dog should run toward the camera");
     };
+    // Rating only matters when something learns from it: a learning module that is on, or the enhancer passing ratings on.
+    const rated = () => {
+      const ps = app.pipeline, values = ps.currentValues ? ps.currentValues() : {};
+      const learner = (ps.activeModules ? ps.activeModules() : []).some((m) => m.learns && (!("enabled" in (m.settings || {})) || (values[m.id] || {}).enabled) && ps.useful(m));
+      const slot = slotOf();
+      return learner || Boolean(slot && (slot.inputs || {}).enabled && (slot.inputs || {}).pass_rating);
+    };
     const draw = () => {
       const t = target(), open = p.project, focus = open ? open.scenes.findIndex((s) => s.id === sel.focus) : -1;
       if (!t) return put();
@@ -79,8 +86,8 @@ export default {
         } });
       const comment = c.button.sm({ label: "Comment…", tone: "ghost", title: "Comment on the enhancer's last rewrite: the same as a comment in the Chat tab",
         onClick: () => askComment("Comment on the last rewrite", "The next Generate rewrites again with this applied", "e.g. warmer light, no rain") });
-      const slot = slotOf();
-      put(picker.node, button.node, ...(slot && (slot.inputs || {}).comment_button ? [comment.node] : []));      // only while the enhancer has it switched on
+      const slot = slotOf(), commenting = Boolean(slot && (slot.inputs || {}).enabled && (slot.inputs || {}).comment_button);      // only while the enhancer is on and has it switched on
+      put(...(rated() ? [picker.node, button.node] : []), ...(commenting ? [comment.node] : []));
     };
     draw();
     return app.on(draw);

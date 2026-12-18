@@ -77,10 +77,9 @@ export default {
         onClose: () => { cleanup(); win = null; } });
     };
     const button = c.button.sm({ icon: "pencil", label: "Composer", tone: "neutral", title: "Composer: write the whole global prompt, with variables and shortcuts", onClick: () => (win ? win.close() : open()) });
-    // The row reads: whatever other features added, then Sampler, then Composer last at the right edge, whichever feature added its button later.
+    // The row reads: the status and the current task first, then the buttons: Helper, Sampler, Composer last at the right edge, whichever feature added its button later.
     const settle = () => {
-      const sampler = host.querySelector('[data-row="sampler"]');
-      const tail = sampler ? [sampler, button.node] : [button.node];
+      const tail = [...["helper", "sampler"].map((row) => host.querySelector(`[data-row="${row}"]`)).filter(Boolean), button.node];
       if (!tail.every((n, i) => host.children[host.children.length - tail.length + i] === n)) host.append(...tail);
     };
     settle();

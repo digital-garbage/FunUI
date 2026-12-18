@@ -22,7 +22,7 @@ test("the scene picker lists every scene and picking one selects it like the tim
     assert.deepEqual(sceneItems(project).map((i) => i.label), ["Scene 1", "Scene 2"]);
     assert.deepEqual(sceneItems(null), []);
     const picked = [];
-    const app = { project: { project, selected: null, pref: () => "" , setPref() {} }, selection: { focus: "a", pick: (id) => { picked.push(id); } }, api: {}, pipeline: { slots: () => [] }, on: () => () => {} };
+    const app = { project: { project, selected: null, pref: () => "" , setPref() {} }, selection: { focus: "a", pick: (id) => { picked.push(id); } }, api: {}, pipeline: { slots: () => [], currentValues: () => ({}), activeModules: () => [{ id: "learner", learns: true, settings: {} }], useful: () => true }, on: () => () => {} };
     const host = document.createElement("div");
     document.body.append(host);
     rating.setup({ host, app });
@@ -33,5 +33,26 @@ test("the scene picker lists every scene and picking one selects it like the tim
     assert.equal(entries.length, 2);
     entries[1].click();
     assert.deepEqual(picked, ["b"]);
+  } finally { teardownDom(); }
+});
+
+test("the rating button is absent while nothing that learns from ratings is on, and the Comment button needs the enhancer", async () => {
+  const { setupDom, teardownDom } = await import("../../composer/tests/_dom.js");
+  setupDom();
+  try {
+    const { default: rating } = await import("./index.js");
+    const project = { scenes: [{ id: "a", text: "first" }], scene_renders: { a: { media: { filename: "a.mp4" } } } };
+    const make = (slots, modules) => {
+      const app = { project: { project, selected: null, pref: () => "", setPref() {} }, selection: { focus: "a", pick() {} }, api: {},
+        pipeline: { slots: () => slots, currentValues: () => ({}), activeModules: () => modules, useful: () => true }, on: () => () => {} };
+      const host = document.createElement("div");
+      document.body.append(host);
+      rating.setup({ host, app });
+      return host.textContent;
+    };
+    assert.doesNotMatch(make([], []), /Rate scene|Scene 1/);
+    assert.match(make([], [{ id: "learner", learns: true, settings: {} }]), /Rate scene/);
+    assert.match(make([{ node: "FunUIEnhancePrompt", inputs: { enabled: true, pass_rating: true } }], []), /Rate scene/);
+    assert.doesNotMatch(make([{ node: "FunUIEnhancePrompt", inputs: { enabled: false, comment_button: true } }], []), /Comment/);
   } finally { teardownDom(); }
 });

@@ -69,6 +69,15 @@ LOCAL_SETTINGS = {"taste": {
                "hint": "Stops learning and exploring: features use the best values they know, with no random tries, and new ratings change nothing. Ratings are still kept."}}}
 
 
+def _learns(module_id: str) -> bool:
+    """Whether the module learns from the ratings of finished clips (it keeps a Taste record, or is the shot camera)."""
+    if module_id == "shot_camera":
+        return True
+    from . import learning
+    part = learning.client_part(module_id)
+    return bool(part is not None and getattr(part, "KIND", None))
+
+
 def ui_manifest(caps: dict, local=()) -> dict:
     """The module list the screens ask for. A feature that lives in the Engine and Sampler menus brings its settings and is switched
     on and off there; a station (a loader, the Enhance node) brings its own card and no menu entry."""
@@ -91,6 +100,7 @@ def ui_manifest(caps: dict, local=()) -> dict:
                     "settings": settings, "requires": list(public.get("requires") or ()), "uses": list(public.get("uses") or ()),
                     "uses_when": dict(public.get("uses_when") or {}), "roles": list(public.get("roles") or ()),
                     "after": [], "before": [], "stage": "", "category": public.get("category", ""), "family": public.get("family", ""), "status": public.get("status", "experimental"),
+                    "learns": _learns(module_id),
                     "nodes": [NODE_NAMES.get(module_id, MODULE + module_id)] if station else []})
         if h3 and decl and decl.joins_jobs and not _usable(decl, h3):
             out[-1]["unavailable_for"] = ["h3"]
