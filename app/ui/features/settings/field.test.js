@@ -62,3 +62,13 @@ test("a file setting offers Choose file, keeps the file with the media and store
   assert.equal(await chooser({ dom: { pickFile: async () => null }, api: {} })(), null);
   await assert.rejects(chooser({ dom: { pickFile: async () => ({}) }, api: { uploadMedia: async () => ({ media: [], problems: ["too big"] }) } })(), /too big/);
 });
+
+test("the chunk length says how many seconds of video its latent frames make", async () => {
+  const { setupDom } = await import("../../composer/tests/_dom.js");
+  setupDom();
+  const { settingRow } = await import("./field.js");
+  const spec = { type: "int", default: 5, min: 2, max: 128, ui: "slider", label: "Chunk length (latent frames)", estimate: "latent_seconds" };
+  const text = (value) => { const row = settingRow("streaming", "chunk", spec, { streaming: { chunk: value } }, () => {}); return [...(row.node || row).querySelectorAll("input")].map((i) => i.value).join(" "); };
+  assert.match(text(5), /≈ 0\.7 s/);
+  assert.match(text(10), /≈ 1\.4 s/);
+});

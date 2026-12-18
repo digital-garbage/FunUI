@@ -37,7 +37,10 @@ export function settingRow(id, name, spec, values, onChange, blocks = null, choo
     if (Number.isFinite(capped)) spec = { ...spec, max: Math.min(spec.max ?? capped, capped) };
     const slider = (spec.ui || "slider") === "slider" && spec.min != null && spec.max != null;
     const step = spec.step ?? (spec.type === "int" ? 1 : 0.01);
-    control = slider ? c.slider.readout({ label, value, min: spec.min, max: spec.max, step, precision: spec.type === "int" ? 0 : (spec.precision ?? stepDecimals(step)), onCommit: set })
+    // `estimate: "latent_seconds"`: the value counts latent frames of video; the readout also says how many seconds they make (H3 plays 24 frames a second;
+    // every block of 5 latent frames is 17 frames, the rest 4 frames each).
+    const unit = spec.estimate === "latent_seconds" ? (n) => ` ≈ ${((4 * n - 3 * Math.ceil(n / 5)) / 24).toFixed(1)} s` : "";
+    control = slider ? c.slider.readout({ label, value, unit, min: spec.min, max: spec.max, step, precision: spec.type === "int" ? 0 : (spec.precision ?? stepDecimals(step)), onCommit: set })
       : c.number.md({ label, value, min: spec.min, max: spec.max, step, precision: spec.type === "int" ? 0 : undefined, onChange: set });
   } else if (spec.type === "enum") control = c.select.md({ label, value, options: (spec.options || []).map((o) => ({ value: o.value, label: o.label || String(o.value) })), onChange: set });
   else if (spec.type === "color") control = c.color.swatch({ label, value: value || undefined, onChange: set });

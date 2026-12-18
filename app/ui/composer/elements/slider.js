@@ -70,7 +70,7 @@ for (const size of ["md", "sm"]) {
 
 define("slider", "readout", ({ unit = "", precision = 2, ...props } = {}) => {
   const base = sliderBase("cx-slider cx-slider-md cx-slider-readout", props);
-  const format = (v) => `${Number(v).toFixed(precision)}${unit}`;
+  const format = (v) => `${Number(v).toFixed(precision)}${typeof unit === "function" ? unit(Number(v)) : unit}`;      // a function gives the unit for the value shown, as it moves
   const out = valueField(base, props, format);
   base.input.addEventListener("input", () => { out.value = format(base.input.value); });
   base.node.append(out);

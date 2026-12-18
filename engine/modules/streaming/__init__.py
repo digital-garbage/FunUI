@@ -41,7 +41,7 @@ SETTINGS = {
     "steps": {"type": "int", "default": 8, "min": 0, "max": 60, "label": "Steps per chunk", "ui": "slider",
               "hint": "Every chunk runs this many steps of the run's own sampler, so a clip costs chunks times that. 0 keeps the sampler's count.",
               "when": _NOT_SPARK},
-    "chunk": {"type": "int", "default": 5, "min": 2, "max": 128, "label": "Chunk length (latent frames)", "ui": "slider",
+    "chunk": {"type": "int", "default": 5, "min": 2, "max": 128, "label": "Chunk length (latent frames)", "ui": "slider", "estimate": "latent_seconds",
               "hint": "Latent frames in each chunk: 5 is 17 video frames (about 0.7 s), 10 is 34, 20 is 68, 37 is 124 (a block of 5 latent frames is 17 frames, so multiples of 5 fit the model best). Longer chunks keep motion steadier inside "
                       "each chunk and show seams less often, but each one costs more and the video grows in bigger steps. SparkStreamer and Mix "
                       "Forcing were trained with 5, so other lengths there are an experiment.", "when": _ON},
