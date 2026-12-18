@@ -92,6 +92,7 @@ class Server:
         self.always_key = always_key
         self.attention_installs = {}
         self.installing = set()               # add-ons being installed now
+        self.addons_pending_restart = set()   # installed by pip, but this process may not see them yet
         self._pip_lock = __import__("threading").Lock()     # pip runs one install at a time: two at once change the same packages under each other
         self.maint = {"phase": "idle", "what": [], "detail": "", "since": 0.0, "error": "", "errors": [], "current": "", "finished": [], "progress": {}}       # what the pages show while an install or restart blocks the queue
         self._maint_msg = ""                  # the refusal text this install set on the queue (cleared only if it is still the one set)
@@ -219,8 +220,11 @@ class Server:
         from core import addons
         out = addons.listing()
         for a in out:
-            if a["id"] in self.installing:
-                a["state"], a["installing"] = "pending", True
+            a["installing"] = a["id"] in self.installing
+            if a["installing"]:
+                a["state"] = "pending"
+            elif a["state"] == "pending" and a["id"] in self.addons_pending_restart:
+                a["state"] = "restart_required"
         if attention_install.offered(self.runner.device):
             available = attention.available(self.runner.device)
             for aid, title in attention_install.TITLES.items():
@@ -272,6 +276,7 @@ class Server:
         if on:
             self._install_addon(aid)
         else:
+            self.addons_pending_restart.discard(aid)
             self.addon_restart = True                 # a feature switched off leaves the next start
         return web.json_response({"addons": await asyncio.to_thread(self.addons_view), "restart_needed": self.addon_restart})
 
@@ -406,6 +411,7 @@ class Server:
                         self._maintenance("failed", error="\n".join(self.maint["errors"]))
                 else:
                     log.info("The add-on %s is installed.", a["title"])
+                    self.addons_pending_restart.add(aid)
                     self.addon_restart = True
                     self.installing.discard(aid)
                     self.maint["what"] = sorted(set(self.maint.get("what") or []) | {a["title"]})
@@ -656,11 +662,17 @@ class Server:
             return web.json_response({"error": "That is not a commit."}, status=400)
         if self.restart_fn is None:
             return web.json_response({"error": "This server was not started in a way that can restart itself."}, status=409)
+        if self.restart_scheduled:
+            return web.json_response({"error": "The backend is already updating or restarting."}, status=409)
+        if self.installing:
+            return web.json_response({"error": "An add-on is still installing. Wait for it to finish before updating.",
+                                      "installing": sorted(self.installing)}, status=409)
         drop = isinstance(body, dict) and body.get("drop_queue") is True      # an update restarts like ComfyUI's: a running job is lost
         busy = self._busy_now()
         if (busy["running"] or busy["waiting"]) and not drop:
             return web.json_response({"error": "Jobs are running or waiting on the server. Update it when they finish.",
                                       **busy}, status=409)
+        self.restart_scheduled = True
         self.queue.paused = "The server is updating. Send the job again in a moment."
         going = False
         try:
@@ -678,6 +690,7 @@ class Server:
             return web.json_response({"error": str(exc) or type(exc).__name__}, status=400)
         finally:
             if not going:
+                self.restart_scheduled = False
                 self.queue.paused = ""
         self._broadcast({"type": "restarting", "mode": "update"})
         asyncio.get_running_loop().call_later(0.3, self._do_restart)

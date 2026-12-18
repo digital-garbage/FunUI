@@ -882,14 +882,16 @@ def test_the_client_lists_and_stops_the_tool_jobs_it_still_runs_so_a_reloaded_pa
         await c.start_server()
         try:
             clip_tools.TOOL_JOBS.add("job-x")
+            clip_tools.TOOL_KINDS["job-x"] = "upscale"
             seen = await (await c.get("/api/m/render/tool_jobs")).json()
             stopped = await (await c.post("/api/m/render/tool_jobs/stop")).json()
             return seen, stopped
         finally:
             clip_tools.TOOL_JOBS.discard("job-x")
+            clip_tools.TOOL_KINDS.pop("job-x", None)
             await c.close()
     seen, stopped = asyncio.run(go())
-    assert seen == {"running": ["job-x"]}
+    assert seen == {"running": ["job-x"], "kinds": ["upscale"]}
     assert stopped == {"stopped": []}          # not a live job here: nothing to stop, and no error
 
 

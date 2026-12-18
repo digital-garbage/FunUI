@@ -60,7 +60,7 @@ export const shownStory = (p) => storyRoots(p).map((r) => ({ id: r.id, text: r.t
 /** The first scene whose own text holds a cut word: the story would show it as two scenes. */
 export const clash = (p, words) => {
   if (!words.length) return null;
-  const re = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${words.map((w) => w.trim().split(/\s+/).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+")).join("|")})(?![\\p{L}\\p{N}_])`, "iu");
+  const re = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${words.map((w) => w.trim().split(/\s+/).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[^\\S\\r\\n]+")).join("|")})(?![\\p{L}\\p{N}_])`, "iu");
   return storyRoots(p).find((s) => re.test(s.text || "")) || null;
 };
 

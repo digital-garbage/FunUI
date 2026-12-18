@@ -75,7 +75,7 @@ Every picture below is the real app, shown with an abstract demo project (clips 
 
 ### Write the story once
 
-Composer holds the whole story in one box. A cut word splits it into scenes, `$variables` fill in what repeats, and shortcuts keep your own wording close. The optional Enhance tab has a language model polish each prompt.
+Composer holds the whole story in one box. A configured cut word in the prompt splits it into scenes. Line breaks stay within the scene. `$variables` fill in what repeats, and shortcuts keep your own wording close. The optional Enhance tab has a language model polish each prompt.
 
 <p align="center"><img src="docs/images/composer-story.jpg" alt="Composer, Global prompt tab" width="900"></p>
 <p align="center"><img src="docs/images/composer-enhance.jpg" alt="Composer, Enhance tab" width="900"></p>

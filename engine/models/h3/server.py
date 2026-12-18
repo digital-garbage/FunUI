@@ -1038,7 +1038,7 @@ def _run(manifest, ctx) -> dict:
                     layer.store_on = ctx.device
     if hooks.merges:
         part = ctx.memory.parts[names["h3.dit"]]
-        kept = state.get("key") == tuple(sorted(set(hooks.merge_key))) and bool(state.get("layers"))
+        kept = state.get("key") == tuple(hooks.merge_key) and bool(state.get("layers"))
         if not kept and not part.users:
             ctx.memory.release(names["h3.dit"])                      # a new merge is made on the weights as they sit at home, before the card gets them
         began = time.perf_counter()

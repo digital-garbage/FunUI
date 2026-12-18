@@ -26,6 +26,11 @@ def test_longest_marker_wins_and_spaces_are_flexible():
     assert story.split("a scene   cut b cut c", ["cut", "scene cut"]) == ["a", "b", "c"]
 
 
+def test_line_breaks_do_not_split_or_join_the_words_of_a_marker():
+    assert story.split("a\n\nb\nqcut\nc", ["qcut"]) == ["a\n\nb", "c"]
+    assert story.split("a next\nshot b", ["next shot"]) == ["a next\nshot b"]
+
+
 def test_custom_markers_persist_and_join_uses_the_first():
     story.save_markers(["Cut", "cut", " next  shot "])
     assert story.markers() == ["Cut", "next shot"]

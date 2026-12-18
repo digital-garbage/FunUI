@@ -58,8 +58,8 @@ def save_markers(raw) -> list[str]:
 
 def _pattern(words: list[str]):
     # Longest first so "scene cut" wins over "cut"; whole words only, so
-    # "qcutting" is not a cut. Spaces in a marker match any run of whitespace.
-    alts = [r"\s+".join(map(re.escape, w.split()))
+    # "qcutting" is not a cut. Spaces in a marker can only match whitespace on the same line.
+    alts = [r"[^\S\r\n]+".join(map(re.escape, w.split()))
             for w in sorted(words, key=len, reverse=True)]
     return re.compile(r"(?<!\w)(?:" + "|".join(alts) + r")(?!\w)", re.IGNORECASE)
 

@@ -35,15 +35,15 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
       const addon = addons.find((x) => x.id === m.id);          // a module that comes with an add-on: not usable until the add-on is on the backend
       const missing = addon && addon.state !== "installed" && addon.state !== "disabled";
       const idle = !held && !off && (!ok(m) || ("enabled" in (m.settings || {}) && !(values[m.id] || {}).enabled));
-      return { kind: "module", id: m.id, m, title: name(m), category: m.category || "", family: m.family || "", state: held ? "failed" : missing ? (addon.installing === true ? "installing" : "available") : off ? "off" : idle ? "idle" : "on", held, addon: missing ? addon : null };
+      return { kind: "module", id: m.id, m, title: name(m), category: m.category || "", family: m.family || "", state: held ? "failed" : missing ? (addon.state === "restart_required" ? "restart" : addon.installing === true ? "installing" : "available") : off ? "off" : idle ? "idle" : "on", held, addon: missing ? addon : null };
     });
     const ids = new Set(list.map((e) => e.id));
-    for (const a of addons) if (a.kind !== "attention" && !ids.has(a.id)) list.push({ kind: "addon", id: a.id, a, title: a.title, category: a.category || "", state: a.state === "installed" ? "on" : a.state === "pending" ? "installing" : a.state === "disabled" ? "off" : "available" });
+    for (const a of addons) if (a.kind !== "attention" && !ids.has(a.id)) list.push({ kind: "addon", id: a.id, a, title: a.title, category: a.category || "", state: a.state === "installed" ? "on" : a.state === "pending" ? "installing" : a.state === "restart_required" ? "restart" : a.state === "disabled" ? "off" : "available" });
     return list;
   }
   // Enabled modules say whether they really take part (On) or sit idle (Off); switched-off ones are tagged Disabled and sink to the end.
-  const VALUE = { on: "On", idle: "Off", off: "Disabled", failed: "Failed", installing: "Installing…", available: "Not installed" };
-  const RANK = { failed: 0, on: 1, idle: 2, installing: 3, off: 4, available: 5 };          // what is in use first, what is not installed last
+  const VALUE = { on: "On", idle: "Off", off: "Disabled", failed: "Failed", installing: "Installing…", restart: "Restart needed", available: "Not installed" };
+  const RANK = { failed: 0, on: 1, idle: 2, installing: 3, restart: 3, off: 4, available: 5 };          // what is in use first, what is not installed last
 
   const flip = async (a, on, redraw) => {
     try {
@@ -56,6 +56,8 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
   /** The rows inside a module's window. */
   function detail(e, redraw) {
     const install = (a) => {
+      if (a.state === "restart_required") return c.inset.group({ rows: [c.settingsRow.default({ label: "Restart needed", hint: "Available after a backend restart.",
+        control: c.button.sm({ label: "Restart…", tone: "primary", disabled: app.installs?.state?.phase === "installing", onClick: () => app.maintenance.restart() }) })] });
       const installing = a.installing === true, failed = a.failed ? `Could not install: ${a.failed}` : null;
       // Not on the backend: an Install button, always there, so a failed or stuck install can be tried again.
       return c.inset.group({ rows: [c.settingsRow.default({ label: installing ? "Installing…" : failed ? "Install failed" : "Not installed",

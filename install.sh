@@ -9,7 +9,7 @@
 #
 # Settings, all optional: FUNUI_DIR (where FunUI goes, default ~/FunUI), FUNUI_DATA (models, results,
 # default: the FunUI folder itself), FUNUI_BRANCH (default milestone in this copy), FUNUI_REPO, FUNUI_TORCH_INDEX (a PyTorch wheel
-# index, to pick the build by hand), FUNUI_NO_START=1 (backend: do not start it at the end),
+# index, to pick the build by hand), the optional --run-after-installation flag (backend only),
 # FUNUI_YES=1 (install missing git, Python, ffmpeg or ssh without asking).
 # Running it again updates the same install. Outside these folders it only adds two small launchers in
 # ~/.local/bin, a note of the install in ~/.funui/install.json, and a PATH line in ~/.bashrc and ~/.zshrc.
@@ -17,6 +17,16 @@ set -euo pipefail
 
 ROLE="${1:-bundle}"
 case "$ROLE" in bundle|ui|backend) ;; *) echo "Say which install: bundle, ui or backend." >&2; exit 2 ;; esac
+RUN_AFTER_INSTALL=0
+if [ "$#" -gt 0 ]; then shift; fi
+if [ "$ROLE" = backend ] && [ "${1:-}" = --run-after-installation ]; then
+  RUN_AFTER_INSTALL=1
+  shift
+fi
+if [ "$#" -gt 0 ]; then
+  echo "Usage: install.sh [bundle|ui|backend [--run-after-installation]]" >&2
+  exit 2
+fi
 
 DIR="${FUNUI_DIR:-$HOME/FunUI}"
 DATA="${FUNUI_DATA:-$DIR}"
@@ -190,16 +200,13 @@ case "$ROLE" in
     echo "It opens in your browser and finds a backend on its own; for one on another machine, use Settings > Backend." ;;
   backend)
     say "The FunUI backend is installed. Models go in $DATA/models (ComfyUI's model folders are found too)."
-    if [ -z "${FUNUI_NO_START:-}" ]; then
+    echo "To start it, type in a terminal: funui-backend   (or run $BIN/funui-backend)"
+    echo "From your computer, open FunUI and connect in Settings > Backend with this machine's ssh address."
+    if [ "$RUN_AFTER_INSTALL" = 1 ]; then
       if curl -fsS -o /dev/null "http://127.0.0.1:8190/api/health" 2>/dev/null; then
         echo "A backend is already running on port 8190; restart it from the app (Settings > Updates) to use this version."
       else
-        nohup "$BIN/funui-backend" >> "$DATA/backend-start.log" 2>&1 &
-        echo "Started it in the background (log: $DATA/backend.log). It listens on this machine only, port 8190."
-        echo "After a reboot, start it again by typing: funui-backend"
+        exec "$BIN/funui-backend"
       fi
-    else
-      echo "To start it, type in a terminal: funui-backend   (or run $BIN/funui-backend)"
-    fi
-    echo "From your computer, open FunUI and connect in Settings > Backend with this machine's ssh address." ;;
+    fi ;;
 esac

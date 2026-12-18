@@ -78,10 +78,10 @@ export function backendSetupNotice(app) {
         try {
           if (item.kind === "addon") {
             await app.api.setAddon(item.value, true);
-            const result = await until(() => app.api.addons(true), (list) => list.some((a) => a.installing || a.state === "pending"));
+            const result = await until(() => app.api.addons(true), (list) => list.some((a) => a.installing || (a.id === item.value && a.installing == null && a.state === "pending")));
             const state = result.find((a) => a.id === item.value);
             const health = await app.api.health();
-            const installed = ["installed", "disabled"].includes(state?.state) || (health?.maintenance?.finished || []).includes(item.title.replace("Install or enable ", ""));
+            const installed = ["installed", "disabled", "restart_required"].includes(state?.state) || (health?.maintenance?.finished || []).includes(item.title.replace("Install or enable ", ""));
             if (!state || state.failed || !installed) throw new Error(state?.failed || "Installation did not finish successfully.");
           } else {
             await app.api.vedaDownload(item.value);
@@ -100,24 +100,24 @@ export function backendSetupNotice(app) {
         }, ({ health, files }) => health?.maintenance?.phase === "installing" || (files.models || []).some((m) => m.state === "downloading"));
         safeToRestart = true;
       } catch (err) { failures.push(`Could not confirm that all operations finished: ${err.message}`); }
-      let restarted = false;
-      if (items.some((item) => item.kind === "update")) {
+      const update = items.some((item) => item.kind === "update");
+      const report = () => progress.update({ title: failures.length ? "Backend setup finished with errors" : "Backend setup finished",
+        tone: failures.length ? "warn" : "info", text: [...finished, ...failures].join("\n") || "Nothing changed." });
+      report();
+      if (!safeToRestart || (!update && !finished.length)) return;
+      app.installs.prompted = true;
+      if (update) {
+        const details = failures.length ? `${failures.join("\n")}\n\n` : "";
+        if (!await c.modal.dialogue({ title: failures.length ? "Some actions failed" : "Backend update ready",
+          message: `${details}Update and restart the backend now?`, confirmLabel: "Update and restart", cancelLabel: "Later" }).result) return;
         say("Updating backend…");
         try {
-          if (!safeToRestart) throw new Error("The backend update will be available after the other operations finish.");
-          if (failures.length && !await c.modal.dialogue({ title: "Some actions failed", message: `${failures.join("\n")}\n\nContinue with the backend update and restart?`, confirmLabel: "Update and restart", cancelLabel: "Later" }).result) {
-            throw new Error("Update postponed.");
-          }
           const result = await app.api.gitBackendSwitch();
           if (result.blocked) throw new Error(result.say || "The backend could not be updated.");
-          restarted = Boolean(result.restarting);
-          if (restarted) finished.push("Backend updated");
+          if (result.restarting) finished.push("Backend updated");
         } catch (err) { failures.push(`Backend update: ${err.message}`); }
-      }
-      progress.update({ title: failures.length ? "Backend setup finished with errors" : "Backend setup finished",
-        tone: failures.length ? "warn" : "info", text: [...finished, ...failures].join("\n") || "Nothing changed." });
-      if (!restarted && safeToRestart && finished.length) {
-        app.installs.prompted = true;
+        report();
+      } else {
         app.backendSetupRunning = false;
         await app.maintenance.restart();
       }

@@ -75,6 +75,8 @@ test("clash finds a scene whose own text contains a cut word", () => {
   const p = proj(); p.scenes[1].text = "a quick qcut to b";
   assert.equal(clash(p, ["qcut"]).id, "b");
   assert.equal(clash(p, ["other"]), null);
+  p.scenes[1].text = "a next\nshot b";
+  assert.equal(clash(p, ["next shot"]), null);
 });
 
 const manual = (ids, extra = {}) => ({ scenes: ids.map((id) => ({ id, text: id })), scene_renders: {}, scene_ghosts: [], timeline_manually_ordered: true, timeline_order: [...ids], ...extra });

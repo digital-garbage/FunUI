@@ -20,7 +20,7 @@ test("the backend notice opens selected actions and updates only after installs 
     api: {
       backend: async () => ({ phase: "connected" }),
       addons: async () => [{ id: "camera", title: "Camera", state: addon }],
-      setAddon: async () => { calls.push("install"); addon = "installed"; },
+      setAddon: async () => { calls.push("install"); addon = "restart_required"; },
       gitBackend: async () => ({ behind: true, say: "Other version" }),
       gitBackendSwitch: async () => { calls.push("update"); return { restarting: true }; },
       vedaState: async () => ({ models: [{ id: "r2va", title: "R2VA", size: 100, state: model }], license: { name: "test licence", url: "https://example.com" } }),
@@ -39,17 +39,21 @@ test("the backend notice opens selected actions and updates only after installs 
   assert.match(document.body.textContent, /test licence/);
   click("Apply selected");
   await tick();
+  assert.deepEqual(calls, ["install", "download"]);
+  click("Update and restart");
+  await tick();
   assert.deepEqual(calls, ["install", "download", "update"]);
   assert.equal(app.backendSetupRunning, false);
   stop();
 });
 
-test("a failed module is reported and a successful file download still offers a restart", async () => {
-  let model = "absent", restarts = 0;
+for (const withUpdate of [false, true]) test(`a failed module keeps the download result and offers one restart (update: ${withUpdate})`, async () => {
+  let model = "absent", restarts = 0, updates = 0;
   const app = {
     api: {
       backend: async () => ({ phase: "connected" }), addons: async () => [{ id: "camera", title: "Camera", state: "available" }],
-      setAddon: async () => { throw new Error("network failed"); }, gitBackend: async () => ({ behind: false }),
+      setAddon: async () => { throw new Error("network failed"); }, gitBackend: async () => ({ behind: withUpdate }),
+      gitBackendSwitch: async () => { updates++; return { restarting: true }; },
       vedaState: async () => ({ models: [{ id: "r2va", title: "R2VA", size: 100, state: model }], license: { name: "test licence", url: "https://example.com" } }),
       vedaDownload: async () => { model = "ready"; }, health: async () => ({ maintenance: { phase: "idle" } }),
     },
@@ -59,7 +63,12 @@ test("a failed module is reported and a successful file download still offers a 
   const stop = backendSetupNotice(app);
   await tick(); click("Check backend…"); await tick(); click("Apply selected"); await tick();
   assert.match(document.body.textContent, /network failed/);
-  assert.equal(restarts, 1);
+  if (withUpdate) {
+    click("Later");
+    await tick();
+  }
+  assert.equal(updates, 0);
+  assert.equal(restarts, withUpdate ? 0 : 1);
   assert.equal(app.backendSetupRunning, false);
   stop();
 });
@@ -82,6 +91,9 @@ test("an unfinished Veda download holds the selected backend update", async () =
   assert.equal(app.backendSetupRunning, true);
   model = "ready";
   await new Promise((r) => setTimeout(r, 1600));
+  assert.equal(updates, 0);
+  click("Update and restart");
+  await tick();
   assert.equal(updates, 1);
   assert.equal(app.backendSetupRunning, false);
   stop();

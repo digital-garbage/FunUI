@@ -89,10 +89,10 @@ def test_a_merge_left_in_the_model_is_used_again_for_the_same_files_and_taken_ou
     state = {}
     original = layer.weight.clone()
 
-    def run(key):
+    def run(*keys):
         h = RunHooks()
-        h.merge_key.append(key)
-        h.merges[layer] = [Addition(torch.randn(2, 256), torch.randn(64, 2), 1.0)]
+        h.merge_key.extend(keys)
+        h.merges[layer] = [Addition(torch.randn(2, 256), torch.randn(64, 2), 1.0) for _ in keys]
         got = h.merge_in(None, state=state, part=part)
         h.close()
         return got
@@ -102,6 +102,8 @@ def test_a_merge_left_in_the_model_is_used_again_for_the_same_files_and_taken_ou
     assert not torch.equal(merged, original)
     assert torch.equal(part.home_tensors[("layer", "b", "weight")], merged)          # the merged weights are what the part goes home with
     assert run(("a", 1.0)) == -1 and torch.equal(layer.weight, merged)               # the same files and strengths: nothing is done again
+    assert run(("a", 1.0), ("a", 1.0)) == 1 and not torch.equal(layer.weight, merged)
+    assert run(("a", 1.0), ("a", 1.0)) == -1
     assert run(("a", 0.5)) == 1 and not torch.equal(layer.weight, merged)           # another strength: the files' weights come back first, then the new merge
     RunHooks.merge_restore(state)
     assert torch.equal(layer.weight, original) and torch.equal(part.home_tensors[("layer", "b", "weight")], original) and state["layers"] == []
