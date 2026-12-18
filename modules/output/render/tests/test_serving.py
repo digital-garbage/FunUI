@@ -263,8 +263,9 @@ def test_a_poster_is_a_small_still_made_once_and_a_missing_file_is_a_404(comfy, 
     assert get(server, f"{BASE}/poster?filename=../secret.mp4")[0] == 404
 
 
-def test_carry_log_route_records_the_slot_in_the_log_and_refuses_junk(comfy, server):
-    from core import log, media
+def test_carry_log_route_records_the_slot_in_the_log_and_refuses_junk(comfy, server, monkeypatch):
+    from core import log, log_policy, media
+    monkeypatch.setattr(log_policy, "xverbose", True)
     proj = _project(comfy, frames=50, frames_mode="timeline")
     entry = media.save_scratch("last_frame_s1.png", b"\x89PNG\r\n\x1a\n", comfy.temp)
     log._reset()

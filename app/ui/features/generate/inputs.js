@@ -35,7 +35,7 @@ export async function buildInputs({ project, scene, slots, expand, nodeInfo, fra
     if (v !== undefined && v !== null && v !== "") put(slot, role.input, v);
   }
   if (seed) for (const { slot, role } of rolesAt(slots, "generation.seed")) put(slot, role.input, seed());      // null: the seed node's own number runs
-  // ComfyUI's own savers write into the output folder and number a file by what is in it now: empty the folder and the next file takes the name
+  // the backend's own savers write into the output folder and number a file by what is in it now: empty the folder and the next file takes the name
   // of a deleted one, which projects, takes and the browser's cache still know as the old picture. A short random part
   // makes the name this run's alone. FunUI Save Video and FunUI Save Picture do the same for themselves.
   for (const slot of (slots || []).filter((s) => !String(s.node || "").startsWith("FunUISave") && typeof (s.inputs || {}).filename_prefix === "string" && s.inputs.filename_prefix))

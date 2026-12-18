@@ -129,7 +129,7 @@ export default {
     const setRun = (patch) => Object.assign(ui.run, patch);
     const start = () => launch("");
     async function launch(resumeId) {
-      if (ui.launching) return;                       // one request to ComfyUI at a time: a second one queues a run that finds the first already over
+      if (ui.launching) return;                       // one request to the backend at a time: a second one queues a run that finds the first already over
       ui.launching = true;
       try { await launchRun(resumeId); } finally { ui.launching = false; }
     }
@@ -255,7 +255,7 @@ export default {
       draw();
       let out;
       try {
-        // The trainer reports its pause while ComfyUI is still closing the training run: a busy answer means wait and ask again, never skip this step's preview.
+        // The trainer reports its pause while the backend is still closing the training run: a busy answer means wait and ask again, never skip this step's preview.
         for (let tries = 0; ; tries += 1) {
           out = app.runner && app.runner.preview ? await app.runner.preview({ lora: paused.preview, strength: previewStrength() }) : { error: "Previews need the app's Generate." };
           if (!out.busy || ui.stopAfterPreview || tries >= BUSY_TRIES) break;

@@ -129,7 +129,7 @@ export function createTransport({ onGenerate, onCancel } = {}) {
  * A crash during execution names one node -- `node`. A graph the queue refused
  * names as many as were wrong -- `nodes`, an object keyed by node id, each with
  * its own reasons. Only the first was ever read, so the whole of the second was
- * captured and thrown away: the bar showed ComfyUI's top-level string, which is
+ * captured and thrown away: the bar showed the backend's top-level string, which is
  * "Prompt outputs failed validation" and says nothing about which of a dozen
  * loaders to go and fix.
  */
@@ -149,7 +149,7 @@ function firstNodeError(nodes) {
     for (const reason of reasons) {
       const what = reason && (reason.message || reason.type);
       if (!what) continue;
-      // The class type as well as the id: a node id is a number in ComfyUI's
+      // The class type as well as the id: a node id is a number in the backend's
       // own graphs and a slot name in ours, and neither on its own is much to
       // go on when the message is "Value not in list".
       const which = entry.class_type ? `${entry.class_type} (${id})` : id;

@@ -14,13 +14,13 @@ LEGACY_PREFIX = "/funpack"     # where the app lived before 5.0.3; only redirect
 # Python and a settings declaration, and draws nothing.
 APP_EXTS = frozenset({".js", ".css", ".html", ".woff2", ".svg"})
 
-# Where projects are kept. Inside the pack rather than ComfyUI's output tree: a
+# Where projects are kept. Inside the pack rather than the output folder: a
 # project is FunUI's own state, and clearing outputs must not take a user's
 # edits with it.
 PROJECTS_DIR = ROOT / "projects"
 
 # Uploaded media (reference images, imported clips) -- FunUI's own state for
-# the same reason PROJECTS_DIR is: clearing ComfyUI's output tree must not take
+# the same reason PROJECTS_DIR is: clearing the output folder must not take
 # something the user deliberately imported with it.
 MEDIA_DIR = ROOT / "media"
 
@@ -54,5 +54,5 @@ LOG_FILE = ROOT / "log.jsonl"
 
 
 # Where results and temporary files live when FunUI runs as its own app (the UI process sets these:
-# results come from the backend and are kept here). Empty inside ComfyUI, which has its own folders.
+# results come from the backend and are kept here). Empty here, which has its own folders.
 LOCAL_DIRS = {}

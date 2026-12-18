@@ -218,7 +218,7 @@ def make_attention(st, cfg, rs, memory=None):
             return call(q, k, v, info)
 
         if (q.ndim != 4 or q.shape[-1] != core.H3_HEAD_DIM or q.dtype not in ok or q.shape[2] < cfg["min_seq_len"]
-                or st["dense_now"]):
+                or st["dense_now"] or st.get("off")):
             return dense()
         try:
             return sparse(q, k, v, info)
@@ -243,6 +243,7 @@ def make_attention(st, cfg, rs, memory=None):
                 st["failed"] = f"{type(exc).__name__}: {exc}"
                 log.warning("SLA: the %s failed, this step went on with full attention", _SHOWN.get(cfg["engine"], cfg["engine"]), exc_info=True)
             st["dense_now"] = True
+            st["off"] = True                                  # a kernel that really failed is not tried again in this run
             return dense()
 
     def sparse(q, k, v, info):

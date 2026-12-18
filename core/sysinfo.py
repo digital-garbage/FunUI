@@ -55,7 +55,7 @@ def _cpu():
     info = {"name": _cpu_name(), "arch": platform.machine() or None,
             "cores": None, "threads": os.cpu_count()}
     try:
-        import psutil  # a ComfyUI requirement, so normally present
+        import psutil  # a the backend requirement, so normally present
         info["cores"] = psutil.cpu_count(logical=False)
         info["threads"] = psutil.cpu_count(logical=True) or info["threads"]
     except Exception:

@@ -1,7 +1,7 @@
 // Small helpers the chat and the helper windows share.
 import { RULE_LABELS } from "./editrequest.js";
 
-/** The engine model a chat runs on: the one set, or the file picked from ComfyUI's list (an older project's saved encoder runs the same way). */
+/** The engine model a chat runs on: the one set, or the file picked from the backend's list (an older project's saved encoder runs the same way). */
 export const engineOf = (inp) => String(inp.engine_model || "").trim() || (inp.encoder_file ? `comfy:${inp.encoder_file}` : "");
 
 /** The nearest ancestor that scrolls (the Composer window's body). */

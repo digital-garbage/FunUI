@@ -121,7 +121,7 @@ def same_model(a, b):
 
 
 def _say(message, *, essential=False):
-    """A line in FunUI's log: the engine does not run through ComfyUI, so this is how its loading and writing can be followed there."""
+    """A line in FunUI's log: the engine runs on its own, so this is how its loading and writing can be followed there."""
     try:
         if essential or log_policy.xverbose:
             log.info("FunUI Prompt enhancer", message)
@@ -381,7 +381,7 @@ _QUANT_WORDS = re.compile(r"[-_.](fp8|fp16|bf16|fp32|scaled|e4m3fn|e5m2|nvfp4|mx
 
 
 def guess_base(filename):
-    """The Hugging Face model a ComfyUI text encoder file was made from, found by its name: -> "owner/name" of a repo that has a config.json."""
+    """The Hugging Face model a text encoder file was made from, found by its name: -> "owner/name" of a repo that has a config.json."""
     from huggingface_hub import HfApi
     stem = os.path.splitext(os.path.basename(filename))[0]
     core = _QUANT_WORDS.sub("", stem).strip("-_. ")
@@ -399,7 +399,7 @@ def guess_base(filename):
 
 
 def write_embedded_tokenizer(weights, folder) -> bool:
-    """ComfyUI's text-encoder files carry the tokenizer (`tokenizer_json`): write it as tokenizer.json in `folder`. -> whether one was there."""
+    """Text-encoder files carry the tokenizer (`tokenizer_json`): write it as tokenizer.json in `folder`. -> whether one was there."""
     try:
         from safetensors import safe_open
         with safe_open(str(weights), "pt") as f:
@@ -583,7 +583,7 @@ class Engine:
         * `owner/name`: a Hugging Face repo (all of it, bar copies in other formats);
         * `owner/name::path/file.safetensors`: only that one file of the repo (an fp8 file without the bf16 ones). A repo with no config.json of its own
           takes the config and tokenizer of its base model (read from the repo's tags), or of `@owner/base` when you name one;
-        * `comfy:file.safetensors`: a file from ComfyUI's text encoders list. Its config and tokenizer come from the matching Hugging Face
+        * `comfy:file.safetensors`: a file from the backend's text encoders list. Its config and tokenizer come from the matching Hugging Face
           model, found by the file's name, or from `@owner/base` when you name one."""
         job = self._job()
         if os.path.isdir(source):
@@ -966,7 +966,7 @@ class Engine:
         return bool(getattr(self.model, "gguf", False) and getattr(self.model, "projector", ""))
 
     def stream(self, messages, **options):
-        """One request at a time on the model, independent of ComfyUI: a chat sent while a rewrite runs waits its turn, and neither touches the generation's own memory use."""
+        """One request at a time on the model, a chat sent while a rewrite runs waits its turn, and neither touches the generation's own memory use."""
         if options.get("thinking") and int(options.get("max_new_tokens") or 0) > 0:                      # the reasoning has its own room: the length setting is for what is written after it
             options["max_new_tokens"] = int(options.get("max_new_tokens") or 400) + THINK_BUDGET
         place, ahead, doing = self.turns.take()
@@ -1040,7 +1040,7 @@ class Engine:
             extra, start, cache_obj = {}, 0, None
             if fast and compiled and not self.compile_off and str(getattr(model, "device", "")).startswith("cuda"):
                 extra["cache_implementation"] = "static"             # transformers compiles the decode step itself for a static cache on a graphics card
-                try:                                                 # without CUDA graphs: ComfyUI's memory allocator does not support them
+                try:                                                 # without CUDA graphs: the backend's memory allocator does not support them
                     from transformers.generation.configuration_utils import CompileConfig
                     extra["compile_config"] = CompileConfig(mode="default", fullgraph=False)
                 except Exception:                                    # noqa: BLE001 -- an older library: its own choice
@@ -1252,7 +1252,7 @@ ENGINE = Engine()
 
 class Live:
     """What the engine is writing right now, for the Enhance and Chat tabs to show while a rewrite runs inside a generation (the page cannot hear it
-    any other way: that run belongs to ComfyUI's queue). Every run keeps its own record, so a chat asked while a rewrite is still writing cannot
+    any other way: that run belongs to the generation queue). Every run keeps its own record, so a chat asked while a rewrite is still writing cannot
     take over or end the rewrite's view; the tabs read the latest rewrite, which stays until the next one starts."""
 
     def __init__(self):
@@ -1307,7 +1307,7 @@ LIVE = Live()
 
 
 class EngineClip:
-    """Stands in for a ComfyUI CLIP where the enhancer asks for text: `generate()` hands the request to the engine.
+    """Stands in for a text encoder where the enhancer asks for text: `generate()` hands the request to the engine.
     `on_event` hears each piece as it forms."""
 
     is_engine = True

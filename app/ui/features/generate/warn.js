@@ -34,7 +34,7 @@ export default {
     const keyless = warning("keyless", "No Taste key", "A feature that learns from ratings is on, but no Taste key is set: ratings teach nothing. Name one in Settings ▸ Models & Pipeline, under System ▸ Taste key.", () => app.openSettings?.("engine"));
     // Two sparse attentions at once: the pipeline's own SLA and a native Model Sparse Attention node. Both run on
     // every block; the native one's dense fall-throughs print their own log lines, and nothing else says it is there.
-    // A torch build that halves int8 speed on this GPU (cu12x on Blackwell). Asked once: the build cannot change while ComfyUI runs.
+    // A torch build that halves int8 speed on this GPU (cu12x on Blackwell). Asked once: the build cannot change while the backend runs.
     const slow = warning("slow", "Slow torch for int8", "", () => app.maintenance?.cuda13(slow.title), "Fix");
     // PTD runs its own four to eight hops and was trained without these: SLA, and any other enhancement that is on.
     const ptd = warning("ptd", "PTD with other features", "", () => app.openSettings?.("engine"));

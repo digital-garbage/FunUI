@@ -1,4 +1,4 @@
-// Queues runs on ComfyUI and reports where they are. A thin shell over run.js / session.js / pipeline.js:
+// Queues runs on the backend and reports where they are. A thin shell over run.js / session.js / pipeline.js:
 // one real queue per run, each taken to a terminal state before the next starts. Nothing here knows what a
 // scene is -- the caller says which scenes a run covers and what inputs it sends.
 import { createRun, viewUrl, DONE, FAILED, CANCELLED } from "./run.js";
@@ -62,7 +62,7 @@ export function createGenerate({ pipeline }) {
     cancel: (hard) => run.cancel(hard),
     waitForTerminal: () => waitForTerminal(run),
     ready: session.ready,
-    /** Queue one run; resolves true once it is on ComfyUI's queue. */
+    /** Queue one run; resolves true once it is on the backend's queue. */
     async generate({ sceneId, sceneIds, projectId, inputs, slots } = {}) {
       pendingSlots = slots || null;
       ranFor = sceneId || null;

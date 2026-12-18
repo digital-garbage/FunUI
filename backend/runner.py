@@ -9,6 +9,7 @@ a plain sentence, never a crash of the server.
 from core import log_policy
 
 import importlib
+import sys
 import logging
 import os
 import pkgutil
@@ -311,7 +312,13 @@ class Runner:
             self._take_the_card(job, control, stations)
             with self.exclusive, torch.inference_mode():
                 self.exclusive.release()                              # the turn taken above; the with-block holds its own
-                self.extras.keep_only_for({m for _at, m, *_rest in stations.steps}, set(self.modules))
+                requested = {m for _at, m, *_rest in stations.steps}
+                self.extras.keep_only_for(requested, set(self.modules))
+                for module_id, (_decl, package) in self.modules.items():            # what a module kept between runs goes when this request does not use it
+                    if module_id not in requested:
+                        gone = getattr(sys.modules.get(f"{package}.server"), "release", None)
+                        if callable(gone):
+                            gone()
                 self.extras.begin()
                 self.memory.new_job()                  # inside the lock: a queued job must not reset the report of a training run that holds the card
                 before_attempt = list(stations.notes)

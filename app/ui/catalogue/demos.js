@@ -2,7 +2,7 @@
 // the rule tests attack it with.
 //
 // It lives in one place because two things need it and they must not drift: the
-// catalogue shows what an element looks like, and rule_content_is_data feeds
+// catalogue shows what an element looks like, and content_is_data feeds
 // every string in here a payload to prove it comes back as text. A registered
 // element with no entry here fails the suite -- that is how coverage keeps up
 // with the registry instead of lagging behind it.

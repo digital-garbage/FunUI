@@ -98,3 +98,14 @@ def test_a_full_card_does_not_turn_a_fast_kernel_off_for_good():
     quant._turn_off("int8_swiglu", "RuntimeError: no kernel for this card")
     assert "int8_swiglu" in quant._BROKEN
     quant._BROKEN.discard("int8_swiglu")
+
+
+def test_a_module_that_is_not_asked_for_lets_go_of_the_files_it_kept():
+    from engine.modules.few_step import server as few_step
+    from engine.modules.few_step.ptd import server as ptd
+    from engine.modules.streaming import server as streaming
+    ptd._kept.update(stamp=1, adapter=object())
+    streaming._kept.update(stamp=1, adapter=object())
+    few_step.release()
+    streaming.release()
+    assert not ptd._kept and not streaming._kept

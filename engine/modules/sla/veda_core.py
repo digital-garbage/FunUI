@@ -346,7 +346,7 @@ def read_metadata(path):
 
 def load_bundle(path):
     """The predictor file, read strictly: every tensor must match its declared shape. Projections are held in bf16 on the
-    host and follow q's device at call time, so the predictor does not pin VRAM while ComfyUI offloads the model."""
+    host and follow q's device at call time, so the predictor does not pin VRAM while the model is offloaded."""
     from safetensors import safe_open
     meta, name = read_metadata(path), os.path.basename(path)
     try:

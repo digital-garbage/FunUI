@@ -1,4 +1,4 @@
-// About FunUI: which build this is, and the machine ComfyUI runs on (which on a rental is not this browser's).
+// About FunUI: which build this is, and the machine the backend runs on (which on a rental is not this browser's).
 import { composer as c } from "../../composer/composer.js";
 
 const facts = (rows, label, footnote) => { const made = rows.filter(([, v]) => v).map(([k, v]) => c.settingsRow.default({ label: k, control: c.text.sm({ text: String(v) }) })); return made.length ? [c.inset.group({ label, rows: made, footnote })] : []; };

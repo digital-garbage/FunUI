@@ -80,7 +80,7 @@ SETTINGS = {
     # SparkStreamer
     "adapter": {"type": "model", "kind": "spark_adapter", "default": "", "optional": True, "label": "SparkStreamer adapter file",
                 "hint": "Alibaba's SparkStreamer-H3 adapter (adapter.pt, in the loras or spark folder). 4 steps a chunk, the last 5 chunks in view, "
-                        "history cache on.", "when": _SPARK},
+                        "history cache on (off with a camera move).", "when": _SPARK},
     "strength": {"type": "float", "default": 1.0, "min": 0.0, "max": 1.5, "step": 0.05, "label": "Adapter strength", "ui": "slider",
                  "hint": "How strongly the adapter's LoRA is added.", "when": _SPARK},
     "camera": {"type": "enum", "options": [{"value": v, "label": v.capitalize()} for v in ("static", "pan", "dolly", "orbit")], "default": "static",

@@ -91,6 +91,21 @@ def test_a_failing_kernel_gives_way_to_full_attention_and_says_so(monkeypatch):
     assert any("failed once" in n and "no room" in n for n in sink)
 
 
+def test_a_kernel_that_really_failed_is_not_tried_again_in_the_run(monkeypatch):
+    calls = []
+
+    def boom(*a):
+        calls.append(1)
+        raise RuntimeError("no room")
+    monkeypatch.setattr(core, "_ck_attention", boom)
+    monkeypatch.setattr(core, "spans", lambda payload: (None, [], []))
+    hooks, _sink = install(monkeypatch, min_seq_len=32, dense_steps="")
+    step(hooks, 0, 2, [qkv(), qkv()])
+    tried = len(calls)
+    out = step(hooks, 1, 2, [qkv(), qkv()])
+    assert tried >= 1 and len(calls) == tried and all(o[0] == "dense" for o in out)
+
+
 def test_one_out_of_memory_is_retried_and_does_not_make_the_run_dense(monkeypatch):
     import torch
     calls = []

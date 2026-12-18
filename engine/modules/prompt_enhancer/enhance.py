@@ -95,7 +95,7 @@ Your summary must include:
 Do not continue the conversation. Do not output any information that is non-essential for the summary (e.g. model's own thoughts).
 
 Your final answer is only a summary for the large language model to read."""
-COMPACT_HELPER_SYSTEM = """You are writing a summary of a conversation between a user and an assistant that controls a video project for them: it changes project settings, scenes, prompts and presets with tools, and each change needs the user's approval.
+COMPACT_HELPER_SYSTEM = """You are writing a summary of a conversation between a user and an assistant that controls a video project for them: it changes project settings, scenes and prompts with tools, and each change needs the user's approval.
 
 Your summary must include:
 
@@ -594,19 +594,19 @@ def gemma4_text(system, rounds, user, *, thinking=False, picture=False, primed=F
 def generate(clip, system, user, *, seed=None, rounds=(), image=None, thinking=False, max_length=400,
              temperature=0.7, top_p=0.92, top_k=50, min_p=0.05, repetition_penalty=1.3,
              presence_penalty=0.0, do_sample=True):
-    """(raw text, status). Through a CLIP that exposes ComfyUI's generate/decode pair.
-    No ComfyUI tokenizer takes a system prompt (they swallow unknown kwargs), so the
+    """(raw text, status). Through a CLIP that exposes a generate/decode pair.
+    No such tokenizer takes a system prompt (they swallow unknown kwargs), so the
     instructions go first in the user turn, inside the model's own chat template --
     which is also what places an image marker."""
-    if getattr(clip, "is_engine", False):         # our own transformers engine, not ComfyUI's text generation
+    if getattr(clip, "is_engine", False):         # our own transformers engine, not the backend's text generation
         return clip.run(system, user, rounds=rounds, image=image, thinking=thinking, max_length=max(32, int(max_length)) if max_length else 0, temperature=temperature,
                         top_p=top_p, top_k=top_k, min_p=min_p, repetition_penalty=repetition_penalty, presence_penalty=presence_penalty, do_sample=do_sample, seed=seed)
-    if isinstance(image, (list, tuple)):          # ComfyUI's own text encoders take one picture
+    if isinstance(image, (list, tuple)):          # the backend's own text encoders take one picture
         image = image[0] if image else None
     if clip is None or not hasattr(clip, "generate") or not hasattr(clip, "decode"):
         return "", ("unavailable: the connected CLIP does not expose text generation; wire a "
                     "generation-capable text encoder")
-    max_length = max(32, int(max_length)) if max_length else 4096          # ComfyUI's generation needs a number
+    max_length = max(32, int(max_length)) if max_length else 4096          # the backend's generation needs a number
     started = time.time()
     notes = []
     try:
@@ -648,7 +648,7 @@ def generate(clip, system, user, *, seed=None, rounds=(), image=None, thinking=F
                       top_k=int(top_k), top_p=float(top_p), min_p=float(min_p),
                       repetition_penalty=float(repetition_penalty), no_repeat_ngram_size=5,
                       presence_penalty=float(presence_penalty),
-                      # ComfyUI seeds a torch Generator with this when sampling: None raises
+                      # the backend seeds a torch Generator with this when sampling: None raises
                       seed=int(seed) if seed else random.randrange(1, 2 ** 31))
         accepted = _accepted(getattr(clip, "generate", None))
         if accepted is not None:

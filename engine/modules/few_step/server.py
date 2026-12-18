@@ -17,3 +17,12 @@ def sample(run) -> None:
     run.values["few_step"] = True                  # Two stages reads this: it splits the adapter's steps instead of using its own counts
     run.settings = {new: run.settings[old] for new, old in names.items() if old in run.settings}
     fn(run)
+
+
+def release() -> None:
+    """A request without this module: the parsed adapter files it kept between runs go from memory."""
+    from .ptd import server as ptd
+    from .anyflow import server as anyflow
+    from .pi_h3 import server as pi_h3
+    for part in (ptd, anyflow, pi_h3):
+        part._kept.clear()

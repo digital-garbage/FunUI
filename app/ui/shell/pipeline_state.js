@@ -704,7 +704,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   }
 
   async function _adopt(saved, removedIds, unwiredMap, wholeSaved, inherit) {
-    // Not loaded (ComfyUI unreachable): remember what the project holds and put it in the moment a
+    // Not loaded (the backend unreachable): remember what the project holds and put it in the moment a
     // load succeeds, so the default is never what the next edit is built on.
     const hadSomething = (Array.isArray(saved) && saved.length) || (Array.isArray(removedIds) && removedIds.length);
     if (slots === null) { if (hadSomething) deferred = [saved, removedIds, unwiredMap, wholeSaved]; return (adoptedOk = !hadSomething); }
@@ -772,7 +772,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
         }
         reasons = (res && res.refused) || reasons;
       } catch (e) {
-        // No answer, or a server error (a tunnel, a restarting ComfyUI): try again later. A 4xx is a refusal.
+        // No answer, or a server error (a tunnel, a restarting the backend): try again later. A 4xx is a refusal.
         if (!e || !e.status || e.status >= 500) unreachable = true;
         else reasons = [e.message];
       }

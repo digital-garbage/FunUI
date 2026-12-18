@@ -1,4 +1,4 @@
-"""Captions as tags: the small text helpers the tag editor and the trainer share. No ComfyUI, no I/O."""
+"""Captions as tags: the small text helpers the tag editor and the trainer share. No I/O."""
 
 from __future__ import annotations
 

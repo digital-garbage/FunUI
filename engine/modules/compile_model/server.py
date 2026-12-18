@@ -24,6 +24,8 @@ def usable():
 
 def from_compiler(exc: BaseException) -> bool:
     """Whether the error came out of the compiler: its own error types, or a plain file error raised while it wrote its files."""
+    if "OutOfMemory" in type(exc).__name__:                    # a full card is not a compiler failure
+        return False
     if type(exc).__module__.startswith(_COMPILER):
         return True
     return any("torch/_inductor" in f.filename.replace("\\", "/") for f in traceback.extract_tb(exc.__traceback__))

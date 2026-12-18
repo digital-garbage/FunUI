@@ -105,7 +105,7 @@ export function createGenerator({ run, transport, check, ready, slots, values, i
 
       try {
         // Where this run belongs, so a reload mid-generation can still find it
-        // -- omitted rather than sent empty, since ComfyUI stores whatever
+        // -- omitted rather than sent empty, since the server stores whatever
         // extra_data it is given verbatim.
         const meta = extra ? extra() : null;
         await run.start(plan.prompt, meta ? { extra: meta } : {});
@@ -147,7 +147,7 @@ export function wire({ run, page, check, id, queuedFor, finishedFor, slots, valu
   // straight back -- live-looking, and doing nothing when pressed.
   run.subscribe((state) => {
     page.transport.draw(state);
-    // Whether ComfyUI is still there rides on the same state object, so it is
+    // Whether the backend is still there rides on the same state object, so it is
     // drawn by the same subscription: two things watching the connection is two
     // things that can disagree about whether the app is talking to anything.
     if (page.connection) page.connection.draw(state);

@@ -11,7 +11,7 @@ from typing import Any
 
 # ffmpeg's `reverse` holds every frame of its input in memory (there is no streaming
 # form). Inputs are trimmed to the clip first, so the bound is the clip's own length,
-# but a long imported video would try to buffer gigabytes and take ComfyUI down with it.
+# but a long imported video would try to buffer gigabytes and take the server down with it.
 # At 768x768 yuv420p a frame is ~0.9 MB: this cap is roughly 1 GB.
 REVERSE_MAX_FRAMES = 1200
 

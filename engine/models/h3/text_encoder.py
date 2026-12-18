@@ -92,7 +92,7 @@ def ph3_image_config():
                     final_norm=True, vision=vision, hidden_taps=PH3_IMAGE_HIDDEN_STATES)
 
 
-# Same prefix changes ComfyUI applies to a Hugging Face layout file before loading P-H3-Image.
+# Same prefix changes the backend applies to a Hugging Face layout file before loading P-H3-Image.
 HF_PREFIX_MAP = {"model.language_model.": "model.", "model.visual.": "visual.", "lm_head.": "model.lm_head."}
 
 

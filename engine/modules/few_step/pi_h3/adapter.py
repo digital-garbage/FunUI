@@ -20,7 +20,7 @@ FINAL_STEP_SCALE = 0.6
 MAX_RAW_T = {2: 0.93, 4: 0.96}
 
 _LORA = re.compile(r"^(?P<root>.+)\.lora_(?P<side>A|B)\.weight$")
-# diffusers names of the pieces of one block -> ComfyUI's native H3 names
+# diffusers names of the pieces of one block -> the backend's native H3 names
 _BLOCK = {
     "attn.to_out.0": "attn.out_proj",
     "ff.net.0.proj": "mlp.fc1",

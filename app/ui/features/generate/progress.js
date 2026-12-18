@@ -29,7 +29,7 @@ export default {
 
     };
     const off = g.subscribe(draw);
-    const timer = setInterval(() => { if (since) draw(); }, 1000);       // the clock ticks between ComfyUI's messages
+    const timer = setInterval(() => { if (since) draw(); }, 1000);       // the clock ticks between the backend's messages
     draw();
     return () => { off(); clearInterval(timer); bar.destroy(); };
   },

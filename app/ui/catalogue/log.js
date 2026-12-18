@@ -1,6 +1,6 @@
 // The log, where a person can read it.
 //
-// The terminal is where this ends up by default, buried among ComfyUI's own
+// The terminal is where this ends up by default, buried among the backend's own
 // output. The whole reason for a severity and a source is that a line can be
 // found later, so there has to be somewhere to look.
 

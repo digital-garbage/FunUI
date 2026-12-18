@@ -15,7 +15,7 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 from . import weights
 
-# ComfyUI folder names and the kind of file FunUI expects in each.
+# the backend folder names and the kind of file FunUI expects in each.
 COMFY_FOLDERS = {
     "checkpoints": "checkpoint", "diffusion_models": "denoiser", "unet": "denoiser",
     "text_encoders": "text_encoder", "clip": "text_encoder", "vae": "vae", "loras": "lora",

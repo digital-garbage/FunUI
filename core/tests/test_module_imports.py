@@ -1,14 +1,8 @@
 """No module may reach for `core` by absolute name.
 
-ComfyUI loads a pack by file location and never puts its directory on sys.path,
-so `from core import ...` inside a module resolves under pytest and finds nothing
-under ComfyUI. This has now cost the same bug twice: once at module level, where
-the node quietly failed to register, and once INSIDE A FUNCTION BODY, where it
-imported fine, registered fine, passed every test, and raised at execute time --
-during a real generation.
-
-That second one is why this is a static check and not a runtime one. A test that
-imports every module cannot see an import that only happens when a node runs.
+Modules reach core through `modules/_core.py`, so a failing core module is named. An import
+that only happens inside a function body would pass every other test and fail during a real
+generation, which is why this is a static check and not a runtime one.
 """
 
 import ast
@@ -55,7 +49,7 @@ def test_a_module_reaches_core_only_through_the_shim(path):
     assert not offences, (
         f"{path.relative_to(MODULES)} imports core by absolute name at "
         + ", ".join(f"line {line} ({what})" for line, what in offences)
-        + ". Under ComfyUI there is no top-level `core`. Use `from ..._core import ...`."
+        + ". Use `from ..._core import ...`."
     )
 
 

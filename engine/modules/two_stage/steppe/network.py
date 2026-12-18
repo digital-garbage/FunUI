@@ -898,7 +898,7 @@ class H3VideoUpscalerTransformer(nn.Module):
         self.config = config
         self.guided = guided
         self.tiling = "auto"
-        # Optional callable device -> free bytes (e.g. ComfyUI's memory management); default: `available_memory`.
+        # Optional callable device -> free bytes (e.g. the backend's memory management); default: `available_memory`.
         self.free_memory = None
         dim = config.width
         self.conditioning = ConditioningEncoder(config.condition_dim)

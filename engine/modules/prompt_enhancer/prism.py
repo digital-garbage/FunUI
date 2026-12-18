@@ -546,7 +546,7 @@ def load(path, *, cuda, context=0, say=lambda text: None):
     exe = ensure_server(say, cuda)
     projector = gguf.find_projector(path)
     if cuda:
-        gguf.make_room(path, projector, say)                        # as for any GGUF file: ComfyUI's models make room, and a file that cannot fit is refused with the numbers
+        gguf.make_room(path, projector, say)                        # as for any GGUF file: the backend's models make room, and a file that cannot fit is refused with the numbers
     proc, port = start(exe, path, projector, cuda, context, say)
     try:
         backend = ServerBackend(proc, port, path, projector)

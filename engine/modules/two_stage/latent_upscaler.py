@@ -1,9 +1,8 @@
-"""MiniMax H3's latent upscaler: the 3D-conv resizer, which ComfyUI cannot load.
+"""MiniMax H3's latent upscaler: the 3D-conv resizer, a 3D-conv network with 24 channels.
 
-ComfyUI's Load Latent Upscale Model knows Lightricks' LatentUpsampler and two
-Hunyuan SR variants (checked on upstream master, 2026-09-27); this is a fourth,
-and the only published 24-channel one, so without it H3 has no latent
-upscaler at all.
+The common loaders know Lightricks' LatentUpsampler and two Hunyuan SR variants;
+this is a fourth, and the only published 24-channel one, so without it H3 has no
+latent upscaler at all.
 
 The architecture is dictated by the checkpoint: every module name matches a key
 in the published state dict and each shape is read back off the weights
@@ -167,7 +166,7 @@ class H3LatentResizer3D(nn.Module):
 
 
 def is_h3_latent_upscaler(sd):
-    """Whether a state dict is this architecture. Checked before ComfyUI's own loader,
+    """Whether a state dict is this architecture. Checked before any other loader,
     which has no branch for it and fails with a Python error rather than a diagnosis."""
     sd = strip_prefix(sd)
     return "conv_in.weight" in sd and any(k.startswith("in_blocks.") for k in sd) \

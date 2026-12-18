@@ -31,19 +31,15 @@ def ffmpeg() -> str:
 
 
 def comfy_dir(kind: str) -> str | None:
-    """The output or temp folder: the app's own, else ComfyUI's, else None."""
+    """The output or temp folder the app keeps, or None when none is set."""
     from . import config
     if config.LOCAL_DIRS.get(kind):
         return str(config.LOCAL_DIRS[kind])
-    try:
-        import folder_paths
-        return folder_paths.get_output_directory() if kind == "output" else folder_paths.get_temp_directory()
-    except Exception:                         # noqa: BLE001 -- tests, headless
-        return None
+    return None
 
 
 def comfy_path(filename, subfolder="", kind="output", dir_of=None) -> str | None:
-    """The file ComfyUI calls (filename, subfolder, kind), or None if the name does not
+    """The file (filename, subfolder, kind), or None if the name does not
     resolve to a place under that folder."""
     if not isinstance(filename, str) or not filename:
         return None
@@ -178,7 +174,7 @@ def stream_file(src, dst, upscale, interrupted=lambda: None, fps_factor=1, part=
 
 
 def last_frame_name(video_file: str) -> str:
-    """The lossless copy of a render's last picture, kept in ComfyUI's temp folder (Save Video writes it; the carry reads it)."""
+    """The lossless copy of a render's last picture, kept in the temp folder (Save Video writes it; the carry reads it)."""
     return "funui_last_" + os.path.splitext(os.path.basename(video_file))[0] + ".png"
 
 
@@ -201,7 +197,7 @@ def raw_name(video_file: str) -> str:
 def inherit_raw(old: dict, new_file: str) -> None:
     """A file made from `old` ({filename, subfolder, type}: upscaled, interpolated) remembers which file holds the frames exactly as the
     sampler made them, taken before any upscale or interpolation, so a following shot can continue from those. The note is kept
-    under the new file's name in ComfyUI's temp folder. Nothing to note, or no temp folder: nothing happens."""
+    under the new file's name in the temp folder. Nothing to note, or no temp folder: nothing happens."""
     try:
         folder = comfy_dir("temp")
         if folder:

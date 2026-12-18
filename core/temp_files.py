@@ -38,27 +38,19 @@ def kind_of(name: str) -> str | None:
 
 
 def temp_dir() -> str | None:
-    """The temp directory: the app's own, else ComfyUI's, else None."""
+    """The temp directory the app keeps, or None when none is set."""
     from . import config
     if config.LOCAL_DIRS.get("temp"):
         return str(config.LOCAL_DIRS["temp"])
-    try:
-        import folder_paths
-        return folder_paths.get_temp_directory()
-    except Exception:  # noqa: BLE001
-        return None
+    return None
 
 
 def output_dir() -> str | None:
-    """The output directory: the app's own, else ComfyUI's, else None."""
+    """The output directory the app keeps, or None when none is set."""
     from . import config
     if config.LOCAL_DIRS.get("output"):
         return str(config.LOCAL_DIRS["output"])
-    try:
-        import folder_paths
-        return folder_paths.get_output_directory()
-    except Exception:  # noqa: BLE001
-        return None
+    return None
 
 
 def base_of(where: str) -> str | None:

@@ -339,12 +339,12 @@ class Backend:
 
     @classmethod
     def pngs(cls, image) -> list:
-        """One PNG per picture: the first frame of each ComfyUI IMAGE in a list, or of one IMAGE."""
+        """One PNG per picture: the first frame of each image tensor in a list, or of one."""
         return [cls.png(i) for i in (image if isinstance(image, (list, tuple)) else [image]) if i is not None]
 
     @staticmethod
     def png(image) -> bytes:
-        """The first picture of a ComfyUI IMAGE tensor (batch, height, width, channels; 0 to 1), as PNG bytes."""
+        """The first picture of an image tensor (batch, height, width, channels; 0 to 1), as PNG bytes."""
         import io
         import numpy as np
         from PIL import Image
@@ -767,7 +767,7 @@ def probe(llama_cpp, path, projector, say, timeout=900):
     try:
         import tempfile
         done = subprocess.run([sys.executable, "-c", PROBE, os.path.abspath(__file__), str(path), projector or ""], capture_output=True, text=True, timeout=timeout,
-                              cwd=tempfile.gettempdir())            # the same packages as ComfyUI's own process (the user's site included), and nothing of the current folder
+                              cwd=tempfile.gettempdir())            # the same packages as the backend's own process (the user's site included), and nothing of the current folder
         code, out = done.returncode, (done.stdout or "") + (done.stderr or "")
     except subprocess.TimeoutExpired:
         code, out = None, "no answer within the time allowed"

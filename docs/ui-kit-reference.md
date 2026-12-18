@@ -190,7 +190,7 @@ Used by elements. A feature does not import them. They exist in `composer/intern
 2. **Register the file.** A new file is imported in `elements/index.js` and its stylesheet is added to `composer.css` before `polish.css`.
 3. **Style it** with tokens only, using `cx-` class names. Cover both themes and reduced motion.
 4. **Add a demo** to `catalogue/demos.js` under `"<group>.<variant>"`. A registered element with no demo fails the suite. A demo is a props object, or a function that receives `composer` when the props need other handles.
-5. **Teach the content test** any new string prop name. `composer/tests/rule_content_is_data.test.js` attacks every string under the names in `CONTENT_KEYS` with a markup payload and proves it comes back as text. If your prop name is not in the set (for example `caption` or `empty`), add it, or the test fails with a message naming the demo.
+5. **Teach the content test** any new string prop name. `composer/tests/content_is_data.test.js` attacks every string under the names in `CONTENT_KEYS` with a markup payload and proves it comes back as text. If your prop name is not in the set (for example `caption` or `empty`), add it, or the test fails with a message naming the demo.
 6. **Test behaviour** in `composer/tests/elements_behaviour.test.js` or a new `*.test.js` beside it: what the element does when used, not only that it renders.
 7. **Look at it** in `catalogue/elements.html` in dark and light.
 
@@ -198,10 +198,10 @@ Used by elements. A feature does not import them. They exist in `composer/intern
 
 | Test | Proves |
 |---|---|
-| `rule_content_is_data.test.js` | Every string prop of every demo is shown as text. |
-| `rule_unknown_element_hides.test.js` | Asking for a missing element throws and hides the feature. |
-| `rule_features_use_the_kit.test.js` | Every file in `app/ui/features/` passes `FEATURE_RULES` (no `document`, `window`, style, class names, literal colours or sizes). |
-| `rule_kit_never_interprets.test.js` | `tools/kit_lint` finds no markup parsing or `eval` in the kit and the shell, and still catches a bad example. |
+| `content_is_data.test.js` | Every string prop of every demo is shown as text. |
+| `unknown_element_hides.test.js` | Asking for a missing element throws and hides the feature. |
+| `features_use_the_kit.test.js` | Every file in `app/ui/features/` passes `FEATURE_RULES` (no `document`, `window`, style, class names, literal colours or sizes). |
+| `kit_never_interprets.test.js` | `tools/kit_lint` finds no markup parsing or `eval` in the kit and the shell, and still catches a bad example. |
 | `register.test.js` | Duplicate definitions are refused. |
 | `overlays.test.js`, `dismiss.test.js`, `zlayer.test.js`, `portal.test.js` | Layering, Escape and portal behaviour. |
 | `panel_schema.test.js` | `panel.js` draws every setting type. |

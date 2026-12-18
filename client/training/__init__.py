@@ -134,11 +134,6 @@ def register(table, base: str, result_file=None) -> None:
         try:
             body = await req.json()
             entries = body.get("entries")
-            for entry in entries if isinstance(entries, list) else []:           # a file added without words is captioned with the prompt it was made from
-                src = store.clean_src(entry.get("src")) if isinstance(entry, dict) else None
-                if src and not str(entry.get("caption") or "").strip():
-                    path = find(src)
-                    entry["caption"] = rated.embedded_prompt(path) if path else ""
             doc, added = store.add(name, entries)
         except (ValueError, TypeError, AttributeError) as exc:
             return _bad(str(exc))
@@ -171,8 +166,7 @@ def register(table, base: str, result_file=None) -> None:
         out = []
         for r, path in [(r, p) for r, p in here if p]:                           # a rating is not a video: only results still on this computer
             doubtful = not rated.is_this_video(r, path)
-            made_from = rated.embedded_prompt(path)
-            r = {**r, "prompt_text": made_from, "caption": rated.prompt_caption(made_from, doc_of.get(r["project"]), parts, expand, shortcuts.resolve_variables)}
+            r = {**r, "caption": rated.prompt_caption(r["prompt_text"], doc_of.get(r["project"]), parts, expand, shortcuts.resolve_variables)}
             out.append({**r, "doubtful": doubtful})
         if want:
             out = [r for r in out if r["label"] == want]

@@ -29,7 +29,7 @@ export default {
     const tell = (text) => { if (!text) return; said = true; c.toast.warn({ text }); };       // no words, no toast: an empty one read as a message gone missing
     let current = 0;                                    // the scene being queued: a refusal said meanwhile names it
     g.on("say", (t) => tell(t && (current ? `Scene ${current}: ${t}` : t))); g.on("warn", tell);
-    g.on("hold", () => { held = true; draw(); }); g.on("release", () => { held = false; draw(); });   // while the page asks ComfyUI whether a run is already going          // the pipeline check's refusals: said where the person is looking
+    g.on("hold", () => { held = true; draw(); }); g.on("release", () => { held = false; draw(); });   // while the page asks the backend whether a run is already going          // the pipeline check's refusals: said where the person is looking
     let busy = false, stopped = false, held = false, lastStop = 0, tools = 0, toolKinds = [];          // tools: Upscale and Interpolate jobs the backend side still runs, also for a page that was reloaded meanwhile
     const blocked = () => (app.backendHold && app.backendHold.text) || "";       // the backend installs an add-on or restarts: nothing new starts
 
@@ -57,7 +57,7 @@ export default {
 
     const unwiredText = (unwired, left) => `${unwired} reference(s) did not fit this pipeline and are not used: ${(left || []).map((l) => `${names.get(l.id) || l.id} (looked for ${l.what ? `${l.what}, ${l.at.replace("assets.", "")}` : l.at.replace("assets.", "")}: ${l.why})`).join("; ")}.`;
     // `times` > 1: the same shots again, only the seed differing (the prompt's random picks are drawn once), so the takes can be compared.
-    // `once`: for a single run only - {seed} uses that seed on every seed input; onQueued runs once ComfyUI has taken (or refused) the run.
+    // `once`: for a single run only - {seed} uses that seed on every seed input; onQueued runs once the backend has taken (or refused) the run.
     // This page's own upscale, or one the server still runs for a reloaded page or another tab.
     const upscaling = async () => {
       if (app.has && app.has.has("upscale.model")) return true;
@@ -97,7 +97,7 @@ export default {
         if (times > 1 && !rolesAt(frozen, "generation.seed").length) { tell("This pipeline has no seed input the app controls, so the takes would all come out the same."); return; }
         // The project too: text, lengths and references edited after the click reach the next Generate, not this one's later shots.
         const snap = structuredClone(p.project);
-        // A picture deleted from the bin (in another project, or on another machine) is still named by id here: it would fail the run in ComfyUI.
+        // A picture deleted from the bin (in another project, or on another machine) is still named by id here: it would fail the run in the backend.
         const bin = await Promise.resolve().then(() => app.api.media()).then((r) => new Set((r.media || []).map((m) => m.id)), () => null);
         const dead = (id) => bin && id && !bin.has(id);
         const prune = (pr) => {
@@ -147,7 +147,7 @@ export default {
           await waitForUpscale();       // asked again right before queueing: the shot's inputs took time to build
           if (stopped) break;
           if (!p.project || p.project.id !== pid) { tell("Stopped: another project was opened."); break; }          // the wait can take minutes
-          // The page's own guard does not see another tab: ComfyUI's queue does. Asked per shot: between this run's shots it is empty.
+          // The page's own guard does not see another tab: the backend's queue does. Asked per shot: between this run's shots it is empty.
           if (app.api.projectQueued && (await app.api.projectQueued(pid))) { tell("This project already has a run in the backend's queue (another tab or window?). Wait for it, or Stop it there."); break; }
           if (!p.project || p.project.id !== pid) { tell("Stopped: another project was opened."); break; }          // the queue answer can take seconds
           const done = g.waitForTerminal();             // listening before the run starts, so a fast one is not missed
@@ -194,7 +194,7 @@ export default {
       const before = new Map(units.map((u) => [u, renderOf(u)]));
       const was = app.pipeline.allOff();
       let restored = was;
-      const restore = async () => { if (!restored) { restored = true; await app.pipeline.setAllOff(false); } };      // as soon as ComfyUI has the run: later edits are the person's again
+      const restore = async () => { if (!restored) { restored = true; await app.pipeline.setAllOff(false); } };      // as soon as the backend has the run: later edits are the person's again
       try {
         if (!was) { restored = false; await app.pipeline.setAllOff(true); }
         await runUnits(units, 1, { seed, onQueued: restore });

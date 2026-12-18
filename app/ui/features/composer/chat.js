@@ -202,7 +202,7 @@ export function chat(app, own) {
     if (refocus) { refocus = false; const t = box.node.tagName === "TEXTAREA" ? box.node : box.node.querySelector("textarea"); if (t) { t.focus(); if (t.setSelectionRange) t.setSelectionRange(t.value.length, t.value.length); } }        // the caret returns to the message being typed
   }
   const look = (force) => app.api.enhancerRuns().then((r) => { learnClock(r); all = r.runs || []; last = all.filter((x) => x.kind !== "chat").slice(-1)[0] || null; draw(force); if (stick) { stick = false; later(() => scrollTo(true)); } }).catch(() => {});
-  // The engine's own writing is not in ComfyUI's log or queue, so the tab asks for it while it is open.
+  // The engine's own writing is not in the backend's log or queue, so the tab asks for it while it is open.
   const watch = () => Promise.resolve().then(() => app.api.enhancerLive()).then((r) => {
     const was = writing, now = r && r.id && !r.done ? r : null;
     if (JSON.stringify(now) !== JSON.stringify(was)) { writing = now; if (alive && !app.dom.typingIn(page.node)) { if (was && !now) { stick = true; look(); } else draw(true); } else if (alive && was && !now) { refocus = true; look(true); } }       // a finished rewrite shows even while the next message is being typed

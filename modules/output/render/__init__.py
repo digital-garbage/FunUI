@@ -6,7 +6,7 @@ exporting a selection, and the final stitch with its seams, effects, audio and
 overlays. It runs inside the app on the files the backend sent; the ffmpeg parts are tested against real ffmpeg.
 """
 
-from core import log_policy
+from ..._core import log_policy
 
 import asyncio
 import os

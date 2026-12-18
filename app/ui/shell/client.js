@@ -1,11 +1,11 @@
-// This tab's identity to ComfyUI, and its socket.
+// This tab's identity to the backend, and its socket.
 //
-// The id is REMEMBERED, because ComfyUI addresses progress and results to the
+// The id is REMEMBERED, because the backend addresses progress and results to the
 // client that queued the run: a reload with a new id hears nothing about the
 // generation already in flight -- the run continues, the GPU time is spent, and
 // the app sits there saying Ready.
 //
-// Remembered per TAB, not per browser. ComfyUI keys its socket table by this
+// Remembered per TAB, not per browser. the backend keys its socket table by this
 // id and evicts the old entry when a new socket arrives with the same one
 // (`self.sockets.pop(sid, None)` on connect), so two tabs sharing an id means
 // the second tab silently takes the first tab's updates -- the first freezes

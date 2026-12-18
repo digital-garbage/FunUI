@@ -5,7 +5,7 @@ export function linkPipeline({ project, pipeline, onOpen, say = () => {} }) {
   // it is written. A project opened while an open or a save is still in flight must never receive the other's pipeline.
   // An id, not the object: Undo puts a copy of the same project in place.
   let owner = null;
-  let retries = 0, opens = 0, retry = null, waiting = false, replaceOnEdit = false;      // waiting: gave up because ComfyUI did not answer
+  let retries = 0, opens = 0, retry = null, waiting = false, replaceOnEdit = false;      // waiting: gave up because the backend did not answer
   // Only a real change is written: opening a project must not rewrite its file.
   const live = (base, slots) => ({ ...base, slots: JSON.parse(JSON.stringify(slots || [])), removed: pipeline.removedIds(), unwired: pipeline.unwiredMap(), whole: pipeline.whole() });
   const store = (base, slots) => {
@@ -37,7 +37,7 @@ export function linkPipeline({ project, pipeline, onOpen, say = () => {} }) {
     } else if (retries++ < 3) {
       retry = setTimeout(adopt, 5000);
     } else if (!pipeline.slots() || (pipeline.unreachable && pipeline.unreachable())) {
-      // ComfyUI is down: keep asking, slowly; and if a panel's own load gets there first, its announcement puts this project's in.
+      // the backend is down: keep asking, slowly; and if a panel's own load gets there first, its announcement puts this project's in.
       waiting = pipeline.slots() ? "retry" : "load";       // "load": nothing loaded at all, so a panel's own load may get there first
       retry = setTimeout(adopt, 15000);
       if (retries === 4) say("The backend is not answering, so this project's pipeline is not loaded yet: it goes in as soon as the backend answers.");
@@ -56,7 +56,7 @@ export function linkPipeline({ project, pipeline, onOpen, say = () => {} }) {
     store(project.project.models || {}, slots);
   });
   onOpen(() => { retries = 0; return adopt(); });       // each project opened gets its own retries
-  // Whether the live pipeline is the open project's (false while it is going in, or ComfyUI has not answered).
+  // Whether the live pipeline is the open project's (false while it is going in, or the backend has not answered).
   const refused = () => {
     const reason = pipeline.refusal && pipeline.refusal();
     return `The backend refused this project's saved pipeline${reason ? ` (${reason})` : ""}, so the default is in use. To replace it, change a setting in Settings ▸ Models & Pipeline; or open the project again to retry.`;

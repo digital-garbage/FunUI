@@ -443,7 +443,7 @@ def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_le
                          "before": text, "after": text, "thinking": "", "sent": "", "ok": False})
             return (text, "prefix/postfix not found")
         body = text[len(pre):len(text) - len(post)].strip()
-    engine_model = str(engine_model or "").strip() or (f"comfy:{encoder_file}" if encoder_file else "")          # a file picked from ComfyUI's list runs on the engine
+    engine_model = str(engine_model or "").strip() or (f"comfy:{encoder_file}" if encoder_file else "")          # a file picked from the backend's list runs on the engine
     engine_failed = None
     if engine_model:
         try:

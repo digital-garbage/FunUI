@@ -19,7 +19,7 @@ export function resumeAt(video) {
 }
 
 /** Where a clip's picture comes from: {url, from} (`from` = seconds into the file), or null when there is none yet.
- *  A generated clip is played from the server's own trimmed copy, never the raw render: ComfyUI's saver writes the index at
+ *  A generated clip is played from the server's own trimmed copy, never the raw render: the backend's saver writes the index at
  *  the END of the file, which a browser cannot seek in (a deep seek stalls or blacks the monitor). */
 export function sourceOf(sc, open, dur) {
   if (isVideoClip(sc)) return sc.source && sc.source.media_ref ? { url: `/fun/api/media/${encodeURIComponent(sc.source.media_ref)}/file`, from: sc.source_in || 0 } : null;

@@ -1,4 +1,4 @@
-// Rule 4: module-supplied content is DATA, never markup.
+// module-supplied content is DATA, never markup.
 //
 // This test iterates THE REGISTRY, not a list, so an element added tomorrow is
 // covered the moment it calls define(). That is the same inversion the kit uses
@@ -116,7 +116,7 @@ test("no element renders module content as markup", () => {
       `${name} dropped the payload entirely -- it renders neither as text nor as an attribute`);
 
     // The kit may write inline styles -- a slider's fill percentage, a
-    // popover's position -- that is rule 1 permitting the KIT to style. What is
+    // popover's position -- that is the kit styling its own element. What is
     // forbidden is CONTENT reaching a style, or any inline handler at all.
     for (const child of everywhere) {
       const style = child.getAttribute("style");

@@ -21,7 +21,7 @@ from .schema import SchemaError, validate
 FIELDS = {
     "id": "ID", "title": "TITLE", "mount": "MOUNT", "settings": "SETTINGS",
     "requires": "REQUIRES", "uses": "USES", "uses_when": "USES_WHEN", "roles": "ROLES", "after": "AFTER", "before": "BEFORE",
-    "stage": "STAGE", "category": "CATEGORY", "status": "STATUS", "nodes": "NODES", "traits": "TRAITS", "provides": "PROVIDES", "hooks": "HOOKS",
+    "stage": "STAGE", "category": "CATEGORY", "status": "STATUS", "traits": "TRAITS", "provides": "PROVIDES", "hooks": "HOOKS",
 }
 
 
@@ -114,7 +114,7 @@ def scan(root: Optional[Path] = None, package: Optional[str] = None) -> Registry
         package = f"{prefix}.modules" if prefix else "modules"
     root = Path(root or config.MODULES_DIR)
     registry = Registry()
-    if os.environ.get("FUNUI_NO_V5_MODULES"):          # the v6 app runs no ComfyUI: v5's nodes cannot load and are not tried
+    if os.environ.get("FUNUI_NO_V5_MODULES"):          # the v6 app runs no the backend: v5's nodes cannot load and are not tried
         return registry
 
     for feature in _feature_dirs(root):

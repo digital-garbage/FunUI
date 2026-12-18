@@ -44,7 +44,7 @@ export async function call(method, path, body) {
   });
   const payload = await res.json().catch(() => null);
   if (!res.ok) throw Object.assign(new Error(why(res, payload)), { status: res.status, body: payload });      // status: a refusal (4xx) is not an outage
-  // A 200 that is not JSON is not FunUI answering (ComfyUI restarting, a proxy's page, a route this server does not have):
+  // A 200 that is not JSON is not FunUI answering (the backend restarting, a proxy's page, a route this server does not have):
   // saying so beats every caller failing on "r is null".
   if (payload === null && res.status !== 204) throw Object.assign(new Error(`FunUI did not answer ${path} (it may be restarting, or this page is older than the server: reload the page).`), { status: 502 });
   return payload;
@@ -206,7 +206,7 @@ export const api = {
   trainLoraUrl: (id, file) => `${BASE}${TRAIN}/runs/${encodeURIComponent(id)}/lora${file ? `?file=${encodeURIComponent(file)}` : ""}`,
   trainForgetRun: (id) => call("DELETE", `${TRAIN}/runs/${encodeURIComponent(id)}`),
   upscaleModels: () => call("GET", "/api/m/render/upscale_models"),
-  /** The upscale is a background job of FunUI, not a ComfyUI prompt (that would make ComfyUI drop the workflow's loaded models). -> {job_id}. */
+  /** The upscale is a background job of FunUI, not a the backend prompt (that would make the backend drop the workflow's loaded models). -> {job_id}. */
   upscale: (media, model, rtx) => call("POST", "/api/m/render/upscale", { media: { filename: media.filename, subfolder: media.subfolder || "", type: media.type === "temp" ? "temp" : "output" }, model, ...(rtx ? { rtx_options: rtx } : {}) }),
   upscaleBusy: () => call("GET", "/api/m/render/upscale_busy"),
   toolJobs: () => call("GET", "/api/m/render/tool_jobs"),
@@ -217,7 +217,7 @@ export const api = {
   stopInterpolateJob: (id) => call("POST", `/api/m/interpolate/jobs/${encodeURIComponent(id)}/stop`),
   refsheetMake: (body) => call("POST", "/api/m/refsheet/make", body),
   frameGeneration: () => call("GET", "/api/m/interpolate/frame_generation"),
-  /** Interpolation is a background job of FunUI, not a ComfyUI prompt (that would make ComfyUI drop the workflow's loaded models). -> {job_id}. */
+  /** Interpolation is a background job of FunUI, not a the backend prompt (that would make the backend drop the workflow's loaded models). -> {job_id}. */
   interpolate: (media, options) => call("POST", "/api/m/interpolate/run", { media: { filename: media.filename, subfolder: media.subfolder || "", type: media.type === "temp" ? "temp" : "output" }, options }),
   interpolateJob: (id) => call("GET", `/api/m/interpolate/jobs/${encodeURIComponent(id)}`),
   /** Whether the app's queue holds a run of this project (queued from any tab). Unreadable: false, the queue decides. */

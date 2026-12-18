@@ -801,7 +801,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
         await asyncio.get_running_loop().run_in_executor(None, backend.search)
         return web.json_response(backend.public())
 
-    # Render (preview segment, poster, last frame, export) is the one v5 module the app still serves: it needs no ComfyUI.
+    # Render (preview segment, poster, last frame, export) is the one v5 module the app still serves: it needs no the backend.
     render = web.RouteTableDef()
     try:
         from modules.output.render import routes as render_routes

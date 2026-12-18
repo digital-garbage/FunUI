@@ -2,7 +2,7 @@
 The leading underscore keeps it out of the module scan."""
 import importlib
 
-NAMES = ("jobs", "log", "media", "projects", "video_pipe")
+NAMES = ("jobs", "log", "log_policy", "media", "projects", "video_pipe")
 
 
 def __getattr__(name):

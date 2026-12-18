@@ -29,7 +29,7 @@ export default {
     if (!app.hasModule || app.hasModule("taste")) add("refinement", "Refinement & Taste", "Learned-taste state: refinement keys and this project's saved ratings.", "sparkles", "danger",
       taste(app), "Learning", "refinement taste keys rating");
     // only when that module is installed: a section for something absent would be a dead end
-    // checked again on every pipeline change: ComfyUI may be down when the page loads and answer later
+    // checked again on every pipeline change: the backend may be down when the page loads and answer later
     let shot = false;
     const offerShot = () => {
       if (shot || !app.pipeline.modulesById()["conditioning_shot_camera"]) return;

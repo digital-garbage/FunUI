@@ -1,11 +1,11 @@
 """Where a clip's bytes are, and whether a browser can play them.
 
-A clip is named the way ComfyUI names a file (filename, subfolder, type) or by a
+A clip is named the way the server names a file (filename, subfolder, type) or by a
 media-library id. Names come out of a saved project, so they are never trusted as
 paths: every one is resolved under the output or temp folder and refused if it
 leaves it.
 
-MP4 detail that cost real debugging in v4: ComfyUI's video saver writes the `moov`
+MP4 detail that cost real debugging in v4: the video saver writes the `moov`
 index AFTER the picture data. A browser can play such a file from the start but a
 deep seek into it is undecodable. So a file is served only when its `moov` is in
 front (or has been remuxed to put it there), and a file with no `moov` at all is
@@ -49,7 +49,7 @@ def is_picture(path: str) -> bool:
 
 
 def still_clip(path: str, seconds: float) -> str:
-    """A picture file played as a clip: the picture held for `seconds`, made once and kept in ComfyUI's temp folder.
+    """A picture file played as a clip: the picture held for `seconds`, made once and kept in the temp folder.
 
     Everything after a render (preview segments, trims, the last frame, export) reads clips, so a picture render becomes one
     here, at the one place they all ask for a file. Without sound; the sides are made even for H.264."""
@@ -72,7 +72,7 @@ def still_clip(path: str, seconds: float) -> str:
 
 
 def clip_path(clip: dict) -> str:
-    """The file a clip spec points at: a media-library id, or a ComfyUI file (a picture comes back as a clip of the length asked)."""
+    """The file a clip spec points at: a media-library id, or a file of the server (a picture comes back as a clip of the length asked)."""
     ref = clip.get("bin_media_ref")
     if ref:
         found = media.path_for(ref) if media.is_id(ref) else None

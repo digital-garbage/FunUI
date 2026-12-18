@@ -163,35 +163,6 @@ def _validate_when(when: Any, where: str, siblings: Dict[str, dict], key: str) -
                     raise SchemaError(f"{where}'s when value {value!r} for {other!r} is not one of its options.")
 
 
-def validate_nodes(value: Any, module_id: str) -> list:
-    """The node classes a module contributes.
-
-    Checked structurally, not by isinstance against `io.ComfyNode`, so core stays
-    importable without ComfyUI -- the same property that lets the whole suite run
-    outside it. The ComfyUI-specific checks (a FunUI-prefixed node_id, and no
-    two modules claiming one id) happen in `core.nodes`, where ComfyUI exists.
-    """
-    if value is None:
-        return []
-    if isinstance(value, (str, bytes)) or not isinstance(value, (list, tuple)):
-        raise SchemaError(
-            f"module {module_id!r}'s nodes must be a list; got {value!r}."
-        )
-
-    for node in value:
-        if not isinstance(node, type):
-            raise SchemaError(
-                f"module {module_id!r} lists {node!r} as a node, which is not a class."
-            )
-        for method in ("define_schema", "execute"):
-            if not callable(getattr(node, method, None)):
-                raise SchemaError(
-                    f"module {module_id!r}'s node {node.__name__} has no {method}(). "
-                    f"A FunUI node is a comfy_api io.ComfyNode subclass."
-                )
-    return list(value)
-
-
 def validate_traits(value: Any, module_id: str):
     """A module's trait provider: callable(model) -> iterable of trait names."""
     if value is None:
@@ -415,7 +386,6 @@ def validate(announcement: Dict[str, Any], source: str = "") -> ModuleSpec:
         _validate_when(uses_when, f"module {announcement['id']!r}'s uses_when", raw, "")
 
     return ModuleSpec(
-        nodes=validate_nodes(announcement.get("nodes"), announcement["id"]),
         traits=validate_traits(announcement.get("traits"), announcement["id"]),
         provides=validate_provides(announcement.get("provides"), announcement["id"]),
         id=announcement["id"],

@@ -1,4 +1,4 @@
-// Rule 3: an element the kit does not have makes its module hide.
+// an element the kit does not have makes its module hide.
 //
 // The alternative is a panel that renders something approximate, which is worse
 // than nothing: it looks like it works.

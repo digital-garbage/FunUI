@@ -154,3 +154,8 @@ def sample(run) -> None:
                                "tail": max(0, int(s.get("tail", 0) or 0)) if mode == "plain" else 0}
     if not mix:
         run.note(f"{history} past chunk(s) in view{', first frame kept' if s.get('anchor', True) else ''}, video sent every {every} chunk(s)")
+
+
+def release() -> None:
+    """A request without this module: the parsed adapter it kept between runs goes from memory."""
+    _kept.clear()

@@ -194,12 +194,12 @@ echo
 case "$ROLE" in
   bundle)
     say "FunUI is installed. To start it, type in a terminal: funui   (or run $BIN/funui)"
-    echo "It opens in your browser and starts its backend on its own. Models go in $DATA/models (ComfyUI's model folders are found too)." ;;
+    echo "It opens in your browser and starts its backend on its own. Models go in $DATA/models." ;;
   ui)
     say "FunUI is installed. To start it, type in a terminal: funui   (or run $BIN/funui)"
     echo "It opens in your browser and finds a backend on its own; for one on another machine, use Settings > Backend." ;;
   backend)
-    say "The FunUI backend is installed. Models go in $DATA/models (ComfyUI's model folders are found too)."
+    say "The FunUI backend is installed. Models go in $DATA/models."
     echo "To start it, type in a terminal: funui-backend   (or run $BIN/funui-backend)"
     echo "From your computer, open FunUI and connect in Settings > Backend with this machine's ssh address."
     if [ "$RUN_AFTER_INSTALL" = 1 ]; then

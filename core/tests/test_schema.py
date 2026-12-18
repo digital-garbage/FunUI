@@ -253,23 +253,6 @@ def test_an_ordinary_default_still_passes():
     assert spec.defaults() == {"strength": 0.5}
 
 
-
-def test_a_node_whose_schema_fails_does_not_take_the_module_list_down():
-    class Bad:
-        @classmethod
-        def define_schema(cls):
-            raise RuntimeError("schema boom")
-
-        @classmethod
-        def execute(cls):
-            pass
-
-        @classmethod
-        def GET_SCHEMA(cls):
-            return cls.define_schema()
-    assert validate(announce(nodes=[Bad])).to_manifest()["nodes"] == ["Bad"]
-
-
 def test_uses_is_a_list_of_capability_names():
     assert validate(announce(uses=["taste_store"])).to_manifest()["uses"] == ["taste_store"]
     with pytest.raises(SchemaError, match="uses"):

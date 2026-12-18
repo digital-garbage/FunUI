@@ -2,7 +2,7 @@
 
 Two rules this layer exists to keep (each cost a release in v4):
 
-* ffmpeg never runs on the event loop. ComfyUI has ONE loop for generation, every playing
+* ffmpeg never runs on the event loop. the backend has ONE loop for generation, every playing
   video stream and the editor API; a seconds-long encode inline stalls all of them.
 * A media URL serves the same bytes for as long as it exists. A file that cannot be served
   correctly YET (still being written) answers 503 so the player retries; one that cannot be
@@ -12,7 +12,7 @@ Two rules this layer exists to keep (each cost a release in v4):
 
 from __future__ import annotations
 
-from core import log_policy
+from ..._core import log_policy
 
 import asyncio
 import hashlib
@@ -130,13 +130,13 @@ def cache_headers(q, seconds: int) -> dict:
 
 
 def saved_name(identity, ext="") -> str:
-    """What the browser's own "Save video as" calls the file: a hash of which video it is, never ComfyUI's FunUI_00001_.
+    """What the browser's own "Save video as" calls the file: a hash of which video it is, never the numbered name it was saved under.
     The same video always gets the same name, so saving it twice overwrites or asks instead of piling up copies."""
     return hashlib.sha1(str(identity).encode()).hexdigest()[:12] + (ext or os.path.splitext(str(identity))[1] or ".mp4")
 
 
 async def result(request) -> "web.StreamResponse":
-    """GET/HEAD a ComfyUI render by (filename, subfolder, type), seekable and Range-served."""
+    """GET/HEAD a render by (filename, subfolder, type), seekable and Range-served."""
     q = request.query
     path = files.comfy_path(q.get("filename", ""), q.get("subfolder", ""), q.get("type", "output"))
     if not path or not os.path.isfile(path):
@@ -156,7 +156,7 @@ async def result(request) -> "web.StreamResponse":
 
 
 async def poster(request) -> "web.StreamResponse":
-    """GET a small still of a ComfyUI render, made once and kept in ComfyUI's temp folder."""
+    """GET a small still of a render, made once and kept in the temp folder."""
     q = request.query
     path = files.comfy_path(q.get("filename", ""), q.get("subfolder", ""), q.get("type", "output"))
     if not path or not os.path.isfile(path):
@@ -178,9 +178,9 @@ async def poster(request) -> "web.StreamResponse":
 def gone(media_list) -> dict:
     """Which of these renders ({filename, subfolder, type}) have no file any more: {"known": bool, "gone": [indices]}.
 
-    Renders live in ComfyUI's temp folder, which ComfyUI empties when it starts. A project still naming them would show
-    clips that cannot play, so the app asks here and forgets the ones that are gone. `known` False: ComfyUI's folders
-    cannot be asked (not running under ComfyUI), so nothing may be concluded."""
+    Renders live in the temp folder, which is emptied when the server starts. A project still naming them would show
+    clips that cannot play, so the app asks here and forgets the ones that are gone. `known` False: the folders
+    cannot be asked, so nothing may be concluded."""
     if not (files.comfy_dir("temp") and files.comfy_dir("output")):
         return {"known": False, "gone": []}
     out = []
@@ -305,7 +305,7 @@ def last_frame(project, scene_id: str, render: dict | None = None, window: dict 
     try:
         brightness, peak = files.last_frame(src, out, clip["in"], clip["dur"], clip["fps"], first, at_fraction)
         with open(out, "rb") as fh:
-            entry = media.save_scratch(f"last_frame_{projects.safe_part(scene_id)[:12]}.png", fh.read(), os.path.dirname(out))      # a working file in ComfyUI's temp folder, not an upload in the bin
+            entry = media.save_scratch(f"last_frame_{projects.safe_part(scene_id)[:12]}.png", fh.read(), os.path.dirname(out))      # a working file in the temp folder, not an upload in the bin
     finally:
         try:
             os.remove(out)

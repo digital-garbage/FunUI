@@ -487,7 +487,7 @@ class Project:
     scene_renders: dict = field(default_factory=dict)
     #: Earlier takes of a scene: {scene id: [{media, promptId, rating}]}, newest last; the one on the clip is scene_renders'.
     scene_variants: dict = field(default_factory=dict)
-    #: Ratings of renders whose files are gone (generated files do not outlive a ComfyUI restart): [{rating, rated: {text, at}, promptId}].
+    #: Ratings of renders whose files are gone (generated files do not outlive a the backend restart): [{rating, rated: {text, at}, promptId}].
     #: A rating is about the prompt it was given to, so it is kept without the video.
     past_ratings: list = field(default_factory=list)
     scene_ghosts: list = field(default_factory=list)
