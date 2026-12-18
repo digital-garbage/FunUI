@@ -10,6 +10,7 @@
 # Settings, all optional: FUNUI_DIR (where FunUI goes, default ~/FunUI), FUNUI_DATA (models, results,
 # default: the FunUI folder itself), FUNUI_BRANCH (default stable), FUNUI_REPO, FUNUI_TORCH_INDEX (a PyTorch wheel
 # index, to pick the build by hand), --run-after-installation (start the backend in this terminal after setup),
+# --direct and --xverbose (startup options, when the installed build supports them),
 # FUNUI_YES=1 (install missing git, Python, ffmpeg or ssh without asking).
 # Running it again updates the same install. Nothing outside these folders is changed, apart from
 # two small launchers in ~/.local/bin.
@@ -19,9 +20,14 @@ ROLE=bundle
 if [ "$#" -gt 0 ] && [[ "$1" != --* ]]; then ROLE="$1"; shift; fi
 case "$ROLE" in bundle|ui|backend) ;; *) echo "Say which install: bundle, ui or backend." >&2; exit 2 ;; esac
 RUN_AFTER_INSTALL=0
+START_ARGS=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --run-after-installation) RUN_AFTER_INSTALL=1 ;;
+    --direct)
+      [ "$ROLE" != ui ] || { echo "--direct needs a backend install." >&2; exit 2; }
+      START_ARGS+=("$1") ;;
+    --xverbose) START_ARGS+=("$1") ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -154,6 +160,24 @@ with open(path, "w") as f:
     json.dump(info, f, indent=1)
 PYEOF
 
+# Show the requested command only if this build accepts its startup flags.
+START_FLAGS=""
+if [ "${#START_ARGS[@]}" -gt 0 ]; then
+  START_MODULE=backend
+  if [ "$ROLE" = ui ]; then START_MODULE=client; fi
+  if [ "$START_MODULE" = client ]; then
+    START_HELP="$(cd "$DIR" && "$VPY" -m client ui --help)" || fail "could not check the UI's startup options."
+  else
+    START_HELP="$(cd "$DIR" && "$VPY" -m backend --help)" || fail "could not check the backend's startup options."
+  fi
+  for flag in "${START_ARGS[@]}"; do
+    if ! grep -qF -- "$flag" <<< "$START_HELP"; then
+      fail "$flag is unavailable on branch $BRANCH. Install a build that supports it with FUNUI_BRANCH, or run setup without this option."
+    fi
+    START_FLAGS="$START_FLAGS $flag"
+  done
+fi
+
 # --- launchers ---------------------------------------------------------------------------------------------
 if [ "$ROLE" != backend ]; then
   cat > "$BIN/funui" <<EOF
@@ -189,7 +213,7 @@ echo
 [ -n "${NEWTERM:-}" ] && say "Open a new terminal first (or use the full path) so the funui command is found."
 case "$ROLE" in
   bundle)
-    say "FunUI is installed. Start the backend in this terminal: $BIN/funui-backend"
+    say "FunUI is installed. Start the backend in this terminal: $BIN/funui-backend$START_FLAGS"
     echo "Its logs stay visible here; press Ctrl+C to stop it. Then open another terminal and run: funui"
     echo "Models go in $DIR/models (ComfyUI's model folders are found too)."
     if [ "$RUN_AFTER_INSTALL" -eq 1 ]; then
@@ -197,22 +221,22 @@ case "$ROLE" in
         echo "A backend is already running on port 8190; no second backend was started."
       else
         say "Starting the backend in this terminal. Press Ctrl+C to stop it."
-        exec "$BIN/funui-backend"
+        exec "$BIN/funui-backend" ${START_ARGS[@]+"${START_ARGS[@]}"}
       fi
     fi ;;
   ui)
-    say "FunUI is installed. To start it, type in a terminal: funui   (or run $BIN/funui)"
+    say "FunUI is installed. To start it, type in a terminal: funui$START_FLAGS   (or run $BIN/funui$START_FLAGS)"
     echo "It opens in your browser and finds a backend on its own; for one on another machine, use Settings > Backend." ;;
   backend)
     say "The FunUI backend is installed. Models go in $DIR/models (ComfyUI's model folders are found too)."
-    echo "Start it in this terminal with: $BIN/funui-backend"
+    echo "Start it in this terminal with: $BIN/funui-backend$START_FLAGS"
     echo "Its logs stay visible here; press Ctrl+C to stop it."
     if [ "$RUN_AFTER_INSTALL" -eq 1 ]; then
       if curl -fsS -o /dev/null "http://127.0.0.1:8190/api/health" 2>/dev/null; then
         echo "A backend is already running on port 8190; no second backend was started. Restart it from the app (Settings > Updates) to use this version."
       else
         say "Starting the backend in this terminal. Press Ctrl+C to stop it."
-        exec "$BIN/funui-backend"
+        exec "$BIN/funui-backend" ${START_ARGS[@]+"${START_ARGS[@]}"}
       fi
     fi
     echo "From your computer, open FunUI and connect in Settings > Backend with this machine's ssh address." ;;
