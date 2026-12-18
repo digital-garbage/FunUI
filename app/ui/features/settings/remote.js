@@ -28,7 +28,10 @@ export const remote = (app) => function mount() {
     const tried = (s.tried || []).map((t) => c.hint.default({ text: `· ${t}` }));
     if (s.phase === "connected") {            // a backend is connected: nothing to fill in, only the way to let it go
       body.set([head, ...tried, ...(message ? [c.hint.default({ text: message })] : []),
-        c.inset.group({ rows: [c.inset.link({ label: "Disconnect", chevron: false, onClick: async () => { const s = await api.backendDisconnect(); forgetSystem(); draw(s); } })] })]);
+        c.inset.group({ rows: [
+          ...(app.installs?.openBackendSetup ? [c.inset.link({ label: "Check backend…", onClick: () => app.installs.openBackendSetup() })] : []),
+          c.inset.link({ label: "Disconnect", chevron: false, onClick: async () => { const s = await api.backendDisconnect(); forgetSystem(); draw(s); } }),
+        ] })]);
       watch(s);
       return;
     }

@@ -140,3 +140,24 @@ test("the checklist reports when the backend restart never confirms the update",
     assert.doesNotMatch(document.body.textContent, /Backend updated/);
   } finally { stop(); }
 });
+
+
+test("Don't show again survives reopening the app and keeps the manual check available", async () => {
+  const app = {
+    api: { backend: async () => ({ phase: "connected" }), addons: async () => [],
+      gitBackend: async () => ({ behind: false }), vedaState: async () => ({ models: [] }) },
+    pipeline: { ensureLoaded: async () => {}, currentValues: () => ({}) }, project: { pref: () => [] }, installs: {},
+  };
+  let stop = backendSetupNotice(app);
+  try {
+    await tick();
+    click("Don’t show again");
+    assert.doesNotMatch(document.body.textContent, /Backend setup/);
+    stop();
+    stop = backendSetupNotice(app);
+    await tick();
+    assert.doesNotMatch(document.body.textContent, /Backend setup/);
+    await app.installs.openBackendSetup();
+    assert.match(document.body.textContent, /No missing project modules/);
+  } finally { stop(); window.localStorage.removeItem("funui_backend_setup_hidden"); }
+});

@@ -1,5 +1,6 @@
 import { composer as c } from "../../composer/composer.js";
 
+const HIDE_NOTICE = "funui_backend_setup_hidden";
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Wait for an asynchronous install or download to reach a terminal state.
@@ -14,12 +15,21 @@ async function until(read, pending) {
 }
 
 export function backendSetupNotice(app) {
-  let entry = null, connected = false, stopped = false, dismissed = false;
+  let entry = null, connected = false, stopped = false, dismissed = false, hidden = false;
+  try { hidden = window.localStorage.getItem(HIDE_NOTICE) === "1"; } catch { /* Storage may be unavailable. */ }
+  app.installs.openBackendSetup = open;
   const notice = () => {
-    if (entry || dismissed || !connected) return;
+    if (entry || dismissed || hidden || !connected) return;
     entry = c.notice.post({ id: "backend-setup", tone: "info", title: "Backend setup",
       text: "Check the connected backend for files, modules and updates used by this project.",
-      action: c.button.sm({ label: "Check backend…", tone: "primary", onClick: open }),
+      action: c.toolbar.default({ items: [
+        c.button.sm({ label: "Check backend…", tone: "primary", onClick: open }),
+        c.button.sm({ label: "Don’t show again", tone: "ghost", onClick: () => {
+          hidden = true;
+          try { window.localStorage.setItem(HIDE_NOTICE, "1"); } catch { /* Hidden for this session. */ }
+          entry?.remove();
+        } }),
+      ] }),
       onClose: () => { entry = null; dismissed = true; } });
   };
   const checkConnection = async () => {
@@ -130,5 +140,10 @@ export function backendSetupNotice(app) {
   checkConnection();
   const timer = setInterval(checkConnection, 5000);
   if (timer.unref) timer.unref();
-  return () => { stopped = true; clearInterval(timer); if (entry) entry.remove(); };
+  return () => {
+    stopped = true;
+    clearInterval(timer);
+    if (entry) entry.remove();
+    if (app.installs.openBackendSetup === open) delete app.installs.openBackendSetup;
+  };
 }
