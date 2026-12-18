@@ -93,6 +93,7 @@
 }
 .cx-popover-menu { min-width: var(--menu-min-w); }
 /* a popover that holds a long read, such as the backend log */
+.cx-popover.cx-popover-narrow { --inset-min-w: 0; inline-size: min(90vw, var(--popover-narrow-w)); }
 .cx-popover.cx-popover-wide { inline-size: min(92vw, var(--popover-wide-w)); max-inline-size: min(92vw, var(--popover-wide-w)); max-height: 80vh; }
 .cx-popover-wide .cx-code-block { max-block-size: 55vh; overflow-y: auto; overflow-x: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* a popover holding a panel (settings, fields), not a list of items, needs room to the sides */

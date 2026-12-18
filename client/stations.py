@@ -37,9 +37,10 @@ UI_IDS = {"prompt_enhancer": "conditioning_prompt_enhancer", "shot_camera": "con
 # Leave these declarations available for reading saved settings and testing the
 # modules separately. The editor does not offer them or put them in new jobs.
 HIDDEN_MODIFIERS = frozenset({
-    "attention_bandit", "attention_temperature", "block_map", "phrase_probe",
-    "q_steer", "reins", "prompt_markup", "prompt_alternatives", "prompt_nudge",
-    "negative_erase", "shadow_negative", "alg", "score_slider",
+    "attention_bandit", "block_map", "phrase_probe",
+    "q_steer", "reins", "prompt_alternatives", "prompt_nudge",
+    "negative_erase", "shadow_negative", "score_slider",
+    "token_merge", "momentum", "velocity_bias", "stas", "dynashift", "run_meter",
 })
 
 

@@ -6,6 +6,7 @@ the system keeps the parts in use and reads the rest again from disk.
 
 from core import log_policy
 
+import logging
 import contextlib
 import io
 import os
@@ -868,9 +869,9 @@ def _run(manifest, ctx) -> dict:
     frames_out = frame_count(length)
     need = frames_out * width * height * 3 * 4                # the decoded clip, in float
     total = _host_memory()
-    if total and (need > total if free else need > total // 3):         # full control keeps one hard ceiling: more than the whole memory only ends in the system killing the server
-        raise ValueError(f"A {width}x{height} clip of {frames_out} frames needs about {need / 2**30:.0f} GB of memory to "
-                         f"decode and save, more than this server can spare. Make it shorter or smaller.")
+    if total and need > total // 3:                           # said, not refused: the machine may have swap, or room the count does not see
+        logging.getLogger(__name__).info("a %dx%d clip of %d frames needs about %.0f GB of memory to decode and save (this machine has %.0f GB)",
+                                         width, height, frames_out, need / 2**30, total / 2**30)
     precision = manifest["model"].get("text_precision", "fp32")
     if precision not in TEXT_PRECISIONS:
         raise ValueError(f"The text encoder runs in {', '.join(TEXT_PRECISIONS)}; {precision!r} is not one of them.")

@@ -1,5 +1,5 @@
 // The app at the screens people really have, in a real browser: no page overflow, every window inside the viewport,
-// both timeline lanes visible, the timeline header on one row from 1024px wide, idle and while a render is running (a fake ComfyUI queue and socket). Not part of `npm test` (it needs browsers): run it with `npm run test:viewport`.
+// both timeline lanes visible, the timeline header on one row from 1024px wide, idle and while a render is running (a fake backend). Not part of `npm test` (it needs browsers): run it with `npm run test:viewport`.
 // FUNUI_BROWSERS=chromium,firefox picks the engines (default: every one that is installed).
 // FUNUI_CHROMIUM=<path> runs chromium from an existing install (no download).
 import { readFileSync } from "node:fs";

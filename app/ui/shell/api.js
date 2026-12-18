@@ -206,7 +206,7 @@ export const api = {
   trainLoraUrl: (id, file) => `${BASE}${TRAIN}/runs/${encodeURIComponent(id)}/lora${file ? `?file=${encodeURIComponent(file)}` : ""}`,
   trainForgetRun: (id) => call("DELETE", `${TRAIN}/runs/${encodeURIComponent(id)}`),
   upscaleModels: () => call("GET", "/api/m/render/upscale_models"),
-  /** The upscale is a background job of FunUI, not a the backend prompt (that would make the backend drop the workflow's loaded models). -> {job_id}. */
+  /** The upscale is a background job of FunUI, not a queued prompt. -> {job_id}. */
   upscale: (media, model, rtx) => call("POST", "/api/m/render/upscale", { media: { filename: media.filename, subfolder: media.subfolder || "", type: media.type === "temp" ? "temp" : "output" }, model, ...(rtx ? { rtx_options: rtx } : {}) }),
   upscaleBusy: () => call("GET", "/api/m/render/upscale_busy"),
   toolJobs: () => call("GET", "/api/m/render/tool_jobs"),
@@ -217,7 +217,7 @@ export const api = {
   stopInterpolateJob: (id) => call("POST", `/api/m/interpolate/jobs/${encodeURIComponent(id)}/stop`),
   refsheetMake: (body) => call("POST", "/api/m/refsheet/make", body),
   frameGeneration: () => call("GET", "/api/m/interpolate/frame_generation"),
-  /** Interpolation is a background job of FunUI, not a the backend prompt (that would make the backend drop the workflow's loaded models). -> {job_id}. */
+  /** Interpolation is a background job of FunUI, not a queued prompt. -> {job_id}. */
   interpolate: (media, options) => call("POST", "/api/m/interpolate/run", { media: { filename: media.filename, subfolder: media.subfolder || "", type: media.type === "temp" ? "temp" : "output" }, options }),
   interpolateJob: (id) => call("GET", `/api/m/interpolate/jobs/${encodeURIComponent(id)}`),
   /** Whether the app's queue holds a run of this project (queued from any tab). Unreadable: false, the queue decides. */

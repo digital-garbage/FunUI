@@ -43,6 +43,10 @@
 .cx-btn-plain { background: transparent; border-color: transparent; color: var(--muted); }
 .cx-btn-plain:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 
+.cx-btn[aria-expanded] .cx-btn-icon { color: var(--text); transition: transform var(--dur-1) var(--ease-standard); }
+.cx-btn[aria-expanded] .cx-icon { inline-size: var(--sp-7); block-size: var(--sp-7); stroke-width: 2.5; }
+.cx-btn[aria-expanded="true"] .cx-btn-icon { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .cx-btn[aria-expanded] .cx-btn-icon { transition: none; } }
 .cx-btn-icon { line-height: 1; display: inline-flex; align-items: center; justify-content: center; pointer-events: none; }
 /* Icons: outline only, painted in the text colour, so they follow the theme and every state a control has. */
 .cx-icon { inline-size: 1.25em; block-size: 1.25em; flex: none; display: block; fill: none; stroke: currentColor; stroke-width: var(--icon-stroke); stroke-linecap: round; stroke-linejoin: round; }

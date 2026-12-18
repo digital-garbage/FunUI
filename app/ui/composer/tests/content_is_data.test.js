@@ -67,7 +67,7 @@ test("every registered element has a demo", () => {
     .map((e) => `${e.group}.${e.variant}`)
     .filter((name) => !(name in DEMOS));
   assert.deepEqual(missing, [],
-    "add these to catalogue/demos.js -- an element with no demo is neither shown nor attacked");
+    "add these to catalogue/demos.js -- an element needs a demo so the content test can check it");
 });
 
 test("no element renders module content as markup", () => {

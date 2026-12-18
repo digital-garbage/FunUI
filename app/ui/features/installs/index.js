@@ -29,10 +29,11 @@ export default {
     const unanchor = anchorNotices(() => { const last = host.lastElementChild; return last ? last.getBoundingClientRect() : null; });
     const stopSetup = backendSetupNotice(app);
     const body = c.region.stack({ gap: "md" });
-    let entry = null, state = null, timer = null;
+    let entry = null, state = null, timer = null, closed = false;
     const draw = () => {
       const d = describe(state);
-      if (!d) { if (entry) { entry.remove(); entry = null; } return; }
+      if (!d) { closed = false; if (entry) { entry.remove(); entry = null; } return; }
+      if (closed) return;
       body.set([
         c.region.stack({ gap: "xs", children: d.rows.map((r) => c.text.sm({ text: `${MARK[r.state]}  ${r.name}` })) }),
         c.hint.default({ text: d.stage }),
@@ -42,7 +43,7 @@ export default {
       ]);
       const title = `Installing add-ons ${d.done}/${d.total}`;
       if (entry) entry.update({ title, body });
-      else entry = c.notice.post({ id: "installs", tone: "info", title, body, onClose: () => { entry = null; } });      // closed by hand: it stays closed for this install
+      else entry = c.notice.post({ id: "installs", tone: "info", title, body, onClose: () => { entry = null; closed = true; } });      // closed by hand: it stays closed for this install
     };
     const fresh = (m) => { state = m; draw(); };
     const tick = async () => { try { const h = await app.api.health(); fresh(h && h.maintenance); } catch { /* the page's own health watch reports a stopped backend */ } };

@@ -12,12 +12,12 @@ import { roving } from "../internals/focus.js";
 
 const TONES = new Set(["neutral", "primary", "good", "danger", "ghost", "plain", "render"]);
 
-function base(size, { label, onClick, tone = "neutral", icon, disabled = false, busy = false, type = "button", title, pressed } = {}) {
+function base(size, { label, onClick, tone = "neutral", icon, disabled = false, busy = false, type = "button", title, pressed, expanded } = {}) {
   if (!TONES.has(tone)) throw new RangeError(`Unknown button tone "${tone}". Known: ${[...TONES].join(", ")}.`);
 
   const node = el("button", {
     cls: ["cx-btn", `cx-btn-${size}`, `cx-btn-${tone}`, "cx-focusable"],
-    attrs: { type, disabled: disabled || busy, title, "aria-busy": busy || undefined,
+    attrs: { type, disabled: disabled || busy, title, "aria-busy": busy || undefined, "aria-expanded": expanded === undefined ? undefined : String(Boolean(expanded)),
              // A toggle says so, or a screen reader reads "Assets" the same
              // whether the panel is open or shut. Absent unless the caller
              // passes one: most buttons are not toggles and must not claim to be.

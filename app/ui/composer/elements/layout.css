@@ -428,6 +428,7 @@
    definite height nothing inside can scroll: the whole page scrolls instead,
    and a bar meant to hold the bottom scrolls away with it. */
 .cx-stack-fill { flex: 1 1 auto; min-block-size: 0; }
+.cx-stack-pad-end { padding-block-end: var(--sp-6); }
 /* The part of a filled stack that scrolls while its siblings (a row of tabs) stay where they are. */
 .cx-stack-scroll { flex: 1 1 auto; min-block-size: 0; overflow: auto; }
 /* A split inside a stack is what stretches. The rows around it -- a toolbar, a

@@ -18,12 +18,11 @@ export default {
       const name = await c.modal.prompt({ title: "New project", label: "Name", value: "Untitled" }).result;
       if (name) await p.newProject(name.trim() || "Untitled");
     } });
-    const fold = c.button.sm({ icon: "chevronRight", label: "Projects", tone: "ghost", title: "Show or hide the list of projects", onClick: () => {
+    const fold = c.button.sm({ icon: "chevronRight", label: "Projects", tone: "ghost", expanded: open, title: "Show or hide the list of projects", onClick: () => {
       open = !open;
       try { localStorage.setItem(KEY, open ? "1" : "0"); } catch { /* private window: lasts until reload */ }
       draw();
     } });
-    fold.node.classList.add("fp-projects-toggle");
     host.append(c.toolbar.default({ items: [fold], trailing: [news] }).node, rows.node);
 
     const draw = () => {

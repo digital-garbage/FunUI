@@ -36,6 +36,7 @@ export const DEMOS = {
   "iconButton.md": { icon: "✕", label: "Close" },
   "iconButton.sm": { icon: "✎", label: "Rename" },
   "iconButton.micro": { icon: "✕", label: "Remove" },
+  "iconButton.toolbar": { icon: "✎", label: "Edit" },
 
 
   "input.md": { value: "rooftop, dusk", placeholder: "Scene prompt", label: "Prompt" },
@@ -159,10 +160,10 @@ export const DEMOS = {
   "brand.default": { name: "FunUI" },
   "card.default": (c) => ({ children: [c.field.default({ label: "Prompt", control: c.input.md({ value: "A slow push in on the rooftop" }) }), c.hint.default({ text: "Related fields share one card." })] }),
   "grid.pair": (c) => ({ children: [c.tile.action({ title: "Update", sub: "Pull the newest version" }), c.tile.action({ title: "Restart", sub: "Reload the server" })] }),
-  "grid.cards": (c) => ({ children: [c.tile.node({ title: "Load checkpoint", sub: "model.safetensors" }), c.tile.node({ title: "Sampler", sub: "Needs a choice", state: "needs" }), c.tile.add({ title: "＋ Add a node", sub: "to Sampling" })] }),
+  "grid.cards": (c) => ({ children: [c.tile.node({ title: "Main model", sub: "model.safetensors" }), c.tile.node({ title: "Sampler", sub: "Needs a choice", state: "needs" }), c.tile.add({ title: "＋ Add a module", sub: "to Sampling" })] }),
   "tile.action": { title: "Update", sub: "Pull the newest version from origin" },
-  "tile.node": { title: "Load checkpoint", sub: "model.safetensors", state: "ready" },
-  "tile.add": { title: "＋ Add a node", sub: "to Loaders" },
+  "tile.node": { title: "Main model", sub: "model.safetensors", state: "ready" },
+  "tile.add": { title: "＋ Add a module", sub: "to Loaders" },
   "progress.inline": { label: "Generating" },
   "floating.corner": (c) => ({ anchor: c.textarea.md({ label: "Global prompt", rows: 4 }), label: "💡", title: "Shortcut ideas" }),
   "viewer.cover": { label: "Close preview" },
@@ -246,7 +247,7 @@ export const DEMOS = {
   }),
   "collapsible.default": (c) => ({
     label: "Advanced", hint: "rarely needed",
-    body: c.checkboxRow.default({ label: "Bypass this node", hint: "Passes inputs straight through." }),
+    body: c.checkboxRow.default({ label: "Skip this step", hint: "Passes inputs straight through." }),
   }),
   "sidebar.rail": { value: "models", items: [
     { value: "general", icon: "◐", label: "General" },
@@ -360,7 +361,7 @@ export const DEMOS = {
   "gallery.cards": { value: "image", items: [
     { id: "blank", icon: "▦", label: "Empty project", hint: "Nothing on the timeline" },
     { id: "image", icon: "◐", label: "From an image", hint: "Adds it as the first anchor" },
-    { id: "import", icon: "film", label: "Import a workflow", hint: "Reads an existing graph" },
+    { id: "import", icon: "film", label: "Open a saved project", hint: "Reads a project file" },
   ] },
   "gallery.strip": { label: "Segments", items: [
     { id: "1", icon: "▦", label: "Scene 1" }, { id: "2", icon: "▦", label: "Scene 2" },

@@ -61,8 +61,8 @@
 .cx-nle-scrubbing .cx-nle-playhead { transition: none; }
 .cx-nle-playhead-grip {
   position: absolute; pointer-events: auto; cursor: ew-resize; touch-action: none;
-  inset-block-start: 0; inset-inline-start: -7px; width: 12px; height: 16px;
-  background: var(--accent-hi); border-radius: 3px 3px 1px 1px;
+  inset-block-start: 0; inset-inline-start: calc(-1 * var(--sp-3)); width: var(--sp-6); height: var(--sp-7);
+  background: var(--accent-hi); border-radius: var(--r-2) var(--r-2) var(--r-1) var(--r-1);
   clip-path: polygon(0 0, 100% 0, 100% 65%, 50% 100%, 0 65%);
 }
 @media (prefers-reduced-motion: reduce) { .cx-nle-playhead { transition: none; } }

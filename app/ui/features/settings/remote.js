@@ -78,7 +78,7 @@ export const remote = (app) => function mount() {
     try {
       draw(await api.backendReconnect());
       forgetSystem();
-      app.pipeline && app.pipeline.reload && app.pipeline.reload();
+      app.pipeline && app.pipeline.reloadModules && app.pipeline.reloadModules();
     } catch (err) {
       draw(await api.backend().catch(() => ({ phase: "none" })), err.message);
     }
@@ -103,7 +103,7 @@ export const remote = (app) => function mount() {
       pending = null;
       draw(s);
       forgetSystem();
-      app.pipeline && app.pipeline.reload && app.pipeline.reload();
+      app.pipeline && app.pipeline.reloadModules && app.pipeline.reloadModules();
     } catch (err) {
       if (err.status === 409 && err.body && err.body.fingerprints) pending = { fingerprints: err.body.fingerprints };
       draw(await api.backend().catch(() => ({ phase: "none" })), cancelled ? "Connecting was cancelled." : err.message);

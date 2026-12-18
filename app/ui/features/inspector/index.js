@@ -16,8 +16,7 @@ export default {
     const p = app.project;
     rememberFolds(foldMemory(() => p.project && p.project.id));
     let tab = "scene", key = "";
-    const body = c.region.stack({ gap: "sm", label: "Properties" });
-    body.node.classList.add("fp-inspector-content");
+    const body = c.region.stack({ gap: "sm", label: "Properties", padEnd: true });
     const tabs = c.segmented.sm({ label: "Properties", options: [{ value: "project", label: "Project" }, { value: "scene", label: "Scene" }], value: tab,
       onChange: (v) => { tab = v; draw(true); } });
     host.append(tabs.node, body.node);
