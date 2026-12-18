@@ -1,11 +1,8 @@
-"""Git pull / branch switch for the FunUI repo (ComfyUI custom node root).
+"""Git pull / branch switch for the FunUI repo.
 
-Carried across from v4 unchanged but for REPO_ROOT, and deliberately: this is
-the most-used feature in an experimental pack, it has been switching branches on
-real rentals for months, and every one of its refusals -- no git on PATH, not a
-checkout, a dirty tree, a branch that exists on neither side -- is a lesson that
-cost somebody an afternoon. Rewriting it to look more like v5 would be trading
-proven plumbing for a fresh set of edge cases.
+This has been switching branches on real rentals for months, and every one of its refusals -- no git on PATH, not a
+checkout, a dirty tree, a branch that exists on neither side -- is a lesson that cost somebody an afternoon, so it is
+kept as proven plumbing.
 
 It is core rather than a module because it is about the INSTALL, not about a
 feature: no module can announce the thing that updates every module.
@@ -43,14 +40,16 @@ def _run_git(*args: str, timeout: int = 120) -> subprocess.CompletedProcess[str]
         raise GitUpdateError("git not found on PATH.")
     if not (REPO_ROOT / ".git").exists():
         raise GitUpdateError("FunUI is not a git checkout (no .git directory).")
-    proc = subprocess.run(
-        ["git", *args],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-    )
-    return proc
+    try:
+        return subprocess.run(
+            ["git", *args],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        raise GitUpdateError(f"git {args[0] if args else ''} did not finish in {timeout} s: check the connection and try again.") from None
 
 
 def funui_version() -> str:
@@ -133,18 +132,12 @@ def _disclosing(stashed: str | None, work):
     named in what gets reported -- whatever failed, however far past the
     stash it happened, whatever kind of exception it came out as.
 
-    Round three of the same fix. Round one only caught the ONE `git
-    checkout` call inside checkout() failing. Round two widened that to the
-    whole post-stash body of both checkout() and rollback(), since pull()
-    (called by checkout(pull_after=True), the real default) and
-    `git reset --hard` (inside rollback()) can each fail on their own --
-    but both rounds only caught `GitUpdateError`. `_run_git` can also raise
-    `subprocess.TimeoutExpired` (a hung `git fetch` on a slow or flaky
-    network -- exactly the kind of connection a rented GPU box has) or, in
-    principle, anything else `subprocess.run` itself can throw, and none of
-    those are a `GitUpdateError`, so they sailed straight past the narrower
-    catch with the stash disclosure lost the same way, one exception type
-    later. Catching broadly here also means an unexpected failure comes back
+    The body of both checkout() and rollback() runs under it, including the pull() that
+    checkout(pull_after=True) calls and the `git reset --hard` of rollback(). `_run_git` can
+    also raise `subprocess.TimeoutExpired` (a hung `git fetch` on a slow or flaky network, as
+    on a rented GPU box) or, in principle, anything else `subprocess.run` can throw, and none of
+    those is a `GitUpdateError`, so a narrower catch would lose the stash disclosure for them.
+    Catching broadly here also means an unexpected failure comes back
     as a clean, named `GitUpdateError` (a 400 the UI can show) instead of an
     unhandled exception (a bare 500 in `core/routes.py`'s generic handler) --
     which is what every OTHER failure path in this file already does by
@@ -215,6 +208,11 @@ def _list_branches() -> list[str]:
     return ordered + rest
 
 
+def _on_origin(branch: str) -> bool:
+    """Whether origin has this branch (one that exists only here has nothing to pull)."""
+    return _run_git("rev-parse", "--verify", "-q", f"refs/remotes/origin/{branch}").returncode == 0
+
+
 def rollback_target() -> dict | None:
     """The commit the current branch pointed to before its last move (an Update or a Roll back),
     read from the branch's own reflog rather than a separate state file: git already records
@@ -249,7 +247,7 @@ def rollback() -> dict:
     own HEAD reflog entry, so stashing first shifts what `HEAD@{1}` means --
     it silently manufactured a rollback target out of the stash's own move on
     a repo that had none, and shifted a real one to point at the wrong commit
-    everywhere else. Found by a real-git test, not reasoned out in advance.
+    everywhere else.
     """
     target = rollback_target()
     if target is None:
@@ -292,7 +290,7 @@ def status(*, remote: bool = True) -> dict:
             try:
                 fetch = _run_git("fetch", "--prune", "origin", timeout=20)
                 fetch_ok = fetch.returncode == 0
-            except (subprocess.TimeoutExpired, OSError):       # a hung or missing git: the honest answer is "may be out of date"
+            except (subprocess.TimeoutExpired, GitUpdateError, OSError):       # a hung or missing git: the honest answer is "may be out of date"
                 fetch_ok = False
         ahead, behind = _ahead_behind(branch) if fetch_ok else (0, 0)
         return {
@@ -387,7 +385,7 @@ def parse_requirement(line: str):
 
 
 def _installed_version(name: str):
-    """Installed version of `name` in THIS interpreter, or None. FunUI runs inside ComfyUI,
+    """Installed version of `name` in THIS interpreter, or None. FunUI's own interpreter is the one asked,
     so importlib.metadata already sees the right environment - no pip subprocess needed."""
     try:
         from importlib import metadata
@@ -399,7 +397,7 @@ def _installed_version(name: str):
 def requirement_status() -> dict:
     """{"missing": [name], "below_floor": [(name, have, spec)], "present": [name]}.
 
-    `below_floor` is REPORTED, never acted on. Upgrading a package the rest of ComfyUI is
+    `below_floor` is REPORTED, never acted on. Upgrading a package the rest of the install is
     already built against is how a working install stops working: torch, numpy, transformers
     and the compiled extensions on top of them do not survive being moved underneath.
     Deciding to upgrade is the user's call, with the command in hand.
@@ -460,7 +458,7 @@ def _spacy_model_loads() -> bool:
 def install_requirements(timeout: int = 900) -> dict:
     """Install ONLY the requirements that are absent. Never upgrades anything.
 
-    `sys.executable`, never a bare `pip`: ComfyUI is usually in a venv, and the pip on PATH
+    `sys.executable`, never a bare `pip`: FunUI is usually in a venv, and the pip on PATH
     belongs to whatever else is on it. Installing into the wrong environment succeeds loudly
     and changes nothing.
 
@@ -623,7 +621,7 @@ def _install_each(status, constraints_path, before, floor_note, timeout, model_b
 
 
 def _pip_freeze() -> dict:
-    """{name: version} for the environment ComfyUI is running in. {} if pip cannot be read  - 
+    """{name: version} for the environment FunUI is running in. {} if pip cannot be read  - 
     an unreadable freeze must never block the install it was only meant to describe."""
     try:
         out = subprocess.run([sys.executable, "-m", "pip", "freeze",
@@ -746,13 +744,10 @@ def checkout(branch: str, *, pull_after: bool = True, install_deps: bool = False
             if co.returncode != 0:
                 raise GitUpdateError((co.stderr or co.stdout or "git checkout failed").strip())
         result = {"branch": branch, "before_branch": before_branch, "before": before_commit}
-        if pull_after:
-            # Runs inside the same wrapper: pull() can fail for its own
-            # reasons (diverged branches, a failed fetch) well after the
-            # checkout above succeeded, and that failure is exactly as
-            # capable of losing the stash disclosure as the checkout step
-            # itself was -- found by a second round of review, after the
-            # first fix only covered the checkout call directly above.
+        if pull_after and _on_origin(branch):
+            # Runs inside the same wrapper: pull() can fail for its own reasons
+            # (diverged branches, a failed fetch) after the checkout above
+            # succeeded, and that failure must still name the stash.
             pulled = pull(branch, install_deps=install_deps)
             result.update(pulled)
         else:

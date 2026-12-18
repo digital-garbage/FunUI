@@ -156,7 +156,11 @@ def register(table, base: str, backend, runs) -> None:
                 backend.close()              # our own backend stops (the new app starts it again), a tunnel closes
             except Exception:  # noqa: BLE001
                 pass
-            restart_mod.restart()
+            try:
+                restart_mod.restart()
+            except Exception as exc:  # noqa: BLE001 -- say it: the page was told "restarting"
+                import logging
+                logging.getLogger(__name__).error("FunUI could not restart itself: %s. Start it again by hand.", exc)
         asyncio.get_running_loop().call_later(0.7, fire)
 
     async def act(action, **kw):

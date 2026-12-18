@@ -1,4 +1,4 @@
-"""Host facts for the About section -- the machine ComfyUI runs on, not the
+"""Host facts for the About section -- the machine FunUI runs on, not the
 browser's.
 
 That distinction is the whole point on a rental: the frontend already knows

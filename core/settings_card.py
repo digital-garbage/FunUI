@@ -183,10 +183,9 @@ def collect(slots: list, host: dict, *, project_name=None, render=None) -> dict:
             omitted_slots += 1
             continue
         slots_processed += 1
-        # Same round: slot id/group/node were never length-capped at all --
-        # they reach the "head" block kind in render_png, which the round-2
-        # line-truncation loop doesn't count (only "row" kind), so an
-        # uncapped id/group bypassed every existing cap.
+        # Slot id/group/node are length-capped too: they reach the "head" block
+        # kind in render_png, which the line-truncation loop does not count
+        # (only the "row" kind), so an uncapped id/group would bypass every cap.
         group = _cap(slot.get("group"))
         node = _cap(slot.get("node") or "")
         slot_id = _cap(slot.get("id"))

@@ -1,7 +1,6 @@
 """Module settings: what a valid declaration looks like, and checking live values against it.
 
-Moved from v5's `core/schema.py` unchanged in meaning, so every setting a v5
-module declares means the same in v6. One difference: this file logs nothing.
+Every setting a module declares means what its declaration says. This file logs nothing:
 `check_values` returns its notes, and the caller decides where they are said.
 """
 

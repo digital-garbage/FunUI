@@ -16,10 +16,9 @@ Start it with `funui`. It opens in your browser at `http://127.0.0.1:8189/fun/` 
 
 | Model | State |
 |---|---|
-| MiniMax H3 | Text to video with sound. Matches ComfyUI's results, at roughly the same speed on an RTX PRO 6000. |
+| MiniMax H3 | Text to video with sound. Runs about as fast as ComfyUI does on an RTX PRO 6000. |
 | Stable Diffusion 1.5 | Text to picture (held as a clip). |
 | MiniMax H3-Image | Text to picture. |
-| LTX 2.3 and 2.5 | Coming back as they are ported to FunUI's backend. |
 
 ## 4. Pick your files
 
@@ -45,15 +44,7 @@ Watch the Log window if nothing happens: a feature that fails says why there.
 
 Trim and split clips on the timeline. The **＋ Add** menu in the timeline toolbar adds a scene, a video clip or audio track from the bin, an effect or transition, or a text or picture overlay. **Render** (timeline header) joins the timeline into one file; **⤓ Export** (toolbar) downloads the picked clip (picture only: a clip whose sound was separated is silent there, Render mixes it).
 
-## 8. Teach it your taste (optional)
-
-Rate a result with **Rate scene...** in the timeline header, next to **Takes ×N** (liked, disliked, bad image, bad composition). **Upscale** and **Interpolate** appear beside it once you set them to "When I press" in their settings. Set a **Taste key** (a warning in the corner notices points to it: **Settings ▸ Models & Pipeline**, under System ▸ Taste key; **Settings ▸ Refinement & Taste** lists and deletes keys), a name for what the ratings teach, such as a style or a character. Without a key nothing is remembered. **Settings ▸ Refinement & Taste** lists, exports and deletes keys.
-
-**What learns from ratings.** Only features that say so in their hint: for example Decisiveness, EchoShift and First-step seed search. Each run keeps a compact numeric summary of how the model behaved (no pictures or text). When you rate that run, the summary is filed under your key as liked or disliked. A learning feature then pushes new runs toward the liked summaries and away from the disliked ones. Newer ratings count more than old ones, so your taste can move. Everything stays on your computer.
-
-**How much you need.** It differs per feature and the hint says so. Most need at least 2 liked and 2 disliked runs under the same key. First-step seed search needs 10 rated clips with both kinds. Until there is enough, the feature does nothing and the Log tells you it needs more ratings. LoRA training works differently: choose Liked results as the data and it trains a LoRA on your liked clips.
-
-## 9. Features marked experimental
+## 8. Features marked experimental
 
 **Settings ▸ Models & Pipeline** switches each feature on or off. Some features are experimental: built and run, but not yet proven over many runs, and their hint says so. If a feature fails while generating, that run stops and the Log says why. The feature then stays off for later runs until you press Turn back on beside it in Settings ▸ Models & Pipeline.
 

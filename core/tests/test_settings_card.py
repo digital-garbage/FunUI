@@ -169,9 +169,8 @@ def test_many_funui_lists_on_one_slot_still_respect_the_card_wide_cap():
 def test_render_png_stays_fast_even_when_both_caps_are_individually_honored():
     """a request that honors BOTH _MAX_ROWS and
     _MAX_VALUE_CHARS exactly -- 2000 rows of 400-char, space-free values --
-    still cost ~14s and ~10MB, because nothing bounded their product. This is
-    the test the round-1 fix should have had: it actually calls render_png,
-    not just collect."""
+    still cost ~14s and ~10MB, because nothing bounded their product. This test calls
+    render_png, not just collect."""
     import time
     slots = [{"id": f"s{i}", "node": "X", "inputs": {"a": "x" * sc._MAX_VALUE_CHARS}}
               for i in range(2000)]
@@ -229,8 +228,7 @@ def test_many_empty_input_slots_with_huge_ids_do_not_blow_up_the_embed():
 
 def test_a_huge_input_name_is_capped_not_embedded_whole():
     """The `inputs` dict's KEYS are caller data too, not just its values --
-    found during round-4 cleanup by re-reading collect()'s row loop, not by
-    an untrusted report. Every row carries `name` verbatim into the drawn
+    Every row carries `name` verbatim into the drawn
     label and the embedded JSON, so it needs the same cap as any value."""
     rep = sc.collect([{"id": "s", "node": "X", "inputs": {"k" * 50_000: "v"}}], HOST)
     key = rep["sections"][0]["rows"][0][0]
@@ -267,8 +265,7 @@ def test_render_png_stays_fast_with_many_slots_all_at_the_head_field_cap():
 
 
 def test_render_png_stays_fast_when_one_slot_has_many_large_lists():
-    """The Finding B composition gap, carried all the way through to the
-    actual render (67.8s / 123MB before the fix)."""
+    """Many large lists in one slot, carried all the way through to the actual render."""
     import json
     import time
     big_list = json.dumps([{"i": i} for i in range(2000)])

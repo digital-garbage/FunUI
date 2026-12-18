@@ -89,7 +89,7 @@ if [ "${#MISSING[@]}" -gt 0 ]; then
   fi
   say "Missing: ${MISSING[*]}. FunUI can install them now with $PM: ${WANT[*]}"
   ANSWER=y
-  if [ -z "${FUNUI_YES:-}" ] && [ -r /dev/tty ]; then
+  if [ -z "${FUNUI_YES:-}" ] && ( : < /dev/tty ) 2>/dev/null; then
     printf 'Install them? [Y/n] ' > /dev/tty
     read -r ANSWER < /dev/tty || ANSWER=y
   fi

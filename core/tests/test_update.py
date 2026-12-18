@@ -179,12 +179,10 @@ def test_a_stash_is_disclosed_when_pull_fails_after_a_successful_switch(repo):
     """checkout(pull_after=True) -- the actual default the real "Switch to"
     control uses -- checks out the branch (succeeds) and then calls pull()
     (which can still fail on its own, here because no "origin" remote is
-    configured). Round one of this fix only wrapped the checkout call
-    itself; noticed that the far more common
-    default-path failure, inside pull(), was still silently losing the
-    stash disclosure the exact same way."""
+    configured). That failure, inside pull(), must still name the stash."""
     _git(repo, "checkout", "-q", "-b", "other")
     _git(repo, "checkout", "-q", "main")
+    _git(repo, "update-ref", "refs/remotes/origin/other", "other")      # origin has the branch, but no remote is configured to pull from
     (repo / "a.txt").write_text("uncommitted\n")
 
     with pytest.raises(update.GitUpdateError, match="stashed first"):
@@ -222,10 +220,8 @@ def test_a_stash_is_disclosed_even_when_the_failure_is_not_a_gitupdateerror(repo
     """`_run_git` can raise something other than returning a failing
     CompletedProcess -- a hung `git fetch` timing out
     (subprocess.TimeoutExpired) on a slow or flaky network is the real case,
-    exactly the kind of connection a rented GPU box has. Round three: the
-    first two fixes only caught `GitUpdateError`, so a timeout (or anything
-    else `subprocess.run` can raise) sailed past the catch with the stash
-    disclosure lost the same way, one exception type later."""
+    exactly the kind of connection a rented GPU box has. A timeout (or anything
+    else `subprocess.run` can raise) must still name the stash."""
     _git(repo, "commit", "--allow-empty", "-q", "-m", "second")
     (repo / "a.txt").write_text("uncommitted\n")
 
@@ -353,3 +349,23 @@ def test_the_branch_list_puts_release_lines_first(repo):
     _git(repo, "checkout", "-q", "stable")
     assert update._list_branches() == ["stable", "minor", "major", "milestone", "main", "odd"]
 
+
+
+def test_a_branch_that_exists_only_here_is_switched_to_without_a_pull(repo):
+    _git(repo, "checkout", "-q", "-b", "localonly")
+    _git(repo, "checkout", "-q", "main")
+    answer = update.checkout("localonly")                 # pull_after is the default: there is no origin to pull from
+    assert answer["branch"] == "localonly" and update._current_branch() == "localonly"
+
+
+def test_a_hung_git_is_a_named_error_on_a_clean_checkout(repo, monkeypatch):
+    real = update.subprocess.run
+
+    def hung(cmd, *a, **kw):
+        if cmd[:2] == ["git", "fetch"]:
+            raise update.subprocess.TimeoutExpired(cmd, 1)
+        return real(cmd, *a, **kw)
+
+    monkeypatch.setattr(update.subprocess, "run", hung)
+    with pytest.raises(update.GitUpdateError, match="did not finish"):
+        update.pull("main")

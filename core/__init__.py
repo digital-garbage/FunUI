@@ -1,5 +1,5 @@
-"""FunUI v5 core.
+"""FunUI core.
 
-Core knows how to serve the app, load modules and build a ComfyUI request.
+Core knows how to serve the app and load modules.
 It never names a feature. Everything else lives in `modules/`.
 """

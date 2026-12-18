@@ -64,8 +64,7 @@ How does it do it?
 - **Advanced prompt enhancement:** a language model rewrites each prompt, can look at the scene's picture or the last frame of the previous scene, and keeps one running conversation across your scenes, with long ones summarised automatically. Chat with it, leave comments on its rewrites, pass it your ratings, and keep Notes it can edit itself. Every instruction it is given is editable, with macros such as `[[PREVIOUS_MODEL_OUTPUT]]` and `[[LAST_USER_COMMENT]]` that fill in from your conversation. For the Enhancer and the Helper, the recommended models are Ternary-Bonsai (currently by far the best for both) and Gemma 4.
 - **Projects:** switch between different pipelines in one click.
 - **Controls:** fast access to sampler settings, project settings and customizable picker wheel - what's most used is most accessible.
-- **Features:** lots of operations such as upscaling, interpolation, inference speedup techniques, mixed precision - already built-in or can be activated and installed within 3 clicks.
-- **Designed to tend to your taste:** rate resulting videos and compatible features will react according to your ratings, gradually changing outputs according to your preferences.
+- **Features:** lots of operations such as upscaling, inference speedup techniques, mixed precision - already built-in or can be activated and installed within 3 clicks.
 
 FunUI opens in your browser at `127.0.0.1:8189/fun/`. It finds its backend on its own: on the same machine, or on another one over SSH.
 
@@ -110,21 +109,13 @@ Press the middle mouse button anywhere and your most used actions fan out under 
 
 <p align="center"><img src="docs/images/wheel.jpg" alt="Picker wheel" width="900"></p>
 
-### Train your own LoRA (add-on)
-
-Teach the model your style from your own media and results you rated. Pick the data, describe each item, press Start training. It is an add-on you switch on in Settings ▸ Models & Pipeline, and it has been run on MiniMax H3 only.
-
-<p align="center"><img src="docs/images/training-data.jpg" alt="LoRA training, data step" width="900"></p>
-<p align="center"><img src="docs/images/training-tags.jpg" alt="LoRA training, tags step" width="900"></p>
-<p align="center"><img src="docs/images/training-train.jpg" alt="LoRA training, train step" width="900"></p>
-
 ### Dark or light
 
 <p align="center"><img src="docs/images/studio-light.jpg" alt="Light theme" width="900"></p>
 
 ## Models
 
-FunUI's own backend runs MiniMax H3 and Stable Diffusion 1.5, matching ComfyUI's results, and on an RTX PRO 6000 at roughly its speed. Lightricks LTX 2.3 and 2.5 come back as they are ported.
+FunUI's own backend runs MiniMax H3 and Stable Diffusion 1.5. On an RTX PRO 6000 it runs about as fast as ComfyUI does.
 
 ## Documentation
 
