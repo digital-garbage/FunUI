@@ -57,4 +57,4 @@ Trim and split clips on the timeline. The **＋ Add** menu in the timeline toolb
 ## Known limits
 
 - The Start picture slot sets the video's shape only; it is not a start frame. Use First frame for that.
-- For first steps on a smaller picture and the rest at full size, use **Two stages** in Settings ▸ Models & Pipeline. It works on H3 and is marked experimental. "Finish at full size by: Steppe upscaler" draws the whole clip at half the size and lets a small Steppe network (a file from TensorForger/Steppe-H3-Video in `latent_upscale_models`) make it twice as big, and optionally twice the frame rate (48 a second), with no second sampling.
+- For first steps on a smaller picture and the rest at full size, use **Two stages** in Settings ▸ Models & Pipeline. It works on H3 and is marked experimental.

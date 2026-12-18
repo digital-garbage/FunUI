@@ -377,3 +377,77 @@ def test_update_on_a_branch_that_exists_only_here_is_a_plain_nothing_to_pull(rep
     monkeypatch.setattr(update, "_run_git", lambda *a, **k: real(*a, **k) if a[:1] != ("fetch",) else __import__("subprocess").CompletedProcess(a, 0, "", ""))
     answer = update.pull("main")
     assert answer["updated"] is False and "nothing to pull" in answer["output"]
+
+
+# --- an upstream whose history was rewritten ----------------------------------
+
+@pytest.fixture
+def cloned(tmp_path, monkeypatch):
+    """A clone of an origin whose history is then rewritten, so the clone cannot fast-forward."""
+    bare = tmp_path / "origin.git"
+    seed = tmp_path / "seed"
+    seed.mkdir()
+    _git(seed, "init", "-q", "-b", "main")
+    for k, v in (("user.email", "t@example.com"), ("user.name", "T"), ("commit.gpgsign", "false")):
+        _git(seed, "config", k, v)
+    (seed / "a.txt").write_text("one\n")
+    _git(seed, "add", "a.txt")
+    _git(seed, "commit", "-q", "-m", "first")
+    (seed / "b.txt").write_text("two\n")
+    _git(seed, "add", "b.txt")
+    _git(seed, "commit", "-q", "-m", "second")
+    _git(tmp_path, "clone", "-q", "--bare", str(seed), str(bare))
+    work = tmp_path / "work"
+    _git(tmp_path, "clone", "-q", str(bare), str(work))
+    for k, v in (("user.email", "t@example.com"), ("user.name", "T"), ("commit.gpgsign", "false")):
+        _git(work, "config", k, v)
+    monkeypatch.setattr(update, "REPO_ROOT", work)
+
+    def rewrite(extra_file=None):
+        _git(seed, "commit", "--amend", "-q", "-m", "second again")          # same content, another hash
+        if extra_file:
+            (seed / extra_file).write_text("upstream\n")
+            _git(seed, "add", extra_file)
+            _git(seed, "commit", "-q", "-m", "adds " + extra_file)
+        _git(seed, "push", "-q", "--force", str(bare), "main")
+    return work, rewrite
+
+
+def test_a_rewritten_upstream_is_realigned_when_nothing_would_be_lost(cloned):
+    cloned, rewrite = cloned
+    rewrite()
+    answer = update.pull("main")
+    assert answer["realigned"] is True
+
+
+def test_realigning_never_overwrites_a_file_of_the_persons_own(cloned):
+    cloned, rewrite = cloned
+    (cloned / "notes.txt").write_text("mine\n")
+    rewrite("notes.txt")
+    with pytest.raises(update.GitUpdateError, match="overwrite your own"):
+        update.pull("main")
+    assert (cloned / "notes.txt").read_text() == "mine\n"
+
+
+def test_realigning_keeps_a_local_merge_commit(cloned):
+    cloned, rewrite = cloned
+    _git(cloned, "checkout", "-q", "-b", "side")
+    (cloned / "s.txt").write_text("s\n")
+    _git(cloned, "add", "s.txt")
+    _git(cloned, "commit", "-q", "-m", "side")
+    _git(cloned, "checkout", "-q", "main")
+    _git(cloned, "merge", "--no-ff", "-q", "-m", "merge side", "side")
+    rewrite()
+    with pytest.raises(update.GitUpdateError, match="local commit"):
+        update.pull("main")
+
+
+def test_update_refuses_a_branch_name_that_is_no_branch_and_a_bare_commit(cloned):
+    cloned, _rewrite = cloned
+    with pytest.raises(update.GitUpdateError, match="not available"):
+        update.pull("--orphan=zz")
+    assert update._current_branch() == "main"
+    _git(cloned, "checkout", "-q", "--detach")
+    with pytest.raises(update.GitUpdateError, match="not on a branch"):
+        update.pull("HEAD")
+    assert all(not b.startswith("(") for b in update._list_branches())

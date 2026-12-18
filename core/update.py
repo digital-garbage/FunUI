@@ -177,7 +177,11 @@ def _unique_local_commits(branch: str) -> list[str]:
     proc = _run_git("cherry", f"origin/{branch}", branch)
     if proc.returncode != 0:
         return ["<unknown>"]  # can't prove it's safe → treat as if there were local work
-    return [ln[2:].strip() for ln in (proc.stdout or "").splitlines() if ln.startswith("+")]
+    unique = [ln[2:].strip() for ln in (proc.stdout or "").splitlines() if ln.startswith("+")]
+    merges = _run_git("rev-list", "--merges", f"origin/{branch}..{branch}")        # `git cherry` skips merge commits, which can carry hand edits
+    if merges.returncode != 0:
+        return unique or ["<unknown>"]
+    return unique + [ln.strip() for ln in (merges.stdout or "").splitlines() if ln.strip()]
 
 
 def _remote_names() -> set[str]:
@@ -197,7 +201,7 @@ def _list_branches() -> list[str]:
     names: set[str] = set()
     for raw in (proc.stdout or "").splitlines():
         line = raw.strip()
-        if not line or line == "HEAD" or line.endswith("/HEAD") or line in remotes:
+        if not line or line == "HEAD" or line.startswith("(") or line.endswith("/HEAD") or line in remotes:
             continue
         if line.startswith("origin/"):
             names.add(line[7:])
@@ -327,7 +331,11 @@ def _requirements_file():
         except (OSError, ValueError, AttributeError):
             chosen = None
     path = REPO_ROOT / (chosen or REQUIREMENTS)
-    return path if path.is_file() else REPO_ROOT / REQUIREMENTS
+    if path.is_file():
+        return path
+    if chosen and chosen != REQUIREMENTS:
+        return path                      # this install's own list is missing on this branch: say so, never fall back to the full list (torch)
+    return REPO_ROOT / REQUIREMENTS
 
 
 def default_requirements(role: str) -> None:
@@ -428,7 +436,7 @@ def requirement_status() -> dict:
 
 
 def above_cap(name: str, spec: str) -> bool:
-    """True when `name` is installed at a version its "<" limit rules out (a release known not to work): it has to move down."""
+    """True when `name` is installed at a version its specifier rules out and the specifier has a "<" limit (a release known not to work)."""
     have = _installed_version(name)
     return bool(have and spec and "<" in spec and not _satisfies(have, spec))
 
@@ -667,6 +675,10 @@ def pull(branch: str | None = None, *, install_deps: bool = False) -> dict:
     branch = (branch or _current_branch()).strip()
     if not branch:
         raise GitUpdateError("Could not determine current branch.")
+    if branch == "HEAD":
+        raise GitUpdateError("This checkout is not on a branch (it is on a single commit). Switch to a branch first.")
+    if branch != _current_branch() and branch not in _list_branches():
+        raise GitUpdateError(f'Branch "{branch}" is not available locally or on origin.')
     if _is_dirty(untracked=False):
         raise GitUpdateError("Working tree has local changes. Commit or stash them before updating.")
     before = _current_commit()
@@ -694,6 +706,14 @@ def pull(branch: str | None = None, *, install_deps: bool = False) -> dict:
             raise GitUpdateError(
                 f"{msg}\n\nThis checkout has {len(unique)} local commit(s) that are not on "
                 f"origin/{branch}. Push or move them first - updating would discard them.")
+        mine = _run_git("ls-files", "--others", "--exclude-standard")           # an untracked file of the person's that upstream also has would be overwritten
+        theirs = _run_git("ls-tree", "-r", "--name-only", f"origin/{branch}")
+        if mine.returncode != 0 or theirs.returncode != 0:
+            clash = ["<unknown>"]
+        else:
+            clash = sorted((set((mine.stdout or "").split("\n")) & set((theirs.stdout or "").split("\n"))) - {""})
+        if clash:
+            raise GitUpdateError(f"{msg}\n\nUpdating would overwrite your own file(s) {', '.join(clash[:5])}. Move them first.")
         reset = _run_git("reset", "--hard", f"origin/{branch}")
         if reset.returncode != 0:
             raise GitUpdateError(msg)

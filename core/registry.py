@@ -114,7 +114,7 @@ def scan(root: Optional[Path] = None, package: Optional[str] = None) -> Registry
         package = f"{prefix}.modules" if prefix else "modules"
     root = Path(root or config.MODULES_DIR)
     registry = Registry()
-    if os.environ.get("FUNUI_NO_V5_MODULES"):          # the v6 app runs no the backend: v5's nodes cannot load and are not tried
+    if os.environ.get("FUNUI_NO_V5_MODULES"):          # the app does not load v5 modules
         return registry
 
     for feature in _feature_dirs(root):
