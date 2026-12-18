@@ -1131,7 +1131,7 @@ def test_h3_unavailable_controls_follow_real_compiler_requirements_even_offline(
 
 
 def test_only_unproven_modifiers_are_hidden():
-    for shown in ("alg", "prompt_markup"):
+    for shown in ("prompt_markup",):
         assert shown not in stations.HIDDEN_MODIFIERS
-    for hidden in ("attention_temperature", "token_merge", "momentum", "velocity_bias", "stas", "dynashift", "run_meter", "attention_bandit"):
+    for hidden in ("alg", "attention_temperature", "token_merge", "momentum", "velocity_bias", "stas", "dynashift", "run_meter", "attention_bandit"):
         assert hidden in stations.HIDDEN_MODIFIERS

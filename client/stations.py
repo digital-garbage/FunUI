@@ -40,7 +40,7 @@ HIDDEN_MODIFIERS = frozenset({
     "attention_bandit", "attention_temperature", "block_map", "phrase_probe",
     "q_steer", "reins", "prompt_alternatives", "prompt_nudge",
     "negative_erase", "shadow_negative", "score_slider",
-    "token_merge", "momentum", "velocity_bias", "stas", "dynashift", "run_meter",
+    "token_merge", "momentum", "velocity_bias", "stas", "dynashift", "run_meter", "alg",
 })
 
 
