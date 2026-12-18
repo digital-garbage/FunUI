@@ -67,7 +67,11 @@ const readModules = (m) => (Array.isArray(m.modules) ? new Set([...m.modules, ..
 let installed = await Promise.race([api.modules(), new Promise((_, no) => setTimeout(() => no(new Error("slow")), 4000))])      // a stalled server must not leave the page blank
   .then(readModules).catch(() => null);
 if (!installed) {            // until the server answers nothing is hidden by the failed fetch; once it does, what it does not have is hidden
-  const again = setInterval(() => { api.modules().then(readModules).then((got) => { if (got) { installed = got; clearInterval(again); say("modules"); } }).catch(() => {}); }, 3000);
+  const again = setInterval(() => { api.modules().then(readModules).then((got) => { if (got) {
+    installed = got; clearInterval(again); say("modules");
+    // The pages built while nothing was known keep what they showed, so a page that has only just opened starts again once, with the gates applied.
+    if (performance.now() < 60000) project.flush().then(() => { if (!project.unsaved) location.reload(); }).catch(() => {});
+  } }).catch(() => {}); }, 3000);
 }
 app.hasModule = (id) => !installed || installed.has(id);
 const settings = createSettings({ menubar: hostFor("menubar.menus") });

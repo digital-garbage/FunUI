@@ -97,12 +97,12 @@ export function backendSetupNotice(app) {
             await app.api.setAddon(item.value, true);
             const result = await until(() => retried(() => app.api.addons(true)), (list) => list.some((a) => a.installing || (a.id === item.value && a.installing == null && a.state === "pending")));
             const state = result.find((a) => a.id === item.value);
-            const health = await app.api.health();
+            const health = await retried(() => app.api.health());
             const installed = ["installed", "disabled", "restart_required"].includes(state?.state) || (health?.maintenance?.finished || []).includes(item.title.replace("Install or enable ", ""));
             if (!state || state.failed || !installed) throw new Error(state?.failed || "Installation did not finish successfully.");
           } else {
             await app.api.vedaDownload(item.value);
-            const state = await until(() => app.api.vedaState(), (s) => (s.models || []).some((m) => m.id === item.value && m.state === "downloading"));
+            const state = await until(() => retried(() => app.api.vedaState()), (s) => (s.models || []).some((m) => m.id === item.value && m.state === "downloading"));
             const model = (state.models || []).find((m) => m.id === item.value);
             if (!model || model.state !== "ready") throw new Error(model?.error || "Download did not finish successfully.");
           }

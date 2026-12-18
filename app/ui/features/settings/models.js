@@ -57,7 +57,7 @@ export const models = (app) => function mount(ctx = {}) {
     if (!missing.length) return;
     again = false;
     let answered = false;
-    try { Object.assign(specs, (await api.describeNodes(missing, fresh)).nodes || {}); answered = true; } catch (err) { note = err.message; }
+    try { Object.assign(specs, (await api.describeNodes(missing, fresh)).nodes || {}); answered = true; note = ""; } catch (err) { note = err.message; }
     if (answered) missing.forEach((n) => { if (!(n in specs)) specs[n] = null; });      // only an answer can say a file is missing; no answer is asked again next time
   }
   const setInput = (slot, name) => async (value) => {
@@ -260,7 +260,8 @@ export const models = (app) => function mount(ctx = {}) {
   function draw() {
     if (gone) return;
     if (ps.loading()) return page.set([c.hint.default({ text: "Loading…" })]);
-    if (ps.loadError()) return page.set([c.banner.warn({ text: `Could not load models & pipeline: ${ps.loadError()}` })]);
+    if (ps.loadError()) return page.set([c.banner.warn({ text: `Could not load models & pipeline: ${ps.loadError()}` }),
+      c.inset.group({ rows: [c.inset.link({ label: "Refresh", note: "Try loading the pipeline again", onClick: async () => { await ps.ensureLoaded(); draw(); } })] })]);
     const slots = visible();
     const everything = false;       // v6 has no nodes to add, swap or rewire: only what needs a choice is listed
     const loose = unclaimed();
@@ -282,11 +283,12 @@ export const models = (app) => function mount(ctx = {}) {
     const rowsOf = (list) => { const seen = new Set(); return list.flatMap((x) => { const k = kind(x); if (!k || counts[k] < 2) return [linkOf(x)]; if (seen.has(k)) return []; seen.add(k); return [foldRow(k, x)]; }); };
     const refresh = c.inset.link({ label: "Refresh", note: "Look again at the model files the backend has", onClick: async () => {
       again = true;
+      await ps.ensureLoaded();
       await describe();
       await mods.load(true);
       draw();
     } });
-    const modelRows = [...rowsOf(shown), ...mods.modelRows(draw), ...(slots.length ? [refresh] : [])];
+    const modelRows = [...rowsOf(shown), ...mods.modelRows(draw), refresh];
     const modelGroups = modelRows.length ? [c.inset.group({ label: "Model", rows: modelRows })] : [];
     const adv = [
       ps.setAllOff ? mods.master(draw) : null,

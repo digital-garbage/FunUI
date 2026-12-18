@@ -521,3 +521,22 @@ test("a failed read of the backend's files is asked again, and the steps are not
   assert.doesNotMatch(document.body.textContent, /Not installed/);
   page.node.remove(); document.body.replaceChildren();
 });
+
+test("the Refresh row is there when the pipeline could not load, and a later good answer clears the old error", async () => {
+  let failing = true, loaded = 0;
+  const slots = [{ id: "m", node: "FunUIDiffusionModelLoader", group: "Loaders", inputs: { model_name: "h3.safetensors" } }];
+  const ps = { slots: () => slots, snapshot: () => ({ slots }), ensureLoaded: async () => { loaded++; }, subscribe: () => () => {}, restore: async () => ({ refused: [] }),
+    loading: () => false, loadError: () => null, saveNotes: () => [], incomplete: () => [], refused: () => [], queueable: () => true, removedIds: () => [], offered: () => [] };
+  const nodes = { FunUIDiffusionModelLoader: { widgets: [{ name: "model_name", type: "COMBO", choices: ["h3.safetensors"] }] } };
+  const api = { describeNodes: async () => { if (failing) throw new Error("backend down"); return { nodes }; }, packProviders: async () => ({}) };
+  const page = models({ dom: createDom(), pipeline: ps, api })();
+  document.body.append(page.node);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.match(document.body.textContent, /backend down/);
+  failing = false;
+  [...document.querySelectorAll(".cx-link")].find((n) => /Refresh/.test(n.textContent)).click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(loaded >= 1);
+  assert.doesNotMatch(document.body.textContent, /backend down/);
+  page.node.remove(); document.body.replaceChildren();
+});

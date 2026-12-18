@@ -130,7 +130,7 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
       // Local changes stop the code from moving, not the packages: the requirements check still runs, on its own.
       if (gs.dirty) {
         if (!(await ask("Check requirements", "FunUI has local changes, so the code cannot be updated. Check this install's requirements and install any that are missing?"))) return;
-        return run("Checking requirements…", () => api.requirements(), (r) => deps({ requirements: r }));
+        return run("Checking requirements…", async () => ({ restarting: false, requirements: await api.requirements() }), (r) => deps({ requirements: r.requirements }) || "Every requirement is present.");
       }
       if (!(await ask("Update", `Pull the latest "${branch}" from origin, check requirements and install any that are missing, then restart FunUI and the backend, always. A generation still running and any waiting ones are stopped.${gs.behind > 0 ? ` ${gs.behind} commit(s) available.` : ""}`))) return;
       // Requirements first and on their own, so a failed pull (no network, a refused merge) does not skip them.
