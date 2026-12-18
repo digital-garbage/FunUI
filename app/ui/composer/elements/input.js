@@ -184,7 +184,7 @@ define("textarea", "md", ({ value = "", rows = 4, autoGrow = false, fold = false
  */
 const FILTER_ICON_TONES = new Set(["accent", "danger", "warn", "good", "neutral"]);
 
-define("filterList", "md", ({ items = [], value, onChange, placeholder = "Search", empty = "Nothing matches", query = "", pinned = false, extra } = {}) => {
+define("filterList", "md", ({ items = [], value, onChange, placeholder = "Search", empty = "Nothing matches", query = "", pinned = false, clearable = false, extra } = {}) => {
   let selected = value;
   const search = el("input", { cls: ["cx-input", "cx-input-sm", "cx-search", "cx-focusable"],
     attrs: { type: "search", placeholder } });
@@ -232,10 +232,18 @@ define("filterList", "md", ({ items = [], value, onChange, placeholder = "Search
     }
   }
 
-  search.addEventListener("input", draw);
-  draw();
+  const clear = clearable ? el("button", {
+    cls: ["cx-filter-clear", "cx-focusable"],
+    attrs: { type: "button", "aria-label": "Clear search", title: "Clear search" },
+    children: [glyphNode("close")],
+  }) : null;
+  const update = () => { if (clear) clear.hidden = !search.value; draw(); };
+  if (clear) clear.addEventListener("click", () => { search.value = ""; update(); search.focus(); });
+  search.addEventListener("input", update);
+  update();
 
-  const node = el("div", { cls: ["cx-filter", pinned ? "cx-filter-pinned" : null], children: [search, list] });
+  const searchControl = clear ? el("div", { cls: "cx-filter-search", children: [search, clear] }) : search;
+  const node = el("div", { cls: ["cx-filter", pinned ? "cx-filter-pinned" : null], children: [searchControl, list] });
   return {
     node,
     get value() { return selected; },

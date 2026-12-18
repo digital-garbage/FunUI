@@ -56,7 +56,7 @@ export function createSettings({ menubar }) {
 
     const nav = composer.filterList.md({
       items: sections.map((s) => ({ id: s.id, label: s.title, icon: s.icon, keywords: s.keywords, tone: s.tone || "neutral", group: s.group || "" })),
-      value: id, placeholder: "Search settings",
+      value: id, placeholder: "Search settings", clearable: true,
       // Entries inside a section (a module, say) are found too; picking one opens that section and then the entry itself.
       extra: (q) => sections.flatMap((x) => (x.search ? x.search(q) : []).map((hit) => ({ id: `${x.id}\0${hit.id}`, label: hit.label, hint: [x.title, hit.hint].filter(Boolean).join(" · "), icon: x.icon, tone: x.tone || "neutral", deep: true }))),
       onChange: (pick) => {
