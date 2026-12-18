@@ -162,3 +162,24 @@ test("Don't show again survives reopening the app and keeps the manual check ava
     assert.match(document.body.textContent, /No missing project modules/);
   } finally { stop(); localStorage.removeItem("funui_backend_setup_hidden"); delete globalThis.localStorage; }
 });
+
+test("the update dialog still follows when the Veda state cannot be read after an install", async () => {
+  let addon = "available", updates = 0, healthCalls = 0;
+  const app = {
+    api: {
+      backend: async () => ({ phase: "connected" }), addons: async () => [{ id: "camera", title: "Camera", state: addon }],
+      setAddon: async () => { addon = "restart_required"; }, gitBackend: async () => ({ behind: true, say: "Other branch" }),
+      gitBackendSwitch: async () => { updates++; return { restarting: true }; },
+      vedaState: async () => { const e = new Error("server error"); e.status = 500; throw e; },
+      health: async () => { if (healthCalls++ === 1) throw new Error("blip"); return { maintenance: { phase: "idle" } }; },
+    },
+    pipeline: { ensureLoaded: async () => {}, currentValues: () => ({}) },
+    project: { pref: () => ["camera"] }, dom: { openTab: () => {} }, installs: {}, maintenance: { restart: async () => {} },
+  };
+  const stop = backendSetupNotice(app);
+  await tick(); click("Check backend…"); await tick(); click("Apply selected"); await new Promise((r) => setTimeout(r, 1400));
+  click("Update and restart");
+  await tick();
+  assert.equal(updates, 1);
+  stop();
+});

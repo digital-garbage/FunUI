@@ -103,14 +103,19 @@ export function backendSetupNotice(app) {
         } catch (err) { failures.push(`${item.title}: ${err.message}`); }
       }
       let safeToRestart = false;
+      const wantsVeda = items.some((item) => item.kind === "veda");
+      const readOnce = async () => {
+        // A Veda state that cannot be read only matters when a Veda download was asked for; a health read that fails once is retried.
+        const files = await app.api.vedaState().catch((err) => { if (wantsVeda) throw err; return { models: [] }; });
+        let health = null, last = null;
+        for (let i = 0; i < 4 && !health; i++) {
+          try { health = await app.api.health(); } catch (err) { last = err; await wait(1000); }
+        }
+        if (!health) throw last || new Error("The backend did not answer.");
+        return { health, files };
+      };
       try {
-        await until(async () => {
-          const [health, files] = await Promise.all([app.api.health(), app.api.vedaState().catch((err) => {
-            if (err.status === 404 && !items.some((item) => item.kind === "veda")) return { models: [] };
-            throw err;
-          })]);
-          return { health, files };
-        }, ({ health, files }) => health?.maintenance?.phase === "installing" || (files.models || []).some((m) => m.state === "downloading"));
+        await until(readOnce, ({ health, files }) => health?.maintenance?.phase === "installing" || (files.models || []).some((m) => m.state === "downloading"));
         safeToRestart = true;
       } catch (err) { failures.push(`Could not confirm that all operations finished: ${err.message}`); }
       const update = items.some((item) => item.kind === "update");
