@@ -34,6 +34,14 @@ NODE_NAMES = {"prompt_enhancer": "FunUIEnhancePrompt"}
 #: The names the screens call the backend's modules by (a gate: a screen shows only when its module is there).
 UI_IDS = {"prompt_enhancer": "conditioning_prompt_enhancer", "shot_camera": "conditioning_shot_camera"}
 
+# Leave these declarations available for reading saved settings and testing the
+# modules separately. The editor does not offer them or put them in new jobs.
+HIDDEN_MODIFIERS = frozenset({
+    "attention_bandit", "attention_temperature", "block_map", "phrase_probe",
+    "q_steer", "reins", "prompt_markup", "prompt_alternatives", "prompt_nudge",
+    "negative_erase", "shadow_negative", "alg", "score_slider",
+})
+
 
 def is_station(decl) -> bool:
     """A module that is a real station (a loader or a screen's own node) gets a card; every other feature lives in the menus."""
@@ -69,6 +77,8 @@ def ui_manifest(caps: dict, local=()) -> dict:
     # Apply the H3 compiler gate in the editor too, including when editing offline.
     h3 = families(caps).get("h3") or families({"families": catalog.family_decls()}).get("h3")
     for module_id, public in sorted(catalog.module_decls().items()):
+        if module_id in HIDDEN_MODIFIERS:
+            continue
         try:
             decl = validate({"contract": 2, **public}, source=f"backend:{module_id}")
         except SchemaError:
@@ -87,7 +97,9 @@ def ui_manifest(caps: dict, local=()) -> dict:
             control[ui_id] = {"controllable": True, **({"quarantine": failed[module_id]} if module_id in failed else {})}
     out += [{"id": m, "title": LOCAL_TITLES.get(m, m.capitalize()), "mount": "", "settings": dict(LOCAL_SETTINGS.get(m, {})), "requires": [], "uses": [], "uses_when": {}, "roles": [],
              "after": [], "before": [], "stage": "", "category": LOCAL_CATEGORY.get(m, ""), "family": "", "status": "proven" if m in LOCAL_SETTINGS else "experimental", "nodes": []} for m in local]
-    return {"contract": 1, "installed": [m["id"] for m in out], "modules": out, "failed": [], "incompatible": [],
+    # Keep hidden modules known to the settings editor so saving preserves their data.
+    installed = [m["id"] for m in out] + sorted(HIDDEN_MODIFIERS)
+    return {"contract": 1, "installed": installed, "modules": out, "failed": [], "incompatible": [],
             "control": control, "sinks": [{"node": SETTINGS, "input": "settings"}]}
 
 
@@ -152,6 +164,12 @@ def modules(caps: dict) -> Dict[str, ModuleDecl]:
 
 def _usable(decl: ModuleDecl, model: ModelDecl) -> bool:
     return all(t in model.traits for t in decl.requires)
+
+
+def _offers_negative_prompt(model: ModelDecl) -> bool:
+    return "negative_prompt" in model.traits and (
+        model.family != "h3" or not {"negative_erase", "shadow_negative"} <= HIDDEN_MODIFIERS
+    )
 
 
 def _model_files(kind: str, caps: dict) -> List[dict]:
@@ -219,7 +237,8 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
     prompt_inputs = {"text": ""}
     roles_prompt = [{"at": "generation.prompt", "input": "text", "label": "Prompt"}]
     if "negative_prompt" in model.traits:
-        prompt_inputs["negative"] = ""
+        prompt_inputs["negative"] = ""  # Stored even when this model has no negative prompt control.
+    if _offers_negative_prompt(model):
         roles_prompt.append({"at": "project.negative", "input": "negative", "label": "Negative prompt"})
 
     sampling = {"seed": 0, "steps": d.get("steps", 20), "sampler": d.get("sampler", "euler"),
@@ -318,7 +337,7 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
         title = "Model"
     elif node == PROMPT:
         widgets = [{"name": "text", "type": "STRING", "multiline": True, "default": "", "required": True}]
-        if model is None or "negative_prompt" in model.traits:
+        if model is None or _offers_negative_prompt(model):
             widgets.append({"name": "negative", "type": "STRING", "multiline": True, "default": "", "required": False})
         title = "Prompt"
     elif node == SIZE:
@@ -459,7 +478,7 @@ def switched_off(tree: dict, caps: dict) -> set:
 def module_settings(slots: List[dict], caps: dict) -> Tuple[Dict[str, dict], List[str]]:
     """What the stations and the menus hold, as the compiler's settings: file names become the files' sha256."""
     out, problems = {}, []
-    decls = modules(caps)
+    decls = {m: d for m, d in modules(caps).items() if m not in HIDDEN_MODIFIERS}
     for slot in slots:
         module_id = slot.get("module") if isinstance(slot, dict) else None
         decl = decls.get(module_id)
@@ -577,7 +596,8 @@ def project_of(slots: List[dict], caps: dict) -> dict:
         "model": {"family": family, "mode": "baseline", "files": files,
                   **({"text_precision": g["text_precision"]} if g.get("text_precision") else {}),
                   **({"weights": m["weights"]} if m.get("weights") in weight_choices(family or "", caps) else {})},
-        "prompt": p.get("text") or "", "negative": p.get("negative") or "",
+        "prompt": p.get("text") or "",
+        "negative": (p.get("negative") or "") if model and _offers_negative_prompt(model) else "",
         "size": {**_shaped(s, slots), "length": s.get("length", 1)},
         "seed": g.get("seed", 0), "sampling": sampling,
         "media": _media_of(slots),
@@ -676,7 +696,7 @@ def plan(slots: List[dict], caps: dict, scene_prompt: bool = False) -> dict:
     project["settings"], missing = module_settings(slots, caps)
     waiting = [f"{n} is still being read by the backend (a big file takes a while the first time). Try again in a moment." for n in project.pop("unread", [])]
     fams = families(caps)
-    off = switched_off(tree_of(slots), caps)
+    off = switched_off(tree_of(slots), caps) | HIDDEN_MODIFIERS
     p = compiler.compile_plan(project, [d for i, d in modules(caps).items() if i not in off], fams, caps)
     if waiting:
         p.refusals[:] = [r for r in p.refusals if not r.endswith("file, and none is picked.")]          # the file is picked, only not read yet

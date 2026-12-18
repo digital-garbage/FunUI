@@ -110,6 +110,7 @@ export function projectRows(p, slots, api, app = {}) {
   const fps = pick("frame_rate")[0] || num(p, "FPS", "frame_rate", 25);
   const size = controls.filter((x) => x !== frames && x !== fps);
   const per = (open.num_frames_per_scene || 97) / (open.frame_rate || 25);
+  const negative = (slots || []).some((s) => (s.roles || []).some((r) => r.at === "project.negative"));
   const timed = offersLength(slots);               // a pipeline that holds a picture for a fixed time takes no length or rate
   return [
     group("Project", c.field.default({ label: "Project name", control: c.input.md({ label: "Project name", value: open.name || "", onCommit: (v) => p.rename(v) }) })),
@@ -122,10 +123,10 @@ export function projectRows(p, slots, api, app = {}) {
       ...custom(p, open)], size.length ? size.map((x) => x.now).join(" × ") : `${frames.now ?? ""}`, true),
     ...frameCarry(app),
     fold("project-prompt", "Prompt", [c.field.default({ label: "Prefix", hint: "Put in front of every scene's prompt.", control: c.textarea.md({ label: "Prefix", value: p.anchor, rows: 2, onInput: (v) => p.setAnchor(v) }) }),
-      c.field.default({ label: "Negative prompt", hint: "What to steer away from. A model that ignores negative prompts (MiniMax H3) uses it only with Shadow negative or Negative erase on.", control: c.textarea.md({ label: "Negative prompt", value: p.negative, rows: 2, onInput: (v) => p.setNegative(v) }) }),
+      negative ? c.field.default({ label: "Negative prompt", hint: "What to steer away from.", control: c.textarea.md({ label: "Negative prompt", value: p.negative, rows: 2, onInput: (v) => p.setNegative(v) }) }) : null,
       c.toggle.default({ label: "Postfix", hint: "Appended to every scene (a style or quality tag, say).", checked: open.postfix_enabled !== false, onChange: (v) => p.setField("postfix_enabled", v) }),
       c.toggle.default({ label: "Number shots", hint: "Write sh on its own between shots, such as \"MPOV sh WALKIN sh GREET\": each sh becomes the next [Shot 1], [Shot 2] and so on when the prompt is sent.", checked: (((p.project || {}).editor_settings || {}).shot_numbers === true), onChange: (v) => p.setPref && p.setPref("shot_numbers", v) }),
-      c.textarea.md({ label: "Postfix", value: p.postfix, rows: 2, disabled: open.postfix_enabled === false, onInput: (v) => p.setPostfix(v) })], [p.anchor, p.negative, p.postfix].filter(Boolean).length ? "set" : "empty", true),
+      c.textarea.md({ label: "Postfix", value: p.postfix, rows: 2, disabled: open.postfix_enabled === false, onInput: (v) => p.setPostfix(v) })], [p.anchor, negative && p.negative, p.postfix].filter(Boolean).length ? "set" : "empty", true),
     fold("project-export", "Final render size", [c.field.default({ label: "Final render size", hint: "The size of the exported video: the first clip's, the project's, or any rendered clip's own.", control: c.select.md({ label: "Final render size", options: sizes(open), value: open.export_size_from || "",
       onChange: (v) => p.setField("export_size_from", v) }) })]),
     ...projectVideoInput(p),

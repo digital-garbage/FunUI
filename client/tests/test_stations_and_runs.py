@@ -5,6 +5,8 @@ import types
 import threading
 import time
 
+import pytest
+
 from client import runs as runs_mod
 from client import catalog, stations
 
@@ -230,7 +232,7 @@ def test_ready_to_generate_asks_the_backend_not_comfyui():
     class Conn:
         base = "http://x"
         def capabilities(self, timeout=None):
-            return dict(CAPS, modules_unavailable={"framegen": "nvidia-vfx is not installed"})
+            return dict(CAPS, modules_unavailable={"framegen": "nvidia-vfx is not installed", "attention_bandit": "unavailable"})
         def _json(self, method, path, *a, **k):
             return {"gpus": [{"name": "RTX 6000"}], "disk": {"free_gb": 100}}
     class S:
@@ -254,6 +256,7 @@ def test_ready_to_generate_asks_the_backend_not_comfyui():
     rows = asyncio.run(go(pathlib.Path(tempfile.mkdtemp())))
     text = " | ".join(r["text"] for r in rows)
     assert "RTX 6000" in text and "framegen" in text and "model files found" in text
+    assert "attention_bandit" not in text
 
 
 def test_old_saved_groups_never_win_over_the_four_groups():
@@ -433,22 +436,42 @@ def test_a_feature_switched_on_here_but_missing_on_the_backend_stops_the_run_and
         assert stations.plan(slots, caps)["queueable"]                  # switched off: nothing is missing
 
 
-def test_sla_runs_after_every_module_that_changes_what_attention_sees():
-    """SLA's sparse kernel answers by itself, so a module placed after it would never be called (the explorer logged 'applied to 0')."""
-    import json
+@pytest.mark.parametrize("modifiers_visible", [False, True])
+def test_sla_with_saved_attention_modifiers(monkeypatch, modifiers_visible):
+    hidden = stations.HIDDEN_MODIFIERS
+    if modifiers_visible:
+        monkeypatch.setattr(stations, "HIDDEN_MODIFIERS", frozenset())
     h3 = [{"name": n, "kind": k, "sha256": c * 64} for n, k, c in (("dit", "denoiser", "b"), ("te", "text_encoder", "c"), ("vv", "vae", "d"), ("av", "vae", "e"))]
     fams = {**CAPS["families"], "h3": {**CAPS["families"]["h3"], "traits": ["video_stream", "audio_stream", "stages", "shot_prompts", "block_rows", "negative_prompt", "references"]}}
     caps = dict(CAPS, families=fams, models=CAPS["models"] + h3)
     slots = stations.slots_for("h3", caps)
     attention = [m for m, d in catalog.module_decls().items() if "attention" in d["hooks"] and m != "sla"]
     tree = {m: {"enabled": True} for m in attention if "enabled" in catalog.module_decls()[m]["settings"]}
+    tree["reins"] = {"enabled": True, "strength": 0.02}
     next(s for s in slots if s.get("hidden"))["inputs"]["settings"] = json.dumps(tree)
-    slots, _ = stations.apply_inputs(slots, {"prompt": {"text": "a"}, "module.sla": {"enabled": True}})
+    slots, _ = stations.apply_inputs(slots, {"prompt": {"text": "a", "negative": "blur"}, "module.sla": {"enabled": True}})
     answer = stations.plan(slots, caps)
     assert answer["queueable"], answer["incomplete"]
     order = [p["module"] for p in answer["prompt"]["plan"]]
-    assert "sla" in order and "attention_bandit" in order
-    assert all(order.index(m) < order.index("sla") for m in attention if m in order), order
+    assert "sla" in order
+    if modifiers_visible:
+        # SLA answers attention itself, so modifiers must run before it.
+        assert "attention_bandit" in order
+        assert all(order.index(m) < order.index("sla") for m in attention if m in order), order
+    else:
+        assert hidden.isdisjoint(order)
+        assert stations.tree_of(answer["slots"]) == tree
+        assert next(s for s in slots if s["id"] == "prompt")["inputs"]["negative"] == "blur"
+        assert not answer["prompt"]["inputs"].get("negative")
+        manifest = stations.ui_manifest(caps)
+        visible = {m["id"] for m in manifest["modules"]}
+        assert hidden.isdisjoint(visible)
+        assert hidden.isdisjoint(manifest["control"])
+        assert hidden <= set(manifest["installed"])
+        assert {"sla", "codec_pruning", "few_step", "conditioning_prompt_enhancer", "conditioning_shot_camera"} <= visible
+        assert not any(r["at"] == "project.negative" for s in slots for r in s.get("roles", []))
+        sd15 = stations.slots_for("sd15", caps)
+        assert any(r["at"] == "project.negative" for s in sd15 for r in s.get("roles", []))
 
 
 def test_a_file_the_backend_knows_belongs_to_another_model_is_not_this_models():
@@ -1100,6 +1123,6 @@ def test_h3_unavailable_controls_follow_real_compiler_requirements_even_offline(
     for caps in ({}, {"families": families}):
         cards = {m["id"]: m for m in stations.ui_manifest(caps)["modules"]}
         hidden = {i for i, m in cards.items() if "h3" in m.get("unavailable_for", [])}
-        assert hidden == {"sharpen", "block_repeat", "q_steer", "phrase_probe", "shadow_negative"}
-        assert not (hidden & {"reins", "sharpness", "attention_bandit", "echoshift"})
+        assert hidden == {"sharpen", "block_repeat"}
+        assert {"sharpness", "echoshift"} <= cards.keys()
         assert "sd15" not in cards["sharpen"]["unavailable_for"]

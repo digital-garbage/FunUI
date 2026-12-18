@@ -64,9 +64,10 @@ def test_every_block_is_recorded_and_ratings_give_a_direction_that_pushes_the_na
 
 
 @pytest.mark.parametrize("pinned_steppe", [False, True])
-def test_h3_plan_learns_from_rated_runs_and_changes_a_repeat_seed(pinned_steppe):
+def test_h3_plan_learns_from_rated_runs_and_changes_a_repeat_seed(pinned_steppe, monkeypatch):
     from engine.modules.two_stage.server import Stages
 
+    monkeypatch.setattr(stations, "HIDDEN_MODIFIERS", stations.HIDDEN_MODIFIERS - {"reins"})
     installed = feature_modules()
     caps = {"backend_version": "6.0.0", "families": {"h3": model_families()["h3"][0].to_public()},
             "modules": sorted(installed), "models": [{"name": n, "kind": k, "sha256": c * 64} for n, k, c in
