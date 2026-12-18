@@ -312,6 +312,22 @@ def register(routes, prefix=None):
             return web.json_response({"problems": problems}, status=400)
         return web.json_response({"media": saved, "problems": problems})
 
+    @routes.post(P + "/api/media/extract-audio")
+    async def _media_extract_audio(req):
+        from .video_pipe import ClipError
+        from subprocess import TimeoutExpired
+
+        try:
+            source = await req.json()
+            if not isinstance(source, dict):
+                raise ValueError("Choose a video to separate its audio.")
+            item = await asyncio.to_thread(media.extract_audio, source)
+        except (ValueError, OSError, ClipError) as exc:
+            return web.json_response({"detail": str(exc)}, status=400)
+        except TimeoutExpired:
+            return web.json_response({"detail": "Extracting audio timed out."}, status=400)
+        return web.json_response({"media": item})
+
     @routes.get(P + "/api/media/{mid}/file")
     async def _media_file(req):
         path = media.path_for(req.match_info["mid"])

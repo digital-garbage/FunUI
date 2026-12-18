@@ -13,8 +13,17 @@ export const hasEmbeddedAudio = (sc, p) => {
   return Boolean(((p.scene_renders || {})[sc.id] || {}).media);
 };
 
+/** Resolve a clip's current source and save its audio before any timeline edit. */
+export async function prepareAudio(p, sceneId, api) {
+  const sc = p.scenes.find((s) => s.id === sceneId);
+  if (!hasEmbeddedAudio(sc, p)) return null;
+  const source = isVideoClip(sc) ? { media_id: sc.source.media_ref } : p.scene_renders[sceneId].media;
+  const { media } = await api.extractAudio(source);
+  return { mediaId: media?.id || null, source };
+}
+
 /** Pull a clip's sound onto its own lane. -> the lane, or false (nothing to pull, or already pulled). */
-export function separate(p, sceneId) {
+export function separate(p, sceneId, prepared) {
   const at = (p.scenes || []).findIndex((s) => s.id === sceneId), sc = p.scenes[at];
   if (!hasEmbeddedAudio(sc, p) || trackFor(p, sceneId)) return false;
   const seg = segments(p).find((s) => s.kind === "scene" && s.id === sceneId);
@@ -22,13 +31,41 @@ export function separate(p, sceneId) {
   const dur = seg.dur;
   const render = (p.scene_renders || {})[sceneId];
   const video = isVideoClip(sc);
+  const source = video ? { media_id: sc.source.media_ref } : render.media;
+  if (prepared && (!prepared.mediaId || JSON.stringify(source) !== JSON.stringify(prepared.source))) return false;
   const inSec = video ? sc.source_in || 0 : (render.inSec || 0) + (sc.source_in || 0);
   const lane = { id: newId(), kind: "detached", start_sec: seg.start, source_in_sec: inSec, source_dur: dur, source_end_sec: inSec + dur,
-    pinned_media: video ? null : JSON.parse(JSON.stringify(render.media)), pinned_bin_ref: video ? sc.source.media_ref : null,
+    pinned_media: prepared || video ? null : JSON.parse(JSON.stringify(render.media)),
+    pinned_bin_ref: prepared?.mediaId || (video ? sc.source.media_ref : null),
     volume: sc.audio_volume != null ? sc.audio_volume : 1, label: `${video ? "V" : "S"}${at + 1} audio` };
   p.audio_tracks = [...(p.audio_tracks || []), lane];
   sc.audio_volume = 0;
   return lane;
+}
+
+/** Convert an older linked track once its source and timeline position can be recovered. */
+export function detachLegacyAudio(p) {
+  const tracks = p.audio_tracks || [];
+  if (!tracks.some(t => t.kind === "separated")) return false;
+  const byId = new Map(segments(p).filter(seg => seg.kind === "scene").map(seg => [seg.id, seg]));
+  let changed = false;
+  p.audio_tracks = tracks.map(track => {
+    if (track.kind !== "separated") return track;
+    const seg = byId.get(track.scene_id), sc = seg?.scene, render = (p.scene_renders || {})[track.scene_id];
+    const pin = track.pinned_media || render?.media;
+    const bin = track.pinned_bin_ref || (sc && isVideoClip(sc) ? sc.source.media_ref : null);
+    const start = track.start_sec ?? (seg && Math.max(0, seg.start + (track.offset_sec || 0)));
+    const duration = track.pinned_dur ?? track.source_dur ?? seg?.dur;
+    if ((!pin && !bin) || start == null || !(duration > 0)) return track;
+    const inSec = track.pinned_in_sec ?? track.source_in_sec ?? ((render?.inSec || 0) + (sc?.source_in || 0));
+    const next = { ...track, kind: "detached", start_sec: start, pinned_media: bin ? null : pin, pinned_bin_ref: bin,
+      source_in_sec: inSec, source_dur: duration, source_end_sec: inSec + Math.max(duration, track.full_dur || 0) };
+    for (const key of ["scene_id", "pinned_in_sec", "pinned_dur", "full_dur", "user_dur", "offset_sec"]) delete next[key];
+    if (sc) { sc.audio_separated = false; sc.audio_volume = 0; }
+    changed = true;
+    return next;
+  });
+  return changed;
 }
 
 /** Remove a track. Removing separated audio leaves its video silent. */
@@ -38,15 +75,6 @@ export function removeTrack(p, id) {
   const sc = t.kind === "separated" && (p.scenes || []).find((s) => s.id === t.scene_id);
   if (sc) { sc.audio_separated = false; sc.audio_volume = 0; }
   p.audio_tracks = p.audio_tracks.filter((x) => x.id !== id);
-  return true;
-}
-
-/** Remove the selected audio lane. Original audio and separated tracks have distinct selections. */
-export function removeSelectedAudio(p, id) {
-  if (id.startsWith("t:")) return removeTrack(p, id.slice(2));
-  const clip = p.scenes.find((s) => s.id === id.slice(2));
-  if (!clip || clip.audio_volume === 0) return false;
-  clip.audio_volume = 0;
   return true;
 }
 
@@ -120,7 +148,9 @@ export function splitTrack(p, id, atSec) {
   if (!t || t.kind === "separated" || t.source_dur == null) return false;
   const start = t.start_sec || 0, cut = atSec - start;
   if (!(cut > 0.05 && cut < t.source_dur - 0.05)) return false;
-  const tail = { ...t, id: newId(), start_sec: atSec, source_in_sec: (t.source_in_sec || 0) + cut, source_dur: t.source_dur - cut };
+  const laneId = t.lane_id || t.id;
+  const tail = { ...t, id: newId(), lane_id: laneId, start_sec: atSec, source_in_sec: (t.source_in_sec || 0) + cut, source_dur: t.source_dur - cut };
+  t.lane_id = laneId;
   t.source_dur = cut;
   p.audio_tracks = [...p.audio_tracks, tail];
   return tail;

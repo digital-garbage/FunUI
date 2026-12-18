@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { splitAtSelection } from "./index.js";
+import { tracksLanes } from "../audio/tracks.js";
 
 const grid = { step: 1, base: 1 };
 const project = () => ({ num_frames_per_scene: 100, frame_rate: 25,
@@ -30,11 +31,13 @@ test("Split leaves the other tracks alone when audio, video, or an overlay is se
   }
 });
 
-test("splitting selected Original audio pulls it off the video and splits only the sound", () => {
+test("embedded sound stays on its video and the independent audio lanes are numbered", () => {
   const p = project();
-  assert.equal(splitAtSelection(p, 2, { audio: "a:v", ids: [], grid }), true);
-  assert.equal(p.scenes.length, 1);
-  assert.equal(p.scenes[0].audio_volume, 0);
-  assert.deepEqual(p.audio_tracks.slice(1).map(t => [t.kind, t.start_sec, t.source_in_sec, t.source_dur]),
-    [["detached", 0, 0, 2], ["detached", 2, 2, 2]]);
+  assert.equal(splitAtSelection(p, 2, { ids: ["v"], grid }), true);
+  assert.equal(p.scenes.length, 2);
+  assert.deepEqual(p.scenes.map(s => s.audio_volume), [undefined, undefined]);
+  assert.equal(p.audio_tracks.length, 1);
+  assert.equal(tracksLanes(p)[0].label, "Audio 1");
+  splitAtSelection(p, 2, { audio: "t:a", ids: [], grid });
+  assert.deepEqual(tracksLanes(p).map(lane => [lane.label, lane.clips.length]), [["Audio 1", 2]]);
 });

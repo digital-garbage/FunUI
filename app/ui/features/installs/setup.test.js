@@ -121,3 +121,22 @@ test("a backend predating Veda still offers its selected update", async () => {
     assert.equal(updates, 1);
   } finally { stop(); }
 });
+
+
+test("the checklist reports when the backend restart never confirms the update", async () => {
+  const app = {
+    api: {
+      backend: async () => ({ phase: "connected" }), addons: async () => [], gitBackend: async () => ({ behind: true }),
+      gitBackendSwitch: async () => ({ restarting: true, confirmed: false, say: "Restart not confirmed" }),
+      vedaState: async () => ({ models: [] }), health: async () => ({ maintenance: { phase: "idle" } }),
+    },
+    pipeline: { ensureLoaded: async () => {}, currentValues: () => ({}) }, project: { pref: () => [] }, installs: {},
+  };
+  const stop = backendSetupNotice(app);
+  try {
+    await tick(); click("Check backend…"); await tick(); click("Apply selected"); await tick();
+    click("Update and restart"); await tick();
+    assert.match(document.body.textContent, /Restart not confirmed/);
+    assert.doesNotMatch(document.body.textContent, /Backend updated/);
+  } finally { stop(); }
+});

@@ -13,26 +13,57 @@ const TABS = [{ value: "story", label: "Global prompt" }, { value: "shortcuts", 
 // The box follows the scenes; typing in it rewrites them (after a short pause, or when focus leaves).
 export const story = (app, own) => {
   const p = app.project;
-  let shown = null, marker = "qcut", words = ["qcut"], timer = 0, typedFor = null, asked = 0, inFlight = Promise.resolve();
-  const box = c.textarea.md({ label: "Global prompt", rows: 14, fill: true, value: p.project ? joinStory(p.project, marker) : "", onInput: (v) => { clearTimeout(timer); typedFor = p.project && p.project.id; timer = setTimeout(() => { timer = 0; apply(v); }, 700); }, onCommit: (v) => { clearTimeout(timer); timer = 0; apply(v); } });
-  const area = box.node, warn = c.hint.default({ text: "" });
+  let shown = null, words = null, timer = 0, typedFor = null, asked = 0, inFlight = Promise.resolve(), closed = false;
+  const box = c.textarea.md({ label: "Global prompt", rows: 14, fill: true, disabled: true, onInput: (v) => { if (!words) return; clearTimeout(timer); typedFor = p.project && p.project.id; timer = setTimeout(() => { timer = 0; apply(v); }, 700); }, onCommit: (v) => { clearTimeout(timer); timer = 0; apply(v); } });
+  const area = box.node, warn = c.hint.default({ text: "Loading cut words…" });
+  const retry = c.button.sm({ label: "Retry loading cut words", tone: "ghost", onClick: () => loadWords() });
+  retry.node.hidden = true;
+  const shortcut = c.button.sm({ label: "+ Add shortcut", tone: "ghost", disabled: true, title: "Insert a shortcut trigger: browse the library", onClick: async () => {
+    const trigger = await pickShortcut(app);
+    if (!trigger || closed) return;
+    area.focus(); area.setRangeText(`${area.selectionStart && !/\s$/.test(area.value.slice(0, area.selectionStart)) ? " " : ""}${trigger} `, area.selectionStart, area.selectionEnd, "end");
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+  } });
   // Text typed in one project is never split into another one that was opened (by keyboard, with no blur) before the pause ran out.
   function apply(text) { if (typedFor && p.project && p.project.id !== typedFor) { typedFor = null; sync(); return inFlight; } typedFor = null; return (inFlight = split(text)); }
   async function split(text) {
-    if (!p.project) return;
+    if (!p.project || !words) return;
+    if (!words.length) {
+      p.edit((pr) => applyUnsplitStory(pr, text));
+      shown = shownStory(p.project);
+      return;
+    }
     const mine = ++asked, pid = p.project.id;
     try {
       const { scenes } = await app.api.storySplit(text);
       if (mine !== asked || !p.project || p.project.id !== pid) return;     // typed more meanwhile, or another project opened: not for this one
-      p.edit((pr) => words.length ? applyStory(pr, scenes, shown) : applyUnsplitStory(pr, text));
+      p.edit((pr) => applyStory(pr, scenes, shown));
       if (p.project) shown = shownStory(p.project);
     } catch (err) { c.toast.warn({ text: `Could not split the global prompt: ${err.message}` }); }
   }
-  app.api.storyMarkers().then((r) => { words = r.markers || words; marker = words[0] || ""; sync(); }).catch(() => {});
+  async function loadWords() {
+    retry.node.hidden = true;
+    warn.setText("Loading cut words…");
+    try {
+      const { markers } = await app.api.storyMarkers();
+      if (closed) return;
+      if (!Array.isArray(markers)) throw new Error("The server did not return the cut words.");
+      words = markers;
+      area.disabled = false;
+      shortcut.setDisabled(false);
+      sync();
+    } catch (err) {
+      if (closed) return;
+      warn.setText(`Could not load cut words: ${err.message}`);
+      retry.node.hidden = false;
+    }
+  }
+  loadWords();
   function sync() {
+    if (!words) return;
     warn.setText(p.project && clash(p.project, words) ? `A scene's own text contains a cut word (${words.join(", ")}), so the global prompt shows it as two scenes. Remove the word from that scene.` : "");
     if (!p.project || app.dom.focusOn(area) || timer) return;           // never rewrite the box while it is being typed in
-    const next = joinStory(p.project, marker);
+    const next = joinStory(p.project, words[0] || "");
     if (area.value !== next) box.setValue(next);
     shown = shownStory(p.project);
   }
@@ -40,16 +71,11 @@ export const story = (app, own) => {
   // Generate runs what the box shows: text still waiting for its pause, or still being split, lands first.
   const flush = async () => { if (timer) { clearTimeout(timer); timer = 0; apply(area.value); } await inFlight; };
   app.beforeRun.push(flush);
-  own(() => { flush().finally(() => app.beforeRun.splice(app.beforeRun.indexOf(flush) >>> 0, 1)); });     // closed mid-edit: still waited for
+  own(() => { closed = true; flush().finally(() => app.beforeRun.splice(app.beforeRun.indexOf(flush) >>> 0, 1)); });     // closed mid-edit: still waited for
   sync();
   return c.region.stack({ gap: "sm", fill: true, children: [
-    c.toolbar.default({ items: [c.label.section({ text: "Global prompt" })], trailing: [c.button.sm({ label: "+ Add shortcut", tone: "ghost", title: "Insert a shortcut trigger: browse the library", onClick: async () => {
-      const trigger = await pickShortcut(app);
-      if (!trigger) return;
-      area.focus(); area.setRangeText(`${area.selectionStart && !/\s$/.test(area.value.slice(0, area.selectionStart)) ? " " : ""}${trigger} `, area.selectionStart, area.selectionEnd, "end");
-      area.dispatchEvent(new Event("input", { bubbles: true }));
-    } })] }),
-    box, warn,
+    c.toolbar.default({ items: [c.label.section({ text: "Global prompt" })], trailing: [shortcut] }),
+    box, warn, retry,
     c.collapsible.default({ label: "+ Variables", body: variablesPanel(app, own) }),
   ] });
 };

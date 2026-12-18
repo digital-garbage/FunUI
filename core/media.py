@@ -257,6 +257,44 @@ def save_upload(orig_name: str, data: bytes, limit=..., mid: str | None = None) 
     return entry
 
 
+def extract_audio(source: dict) -> dict | None:
+    """Keep a video's sound in the media bin, independent of the video file's lifetime."""
+    import hashlib
+    import subprocess
+    import tempfile
+    from . import video_pipe
+
+    ref = source.get("media_id")
+    if ref:
+        path = path_for(ref)
+    else:
+        found = video_pipe.comfy_path(source.get("filename"), source.get("subfolder"), source.get("type"))
+        path = Path(found) if found else None
+    if path is None or path.suffix.lower() not in _VIDEO_EXT or not path.is_file():
+        raise ValueError("The source video is missing or could not be opened.")
+    stat = path.stat()
+    stamp = f"{path.resolve()}:{stat.st_size}:{stat.st_mtime_ns}"
+    mid = hashlib.sha256(stamp.encode()).hexdigest()[:12]
+    if existing := get(mid):
+        if path_for(mid):
+            return existing
+    if not video_pipe.probe(str(path))[3]:
+        return None
+    with tempfile.TemporaryDirectory(prefix="funui-audio-") as temp:
+        target = Path(temp) / "audio.m4a"
+        result = subprocess.run([video_pipe.ffmpeg(), "-nostdin", "-v", "error", "-i", str(path), "-map", "0:a:0",
+                                 "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", str(target)],
+                                capture_output=True, timeout=300)
+        if result.returncode or not target.is_file():
+            raise ValueError("The sound could not be extracted from this video.")
+        data = target.read_bytes()
+    with _LOCK:
+        if existing := get(mid):
+            if path_for(mid):
+                return existing
+        return save_upload(f"{path.stem[:MAX_NAME - 10]} audio.m4a", data, limit=None, mid=mid)
+
+
 def save_scratch(orig_name: str, data: bytes, folder) -> dict:
     """A picture, video or sound the app made for one run (a carried last frame, the end of the clip before): written into `folder`
     (ComfyUI's temp folder), answerable by id like any media but never listed in the bin. It goes when the folder is cleared;

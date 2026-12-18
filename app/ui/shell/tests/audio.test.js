@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hasEmbeddedAudio, moveLane, removeTrack, splitTrack, trimLane, separate, syncSeparated } from "../audio.js";
+import { detachLegacyAudio, hasEmbeddedAudio, moveLane, removeTrack, splitTrack, trimLane, separate, syncSeparated } from "../audio.js";
 
 import { removeScene, slip, split, trimLeft } from "../edits.js";
 import { totalSeconds } from "../scenes.js";
@@ -88,4 +88,15 @@ test("splitTrack cuts a file lane in two where the playhead is; separated lanes 
   const tail = splitTrack(p, "f", 3);
   assert.deepEqual([p.audio_tracks[0].source_dur, tail.start_sec, tail.source_in_sec, tail.source_dur, tail.volume], [2, 3, 4, 2, 0.5]);
   assert.equal(splitTrack(p, "s", 1), false);
+});
+
+
+test("legacy audio with no saved source recovers the clip file without following its future edits", () => {
+  const p = proj();
+  p.scenes[1].audio_separated = true;
+  p.audio_tracks = [{ id: "legacy", kind: "separated", scene_id: "b", offset_sec: 0.25 }];
+  assert.equal(detachLegacyAudio(p), true);
+  removeScene(p, "b");
+  const [track] = p.audio_tracks;
+  assert.deepEqual([track.kind, track.pinned_media, track.start_sec, track.source_in_sec], ["detached", media, 2.25, 1]);
 });

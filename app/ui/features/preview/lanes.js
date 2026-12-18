@@ -1,4 +1,5 @@
 // The audio lanes on the monitor: each lane's sound plays while the playhead is inside it and the monitor is playing.
+import { composer as c } from "../../composer/composer.js";
 
 const view = (m) => `/view?filename=${encodeURIComponent(m.filename || "")}&subfolder=${encodeURIComponent(m.subfolder || "")}&type=${encodeURIComponent(m.type || "output")}`;
 const bin = (id) => `/fun/api/media/${encodeURIComponent(id)}/file`;
@@ -18,7 +19,7 @@ export default {
   mount: "preview",
   needs: ["project", "playhead"],
   setup({ app }) {
-    const p = app.project, head = app.playhead, pool = new Map();
+    const p = app.project, head = app.playhead, pool = new Map(), warned = new Set();
     const stopAll = () => pool.forEach((a) => a.pause());
     function tick() {
       const open = p.project, live = new Set();
@@ -28,7 +29,15 @@ export default {
           if (!src) continue;
           live.add(t.id);
           let a = pool.get(t.id);
-          if (!a) { a = new Audio(); a.preload = "auto"; pool.set(t.id, a); }
+          if (!a) {
+            a = new Audio(); a.preload = "auto"; pool.set(t.id, a);
+            a.addEventListener("error", () => {
+              const source = a.dataset.src;
+              if (!source || warned.has(source)) return;
+              warned.add(source);
+              c.toast.warn({ text: `Could not load the source for ${t.label || "this audio track"}.` });
+            });
+          }
           if (a.dataset.src !== src.url) { a.dataset.src = src.url; a.src = src.url; }
           const start = t.start_sec || 0, within = head.at - start, inside = within >= 0 && within < src.dur;
           const vol = Math.max(0, Math.min(1, t.volume != null ? +t.volume : 1));

@@ -5,10 +5,19 @@ import { moveLane, trimLane, removeTrack, splitTrack } from "../../shell/audio.j
 
 const ID = "t:";
 
-export const tracksLane = (p, selected = null, editTrack = null) => (p.audio_tracks || []).length ? {
-  id: "tracks", label: "Audio", kind: "audio", move: true,
-  clips: p.audio_tracks.map((t) => ({ id: ID + t.id, start: t.start_sec || 0, dur: t.pinned_dur ?? t.source_dur ?? 1, title: t.label || "Audio", head: [], actions: editTrack ? [{ label: "Edit", title: "Edit audio track", onClick: () => editTrack(t.id) }] : [], selected: selected === ID + t.id, trim: t.kind === "separated" ? t.pinned_dur != null : t.source_dur != null })),
-} : null;
+export function tracksLanes(p, selected = null, editTrack = null) {
+  const tracks = p.audio_tracks || [];
+  if (!tracks.length) return [{ id: "audio:empty", label: "Audio 1", kind: "audio", clips: [] }];
+  const lanes = new Map();
+  for (const track of tracks) {
+    const id = track.lane_id || track.id;
+    if (!lanes.has(id)) lanes.set(id, { id: `audio:${id}`, label: `Audio ${lanes.size + 1}`, kind: "audio", move: true, clips: [] });
+    lanes.get(id).clips.push({ id: ID + track.id, start: track.start_sec || 0, dur: track.pinned_dur ?? track.source_dur ?? 1,
+      title: track.label || "Audio", head: [], actions: editTrack ? [{ label: "Edit", title: "Edit audio track", onClick: () => editTrack(track.id) }] : [],
+      selected: selected === ID + track.id, trim: track.kind === "separated" ? track.pinned_dur != null : track.source_dur != null });
+  }
+  return [...lanes.values()];
+}
 
 export default {
   id: "audio-tracks",
@@ -37,7 +46,7 @@ export default {
     }
     const entry = {
       owns: (id) => id.startsWith(ID),
-      lanes: (pr) => [tracksLane(pr, app.timelineSelection.audio, open)].filter(Boolean),
+      lanes: (pr) => tracksLanes(pr, app.timelineSelection.audio, open),
       select: (id) => { app.timelineSelection.audio = id; app.say("timeline.audio.select"); },
       activate: (id) => open(id.slice(ID.length)),
       move: (id, d) => edit((pr) => moveLane(pr, id.slice(ID.length), d)),

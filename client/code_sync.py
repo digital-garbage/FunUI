@@ -98,10 +98,10 @@ def switch(conn, local_branch: str, local_commit: str, wait: float = 240.0, poll
     import time
     try:
         code = (conn.health() or {}).get("code") or {}
-    except ServerError:
-        return {"say": "", "restarting": False, "blocked": False}
+    except ServerError as exc:
+        return {"say": f"The backend did not report its running version: {exc}", "restarting": False, "blocked": True}
     if not code or not local_branch:
-        return {"say": "", "restarting": False, "blocked": False}
+        return {"say": "The backend or app did not report its version.", "restarting": False, "blocked": True}
     same_checkout = code.get("branch") == local_branch and code.get("commit") == local_commit
     stale = bool(code.get("running")) and code.get("running") != local_commit
     if same_checkout and not stale:
@@ -129,12 +129,12 @@ def switch(conn, local_branch: str, local_commit: str, wait: float = 240.0, poll
             if now.get("branch") == local_branch and now.get("commit") == now.get("running") == local_commit:
                 say = (f"The backend restarted on {local_branch} {local_commit[:8]}." if same_checkout else
                        f"The backend moved from {code.get('branch') or 'its code'} to {local_branch} and restarted.")
-                return {"say": say, "restarting": True, "blocked": False}
+                return {"say": say, "restarting": True, "blocked": False, "confirmed": True}
         except ServerError:
             pass                                                 # restarting: not answering yet
         time.sleep(poll)
     return {"say": f"The backend has not confirmed that it restarted on {local_branch}. Give it a minute, or restart it from Settings.",
-            "restarting": True, "blocked": False}
+            "restarting": True, "blocked": False, "confirmed": False}
 
 
 def align(conn, local_branch: str, local_commit: str, wait: float = 240.0, poll=1.5) -> str:

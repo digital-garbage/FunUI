@@ -116,7 +116,7 @@ export function backendSetupNotice(app) {
         say("Updating backend…");
         try {
           const result = await app.api.gitBackendSwitch();
-          if (result.blocked) throw new Error(result.say || "The backend could not be updated.");
+          if (result.blocked || result.confirmed === false) throw new Error(result.say || "The backend could not be updated.");
           if (result.restarting) finished.push("Backend updated");
         } catch (err) { failures.push(`Backend update: ${err.message}`); }
         report();

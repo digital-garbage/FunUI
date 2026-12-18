@@ -329,6 +329,15 @@ def render(project, clips: list[dict], real_fps: bool = False) -> dict:
     tracks = _audio_tracks(project, by_scene, files.clip_path, _clip_starts(clips)) if clips or project.audio_tracks else []
     keep = bool(project.keep_original_audio) and not blank
 
+    def image_path(ref):
+        found = media.path_for(ref) if isinstance(ref, str) and media.is_id(ref) else None
+        return str(found) if found else None
+
+    drawn, pictures = overlays.prepare(project.overlay_tracks, project.overlay_lanes, tempdir=tempdir,
+                                       image_path=image_path)
+    if blank and not tracks and not drawn:
+        raise RenderError("Nothing to render: the timeline's audio or overlay source files are missing or have no usable streams.")
+
     cmd = [ffmpeg, "-y"]
     if blank:
         cmd += ["-f", "lavfi", "-i", f"color=c=black:s={cw}x{ch}:r={fps:g}:d={blank_canvas['dur']:.3f}"]
@@ -345,12 +354,6 @@ def render(project, clips: list[dict], real_fps: bool = False) -> dict:
             cmd += ["-ss", f"{t['source_in']:.3f}", "-t", f"{t['source_dur']:.3f}"]
         cmd += ["-i", t["path"]]
 
-    def image_path(ref):
-        found = media.path_for(ref) if isinstance(ref, str) and media.is_id(ref) else None
-        return str(found) if found else None
-
-    drawn, pictures = overlays.prepare(project.overlay_tracks, project.overlay_lanes, tempdir=tempdir,
-                                       image_path=image_path)
     warnings = []
     if len(drawn) < len(project.overlay_tracks):
         warnings.append(f"{len(project.overlay_tracks) - len(drawn)} overlay(s) left out: their picture is gone from the media library.")

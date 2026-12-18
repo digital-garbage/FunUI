@@ -1,6 +1,6 @@
 // v4's editing keys: undo/redo, delete the selected scene, +/- zoom the timeline, space/K/L play and pause, J back a second, S split. Scene keys do nothing in Simple mode, where no timeline shows.
 import * as edits from "../../shell/edits.js";
-import { removeSelectedAudio } from "../../shell/audio.js";
+import { removeTrack } from "../../shell/audio.js";
 import { remove as removeOverlay } from "../../shell/overlays.js";
 import { segments } from "../../shell/scenes.js";
 
@@ -21,7 +21,7 @@ export default {
     const remove = scene(() => {
       const audio = app.timelineSelection.audio;
       if (audio) {
-        p.edit((pr) => removeSelectedAudio(pr, audio));
+        p.edit((pr) => removeTrack(pr, audio.slice(2)));
         app.timelineSelection.audio = null; app.say("timeline.audio.select");
         return;
       }

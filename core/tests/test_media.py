@@ -481,3 +481,27 @@ def test_a_listing_that_fills_in_sizes_keeps_an_upload_that_landed_meanwhile(sto
     media.listing()
     ids = {i["id"] for i in media.listing()}
     assert ids == {first["id"], late["e"]["id"]}
+
+
+def test_separated_sound_survives_deleting_the_generated_source(tmp_path, monkeypatch):
+    import shutil
+    import subprocess
+    from core import config
+
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("ffmpeg and ffprobe needed")
+    generated = tmp_path / "generated"
+    generated.mkdir()
+    source = generated / "clip.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=size=64x64:duration=1",
+                    "-f", "lavfi", "-i", "sine=duration=1", "-shortest", "-c:v", "libx264", "-c:a", "aac", str(source)],
+                   capture_output=True, check=True)
+    monkeypatch.setattr(config, "LOCAL_DIRS", {"temp": generated})
+    monkeypatch.setattr(config, "MEDIA_DIR", tmp_path / "bin")
+    spec = {"type": "temp", "filename": source.name}
+    item = media.extract_audio(spec)
+    assert item["kind"] == "audio"
+    assert media.extract_audio(spec)["id"] == item["id"]
+    source.unlink()
+    assert media.path_for(item["id"]).is_file()
+    assert media.listing()[0]["id"] == item["id"]

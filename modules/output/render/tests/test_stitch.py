@@ -210,6 +210,14 @@ def test_detached_sound_renders_after_deleting_or_shortening_its_video(comfy, ke
 
 
 @needs_ffmpeg
+def test_a_missing_detached_source_cannot_export_silent_blank_video(comfy):
+    proj = projects.Project(audio_tracks=[{"id": "track", "kind": "detached", "start_sec": 1,
+        "pinned_media": {"filename": "gone.mp4", "type": "temp"}, "source_dur": 2}])
+    with pytest.raises(stitch.RenderError, match="source files are missing"):
+        stitch.render(proj, [])
+
+
+@needs_ffmpeg
 def test_export_keeps_the_sound_when_the_first_clip_is_silent(comfy):
     make_clip(comfy.output / "quiet.mp4", 1.0, audio=False)
     make_clip(comfy.output / "loud.mp4", 1.0, audio=True)
