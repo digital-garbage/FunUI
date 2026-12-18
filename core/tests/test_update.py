@@ -369,3 +369,11 @@ def test_a_hung_git_is_a_named_error_on_a_clean_checkout(repo, monkeypatch):
     monkeypatch.setattr(update.subprocess, "run", hung)
     with pytest.raises(update.GitUpdateError, match="did not finish"):
         update.pull("main")
+
+
+def test_update_on_a_branch_that_exists_only_here_is_a_plain_nothing_to_pull(repo, monkeypatch):
+    monkeypatch.setattr(update, "_on_origin", lambda b: False)
+    real = update._run_git
+    monkeypatch.setattr(update, "_run_git", lambda *a, **k: real(*a, **k) if a[:1] != ("fetch",) else __import__("subprocess").CompletedProcess(a, 0, "", ""))
+    answer = update.pull("main")
+    assert answer["updated"] is False and "nothing to pull" in answer["output"]

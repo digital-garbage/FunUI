@@ -677,6 +677,9 @@ def pull(branch: str | None = None, *, install_deps: bool = False) -> dict:
         co = _run_git("checkout", branch)
         if co.returncode != 0:
             raise GitUpdateError((co.stderr or co.stdout or "git checkout failed").strip())
+    if not _on_origin(branch):                       # a branch that exists only here has nothing to pull, and nothing to lose
+        return {"branch": branch, "before": before, "after": _current_commit(), "updated": False, "requirements": None, "realigned": False,
+                "output": f"origin has no {branch} branch, so there is nothing to pull."}
     pull_proc = _run_git("pull", "--ff-only", "origin", branch)
     realigned = False
     if pull_proc.returncode != 0:

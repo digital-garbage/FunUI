@@ -183,7 +183,7 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
       if (!(await ask("Switch the backend's code", `${say || "The backend runs other code than this app."}\n\nSwitch it to this app's branch and commit and restart it? It is down for a minute. If a generation is running there, nothing changes.`))) return;
       const action = async () => {
         const got = await api.gitBackendSwitch();
-        return got.restarting ? { restarting: true, ...got } : { restarting: false, blocked: got.blocked ? got.say : "", ...got };
+        return got.restarting ? { restarting: true, ...got } : { restarting: false, ...got, blocked: got.blocked ? got.say : "" };
       };
       action.dropsConnection = true;
       return run("Switching the backend's code…", action, (r) => r.say || "");

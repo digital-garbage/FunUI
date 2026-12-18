@@ -136,12 +136,15 @@ export function backendSetupNotice(app) {
         if (!await c.modal.dialogue({ title: failures.length ? "Some actions failed" : "Backend update ready",
           message: `${details}Update and restart the backend now?`, confirmLabel: "Update and restart", cancelLabel: "Later" }).result) return;
         say("Updating backend…");
+        let restarted = false;
         try {
           const result = await app.api.gitBackendSwitch();
           if (result.blocked || result.confirmed === false) throw new Error(result.say || "The backend could not be updated.");
-          if (result.restarting) finished.push("Backend updated");
+          if (result.restarting) { finished.push("Backend updated"); restarted = true; }
         } catch (err) { failures.push(`Backend update: ${err.message}`); }
         report();
+        // The backend already ran this app's code, so the update restarted nothing: what was installed still needs the restart to count.
+        if (!restarted && !failures.length && finished.length) { app.installs.setupRunning = false; await app.maintenance.restart(); }
       } else {
         app.installs.setupRunning = false;
         await app.maintenance.restart();

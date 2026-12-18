@@ -1146,3 +1146,9 @@ def test_only_unproven_modifiers_are_hidden():
         assert shown not in stations.HIDDEN_MODIFIERS
     for hidden in ("prompt_markup", "alg", "attention_temperature", "token_merge", "momentum", "velocity_bias", "stas", "dynashift", "run_meter", "attention_bandit"):
         assert hidden in stations.HIDDEN_MODIFIERS
+
+
+def test_a_chosen_weight_format_stays_in_the_plan_while_the_backend_restarts():
+    caps = {"families": {"newmodel": {"weights": ["int8"]}}, "providers": {}}
+    assert stations.declared_weights("newmodel", caps) == {"int8"}
+    assert stations.weight_choices("newmodel", caps) == ["stored"]            # the menu waits for the backend's answer

@@ -144,8 +144,13 @@ def provider_choices(kind: str, caps: dict) -> List[str]:
 def weight_choices(family: str, caps: dict) -> List[str]:
     """The weight formats to pick from: what the backend's card offers, limited to what this model's own loader declares."""
     offered = (caps.get("providers") or {}).get("weights") or ["stored"]
-    own = set(((caps.get("families") or {}).get(family) or {}).get("weights") or ())
+    own = declared_weights(family, caps)
     return [w for w in offered if w == "stored" or w in own]
+
+
+def declared_weights(family: str, caps: dict) -> set:
+    """The formats the model's own loader declares."""
+    return set(((caps.get("families") or {}).get(family) or {}).get("weights") or ())
 
 # Which files may fill a part. A model whose one part is the denoiser ships as one checkpoint file.
 PART_KINDS = {"denoiser": ("denoiser",), "text_encoder": ("text_encoder",),
@@ -608,7 +613,8 @@ def project_of(slots: List[dict], caps: dict) -> dict:
         **({"providers": providers} if providers else {}),
         "model": {"family": family, "mode": "baseline", "files": files,
                   **({"text_precision": g["text_precision"]} if g.get("text_precision") else {}),
-                  **({"weights": m["weights"]} if m.get("weights") in weight_choices(family or "", caps) else {})},
+                  **({"weights": m["weights"]} if m.get("weights") in weight_choices(family or "", caps)
+                                              or (not (caps.get("providers") or {}).get("weights") and m.get("weights") in declared_weights(family or "", caps)) else {})},      # while the backend restarts, a choice it declares is kept
         "prompt": p.get("text") or "",
         "negative": (p.get("negative") or "") if model and _offers_negative_prompt(model) else "",
         "size": {**_shaped(s, slots), "length": s.get("length", 1)},

@@ -7,6 +7,8 @@ def move_code(branch: str, commit: str = "") -> dict:
     before = u._current_commit()
     u._run_git("fetch", "--prune", "origin")          # a branch made since the last fetch is known here too
     if branch != u._current_branch():
+        if u._is_dirty(untracked=False):
+            raise u.GitUpdateError("The server's copy has local changes; it was left as it is.")
         result = u.checkout(branch, pull_after=True, install_deps=True)
     else:
         result = u.pull(branch, install_deps=True)

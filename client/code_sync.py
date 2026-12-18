@@ -169,12 +169,12 @@ def register(table, base: str, backend, runs) -> None:
         async with lock:
             live = runs.queue()
             lost = len(live["running"]) + len(live["pending"])      # an update restarts anyway: these are stopped with it
-            head = await off(u._current_commit)
             try:
+                head = await off(u._current_commit)
                 result = await off(u.serialised, action, **kw) or {}
+                branch, commit = await off(u._current_branch), await off(u._current_commit)
             except u.GitUpdateError as exc:
                 return web.json_response({"detail": str(exc)}, status=400)
-            branch, commit = await off(u._current_branch), await off(u._current_commit)
             moved = commit != head                      # a switch pulls after the checkout, so its own "before" is not HEAD's
             if moved:
                 result.update(before=head, after=commit, updated=True)
@@ -187,13 +187,19 @@ def register(table, base: str, backend, runs) -> None:
     @table.get(base + "/api/git/backend")
     async def _backend(_req):
         """Whether the connected backend lags this app's code (Settings ▸ Updates says so beside its own status)."""
-        branch, commit = await off(u._current_branch), await off(u._current_commit)
+        try:
+            branch, commit = await off(u._current_branch), await off(u._current_commit)
+        except u.GitUpdateError:                         # no git here: nothing to compare the backend with
+            return web.json_response({"behind": False, "say": ""})
         return web.json_response(await off(lag, backend, branch, commit))
 
     @table.post(base + "/api/git/backend/switch")
     async def _switch(_req):
         """The person said yes to moving the connected backend to this app's branch and commit: it restarts there once. Never automatic."""
-        branch, commit = await off(u._current_branch), await off(u._current_commit)
+        try:
+            branch, commit = await off(u._current_branch), await off(u._current_commit)
+        except u.GitUpdateError as exc:
+            return web.json_response({"restarting": False, "blocked": True, "say": str(exc)})
         session = backend.session
         if session is None or session.conn is None:
             return web.json_response({"restarting": False, "blocked": True, "say": "No backend is connected."})

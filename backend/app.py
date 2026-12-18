@@ -201,10 +201,17 @@ class Server:
             "modules_unavailable": dict(sorted(UNAVAILABLE.items())),
             "providers": {"attention": [name for name in attention.available(self.runner.device)
                                          if self.attention_installs.get(f"attention_{name}", {}).get("state") not in ("failed", "restart_required")], "engine": ["native"], "precision": ["bf16", "fp16", "fp32"],
-                          "weights": ["stored", "int8", "fp8", "mxfp8", "fp8_fast", "fp8_rot", "fp8_rot_fp4", "int8_fp4"]},
+                          "weights": self._weight_formats()},
             "models": self._models_now(),
             "training": {f: {"title": m["title"], "step": m["step"], "algorithms": m["algorithms"]} for f, m in self.trainer.info()["families"].items()},
         })
+
+    def _weight_formats(self) -> list:
+        """"stored" and every weight format a loaded model family declares (the order of the declarations), so a new family's formats need no edit here."""
+        out = ["stored"]
+        for decl, _pkg in self.runner.families.values():
+            out += [w for w in decl.weights if w not in out]
+        return out
 
     def _models_now(self) -> list:
         """The model files as the folders hold them now (a file put there after the start is listed, and hashed in the background)."""

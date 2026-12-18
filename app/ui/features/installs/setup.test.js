@@ -203,3 +203,24 @@ test("one failed add-on list read while installing is asked again, not reported 
   assert.doesNotMatch(document.body.textContent, /Installation did not finish|busy/);
   stop();
 });
+
+test("an update that finds the backend already on this code still restarts it for what was installed", async () => {
+  let addon = "available", restarts = 0;
+  const app = {
+    api: {
+      backend: async () => ({ phase: "connected" }), addons: async () => [{ id: "camera", title: "Camera", state: addon }],
+      setAddon: async () => { addon = "restart_required"; }, gitBackend: async () => ({ behind: true, say: "Other version" }),
+      gitBackendSwitch: async () => ({ restarting: false, blocked: false, say: "" }),
+      vedaState: async () => ({ models: [] }), health: async () => ({ maintenance: { phase: "idle" } }),
+    },
+    pipeline: { ensureLoaded: async () => {}, currentValues: () => ({}) },
+    project: { pref: () => ["camera"] }, dom: { openTab: () => {} }, installs: {}, maintenance: { restart: async () => { restarts++; } },
+  };
+  const stop = backendSetupNotice(app);
+  await tick(); click("Check backend…"); await tick(); click("Apply selected"); await new Promise((r) => setTimeout(r, 300));
+  for (let i = 0; i < 40 && ![...document.querySelectorAll("button")].some((b) => b.textContent.includes("Update and restart")); i++) await new Promise((r) => setTimeout(r, 100));
+  click("Update and restart");
+  for (let i = 0; i < 40 && !restarts; i++) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(restarts, 1);
+  stop();
+});

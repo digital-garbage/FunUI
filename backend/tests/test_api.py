@@ -798,11 +798,16 @@ def test_a_restarted_backend_can_take_the_port_while_the_old_connections_linger(
 
 
 def test_every_weight_format_is_offered_on_any_card(tmp_path):
-    """A card without the fast kernels still gets the format (on the plain path, with a note), never a refusal."""
+    """A card without the fast kernels still gets the format (on the plain path, with a note), never a refusal. The list is what the model families declare."""
+    from backend.runner import model_families
     server = make(tmp_path)
+    server.runner.families = model_families()
 
     async def body(client):
         caps = await (await client.get("/api/capabilities")).json()
         return caps["providers"]["weights"]
 
-    assert {"mxfp8", "fp8_fast", "fp8_rot", "fp8_rot_fp4", "int8_fp4"} <= set(run(server, body))
+    offered = run(server, body)
+    assert offered[0] == "stored"
+    assert {"mxfp8", "fp8_fast", "fp8_rot", "fp8_rot_fp4", "int8_fp4"} <= set(offered)
+    assert set(offered) == {"stored"} | {w for decl, _p in server.runner.families.values() for w in decl.weights}

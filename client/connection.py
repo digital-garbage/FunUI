@@ -144,6 +144,8 @@ class Connection:
             raise ServerError(0, f"The connection broke during the answer ({type(exc).__name__}).") from None
         except urllib.error.URLError as exc:
             raise ServerError(0, f"The server cannot be reached: {exc.reason}.") from None
+        except OSError as exc:                            # a read that timed out or a socket that broke is not a URLError
+            raise ServerError(0, f"The server did not answer in time ({type(exc).__name__}).") from None
 
     def _json(self, method: str, path: str, payload=None, ok=(200, 201), timeout: float = TIMEOUT):
         body = None if payload is None else json.dumps(payload).encode("utf-8")
