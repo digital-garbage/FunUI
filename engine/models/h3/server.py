@@ -818,6 +818,8 @@ def _place_lora_weights(ctx, key, name, state):
     hooks = ctx.hooks
     try:
         if not hooks.merges:
+            if state.get("layers") and name in ctx.memory.parts and not ctx.memory.parts[name].users:
+                ctx.memory.release(name)             # a part still carrying the last job's merged weights is sent home, so the restored ones are what it keeps
             hooks.merge_restore(state)
             return
         part = ctx.memory.parts[name]

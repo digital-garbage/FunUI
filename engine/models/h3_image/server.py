@@ -253,6 +253,7 @@ def run(manifest, ctx) -> dict:
             raise FloatingPointError(f"The denoiser returned NaN or infinity at step {i + 1}.")
         ctx.progress(i + 1, steps)
 
+    hooks.merge_in(ctx.device, False)             # this model does not fold LoRA into its weights: what a module asked to merge rides beside the layer instead
     _say(ctx, f"sampling {steps} steps at {width}x{height}")
     working = WORKING_BASE + (height // 32) * (width // 32) * WORKING_PER_TOKEN
     with ctx.memory.use(names["h3i.dit"], working_bytes=working):
