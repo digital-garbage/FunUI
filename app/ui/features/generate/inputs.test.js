@@ -86,8 +86,8 @@ test("a fixed seed (seed: null) sends no seed: the seed node's own number runs",
   assert.equal((inputs.n || {}).seed, undefined);
 });
 
-test("the shot camera node is told which project this is, whatever roles the saved pipeline carries", async () => {
-  const slots = [{ id: "shot_camera", node: "FunUIShotCamera", roles: [] }];
+test("the shot camera is told which project this is, whatever roles the saved pipeline carries", async () => {
+  const slots = [{ id: "shot_camera", module: "shot_camera", roles: [] }];
   const { inputs } = await buildInputs({ project: { id: "proj1", scenes: [], video: {} }, scene: { id: "s", text: "x", references: [] }, slots, expand: async ({ text }) => ({ text }) });
   assert.equal(inputs.shot_camera.project, "proj1");
 });

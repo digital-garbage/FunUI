@@ -56,6 +56,8 @@ SETTINGS = {
                             "when": {"detail_notes": True}},
     "variation": {"type": "int", "default": 0, "min": 0, "max": 9999, "label": "Variation",
                   "hint": "The same prompt always gets the same shots. Change this number to draw different ones."},
+    "project": {"type": "text", "default": "", "label": "Project", "home": "app",
+                "hint": "The project this run belongs to (set by the app). Focus infusion draws on the words of this project's earlier prompts."},
 }
 
 for _key, _row in SETTINGS.items():

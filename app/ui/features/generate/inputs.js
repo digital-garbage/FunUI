@@ -40,7 +40,7 @@ export async function buildInputs({ project, scene, slots, expand, nodeInfo, fra
   // makes the name this run's alone. FunUI Save Video and FunUI Save Picture do the same for themselves.
   for (const slot of (slots || []).filter((s) => !String(s.node || "").startsWith("FunUISave") && typeof (s.inputs || {}).filename_prefix === "string" && s.inputs.filename_prefix))
     put(slot, "filename_prefix", `${slot.inputs.filename_prefix}_${Math.random().toString(16).slice(2, 10).padEnd(8, "0")}`);
-  for (const slot of (slots || []).filter((s) => s.node === "FunUIShotCamera")) put(slot, "project", project.id || "");      // what the node keeps per project (the words focus infusion draws on), also for pipelines saved before it was asked for
+  for (const slot of (slots || []).filter((s) => s.module === "shot_camera")) put(slot, "project", project.id || "");      // what the shot camera keeps per project (the words focus infusion draws on), also for pipelines saved before it was asked for
   const source = rolesAt(slots, "assets.source_image")[0];
   const plan = sceneReferences(scene, project.fixed_references);
   // Hooks run first: one may add pictures to this run's references (a carried frame takes the next free slot), which the

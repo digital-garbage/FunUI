@@ -102,14 +102,6 @@ Steps, sampler, scheduler, seed and the common switches are one click away from 
 
 <p align="center"><img src="docs/images/sampler.jpg" alt="Quick sampler settings" width="900"></p>
 
-#### Short MiniMax H3 runs
-
-Try `h3_adaptive` with `linear_quadratic`. In **Two stages**, use 5 small steps and 3 full-size steps for quality, or 3 and 2 for previews. Leave both full-size menus on **Same as the first stage**, use spectral resizing and leave **Finish the video in the first stage** off. For exactly eight or five denoiser evaluations, disable the optional **Turbo sampler** module. It can replace the selected sampler and add a polish pass. Turbo checkpoints still work.
-
-The revised `h3_adaptive` uses Consistency for both video and audio. It matches `consistency` at the first resolution and uses a separate deterministic noise sequence after resizing. Existing presets using this sampler will produce different results. The optional `h3_balanced` schedule divides progress between unshifted time and the average of the video and audio noise levels, then recalculates the remaining steps after spectral resizing. Quality across checkpoints still needs full-model testing.
-
-For experimental video detail, choose `h3_detail` and `h3_refine` with the same stage settings. The sampler leaves the small stage alone. At full resolution it compares local contrast across successive clean predictions within each frame. It leaves local peaks, troughs and flat areas alone. On stable transitions it adds up to 6% of the shared contrast, limited by the surrounding range, and reuses up to 5% of the previous video noise amplitude on intermediate updates. Where predictions disagree, a one-cell shift that reduces patch error by over 75% can recover up to 3% contrast in changing regions. This fallback uses only the current prediction for the adjustment and leaves noise reuse unchanged. Two-step refinement only applies the contrast adjustment. Audio follows the same Consistency update. The scheduler keeps the linear-quadratic grid except for a slightly lower final nonzero noise level shared by both streams.
-
 The full-size menus also accept independent overrides. `beta57` uses the [RES4LYF](https://github.com/ClownsharkBatwing/RES4LYF/blob/main/__init__.py) beta preset with parameters 0.5 and 0.7.
 
 ### Picker wheel

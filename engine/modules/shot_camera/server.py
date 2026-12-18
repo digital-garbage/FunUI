@@ -76,7 +76,7 @@ def prepare(run) -> None:
     # The memory belongs to the person's computer: this run works on the copy it was sent with and hands back what it changed.
     with memory.using(learned.get("memory") or {}) as journal:
         try:
-            out, said, chose = rewrite(text, values, run.values.get("seconds"), pieces, "")
+            out, said, chose = rewrite(text, values, run.values.get("seconds"), pieces, str(values.get("project") or ""))
         except Exception as exc:                                 # noqa: BLE001 -- a rewrite is never worth the run
             run.note(f"left the prompt as written ({type(exc).__name__}: {exc})")
             return

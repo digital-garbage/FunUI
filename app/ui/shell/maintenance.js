@@ -146,7 +146,7 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
       if (!(gs.branches || []).length) return tell("No git branches found.");
       const branch = await c.modal.choice({ title: "Switch FunUI branch", items: gs.branches.map((b) => ({ id: b, label: b, hint: [b === gs.branch ? "current" : "", BRANCH_NOTES[b]].filter(Boolean).join(" · ") })) }).result;
       if (!branch || branch === gs.branch) return;
-      if (!(await ask("Switch branch", `Switch to "${branch}", pull from origin, and restart FunUI and the backend, always. A generation still running is stopped.`))) return;
+      if (!(await ask("Switch branch", `Switch to "${branch}", pull from origin, and restart FunUI and the backend, always. A generation still running and any waiting ones are stopped.`))) return;
       return run(`Switching to ${branch}…`, () => api.git("checkout", { branch }), (r) => `On ${branch}${r.updated ? ` (${r.before} → ${r.after})` : ", already up to date"}.${deps(r)}${far(r)}`);
     },
     async rollback() {
@@ -154,7 +154,7 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
       const gs = await status(true); if (!gs) return;
       const target = gs.rollback_target;
       if (!target) return tell("Nothing to roll back to - no update or branch switch on record.");
-      if (!(await ask("Roll back", `Roll back to ${String(target.commit).slice(0, 8)}${target.subject ? ` ("${target.subject}")` : ""}? If that update changed requirements.txt, dependencies are not reinstalled: run pip by hand afterwards if things do not load.`))) return;
+      if (!(await ask("Roll back", `Roll back to ${String(target.commit).slice(0, 8)}${target.subject ? ` ("${target.subject}")` : ""}? If that update changed requirements.txt, dependencies are not reinstalled: run pip by hand afterwards if things do not load. FunUI and the backend restart, always, and a generation still running and any waiting ones are stopped.`))) return;
       return run(`Rolling back to ${String(target.commit).slice(0, 8)}…`, () => api.git("rollback"), (r) => `Rolled back ${r.before} → ${r.after}.${far(r)}`);
     },
     /** Switch torch to the newest CUDA build of the same versions that this card's driver can run, then restart. `why` is the warning that offered it. */
