@@ -2,7 +2,7 @@
 // seconds, and a playhead -- the shape of an actual video timeline, not a
 // filmstrip of equal-sized thumbnails with a tick per item.
 //
-// One track, on purpose: v5 generates one clip per scene, in order, with no
+// One track, on purpose: the app generates one clip per scene, in order, with no
 // separate audio/overlay layers to line up against it. A second track is a
 // different, larger feature (waveforms, compositing, independent trims) --
 // this is only ever asked to place things that already play back to back.

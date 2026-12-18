@@ -11,7 +11,7 @@ export function files(app) {
     page.set([loadState("Loading project files from the backend…")]);
     let lib, keys = null;
     try { lib = await app.api.libraryFiles(); } catch (err) { return page.set([c.banner.warn({ text: `Could not list the files: ${err.message}` })]); }
-    try { keys = (await app.api.tasteKeys()).keys || []; } catch { /* no taste module: no keys to show */ }
+    if (!app.hasModule || app.hasModule("taste")) { try { keys = (await app.api.tasteKeys()).keys || []; } catch { /* no taste module: no keys to show */ } }
     const row = (label, hint, onDelete) => c.settingsRow.default({ label, hint, control: c.button.sm({ icon: "trash", label: "Delete", tone: "danger", onClick: onDelete }) });
     // A key's kinds: one module's learning each. Deleting one kind leaves the key's other kinds as they are.
     const kindRows = async (k) => {

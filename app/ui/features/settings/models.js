@@ -56,8 +56,9 @@ export const models = (app) => function mount(ctx = {}) {
     const fresh = again;
     if (!missing.length) return;
     again = false;
-    try { Object.assign(specs, (await api.describeNodes(missing, fresh)).nodes || {}); } catch (err) { note = err.message; }
-    missing.forEach((n) => { if (!(n in specs)) specs[n] = null; });
+    let answered = false;
+    try { Object.assign(specs, (await api.describeNodes(missing, fresh)).nodes || {}); answered = true; } catch (err) { note = err.message; }
+    if (answered) missing.forEach((n) => { if (!(n in specs)) specs[n] = null; });      // only an answer can say a file is missing; no answer is asked again next time
   }
   const setInput = (slot, name) => async (value) => {
     const live = slotsNow().find((x) => x.id === slot.id) || slot;           // the slot as it is now, not as drawn: an answer may have replaced it
@@ -177,7 +178,7 @@ export const models = (app) => function mount(ctx = {}) {
       const value = projectValue(slot, w.name, cur !== undefined ? cur : w.default);
       const setter = projectOwned(slot, w.name) ? setProjectOwned(slot, w.name) : setInput(slot, w.name);
       const row = w.type === "BOOLEAN" ? c.toggle.default({ label: w.label || plain(w.name), hint: w.tooltip || "", checked: Boolean(value), onChange: setter })
-        : c.settingsRow.default({ label: w.label || plain(w.name), hint: [w.tooltip, NO_FILES(slot, w) ? `No file found yet. Put it in ${folderFor(slot, w) ? `the "${folderFor(slot, w)}" folder` : "its folder"} inside FunUI/models on the backend computer, then open this page again.` : ""].filter(Boolean).join(" "), control: widgetControl(w, value, setter) });
+        : c.settingsRow.default({ label: w.label || plain(w.name), hint: [w.tooltip, NO_FILES(slot, w) ? `No file found yet. Put it in ${folderFor(slot, w) ? `the "${folderFor(slot, w)}" folder` : "its folder"} inside FunUI/models on the backend computer, then press Refresh.` : ""].filter(Boolean).join(" "), control: widgetControl(w, value, setter) });
       const under = w.name === "veda_predictor" ? [vedaRow()] : w.name === "attention" ? attentionRows() : [];
       return [row, ...under];
     });

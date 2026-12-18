@@ -72,3 +72,14 @@ test("the chunk length says how many seconds of video its latent frames make", a
   assert.match(text(5), /≈ 0\.7 s/);
   assert.match(text(10), /≈ 1\.4 s/);
 });
+
+test("the chunk length readout counts a part block like the sampler does", async () => {
+  const { setupDom } = await import("../../composer/tests/_dom.js");
+  setupDom();
+  const { settingRow } = await import("./field.js");
+  const spec = { type: "int", default: 5, min: 2, max: 128, label: "Chunk", ui: "slider", estimate: "latent_seconds" };
+  const text = (n) => { const r = settingRow("streaming", "chunk", spec, { streaming: { chunk: n } }, () => {}); return (r.node || r).querySelector(".cx-readout").value; };
+  assert.match(text(5), /0\.7 s/);
+  assert.match(text(2), /0\.2 s/);          // 2 latent frames: 1 + 4 video frames
+  assert.match(text(6), /0\.8 s/);          // 6: a block of 17 and one latent frame of 1
+});

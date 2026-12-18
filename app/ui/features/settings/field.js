@@ -38,7 +38,7 @@ export function settingRow(id, name, spec, values, onChange, blocks = null, choo
     const slider = (spec.ui || "slider") === "slider" && spec.min != null && spec.max != null;
     const step = spec.step ?? (spec.type === "int" ? 1 : 0.01);
     // `estimate: "latent_seconds"`: the value counts latent frames of video; the readout also says how many seconds they make (H3 plays 24 frames a second;
-    // every block of 5 latent frames is 17 frames, the rest 4 frames each).
+    // the first latent frame of each block of 5 is 1 video frame and every other one is 4, a part block counting the same: the sampler's own mapping).
     const unit = spec.estimate === "latent_seconds" ? (n) => ` ≈ ${((4 * n - 3 * Math.ceil(n / 5)) / 24).toFixed(1)} s` : "";
     control = slider ? c.slider.readout({ label, value, unit, min: spec.min, max: spec.max, step, precision: spec.type === "int" ? 0 : (spec.precision ?? stepDecimals(step)), onCommit: set })
       : c.number.md({ label, value, min: spec.min, max: spec.max, step, precision: spec.type === "int" ? 0 : undefined, onChange: set });

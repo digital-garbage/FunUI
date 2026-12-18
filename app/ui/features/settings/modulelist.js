@@ -76,7 +76,7 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
     const change = async (id, key, value) => { await ps.setModuleValue(id, key, value); redraw(); };
     const local = !ps.control()[m.id];          // lives on this computer: no switch to show
     const head = local ? null : control.quarantine
-      ? c.settingsRow.default({ label: "Failed while generating", hint: `Off since ${control.quarantine.when || "a failure"}: ${control.quarantine.reason || "an error"}`,
+      ? c.settingsRow.default({ label: "Failed while generating", hint: `Off after a failure: ${control.quarantine.reason || "an error"}`,
         control: c.button.sm({ label: "Turn back on", tone: "ghost", onClick: async () => {
           try { await app.api.releaseModule(m.id); } catch (err) { c.toast.warn({ text: `Could not turn ${name(m)} back on: ${err.message}` }); }
           await ps.refreshControl(); redraw();
