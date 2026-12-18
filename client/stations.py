@@ -40,7 +40,7 @@ HIDDEN_MODIFIERS = frozenset({
     "attention_bandit", "attention_temperature", "block_map", "phrase_probe",
     "q_steer", "reins", "prompt_alternatives", "prompt_nudge",
     "negative_erase", "shadow_negative", "score_slider",
-    "token_merge", "momentum", "velocity_bias", "stas", "dynashift", "run_meter", "alg",
+    "token_merge", "momentum", "velocity_bias", "stas", "dynashift", "run_meter", "alg", "prompt_markup",
 })
 
 
@@ -60,6 +60,8 @@ def _spec_for_screens(spec: dict, caps: dict) -> dict:
 
 
 # Modules that live on this computer and still keep settings in the project: the key a run teaches is one of them.
+# The Taste key is not offered until the learning features are proven: a key saved in an older project is ignored.
+TASTE_SHOWN = False
 LOCAL_TITLES = {"taste": "Taste key"}
 LOCAL_CATEGORY = {"taste": "system"}
 LOCAL_SETTINGS = {"taste": {
@@ -107,7 +109,7 @@ def ui_manifest(caps: dict, local=()) -> dict:
         if decl is not None and decl.joins_jobs and decl.settings:          # a station module (SLA, Compile) is switched and found like any other: its settings live on its station
             control[ui_id] = {"controllable": True, **({"quarantine": failed[module_id]} if module_id in failed else {})}
     out += [{"id": m, "title": LOCAL_TITLES.get(m, m.capitalize()), "mount": "", "settings": dict(LOCAL_SETTINGS.get(m, {})), "requires": [], "uses": [], "uses_when": {}, "roles": [],
-             "after": [], "before": [], "stage": "", "category": LOCAL_CATEGORY.get(m, ""), "family": "", "status": "proven" if m in LOCAL_SETTINGS else "experimental", "nodes": []} for m in local]
+             "after": [], "before": [], "stage": "", "category": LOCAL_CATEGORY.get(m, ""), "family": "", "status": "proven" if m in LOCAL_SETTINGS else "experimental", "nodes": []} for m in local if m != "taste" or TASTE_SHOWN]
     # Keep hidden modules known to the settings editor so saving preserves their data.
     installed = [m["id"] for m in out] + sorted(HIDDEN_MODIFIERS)
     return {"contract": 1, "installed": installed, "modules": out, "failed": [], "incompatible": [],
@@ -277,7 +279,7 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
         size_roles.append({"at": "project.video", "input": "length", "label": "Length", "drives": "frames"})
 
     extra = []
-    if any(d.side == "both" and _usable(d, model) for d in modules(caps).values()):
+    if TASTE_SHOWN and any(d.side == "both" and _usable(d, model) for d in modules(caps).values()):
         extra.append({"id": "taste", "group": "Sampling", "node": TASTE, "station": True,
                       "inputs": kept("taste", {"key": "", "freeze": False}),
                       "roles": [{"at": "generation.sampling", "input": "key", "label": "Taste key"}]})
@@ -648,7 +650,9 @@ def _media_of(slots: List[dict]) -> Dict[str, list]:
 
 
 def taste_of(slots: List[dict]) -> Optional[dict]:
-    """The Taste key the run teaches, as {"key", "freeze"}, or None when none is named."""
+    """The Taste key the run teaches, as {"key", "freeze"}, or None when none is named (always None while the key is not offered)."""
+    if not TASTE_SHOWN:
+        return None
     t = _by_id(slots).get("taste") or {}
     kept = tree_of(slots).get("taste") or {}                  # the Taste key setting of Models & Pipeline is kept in the settings tree
     key = str(t.get("key") or kept.get("key") or "").strip()

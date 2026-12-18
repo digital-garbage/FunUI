@@ -279,7 +279,13 @@ export const models = (app) => function mount(ctx = {}) {
         onClick: () => openEditor(title, () => [c.inset.group({ rows: members().map(linkOf) })]) });
     };
     const rowsOf = (list) => { const seen = new Set(); return list.flatMap((x) => { const k = kind(x); if (!k || counts[k] < 2) return [linkOf(x)]; if (seen.has(k)) return []; seen.add(k); return [foldRow(k, x)]; }); };
-    const modelRows = [...rowsOf(shown), ...mods.modelRows(draw)];
+    const refresh = c.inset.link({ label: "Refresh", note: "Look again at the model files the backend has", onClick: async () => {
+      again = true;
+      await describe();
+      await mods.load(true);
+      draw();
+    } });
+    const modelRows = [...rowsOf(shown), ...mods.modelRows(draw), ...(slots.length ? [refresh] : [])];
     const modelGroups = modelRows.length ? [c.inset.group({ label: "Model", rows: modelRows })] : [];
     const adv = [
       ps.setAllOff ? mods.master(draw) : null,

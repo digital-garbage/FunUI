@@ -777,14 +777,16 @@ def test_a_surprise_in_bringing_a_result_back_does_not_stop_the_follower(tmp_pat
     assert done["state"] == "done" and done["outputs"]["images"]
 
 
-def test_the_taste_key_is_a_setting_of_the_local_taste_module_so_a_saved_key_is_kept_and_shown():
+def test_the_taste_key_is_a_setting_of_the_local_taste_module_so_a_saved_key_is_kept_and_shown(monkeypatch):
+    monkeypatch.setattr(stations, "TASTE_SHOWN", True)
     listed = stations.ui_manifest({}, local=("taste", "render"))["modules"]
     taste = next(m for m in listed if m["id"] == "taste")
     assert set(taste["settings"]) == {"key", "freeze"} and taste["category"] == "system"
     assert next(m for m in listed if m["id"] == "render")["settings"] == {}
 
 
-def test_a_taste_key_set_in_engine_settings_is_the_key_the_run_teaches():
+def test_a_taste_key_set_in_engine_settings_is_the_key_the_run_teaches(monkeypatch):
+    monkeypatch.setattr(stations, "TASTE_SHOWN", True)
     import json
     slots = [{"id": "settings", "node": stations.SETTINGS, "inputs": {"settings": json.dumps({"taste": {"key": "default", "freeze": True}})}},
              {"id": "taste", "node": stations.TASTE, "inputs": {"key": "", "freeze": False}}]
@@ -997,7 +999,8 @@ def test_progress_is_said_while_a_live_part_is_still_downloading(tmp_path, monke
         r._wait_live("j1")
 
 
-def test_freeze_switched_off_in_the_menu_is_not_undone_by_an_older_on_in_the_station():
+def test_freeze_switched_off_in_the_menu_is_not_undone_by_an_older_on_in_the_station(monkeypatch):
+    monkeypatch.setattr(stations, "TASTE_SHOWN", True)
     import json
     slots = [{"id": "settings", "node": stations.SETTINGS, "inputs": {"settings": json.dumps({"taste": {"key": "default", "freeze": False}})}},
              {"id": "taste", "node": stations.TASTE, "inputs": {"key": "", "freeze": True}}]
@@ -1131,7 +1134,7 @@ def test_h3_unavailable_controls_follow_real_compiler_requirements_even_offline(
 
 
 def test_only_unproven_modifiers_are_hidden():
-    for shown in ("prompt_markup",):
+    for shown in ():
         assert shown not in stations.HIDDEN_MODIFIERS
-    for hidden in ("alg", "attention_temperature", "token_merge", "momentum", "velocity_bias", "stas", "dynashift", "run_meter", "attention_bandit"):
+    for hidden in ("prompt_markup", "alg", "attention_temperature", "token_merge", "momentum", "velocity_bias", "stas", "dynashift", "run_meter", "attention_bandit"):
         assert hidden in stations.HIDDEN_MODIFIERS
