@@ -1,16 +1,23 @@
 // Which clips are selected: a set, one of them in focus (what the inspector shows), and an anchor for shift-ranges.
 // Click picks one, cmd/ctrl toggles, shift extends from the anchor. Pure; the project says which scene is focused.
 export function createSelection({ project }) {
-  let ids = [];
+  let ids = null;
+  let projectId = project.project?.id;
   let anchor = null;
   const heard = new Set();
   const say = () => heard.forEach((fn) => { try { fn(); } catch { /* one listener must not stop the rest */ } });
 
   const live = () => new Set(project.scenes.map((s) => s.id));
-  const heal = () => { const have = live(); ids = ids.filter((id) => have.has(id)); if (anchor && !have.has(anchor)) anchor = project.selectedId; };
+  const heal = () => {
+    const current = project.project?.id;
+    if (projectId !== current) { projectId = current; ids = null; anchor = null; }
+    const have = live();
+    if (ids) ids = ids.filter((id) => have.has(id));
+    if (anchor && !have.has(anchor)) anchor = null;
+  };
 
   return {
-    get ids() { heal(); return ids.length ? [...ids] : (project.selectedId ? [project.selectedId] : []); },
+    get ids() { heal(); return ids ? [...ids] : (project.selectedId ? [project.selectedId] : []); },
     has(id) { return this.ids.includes(id); },
     get focus() { return project.selectedId; },
     on: (fn) => { heard.add(fn); return () => heard.delete(fn); },
@@ -32,7 +39,7 @@ export function createSelection({ project }) {
       if (focus) project.select(focus);
       say();
     },
-    clear() { ids = []; anchor = null; say(); },
+    clear() { heal(); ids = []; anchor = null; say(); },
     /** The project was replaced or restructured: drop what no longer exists. */
     heal() { heal(); say(); },
   };

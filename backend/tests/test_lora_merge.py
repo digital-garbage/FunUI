@@ -147,3 +147,31 @@ def test_the_fp4_draft_is_made_again_from_the_merge_and_comes_back_with_the_file
     assert not torch.equal(part.home_tensors[("layer.draft", "b", "weight")], before)
     RunHooks.merge_restore(state)
     assert torch.equal(layer.draft.weight, before) and torch.equal(part.home_tensors[("layer.draft", "b", "weight")], before)
+
+
+def test_h3_evicts_the_model_if_a_later_layer_fails_to_merge(monkeypatch):
+    from types import SimpleNamespace
+    import pytest
+    from backend.memory import Memory
+    from backend.runner import ModelCache
+    from engine.models.h3.server import _place_lora_weights
+
+    memory = Memory("cpu")
+    cache = ModelCache(memory)
+    model = torch.nn.Module()
+    model.a, model.b = _layer(256)[1], _layer(256, seed=2)[1]
+    name = cache.add("h3", model, {"dit": model})["dit"]
+    hooks = RunHooks()
+    hooks.merge_key.append(("A", 1.0))
+    for layer in (model.a, model.b):
+        hooks.merges[layer] = [Addition(torch.randn(2, 256), torch.randn(64, 2), 1.0)]
+
+    def fail(*args, **kwargs):
+        assert model.a.merge_holds()
+        raise torch.OutOfMemoryError("second layer")
+
+    monkeypatch.setattr(model.b, "merge_low_rank", fail)
+    ctx = SimpleNamespace(cache=cache, memory=memory, device=torch.device("cpu"), hooks=hooks)
+    with pytest.raises(torch.OutOfMemoryError, match="second layer"):
+        _place_lora_weights(ctx, "h3", name, {})
+    assert cache.get("h3") is None and name not in memory.parts

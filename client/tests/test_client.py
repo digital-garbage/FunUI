@@ -378,6 +378,26 @@ def test_a_backend_on_another_branch_is_moved_to_the_apps_branch_when_the_person
     assert got["restarting"] is True and got["blocked"] is False and "restarted" in got["say"]
 
 
+def test_backend_switch_restarts_an_old_process_when_checkout_already_matches():
+    from client import code_sync
+
+    class Conn:
+        running = "aaa"
+
+        def health(self):
+            return {"code": {"branch": "milestone", "commit": "bbb", "running": self.running}}
+
+        def _json(self, method, path, body, ok):
+            assert (method, path, body) == ("POST", "/api/restart", {"mode": "keep", "drop_queue": False})
+            self.running = "bbb"
+            return {"restarting": True}
+
+    conn = Conn()
+    result = code_sync.switch(conn, "milestone", "bbb", wait=1, poll=0)
+    assert result["restarting"] and not result["blocked"]
+    assert code_sync.switch(conn, "milestone", "bbb", wait=1, poll=0)["say"] == ""
+
+
 def test_a_backend_with_local_changes_or_a_refusal_is_left_alone_and_says_so():
     from client import code_sync
     from client.connection import ServerError

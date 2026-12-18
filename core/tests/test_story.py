@@ -28,7 +28,9 @@ def test_longest_marker_wins_and_spaces_are_flexible():
 
 def test_line_breaks_do_not_split_or_join_the_words_of_a_marker():
     assert story.split("a\n\nb\nqcut\nc", ["qcut"]) == ["a\n\nb", "c"]
-    assert story.split("a next\nshot b", ["next shot"]) == ["a next\nshot b"]
+    for line_break in ("\n", "\r\n", "\u0085", "\u2028", "\u2029"):
+        text = f"a next{line_break}shot b"
+        assert story.split(text, ["next shot"]) == [text]
 
 
 def test_custom_markers_persist_and_join_uses_the_first():

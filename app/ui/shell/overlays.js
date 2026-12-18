@@ -69,6 +69,18 @@ export function trim(p, id, edge, deltaSec) {
   return true;
 }
 
+/** Split an overlay at the playhead, preserving its position and content on both sides. */
+export function split(p, id, atSec) {
+  const overlay = find(p, id);
+  if (!overlay) return false;
+  const start = overlay.start_sec || 0, cut = atSec - start, duration = overlay.duration_sec || 0;
+  if (cut < MIN || duration - cut < MIN) return false;
+  const tail = { ...overlay, id: newId(), start_sec: atSec, duration_sec: duration - cut };
+  overlay.duration_sec = cut;
+  p.overlay_tracks = [...overlaysOf(p), tail];
+  return true;
+}
+
 /** Put an overlay on the lane `by` steps up (+) or down (-); -> false at the edge. */
 export function restack(p, id, by) {
   const o = find(p, id), lanes = lanesOf(p);

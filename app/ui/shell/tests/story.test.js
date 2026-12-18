@@ -71,6 +71,14 @@ test("dropping a cut scene's paragraph removes the scene with its cuts instead o
   assert.deepEqual(p.scenes.map((s) => s.id), ["B"]);
 });
 
+test("with cut words configured, a line-break-only edit stays in the scene", () => {
+  const p = proj();
+  p.scenes[0].text = "red fox";
+  assert.equal(applyStory(p, ["red\nfox", "two", "three"]), true);
+  assert.equal(p.scenes[0].id, "a");
+  assert.equal(p.scenes[0].text, "red\nfox");
+});
+
 test("clash finds a scene whose own text contains a cut word", () => {
   const p = proj(); p.scenes[1].text = "a quick qcut to b";
   assert.equal(clash(p, ["qcut"]).id, "b");

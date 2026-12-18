@@ -46,10 +46,10 @@ const link = linkPipeline({ project, pipeline, onOpen: (fn) => on((what) => { if
 const frame = build(document.getElementById("app"));
 const selection = createSelection({ project });
 selection.on(() => say("select"));
-const app = { editorSettings: [], timelineLanes: [], timelineView: {}, monitor: {}, mediaMenu: [], addMenu: [], mediaPeek: {}, sceneSections: [], clipTags: [], has: new Set(), actions: [], inputHooks: [], beforeRun: [], promptPrefix: [], lastRun: { typed: undefined, n: 0 }, runner: {}, project, pipeline, pipelineOwned: link.owns, pipelineWhy: link.why, generate, api, on, say, title: frame.setZoneTitle, selection, playhead: createPlayhead(), theme: window.ComposerTheme, dock: createDock(), maintenance: createMaintenance({ api, setupRunning: () => app.backendSetupRunning, flush: async () => { await project.flush(); if (project.unsaved) throw new Error("Your latest edits could not be saved, so nothing was changed. Try again in a moment."); } }), keys: createKeys(), dom: createDom(), peek: createPeek(), resetLayout: () => { frame.resetLayout(); app.dock.reset(); } };
+const app = { editorSettings: [], timelineLanes: [], timelineView: {}, timelineSelection: { audio: null, overlay: null }, monitor: {}, mediaMenu: [], addMenu: [], mediaPeek: {}, sceneSections: [], clipTags: [], has: new Set(), actions: [], inputHooks: [], beforeRun: [], promptPrefix: [], lastRun: { typed: undefined, n: 0 }, runner: {}, project, pipeline, pipelineOwned: link.owns, pipelineWhy: link.why, generate, api, on, say, title: frame.setZoneTitle, selection, playhead: createPlayhead(), theme: window.ComposerTheme, dock: createDock(), maintenance: createMaintenance({ api, setupRunning: () => app.installs.setupRunning, flush: async () => { await project.flush(); if (project.unsaved) throw new Error("Your latest edits could not be saved, so nothing was changed. Try again in a moment."); } }), keys: createKeys(), dom: createDom(), peek: createPeek(), resetLayout: () => { frame.resetLayout(); app.dock.reset(); } };
 // Which backend modules the server has (loaded, even if this model cannot use them). Unknown (server down) = assume all, so nothing is hidden by a failed fetch.
 app.backendHold = { text: "" };
-app.installs = { state: null, key: "", prompted: false };       // the backend's install state and whether its restart prompt was shown
+app.installs = { state: null, key: "", prompted: false, setupRunning: false };       // the backend's install state and whether its restart prompt was shown
 watchRestarts({ api, flush: async () => { await project.flush(); if (project.unsaved) throw new Error("unsaved"); },
   onBlock: (st) => { const text = (st && st.text) || ""; if (text !== app.backendHold.text) { app.backendHold.text = text; say("maintenance"); } },
   onFailed: (error) => c.toast.warn({ text: error }),
@@ -58,7 +58,7 @@ watchRestarts({ api, flush: async () => { await project.flush(); if (project.uns
     const key = JSON.stringify(state);
     if (key !== app.installs.key) { app.installs.key = key; app.installs.state = state; say("installs"); }
     if (!restartNeeded) app.installs.prompted = false;
-    else if (!app.backendSetupRunning && state.phase !== "installing" && !app.installs.prompted) {
+    else if (!app.installs.setupRunning && state.phase !== "installing" && !app.installs.prompted) {
       app.installs.prompted = true;
       app.maintenance.restart().catch((err) => c.toast.warn({ text: err.message }));
     }

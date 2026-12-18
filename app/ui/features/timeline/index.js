@@ -2,15 +2,34 @@
 // that act on the cut, the zoom controls, and the count in the zone's head. They share only the app's
 // selection, playhead and message bus.
 import { composer as c } from "../../composer/composer.js";
-import { segments, totalSeconds, clock, LTX_GRID } from "../../shell/scenes.js";
+import { segments, totalSeconds, clock, isVideoClip, LTX_GRID } from "../../shell/scenes.js";
 import { gridOf } from "../../shell/frame_grid.js";
 
 const gridFor = (app) => gridOf(app.pipeline && app.pipeline.slots()) || LTX_GRID;       // trims and cuts land on frame counts this model can make
 import { inPlace } from "../../shell/place.js";
 import * as edits from "../../shell/edits.js";
+import { separate, splitTrack } from "../../shell/audio.js";
+import { split as splitOverlay } from "../../shell/overlays.js";
 import { videoLane, audioLane, framesAt } from "./lanes.js";
 
 export const clipAtPlayhead = (project, time) => segments(project).find((s) => s.kind === "scene" && time > s.start && time < s.start + s.dur);
+
+export function splitAtSelection(project, time, { audio, overlay, ids, grid }) {
+  if (audio?.startsWith("t:")) return Boolean(splitTrack(project, audio.slice(2), time));
+  if (overlay?.startsWith("o:")) return splitOverlay(project, overlay.slice(2), time);
+  const video = clipAtPlayhead(project, time);
+  if (audio?.startsWith("a:")) {
+    if (!video || video.id !== audio.slice(2) || time - video.start <= 0.05 || video.start + video.dur - time <= 0.05) return false;
+    const track = separate(project, video.id);
+    return Boolean(track && splitTrack(project, track.id, time));
+  }
+  let changed = Boolean(video && (!ids.length || ids.includes(video.id)) &&
+    edits.split(project, video.id, framesAt(video.scene, project, time - video.start), isVideoClip(video.scene) ? { step: 1, base: 1 } : grid));
+  if (ids.length) return changed;
+  for (const track of [...(project.audio_tracks || [])]) if (splitTrack(project, track.id, time)) changed = true;
+  for (const item of [...(project.overlay_tracks || [])]) if (splitOverlay(project, item.id, time)) changed = true;
+  return changed;
+}
 
 const ZOOM = [20, 40, 80, 160, 320];
 const sceneIds = (p) => segments(p).filter((s) => s.kind === "scene").map((s) => s.id);
@@ -28,10 +47,17 @@ const stage = {
     const view = c.timeline.stage({
       pxPerSecond: ZOOM[zoom],
       onSeek: (sec) => head.set(sec),
+      onClear: () => sel.clear(),
       onSelect: (id, how) => {
-        const own = owner(id);
-        if (id.startsWith("a:") || id.startsWith("t:")) { app.timelineAudio = id; app.say("timeline.audio.select"); }
-        else { app.timelineAudio = null; app.say("timeline.audio.select"); if (own) own.select(id); else sel.pick(id, how, sceneIds(p.project)); }
+        const current = app.timelineSelection.audio || app.timelineSelection.overlay;
+        if (how.additive && current === id) { sel.clear(); return; }
+        app.timelineSelection.overlay = null;
+        if (id.startsWith("a:") || id.startsWith("t:")) { app.timelineSelection.audio = id; app.say("timeline.audio.select"); }
+        else {
+          app.timelineSelection.audio = null;
+          const own = owner(id);
+          if (own) own.select(id); else sel.pick(id, current ? {} : how, sceneIds(p.project));
+        }
       },
       onActivate: (id) => { const own = owner(id); if (own?.activate) own.activate(id); },
       onMove: (id, d) => { const own = owner(id); if (own) own.move(id, d); },
@@ -58,13 +84,13 @@ const stage = {
       if (!open) return;
       if ((open.scene_ghosts || []).length) edit((pr) => edits.dropEmptyGhosts(pr));
     };
-    const draw = () => { sweep(); const open = p.project; view.setLanes(open ? [videoLane(open, app.timelineAudio ? [] : sel.ids, app.timelineAudio ? null : sel.focus, clipActions, ghostActions, (sc) => (app.clipTags || []).flatMap((f) => { try { return f(sc); } catch { return []; } })), audioLane(open, sel.ids, app.timelineAudio), ...extra.flatMap((e) => { try { return e.lanes(open); } catch { return []; } })].filter(Boolean) : []); };       // a feature's lanes failing must not stop the baseline's
+    const draw = () => { sweep(); const open = p.project; view.setLanes(open ? [videoLane(open, app.timelineSelection.audio || app.timelineSelection.overlay ? [] : sel.ids, app.timelineSelection.audio || app.timelineSelection.overlay || !sel.ids.includes(sel.focus) ? null : sel.focus, clipActions, ghostActions, (sc) => (app.clipTags || []).flatMap((f) => { try { return f(sc); } catch { return []; } })), audioLane(open, sel.ids, app.timelineSelection.audio), ...extra.flatMap((e) => { try { return e.lanes(open); } catch { return []; } })].filter(Boolean) : []); };       // a feature's lanes failing must not stop the baseline's
     const setZoom = (z) => { zoom = Math.min(ZOOM.length - 1, Math.max(0, z)); view.setZoom(ZOOM[zoom]); };
     host.append(view.node);
     if (app.timelineView) app.timelineView.timeAt = view.timeAt;       // so a drop can say where on the timeline it landed
     const offRun = app.generate && app.generate.subscribe ? app.generate.subscribe(draw) : null;
     const off = [app.on((what) => {
-      if (what === "open" || what === "select") app.timelineAudio = null;
+      if (what === "open" || what === "select") { app.timelineSelection.audio = null; app.timelineSelection.overlay = null; }
       if (what === "zoom.in") setZoom(zoom + 1); else if (what === "zoom.out") setZoom(zoom - 1);
       else if (what === "zoom.fit") { const total = p.project ? totalSeconds(p.project) : 0; const fit = ZOOM.filter((z) => z * (total + 2) <= view.node.clientWidth); setZoom(fit.length ? ZOOM.indexOf(fit[fit.length - 1]) : 0); }
       else draw();
@@ -82,24 +108,25 @@ const tools = {
   setup({ host, app }) {
     const p = app.project, sel = app.selection, head = app.playhead;
     const put = inPlace(host);
-    const split = () => {       // Split the clip under the playhead, independent of selection
+    const split = () => {
       if (!p.project) return;
-      const seg = clipAtPlayhead(p.project, head.at);
-      if (!seg) return c.toast.warn({ text: "Place the playhead inside a clip to split it." });
-      if (!p.edit((pr) => edits.split(pr, seg.id, framesAt(seg.scene, pr, head.at - seg.start), gridFor(app)))) c.toast.warn({ text: "Too close to the clip's edge to cut there." });
+      const target = { audio: app.timelineSelection.audio, overlay: app.timelineSelection.overlay, ids: sel.ids, grid: gridFor(app) };
+      if (!p.edit((pr) => splitAtSelection(pr, head.at, target))) c.toast.warn({ text: "Place the playhead inside a clip or track you can split." });
     };
+    const splitButton = c.button.sm({ label: "Split", tone: "ghost", title: "Split at the playhead (S)", onClick: split });
     // One "Add" for everything that can go on the timeline: a scene, a clip or sound from the bin, an effect, an overlay.
     const addButton = c.button.menu({ icon: "plus", label: "Add", tone: "ghost", onClick: () => {
       const groups = [...(app.addMenu || [])].sort((a, b) => a.order - b.order).map((g) => { try { return g.items(); } catch { return []; } }).filter((g) => g.length);
-      const items = [{ id: "scene", label: "Scene", disabled: !p.project, run: () => { const sc = p.edit((pr) => edits.addScene(pr)); if (sc) p.select(sc.id); } },
+      const items = [{ id: "scene", label: "Scene", disabled: !p.project, run: () => { const sc = p.edit((pr) => edits.addScene(pr)); if (sc) sel.pick(sc.id); } },
         ...groups.flatMap((g) => [{ separator: true }, ...g])];
       c.menu.dropdown({ anchor: addButton, items, onPick: (id) => { const hit = items.find((i) => i.id === id); if (hit && hit.run) hit.run(); } });
     } });
     const draw = () => {
       const open = p.project;
       if (addButton.setDisabled) addButton.setDisabled(!open);
+      splitButton.setDisabled(!open);
       put(c.hint.default({ text: `${clock(head.at)} / ${clock(open ? totalSeconds(open) : 0)}` }).node,
-        addButton.node);
+        addButton.node, splitButton.node);
     };
     draw();
     const off = [app.on((what) => (what === "split" ? split() : draw())), head.on(draw)];

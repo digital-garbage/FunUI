@@ -60,7 +60,7 @@ export const shownStory = (p) => storyRoots(p).map((r) => ({ id: r.id, text: r.t
 /** The first scene whose own text holds a cut word: the story would show it as two scenes. */
 export const clash = (p, words) => {
   if (!words.length) return null;
-  const re = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${words.map((w) => w.trim().split(/\s+/).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[^\\S\\r\\n]+")).join("|")})(?![\\p{L}\\p{N}_])`, "iu");
+  const re = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${words.map((w) => w.trim().split(/\s+/).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[^\\S\\v\\f\\r\\n\\x1c-\\x1e\\u0085\\u2028\\u2029]+")).join("|")})(?![\\p{L}\\p{N}_])`, "iu");
   return storyRoots(p).find((s) => re.test(s.text || "")) || null;
 };
 
@@ -79,7 +79,7 @@ export function applyStory(p, parts, shown = null) {
   const unitOf = (r) => p.scenes.filter((s) => genUnitId(s) === genUnitId(r));
   roots.forEach((r, i) => { if (!owner.includes(i)) unitOf(r).sort((a, b) => (b.cut_offset_frames || 0) - (a.cut_offset_frames || 0)).forEach((s) => removeScene(p, s.id)); });
   const kept = parts.map((_, i) => (owner[i] >= 0 ? roots[owner[i]] : null));
-  kept.forEach((r, i) => { if (r && norm(r.text) !== norm(parts[i])) unitOf(r).forEach((s) => { if (!isSubclip(s)) s.text = parts[i]; }); });      // a cut's first piece shares the prompt
+  kept.forEach((r, i) => { if (r && (r.text || "").trim() !== parts[i]) unitOf(r).forEach((s) => { if (!isSubclip(s)) s.text = parts[i]; }); });      // a cut's first piece shares the prompt
   const made = new Map();
   parts.forEach((text, i) => { if (!kept[i]) made.set(i, { id: newId(), text, transition_to_next: "", source: { type: "carry" }, excluded: false, frames_mode: "project", fps_mode: "project", ...(p.fixed_source_image ? { source_image: p.fixed_source_image } : {}) }); });
   const owned = owner.filter((o) => o >= 0);

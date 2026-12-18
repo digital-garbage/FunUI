@@ -660,3 +660,15 @@ def test_a_scenes_first_and_last_frame_survive_a_round_trip_and_a_bad_id_is_drop
     scene = projects.Scene.from_dict({"text": "x", "first_frame": "abcdef012345", "last_frame": "not an id"})
     assert scene.first_frame == "abcdef012345" and scene.last_frame is None
     assert projects.Scene.from_dict(scene.to_dict() if hasattr(scene, "to_dict") else __import__("dataclasses").asdict(scene)).first_frame == "abcdef012345"
+
+
+def test_a_saved_separated_audio_track_keeps_its_position_and_source_when_detached():
+    scene = "a" * 12
+    p = projects.Project.from_dict({"scenes": [{"id": scene, "audio_separated": True}], "audio_tracks": [
+        {"id": "track", "kind": "separated", "scene_id": scene, "start_sec": 4, "pinned_bin_ref": "b" * 12,
+         "pinned_in_sec": 2, "pinned_dur": 3, "full_dur": 5, "offset_sec": 1},
+    ]})
+    assert p.audio_tracks == [{"id": "track", "kind": "detached", "start_sec": 4, "pinned_bin_ref": "b" * 12,
+                              "source_in_sec": 2, "source_dur": 3, "source_end_sec": 7}]
+    assert not p.scenes[0].audio_separated and p.scenes[0].audio_volume == 0
+    assert projects.Project.from_dict(p.to_dict()).audio_tracks == p.audio_tracks

@@ -104,10 +104,15 @@ def build_filter(clips: list[dict], tracks: list[dict] | None = None, *, keep_or
                 if keep_original:
                     parts.append(f"{acc_a}[a{i}]concat=n=2:v=0:a=1[ac{i}]")
                     acc_a = f"[ac{i}]"
-        parts.append(f"{acc_v}null[vbase]")
-        total = max(0.01, acc_dur)
+        end = max((_f(t.get("start_sec")) + _f(t.get("source_dur")) for t in tracks if t.get("extend_timeline")), default=0)
+        tail = max(0.0, end - acc_dur)
+        parts.append(f"{acc_v}tpad=stop_duration={tail:.6f}:color=black[vbase]" if tail else f"{acc_v}null[vbase]")
+        total = max(0.01, acc_dur + tail)
         audio = acc_a if keep_original else None
 
+    if not audio and any(t.get("extend_timeline") for t in tracks):
+        parts.append(f"anullsrc=r={RATE}:cl=stereo:d={total:.3f},{STEREO}[abase]")
+        audio = "[abase]"
     mix = [audio] if audio else []
     for j, t in enumerate(tracks):
         ms = int(max(0.0, _f(t.get("start_sec"))) * 1000)
@@ -182,7 +187,7 @@ def _audio_tracks(project, clips_by_scene: dict, resolve, starts: dict | None = 
         start, vol = _f(t.get("start_sec")), _f(t.get("volume"), 1.0)
         if separated and starts and t.get("scene_id") in starts:       # a separated lane rides its clip: where the clip is in this render, plus how far it was slid
             start = max(0.0, starts[t["scene_id"]] + _f(t.get("offset_sec")))
-        if separated:
+        if separated or t.get("kind") == "detached":
             clip = clips_by_scene.get(t.get("scene_id")) or {}
             path = None
             pinned = t.get("pinned_media") if isinstance(t.get("pinned_media"), dict) else None
@@ -198,9 +203,12 @@ def _audio_tracks(project, clips_by_scene: dict, resolve, starts: dict | None = 
                 continue
             src_in = t.get("pinned_in_sec", t.get("source_in_sec"))
             src_dur = t.get("pinned_dur", t.get("source_dur"))
-            out.append({"path": path, "start_sec": start, "volume": vol,
-                        "source_in": _f(src_in if src_in is not None else clip.get("in")),
-                        "source_dur": _f(src_dur if src_dur is not None else clip.get("dur"))})
+            entry = {"path": path, "start_sec": start, "volume": vol,
+                     "source_in": _f(src_in if src_in is not None else clip.get("in")),
+                     "source_dur": _f(src_dur if src_dur is not None else clip.get("dur"))}
+            if not separated:
+                entry["extend_timeline"] = True
+            out.append(entry)
             continue
         ref = t.get("media_ref")
         found = media.path_for(ref) if isinstance(ref, str) and media.is_id(ref) else None

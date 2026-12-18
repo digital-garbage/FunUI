@@ -495,6 +495,24 @@ class Project:
     timeline_order: list = field(default_factory=list)
     timeline_manually_ordered: bool = False
 
+    def _detach_saved_audio(self) -> None:
+        """Keep the source and absolute position of tracks separated in older versions."""
+        scenes = {scene.id: scene for scene in self.scenes}
+        for track in self.audio_tracks:
+            if track.get("kind") != "separated" or not (track.get("pinned_media") or track.get("pinned_bin_ref")):
+                continue
+            duration = _num(track.get("pinned_dur", track.get("source_dur")), 0.0, 0.0)
+            if duration <= 0:
+                continue
+            start_in = _num(track.get("pinned_in_sec", track.get("source_in_sec")), 0.0, 0.0)
+            scene = scenes.get(track.pop("scene_id", None))
+            if scene is not None:
+                scene.audio_separated, scene.audio_volume = False, 0.0
+            track.update(kind="detached", source_in_sec=start_in, source_dur=duration,
+                         source_end_sec=start_in + max(duration, _num(track.get("full_dur"), duration, duration)))
+            for key in ("pinned_in_sec", "pinned_dur", "full_dur", "user_dur", "offset_sec"):
+                track.pop(key, None)
+
     @staticmethod
     def from_dict(d) -> "Project":
         d = legacy.data(d) if isinstance(d, dict) else {}
@@ -504,7 +522,7 @@ class Project:
         anchor = d.get("anchor")
         postfix = d.get("postfix")
         postfix_enabled = d.get("postfix_enabled")
-        return Project(
+        project = Project(
             id=pid if is_id(pid) else _new_id(),
             name=_clean_name(d.get("name")),
             scenes=[Scene.from_dict(s) for s in (raw if isinstance(raw, list) else [])],
@@ -560,6 +578,8 @@ class Project:
             timeline_order=[i for i in _blob(d.get("timeline_order"), list) if is_token(i)],
             timeline_manually_ordered=_bool(d.get("timeline_manually_ordered")),
         )
+        project._detach_saved_audio()
+        return project
 
     def to_dict(self) -> dict:
         return asdict(self)

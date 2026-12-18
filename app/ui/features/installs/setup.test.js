@@ -43,7 +43,7 @@ test("the backend notice opens selected actions and updates only after installs 
   click("Update and restart");
   await tick();
   assert.deepEqual(calls, ["install", "download", "update"]);
-  assert.equal(app.backendSetupRunning, false);
+  assert.equal(app.installs.setupRunning, false);
   stop();
 });
 
@@ -69,7 +69,7 @@ for (const withUpdate of [false, true]) test(`a failed module keeps the download
   }
   assert.equal(updates, 0);
   assert.equal(restarts, withUpdate ? 0 : 1);
-  assert.equal(app.backendSetupRunning, false);
+  assert.equal(app.installs.setupRunning, false);
   stop();
 });
 
@@ -88,13 +88,36 @@ test("an unfinished Veda download holds the selected backend update", async () =
   const stop = backendSetupNotice(app);
   await tick(); click("Check backend…"); await tick(); click("Apply selected"); await tick();
   assert.equal(updates, 0);
-  assert.equal(app.backendSetupRunning, true);
+  assert.equal(app.installs.setupRunning, true);
   model = "ready";
   await new Promise((r) => setTimeout(r, 1600));
   assert.equal(updates, 0);
   click("Update and restart");
   await tick();
   assert.equal(updates, 1);
-  assert.equal(app.backendSetupRunning, false);
+  assert.equal(app.installs.setupRunning, false);
   stop();
+});
+
+
+test("a backend predating Veda still offers its selected update", async () => {
+  let updates = 0;
+  const app = {
+    api: {
+      backend: async () => ({ phase: "connected" }), addons: async () => [],
+      gitBackend: async () => ({ behind: true }),
+      gitBackendSwitch: async () => { updates++; return { restarting: true }; },
+      vedaState: async () => { throw Object.assign(new Error("HTTP 404"), { status: 404 }); },
+      health: async () => ({ maintenance: { phase: "idle" } }),
+    },
+    pipeline: { ensureLoaded: async () => {}, currentValues: () => ({}) },
+    project: { pref: () => [] }, installs: {},
+  };
+  const stop = backendSetupNotice(app);
+  try {
+    await tick(); click("Check backend…"); await tick(); click("Apply selected"); await tick();
+    assert.equal(updates, 0);
+    click("Update and restart"); await tick();
+    assert.equal(updates, 1);
+  } finally { stop(); }
 });

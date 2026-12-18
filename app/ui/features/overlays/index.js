@@ -35,13 +35,14 @@ export default {
         const lanes = [...(ov.overlaysOf(pr).some((o) => !known.has(o.lane_id)) ? [{ id: "", label: "Unplaced" }] : []), ...ov.lanesOf(pr)];       // a v4 project's overlays without a lane still show, at the bottom as they render
         return [...lanes].reverse().map((lane) => ({ id: `ov:${lane.id}`, label: lane.label, kind: "overlay", move: true,
           clips: ov.overlaysOf(pr).filter((o) => (lane.id ? o.lane_id === lane.id : !known.has(o.lane_id))).map((o) => ({ id: ID + o.id, start: o.start_sec || 0, dur: o.duration_sec || 0.1, trim: true, title: short(o),
-            head: [o.kind === "text" ? "T" : "▣"],
+            head: [o.kind === "text" ? "T" : "▣"], selected: app.timelineSelection.overlay === ID + o.id,
             actions: [{ label: "✎", title: "Edit", onClick: () => open(o.kind, o) }, { label: "▲", title: "Draw above the others (higher lane)", onClick: () => edit((x) => ov.restack(x, o.id, 1)) },
               { label: "▼", title: "Draw below the others (lower lane)", onClick: () => edit((x) => ov.restack(x, o.id, -1)) }, { label: "✕", title: "Remove", onClick: () => confirmRemove(o) }] })) }));
       },
       move: (id, d) => edit((pr) => ov.move(pr, id.slice(ID.length), d)),
       trim: (id, edge, d) => edit((pr) => ov.trim(pr, id.slice(ID.length), edge, d)),
-      select: (id) => { const o = ov.find(p.project, id.slice(ID.length)); if (o) open(o.kind, o); },
+      select: (id) => { app.timelineSelection.overlay = id; app.say("timeline.overlay.select"); },
+      activate: (id) => { const o = ov.find(p.project, id.slice(ID.length)); if (o) open(o.kind, o); },
     };
     app.timelineLanes.push(entry);
     app.say("timeline.lanes");          // the stage draws what it has; tell it there is more

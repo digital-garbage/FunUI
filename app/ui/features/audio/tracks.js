@@ -37,8 +37,8 @@ export default {
     }
     const entry = {
       owns: (id) => id.startsWith(ID),
-      lanes: (pr) => [tracksLane(pr, app.timelineAudio, open)].filter(Boolean),
-      select: (id) => { app.timelineAudio = id; app.say("timeline.audio.select"); },
+      lanes: (pr) => [tracksLane(pr, app.timelineSelection.audio, open)].filter(Boolean),
+      select: (id) => { app.timelineSelection.audio = id; app.say("timeline.audio.select"); },
       activate: (id) => open(id.slice(ID.length)),
       move: (id, d) => edit((pr) => moveLane(pr, id.slice(ID.length), d)),
       trim: (id, edge, d) => edit((pr) => trimLane(pr, id.slice(ID.length), edge, d)),

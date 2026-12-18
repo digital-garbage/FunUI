@@ -100,14 +100,23 @@ def switch(conn, local_branch: str, local_commit: str, wait: float = 240.0, poll
         code = (conn.health() or {}).get("code") or {}
     except ServerError:
         return {"say": "", "restarting": False, "blocked": False}
-    if not code or not local_branch or (code.get("branch") == local_branch and code.get("commit") == local_commit):
+    if not code or not local_branch:
+        return {"say": "", "restarting": False, "blocked": False}
+    same_checkout = code.get("branch") == local_branch and code.get("commit") == local_commit
+    stale = bool(code.get("running")) and code.get("running") != local_commit
+    if same_checkout and not stale:
         return {"say": "", "restarting": False, "blocked": False}
     if code.get("dirty"):
         return {"say": f"The backend runs {code.get('branch')} with local changes, so it was left on its own code (this app is on {local_branch}).",
                 "restarting": False, "blocked": True}
     try:
-        got = conn._json("POST", "/api/update", {"branch": local_branch, "commit": local_commit, "drop_queue": False}, ok=(200, 202), timeout=UPDATE_SECONDS)
+        if same_checkout:
+            got = conn._json("POST", "/api/restart", {"mode": "keep", "drop_queue": False}, ok=(200, 202))
+        else:
+            got = conn._json("POST", "/api/update", {"branch": local_branch, "commit": local_commit, "drop_queue": False}, ok=(200, 202), timeout=UPDATE_SECONDS)
     except ServerError as exc:
+        if same_checkout:
+            return {"say": f"The backend could not restart on the current code: {exc}", "restarting": False, "blocked": True}
         return {"say": f"The backend runs {code.get('branch') or 'other code'} but this app is on {local_branch}; it was not moved: {exc}",
                 "restarting": False, "blocked": True}
     if not got.get("restarting"):
@@ -117,12 +126,14 @@ def switch(conn, local_branch: str, local_commit: str, wait: float = 240.0, poll
     while time.monotonic() < deadline:
         try:
             now = (conn.health() or {}).get("code") or {}
-            if now.get("running") and now.get("running") == now.get("commit"):
-                return {"say": f"The backend moved from {code.get('branch') or 'its code'} to {local_branch} and restarted.", "restarting": True, "blocked": False}
+            if now.get("branch") == local_branch and now.get("commit") == now.get("running") == local_commit:
+                say = (f"The backend restarted on {local_branch} {local_commit[:8]}." if same_checkout else
+                       f"The backend moved from {code.get('branch') or 'its code'} to {local_branch} and restarted.")
+                return {"say": say, "restarting": True, "blocked": False}
         except ServerError:
             pass                                                 # restarting: not answering yet
         time.sleep(poll)
-    return {"say": f"The backend moved to {local_branch} but has not answered since it restarted: give it a minute, or restart it from Settings.",
+    return {"say": f"The backend has not confirmed that it restarted on {local_branch}. Give it a minute, or restart it from Settings.",
             "restarting": True, "blocked": False}
 
 

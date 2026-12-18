@@ -812,6 +812,28 @@ def _report_cards(model, ctx) -> None:
     cards.steps, cards.seconds = 0, 0.0
 
 
+def _place_lora_weights(ctx, key, name, state):
+    hooks = ctx.hooks
+    try:
+        if not hooks.merges:
+            hooks.merge_restore(state)
+            return
+        part = ctx.memory.parts[name]
+        kept = state.get("key") == tuple(hooks.merge_key) and bool(state.get("layers"))
+        if not kept and not part.users:
+            ctx.memory.release(name)
+        began = time.perf_counter()
+        folded = hooks.merge_in(ctx.device, True, state, part)
+    except Exception:
+        # A failed merge may already have changed some layers. Reload the model on the next attempt.
+        ctx.cache.discard(key)
+        raise
+    if folded < 0:
+        _say(ctx, f"LoRA merge from the last run kept ({-folded} layers)")
+    elif folded:
+        _say(ctx, f"LoRA merged into {folded} layers in {time.perf_counter() - began:.1f} s{_host('host memory')}")
+
+
 def run(manifest, ctx) -> dict:
     """The stages of one job, timed: the seconds each took go on the job as a note (so a slow run shows where the time went)."""
     marks = []
@@ -1036,19 +1058,7 @@ def _run(manifest, ctx) -> dict:
             for layer in model.denoiser.modules():
                 if isinstance(layer, (LazyInt8Linear, Int8RotLinear)):
                     layer.store_on = ctx.device
-    if hooks.merges:
-        part = ctx.memory.parts[names["h3.dit"]]
-        kept = state.get("key") == tuple(hooks.merge_key) and bool(state.get("layers"))
-        if not kept and not part.users:
-            ctx.memory.release(names["h3.dit"])                      # a new merge is made on the weights as they sit at home, before the card gets them
-        began = time.perf_counter()
-        folded = hooks.merge_in(ctx.device, True, state, part)
-        if folded < 0:
-            _say(ctx, f"LoRA merge from the last run kept ({-folded} layers)")
-        elif folded:
-            _say(ctx, f"LoRA merged into {folded} layers in {time.perf_counter() - began:.1f} s{_host('host memory')}")
-    else:
-        hooks.merge_restore(state)                                   # a run without a merge starts from the files' weights
+    _place_lora_weights(ctx, key, names["h3.dit"], state)
     began = time.perf_counter()
     lazy = finish_lazy(model.denoiser, ctx.device, ctx.memory.parts.get(names["h3.dit"])) if hasattr(model, "denoiser") else 0
     if lazy:

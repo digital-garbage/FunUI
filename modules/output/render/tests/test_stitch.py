@@ -192,6 +192,24 @@ def test_a_separated_audio_lane_plays_the_clips_own_sound_from_its_file(comfy):
 
 
 @needs_ffmpeg
+@pytest.mark.parametrize("keep_picture", [False, True])
+def test_detached_sound_renders_after_deleting_or_shortening_its_video(comfy, keep_picture):
+    make_clip(comfy.output / "source.mp4", 2.0)
+    make_clip(comfy.output / "other.mp4", 1.0, audio=False)
+    proj = projects.Project(width=160, height=120, audio_tracks=[{
+        "id": "track", "kind": "detached", "start_sec": 0.5,
+        "pinned_media": {"filename": "source.mp4", "type": "output"},
+        "source_in_sec": 0.3, "source_dur": 1.5,
+    }])
+    clips = [clip("other.mp4", dur=1, scene_id="new")] if keep_picture else []
+    out = stitch.render(proj, clips)
+    path = comfy.temp / out["media"]["filename"]
+    assert not out["warnings"]
+    assert _video_seconds(path) == pytest.approx(2, abs=0.1)
+    assert _audio_seconds(path) == pytest.approx(2, abs=0.1)
+
+
+@needs_ffmpeg
 def test_export_keeps_the_sound_when_the_first_clip_is_silent(comfy):
     make_clip(comfy.output / "quiet.mp4", 1.0, audio=False)
     make_clip(comfy.output / "loud.mp4", 1.0, audio=True)

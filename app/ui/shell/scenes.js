@@ -101,7 +101,11 @@ export function segments(p) {
   return flat.map((seg) => { const out = { ...seg, start: at }; at += seg.dur; return out; });
 }
 
-export const totalSeconds = (p) => { const s = segments(p); return s.length ? s[s.length - 1].start + s[s.length - 1].dur : 0; };
+export const totalSeconds = (p) => {
+  const last = segments(p).at(-1);
+  return (p.audio_tracks || []).reduce((end, track) => track.kind === "detached"
+    ? Math.max(end, (track.start_sec || 0) + (track.source_dur || 0)) : end, last ? last.start + last.dur : 0);
+};
 
 /** Seconds to `HH:MM:SS` (or `MM:SS` under an hour). */
 export function clock(sec) {

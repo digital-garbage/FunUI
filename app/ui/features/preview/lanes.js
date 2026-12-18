@@ -5,7 +5,7 @@ const bin = (id) => `/fun/api/media/${encodeURIComponent(id)}/file`;
 
 /** Where a lane's sound comes from, and which part of it plays: {url, from, dur} or null. */
 export function laneSource(t, open) {
-  if (t.kind === "separated") {
+  if (t.kind === "separated" || t.kind === "detached") {
     const url = t.pinned_bin_ref ? bin(t.pinned_bin_ref) : t.pinned_media && t.pinned_media.filename ? view(t.pinned_media) : null;
     return url && { url, from: t.pinned_in_sec ?? t.source_in_sec ?? 0, dur: t.pinned_dur ?? t.source_dur ?? 0 };
   }

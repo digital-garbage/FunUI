@@ -1,6 +1,7 @@
 // v4's editing keys: undo/redo, delete the selected scene, +/- zoom the timeline, space/K/L play and pause, J back a second, S split. Scene keys do nothing in Simple mode, where no timeline shows.
 import * as edits from "../../shell/edits.js";
-import { removeTrack, trackFor } from "../../shell/audio.js";
+import { removeSelectedAudio } from "../../shell/audio.js";
+import { remove as removeOverlay } from "../../shell/overlays.js";
 import { segments } from "../../shell/scenes.js";
 
 export default {
@@ -18,18 +19,16 @@ export default {
       app.playhead.set(which === "start" ? s.start : s.start + s.dur);
     };
     const remove = scene(() => {
-      const audio = app.timelineAudio;
+      const audio = app.timelineSelection.audio;
       if (audio) {
-        p.edit((pr) => {
-          if (audio.startsWith("t:")) return removeTrack(pr, audio.slice(2));
-          const clip = pr.scenes.find((s) => s.id === audio.slice(2));
-          if (!clip) return false;
-          const separated = trackFor(pr, clip.id);
-          if (separated) return removeTrack(pr, separated.id);
-          clip.audio_volume = 0;
-          return true;
-        });
-        app.timelineAudio = null; app.say("timeline.audio.select");
+        p.edit((pr) => removeSelectedAudio(pr, audio));
+        app.timelineSelection.audio = null; app.say("timeline.audio.select");
+        return;
+      }
+      if (app.timelineSelection.overlay) {
+        const id = app.timelineSelection.overlay.slice(2);
+        p.edit((pr) => removeOverlay(pr, id));
+        app.timelineSelection.overlay = null; app.say("timeline.overlay.select");
         return;
       }
       return sel.ids.length ? sel.ids.forEach((id) => p.edit((pr) => edits.removeScene(pr, id))) : false;

@@ -24,7 +24,7 @@ const clock = (s) => {
   return `${String(Math.floor(whole / 60)).padStart(2, "0")}:${String(whole % 60).padStart(2, "0")}`;
 };
 
-define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: initial = [], onSeek, onSelect, onTrim, onReorder, onMove, onNudge, onActivate } = {}) => {
+define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: initial = [], onSeek, onSelect, onTrim, onReorder, onMove, onNudge, onActivate, onClear } = {}) => {
   let px = pxPerSecond;
   let lanes = initial;
   let playhead = 0;
@@ -175,8 +175,9 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
     onEnd: () => node.classList.remove("cx-nle-scrubbing") });
   const stopRuler = scrub(ruler), stopGrip = scrub(grip);
   content.addEventListener("click", (e) => {
-    if (e.target.closest(".cx-nle-clip, .cx-nle-ruler, .cx-nle-playhead-grip") || !onSeek) return;
-    onSeek(Math.min(spanOf(), timeAt(e.clientX)));
+    if (e.target.closest(".cx-nle-clip, .cx-nle-ruler, .cx-nle-playhead-grip")) return;
+    onClear?.();
+    onSeek?.(Math.min(spanOf(), timeAt(e.clientX)));
   });
 
   draw();

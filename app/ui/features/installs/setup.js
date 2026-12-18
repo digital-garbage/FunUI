@@ -66,8 +66,8 @@ export function backendSetupNotice(app) {
   }
 
   async function run(items) {
-    if (!items.length || app.backendSetupRunning) return;
-    app.backendSetupRunning = true;
+    if (!items.length || app.installs.setupRunning) return;
+    app.installs.setupRunning = true;
     const failures = [], finished = [];
     const progress = c.notice.post({ id: "backend-setup-progress", tone: "info", title: "Preparing backend", text: "Starting selected actions…" });
     const say = (text) => progress.update({ title: "Preparing backend", text });
@@ -95,7 +95,10 @@ export function backendSetupNotice(app) {
       let safeToRestart = false;
       try {
         await until(async () => {
-          const [health, files] = await Promise.all([app.api.health(), app.api.vedaState()]);
+          const [health, files] = await Promise.all([app.api.health(), app.api.vedaState().catch((err) => {
+            if (err.status === 404 && !items.some((item) => item.kind === "veda")) return { models: [] };
+            throw err;
+          })]);
           return { health, files };
         }, ({ health, files }) => health?.maintenance?.phase === "installing" || (files.models || []).some((m) => m.state === "downloading"));
         safeToRestart = true;
@@ -118,10 +121,10 @@ export function backendSetupNotice(app) {
         } catch (err) { failures.push(`Backend update: ${err.message}`); }
         report();
       } else {
-        app.backendSetupRunning = false;
+        app.installs.setupRunning = false;
         await app.maintenance.restart();
       }
-    } finally { app.backendSetupRunning = false; }
+    } finally { app.installs.setupRunning = false; }
   }
 
   checkConnection();

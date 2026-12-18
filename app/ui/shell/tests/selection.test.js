@@ -20,11 +20,23 @@ test("a click picks one; cmd toggles; shift extends from where you started", () 
   assert.deepEqual(sel.ids, ["a", "b"]);
 });
 
-test("a clip that is gone drops out of the selection, and nothing selected falls back to the focus", () => {
+test("a clip that is gone drops out of the selection", () => {
   const project = fake(order);
   const sel = createSelection({ project });
   sel.pick("c", {}, order);
   project.scenes = project.scenes.filter((s) => s.id !== "c");
   sel.heal();
-  assert.deepEqual(sel.ids, [project.selectedId]);
+  assert.deepEqual(sel.ids, []);
+});
+
+
+test("clear leaves the inspector focus without silently selecting it again", () => {
+  const sel = createSelection({ project: fake(order) });
+  assert.deepEqual(sel.ids, ["a"]);
+  sel.clear();
+  assert.deepEqual(sel.ids, []);
+  assert.equal(sel.focus, "a");
+  sel.pick("b");
+  sel.pick("b", { additive: true });
+  assert.deepEqual(sel.ids, []);
 });

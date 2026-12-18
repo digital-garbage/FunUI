@@ -62,13 +62,13 @@ class ModelCache:
             self.touched.add(key)
             return self.items[key]
         while len(self.items) >= self.limit:            # a different model is about to load: the old one goes first, from the card and the host alike
-            self._drop(next(iter(self.items)))
+            self.discard(next(iter(self.items)))
         return None
 
     def add(self, key, model, parts: Dict[str, torch.nn.Module], stream: Dict[str, str] = None) -> Dict[str, str]:
         """Register the model's parts (all or none) and keep it. Returns part name -> memory name."""
         while len(self.items) >= self.limit:
-            self._drop(next(iter(self.items)))
+            self.discard(next(iter(self.items)))
         names, done = {}, []
         try:
             for name, module in parts.items():
@@ -93,14 +93,14 @@ class ModelCache:
         for key in list(self.items):
             owner = next((x for x in (key if isinstance(key, tuple) else (key,)) if isinstance(x, str) and x in known), None)
             if owner is not None and owner not in modules:
-                self._drop(key)
+                self.discard(key)
 
     def trim(self) -> None:
         """What the job that just ended did not ask for is not kept: it is not needed now and nothing says the next one will."""
         for key in [k for k in self.items if k not in self.touched]:
-            self._drop(key)
+            self.discard(key)
 
-    def _drop(self, key) -> None:
+    def discard(self, key) -> None:
         self.items.pop(key, None)
         for full in self.parts.pop(key, []):
             try:
@@ -277,7 +277,8 @@ class Runner:
         if family not in self.families:
             raise JobFailed(f"This server cannot run the model family {family!r}.", stage="load")
         try:
-            stations = Stations(self._open_learned(manifest), self.modules)
+            plan = self._open_learned(manifest)
+            stations = Stations(plan, self.modules)
         except LookupError as exc:
             module, station = exc.args
             raise JobFailed(f"The module {module} is not on this server.", stage=station, module=module) from None
@@ -292,12 +293,18 @@ class Runner:
             enabled = ", ".join(dict.fromkeys(stations.enhancements()))
             if enabled:
                 log.info("job %s: enhancements: %s", job.id[:8], enabled)
-        hooks = RunHooks()
-        ctx = JobContext(job.id, self.memory, self.device, self.dtype(manifest), control, self.library, self.assets, self.cache,
-                         hooks=hooks, stations=stations, extras=self.extras)
-        hooks.state.device, hooks.state.dtype = self.device, ctx.dtype
         asked = (manifest.get("providers") or {}).get("attention") or "sdpa"
-        hooks.state.attention = asked if asked in attention.available(self.device) else "sdpa"
+        attention_provider = asked if asked in attention.available(self.device) else "sdpa"
+        dtype = self.dtype(manifest)
+
+        def start_attempt(stations):
+            ctx = JobContext(job.id, self.memory, self.device, dtype, control, self.library, self.assets, self.cache,
+                             stations=stations, extras=self.extras)
+            ctx.hooks.state.device, ctx.hooks.state.dtype = self.device, dtype
+            ctx.hooks.state.attention = attention_provider
+            return ctx
+
+        ctx = start_attempt(stations)
         try:
             self._take_the_card(job, control, stations)
             with self.exclusive, torch.inference_mode():
@@ -305,11 +312,14 @@ class Runner:
                 self.extras.keep_only_for({m for _at, m, *_rest in stations.steps}, set(self.modules))
                 self.extras.begin()
                 self.memory.new_job()                  # inside the lock: a queued job must not reset the report of a training run that holds the card
+                before_attempt = list(stations.notes)
                 try:
                     control.progress(0, 0, "load")
                     results = model_server.run(manifest, ctx)
-                except torch.OutOfMemoryError:
-                    # Someone outside the manager (the enhancer's model) may hold the card: when it lets go, the run goes again once.
+                except torch.OutOfMemoryError as exc:
+                    # Clear the failed attempt's hooks before freeing memory or preparing the model again.
+                    ctx.hooks.close()
+                    let_go(exc)
                     self.memory.release_all()
                     killed = self.memory.kill()
                     freed = self.memory._yield() or killed
@@ -317,6 +327,9 @@ class Runner:
                     if not (freed or moved):
                         raise
                     log.warning("out of memory: %s, running again", "the enhancer was stopped" if freed else "idle parts went back to the host")
+                    stations = Stations(plan, self.modules)
+                    stations.notes.extend(before_attempt)
+                    ctx = start_attempt(stations)
                     stations.notes.append("The card ran out of memory: " + ("the enhancer was stopped" if freed else "parts that were not working went back to the host")
                                           + " and the run went again.")
                     control.progress(0, 0, "load")
@@ -370,7 +383,7 @@ class Runner:
         except ValueError as exc:
             raise JobFailed(str(exc), stage="prepare") from None
         finally:
-            hooks.close()
+            ctx.hooks.close()
             try:
                 self.extras.trim()                      # a part a module loaded beside the model stays only while runs keep asking for it
             except Exception:                           # noqa: BLE001 -- freeing must never hide the run's own result
