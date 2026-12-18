@@ -16,7 +16,7 @@ async function until(read, pending) {
 
 export function backendSetupNotice(app) {
   let entry = null, connected = false, stopped = false, dismissed = false, hidden = false;
-  try { hidden = window.localStorage.getItem(HIDE_NOTICE) === "1"; } catch { /* Storage may be unavailable. */ }
+  try { hidden = localStorage.getItem(HIDE_NOTICE) === "1"; } catch { /* Storage may be unavailable. */ }
   app.installs.openBackendSetup = open;
   const notice = () => {
     if (entry || dismissed || hidden || !connected) return;
@@ -26,7 +26,7 @@ export function backendSetupNotice(app) {
         c.button.sm({ label: "Check backend…", tone: "primary", onClick: open }),
         c.button.sm({ label: "Don’t show again", tone: "ghost", onClick: () => {
           hidden = true;
-          try { window.localStorage.setItem(HIDE_NOTICE, "1"); } catch { /* Hidden for this session. */ }
+          try { localStorage.setItem(HIDE_NOTICE, "1"); } catch { /* Hidden for this session. */ }
           entry?.remove();
         } }),
       ] }),
