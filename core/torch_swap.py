@@ -156,10 +156,13 @@ def _constraints(path):
 def _release(path, output):
     """Unpin the constrained packages pip names in its conflict report, so the solver can move
     them to what the new torch needs. -> whether anything was freed (else a retry is pointless)."""
-    text = output.lower().replace("_", "-")
+    import re
+    text = " ".join(l for l in output.lower().replace("_", "-").splitlines() if not l.lstrip().startswith("[notice]"))
     with open(path) as f:
         lines = f.read().splitlines()
-    kept = [l for l in lines if l.split("==")[0].lower().replace("_", "-") not in text]
+    def named(l):
+        return re.search(r"(?<![a-z0-9.-])" + re.escape(l.split("==")[0].lower().replace("_", "-")) + r"(?![a-z0-9-])", text) is not None
+    kept = [l for l in lines if not named(l)]
     with open(path, "w") as f:
         f.write("\n".join(kept) + "\n")
     return len(kept) < len(lines)

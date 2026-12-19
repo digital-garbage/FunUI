@@ -149,7 +149,12 @@ else
   # A re-run adds what is missing and leaves every installed package as it is. One that needs a newer version is named, not changed.
   KEEP="$(mktemp)"; "$VPY" -m pip freeze --exclude-editable 2>/dev/null | grep -E '^[A-Za-z0-9_.-]+==' > "$KEEP" || true
   if ! pip_with_progress -c "$KEEP" -r "$DIR/requirements/$ROLE.txt"; then
-    say "Note: some installed packages are older than FunUI now asks for, so they were left as they are. To upgrade them, run this installer again with FUNUI_UPGRADE=1 in front."
+    TOO_OLD=""                                        # one conflict stops the whole install: go line by line so the rest still arrives
+    while IFS= read -r LINE; do
+      case "$LINE" in ""|\#*|-*) continue ;; esac
+      pip_with_progress -c "$KEEP" "$LINE" >/dev/null 2>&1 || TOO_OLD="$TOO_OLD $LINE"
+    done < "$DIR/requirements/$ROLE.txt"
+    [ -z "$TOO_OLD" ] || say "Note: these installed packages are older than FunUI now asks for, so they were left as they are:$TOO_OLD. To upgrade them, run this installer again with FUNUI_UPGRADE=1 in front."
   fi
   rm -f "$KEEP"
 fi

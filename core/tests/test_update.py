@@ -481,3 +481,20 @@ def test_an_ignored_file_of_the_person_is_not_overwritten_by_a_switch(repo):
     with pytest.raises(update.GitUpdateError, match="ignored file"):
         update.checkout("other", pull_after=False, install_deps=False)
     assert (repo / "app.cfg").read_text() == "MINE\n"
+
+
+def test_an_ignored_file_is_safe_when_the_target_branch_is_only_on_origin(repo):
+    (repo / ".gitignore").write_text("app.cfg\n")
+    _git(repo, "add", ".gitignore")
+    _git(repo, "commit", "-m", "ignore")
+    main = _git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    _git(repo, "checkout", "-q", "-b", "tmp")
+    (repo / "app.cfg").write_text("theirs\n")
+    _git(repo, "add", "-f", "app.cfg")
+    _git(repo, "commit", "-m", "tracks it")
+    _git(repo, "update-ref", "refs/remotes/origin/far", "HEAD")
+    _git(repo, "checkout", "-q", main)
+    _git(repo, "branch", "-D", "tmp")
+    (repo / "app.cfg").write_text("MINE\n")
+    with pytest.raises(update.GitUpdateError, match="ignored file"):
+        update._ignored_clash("far")

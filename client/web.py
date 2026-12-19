@@ -47,7 +47,7 @@ class Backend:
         started_with = self.session
         got = self.finder(self.state, self.install_file, ssh_known_hosts=self.state / "known_hosts")
         with self.lock:
-            if self.session is not started_with:             # a connection was made while this looked: that one stays
+            if self.stopped or self.session is not started_with:             # a connection was made while this looked: that one stays
                 if got.session is not None:
                     got.session.close()
                 return

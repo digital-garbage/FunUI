@@ -186,10 +186,14 @@ def _unique_local_commits(branch: str) -> list[str]:
 
 def _ignored_clash(ref: str) -> None:
     """Refuse when an ignored file of the person's sits where `ref` tracks a file: git would overwrite it without a word and a stash does not hold ignored files."""
+    for cand in (f"refs/heads/{ref}", f"refs/remotes/origin/{ref}"):      # a branch name: the local one, else origin's copy
+        if _run_git("rev-parse", "--verify", "--quiet", cand).returncode == 0:
+            ref = cand
+            break
     mine = _run_git("ls-files", "--others", "--ignored", "--exclude-standard")
     theirs = _run_git("ls-tree", "-r", "--name-only", ref)
     if mine.returncode != 0 or theirs.returncode != 0:
-        return                                           # cannot compare: git itself still refuses what it cannot overwrite safely
+        raise GitUpdateError("Your own ignored files could not be compared with the target, so nothing was changed.")
     clash = sorted((set((mine.stdout or "").split("\n")) & set((theirs.stdout or "").split("\n"))) - {""})
     if clash:
         raise GitUpdateError(f"Your own ignored file(s) {', '.join(clash[:5])} would be overwritten. Move them first.")

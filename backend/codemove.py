@@ -6,6 +6,8 @@ def move_code(branch: str, commit: str = "") -> dict:
     from core import update as u
     before = u._current_commit()
     u._run_git("fetch", "--prune", "origin")          # a branch made since the last fetch is known here too
+    if commit and u._run_git("cat-file", "-e", f"{commit}^{{commit}}").returncode != 0:
+        raise u.GitUpdateError(f"The server cannot find commit {commit[:8]} on origin: push it first.")      # before anything moves
     if branch != u._current_branch():
         if u._is_dirty(untracked=False):
             raise u.GitUpdateError("The server's copy has local changes; it was left as it is.")
@@ -13,13 +15,10 @@ def move_code(branch: str, commit: str = "") -> dict:
     else:
         result = u.pull(branch, install_deps=True)
     if commit and not (u._run_git("rev-parse", "HEAD").stdout or "").strip().startswith(commit):
-        known = u._run_git("cat-file", "-e", f"{commit}^{{commit}}")
-        if known.returncode != 0:
-            raise u.GitUpdateError(f"The server cannot find commit {commit[:8]} on origin: push it first.")
         if u._is_dirty(untracked=False):
-            raise u.GitUpdateError("The server's copy has local changes; it was left as it is.")
+            raise u.GitUpdateError("The server's copy has local changes; it stays where it is now (on the new branch).")
         if u._unique_local_commits(u._current_branch()):
-            raise u.GitUpdateError("The server's copy has commits of its own that origin does not have; it was left as it is.")
+            raise u.GitUpdateError("The server's copy has commits of its own that origin does not have; it stays where it is now.")
         mine = u._run_git("ls-files", "--others")                   # a file of the server's own that the target also tracks would be overwritten
         theirs = u._run_git("ls-tree", "-r", "--name-only", commit)
         if mine.returncode != 0 or theirs.returncode != 0:
