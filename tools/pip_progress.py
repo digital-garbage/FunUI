@@ -102,11 +102,14 @@ def main(argv=None) -> int:
     ap.add_argument("--index-url")
     ap.add_argument("--downloads", default=None)
     ap.add_argument("-r", dest="requirements")
+    ap.add_argument("-c", dest="constraints")
     ap.add_argument("packages", nargs="*")
     args = ap.parse_args(argv)
     wanted = ["-r", args.requirements] if args.requirements else []
     wanted += args.packages
     index = ["--index-url", args.index_url] if args.index_url else []
+    if args.constraints:
+        index += ["-c", args.constraints]                 # what is installed stays as it is
 
     print("Working out what to download...", flush=True)
     with tempfile.TemporaryDirectory() as tmp:

@@ -120,6 +120,7 @@ fi
 
 # --- its own Python environment --------------------------------------------------------------------------
 VENV="$DIR/.venv"
+FIRST_RUN=1; [ -x "$VENV/bin/python" ] && FIRST_RUN=""
 [ -x "$VENV/bin/python" ] || "$PY" -m venv "$VENV"
 VPY="$VENV/bin/python"
 "$VPY" -m pip install --quiet --upgrade pip
@@ -142,7 +143,16 @@ fi
 
 [ -f "$DIR/requirements/$ROLE.txt" ] || fail "branch $BRANCH has no requirements/$ROLE.txt, so it is not a version with a $ROLE install. Set FUNUI_BRANCH to another branch, or remove $DIR and run again."
 say "Installing what FunUI needs"
-pip_with_progress -r "$DIR/requirements/$ROLE.txt"
+if [ -n "$FIRST_RUN" ] || [ -n "${FUNUI_UPGRADE:-}" ]; then
+  pip_with_progress -r "$DIR/requirements/$ROLE.txt"
+else
+  # A re-run adds what is missing and leaves every installed package as it is. One that needs a newer version is named, not changed.
+  KEEP="$(mktemp)"; "$VPY" -m pip freeze --exclude-editable 2>/dev/null | grep -E '^[A-Za-z0-9_.-]+==' > "$KEEP" || true
+  if ! pip_with_progress -c "$KEEP" -r "$DIR/requirements/$ROLE.txt"; then
+    say "Note: some installed packages are older than FunUI now asks for, so they were left as they are. To upgrade them, run this installer again with FUNUI_UPGRADE=1 in front."
+  fi
+  rm -f "$KEEP"
+fi
 
 # --- remember what this install is, so the app finds its backend and updates keep the right list ----------
 mkdir -p "$STATE" "$DATA" "$BIN"
