@@ -230,7 +230,7 @@ def rollback_target() -> dict | None:
     if proc.returncode != 0:
         return None
     commit = proc.stdout.strip()
-    if not commit or commit == _current_commit():
+    if not commit or commit.startswith(_current_commit()):
         return None
     subject = _run_git("log", "-1", "--format=%s", commit)
     return {"commit": commit, "subject": (subject.stdout or "").strip()}
@@ -256,6 +256,9 @@ def rollback() -> dict:
     target = rollback_target()
     if target is None:
         raise GitUpdateError("Nothing to roll back to.")
+    own = _unique_local_commits(_current_branch()) if _on_origin(_current_branch()) else []
+    if own:
+        raise GitUpdateError(f"This checkout has {len(own)} local commit(s) that are not on origin; rolling back would drop them. Push or move them first.")
     stashed = _stash_if_dirty("rolling back")
 
     def _do():
@@ -713,7 +716,7 @@ def pull(branch: str | None = None, *, install_deps: bool = False) -> dict:
             raise GitUpdateError(
                 f"{msg}\n\nThis checkout has {len(unique)} local commit(s) that are not on "
                 f"origin/{branch}. Push or move them first - updating would discard them.")
-        mine = _run_git("ls-files", "--others", "--exclude-standard")           # an untracked file of the person's that upstream also has would be overwritten
+        mine = _run_git("ls-files", "--others")           # an untracked file of the person's that upstream also has would be overwritten
         theirs = _run_git("ls-tree", "-r", "--name-only", f"origin/{branch}")
         if mine.returncode != 0 or theirs.returncode != 0:
             clash = ["<unknown>"]
@@ -780,6 +783,8 @@ def checkout(branch: str, *, pull_after: bool = True, install_deps: bool = False
             # succeeded, and that failure must still name the stash.
             pulled = pull(branch, install_deps=install_deps)
             result.update(pulled)
+            result["before"] = before_commit                       # the move is from where the switch began, not from after the checkout
+            result["updated"] = bool(pulled.get("updated")) or before_commit != result.get("after")
         else:
             result["after"] = _current_commit()
             result["updated"] = result["before"] != result["after"]

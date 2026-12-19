@@ -48,3 +48,12 @@ def test_only_a_less_than_limit_counts_as_above_the_cap(monkeypatch):
     assert not update.above_cap("spacy", ">=3.8,<3.9")               # below its floor is not above its cap
     monkeypatch.setattr(update, "_installed_version", lambda name: "3.0.14")
     assert update.above_cap("preshed", "<3.0.14")
+
+
+def test_rollback_refuses_to_drop_a_local_commit(monkeypatch):
+    monkeypatch.setattr(update, "rollback_target", lambda: {"commit": "abc", "subject": ""})
+    monkeypatch.setattr(update, "_current_branch", lambda: "milestone")
+    monkeypatch.setattr(update, "_unique_local_commits", lambda b: ["mine"]); monkeypatch.setattr(update, "_on_origin", lambda b: True)
+    import pytest
+    with pytest.raises(update.GitUpdateError, match="local commit"):
+        update.rollback()

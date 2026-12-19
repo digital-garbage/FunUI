@@ -333,7 +333,7 @@ def register(routes, prefix=None):
             # "Save video as" names the file from this; the route itself ends in /file
             "Content-Disposition": f"inline; filename*=UTF-8''{quote(name)}"})
 
-    # Composer ▸ Files: FunUI's own library files on disk, to see and delete (v4 had it). Only these names: no path reaches here.
+    # Composer ▸ Files: FunUI's own library files on disk, to see and delete. Only these names: no path reaches here.
     library = lambda: {f.name: f for f in (config.SHORTCUTS_FILE, config.SHORTCUT_CATEGORIES_FILE, config.REVOLVER_FILE, config.MARKERS_FILE)}
 
     @routes.get(P + "/api/files")

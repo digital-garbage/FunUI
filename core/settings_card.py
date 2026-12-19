@@ -7,15 +7,9 @@ inputs are wired instead of typed, and the host facts (torch, CUDA, GPU,
 attention backend) that decide whether the setup is reproducible at all on
 another box.
 
-Ported from v4's `movie_editor/backend/settings_card.py`, cut down hard: v4's
-version spent most of its length (`_OWNED_BY`, `_EDITOR_DEFAULTS`,
-`_pass_rows`, `_sampling_sections`, `_node_inputs`) describing FunUIStudio
-and the LTX-AV Scene Chain Sampler's own hardcoded knob tables -- neither
-node exists in v5's module-driven pipeline, so none of that has anything to
-describe here. What is genuinely generic -- walking a slot's real inputs,
-detecting a wired one, rendering the PNG -- is kept close to verbatim.
+What is generic about a slot -- walking its real inputs, detecting a wired one, rendering the PNG -- lives here.
 
-Two decisions worth knowing, both v4's:
+Two decisions worth knowing:
 
 * **Only inputs that were TYPED are listed as values.** A wired input's value
   is whatever the upstream slot produces, so printing the stale widget still
@@ -95,7 +89,7 @@ def _rows_from_list(value):
     """A funui_list widget's JSON array as [(label, value)], or None if it isn't one.
 
     Detected by content rather than by asking object_info: the value has to
-    be parsed to be printed anyway, and a card that needs a live ComfyUI to
+    be parsed to be printed anyway, and a card that needs a live backend to
     render is a card you cannot export from a broken install.
     """
     if not isinstance(value, str) or not value.strip().startswith("["):
@@ -157,8 +151,7 @@ def collect(slots: list, host: dict, *, project_name=None, render=None) -> dict:
     `slots` is the live pipeline exactly as `GET /api/pipeline`/`PS.slots()`
     hand it around: `{id, node, group, inputs, roles?}` per slot, a wired
     input arriving as `[source_slot_id, output_index]` (`core.graph.is_link`)
-    rather than a scalar. No FunUIStudio/Chain-Sampler shape to adapt --
-    v5's pipeline has no such nodes, so every slot is walked the same way.
+    rather than a scalar. Every slot is walked the same way.
     """
     by_id = {s.get("id"): s for s in (slots or []) if isinstance(s, dict)}
     sections = []
