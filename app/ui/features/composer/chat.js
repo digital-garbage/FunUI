@@ -173,6 +173,7 @@ export function chat(app, own) {
       const message = draft.trim();
       if (!message || replying) return;
       replying = true; draft = ""; draw(true);
+      const sentIn = p.project && p.project.id;
       const pick = ["temperature", "top_p", "top_k", "min_p", "repetition_penalty", "presence_penalty", "max_length", "compact", "context_tokens", "thinking", "thinking_chat", "greedy", "seed", "encoder_file", "engine_model", "self_edit", "precision", "prefix_cache", "lookup_tokens", "compile_decode", "chat_prompt", "notes_prompt", "compact_prompt", "edit_prompt"];
       try {
         const body = { conversation: ck, message, comments: list.map((x) => x.comment), notes: String(p.pref("enhance_notes", "") || ""), video_length: unitLength(p.project, shown()), aspect_ratio: aspectOf(p.project, shown()), ...Object.fromEntries(pick.filter((k) => inp[k] !== undefined).map((k) => [k, inp[k]])), ...(eng ? { engine_model: eng } : {}) };
@@ -192,7 +193,7 @@ export function chat(app, own) {
           if (r && !r.ok) throw new Error(r.status || "the model could not answer");
         } else r = await app.api.enhancerChat(body);
         if (r && r.compacted) c.toast.warn({ text: "The conversation was getting long: the earlier turns were summarised." });
-        if (r && ((r.remember || []).length || (r.forget || []).length)) p.setPref("enhance_notes", applyNotes(p.pref("enhance_notes", ""), r.remember, r.forget));
+        if (r && ((r.remember || []).length || (r.forget || []).length) && (p.project && p.project.id) === sentIn) p.setPref("enhance_notes", applyNotes(p.pref("enhance_notes", ""), r.remember, r.forget));
       } catch (e) { draft = message; c.toast.warn({ text: `No reply: ${(e && e.message) || e}` }); }
       refocus = app.dom.typingIn(page.node, "TEXTAREA"); replying = false; stick = true; look(true);        // forced: a person typing the next message must still see this answer arrive
     };

@@ -13,10 +13,10 @@ export default {
   setup({ host, app }) {
     const p = app.project;
     let open = wasOpen(), known = [];
-    const rows = c.gallery.rows({ items: [], onActivate: (item) => p.open(item.id) });
+    const rows = c.gallery.rows({ items: [], onActivate: (item) => p.open(item.id).catch((err) => c.toast.warn({ text: err.message })) });
     const news = c.button.sm({ label: "＋ New", onClick: async () => {
       const name = await c.modal.prompt({ title: "New project", label: "Name", value: "Untitled" }).result;
-      if (name) await p.newProject(name.trim() || "Untitled");
+      if (name) await p.newProject(name.trim() || "Untitled").catch((err) => c.toast.warn({ text: err.message }));
     } });
     const fold = c.button.sm({ icon: "chevronRight", label: "Projects", tone: "ghost", expanded: open, title: "Show or hide the list of projects", onClick: () => {
       open = !open;

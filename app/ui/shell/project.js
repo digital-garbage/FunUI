@@ -160,6 +160,12 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
     timer = setTimeout(tick, (every > 0 ? every : 3) * 1000);
   }
 
+  let saveFailed = false;
+  /** Before another project replaces this one: its edits must have reached the server, or it stays open. */
+  async function saved() {
+    await flush();
+    if (saveFailed && dirty) throw new Error("This project could not be saved, so it stays open. Check the connection and try again.");
+  }
   async function flush(target = project, leaving = false) {
     if (timer) { clearTimeout(timer); timer = null; }
     if (!target || !dirty) return saving;           // nothing new to write, but one on its way is waited for
@@ -170,11 +176,12 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
     dirty = false;
     const body = { ...target };
     saving = put(body, leaving).then((saved) => {
+      saveFailed = false;
       // Only the fields the server owns are taken back: replacing the whole
       // project would overwrite whatever was typed while the PUT was in flight.
       if (target && saved && target.id === saved.id) target.updated_at = saved.updated_at;
     }).catch((err) => {
-      dirty = true;                       // it is still unsaved, so say so
+      dirty = true; saveFailed = true;    // it is still unsaved, so say so
       if (onError) onError(err);
     }).finally(() => { saving = null; });
     return saving;
@@ -216,7 +223,7 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
 
     async open(id) {
       const mine = ++generation;
-      await beforeSwitch(); await flush();     // an edit still landing elsewhere (the pipeline) reaches THIS project first
+      await beforeSwitch(); await saved();     // an edit still landing elsewhere (the pipeline) reaches THIS project first
       const found = await read(id);
       // A newer switch already won this race (another open/new/import started
       // after this one and has already landed) -- applying this one now would
@@ -232,7 +239,7 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
 
     async newProject(name) {
       const mine = ++generation;
-      await beforeSwitch(); await flush();
+      await beforeSwitch(); await saved();
       const made = await create(name);
       if (mine !== generation) {
         // Superseded by a newer switch -- this one already created a real
@@ -264,7 +271,7 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
      */
     async importProject(data) {
       const mine = ++generation;
-      await beforeSwitch(); await flush();
+      await beforeSwitch(); await saved();
       const imported = await json("POST", `${BASE}/import`, data);
       if (mine !== generation) {
         remove(imported.id).catch(() => {});   // superseded -- see newProject()
