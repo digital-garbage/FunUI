@@ -379,7 +379,7 @@ class Memory:
                 total = int(self._total_bytes(self.device))
             except Exception:                    # noqa: BLE001 -- the size of the card unknown: not settled
                 return False
-            kept = sum(p.bytes for p in self.parts.values() if p is not part and p.on_device and not p.users and not p.settled)      # a settled part gives way when the room is needed
+            kept = sum(p.bytes for p in self.parts.values() if p is not part and p.on_device and (p.users or not p.settled))      # a settled part gives way when the room is needed
             return need_bytes + max(part.working_bytes, working_bytes) + headroom_bytes + self.reserve + kept <= total
 
     def settle(self, name: str) -> None:

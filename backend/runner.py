@@ -63,13 +63,19 @@ class ModelCache:
             self.touched.add(key)
             return self.items[key]
         while len(self.items) >= self.limit:            # a different model is about to load: the old one goes first, from the card and the host alike
-            self.discard(next(iter(self.items)))
+            old = next(iter(self.items))
+            self.discard(old)
+            if old in self.items:                       # still in use: it cannot go now
+                break
         return None
 
     def add(self, key, model, parts: Dict[str, torch.nn.Module], stream: Dict[str, str] = None) -> Dict[str, str]:
         """Register the model's parts (all or none) and keep it. Returns part name -> memory name."""
         while len(self.items) >= self.limit:
-            self.discard(next(iter(self.items)))
+            old = next(iter(self.items))
+            self.discard(old)
+            if old in self.items:
+                break
         names, done = {}, []
         try:
             for name, module in parts.items():
@@ -102,12 +108,16 @@ class ModelCache:
             self.discard(key)
 
     def discard(self, key) -> None:
-        self.items.pop(key, None)
+        item = self.items.pop(key, None)
+        kept = []
         for full in self.parts.pop(key, []):
             try:
                 self.memory.discard(full)          # freed where it stands: no copy to the host on the way out
             except Exception:
                 log.warning("could not let go of %s", full, exc_info=True)
+                kept.append(full)
+        if kept:                                    # a part still in use stays known, so a later add of the same key does not collide
+            self.items[key], self.parts[key] = item, kept
         import gc
         gc.collect()
         if torch.cuda.is_available():

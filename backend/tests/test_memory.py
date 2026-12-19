@@ -241,3 +241,18 @@ def test_a_settled_part_nobody_uses_gives_the_card_back_when_the_working_part_ne
     with mem.use("work", working_bytes=size * 2):
         pass
     assert not mem.parts["idle"].settled, "the idle part kept the card while the working one needed room"
+
+
+def test_a_part_in_use_on_the_card_counts_against_settling(monkeypatch):
+    import torch
+    from backend.memory import Memory
+    mem = Memory(torch.device("cpu"))
+    mem.device = type("D", (), {"type": "cuda"})()
+    monkeypatch.setattr(mem, "_total_bytes", lambda d: 24 << 30)
+    a, b = torch.nn.Linear(1, 1), torch.nn.Linear(1, 1)
+    mem.register("a", a); mem.register("b", b)
+    mem.parts["a"].bytes, mem.parts["a"].on_device = 3 << 30, True
+    mem.parts["b"].bytes, mem.parts["b"].on_device = 19 << 30, True
+    idle = mem.can_settle("a", 3 << 30, 2 << 30)
+    mem.parts["b"].users = 1
+    assert mem.can_settle("a", 3 << 30, 2 << 30) == idle
