@@ -41,3 +41,10 @@ def test_a_package_above_its_cap_is_moved_down_and_the_add_on_is_not_called_pres
     camera = next(a for a in addons.ADDONS if a["id"] == "camera") if hasattr(addons, "ADDONS") else None
     if camera is not None:
         assert addons._old(camera)
+
+
+def test_only_a_less_than_limit_counts_as_above_the_cap(monkeypatch):
+    monkeypatch.setattr(update, "_installed_version", lambda name: "3.7.5")
+    assert not update.above_cap("spacy", ">=3.8,<3.9")               # below its floor is not above its cap
+    monkeypatch.setattr(update, "_installed_version", lambda name: "3.0.14")
+    assert update.above_cap("preshed", "<3.0.14")

@@ -457,6 +457,12 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
     async def off(fn, *args):
         return await asyncio.get_running_loop().run_in_executor(None, fn, *args)
 
+    probes = __import__("concurrent.futures").futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="funui-probe")
+
+    async def probe(fn, *args):
+        """The page's regular health checks have a pool of their own: a backend that never answers ties these up, never the other calls."""
+        return await asyncio.get_running_loop().run_in_executor(probes, fn, *args)
+
     @table.get(P + "/api/pipeline")
     async def _pipeline_get(_req):
         caps = await off(_editor_caps, backend)
@@ -715,7 +721,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
         theirs, maintenance, addon_restart = "", None, False
         if session is not None and session.conn is not None:
             try:
-                said = await asyncio.wait_for(off(session.conn.health), 3)
+                said = await asyncio.wait_for(probe(session.conn.health), 3)
                 theirs = str(said.get("boot") or "")
                 maintenance = said.get("maintenance") if isinstance(said.get("maintenance"), dict) else None
                 addon_restart = bool(said.get("addon_restart"))
@@ -730,7 +736,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
         if session is not None and session.conn is not None:
             busy = await off(runs.working)
             try:
-                await asyncio.wait_for(off(session.conn.health), BUSY_WAIT if busy else 10)
+                await asyncio.wait_for(probe(session.conn.health), BUSY_WAIT if busy else 10)
                 backend.misses = 0
             except Exception:  # noqa: BLE001  any failure means the same thing here: it did not answer
                 backend.misses += 1                      # a busy backend or a slow line misses a check now and then

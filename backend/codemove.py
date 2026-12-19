@@ -18,9 +18,11 @@ def move_code(branch: str, commit: str = "") -> dict:
             raise u.GitUpdateError(f"The server cannot find commit {commit[:8]} on origin: push it first.")
         if u._is_dirty(untracked=False):
             raise u.GitUpdateError("The server's copy has local changes; it was left as it is.")
+        if u._unique_local_commits(u._current_branch()):
+            raise u.GitUpdateError("The server's copy has commits of its own that origin does not have; it was left as it is.")
         reset = u._run_git("reset", "--hard", commit)
         if reset.returncode != 0:
             raise u.GitUpdateError((reset.stderr or "git reset failed").strip())
     after = u._current_commit()
     return {"branch": branch, "before": before, "after": after, "moved": before != after,
-            "requirements": result.get("requirements")}
+            "requirements": result.get("requirements"), **({"stashed": result["stashed"]} if result.get("stashed") else {})}

@@ -117,10 +117,16 @@ def switch(conn, local_branch: str, local_commit: str, wait: float = 240.0, poll
     except ServerError as exc:
         if same_checkout:
             return {"say": f"The backend could not restart on the current code: {exc}", "restarting": False, "blocked": True}
+        if "code moved" in str(exc):                              # moved, but a job arrived before the restart: say what is true
+            return {"say": str(exc), "restarting": False, "blocked": True}
         return {"say": f"The backend runs {code.get('branch') or 'other code'} but this app is on {local_branch}; it was not moved: {exc}",
                 "restarting": False, "blocked": True}
+    if got.get("stashed"):
+        stash_note = f" {got['stashed']}"
+    else:
+        stash_note = ""
     if not got.get("restarting"):
-        return {"say": f"The backend is on {local_branch} now.", "restarting": False, "blocked": False}
+        return {"say": f"The backend is on {local_branch} now.{stash_note}", "restarting": False, "blocked": False}
     deadline = time.monotonic() + wait
     time.sleep(poll)
     while time.monotonic() < deadline:
@@ -128,7 +134,7 @@ def switch(conn, local_branch: str, local_commit: str, wait: float = 240.0, poll
             now = (conn.health() or {}).get("code") or {}
             if now.get("branch") == local_branch and now.get("commit") == now.get("running") == local_commit:
                 say = (f"The backend restarted on {local_branch} {local_commit[:8]}." if same_checkout else
-                       f"The backend moved from {code.get('branch') or 'its code'} to {local_branch} and restarted.")
+                       f"The backend moved from {code.get('branch') or 'its code'} to {local_branch} and restarted.") + stash_note
                 return {"say": say, "restarting": True, "blocked": False, "confirmed": True}
         except ServerError:
             pass                                                 # restarting: not answering yet

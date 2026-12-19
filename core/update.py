@@ -438,7 +438,14 @@ def requirement_status() -> dict:
 def above_cap(name: str, spec: str) -> bool:
     """True when `name` is installed at a version its specifier rules out and the specifier has a "<" limit (a release known not to work)."""
     have = _installed_version(name)
-    return bool(have and spec and "<" in spec and not _satisfies(have, spec))
+    if not (have and spec and "<" in spec):
+        return False
+    try:
+        from packaging.specifiers import SpecifierSet
+        from packaging.version import Version
+        return any(s.operator in ("<", "<=") and Version(have) not in s for s in SpecifierSet(spec))      # only a "<" limit counts; a package below its floor is another matter
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _satisfies(have: str, spec: str) -> bool:
