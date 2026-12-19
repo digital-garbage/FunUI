@@ -387,6 +387,8 @@ class Memory:
         another part needs the room."""
         with self._lock:
             part = self.parts[name]
+            if self.device.type == "cuda" and not part.on_device:
+                self._room_for(part.bytes, name)              # others that are idle give the card back first
             _move(part.module, self.device)
             part.home, part.on_device, part.settled = self.device, True, True
             part.home_tensors, part.bytes = _home_copies(part.module), size_of(part.module)

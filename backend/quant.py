@@ -58,9 +58,7 @@ def read_tag(raw: torch.Tensor) -> dict:
 def quantize_rows(x: torch.Tensor):
     """int8 per row with a scale each (the input side of an int8 x int8 product)."""
     scale = (x.abs().amax(dim=-1, keepdim=True).float() / 127.0).clamp(min=1e-30)
-    safe = scale.to(x.dtype)
-    safe = torch.where(safe == 0, torch.full_like(safe, torch.finfo(x.dtype).tiny), safe)
-    return (x / safe).round_().clamp_(-128.0, 127.0).to(torch.int8), safe.to(scale.dtype)           # the scale used to cut is the one to rescale with
+    return (x.float() / scale).round_().clamp_(-128.0, 127.0).to(torch.int8), scale           # cut and rescaled with the same full-precision scale: small rows keep their detail
 
 
 def int8_matmul(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
@@ -1065,7 +1063,7 @@ class FP8RotLinear(nn.Module):
 
     def _fast(self, xr: torch.Tensor) -> torch.Tensor:
         scale = (xr.abs().amax().float() / F8_MAX).clamp(min=1e-12)
-        q = (xr / scale.to(xr.dtype)).clamp_(-F8_MAX, F8_MAX).to(torch.float8_e4m3fn)
+        q = (xr.float() / scale).clamp_(-F8_MAX, F8_MAX).to(torch.float8_e4m3fn)
         return torch._scaled_mm(q, self.weight.t(), scale_a=scale.reshape(()), scale_b=self.weight_scale.reshape(()), out_dtype=xr.dtype)
 
     def _fp8(self, xr: torch.Tensor) -> torch.Tensor:
