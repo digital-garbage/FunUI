@@ -95,7 +95,7 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
       const line = said ? said(res) : message;
       card.setText(/Restarting the backend/.test(line) ? line : `${line}\nRestarting the backend…`);
     } catch (err) {
-      if (action.dropsConnection && !(err && err.status && err.status < 500)) { /* the server went down as it restarted: expected */ } else { card.close(); return tell(err.message); }
+      if (action.dropsConnection && !(err && err.status && (err.status < 500 || err.status === 500))) { /* the server went down as it restarted: expected */ } else { card.close(); return tell(err.message); }
     }
     return reloadWhenBack(card);
   }
@@ -144,7 +144,7 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
       if (setupRunning()) return tell("Wait for backend setup to finish first.");
       const gs = await status(true); if (!gs) return;
       if (!(gs.branches || []).length) return tell("No git branches found.");
-      const branch = await c.modal.choice({ title: "Switch FunUI branch", items: gs.branches.map((b) => ({ id: b, label: b, hint: [b === gs.branch ? "current" : "", BRANCH_NOTES[b]].filter(Boolean).join(" · ") })) }).result;
+      const branch = await c.modal.choice({ title: "Switch FunUI branch", items: gs.branches.map((b) => ({ id: b, label: b, hint: b === gs.branch ? "current" : "" })) }).result;
       if (!branch || branch === gs.branch) return;
       if (!(await ask("Switch branch", `Switch to "${branch}", pull from origin, and restart FunUI and the backend, always. A generation still running and any waiting ones are stopped.`))) return;
       return run(`Switching to ${branch}…`, () => api.git("checkout", { branch }), (r) => `On ${branch}${r.updated ? ` (${r.before} → ${r.after})` : ", already up to date"}.${deps(r)}${far(r)}`);
@@ -171,7 +171,7 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
           await wait(1000);
           let s; try { s = await api.torchSwapState(); } catch { continue; }         // down while restarting: keep asking
           if (s.step) card.setText(s.step);
-          if (s.result) return s.result;
+          if (s.result) return s.result.installed === false ? { restarting: false, message: s.result.message || "The torch switch failed; the old build is still in place." } : s.result;
           if (!s.running) return { restarting: true };
         }
       };

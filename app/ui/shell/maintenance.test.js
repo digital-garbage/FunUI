@@ -120,3 +120,15 @@ test("Update says an update is available when only the backend runs older code",
   assert.match((await both.hints()).update, /^2 commit\(s\) behind origin\/milestone · Update available for the backend: x\.$/);
   assert.equal((await both.hints()).updateAvailable, true);
 });
+test("Switch branch lists the branches and sends the one picked", async () => {
+  const { createMaintenance } = await import("./maintenance.js");
+  const sent = [];
+  const api = { gitFull: async () => ({ ok: true, branch: "stable", branches: ["stable", "milestone"] }), git: async (a, b) => { sent.push([a, b]); return { ok: true, restarting: true, updated: false }; }, health: async () => { throw new Error("down"); } };
+  createMaintenance({ api, flush: async () => {} }).switchBranch();
+  await tick(100);
+  [...document.querySelectorAll("button")].find((b) => /milestone/.test(b.textContent)).click();
+  await tick(100);
+  [...document.querySelectorAll("button")].find((b) => /Go ahead/.test(b.textContent)).click();
+  await tick(100);
+  assert.deepEqual(sent[0], ["checkout", { branch: "milestone" }]);
+});
