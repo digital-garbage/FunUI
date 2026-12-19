@@ -108,6 +108,9 @@ class ModelCache:
             self.discard(key)
 
     def discard(self, key) -> None:
+        if any(getattr(getattr(self.memory, "parts", {}).get(full), "users", 0) for full in self.parts.get(key, [])):
+            log.warning("%s is in use and stays for now", key)       # all or nothing: a model with some parts gone is worse than one still here
+            return
         item = self.items.pop(key, None)
         kept = []
         for full in self.parts.pop(key, []):

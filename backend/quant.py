@@ -60,7 +60,7 @@ def quantize_rows(x: torch.Tensor):
     scale = (x.abs().amax(dim=-1, keepdim=True).float() / 127.0).clamp(min=1e-30)
     safe = scale.to(x.dtype)
     safe = torch.where(safe == 0, torch.full_like(safe, torch.finfo(x.dtype).tiny), safe)
-    return (x / safe).round_().clamp_(-128.0, 127.0).to(torch.int8), scale
+    return (x / safe).round_().clamp_(-128.0, 127.0).to(torch.int8), safe.to(scale.dtype)           # the scale used to cut is the one to rescale with
 
 
 def int8_matmul(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
