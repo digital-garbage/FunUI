@@ -6,7 +6,8 @@ def move_code(branch: str, commit: str = "") -> dict:
     from core import update as u
     before = u._current_commit()
     u._run_git("fetch", "--prune", "origin")          # a branch made since the last fetch is known here too
-    if commit and u._run_git("cat-file", "-e", f"{commit}^{{commit}}").returncode != 0:
+    held = u._run_git("branch", "-r", "--contains", commit) if commit else None
+    if commit and (held.returncode != 0 or not (held.stdout or "").strip()):
         raise u.GitUpdateError(f"The server cannot find commit {commit[:8]} on origin: push it first.")      # before anything moves
     if branch != u._current_branch():
         if u._is_dirty(untracked=False):

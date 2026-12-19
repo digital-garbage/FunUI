@@ -788,6 +788,8 @@ def checkout(branch: str, *, pull_after: bool = True, install_deps: bool = False
     branches = _list_branches()
     if branch not in branches:
         raise GitUpdateError(f'Branch "{branch}" is not available locally or on origin.')
+    if branch != _current_branch():
+        _ignored_clash(branch)                              # refused before anything is stashed or moved
     stashed = _stash_if_dirty(f"switching to {branch}")
 
     def _do():
@@ -803,7 +805,12 @@ def checkout(branch: str, *, pull_after: bool = True, install_deps: bool = False
             # Runs inside the same wrapper: pull() can fail for its own reasons
             # (diverged branches, a failed fetch) after the checkout above
             # succeeded, and that failure must still name the stash.
-            pulled = pull(branch, install_deps=install_deps)
+            try:
+                pulled = pull(branch, install_deps=install_deps)
+            except GitUpdateError as exc:
+                if branch != before_branch:
+                    raise GitUpdateError(f"Switched to {branch}, but taking its latest commits failed: {exc}\n\nThe running program still has the old code: restart it to use {branch}.") from exc
+                raise
             result.update(pulled)
             result["before"] = before_commit                       # the move is from where the switch began, not from after the checkout
             result["updated"] = bool(pulled.get("updated")) or before_commit != result.get("after")

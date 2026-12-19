@@ -521,7 +521,7 @@ def code_mark() -> tuple:
     """What the backend's own code is now: each file's name, size and time. Changes when an update moves the code."""
     here = Path(__file__).resolve().parent
     out = []
-    for f in sorted(here.glob("*.py")):
+    for f in sorted([*here.glob("*.py"), *(here.parent / "core").glob("*.py")]):
         try:
             st = f.stat()
         except OSError:

@@ -79,6 +79,8 @@ def extra_paths(install: Path) -> List[Tuple[Path, str]]:
         import yaml
         config = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except Exception:
+        import logging
+        logging.getLogger(__name__).warning("%s could not be read, so its model folders are not listed", path)
         return out
     if not isinstance(config, dict):
         return out
