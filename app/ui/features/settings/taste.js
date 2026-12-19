@@ -55,7 +55,7 @@ export const taste = (app) => function mount() {
     let failed = "";
     for (const id of ids) {
       try { await app.api.rateTaste(id, null, null); } catch (err) { failed = err.message; }
-      try { if (app.api.rateShotCamera) await app.api.rateShotCamera(id, null, null); } catch { /* the shot camera may not be here: nothing to forget */ }
+      try { if (app.api.rateShotCamera) await app.api.rateShotCamera(id, null, null); } catch (err) { if (!err || err.status !== 404) failed = err.message; }       // only "no such module here" is nothing to forget
     }
     if (failed) return tell(`Some ratings could not be cleared, so the labels stay: ${failed}`);
     app.project.edit((pr) => {
