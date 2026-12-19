@@ -184,6 +184,17 @@ def _unique_local_commits(branch: str) -> list[str]:
     return unique + [ln.strip() for ln in (merges.stdout or "").splitlines() if ln.strip()]
 
 
+def _ignored_clash(ref: str) -> None:
+    """Refuse when an ignored file of the person's sits where `ref` tracks a file: git would overwrite it without a word and a stash does not hold ignored files."""
+    mine = _run_git("ls-files", "--others", "--ignored", "--exclude-standard")
+    theirs = _run_git("ls-tree", "-r", "--name-only", ref)
+    if mine.returncode != 0 or theirs.returncode != 0:
+        return                                           # cannot compare: git itself still refuses what it cannot overwrite safely
+    clash = sorted((set((mine.stdout or "").split("\n")) & set((theirs.stdout or "").split("\n"))) - {""})
+    if clash:
+        raise GitUpdateError(f"Your own ignored file(s) {', '.join(clash[:5])} would be overwritten. Move them first.")
+
+
 def _remote_names() -> set[str]:
     proc = _run_git("remote")
     if proc.returncode != 0:
@@ -205,7 +216,9 @@ def _list_branches() -> list[str]:
             continue
         if line.startswith("origin/"):
             names.add(line[7:])
-        elif not line.startswith("remotes/"):
+        elif any(line.startswith(f"{r}/") for r in remotes) or line.startswith("remotes/"):
+            continue                                         # a branch of another remote is not one to switch to here
+        else:
             names.add(line)
     ordered = [b for b in _BRANCH_PRIORITY if b in names]
     rest = sorted(b for b in names if b not in _BRANCH_PRIORITY)
@@ -260,6 +273,7 @@ def rollback() -> dict:
     own = [ln for ln in (lost.stdout or "").split() if ln] if lost.returncode == 0 else ["<unknown>"]
     if own:
         raise GitUpdateError(f"This checkout has {len(own)} local commit(s) that are not on origin; rolling back would drop them. Push or move them first.")
+    _ignored_clash(target["commit"])
     stashed = _stash_if_dirty("rolling back")
 
     def _do():
@@ -697,12 +711,14 @@ def pull(branch: str | None = None, *, install_deps: bool = False) -> dict:
     if fetch.returncode != 0:
         raise GitUpdateError((fetch.stderr or fetch.stdout or "git fetch failed").strip())
     if branch != _current_branch():
+        _ignored_clash(branch)
         co = _run_git("checkout", branch)
         if co.returncode != 0:
             raise GitUpdateError((co.stderr or co.stdout or "git checkout failed").strip())
     if not _on_origin(branch):                       # a branch that exists only here has nothing to pull, and nothing to lose
         return {"branch": branch, "before": before, "after": _current_commit(), "updated": False, "requirements": None, "realigned": False,
                 "output": f"origin has no {branch} branch, so there is nothing to pull."}
+    _ignored_clash(f"origin/{branch}")
     pull_proc = _run_git("pull", "--ff-only", "origin", branch)
     realigned = False
     if pull_proc.returncode != 0:
@@ -774,6 +790,7 @@ def checkout(branch: str, *, pull_after: bool = True, install_deps: bool = False
         before_branch = _current_branch()
         before_commit = _current_commit()
         if branch != before_branch:
+            _ignored_clash(branch)
             co = _run_git("checkout", branch)
             if co.returncode != 0:
                 raise GitUpdateError((co.stderr or co.stdout or "git checkout failed").strip())

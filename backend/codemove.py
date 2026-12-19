@@ -12,7 +12,7 @@ def move_code(branch: str, commit: str = "") -> dict:
         result = u.checkout(branch, pull_after=True, install_deps=True)
     else:
         result = u.pull(branch, install_deps=True)
-    if commit and not u._current_commit().startswith(commit):
+    if commit and not (u._run_git("rev-parse", "HEAD").stdout or "").strip().startswith(commit):
         known = u._run_git("cat-file", "-e", f"{commit}^{{commit}}")
         if known.returncode != 0:
             raise u.GitUpdateError(f"The server cannot find commit {commit[:8]} on origin: push it first.")

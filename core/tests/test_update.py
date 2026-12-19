@@ -465,3 +465,19 @@ def test_rollback_refuses_a_commit_no_other_copy_holds(repo):
     with pytest.raises(update.GitUpdateError, match="local commit"):
         update.rollback()
     assert (repo / "a.txt").read_text() == "two\n"
+
+
+def test_an_ignored_file_of_the_person_is_not_overwritten_by_a_switch(repo):
+    (repo / ".gitignore").write_text("app.cfg\n")
+    _git(repo, "add", ".gitignore")
+    _git(repo, "commit", "-m", "ignore")
+    main = _git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    _git(repo, "checkout", "-q", "-b", "other")
+    (repo / "app.cfg").write_text("theirs\n")
+    _git(repo, "add", "-f", "app.cfg")
+    _git(repo, "commit", "-m", "tracks it")
+    _git(repo, "checkout", "-q", main)
+    (repo / "app.cfg").write_text("MINE\n")
+    with pytest.raises(update.GitUpdateError, match="ignored file"):
+        update.checkout("other", pull_after=False, install_deps=False)
+    assert (repo / "app.cfg").read_text() == "MINE\n"
