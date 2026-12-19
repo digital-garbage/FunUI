@@ -53,7 +53,7 @@ Check Settings > About FunUI after installing to see which version you have.
 ## What's FunUI?
 
 The main idea behind FunUI is gathering as many useful features as possible inside one app, while offering a thought-out interface designed for maximum speed of daily operation.
-Since version v6, FunUI swapped the ComfyUI backend for its own backend to achieve certain degree of freedom and feature-independence, while matching ComfyUI's results and, on an RTX PRO 6000, running at roughly its speed.
+FunUI runs on its own backend, which gives it freedom and independence from other tools. Compared with ComfyUI, the other backend this kind of work is often done on, it produces matching results and, on an RTX PRO 6000, runs at roughly the same speed.
 
 How does it do it?
 
@@ -115,7 +115,7 @@ Press the middle mouse button anywhere and your most used actions fan out under 
 
 ## Models
 
-FunUI's own backend runs MiniMax H3 and Stable Diffusion 1.5. On an RTX PRO 6000 it runs about as fast as ComfyUI does.
+FunUI's own backend runs MiniMax H3 and Stable Diffusion 1.5. On an RTX PRO 6000 its speed is on par with ComfyUI's.
 
 ## Documentation
 
