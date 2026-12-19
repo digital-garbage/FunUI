@@ -51,6 +51,14 @@ def _positive_int(value) -> bool:
 
 def _floor(project: dict, models: Dict[str, ModelDecl], server: dict, plan: Plan) -> Optional[ModelDecl]:
     """The checks a run cannot do without. Returns the model, or None when there is none to plan with."""
+    for key in ("model", "size", "media", "sampling", "providers"):         # the wrong kind of value is refused here, never a crash further down
+        if project.get(key) not in (None, "") and not isinstance(project.get(key), dict):
+            plan.refusals.append(f"The project's {key} is not in the form FunUI expects.")
+            return None
+    for role, items in (project.get("media") or {}).items():
+        if not isinstance(items, list) or not all(isinstance(m, dict) and isinstance(m.get("sha256"), str) and m["sha256"] for m in items):
+            plan.refusals.append(f"The project's {role} media is not in the form FunUI expects.")
+            return None
     picked = project.get("model") or {}
     family = picked.get("family")
     model = models.get(family) if isinstance(family, str) else None
@@ -63,6 +71,9 @@ def _floor(project: dict, models: Dict[str, ModelDecl], server: dict, plan: Plan
     if family not in (server.get("families") or ()):
         plan.refusals.append(f"The server cannot run {model.title}: it does not have that model family installed.")
 
+    wanted = picked.get("weights")
+    if wanted not in (None, "", "stored") and wanted not in (getattr(model, "weights", None) or ()):
+        plan.refusals.append(f"{model.title} has no {wanted!r} weight format.")
     mode = picked.get("mode") or "baseline"
     if mode != "baseline" and mode not in model.modes:
         plan.refusals.append(f"{model.title} has no mode {mode!r}.")

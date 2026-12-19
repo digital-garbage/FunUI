@@ -239,6 +239,8 @@ class Runner:
         """Big things the client drew from its ratings arrive as files named by content ({"asset": sha}); read them back in."""
         import json
         learned = manifest.get("learned") or {}
+        if not isinstance(learned, dict) or not all(isinstance(got, dict) for got in learned.values()):
+            raise ValueError("The job's learned block is not in the form FunUI expects.")
         if not any(isinstance(v, dict) and set(v) == {"asset"} for got in learned.values() for v in got.values()):
             return manifest
         opened = {}

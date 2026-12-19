@@ -257,3 +257,17 @@ def test_a_choice_saved_as_text_for_a_numeric_option_is_that_option():
     settings = {"count": {"type": "enum", "default": 1, "label": "How many", "options": [{"value": n, "label": str(n)} for n in (1, 2, 3)]}}
     clean, problems, notes = check_values("lora", settings, {"count": "2"})
     assert clean["count"] == 2 and not problems and not notes
+
+
+@pytest.mark.parametrize("key,value", [("size", [1, 2]), ("media", "x"), ("sampling", "x"), ("providers", "x"), ("model", "x")])
+def test_a_project_of_the_wrong_shape_is_refused_not_a_crash(key, value):
+    p = project()
+    p[key] = value
+    plan = compile_plan(p, [], MODELS, server())
+    assert not plan.ok and plan.refusals
+
+
+def test_a_media_item_without_a_hash_is_refused():
+    p = project()
+    p["media"] = {"source_image": [{"name": "a.png"}]}
+    assert not compile_plan(p, [], MODELS, server()).ok

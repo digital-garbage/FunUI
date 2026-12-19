@@ -47,6 +47,7 @@ def load_image_denoiser(path, dtype=torch.float32):
 def size_short_edge(width, height, low, high):
     """Aspect-preserving scale putting the short edge inside [low, high], rounded to the canvas grid."""
     scale = min(max(min(width, height), low), high) / min(width, height)
+    scale = min(scale, max(1.0, 4.0 * high / max(width, height)))      # a very long, thin picture never grows past a few times the long edge limit
     return tuple(max(CANVAS_MULTIPLE, round(side * scale / CANVAS_MULTIPLE) * CANVAS_MULTIPLE) for side in (width, height))
 
 

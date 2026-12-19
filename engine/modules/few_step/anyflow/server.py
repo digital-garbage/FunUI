@@ -34,7 +34,7 @@ def parse(path, label=""):
     if meta.get("horizon_basis", "triangular") != "triangular":
         raise ValueError(f"{label or path} uses a '{meta['horizon_basis']}' basis; only the triangular one is known here")
     steps, scale = int(meta["horizon_steps"]), float(meta["horizon_final_step_scale"])
-    if steps < 1 or scale <= 0:
+    if steps < 1 or not (scale > 0) or scale == float("inf"):
         raise ValueError(f"{label or path} has steps {steps} and a last-step scale of {scale}, which cannot be run")
     heads = {}
     for root in _HEADS:
