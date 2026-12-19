@@ -37,8 +37,8 @@ def _protect(m):
 def build(scene_text: str, *, anchor: str = "", postfix: str = "",
           postfix_enabled: bool = True, variables=None, shortcuts=None, seed: int = 0,
           commit: bool = False, shot_numbers: bool = False) -> str:
-    anchor = (anchor or "").strip()
-    postfix = (postfix or "").strip() if postfix_enabled else ""
+    anchor = str(anchor or "").strip()
+    postfix = str(postfix or "").strip() if postfix_enabled else ""
     combined = " ".join(p for p in (anchor, str(scene_text or "").strip(), postfix) if p)
     combined = _TYPED_ALTERNATIVES.sub(_protect, combined)
     expanded = shortcuts_mod.expand(combined, shortcuts=shortcuts, seed=seed, commit=commit, alternatives=True)

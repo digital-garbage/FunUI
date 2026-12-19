@@ -611,12 +611,16 @@ def listing() -> list[dict]:
             continue  # an unreadable file is not a reason to have no list
         if not isinstance(d, dict):
             continue
-        out.append({
-            "id": p.stem,
-            "name": _clean_name(d.get("name"), p.stem),
-            "scenes": len(d.get("scenes") or []),
-            "updated_at": float(d.get("updated_at") or 0.0),
-        })
+        try:
+            scenes = d.get("scenes")
+            out.append({
+                "id": p.stem,
+                "name": _clean_name(d.get("name"), p.stem),
+                "scenes": len(scenes) if isinstance(scenes, list) else 0,
+                "updated_at": float(d.get("updated_at") or 0.0),
+            })
+        except (TypeError, ValueError, OverflowError):
+            out.append({"id": p.stem, "name": p.stem, "scenes": 0, "updated_at": 0.0})        # a damaged field costs that project its details, never the list
     out.sort(key=lambda x: x["updated_at"], reverse=True)
     return out
 
@@ -630,8 +634,22 @@ def get(project_id: str) -> Project | None:
         return None
     try:
         return Project.from_dict(json.loads(path.read_text(encoding="utf-8")))
-    except (json.JSONDecodeError, OSError, UnicodeDecodeError):
+    except (json.JSONDecodeError, OSError, UnicodeDecodeError, TypeError, ValueError, OverflowError, AttributeError) as exc:
+        _keep_a_copy(path, exc)
         return None
+
+
+def _keep_a_copy(path, exc) -> None:
+    """A project file that cannot be read is copied aside once (the original stays), and said."""
+    try:
+        import shutil
+        bad = path.with_name(path.name + ".bad")
+        if not bad.exists():
+            shutil.copy2(path, bad)
+            from . import log
+            log.alert("projects", f"{path.name} could not be read ({exc}); a copy was kept as {bad.name}.")
+    except OSError:
+        pass
 
 
 def save(project: Project) -> Project:

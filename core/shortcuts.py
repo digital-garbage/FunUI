@@ -119,8 +119,15 @@ def listing() -> list[Shortcut]:
 def _set_aside(p, exc) -> None:
     """A damaged library is kept as a copy before anything can overwrite it, once, and said."""
     bad = p.with_name(p.name + ".bad")
-    if bad.exists():
-        return
+    n = 1
+    while bad.exists():                                  # every damaged copy is kept: a second one never replaces the first
+        try:
+            if bad.read_bytes() == p.read_bytes():
+                return                                   # this very damage is already kept
+        except OSError:
+            return
+        n += 1
+        bad = p.with_name(f"{p.name}.bad{n}")
     try:
         import shutil
         shutil.copy2(p, bad)
@@ -455,7 +462,7 @@ def import_payload(data, mode: str = "merge") -> int:
     if not read:
         raise ValueError("that file holds no shortcut with a trigger")
     wanted: list[dict] = []
-    for c in (data.get("categories") if isinstance(data, dict) else None) or []:
+    for c in (data.get("categories") if isinstance(data, dict) and isinstance(data.get("categories"), list) else None) or []:
         c = {"name": c} if isinstance(c, str) else c
         if isinstance(c, dict):
             _union(wanted, c.get("name"))

@@ -57,3 +57,16 @@ def test_rollback_refuses_to_drop_a_local_commit(monkeypatch):
     import pytest
     with pytest.raises(update.GitUpdateError, match="local commit"):
         update.rollback()
+
+
+def test_a_second_damaged_shortcut_file_keeps_its_own_copy(tmp_path):
+    from core import shortcuts
+    p = tmp_path / "shortcuts.json"
+    p.write_text("{first")
+    shortcuts._set_aside(p, "x")
+    shortcuts._set_aside(p, "x")                       # the same damage again: no second copy
+    p.write_text("{second")
+    shortcuts._set_aside(p, "x")
+    assert (tmp_path / "shortcuts.json.bad").read_text() == "{first"
+    assert (tmp_path / "shortcuts.json.bad2").read_text() == "{second"
+    assert not (tmp_path / "shortcuts.json.bad3").exists()
