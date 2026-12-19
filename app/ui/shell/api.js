@@ -88,7 +88,7 @@ export const api = {
   // Which add-ons the connected backend has is asked once per connection and remembered (an add-on that is not there stays "Not installed"
   // without asking again); an install or a switch answers with the new list, which replaces it. While one is installing it is asked afresh.
   addons: (fresh) => once("addons", () => call("GET", "/api/addons").then((d) => d.addons || []).then((list) => { if (!list.length || list.some((a) => a.state === "pending")) kept.delete("addons"); return list; }), fresh),
-  setAddon: (id, enabled, options = {}) => call("POST", "/api/addons", { id, enabled, ...options }).then((d) => d.addons || []).then((list) => { kept.set("addons", Promise.resolve(list)); if (list.some((a) => a.state === "pending")) kept.delete("addons"); return list; }),
+  setAddon: (id, enabled, options = {}) => call("POST", "/api/addons", { id, enabled, ...options }).then((d) => d.addons || []).then((list) => { kept.set("addons", Promise.resolve(list)); if (!list.length || list.some((a) => a.state === "pending")) kept.delete("addons"); return list; }),
   wireTargets: (node) => call("GET", `/api/wire-targets?node=${encodeURIComponent(node)}`),
   extractAudio: (source) => call("POST", "/api/media/extract-audio", source),
   setMediaSubject: (id, subject) => call("PATCH", `/api/media/${encodeURIComponent(id)}`, { subject }),

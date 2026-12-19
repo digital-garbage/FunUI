@@ -92,6 +92,7 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
       }
       const bad = res && res.requirements && res.requirements.ran && !res.requirements.ok;
       if (bad) { await c.modal.dialogue({ title: "Dependencies failed", message: `${res.requirements.detail || ""}\n\nFunUI was updated, but installing its dependencies failed: it may not load until they are installed by hand. The backend will restart now.`, confirmLabel: "Restart" }).result; }
+      if (res && res.backend && res.backend.error) await c.modal.dialogue({ title: "Backend not updated", message: res.backend.say || String(res.backend.error), confirmLabel: "OK" }).result;      // the page reloads next: say it before it does
       const line = said ? said(res) : message;
       card.setText(/Restarting the backend/.test(line) ? line : `${line}\nRestarting the backend…`);
     } catch (err) {
@@ -118,7 +119,7 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
       const here = gs.fetch_ok === false ? "Could not reach origin: update status unknown" : gs.dirty ? "Local changes - commit first" : gs.behind > 0 ? `${gs.behind} commit(s) behind origin/${gs.branch}` : `origin/${gs.branch} up to date`;
       const there = far && far.behind && !gs.dirty ? ` · Update available for the backend: ${far.say}` : "";
       return { ok: true, backendBehind: Boolean(there), updateAvailable: Boolean(there || (gs.fetch_ok !== false && !gs.dirty && gs.behind > 0)),
-        update: gs.behind > 0 || !there ? `${here}${there}` : `Update available for the backend: ${far.say} (this app: origin/${gs.branch} up to date)`,
+        update: gs.behind > 0 || !there ? `${here}${there}` : `Update available for the backend: ${far.say} (this app: ${gs.fetch_ok === false ? "origin could not be reached" : `origin/${gs.branch} up to date`})`,
         branch: `On ${gs.branch}${gs.dirty ? " · local changes - commit first" : " · pick another"}`,
         rollbackOk: Boolean(gs.rollback_target),
         rollback: gs.rollback_target ? `Undo last update - back to ${String(gs.rollback_target.commit).slice(0, 8)}` : "Nothing to undo yet" };

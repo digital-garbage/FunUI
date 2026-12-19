@@ -90,6 +90,7 @@ export default {
       put(...(rated() ? [picker.node, button.node] : []), ...(commenting ? [comment.node] : []));
     };
     draw();
-    return app.on(draw);
+    const offApp = app.on(draw), offPipe = app.pipeline.subscribe ? app.pipeline.subscribe(draw) : null;      // a module or enhancer switch changes what shows here
+    return () => { if (typeof offApp === "function") offApp(); if (typeof offPipe === "function") offPipe(); };
   },
 };

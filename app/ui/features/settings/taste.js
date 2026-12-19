@@ -57,6 +57,7 @@ export const taste = (app) => function mount() {
       try { await app.api.rateTaste(id, null, null); } catch (err) { failed = err.message; }
       try { if (app.api.rateShotCamera) await app.api.rateShotCamera(id, null, null); } catch { /* the shot camera may not be here: nothing to forget */ }
     }
+    if (failed) return tell(`Some ratings could not be cleared, so the labels stay: ${failed}`);
     app.project.edit((pr) => {
       for (const s of pr.scenes) { s.rating = ""; s.rated = {}; }
       for (const takes of Object.values(pr.scene_variants || {})) for (const t of takes || []) { t.rating = ""; t.rated = {}; }

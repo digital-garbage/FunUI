@@ -38,7 +38,7 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
       return { kind: "module", id: m.id, m, title: name(m), category: m.category || "", family: m.family || "", state: held ? "failed" : missing ? (addon.state === "restart_required" ? "restart" : addon.installing === true ? "installing" : "available") : off ? "off" : idle ? "idle" : "on", held, addon: missing ? addon : null };
     });
     const ids = new Set(list.map((e) => e.id));
-    for (const a of addons) if (a.kind !== "attention" && !ids.has(a.id)) list.push({ kind: "addon", id: a.id, a, title: a.title, category: a.category || "", state: a.state === "installed" ? "on" : a.state === "pending" ? "installing" : a.state === "restart_required" ? "restart" : a.state === "disabled" ? "off" : "available" });
+    for (const a of addons) if (a.kind !== "attention" && !ids.has(a.id)) list.push({ kind: "addon", id: a.id, a, title: a.title, category: a.category || "", state: a.state === "installed" ? "on" : a.state === "pending" ? "installing" : a.state === "restart_required" ? "restart" : a.state === "disabled" ? "off" : a.failed ? "failed" : "available" });
     return list;
   }
   // Enabled modules say whether they really take part (On) or sit idle (Off); switched-off ones are tagged Disabled and sink to the end.
