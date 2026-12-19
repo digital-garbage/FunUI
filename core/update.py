@@ -256,7 +256,8 @@ def rollback() -> dict:
     target = rollback_target()
     if target is None:
         raise GitUpdateError("Nothing to roll back to.")
-    own = _unique_local_commits(_current_branch()) if _on_origin(_current_branch()) else []
+    lost = _run_git("rev-list", f"{target['commit']}..HEAD", "--not", "--remotes")      # commits no other copy holds: a reset would leave only the reflog
+    own = [ln for ln in (lost.stdout or "").split() if ln] if lost.returncode == 0 else ["<unknown>"]
     if own:
         raise GitUpdateError(f"This checkout has {len(own)} local commit(s) that are not on origin; rolling back would drop them. Push or move them first.")
     stashed = _stash_if_dirty("rolling back")

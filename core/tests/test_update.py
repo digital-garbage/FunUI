@@ -79,6 +79,7 @@ def test_rollback_auto_stashes_instead_of_refusing(repo):
     _git(repo, "commit", "-am", "second")  # HEAD@{1} now exists to roll back to
     (repo / "a.txt").write_text("uncommitted edit\n")
 
+    _git(repo, "update-ref", "refs/remotes/origin/pub", "HEAD")        # what was rolled back is on origin too
     result = update.rollback()
     assert "stashed" in result, "a dirty tree still refused instead of stashing"
     assert not update._is_dirty()
@@ -89,6 +90,7 @@ def test_rollback_on_a_clean_tree_says_nothing_was_stashed(repo):
     (repo / "a.txt").write_text("two\n")
     _git(repo, "commit", "-am", "second")
 
+    _git(repo, "update-ref", "refs/remotes/origin/pub", "HEAD")        # what was rolled back is on origin too
     result = update.rollback()
     assert "stashed" not in result
 
@@ -109,6 +111,7 @@ def test_rollback_after_a_branch_switch_keeps_the_branch_on_its_own_history(repo
     main = next(b for b in main if b != "other")
     _git(repo, "checkout", "-q", main)
     assert update.rollback_target()["commit"] == first
+    _git(repo, "update-ref", "refs/remotes/origin/pub", "HEAD")        # what was rolled back is on origin too
     update.rollback()
     head = _git(repo, "rev-parse", "HEAD").stdout.strip()
     assert head == first and head != elsewhere and second != head
@@ -122,6 +125,7 @@ def test_rollback_still_refuses_when_there_is_nothing_to_roll_back_to(repo):
     stash's own reflog entry (the real bug this ordering fixes)."""
     (repo / "a.txt").write_text("uncommitted\n")
     with pytest.raises(update.GitUpdateError, match="Nothing to roll back to"):
+        _git(repo, "update-ref", "refs/remotes/origin/pub", "HEAD")        # what was rolled back is on origin too
         update.rollback()
     assert update._is_dirty(), "the tree was stashed despite the rollback being refused"
 
@@ -211,6 +215,7 @@ def test_a_stash_is_disclosed_when_the_reset_itself_then_fails(repo, monkeypatch
     monkeypatch.setattr(update, "_run_git", fake_run_git)
 
     with pytest.raises(update.GitUpdateError, match="stashed first"):
+        _git(repo, "update-ref", "refs/remotes/origin/pub", "HEAD")        # what was rolled back is on origin too
         update.rollback()
 
     assert "FunUI: auto-stashed" in _git(repo, "stash", "list").stdout
@@ -235,6 +240,7 @@ def test_a_stash_is_disclosed_even_when_the_failure_is_not_a_gitupdateerror(repo
     monkeypatch.setattr(update, "_run_git", fake_run_git)
 
     with pytest.raises(update.GitUpdateError, match="stashed first"):
+        _git(repo, "update-ref", "refs/remotes/origin/pub", "HEAD")        # what was rolled back is on origin too
         update.rollback()
 
     assert "FunUI: auto-stashed" in _git(repo, "stash", "list").stdout
@@ -451,3 +457,11 @@ def test_update_refuses_a_branch_name_that_is_no_branch_and_a_bare_commit(cloned
     with pytest.raises(update.GitUpdateError, match="not on a branch"):
         update.pull("HEAD")
     assert all(not b.startswith("(") for b in update._list_branches())
+
+
+def test_rollback_refuses_a_commit_no_other_copy_holds(repo):
+    (repo / "a.txt").write_text("two\n")
+    _git(repo, "commit", "-am", "mine")
+    with pytest.raises(update.GitUpdateError, match="local commit"):
+        update.rollback()
+    assert (repo / "a.txt").read_text() == "two\n"

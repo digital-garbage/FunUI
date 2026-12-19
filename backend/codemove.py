@@ -20,6 +20,13 @@ def move_code(branch: str, commit: str = "") -> dict:
             raise u.GitUpdateError("The server's copy has local changes; it was left as it is.")
         if u._unique_local_commits(u._current_branch()):
             raise u.GitUpdateError("The server's copy has commits of its own that origin does not have; it was left as it is.")
+        mine = u._run_git("ls-files", "--others")                   # a file of the server's own that the target also tracks would be overwritten
+        theirs = u._run_git("ls-tree", "-r", "--name-only", commit)
+        if mine.returncode != 0 or theirs.returncode != 0:
+            raise u.GitUpdateError("The server's own files could not be checked; it was left as it is.")
+        clash = sorted((set((mine.stdout or "").split("\n")) & set((theirs.stdout or "").split("\n"))) - {""})
+        if clash:
+            raise u.GitUpdateError(f"Moving would overwrite the server's own file(s) {', '.join(clash[:5])}; it was left as it is.")
         reset = u._run_git("reset", "--hard", commit)
         if reset.returncode != 0:
             raise u.GitUpdateError((reset.stderr or "git reset failed").strip())

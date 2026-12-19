@@ -151,13 +151,13 @@ def routes(busy=None, restart=None):
         counts = busy() if busy else {"running": 0, "waiting": 0}
         if counts.get("running") or counts.get("waiting"):
             return web.json_response({"detail": "A generation is running or waiting. Switch torch when it has finished."}, status=409)
-        if _swap["running"]:
-            return web.json_response({"detail": "A torch switch is already running."}, status=409)
         try:
             body = await req.json()
         except ValueError:
             body = None
         tag = str(body.get("tag") or "") if isinstance(body, dict) else ""
+        if _swap["running"]:
+            return web.json_response({"detail": "A torch switch is already running."}, status=409)
         _swap.update(running=True, result=None)
 
         def work():
