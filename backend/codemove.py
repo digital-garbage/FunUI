@@ -26,6 +26,7 @@ def move_code(branch: str, commit: str = "") -> dict:
         clash = sorted((set((mine.stdout or "").split("\n")) & set((theirs.stdout or "").split("\n"))) - {""})
         if clash:
             raise u.GitUpdateError(f"Moving would overwrite the server's own file(s) {', '.join(clash[:5])}; it was left as it is.")
+        u._ignored_clash(commit)
         reset = u._run_git("reset", "--hard", commit)
         if reset.returncode != 0:
             raise u.GitUpdateError((reset.stderr or "git reset failed").strip())

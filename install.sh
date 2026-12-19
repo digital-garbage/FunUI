@@ -10,7 +10,7 @@
 # Settings, all optional: FUNUI_DIR (where FunUI goes, default ~/FunUI), FUNUI_DATA (models, results,
 # default: the FunUI folder itself), FUNUI_BRANCH (default milestone in this copy), FUNUI_REPO, FUNUI_TORCH_INDEX (a PyTorch wheel
 # index, to pick the build by hand), the optional --run-after-installation flag (backend only),
-# FUNUI_YES=1 (install missing git, Python, ffmpeg or ssh without asking).
+# FUNUI_YES=1 (install missing git, Python, ffmpeg or ssh without asking), FUNUI_UPGRADE=1 (on a re-run, also upgrade installed packages that are older than FunUI asks for).
 # Running it again updates the same install. Outside these folders it only adds two small launchers in
 # ~/.local/bin, a note of the install in ~/.funui/install.json, and a PATH line in ~/.bashrc and ~/.zshrc.
 set -euo pipefail
@@ -110,6 +110,8 @@ command -v ffmpeg >/dev/null || say "Note: ffmpeg is still missing. Pictures wor
 if [ -d "$DIR/.git" ]; then
   say "Updating FunUI in $DIR"
   git -C "$DIR" fetch --quiet origin "$BRANCH"
+  CLASH="$(comm -12 <(git -C "$DIR" ls-files --others --ignored --exclude-standard | sort) <(git -C "$DIR" ls-tree -r --name-only "origin/$BRANCH" | sort))"
+  [ -z "$CLASH" ] || fail "Files of your own in $DIR would be overwritten by the update: $(echo "$CLASH" | head -3 | tr '\n' ' '). Move them, then run this again."
   git -C "$DIR" checkout --quiet "$BRANCH"
   git -C "$DIR" merge --quiet --ff-only "origin/$BRANCH" || fail "$DIR has changes of its own; FunUI left it as it is."
 else
@@ -147,14 +149,17 @@ if [ -n "$FIRST_RUN" ] || [ -n "${FUNUI_UPGRADE:-}" ]; then
   pip_with_progress -r "$DIR/requirements/$ROLE.txt"
 else
   # A re-run adds what is missing and leaves every installed package as it is. One that needs a newer version is named, not changed.
-  KEEP="$(mktemp)"; "$VPY" -m pip freeze --exclude-editable 2>/dev/null | grep -E '^[A-Za-z0-9_.-]+==' > "$KEEP" || true
+  KEEP="$(mktemp)"
+  "$VPY" -m pip freeze --exclude-editable 2>/dev/null | grep -E '^[A-Za-z0-9_.-]+==' > "$KEEP" || true
+  [ -s "$KEEP" ] || fail "Could not read the installed packages, so nothing was changed."
   if ! pip_with_progress -c "$KEEP" -r "$DIR/requirements/$ROLE.txt"; then
-    TOO_OLD=""                                        # one conflict stops the whole install: go line by line so the rest still arrives
+    # One conflict stops the whole install: go line by line so the rest still arrives.
+    req_lines() { local L; while IFS= read -r L; do case "$L" in ""|\#*) ;; "-r "*) req_lines "$DIR/requirements/${L#-r }" ;; -*) ;; *) echo "$L" ;; esac; done < "$1"; }
+    NOT_DONE=""
     while IFS= read -r LINE; do
-      case "$LINE" in ""|\#*|-*) continue ;; esac
-      pip_with_progress -c "$KEEP" "$LINE" >/dev/null 2>&1 || TOO_OLD="$TOO_OLD $LINE"
-    done < "$DIR/requirements/$ROLE.txt"
-    [ -z "$TOO_OLD" ] || say "Note: these installed packages are older than FunUI now asks for, so they were left as they are:$TOO_OLD. To upgrade them, run this installer again with FUNUI_UPGRADE=1 in front."
+      pip_with_progress -c "$KEEP" "$LINE" >/dev/null 2>&1 || NOT_DONE="$NOT_DONE [$LINE]"
+    done < <(req_lines "$DIR/requirements/$ROLE.txt")
+    [ -z "$NOT_DONE" ] || say "Note: could not install, or older than FunUI now asks for and left as it is:$NOT_DONE. To upgrade installed packages, run the installer again with FUNUI_UPGRADE=1 set, for example: curl ... | FUNUI_UPGRADE=1 bash -s -- $ROLE"
   fi
   rm -f "$KEEP"
 fi
