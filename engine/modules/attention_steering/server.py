@@ -52,10 +52,8 @@ def steer(q, k, layout, prompt, temporal):
         out[:, :, start:end] = torch.where(ok, candidate, q[:, :, start:end])
     return out
 
-
 def sample(run):
     state = run.hooks.state
-    last = block_count(run.model) - 1
     learned = run.learned or {}
     prompt = float(learned.get("prompt", START[0]))
     temporal = float(learned.get("temporal", START[1]))
@@ -67,8 +65,9 @@ def sample(run):
     changed = []
 
     def attention(call, q, k, v, info):
+        bi = info.get("block_index", -1)
         if (not state.probing and state.steps > 0
-                and last >= 0 and info.get("block_index") == last):
+                and 10 <= bi <= 45):
             updated = steer(q, k, info.get("layout"), prompt, temporal)
             if updated is not q:
                 changed.append((updated != q).any())
