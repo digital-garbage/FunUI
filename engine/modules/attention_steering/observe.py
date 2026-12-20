@@ -2,7 +2,7 @@
 import torch
 from torch.nn import functional as F
 
-from . import TRIALS
+from . import TRIALS, logit_limit
 
 
 @torch.no_grad()
@@ -27,7 +27,8 @@ def compare(q, k, v, layout, prompt, temporal, adjust):
     p = (k[:, :, t:u].mean(2, True, dtype=torch.float32)
          - k[:, :, a:b].mean(2, True, dtype=torch.float32)) / scale
     d = (k[:, :, prev].float() - k[:, :, rows].float()) / scale
-    cap = .25 * scale / torch.linalg.vector_norm(k, dim=-1, dtype=torch.float32).amax(2, keepdim=True).unsqueeze(-1).clamp_min(1e-8)
+    limits = x.new_tensor([logit_limit(*pair) for pair in ((prompt, temporal), *TRIALS)], dtype=torch.float32)
+    cap = limits[:, None, None, None] * scale / torch.linalg.vector_norm(k, dim=-1, dtype=torch.float32).amax(2, keepdim=True).unsqueeze(-1).clamp_min(1e-8)
     # Batch candidates on the query axis, sharing K and V.
     targets = x.new_tensor(((prompt, temporal), *TRIALS), dtype=torch.float32)
     r, s = targets.T.reshape(2, -1, 1, 1, 1)

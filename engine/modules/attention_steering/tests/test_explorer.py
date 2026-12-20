@@ -111,7 +111,7 @@ def test_continuous_learner_discovers_an_off_grid_preference():
     for _ in range(64):
         pair = client.choose(rows)
         assert pair == client.choose(rows)
-        assert max(map(abs, pair)) <= .06
+        assert max(map(abs, pair)) <= .08  # no positive votes outside the starting range
         assert not rows or not np.array_equal(rows[-1]["rows"]["focus"], pair)
         rows.append(rated(pair, None, 1 if np.linalg.norm(target-pair) < .013 else -1))
     assert sum(row["reward"] > 0 for row in rows[-16:]) >= 10
@@ -131,3 +131,23 @@ def test_off_grid_ratings_survive_float32_capture_and_replacement():
     for row in rows[:-1]:
         row["reward"] = 1
     assert client.choose(rows) == liked
+
+
+@pytest.mark.parametrize("axis, sign", [(0, -1), (0, 1), (1, -1), (1, 1)])
+def test_outer_trials_expand_only_the_liked_control(axis, sign):
+    pair = [.025, -.025]
+    pair[axis] = sign * .06
+    rows = [rated(pair, None) for _ in range(9)]
+    for magnitude in (.08, .10, .12, .14, .16, .18, .20, .22, .24):
+        choice = client.choose(rows)
+        assert choice[axis] == sign * magnitude
+        assert choice[1-axis] == pair[1-axis]
+        rows.append(rated(np.array(choice, np.float32), None))
+    assert max(map(abs, client.choose(rows))) <= .24
+    rows[9]["reward"] = -1
+    assert abs(client.choose(rows[:10])[axis]) <= .06
+
+
+def test_no_likes_can_still_probe_beyond_initial_range():
+    rows = [rated(TRIALS[0], None, -1) for _ in range(9)]
+    assert max(map(abs, client.choose(rows))) == .08

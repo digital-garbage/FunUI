@@ -164,11 +164,12 @@ def test_batched_path_magnitudes_match_independent_full_attention(dtype):
     layout = SimpleNamespace(signature=(4, 3, 2, 2, 0), segments=[(0, 4, "text"), (4, 16, "video")])
     q, k, v = torch.randn(3, 1, 2, 16, 32, generator=torch.Generator().manual_seed(77)).to(dtype)
     snapshot = q.clone()
-    measured = server.compare(q, k, v, layout, *START, server.adjust)
+    strong = (-.16, .12)
+    measured = server.compare(q, k, v, layout, *strong, server.adjust)
     assert torch.equal(snapshot, q)
     assert measured.shape == (13, 4) and measured.isfinite().all()
     base = sdpa(q, k, v).float()[:, :, 8:]
-    for i, pair in enumerate((START, *client.TRIALS)):
+    for i, pair in enumerate((strong, *client.TRIALS)):
         target = server.steer(q, k, layout, *pair)
         delta = sdpa(target, k, v).float()[:, :, 8:] - base
         expected = (delta.norm(dim=-1) / base.norm(dim=-1)).mean()
@@ -218,3 +219,13 @@ def test_forecast_lives_with_ratings_and_clears_with_them(tmp_path, monkeypatch)
     np.testing.assert_allclose(last["baseline_v1"], .5)
     taste.clear_kind(key, ID)
     assert not taste.key_kinds(key)
+
+
+def test_extended_targets_and_guard():
+    for value in (-.24, .24, -.08, .08):
+        hooks = RunHooks()
+        server.sample(SimpleNamespace(hooks=hooks, learned={"prompt": value, "temporal": -value}))
+        assert hooks.has("attention")
+    for value in (-.241, .241, float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            server.sample(SimpleNamespace(hooks=RunHooks(), learned={"temporal": value}))

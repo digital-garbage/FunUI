@@ -14,6 +14,14 @@ SWITCH = "enabled"
 
 # A small starting bias. The client learns both signed amounts from rated trials.
 START = (0.03, 0.03)
+BASE_RANGE = .06
+MAX_RANGE = .24  # four times the initial range, at most one logit per key
+RANGE_STEP = .02
+
+
+def logit_limit(prompt, temporal):
+    return .25 * max(1., abs(prompt)/BASE_RANGE, abs(temporal)/BASE_RANGE)
+
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Attention steering",
                 "hint": "Uses ratings, prompt similarity and motion patterns to choose attention settings for this model. "

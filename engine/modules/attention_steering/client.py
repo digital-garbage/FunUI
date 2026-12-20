@@ -1,7 +1,7 @@
 """Deterministic, bounded exploration of joint focus settings, local to a checkpoint."""
 import hashlib
 
-from . import ID, START, TRIALS, explorer, continuous
+from . import ID, MAX_RANGE, START, TRIALS, explorer, continuous
 
 KIND = ID
 
@@ -41,7 +41,7 @@ def choose(rows, cond=None):
         if pair is None or pair.shape != (2,) or not row["reward"]:
             continue
         trial = tuple(round(float(x), 4) for x in pair)
-        if any(trial) and all(abs(x) <= .06 for x in trial):
+        if any(trial) and all(abs(x) <= MAX_RANGE for x in trial):
             records.append(row)
             history.append((trial, feedback(row), row.get("faults") or {}))
 

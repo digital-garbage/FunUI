@@ -1,7 +1,33 @@
 """Kernel-smoothed Beta posteriors for the two bounded H3 controls."""
 import numpy as np
 
-from . import TRIALS
+from . import BASE_RANGE, MAX_RANGE, RANGE_STEP, TRIALS
+
+
+def frontier(history, context, interval):
+    """Probe one signed control at a time, keeping the other near a liked value."""
+    period = {1: 5, 3: 9, 6: 15}[interval]
+    stuck = len(history) >= period and not any(any(v) for _, v, _ in history[-period:])
+    if len(history) < period or context[-1] < .5 or not (all(history[-1][1]) or stuck):
+        return None
+    recent = history[-period:]
+    if any(any(abs(x) == BASE_RANGE + RANGE_STEP for x in pair) for pair, _, _ in recent):
+        return None
+    # Prefer extending a liked boundary. Rotate through neglected directions
+    # as well, so finding a preference beyond a neutral region is possible.
+    reference = history[-1][0]
+    options = []
+    for axis in (0, 1):
+        for sign in (-1, 1):
+            attempts = [i for i, (pair, _, _) in enumerate(history) if pair[axis]*sign > BASE_RANGE]
+            if attempts and history[attempts[-1]][1] == (0, 0, 0, 0) and len(history)-attempts[-1] <= 3*period:
+                continue
+            pair = list(reference)
+            pair[axis] = sign * (BASE_RANGE + RANGE_STEP)
+            affinity = sign * reference[axis]
+            if tuple(pair) != reference:
+                options.append((-(attempts[-1] if attempts else -1), affinity, tuple(pair)))
+    return max(options)[2] if options else None
 
 
 def choose(history, context, transfer, interval, prior, near):
@@ -13,9 +39,26 @@ def choose(history, context, transfer, interval, prior, near):
     age = np.arange(len(history)-1, -1, -1)
     weight = np.asarray(context) * (.05 + .95 * np.exp2(-age / 9))
     last = pairs[-1]
+    probe = frontier(history, context, interval)
+    if probe is not None:
+        return probe
+    # Refine inside the range supported by positive feedback for this prompt.
+    low, high = np.full(2, -BASE_RANGE), np.full(2, BASE_RANGE)
+    for (pair, verdict, _), relevance in zip(history, context):
+        if all(verdict) and relevance >= .5:
+            low = np.minimum(low, pair)
+            high = np.maximum(high, pair)
+    # A successful outer trial earns one further step, never a jump to the limit.
+    if all(history[-1][1]) and context[-1] >= .5:
+        for axis in np.argsort(-abs(last)):
+            if BASE_RANGE < abs(last[axis]) < MAX_RANGE:
+                candidate = last.copy()
+                candidate[axis] = np.sign(last[axis]) * min(MAX_RANGE, abs(last[axis])+RANGE_STEP)
+                if not any(np.linalg.norm(candidate-p) < .01 for p in pairs[-12:]):
+                    return tuple(map(float, candidate.round(4)))
     # Broad coverage first, then refine the optimum locally. No sampling RNG.
-    axis = np.linspace(-.06, .06, 13)
-    initial = np.stack(np.meshgrid(axis, axis), -1).reshape(-1, 2)
+    axes_grid = [np.linspace(a, b, 1 + round((b-a)/.01)) for a, b in zip(low, high)]
+    initial = np.stack(np.meshgrid(*axes_grid), -1).reshape(-1, 2)
     probes = np.asarray(TRIALS)
     bias = np.array([prior.get(t, np.zeros(4)) for t in TRIALS])
     # Preserve a sharp preference when nearby settings were explicitly rejected.
@@ -49,7 +92,7 @@ def choose(history, context, transfer, interval, prior, near):
     axes = np.array([(1., .25) if f == "wrong" else (.25, 1.) for f in faults if f])
 
     def best(points):
-        points = points.clip(-.06, .06).round(4)
+        points = points.clip(low, high).round(4)
         distance = np.linalg.norm(points-last, axis=1)
         # Avoid an identical rerun and targets too small to measure reliably.
         valid = (distance >= .002) & (abs(points).max(1) >= .004)

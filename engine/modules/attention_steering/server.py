@@ -3,7 +3,7 @@ from collections import Counter
 
 import torch
 
-from . import START, trajectory
+from . import MAX_RANGE, START, logit_limit, trajectory
 from .observe import compare
 
 
@@ -36,7 +36,7 @@ def steer(q, k, layout, prompt, temporal, stats=None):
          - k[:, :, a:b].mean(2, True, dtype=torch.float32)) / scale
     pp = p.square().sum(-1, keepdim=True)
     key_norm = torch.linalg.vector_norm(k, dim=-1, dtype=torch.float32).amax(2, keepdim=True).unsqueeze(-1)
-    cap = .25 * scale / key_norm.clamp_min(1e-8)
+    cap = logit_limit(prompt, temporal) * scale / key_norm.clamp_min(1e-8)
     out = q.clone()
     # Limit temporary float tensors to about a million elements apiece.
     chunk = max(1, (1 << 20) // (q.shape[0] * q.shape[1] * q.shape[3]))
@@ -59,7 +59,7 @@ def adjust(original, d, p, pp, cap, prompt, temporal, stats=None):
     candidate = (x + delta).to(original.dtype)
     actual = candidate.float() - x
     # Check after rounding to the provider's precision. Cauchy-Schwarz
-    # bounds the change of any one scaled dot product by 0.25.
+    # bounds the change of any one scaled dot product by the per-trial logit limit.
     norm = actual.norm(dim=-1, keepdim=True)
     bounded = valid & (norm <= cap)
     ok = (bounded
@@ -78,8 +78,8 @@ def sample(run):
     learned = run.learned or {}
     prompt = float(learned.get("prompt", START[0]))
     temporal = float(learned.get("temporal", START[1]))
-    if not (abs(prompt) <= .06 and abs(temporal) <= .06):
-        raise ValueError("Attention steering amounts must be within ±0.06.")
+    if not (abs(prompt) <= MAX_RANGE and abs(temporal) <= MAX_RANGE):
+        raise ValueError(f"Attention steering amounts must be within ±{MAX_RANGE}.")
     targets = f"prompt {prompt:+.4f}, temporal {temporal:+.4f}"
     if not (prompt or temporal):
         run.note(f"Steering skipped, {targets}, both targets zero")
@@ -152,7 +152,7 @@ def sample(run):
         run.note(f"Steering {status}, {targets}, {changed}/{total} query rows changed ({changed/total:.1%}), "
                  f"{len(steps)}/{state.steps} steps, rejected by conditioning {total-valid}, "
                  f"cap {valid-bounded}, precision {bounded-changed}, path observations {observed}/3, "
-                 f"motion samples {tracks}/18")
+                 f"motion samples {tracks}/18, logit limit {logit_limit(prompt, temporal):.3f}")
         if changed:
             embeds = (getattr(run, "values", None) or {}).get("prompt")
             if torch.is_tensor(embeds) and embeds.ndim >= 2:
