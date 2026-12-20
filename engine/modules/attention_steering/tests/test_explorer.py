@@ -58,8 +58,8 @@ def test_context_recall_and_variability_change_actual_choices():
     first, second = TRIALS[:2]
     rows = [rated(first, a), rated(second, b), rated(second, a, -1), rated(first, b, -1)] * 3
     choice = client.choose(rows, a)
-    assert client.NEAR.get(choice, choice) == first
-    assert client.choose(rows, b) != choice
+    np.testing.assert_allclose(choice, first, atol=.005)
+    np.testing.assert_allclose(client.choose(rows, b), second, atol=.005)
 
     def travel(issue):
         history = []
@@ -102,3 +102,32 @@ def test_candidate_prior_uses_only_successful_pre_vote_predictions():
     for row in rows:
         row["rows"]["forecast_v1"][0, 0] = .5
     assert not explorer.path_prior(rows, history, a, TRIALS)
+
+
+def test_continuous_learner_discovers_an_off_grid_preference():
+    target = np.array([-.017, .043])
+    assert min(np.linalg.norm(target-p) for p in (*TRIALS, *client.NEAR)) > .013
+    rows = []
+    for _ in range(64):
+        pair = client.choose(rows)
+        assert pair == client.choose(rows)
+        assert max(map(abs, pair)) <= .06
+        assert not rows or not np.array_equal(rows[-1]["rows"]["focus"], pair)
+        rows.append(rated(pair, None, 1 if np.linalg.norm(target-pair) < .013 else -1))
+    assert sum(row["reward"] > 0 for row in rows[-16:]) >= 10
+
+
+def test_off_grid_ratings_survive_float32_capture_and_replacement():
+    rows = [rated((-.017, .043), None, 1) for _ in range(6)]
+    for row in rows:
+        row["rows"]["focus"] = row["rows"]["focus"].astype(np.float32)
+    # Add a distant rejection so this is a refinement rather than a diversity probe.
+    rows.append(rated((.05, -.04), None, -1))
+    liked = client.choose(rows)
+    assert np.linalg.norm(np.subtract(liked, (-.017, .043))) < .01
+    for row in rows[:-1]:
+        row["reward"] = -1
+    assert client.choose(rows) != liked
+    for row in rows[:-1]:
+        row["reward"] = 1
+    assert client.choose(rows) == liked

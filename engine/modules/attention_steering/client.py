@@ -1,7 +1,7 @@
 """Deterministic, bounded exploration of joint focus settings, local to a checkpoint."""
 import hashlib
 
-from . import ID, START, TRIALS, explorer
+from . import ID, START, TRIALS, explorer, continuous
 
 KIND = ID
 
@@ -41,13 +41,16 @@ def choose(rows, cond=None):
         if pair is None or pair.shape != (2,) or not row["reward"]:
             continue
         trial = tuple(round(float(x), 4) for x in pair)
-        if trial in TRIALS or trial in NEAR:
+        if any(trial) and all(abs(x) <= .06 for x in trial):
             records.append(row)
             history.append((trial, feedback(row), row.get("faults") or {}))
 
     context, transfer, interval = explorer.evidence(records, history, cond)
 
     prior = explorer.path_prior(records, history, cond, TRIALS) if cond is not None else {}
+
+    if len(history) >= 6 or any(t not in TRIALS and t not in NEAR for t, _, _ in history):
+        return continuous.choose(history, context, transfer, interval, prior, NEAR)
 
     # After repeated outright dislikes, revisit stale alternatives before
     # letting old wins dominate. A single complaint cannot reset the model.
