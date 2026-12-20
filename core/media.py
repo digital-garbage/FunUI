@@ -98,7 +98,7 @@ def _read_index(p):
     for attempt in (0, 1):
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
-            return data if isinstance(data, list) else None
+            return data if isinstance(data, list) and all(isinstance(x, dict) for x in data) else None      # an entry that is not an entry makes the list damaged: it is set aside and made again
         except (json.JSONDecodeError, UnicodeDecodeError):
             return None
         except OSError:

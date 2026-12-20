@@ -64,6 +64,18 @@ def download(url: str, target: Path, sha256: str, index: int, total: int, label:
     request = urllib.request.Request(url, headers={"User-Agent": "FunUI-install"})
     part = target.with_name(target.name + ".part")
     digest = hashlib.sha256()
+    try:
+        _stream(request, part, digest, tty, out, index, total, label)
+    except BaseException:
+        part.unlink(missing_ok=True)                           # a download that broke off leaves nothing behind
+        raise
+    if sha256 and digest.hexdigest() != sha256:
+        part.unlink(missing_ok=True)
+        raise RuntimeError(f"{target.name} did not download correctly (its hash is not the one pip expected)")
+    part.replace(target)
+
+
+def _stream(request, part, digest, tty, out, index, total, label) -> None:
     with urllib.request.urlopen(request, timeout=60) as response, open(part, "wb") as f:
         size = int(response.headers.get("Content-Length") or 0)
         done, began, shown, last_step = 0, time.monotonic(), 0.0, -1
@@ -84,10 +96,6 @@ def download(url: str, target: Path, sha256: str, index: int, total: int, label:
                 last_step = int(10 * done / size)
                 out.write(line(index, total, label, size, done, speed) + "\n")
                 out.flush()
-    if sha256 and digest.hexdigest() != sha256:
-        part.unlink(missing_ok=True)
-        raise RuntimeError(f"{target.name} did not download correctly (its hash is not the one pip expected)")
-    part.replace(target)
     speed = done / max(time.monotonic() - began, 1e-6)
     out.write(("\r" if tty else "") + line(index, total, label, size or done, done, speed) + ("\033[K\n" if tty else "\n"))
     out.flush()

@@ -264,7 +264,7 @@ def register(routes, prefix=None):
     # to tomorrow. Kept apart from projects (its own store, its own ids).
     @routes.get(P + "/api/media")
     async def _media_list(_req):
-        return web.json_response({"media": media.listing()})
+        return web.json_response({"media": await asyncio.to_thread(media.listing)})
 
     @routes.post(P + "/api/media")
     async def _media_upload(req):
