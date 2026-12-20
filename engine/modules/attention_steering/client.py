@@ -54,8 +54,6 @@ def choose(rows):
                 weights = (1.,) * 4
                 exact += 1
             else:
-                # Weak evidence transfers across related trials. A wrong action
-                # can involve prompt interpretation as well as temporal focus.
                 motion = (p == prompt if faults.get("motion") == "wrong" else t == temporal)
                 quality = (abs(p), abs(t)) == (abs(prompt), abs(temporal))
                 weights = (.35 * motion, .35 * (p == prompt), .2 * quality,
@@ -64,9 +62,15 @@ def choose(rows):
                 counts[i] += weight
                 wins[i] += weight * votes[i]
         estimates = [(win + 1) / (n + 2) for win, n in zip(wins, counts)]
-        # One failing aspect should not disappear behind three positive votes.
         balanced = .5 * min(estimates) + .5 * sum(estimates) / len(estimates)
         return balanced + 1.0 * math.sqrt(math.log1p(len(history)) / (1 + exact))
+
+    visits = {trial: 0 for trial in TRIALS}
+    for trial, _, _ in history:
+        visits[trial] += 1
+    untried = [t for t in TRIALS if visits[t] == 0]
+    if untried:
+        return max(untried, key=score)
 
     return max(TRIALS, key=score)
 
