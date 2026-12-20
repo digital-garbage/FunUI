@@ -105,7 +105,7 @@ function autoTag({ app, session, ui }) {
   const pct = row && row.total ? Math.round((100 * row.done) / row.total) : 0;
   const download = c.button.sm({ label: state === "ready" ? "Downloaded" : fetching ? "Downloading" : state === "error" ? "Try the download again" : "Download", tone: "primary",
     disabled: !row || state === "ready" || fetching, onClick: async () => { try { await app.api.trainDownloadTagger(row.id); } catch (err) { c.toast.warn({ text: err.message }); } ui.pollTaggers(); } });
-  const remove = c.button.sm({ label: "Delete download", tone: "ghost", onClick: async () => { await app.api.trainRemoveTagger(row.id); ui.pollTaggers(); } });
+  const remove = c.button.sm({ label: "Delete download", tone: "ghost", onClick: async () => { try { await app.api.trainRemoveTagger(row.id); } catch (err) { c.toast.warn({ text: err.message }); } ui.pollTaggers(); } });
   remove.node.hidden = state !== "ready";
   const custom = c.button.sm({ label: "Use another model", tone: "ghost", title: "Any Hugging Face repo with model.onnx and selected_tags.csv, like owner/name", onClick: async () => {
     const answer = await c.modal.prompt({ title: "Another tagger", label: "Hugging Face repo (owner/name)", placeholder: "SmilingWolf/wd-eva02-large-tagger-v3", confirmLabel: "Add" }).result;
@@ -126,7 +126,7 @@ function autoTag({ app, session, ui }) {
   const running = job.state === "running";
   const bar = running ? c.progress.bar({ value: job.done || 0, max: job.total || 1, label: "Tagging" }) : null;
   const run = c.button.md({ label: running ? "Stop tagging" : "Tag now", tone: running ? "danger" : "primary", disabled: !running && state !== "ready", onClick: async () => {
-    if (running) { await app.api.trainAutotagCancel(); return; }
+    if (running) { try { await app.api.trainAutotagCancel(); } catch (err) { c.toast.warn({ text: `Could not stop tagging: ${err.message}` }); } return; }
     await session.flush();
     const items = session.doc.items;
     const ids = items.filter((i) => (t.scope === "all" ? true : t.scope === "selected" ? ui.selected.has(i.id) : !i.caption.trim())).map((i) => i.id);

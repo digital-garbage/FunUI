@@ -120,7 +120,7 @@ export default {
           await session.flush();
         } else if (was === "running" && job.state === "error") c.toast.warn({ text: job.error });
         again = job.state === "running" || ui.tagger.list.some((t) => t.state === "downloading");
-      } catch { /* the page shows what it had */ }
+      } catch { again = Boolean((ui.tagger.job && ui.tagger.job.state === "running") || (ui.tagger.list || []).some((t) => t.state === "downloading")); }       // the page shows what it had, and asks again when something was under way
       if (win && ui.tab === "tags") draw();
       if (win && (again || fast === true)) tagPoll = setTimeout(() => pollTaggers(again ? undefined : false), again ? POLL : POLL * 2);
     }

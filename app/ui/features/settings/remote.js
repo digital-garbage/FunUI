@@ -30,7 +30,7 @@ export const remote = (app) => function mount() {
       body.set([head, ...tried, ...(message ? [c.hint.default({ text: message })] : []),
         c.inset.group({ rows: [
           ...(app.installs?.openBackendSetup ? [c.inset.link({ label: "Check backend…", onClick: () => app.installs.openBackendSetup() })] : []),
-          c.inset.link({ label: "Disconnect", chevron: false, onClick: async () => { const s = await api.backendDisconnect(); forgetSystem(); draw(s); } }),
+          c.inset.link({ label: "Disconnect", chevron: false, onClick: async () => { try { const s = await api.backendDisconnect(); forgetSystem(); draw(s); } catch (err) { c.toast.warn({ text: `Could not disconnect: ${err.message}` }); } } }),
         ] })]);
       watch(s);
       return;
@@ -51,9 +51,9 @@ export const remote = (app) => function mount() {
       ...trust,
       c.inset.group({ rows: [
         c.inset.link({ label: "Connect", chevron: false, onClick: () => connect() }),
-        c.inset.link({ label: "Look again on this computer", chevron: false, onClick: async () => { body.set([c.hint.default({ text: "Looking for a backend…" })]); draw(await api.backendSearch()); } }),
+        c.inset.link({ label: "Look again on this computer", chevron: false, onClick: async () => { body.set([c.hint.default({ text: "Looking for a backend…" })]); try { draw(await api.backendSearch()); } catch (err) { draw(s, `Could not look: ${err.message}`); } } }),
         ...(s.last ? [c.inset.link({ label: `Reconnect to ${s.last}`, chevron: false, onClick: reconnect })] : []),
-        ...(s.remembered || s.last ? [c.inset.link({ label: "Forget the last connection", chevron: false, onClick: async () => draw(await api.backendForget(), "Forgotten: nothing will try that backend again.") })] : []),
+        ...(s.remembered || s.last ? [c.inset.link({ label: "Forget the last connection", chevron: false, onClick: async () => { try { draw(await api.backendForget(), "Forgotten: nothing will try that backend again."); } catch (err) { c.toast.warn({ text: `Could not forget it: ${err.message}` }); } } })] : []),
       ] }),
       ...(s.remembered ? [c.hint.default({ text: `The last remote backend, ${s.remembered}, is tried again at every start.` })] : []),
     ]);
