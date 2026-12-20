@@ -29,11 +29,16 @@ class Adapter:
         self.names = [name for name, _ in targets]
         self.pairs, self.handles = {}, []
         gen = torch.Generator().manual_seed(int(seed) % (2 ** 63))
-        for name, module in targets:
-            made = self.make(module, dtype, device, gen)
-            params = tuple(torch.nn.Parameter(t.to(device=device, dtype=dtype)) for t in made)
-            self.pairs[name] = params
-            self.handles.append(module.register_forward_hook(self.hook(module, params)))
+        try:
+            for name, module in targets:
+                made = self.make(module, dtype, device, gen)
+                params = tuple(torch.nn.Parameter(t.to(device=device, dtype=dtype)) for t in made)
+                self.pairs[name] = params
+                self.handles.append(module.register_forward_hook(self.hook(module, params)))
+        except BaseException:
+            for h in self.handles:                          # a layer failed: the ones before it must not stay hooked on the shared model
+                h.remove()
+            raise
 
     def parameters(self):
         return [p for pair in self.pairs.values() for p in pair]

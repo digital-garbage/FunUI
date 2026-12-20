@@ -55,5 +55,6 @@ def test_local_flag_reaches_backend_worker(monkeypatch, tmp_path):
     stub = SimpleNamespace(run=lambda: None, kill=lambda: None, renew=False)
     monkeypatch.setattr(supervisor, "Supervisor", lambda *a, **kw: stub)
     monkeypatch.setattr(server, "_hold_port", lambda *a: None)
+    monkeypatch.setenv("FUNUI_REQUIREMENTS", "")          # main() sets it for the process: this makes the test put it back when it ends
     server.main(["--root", str(tmp_path), "--xverbose"])
     assert "--xverbose" in stub.worker_args

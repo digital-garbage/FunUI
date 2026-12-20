@@ -129,7 +129,7 @@ def stream_file(src, dst, upscale, interrupted=lambda: None, fps_factor=1, part=
                 raise ClipError(f"ffmpeg could not encode the video: {enc.stderr.read().decode(errors='replace')[-500:]}") from None
             frames += y.shape[0]
             tail = y[-1:]
-        if enc is not None and fps_factor > 1:         # the last picture has no partner to blend with: hold it, so frames = source x factor and the length stays
+        if enc is not None and fps_factor > 1 and not part:         # a piece of a longer video has a next piece to blend with. The last picture has no partner to blend with: hold it, so frames = source x factor and the length stays
             hold = np.repeat(tail, fps_factor - 1, axis=0)
             try:
                 enc.stdin.write(hold.tobytes())

@@ -61,6 +61,11 @@ def uncompile() -> None:
     dit._funui_originals = None
 
 
+def release() -> None:
+    """A run that does not ask for this module leaves the model as it was."""
+    uncompile()
+
+
 def load(run) -> None:
     if not run.settings.get("enabled"):
         uncompile()
