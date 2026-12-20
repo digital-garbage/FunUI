@@ -331,7 +331,7 @@ def native_fps(path: str, fallback: float) -> float:
 
 
 def tail(project, scene_id: str, render: dict | None = None, window: dict | None = None, reverse: bool = False,
-         frames: int = 49, video: bool = True, audio: bool = False) -> dict:
+         frames: int = 49, video: bool = True, audio: bool = False, *, at_fps: int | None = None, mute_video: bool = False) -> dict:
     """The end of a scene's render as a working file for the next shot: {video_id, sound, audio_id, frames, fps, raw, notes}.
 
     The last `frames` pictures are cut from the file holding them as generated (before any upscale or interpolation, when that file
@@ -351,6 +351,7 @@ def tail(project, scene_id: str, render: dict | None = None, window: dict | None
     if files.is_picture(src):
         raise files.ClipError("The clip before it is a picture, so there is no video to take the end of.")
     fps = native_fps(src, float(clip["fps"] or 25.0)) if raw else float(clip["fps"] or 25.0)      # a finished file may hold more frames per second than were generated
+    fps = at_fps or fps
     frames = max(1, min(int(frames), MAX_TAIL_FRAMES))
     have = files.duration(src) or 0.0
     begin = max(0.0, float(clip["in"]))
@@ -369,15 +370,21 @@ def tail(project, scene_id: str, render: dict | None = None, window: dict | None
     if video:
         dst = files.temp_file(f"funui_tail_{stem}_{int(time.time() * 1000)}.mp4")
         cmd = [files.ffmpeg(), *base, "-frames:v", str(count), "-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p", "-r", f"{fps:.4f}"]
-        cmd += (["-vf", "reverse", "-af", "areverse"] if reverse else []) + (["-c:a", "aac", "-b:a", "192k"] if has_sound else ["-an"]) + ["-movflags", "+faststart", dst]
+        video_sound = has_sound and not mute_video
+        filters = (["reverse"] if reverse else []) + ([f"fps={at_fps}"] if at_fps else [])
+        if filters:
+            cmd += ["-vf", ",".join(filters)]
+        if video_sound and reverse:
+            cmd += ["-af", "areverse"]
+        cmd += (["-c:a", "aac", "-b:a", "192k"] if video_sound else ["-an"]) + ["-movflags", "+faststart", dst]
         _carry_file(media, files, cmd, dst, f"tail_{stem}.mp4", out, "video_id")
-        out["sound"] = has_sound
+        out["sound"] = video_sound
     if audio and has_sound:
         dst = files.temp_file(f"funui_tail_{stem}_{int(time.time() * 1000)}.wav")
         cmd = [files.ffmpeg(), *base, "-vn"] + (["-af", "areverse"] if reverse else []) + ["-c:a", "pcm_s16le", dst]
         _carry_file(media, files, cmd, dst, f"tail_{stem}.wav", out, "audio_id")
     log_policy.detail(log, "Continuity", f"took the last {count} frame(s) ({span:.2f} s at {fps:g} fps) of scene {stem} from {'the file as generated' if raw else 'the render'}"
-             + (", with sound" if out["video_id"] and has_sound else "") + (", sound alone" if out["audio_id"] else ""))
+             + (", with sound" if out["video_id"] and out["sound"] else "") + (", sound alone" if out["audio_id"] else ""))
     return out
 
 

@@ -22,6 +22,16 @@ REQUIRES = ["video_stream", "references"]
 ROLES = ["assets.reference_1"]        # a pipeline with no reference input has nothing to continue through
 
 SETTINGS = {
+    "motion": {
+        "type": "bool", "default": False, "label": "Continue motion from previous scene",
+        "hint": "Uses a short overlap from the previous scene when generating with MiniMax H3. The overlap is removed from the result.",
+        "home": "project",
+    },
+    "motion_sound": {
+        "type": "bool", "default": False, "label": "Include sound",
+        "hint": "Also uses sound from the previous scene to guide the new scene's sound.",
+        "home": "project",
+    },
     "carry": {
         "type": "bool", "default": True,
         "label": "Pass the last frame of previous scene as reference into next scene",

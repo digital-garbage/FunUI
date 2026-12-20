@@ -25,7 +25,7 @@ from backend import weights
 from backend import gguf_weights
 from backend.quant import install_quantized
 
-from . import dit
+from . import dit, motion_context
 from . import sampling as S
 
 FPS = 24
@@ -312,13 +312,13 @@ class H3:
 
     def denoise(self, cond, shapes, seed: int, sigmas: torch.Tensor, stepper, hooks, device, wrap=None, state=None,
                 run_hooks=None, stages=None, note=None, keyframes=None, noise_edit=None, seed_search=None, stepper_wrap=None, refs=None, refs_first=None, sampling=None, layout_extra=None,
-                cancel=None):
+                cancel=None, motion=None):
         """`cancel`: a callable that raises when the run is stopped, called between two blocks of the model."""
         self.denoiser.cancel_check = cancel
         try:
             v, a = self._denoise(cond, shapes, seed, sigmas, stepper, hooks, device, wrap=wrap, state=state, run_hooks=run_hooks, stages=stages, note=note,
                                  keyframes=keyframes, noise_edit=noise_edit, seed_search=seed_search, stepper_wrap=stepper_wrap, refs=refs, refs_first=refs_first,
-                                 sampling=sampling, layout_extra=layout_extra)
+                                 sampling=sampling, layout_extra=layout_extra, motion=motion)
         finally:
             self.denoiser.cancel_check = None
         if not getattr(stages, "c2s", False):
@@ -326,7 +326,7 @@ class H3:
         return v, a
 
     def _denoise(self, cond, shapes, seed: int, sigmas: torch.Tensor, stepper, hooks, device, wrap=None, state=None,
-                 run_hooks=None, stages=None, note=None, keyframes=None, noise_edit=None, seed_search=None, stepper_wrap=None, refs=None, refs_first=None, sampling=None, layout_extra=None):
+                 run_hooks=None, stages=None, note=None, keyframes=None, noise_edit=None, seed_search=None, stepper_wrap=None, refs=None, refs_first=None, sampling=None, layout_extra=None, motion=None):
         """Flow sampling of the packed video+audio latent; returns (video, audio) latents.
 
         `stages` (from the Two stages module): the first steps on a smaller grid, the clean guess enlarged, the rest at
@@ -360,10 +360,21 @@ class H3:
             if state is not None:
                 state.payload = payload  # Resized pins and references give this stage its own block row layout.
             step_hooks = {**step_hooks, "sampling": ms, "seed": seed}          # fresh-noise samplers draw from the job's seed
+            held, masks = motion_context.for_stage(motion, shp, x, scale) if motion is not None else (None, {})
+            if held is not None:
+                x, _ = S.pack_latents(motion_context.hold(S.unpack_latents(x, shp), held))
+
             def denoise(xp, sigma):
                 if on_call is not None:
                     on_call(float(sigma.reshape(-1)[0]))                    # Coarse-to-Sparse: the attention window of this noise level
                 xv, xa = S.unpack_latents(xp, shp)
+                if held is not None:
+                    audio_factor = 1.0
+                    if held[1] is not None and scale != 1.0:
+                        sigma_v = sigma.reshape(-1)[0].clamp(min=1e-6)
+                        sigma_a = S.time_shift_sigma(sigma_v, ms.shift, ms.audio_shift)
+                        audio_factor = ((sigma_v / sigma_a) / scale).to(xa)
+                    xv, xa = motion_context.hold((xv, xa), held, audio_factor)
                 words = text
                 if run_hooks is not None and run_hooks.text_edits:       # a module changes the words the model reads (Taste prompt nudge, ...)
                     edited = cond.embeds.to(device=device, dtype=self.denoiser.dtype or torch.float32)
@@ -371,8 +382,11 @@ class H3:
                         edited = edit(edited)
                     words = self.denoiser.preprocess_text_embeds(edited)
                 out, _ = S.pack_latents(self.denoiser(xv, xa, float(sigma.reshape(-1)[0]), words, payload,
-                                                      sigma_shift_video=ms.shift, sigma_shift_audio=ms.audio_shift, **extra))
-                return ms.calculate_denoised(sigma.reshape(-1)[:1], out, xp)
+                                                      sigma_shift_video=ms.shift, sigma_shift_audio=ms.audio_shift, **masks, **extra))
+                guess = ms.calculate_denoised(sigma.reshape(-1)[:1], out, xp)
+                if held is not None:
+                    guess, _ = S.pack_latents(motion_context.hold(S.unpack_latents(guess, shp), held))
+                return guess
 
             def video_of(packed):
                 parts = S.unpack_latents(packed, shp)
@@ -385,7 +399,10 @@ class H3:
             if wrap is not None:
                 denoise, step_fn = wrap("model_call", denoise), wrap("loop", step_fn)
             with torch.no_grad():
-                return step_fn(denoise, x, sig.to(device), step_hooks)
+                result = step_fn(denoise, x, sig.to(device), step_hooks)
+                if held is not None:
+                    result, _ = S.pack_latents(motion_context.hold(S.unpack_latents(result, shp), held))
+                return result
 
         plan = None
         if stages is not None:
@@ -1036,6 +1053,20 @@ def _run(manifest, ctx) -> dict:
 
     refs_first = None
     stages_in = sample_values.get("stages")
+    media = prepared["media"]
+    motion = None
+    if media.get("motion_context"):
+        if (streaming is not None or getattr(stages_in, "c2s", False) or getattr(stages_in, "steppe", None) is not None
+                or sample_values["seed_search"] is not None or getattr(hooks.state, "dwd", False)
+                or any(k["index"] == 0 for k in keyframes)):
+            ctx.note("Motion continuity", "Skipped for this run because the current sampling mode or start frame uses a different opening.")
+        else:
+            _, extended = latent_shapes(width, height, length + motion_context.FRAMES)
+            motion = motion_context.load(ctx, model, names, media, width, height, extended[1][-1] - shapes[1][-1])
+            if motion is not None:
+                shapes = extended
+                keyframes = [{**k, "index": k["index"] + motion_context.FRAMES} for k in keyframes]
+                ctx.note("Motion continuity", "Carrying motion" + (" and sound" if motion[1] is not None else "") + " from the previous scene.")
     if refs and stages_in is not None and getattr(stages_in, "shrink_refs", False) and any(b["kind"] == "image" for b in ref_plan["blocks"]) \
             and not any(b["kind"] == "video" for b in ref_plan["blocks"]):          # a clip among the references stays full size, so the pictures stay beside it
         ratio = stages_in.small_ratio(shapes[0][-2], shapes[0][-1])
@@ -1097,7 +1128,7 @@ def _run(manifest, ctx) -> dict:
                                      note=lambda text: ctx.note("Two stages", text), keyframes=keyframes,
                                      noise_edit=sample_values["noise_edit"], seed_search=sample_values["seed_search"],
                                      stepper_wrap=sample_values["stepper_wrap"], sampling=sample_values["sampling"],
-                                     cancel=ctx.check_cancel,
+                                     cancel=ctx.check_cancel, **({"motion": motion} if motion is not None else {}),
                                      **({"refs": refs} if refs else {}), **({"refs_first": refs_first} if refs_first else {}))
     ctx.check_cancel()
     ctx.memory.release(names["h3.dit"])
@@ -1125,7 +1156,11 @@ def _run(manifest, ctx) -> dict:
         pictures, sound = model.decode(video, audio, decoder=station["video_decoder"], pixels=made)
     if not (torch.isfinite(pictures).all() and torch.isfinite(sound).all()):
         raise FloatingPointError("The decoders returned NaN or infinity.")
-    if not steppe_frames:
+    if motion is not None:
+        overlap = motion_context.FRAMES
+        pictures = pictures[overlap:overlap + frames]
+        sound = sound[..., round(overlap / FPS * model.audio_vae.sample_rate):round((overlap + frames) / FPS * model.audio_vae.sample_rate)]
+    elif not steppe_frames:
         pictures = pictures[:frames]                                  # a doubled frame rate has about twice the frames: all of them stay
     station = {"pictures": pictures, "fps": FPS * 2 if steppe_frames else FPS, "sound": sound, "sample_rate": model.audio_vae.sample_rate, "encode": None}       # a module may add or cut frames here (and raise the rate), or finish the look
     ctx.join("post", model=model, values=station)

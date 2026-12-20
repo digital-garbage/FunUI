@@ -30,7 +30,7 @@ export function settingRow(id, name, spec, values, onChange, blocks = null, choo
   const asOption = (v) => (spec.type === "enum" ? ((spec.options || []).find((o) => String(o.value) === String(v)) || { value: v }).value : v);
   const set = (v) => onChange(id, name, fits && typeof v === "string" ? clampBlocks(v, blocks) : asOption(v));
   let control;
-  if (spec.type === "bool") return c.toggle.default({ label, hint, checked: Boolean(value), onChange: set });       // a toggle carries its own label and hint
+  if (spec.type === "bool") return c.toggle.default({ label, hint, checked: Boolean(value), disabled: spec.disabled, onChange: set });       // a toggle carries its own label and hint
   if (spec.type === "int" || spec.type === "float") {
     // `max_from`: a sibling setting caps this one (a part of a chunk can be no longer than the chunk), so the slider ends there.
     const capped = spec.max_from ? Number(((values[id] || {})[spec.max_from]) ?? spec.max_from_default) : NaN;

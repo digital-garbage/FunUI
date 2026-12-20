@@ -111,3 +111,13 @@ def test_the_route_validates_and_answers(comfy, server):
     assert _post(server, url, {"scene_id": "nope", "frames": 10, "video": True})[0] == 404
     status, got = _post(server, url, {"scene_id": "s1", "frames": 10, "video": True, "audio": True})
     assert status == 200 and media.path_for(got["video_id"]) and media.path_for(got["audio_id"])
+
+
+@needs_ffmpeg
+def test_motion_overlap_has_exact_frame_count_and_never_muxes_previous_sound(comfy):
+    make_clip(comfy.output / "a.mp4", 4.0, rate=50)
+    got = serving.tail(_project(), "s1", frames=17, video=True, audio=True, at_fps=24, mute_video=True)
+    clip = media.path_for(got["video_id"])
+    assert (got["frames"], got["fps"], got["sound"]) == (17, 24, False)
+    assert _frames(clip) == 17 and probe(clip)[3] is False
+    assert media.path_for(got["audio_id"]).suffix == ".wav"

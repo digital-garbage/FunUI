@@ -93,10 +93,14 @@ def routes(table, base, web):
         video, audio = bool(body.get("video")), bool(body.get("audio"))
         if not (video or audio):
             return bad("Ask for `video`, `audio` or both.")
+        at_fps = body.get("at_fps")
+        if at_fps is not None and (type(at_fps) is not int or not 1 <= at_fps <= 120):
+            return bad("`at_fps` must be a whole number from 1 to 120.")
         render = body.get("render") if isinstance(body.get("render"), dict) and isinstance((body["render"].get("media") or None), dict) else None
         window = serving.query_window({"dur": body.get("dur"), "src_in": body.get("src_in")})
         try:
-            return web.json_response(await asyncio.to_thread(serving.tail, proj, scene_id, render, window, bool(body.get("reverse")), int(frames), video, audio))
+            return web.json_response(await asyncio.to_thread(serving.tail, proj, scene_id, render, window, bool(body.get("reverse")), int(frames), video, audio,
+                                                            at_fps=at_fps, mute_video=body.get("mute_video") is True))
         except KeyError as exc:
             return bad(f"No render for this scene ({exc}).", 404)
         except (files.ClipError, ValueError, OSError) as exc:

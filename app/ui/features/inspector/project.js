@@ -93,11 +93,21 @@ export function linked(spec, v, fps) {
 }
 
 /** Continuity's choices, in a card of their own (only while that module acts on the pipeline). */
-function frameCarry(app) {
+function frameCarry(app, slots) {
   const ps = app.pipeline;
   if (!ps || !ps.activeModules) return [];
   const values = ps.currentValues();
-  const rows = homedSettings(ps).filter(([m, , spec]) => whenSatisfied(values, m.id, spec.when)).map(([m, name, spec]) => settingRow(m.id, name, spec, values, (id, n, v) => { ps.setModuleValue(id, n, v); const other = linked(spec, v, (app.project?.project || {}).frame_rate); if (other != null) ps.setModuleValue(id, spec.sync.with, other); }));
+  const motion = (slots || []).some((s) => s.roles?.some((r) => r.at === "assets.motion_context"));
+  const rows = homedSettings(ps)
+    .filter(([m, name, spec]) => (motion || m.id !== "continuity" || !["motion", "motion_sound"].includes(name)) && whenSatisfied(values, m.id, spec.when))
+    .map(([m, name, spec]) => {
+      const control = m.id === "continuity" && name === "motion_sound" ? { ...spec, disabled: values.continuity?.motion !== true } : spec;
+      return settingRow(m.id, name, control, values, (id, n, v) => {
+        ps.setModuleValue(id, n, v);
+        const other = linked(spec, v, (app.project?.project || {}).frame_rate);
+        if (other != null) ps.setModuleValue(id, spec.sync.with, other);
+      });
+    });
   return rows.length ? [fold("project-scenes", "Between scenes", rows, "", true)] : [];
 }
 
@@ -121,7 +131,7 @@ export function projectRows(p, slots, api, app = {}) {
       basis(p, slots),
       pictureFit(p, slots),
       ...custom(p, open)], size.length ? size.map((x) => x.now).join(" × ") : `${frames.now ?? ""}`, true),
-    ...frameCarry(app),
+    ...frameCarry(app, slots),
     fold("project-prompt", "Prompt", [c.field.default({ label: "Prefix", hint: "Put in front of every scene's prompt.", control: c.textarea.md({ label: "Prefix", value: p.anchor, rows: 2, onInput: (v) => p.setAnchor(v) }) }),
       negative ? c.field.default({ label: "Negative prompt", hint: "What to steer away from.", control: c.textarea.md({ label: "Negative prompt", value: p.negative, rows: 2, onInput: (v) => p.setNegative(v) }) }) : null,
       c.toggle.default({ label: "Postfix", hint: "Appended to every scene (a style or quality tag, say).", checked: open.postfix_enabled !== false, onChange: (v) => p.setField("postfix_enabled", v) }),

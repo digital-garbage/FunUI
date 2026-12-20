@@ -288,8 +288,9 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
         extra.append({"id": "taste", "group": "Sampling", "node": TASTE, "station": True,
                       "inputs": kept("taste", {"key": "", "freeze": False}),
                       "roles": [{"at": "generation.sampling", "input": "key", "label": "Taste key"}]})
+    motion_roles = [{"at": f"assets.{name}", "input": name} for name in ("motion_context", "motion_sound")] if family == "h3" else []
     extra.append({"id": "settings", "group": "Sampling", "node": SETTINGS, "station": True, "hidden": True,
-                  "inputs": kept("settings", {"settings": "{}"}), "roles": []})
+                  "inputs": kept("settings", {"settings": "{}", **{r["input"]: "" for r in motion_roles}}), "roles": motion_roles})
     for module_id, decl in modules(caps).items():
         if not _usable(decl, model) or not is_station(decl):
             continue

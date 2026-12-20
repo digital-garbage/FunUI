@@ -64,3 +64,23 @@ test("with nothing ticked and the picture off nothing is asked", async () => {
   const p = project();
   assert.deepEqual(await hook({ project: p, scene: p.scenes[1], slots }), { references: [], notes: [] });
 });
+
+test("motion uses its own input and only requests previous sound when both switches are on", async () => {
+  const motionSlots = [...slots, { id: "settings", roles: [{ at: "assets.motion_context", input: "motion_context" }] }];
+  const p = project(), calls = [], settings = { carry: false, motion_sound: true };
+  const hook = make2(settings, { tail: async (_, body) => {
+    calls.push(body);
+    return { video_id: "motion-video", audio_id: body.audio ? "motion-audio" : null };
+  } });
+  const run = () => hook({ project: p, scene: p.scenes[1], slots: motionSlots });
+  assert.equal((await run()).inputs, undefined);
+  assert.equal(calls.length, 0);
+  settings.motion = true;
+  assert.deepEqual((await run()).inputs.settings, { motion_context: "motion-video", motion_sound: "motion-audio" });
+  assert.deepEqual([calls[0].frames, calls[0].at_fps, calls[0].mute_video, calls[0].audio], [17, 24, true, true]);
+  settings.motion_sound = false;
+  const picture = await run();
+  assert.deepEqual(picture.inputs.settings, { motion_context: "motion-video", motion_sound: "" });
+  assert.deepEqual(picture.references, []);
+  assert.equal(calls[1].audio, false);
+});
