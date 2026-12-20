@@ -22,3 +22,22 @@ test("a project that could not be saved stays open when another is opened", asyn
     assert.equal(p.project.name, "A changed");
   } finally { globalThis.fetch = real; }
 });
+
+test("an edit that changes nothing keeps the redo line", async () => {
+  const real = globalThis.fetch;
+  globalThis.fetch = async (path, init = {}) => {
+    const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+    if (init.method === "PUT") return ok({ id: "a", updated_at: 2 });
+    if (path.endsWith("/projects")) return ok({ projects: [{ id: "a" }] });
+    return ok({ id: "a", name: "A", scenes: [], updated_at: 1 });
+  };
+  try {
+    const p = createProject({ onError() {} });
+    await p.start();
+    p.setField("name", "A2");
+    p.undo();
+    assert.equal(p.canRedo, true);
+    p.edit(() => false);
+    assert.equal(p.canRedo, true);
+  } finally { globalThis.fetch = real; }
+});

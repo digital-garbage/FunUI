@@ -27,10 +27,11 @@ function newId() {
 }
 
 async function json(method, path, body, keepalive) {
+  const text = body === undefined ? undefined : JSON.stringify(body);
   const res = await fetch(path, {
-    method, keepalive,
+    method, keepalive: Boolean(keepalive) && (text || "").length < 60000,        // browsers refuse a keep-alive request over 64 KiB: a big project is sent the normal way
     headers: body === undefined ? {} : { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: text,
   });
   if (!res.ok) {
     let detail = "";
@@ -333,15 +334,16 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
     edit(fn) {
       if (!project) return false;
       const before = JSON.stringify(project);
+      const redo = future;                               // an edit that changes nothing leaves the redo line alone
       remember();
       let result;
       try { result = fn(project); } catch (err) {         // a half-made edit must not stay in memory to be saved by the next one
         Object.keys(project).forEach((k) => delete project[k]);
         Object.assign(project, JSON.parse(before));
-        past.pop();
+        past.pop(); future = redo;
         throw err;
       }
-      if (!result || JSON.stringify(project) === before) { past.pop(); return result; }
+      if (!result || JSON.stringify(project) === before) { past.pop(); future = redo; return result; }
       if (!sceneAt(selected)) selected = ((project.scenes || [])[0] || {}).id || null;     // the selected scene was removed
       scheduleSave();
       changed();
