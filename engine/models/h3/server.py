@@ -796,11 +796,16 @@ def cards_unsafe_attention(hooks) -> str:
     return ""
 
 
+# Keep the parallel runner available for development, but pin both H3 and
+# the decoder to the selected device until multi-GPU support is revalidated.
+MULTI_GPU = False
+
+
 def _attach_cards(model, ctx, manifest) -> None:
     """Sets the denoiser up to run its blocks on every card there is (`model.cards` in the manifest: "auto", 1, or a count)."""
     from .cards import Cards
     wanted = (manifest.get("model") or {}).get("cards", "auto")
-    devices = card_devices(ctx, wanted)
+    devices = card_devices(ctx, wanted if MULTI_GPU else 1)
     denoiser = getattr(model, "denoiser", None)
     if denoiser is None:
         return

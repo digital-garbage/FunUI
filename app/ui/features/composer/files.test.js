@@ -45,10 +45,10 @@ test("automatic attention ratings show the actual file and checkpoint without a 
     pipeline: { activeModules: () => [{ id: "attention_steering", ratingKeys: { "merge.safetensors": "H3-focus-abc" } }] },
     api: { libraryFiles: async () => ({ dir: "/x", files: [] }), tasteKeys: async () => ({ keys: ["H3-focus-abc"] }),
       tasteKindsOf: async () => ({ kinds: [{ kind: "attention_steering", title: "Attention steering",
-        file: "attention_steering.npz", fileBytes: 2048, ratings: 15, observations: 13, forecasts: 1 }] }) },
+        file: "attention_steering.npz", fileBytes: 2048, ratings: 15, observations: 13, forecasts: 1, trajectories: 7 }] }) },
   });
   await new Promise((r) => setTimeout(r, 0));
-  assert.match(page.node.textContent, /Attention steering ratings.*attention_steering\.npz.*For merge\.safetensors.*15 ratings.*13 observations.*1 prediction.*2\.0 KB/);
+  assert.match(page.node.textContent, /Attention steering ratings.*attention_steering\.npz.*For merge\.safetensors.*15 ratings.*13 observations.*1 prediction.*7 motion records.*2\.0 KB/);
   assert.doesNotMatch(page.node.textContent, /Taste keys|Delete key/);
   assert.match(page.node.textContent, /Clear ratings/);
 });

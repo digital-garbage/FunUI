@@ -3,7 +3,7 @@ from collections import Counter
 
 import torch
 
-from . import START
+from . import START, trajectory
 from .observe import compare
 
 
@@ -88,20 +88,27 @@ def sample(run):
     seen, steps = set(), set()
     reported = False
     samples = {}
+    grids, motion = {}, {}
 
     def attention(call, q, k, v, info):
         bi = info.get("block_index", -1)
         if not state.probing and state.steps > 0 and isinstance(bi, int):
             seen.add(bi)
+            checkpoints = (0, state.steps // 2, state.steps - 1)
+            snapshot = not reported and state.steps >= 3 and state.step in checkpoints
+            if snapshot and bi in trajectory.BLOCKS and (state.step, bi) not in motion:
+                layout = info.get("layout")
+                key = (state.step, v.device)
+                if key not in grids:
+                    grids[key] = trajectory.sites(layout, v.device)
+                motion[state.step, bi] = trajectory.measure(v, grids[key])
             if 10 <= bi <= 45:
                 steps.add(state.step)
                 original = q
                 layout = info.get("layout")
                 q = steer(q, k, layout, prompt, temporal, stats)
                 # One read-only snapshot per phase, even with several evaluations per step.
-                checkpoints = (0, state.steps // 2, state.steps - 1)
-                if (bi == 10 and state.steps >= 3 and state.step in checkpoints
-                        and state.step not in samples and original is not q and not reported):
+                if snapshot and bi == 10 and state.step not in samples and original is not q:
                     samples[state.step] = compare(original, k, v, layout, prompt, temporal, adjust)
         return call(q, k, v, info)
 
@@ -131,10 +138,27 @@ def sample(run):
                 run.capture("paths_v1", paths)
             else:
                 observed = 0
+        tracks = sum(x is not None for x in motion.values())
+        if changed and tracks:
+            # Preserve depth and time labels. Zero confidence denotes an unavailable sample.
+            blank = torch.zeros_like(next(x for x in motion.values() if x is not None))
+            order = [(step, block) for step in (0, state.steps // 2, state.steps - 1) for block in trajectory.BLOCKS]
+            track = torch.stack([motion[key] if motion.get(key) is not None else blank for key in order])
+            track = track.reshape(3, len(trajectory.BLOCKS), *blank.shape).cpu()
+            if torch.isfinite(track).all():
+                run.capture("motion_v1", track)
+            else:
+                tracks = 0
         run.note(f"Steering {status}, {targets}, {changed}/{total} query rows changed ({changed/total:.1%}), "
                  f"{len(steps)}/{state.steps} steps, rejected by conditioning {total-valid}, "
-                 f"cap {valid-bounded}, precision {bounded-changed}, path observations {observed}/3")
+                 f"cap {valid-bounded}, precision {bounded-changed}, path observations {observed}/3, "
+                 f"motion samples {tracks}/18")
         if changed:
+            embeds = (getattr(run, "values", None) or {}).get("prompt")
+            if torch.is_tensor(embeds) and embeds.ndim >= 2:
+                pooled = embeds.reshape(-1, embeds.shape[-1]).mean(0, dtype=torch.float32).half().cpu()
+                if torch.isfinite(pooled).all():
+                    run.capture("cond", pooled)
             run.capture("focus", torch.tensor([prompt, temporal], device="cpu"))
 
     run.hooks.add("attention", attention)

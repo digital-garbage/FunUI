@@ -1,7 +1,7 @@
 """Deterministic, bounded exploration of joint focus settings, local to a checkpoint."""
 import hashlib
 
-from . import ID, START, TRIALS
+from . import ID, START, TRIALS, explorer
 
 KIND = ID
 
@@ -33,16 +33,21 @@ def feedback(row):
 NEAR = {tuple(round(x * .85, 4) for x in trial): trial for trial in TRIALS}
 
 
-def choose(rows):
+def choose(rows, cond=None):
     # Refit from the rated records so changing or clearing a vote is reversible.
-    history = []
+    history, records = [], []
     for row in rows:
         pair = row["rows"].get("focus")
         if pair is None or pair.shape != (2,) or not row["reward"]:
             continue
         trial = tuple(round(float(x), 4) for x in pair)
         if trial in TRIALS or trial in NEAR:
+            records.append(row)
             history.append((trial, feedback(row), row.get("faults") or {}))
+
+    context, transfer, interval = explorer.evidence(records, history, cond)
+
+    prior = explorer.path_prior(records, history, cond, TRIALS) if cond is not None else {}
 
     # After repeated outright dislikes, revisit stale alternatives before
     # letting old wins dominate. A single complaint cannot reset the model.
@@ -53,7 +58,8 @@ def choose(rows):
         wins, counts = [0.] * 4, [0.] * 4
         for age, ((p, t), votes, faults) in enumerate(reversed(history)):
             # Retain a long-term vote while letting a sustained reversal win.
-            relevance = .05 + .95 * 2 ** (-age / 6)
+            j = len(history) - 1 - age
+            relevance = context[j] * (.05 + .95 * 2 ** (-age / 6))
             if trial == (p, t):
                 weights = (1.,) * 4
             elif NEAR.get(trial, trial) == NEAR.get((p, t), (p, t)):
@@ -67,8 +73,23 @@ def choose(rows):
                 weight *= relevance
                 counts[i] += weight
                 wins[i] += weight * votes[i]
+            if trial == (p, t) and transfer[j]:
+                extra = relevance * abs(transfer[j])
+                counts[0] += extra
+                wins[0] += extra * (transfer[j] > 0)
         estimates = [(win + 1) / (n + 2) for win, n in zip(wins, counts)]
+        if len(history) >= 4 and (cond is not None or interval != 3):
+            draws = explorer.thompson(history, trial, wins, counts)
+            fraction = {1: .30, 3: .12, 6: .04}[interval]
+            estimates = [e + fraction*(d-e) for e, d in zip(estimates, draws)]
+        if trial in prior:
+            estimates = [e + float(d) for e, d in zip(estimates, prior[trial])]
         balanced = .5 * min(estimates) + .5 * sum(estimates) / len(estimates)
+        if interval != 3 and all(history[-1][1][:3]):
+            # Reuse the direction when its only fault was inconsistency.
+            # Repetition calls for a more distant move in the bounded grid.
+            distance = sum(abs(a-b) for a, b in zip(trial, last)) / .24
+            balanced += (.18 if interval == 1 else -.35) * distance
         return balanced
 
     if not history:
@@ -88,19 +109,21 @@ def choose(rows):
     last = history[-1][0]
     if searching:
         return max(TRIALS, key=lambda t: (-last_seen[t], score(t)))
-    if streak >= 3:
+    # A prompt change gets a chance to recall a compatible result first.
+    recall = context[-1] < .5 and max(context) >= .5
+    if streak >= interval and not recall:
         candidates = [t for t in TRIALS if t != last]
         return max(candidates, key=lambda t: (-visits[t], score(t)))
 
     # Only test nearby strengths for directions that earned a full like.
-    liked = {NEAR.get(t, t) for t, votes, _ in history if all(votes)}
+    liked = {NEAR.get(t, t) for t, votes, _ in history if all(votes) or (interval == 6 and all(votes[:3]))}
     candidates = [*TRIALS, *(t for t, base in NEAR.items() if base in liked)]
     return max((t for t in candidates if t != last), key=score)
 
 
 def prepare(run):
     rows = run.taste.rows(KIND)
-    prompt, temporal = choose(rows)
+    prompt, temporal = choose(rows, run.cond)
     run.note(f"{len(rows)} model ratings, prompt {prompt:+.4f}, previous frame {temporal:+.4f}")
     return {"prompt": prompt, "temporal": temporal}, {}
 

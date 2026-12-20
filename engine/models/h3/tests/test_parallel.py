@@ -425,3 +425,17 @@ def test_sla_keeps_its_key_order_for_each_card(monkeypatch):
     state["order"] = {torch.device("meta"): first}                           # an order another card made is never used here
     core._ck_attention(state, cfg, q, q, q, keep, (), 1.0, 0.5)
     assert q.device in state["order"] and state["order"][q.device] is not first
+
+
+def test_h3_pins_denoising_and_decode_to_selected_card(monkeypatch):
+    import types
+    from engine.models.h3 import server
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 4)
+    ctx = types.SimpleNamespace(device=torch.device("cuda", 2))
+    for wanted in ("auto", 3):
+        devices = []
+        model = types.SimpleNamespace(denoiser=types.SimpleNamespace(cards=object()),
+                                      video_vae=types.SimpleNamespace(spread=devices.extend))
+        server._attach_cards(model, ctx, {"model": {"cards": wanted}})
+        assert model.denoiser.cards is None
+        assert devices == [ctx.device]

@@ -54,6 +54,7 @@ def test_toggle_ratings_and_reset(tmp_path, monkeypatch):
     entry, = taste.key_kinds(key)
     assert entry["file"] == "attention_steering.npz"
     assert entry["ratings"] == entry["observations"] == 1
+    assert entry["trajectories"] == 1
     assert entry["forecasts"] == 0
     assert taste.rate("clip", "liked")["updated"] == [ID]
     liked = learning.prepare(manifest)[0]["learned"][ID]

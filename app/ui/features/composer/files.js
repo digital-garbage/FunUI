@@ -34,7 +34,7 @@ export function files(app) {
         if (automatic(k) && kd.kind === "attention_steering") {
           const model = modelName(k) || k;
           const details = kd.file
-            ? `${kd.ratings} ratings · ${kd.observations} observations · ${kd.forecasts} prediction${kd.forecasts === 1 ? "" : "s"} · ${size(kd.fileBytes)}`
+            ? `${kd.ratings} ratings · ${kd.observations} observations · ${kd.forecasts} prediction${kd.forecasts === 1 ? "" : "s"} · ${kd.trajectories ?? 0} motion records · ${size(kd.fileBytes)}`
             : "Waiting for the first rating";
           ratings.push(c.settingsRow.default({ label: kd.file || "Attention steering",
             hint: `For ${model} · ${details}`,

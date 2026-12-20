@@ -16,8 +16,8 @@ SWITCH = "enabled"
 START = (0.03, 0.03)
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Attention steering",
-                "hint": "Learns prompt and previous-frame focus from your scene ratings for this model. "
-                        "Starts gently and tries different settings as you rate clips. Experimental."},
+                "hint": "Uses ratings, prompt similarity and motion patterns to choose attention settings for this model. "
+                        "Variability feedback adjusts how widely it explores. Experimental."},
 }
 
 # Both directions can vary independently. Include single-control trials too.

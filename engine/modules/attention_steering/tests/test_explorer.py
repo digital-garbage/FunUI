@@ -1,0 +1,104 @@
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+import torch
+
+from backend.hooks import RunHooks
+from engine.modules.attention_steering import TRIALS, client, explorer, server, trajectory
+
+
+def layout():
+    return SimpleNamespace(signature=(2, 2, 32, 32, 0), segments=[(0, 2, "text"), (2, 514, "video")])
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+def test_sparse_motion_distinguishes_static_pan_and_local_motion(dtype):
+    frame = torch.randn(16, 16, 64, generator=torch.Generator().manual_seed(51)).to(dtype)
+    grid = trajectory.sites(layout(), "cpu")
+
+    def observe(other):
+        v = torch.cat((frame.new_zeros(2, 64), frame.flatten(0, 1), other.flatten(0, 1)))
+        return trajectory.measure(v[None, None], grid)[0]
+
+    assert observe(frame)[:74].abs().max() < .001
+    pan = observe(frame.roll(1, 1))
+    assert pan[1] > .99 and pan[2:74].abs().max() < .001
+    local = frame.clone()
+    local[4:12, 4:12] = local[4:12, 4:12].roll(1, 1)
+    motion = observe(local)
+    assert motion[:2].abs().max() < .001 and motion[2:74].abs().sum() > 5
+
+
+def test_all_depths_are_observed_without_touching_finishers_or_audio():
+    hooks, saved, notes = RunHooks(), {}, []
+    hooks.state.steps = 5
+    server.sample(SimpleNamespace(hooks=hooks, learned={}, values={"prompt": torch.ones(1, 2, 8)},
+                                 note=notes.append, capture=saved.__setitem__))
+    attend = hooks.wrap("attention", lambda q, k, v, info: q)
+    q, k, v = torch.randn(3, 1, 2, 514, 32, generator=torch.Generator().manual_seed(4))
+    for step in range(5):
+        hooks.state.step = step
+        for block in trajectory.BLOCKS:
+            out = attend(q, k, v, {"layout": layout(), "block_index": block})
+            if block == 48:
+                assert out is q
+        hooks.points["step_after"][0](step, None, None)
+    assert saved["motion_v1"].shape == (3, 6, 4, 110)
+    assert saved["cond"].shape == (8,)
+    assert "motion samples 18/18" in notes[0]
+
+
+def rated(pair, cond, reward=1, faults=None):
+    return {"rows": {"focus": np.array(pair), "cond": cond}, "reward": reward, "faults": faults or {}}
+
+
+def test_context_recall_and_variability_change_actual_choices():
+    a, b = np.eye(2)
+    first, second = TRIALS[:2]
+    rows = [rated(first, a), rated(second, b), rated(second, a, -1), rated(first, b, -1)] * 3
+    choice = client.choose(rows, a)
+    assert client.NEAR.get(choice, choice) == first
+    assert client.choose(rows, b) != choice
+
+    def travel(issue):
+        history = []
+        for _ in range(36):
+            pair = client.choose(history, a)
+            assert pair == client.choose(history, a)
+            history.append(rated(pair, a, -1, {"variability": issue}))
+        return np.abs(np.diff([r["rows"]["focus"] for r in history], axis=0)).mean()
+
+    assert travel("repetitive") > 2 * travel("inconsistent")
+
+
+def test_motion_transfer_requires_matching_context_and_independent_examples():
+    a, b = np.eye(2)
+    rows = [rated(pair, a) for pair in TRIALS[:3]]
+    history = [(pair, client.feedback(r), {}) for pair, r in zip(TRIALS, rows)]
+    for row in rows:
+        track = np.zeros((3, 6, 4, 110), np.float16)
+        track[..., 1] = 1
+        row["rows"]["motion_v1"] = track
+    rows[2]["rows"]["cond"] = b
+    assert explorer.evidence(rows, history, a)[1] == [.25, .25, 0.]
+    rows[1]["rows"]["motion_v1"] *= -1
+    assert explorer.evidence(rows, history, a)[1] == [0.] * 3
+
+
+def test_candidate_prior_uses_only_successful_pre_vote_predictions():
+    a, b = np.eye(2)
+    rows = [rated(TRIALS[0], a, (-1)**i) for i in range(12)]
+    history = [(TRIALS[0], client.feedback(r), {}) for r in rows]
+    for row in rows:
+        forecast = np.full((13, 4), .5)
+        forecast[0, 0] = float(row["reward"] > 0)
+        forecast[1] = 1
+        row["rows"].update(forecast_v1=forecast, baseline_v1=np.full(4, .5))
+    assert not explorer.path_prior(rows[:-1], history[:-1], a, TRIALS)
+    assert not explorer.path_prior(rows, history, b, TRIALS)
+    correction = explorer.path_prior(rows, history, a, TRIALS)
+    np.testing.assert_allclose(correction[TRIALS[0]], [.025, 0, 0, 0])
+    for row in rows:
+        row["rows"]["forecast_v1"][0, 0] = .5
+    assert not explorer.path_prior(rows, history, a, TRIALS)

@@ -649,6 +649,7 @@ def key_kinds(key):
                 rows = load(key, kind)["rows"]
                 entry.update(file=path.name, fileBytes=path.stat().st_size, ratings=len(rows),
                              observations=sum("paths_v1" in r["rows"] for r in rows),
+                             trajectories=sum("motion_v1" in r["rows"] for r in rows),
                              forecasts=sum("forecast_v1" in r["rows"] for r in rows))
         out.append(entry)
     return out
