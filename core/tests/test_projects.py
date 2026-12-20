@@ -672,3 +672,9 @@ def test_a_saved_separated_audio_track_keeps_its_position_and_source_when_detach
                               "source_in_sec": 2, "source_dur": 3, "source_end_sec": 7}]
     assert not p.scenes[0].audio_separated and p.scenes[0].audio_volume == 0
     assert projects.Project.from_dict(p.to_dict()).audio_tracks == p.audio_tracks
+
+
+def test_an_infinite_number_in_a_project_file_costs_the_field_not_the_project():
+    from core import projects
+    p = projects.Project.from_dict({"name": "Hero", "scenes": [{"id": "s1"}], "video": {"width": float("inf"), "height": 512}, "updated_at": "soon"})
+    assert p.name == "Hero" and p.updated_at == 0.0

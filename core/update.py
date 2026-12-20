@@ -207,23 +207,18 @@ def _remote_names() -> set[str]:
 
 
 def _list_branches() -> list[str]:
-    proc = _run_git("branch", "-a", "--format=%(refname:short)")
+    proc = _run_git("for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes")      # full names: a tag of the same name cannot shorten a branch into "heads/x"
     if proc.returncode != 0:
-        raise GitUpdateError((proc.stderr or "git branch failed").strip())
-    # refs/remotes/origin/HEAD shortens to a bare "origin", which is not a branch and
-    # fails on checkout - drop anything that is just a remote's name.
-    remotes = _remote_names()
+        raise GitUpdateError((proc.stderr or "git branch listing failed").strip())
     names: set[str] = set()
     for raw in (proc.stdout or "").splitlines():
         line = raw.strip()
-        if not line or line == "HEAD" or line.startswith("(") or line.endswith("/HEAD") or line in remotes:
-            continue
-        if line.startswith("origin/"):
-            names.add(line[7:])
-        elif any(line.startswith(f"{r}/") for r in remotes) or line.startswith("remotes/"):
-            continue                                         # a branch of another remote is not one to switch to here
-        else:
-            names.add(line)
+        if line.startswith("refs/heads/"):
+            names.add(line[len("refs/heads/"):])
+        elif line.startswith("refs/remotes/origin/"):
+            name = line[len("refs/remotes/origin/"):]
+            if name and name != "HEAD":
+                names.add(name)                              # another remote's branches are not ones to switch to here
     ordered = [b for b in _BRANCH_PRIORITY if b in names]
     rest = sorted(b for b in names if b not in _BRANCH_PRIORITY)
     return ordered + rest

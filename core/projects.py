@@ -327,7 +327,7 @@ def _clean_video(raw) -> dict:
             continue
         try:
             number = int(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
         if 1 <= number <= MAX_SETTING:
             clean[key] = number
@@ -538,9 +538,9 @@ class Project:
             prompt_templates=_clean_templates(d.get("prompt_templates")),
             active_prompt_template=str(d.get("active_prompt_template") or "")[:MAX_NAME],
             editor_settings=_clean_editor_settings(d.get("editor_settings")),
-            updated_at=float(d.get("updated_at") or 0.0),
+            updated_at=float(_num(d.get("updated_at"), 0.0, 0.0)),
             created_at=_num(d.get("created_at"), 0.0, 0.0),
-            seed=_int(d.get("seed"), 1, 0, 2 ** 63),
+            seed=_int(d.get("seed"), 1, 0, 2 ** 63 - 1),
             num_frames_per_scene=_int(d.get("num_frames_per_scene"), 97, 1, MAX_SETTING),
             frame_rate=_int(d.get("frame_rate"), 25, 1, 1000),
             width=_int(d.get("width"), 768, 1, MAX_SETTING),

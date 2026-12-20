@@ -498,3 +498,10 @@ def test_an_ignored_file_is_safe_when_the_target_branch_is_only_on_origin(repo):
     (repo / "app.cfg").write_text("MINE\n")
     with pytest.raises(update.GitUpdateError, match="ignored file"):
         update._ignored_clash("far")
+
+
+def test_a_tag_with_a_branch_name_does_not_rename_the_branch(repo):
+    main = _git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    _git(repo, "tag", main)
+    assert main in update._list_branches()
+    assert not any(b.startswith("heads/") for b in update._list_branches())
