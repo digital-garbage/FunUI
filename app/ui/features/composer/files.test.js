@@ -38,3 +38,15 @@ test("a taste key splits into its kinds, each with what it is for and its own de
   assert.match(page.node.textContent, /Taste steering \(REINS\).*Per-block steering.*2\.0 KB/);
   assert.ok([...page.node.querySelectorAll("button")].some((b) => /Delete key/.test(b.textContent)));
 });
+
+test("automatic attention ratings show the actual file and checkpoint without a manual Taste module", async () => {
+  const page = files({
+    hasModule: (id) => id === "attention_steering",
+    pipeline: { activeModules: () => [{ id: "attention_steering", ratingKeys: { "merge.safetensors": "H3-focus-abc" } }] },
+    api: { libraryFiles: async () => ({ dir: "/x", files: [] }), tasteKeys: async () => ({ keys: ["H3-focus-abc"] }),
+      tasteKindsOf: async () => ({ kinds: [{ kind: "attention_steering", title: "Attention steering",
+        file: "attention_steering.npz", fileBytes: 2048, ratings: 15, observations: 13, forecasts: 1 }] }) },
+  });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.match(page.node.textContent, /merge\.safetensors.*attention_steering\.npz.*15 ratings.*13 observations.*1 prediction.*2\.0 KB/);
+});

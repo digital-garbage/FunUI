@@ -51,6 +51,10 @@ def test_toggle_ratings_and_reset(tmp_path, monkeypatch):
     learning.finish("clip", pending, {"captures": job.captures})
     assert taste.rate("clip", "disliked")["recorded"] == [ID]
     assert learning.prepare(manifest)[0]["learned"] != sent["learned"]
+    entry, = taste.key_kinds(key)
+    assert entry["file"] == "attention_steering.npz"
+    assert entry["ratings"] == entry["observations"] == 1
+    assert entry["forecasts"] == 0
     assert taste.rate("clip", "liked")["updated"] == [ID]
     liked = learning.prepare(manifest)[0]["learned"][ID]
     assert (liked["prompt"], liked["temporal"]) == pytest.approx(tuple(x * .85 for x in START))
@@ -151,3 +155,65 @@ def test_block_boundaries_and_zero_prompt():
         delta = out[:, :, 6:].float() - q[:, :, 6:].float()
         logits = delta @ k.float().transpose(-2, -1) / 32**.5
         assert (logits[..., :2].mean(-1) - logits[..., 2:].mean(-1)).abs().max() <= .00101
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float16, torch.bfloat16])
+def test_batched_path_magnitudes_match_independent_full_attention(dtype):
+    from torch.nn.functional import scaled_dot_product_attention as sdpa
+    layout = SimpleNamespace(signature=(4, 3, 2, 2, 0), segments=[(0, 4, "text"), (4, 16, "video")])
+    q, k, v = torch.randn(3, 1, 2, 16, 32, generator=torch.Generator().manual_seed(77)).to(dtype)
+    snapshot = q.clone()
+    measured = server.compare(q, k, v, layout, *START, server.adjust)
+    assert torch.equal(snapshot, q)
+    assert measured.shape == (13, 4) and measured.isfinite().all()
+    base = sdpa(q, k, v).float()[:, :, 8:]
+    for i, pair in enumerate((START, *client.TRIALS)):
+        target = server.steer(q, k, layout, *pair)
+        delta = sdpa(target, k, v).float()[:, :, 8:] - base
+        expected = (delta.norm(dim=-1) / base.norm(dim=-1)).mean()
+        torch.testing.assert_close(measured[i, 0], expected, atol=1e-5, rtol=.01)
+
+
+def test_predictions_learn_only_executed_paths_and_ignore_old_records():
+    import numpy as np
+    x = np.zeros((13, 12))
+    x[1, 0], x[2, 0] = 1, -1
+    pending = {"paths_v1": x}
+    history = [{"rows": {"focus": np.array(START)}, "reward": 1}]
+    for i in range(12):
+        sign = 1 if i % 2 else -1
+        sample = x.copy()
+        sample[0, 0] = sign
+        history.append({"rows": {"paths_v1": sample}, "reward": sign,
+                        "faults": {} if sign > 0 else {"motion": "wrong"}})
+    assert not client.predict_unrated(pending, history[:-1])
+    result = client.predict_unrated(pending, history)
+    forecast = result["forecast_v1"]
+    assert forecast[1, 0] > .5 > forecast[2, 0]
+    assert (forecast[:, 1:] == 1).all()
+    for row in history[1:]:
+        row["rows"]["paths_v1"][1:] *= -100
+    np.testing.assert_array_equal(client.predict_unrated(pending, history)["forecast_v1"], forecast)
+
+
+def test_forecast_lives_with_ratings_and_clears_with_them(tmp_path, monkeypatch):
+    import numpy as np
+    monkeypatch.setattr(taste, "ROOT", tmp_path)
+    key = client.key_for("test")
+    pending = {"module_keys": {ID: key}, "kinds": {ID: (ID, {}, {})}}
+    for i in range(13):
+        name = f"clip{i}"
+        data = {"paths_v1": learning.pack_array(np.full((13, 12), i % 2, np.float32)),
+                "focus": learning.pack_array(np.array(START, np.float32))}
+        learning.finish(name, pending, {"captures": {ID: data}})
+        if not i:
+            assert "file" not in taste.key_kinds(key)[0]
+        taste.rate(name, "liked" if i % 2 else "disliked")
+    entry, = taste.key_kinds(key)
+    assert entry["forecasts"] == 1
+    assert entry["observations"] == entry["ratings"] == 13
+    last = taste.load(key, ID)["rows"][-1]["rows"]
+    assert last["forecast_v1"].shape == (13, 4)
+    np.testing.assert_allclose(last["baseline_v1"], .5)
+    taste.clear_kind(key, ID)
+    assert not taste.key_kinds(key)

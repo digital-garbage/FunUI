@@ -4,6 +4,7 @@ from collections import Counter
 import torch
 
 from . import START
+from .observe import compare
 
 
 def steer(q, k, layout, prompt, temporal, stats=None):
@@ -41,31 +42,35 @@ def steer(q, k, layout, prompt, temporal, stats=None):
     chunk = max(1, (1 << 20) // (q.shape[0] * q.shape[1] * q.shape[3]))
     for start in range(a + stride, b, chunk):
         end = min(b, start + chunk)
-        x = q[:, :, start:end].float()
         d = (k[:, :, start-stride:end-stride].float() - k[:, :, start:end].float()) / scale
-        # Minimum-norm joint solution. Skip ill-conditioned rows instead of
-        # trading one target against the other.
-        dd = d.square().sum(-1, keepdim=True)
-        pd = (p*d).sum(-1, keepdim=True)
-        det = pp*dd - pd.square()
-        valid = (pp*dd > 1e-12) & (det > 1e-4*pp*dd)
-        delta = ((prompt*dd - temporal*pd)*p + (temporal*pp - prompt*pd)*d) / torch.where(valid, det, 1.)
-        candidate = (x + delta).to(q.dtype)
-        actual = candidate.float() - x
-        # Check after rounding to the provider's precision. Cauchy-Schwarz
-        # bounds the change of any one scaled dot product by 0.25.
-        norm = actual.norm(dim=-1, keepdim=True)
-        bounded = valid & (norm <= cap)
-        ok = (bounded
-              & (((actual*p).sum(-1, keepdim=True) - prompt).abs() <= .2*abs(prompt) + .001)
-              & (((actual*d).sum(-1, keepdim=True) - temporal).abs() <= .2*abs(temporal) + .001))
-        if stats is not None:
-            # Reduce on-device. Never synchronize a card per head or per block.
-            applied = ok & (norm > 0)
-            stats["rows"].append((q.device, ok.numel(), torch.stack(
-                [valid.sum(), bounded.sum(), applied.sum()])))
-        out[:, :, start:end] = torch.where(ok, candidate, q[:, :, start:end])
+        out[:, :, start:end] = adjust(q[:, :, start:end], d, p, pp, cap, prompt, temporal, stats)
     return out
+
+
+def adjust(original, d, p, pp, cap, prompt, temporal, stats=None):
+    x = original.float()
+    # Minimum-norm joint solution. Skip ill-conditioned rows instead of
+    # trading one target against the other.
+    dd = d.square().sum(-1, keepdim=True)
+    pd = (p*d).sum(-1, keepdim=True)
+    det = pp*dd - pd.square()
+    valid = (pp*dd > 1e-12) & (det > 1e-4*pp*dd)
+    delta = ((prompt*dd - temporal*pd)*p + (temporal*pp - prompt*pd)*d) / torch.where(valid, det, 1.)
+    candidate = (x + delta).to(original.dtype)
+    actual = candidate.float() - x
+    # Check after rounding to the provider's precision. Cauchy-Schwarz
+    # bounds the change of any one scaled dot product by 0.25.
+    norm = actual.norm(dim=-1, keepdim=True)
+    bounded = valid & (norm <= cap)
+    ok = (bounded
+          & (((actual*p).sum(-1, keepdim=True) - prompt).abs() <= .2*abs(prompt) + .001)
+          & (((actual*d).sum(-1, keepdim=True) - temporal).abs() <= .2*abs(temporal) + .001))
+    if stats is not None:
+        # Reduce on-device. Never synchronize a card per head or per block.
+        applied = ok & (norm > 0)
+        stats["rows"].append((x.device, ok.numel(), torch.stack(
+            [valid.sum(), bounded.sum(), applied.sum()])))
+    return torch.where(ok, candidate, original)
 
 
 def sample(run):
@@ -82,6 +87,7 @@ def sample(run):
     stats = {"rows": [], "skips": Counter()}
     seen, steps = set(), set()
     reported = False
+    samples = {}
 
     def attention(call, q, k, v, info):
         bi = info.get("block_index", -1)
@@ -89,7 +95,14 @@ def sample(run):
             seen.add(bi)
             if 10 <= bi <= 45:
                 steps.add(state.step)
-                q = steer(q, k, info.get("layout"), prompt, temporal, stats)
+                original = q
+                layout = info.get("layout")
+                q = steer(q, k, layout, prompt, temporal, stats)
+                # One read-only snapshot per phase, even with several evaluations per step.
+                checkpoints = (0, state.steps // 2, state.steps - 1)
+                if (bi == 10 and state.steps >= 3 and state.step in checkpoints
+                        and state.step not in samples and original is not q and not reported):
+                    samples[state.step] = compare(original, k, v, layout, prompt, temporal, adjust)
         return call(q, k, v, info)
 
     def report(i, x, denoised):
@@ -111,9 +124,16 @@ def sample(run):
             total += n
         valid, bounded, changed = sum(torch.stack(parts).sum(0).cpu() for parts in groups.values()).tolist()
         status = "applied" if changed else "skipped"
+        observed = sum(x is not None for x in samples.values())
+        if changed and observed == 3:
+            paths = torch.cat([samples[i].cpu() for i in sorted(samples)], dim=1)
+            if torch.isfinite(paths).all():
+                run.capture("paths_v1", paths)
+            else:
+                observed = 0
         run.note(f"Steering {status}, {targets}, {changed}/{total} query rows changed ({changed/total:.1%}), "
                  f"{len(steps)}/{state.steps} steps, rejected by conditioning {total-valid}, "
-                 f"cap {valid-bounded}, precision {bounded-changed}")
+                 f"cap {valid-bounded}, precision {bounded-changed}, path observations {observed}/3")
         if changed:
             run.capture("focus", torch.tensor([prompt, temporal], device="cpu"))
 

@@ -1,13 +1,9 @@
 """Deterministic, bounded exploration of joint focus settings, local to a checkpoint."""
 import hashlib
 
-from . import ID, START
+from . import ID, START, TRIALS
 
 KIND = ID
-# Both directions can vary independently. Include single-control trials too.
-TRIALS = (START, (-.03, .03), (.03, -.03), (-.03, -.03),
-          (.06, 0.), (0., .06), (-.06, 0.), (0., -.06),
-          (.06, .06), (-.06, .06), (.06, -.06), (-.06, -.06))
 
 
 def automatic_key(manifest):
@@ -107,3 +103,33 @@ def prepare(run):
     prompt, temporal = choose(rows)
     run.note(f"{len(rows)} model ratings, prompt {prompt:+.4f}, previous frame {temporal:+.4f}")
     return {"prompt": prompt, "temporal": temporal}, {}
+
+
+def predict_unrated(capture, history):
+    """Score paths locally before voting. Only the executed row earns labels."""
+    import numpy as np
+
+    def paths(data):
+        x = data.get("paths_v1")
+        if x is not None and x.shape == (len(TRIALS) + 1, 12) and np.isfinite(x).all():
+            return x.astype(np.float64)
+        return None
+
+    current = paths(capture)
+    if current is None:
+        return {}
+    examples = [(x[0], feedback(row)) for row in history
+                if row["reward"] and (x := paths(row["rows"])) is not None]
+    if len(examples) < 12:
+        return {}
+    x, y = map(np.asarray, zip(*examples))
+    # Regularized least squares per aspect. A constant label cannot
+    # distinguish paths. Save its historical mean as the null forecast.
+    center, scale = x.mean(0), x.std(0).clip(min=1e-6)
+    train = ((x - center) / scale).clip(-3, 3)
+    baseline = y.mean(0)
+    coef = np.linalg.solve(train.T @ train + 12 * np.eye(train.shape[1]), train.T @ (y - baseline))
+    predictions = (baseline + ((current - center) / scale).clip(-3, 3) @ coef).clip(0, 1)
+    score = (predictions.mean(1) + predictions.min(1)) / 2
+    return {"forecast_v1": predictions.astype(np.float32), "baseline_v1": baseline.astype(np.float32),
+            "suggested_focus": np.asarray(TRIALS[score[1:].argmax()], np.float32)}

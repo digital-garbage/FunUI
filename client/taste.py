@@ -642,5 +642,13 @@ def key_kinds(key):
     out = []
     for kind in sorted(found):
         title, hint = KIND_INFO.get(kind, (kind, "Learned from ratings"))
-        out.append({"kind": kind, "title": title, "hint": hint, "bytes": found[kind]})
+        entry = {"kind": kind, "title": title, "hint": hint, "bytes": found[kind]}
+        if kind == "attention_steering":
+            path = kind_path(key, kind)
+            if path.is_file():
+                rows = load(key, kind)["rows"]
+                entry.update(file=path.name, fileBytes=path.stat().st_size, ratings=len(rows),
+                             observations=sum("paths_v1" in r["rows"] for r in rows),
+                             forecasts=sum("forecast_v1" in r["rows"] for r in rows))
+        out.append(entry)
     return out

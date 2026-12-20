@@ -19,3 +19,8 @@ SETTINGS = {
                 "hint": "Learns prompt and previous-frame focus from your scene ratings for this model. "
                         "Starts gently and tries different settings as you rate clips. Experimental."},
 }
+
+# Both directions can vary independently. Include single-control trials too.
+TRIALS = (START, (-.03, .03), (.03, -.03), (-.03, -.03),
+          (.06, 0.), (0., .06), (-.06, 0.), (0., -.06),
+          (.06, .06), (-.06, .06), (.06, -.06), (-.06, -.06))

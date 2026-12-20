@@ -185,4 +185,11 @@ def finish(job_id: str, pending: Optional[dict], job: dict) -> None:
                     log.warning("capture %s of %s unreadable: %s", name, module_id, exc)
             if not rows:
                 continue                                    # a module that recorded nothing this run leaves nothing to rate
+            # Let a module record a prediction before this clip has a verdict.
+            predict = getattr(client_part(module_id), "predict_unrated", None)
+            if predict is not None:
+                try:
+                    rows.update(predict(rows, taste.load(key, kind)["rows"]))
+                except (ValueError, TypeError, OSError, ArithmeticError, np.linalg.LinAlgError) as exc:
+                    log.warning("prediction skipped for %s: %s", module_id, exc)
             taste.capture(key, kind, rows, prompt_id=job_id, **how)
