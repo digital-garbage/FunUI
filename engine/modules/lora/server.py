@@ -1,6 +1,7 @@
 """LoRA on the server: at the load station, each picked file is matched to the model's layers and rides beside
 them for this run only."""
 
+import os
 from pathlib import Path
 
 from backend.hooks import Addition, RowSpan
@@ -11,7 +12,10 @@ from .keys import Spec, match
 
 def _read(path):
     from safetensors.torch import load_file
-    return load_file(str(path), device="cpu")
+    try:
+        return load_file(str(path), device="cpu")
+    except Exception as exc:  # noqa: BLE001 -- an empty, cut short or damaged file is said by name
+        raise ValueError(f"The LoRA file {os.path.basename(str(path))} cannot be read: {exc}") from None
 
 
 def _meta(path) -> dict:
@@ -70,7 +74,7 @@ def load(run) -> None:
                 applied[component] += 1
                 continue
             alpha = pair.alpha if pair.alpha is not None else file_alpha
-            scale = strength * (alpha / pair.down.shape[0] if alpha is not None else 1.0)
+            scale = strength * (alpha / max(pair.down.shape[0], 1) if alpha is not None else 1.0)
             layer = layers[component][layer_name]
             made = _addition(layer, pair, scale, stage)
             if span is not None and component == "denoiser":

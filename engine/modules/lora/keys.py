@@ -30,6 +30,17 @@ PAIRS = (
 OTHER = (".hada_w1_a", ".hada_t1", ".lokr_w1", ".lokr_w1_a", ".lokr_w2", ".lokr_t2", ".diff", ".diff_b", ".w_norm", ".set_weight",
          ".oft_blocks", ".a1.weight", ".lora_mid.weight", ".dora_scale")
 
+def _marked(key: str, mark: str) -> bool:
+    """The mark is a whole tail piece of the key: ".diff" is that, ".diffusion_model" is not."""
+    at = key.find(mark)
+    while at >= 0:
+        end = at + len(mark)
+        if end == len(key) or key[end] == ".":
+            return True
+        at = key.find(mark, at + 1)
+    return False
+
+
 # (prefix, replacement), tried on every module name, as v5 did.
 REKEY = (
     ("transformer.", ""), ("diffusion_model.", ""), ("model.diffusion_model.", ""),
@@ -130,7 +141,7 @@ def split(lora: Dict[str, torch.Tensor]) -> Tuple[Dict[str, Pair], int]:
     other, specs = set(), specs_of(lora)
     for key in lora:
         for mark in OTHER:
-            if mark in key:
+            if _marked(key, mark):
                 base = key.split(mark)[0]
                 if base in specs:
                     break

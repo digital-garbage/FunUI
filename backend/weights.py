@@ -217,6 +217,8 @@ def assign(module: torch.nn.Module, state: Dict[str, torch.Tensor], what: str) -
     for key, value in own.items():
         if list(value.shape) != list(state[key].shape):
             raise WeightsError(f"The {what} weight {key} is {list(state[key].shape)}, expected {list(value.shape)}.")
+        if value.is_floating_point() != state[key].is_floating_point():
+            raise WeightsError(f"The {what} weight {key} is stored as {state[key].dtype}, but the model needs {value.dtype}: the file is not for this model or is damaged.")
     module.load_state_dict({k: state[k].to(own[k].dtype) for k in own}, strict=True)
 
 

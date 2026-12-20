@@ -216,3 +216,14 @@ def test_small_pickable_files_are_hashed_before_the_big_checkpoints(tmp_path):
     lib.hash = lambda f: order.append(f.path.name)
     lib.hash_all()
     assert order == ["adapter.pt", "base.safetensors"]
+
+
+def test_a_weight_stored_as_integers_is_not_quietly_cast_to_floats():
+    import torch
+    import pytest
+    from backend import weights
+    module = torch.nn.Linear(2, 2)
+    state = {k: v.clone() for k, v in module.state_dict().items()}
+    state["weight"] = torch.tensor([[100, -100], [50, 3]], dtype=torch.int8)
+    with pytest.raises(weights.WeightsError, match="stored as"):
+        weights.assign(module, state, "test")
