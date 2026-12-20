@@ -36,9 +36,10 @@ class Found:
 
 def _read(path: Path) -> dict:
     try:
-        return json.loads(path.read_text())
+        data = json.loads(path.read_text())
     except (OSError, ValueError):
         return {}
+    return data if isinstance(data, dict) else {}
 
 
 def _write(path: Path, data: dict) -> None:

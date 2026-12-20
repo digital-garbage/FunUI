@@ -132,9 +132,11 @@ def check(manifest: Any) -> List[str]:
             value = size.get(key)
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
                 problems.append(f"size.{key} must be a whole number above 0")
+            elif value > (100000 if key == "length" else 32768):
+                problems.append(f"size.{key} is far beyond anything a model can make")       # a typo or a bad client, not a hardware limit
         fps = size.get("fps")
-        if isinstance(fps, bool) or not isinstance(fps, (int, float)) or not fps > 0:
-            problems.append("size.fps must be above 0")
+        if isinstance(fps, bool) or not isinstance(fps, (int, float)) or not 0 < fps <= 1000:
+            problems.append("size.fps must be above 0 and at most 1000")
 
     seed = manifest.get("seed")
     if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed < 2 ** 63:

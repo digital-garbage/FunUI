@@ -710,6 +710,9 @@ class Server:
         except ValueError:
             body = None
         drop = isinstance(body, dict) and body.get("drop_queue") is True
+        if self.installing:
+            return web.json_response({"error": "An add-on is installing. Stopping now would cut it in half: wait for it to finish.",
+                                      "installing": sorted(self.installing)}, status=409)
         busy = self._busy_now()
         if (busy["running"] or busy["waiting"]) and not drop:
             return web.json_response({"error": "Jobs are running or waiting. Let them finish, or choose to drop them.",

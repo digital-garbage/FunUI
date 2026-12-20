@@ -481,13 +481,15 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
             body = await req.json()
         except ValueError:
             return web.json_response({"problems": ["The pipeline is not valid JSON."], "queueable": False}, status=400)
+        if not isinstance(body, dict) or not isinstance(body.get("inputs") or {}, dict):
+            return web.json_response({"problems": ["The pipeline request is not in the form FunUI expects."], "queueable": False}, status=400)
         action = body.get("action") or "check"
         if action != "check":
             return web.json_response({"problems": ["A model's stations stay in place; features are added on top."],
                                       "refused": ["A model's stations stay in place; features are added on top."],
                                       "queueable": False}, status=400)
         caps = await off(_editor_caps, backend)
-        slots = body.get("slots") if isinstance(body.get("slots"), list) else None
+        slots = body.get("slots") if isinstance(body.get("slots"), list) and all(isinstance(s, dict) for s in body["slots"]) else None
         if caps and not slots:
             family = stations.default_family(caps)
             slots = stations.slots_for(family, caps) if family else []
@@ -585,7 +587,11 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
         session = backend.session
         if session is None:
             return web.json_response({"lines": [], "tones": [], "path": None, "detail": NO_BACKEND})
-        query = "?limit=%d%s" % (int(req.query.get("limit", 600) or 600), "&previous=1" if req.query.get("previous") == "1" else "")
+        try:
+            limit = int(req.query.get("limit", 600) or 600)
+        except ValueError:
+            limit = 600
+        query = "?limit=%d%s" % (limit, "&previous=1" if req.query.get("previous") == "1" else "")
         try:
             return web.json_response(await off(lambda: session.conn._json("GET", "/api/log" + query)))
         except Exception as exc:  # noqa: BLE001  the reason is the answer
@@ -676,8 +682,8 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
             return web.json_response({"error": "A run sends its frozen request as `manifest`."}, status=400)
         try:
             job_id = await off(lambda: runs.submit(manifest, str(body.get("client_id") or ""), body.get("extra")))
-        except ValueError as exc:
-            return web.json_response({"error": str(exc)}, status=400)
+        except (ValueError, TypeError, AttributeError) as exc:
+            return web.json_response({"error": str(exc) or "The run request is not in the form FunUI expects."}, status=400)
         except RuntimeError as exc:
             return web.json_response({"error": str(exc)}, status=503)
         except OSError as exc:
@@ -756,6 +762,8 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
     async def _connect(req):
         try:
             body = await req.json()
+            if not isinstance(body, dict):
+                raise ValueError("The connection request is not in the form FunUI expects.")
             if isinstance(body, dict) and body.get("reconnect"):
                 remote = backend.memory.get().get("last_remote")
                 if not isinstance(remote, dict):
@@ -776,7 +784,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
         except find.NewHost as exc:
             return web.json_response({"error": str(exc), "fingerprints": [
                 {"kind": k.kind, "fingerprint": k.fingerprint} for k in exc.keys]}, status=409)
-        except (ValueError, RuntimeError, OSError) as exc:
+        except (ValueError, TypeError, RuntimeError, OSError) as exc:
             return web.json_response({"error": str(exc)}, status=400)
         return web.json_response(backend.public())
 
