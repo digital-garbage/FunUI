@@ -67,7 +67,7 @@ def sample(run):
     changed = []
 
     def attention(call, q, k, v, info):
-        if (not state.probing and state.steps > 0 and state.step == state.steps - 1
+        if (not state.probing and state.steps > 0
                 and last >= 0 and info.get("block_index") == last):
             updated = steer(q, k, info.get("layout"), prompt, temporal)
             if updated is not q:
