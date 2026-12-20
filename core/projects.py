@@ -57,7 +57,7 @@ def _whole(value) -> int | None:
         return None
     try:
         number = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return number if 1 <= number <= MAX_SETTING else None
 

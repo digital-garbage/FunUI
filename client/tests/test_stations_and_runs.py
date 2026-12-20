@@ -574,7 +574,7 @@ def test_with_no_backend_the_editor_still_builds_the_stations_and_keeps_every_se
     import tempfile
     from pathlib import Path
     state = Path(tempfile.mkdtemp())
-    backend = Backend(state, state / "install")
+    backend = Backend(state, state / "install", finder=lambda *a, **k: None)
     view = cw._editor_caps(backend)
     assert view["live"] is False and "h3" in view["families"] and view["models"] == []         # the models are known from this app's own declarations
 
@@ -1067,7 +1067,7 @@ def test_a_page_from_another_site_cannot_drive_the_app(tmp_path):
     import asyncio
     from aiohttp.test_utils import TestClient, TestServer
     from client.web import Backend, build_app
-    backend = Backend(tmp_path, tmp_path / "install")
+    backend = Backend(tmp_path, tmp_path / "install", finder=lambda *a, **k: None)
 
     async def go():
         async with TestClient(TestServer(build_app(backend))) as client:

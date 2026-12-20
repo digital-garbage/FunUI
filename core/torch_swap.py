@@ -147,8 +147,10 @@ def _constraints(path):
     wheels are left free: they are what changes."""
     proc = _pip(["freeze", "--exclude-editable"], 120)
     free = PACKAGES + ("triton", "nvidia-", "cuda-", "cuda_")   # cuda-bindings & co are CUDA-major specific
-    lines = [l for l in proc.stdout.splitlines()
-             if "==" in l and not l.split("==")[0].lower().startswith(free)]
+    def freed(name):
+        name = name.lower()
+        return name in PACKAGES or name.startswith(tuple(f for f in free if f not in PACKAGES))        # torchsde and the like are not torch itself
+    lines = [l for l in proc.stdout.splitlines() if "==" in l and not freed(l.split("==")[0])]
     with open(path, "w") as f:
         f.write("\n".join(lines) + "\n")
 
