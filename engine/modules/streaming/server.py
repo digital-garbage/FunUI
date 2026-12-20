@@ -148,6 +148,7 @@ def sample(run) -> None:
         run.note(f"{len(timed)} timed prompt(s), from {timed[0][0]:g} s")
     run.values["streaming"] = {"timed": timed, "history": history, "anchor": mode == "plain" and bool(s.get("anchor", True)), "every": every,
                                "camera": run.values.get("camera"), "cache": run.values.get("history_cache"),
+                               "motion_continuity": mode == "plain" and bool(s.get("motion_continuity", False)),
                                "continue_wording": mode == "plain" and bool(s.get("continue_wording", False)), "mix": mix_cache,
                                "chunk": int(s.get("chunk", 5)), "seam": s.get("seam", "alone"), "refs_each": bool(s.get("refs_each", True)), "sound": s.get("sound", "tail") if mode == "plain" else "all",
                                "past_first": bool(s.get("past_first", False)) if mode == "plain" else True,

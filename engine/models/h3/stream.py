@@ -17,7 +17,7 @@ from typing import Any
 
 import torch
 
-from . import dit, live
+from . import dit, live, motion_context
 from .sampling import FRAME_RESCALE
 
 CHUNK_LATENTS = 5
@@ -49,6 +49,7 @@ class Env:
     config: dict = field(default_factory=dict)
     prompt: str = ""                         # the job's own prompt text
     encode: Any = None                      # text -> conditioning, for the prompts that start later in the clip
+    motion: Any = None                      # clean overlap from the previous scene, used only for the first chunk
 
 
 CONTINUES = "The video continues without a cut from the footage before it. Now: "
@@ -220,12 +221,17 @@ def run(env: Env) -> dict:
         for i in range(n):
             try:
                 ctx.check_cancel()
-                shapes = [torch.Size([1, 24, lat_n, lat_h, lat_w]), torch.Size([env.shapes[1][0], env.shapes[1][1], env.shapes[1][2], a_len[i]])]
+                opening = env.motion if i == 0 else None
+                prefix_v = motion_context.VIDEO_STEPS if opening is not None else 0
+                prefix_a = motion_context.AUDIO_STEPS if opening is not None else 0
+                shapes = [torch.Size([1, 24, lat_n + prefix_v, lat_h, lat_w]), torch.Size([*env.shapes[1][:-1], a_len[i] + prefix_a])]
                 soft = getattr(getattr(ctx, "control", None), "soft", None)
                 if soft is not None and soft.is_set() and done:
                     stopped = True
                     break
                 kfs = list(env.keyframes) if i == 0 else []
+                if opening is not None:
+                    kfs = [{**k, "index": k["index"] + motion_context.FRAMES} for k in kfs]
                 began = time.perf_counter()
                 extra = None
                 if mix is not None:
@@ -251,14 +257,21 @@ def run(env: Env) -> dict:
                         noise_edit=env.sample_values.get("noise_edit"), stepper_wrap=env.sample_values.get("stepper_wrap"),
                         sampling=env.sample_values.get("sampling"),
                         **({"refs": env.refs} if refs_here else {}), **({"refs_first": env.refs_first} if env.refs_first and i == 0 else {}),
-                        cancel=ctx.check_cancel, **({"layout_extra": extra} if extra else {}))
+                        cancel=ctx.check_cancel, **({"layout_extra": extra} if extra else {}),
+                        **({"motion": opening} if opening is not None else {}))
                 ctx.check_cancel()                                   # a hard Stop: nothing after the steps (decode, sound, join) runs
                 phase["steps"] += time.perf_counter() - began
                 if not (torch.isfinite(v).all() and torch.isfinite(a).all()):
                     raise FloatingPointError(f"Chunk {i + 1} came out as NaN or infinity.")
+                previous_video = done[-1]["video"] if done and joint else None
+                previous_audio = sounds[-1] if sounds else None
+                if opening is not None:
+                    previous_video, v = v[:, :, :prefix_v], v[:, :, prefix_v:]
+                    previous_audio, a = a[..., :prefix_a], a[..., prefix_a:]
+                    per_chunk = cf
                 t_dec = time.perf_counter()
                 with ctx.memory.use(decoder_part):
-                    frames, per_chunk = window_frames(model, done[-1]["video"] if done and joint else None, v, station["video_decoder"], per_chunk)
+                    frames, per_chunk = window_frames(model, previous_video, v, station["video_decoder"], per_chunk)
                 phase["decode"] += time.perf_counter() - t_dec
                 if frames.shape[0] > 1:
                     # How far the first picture of this chunk is from the last one of the chunk before, against how far neighbouring pictures
@@ -293,7 +306,7 @@ def run(env: Env) -> dict:
                 spent.append(time.perf_counter() - began)
                 t_snd = time.perf_counter()
                 with ctx.memory.use(env.names["h3.audio"]):
-                    heard.append(window_sound(model, sounds[-1] if sounds else None, a))
+                    heard.append(window_sound(model, previous_audio, a))
                 phase["sound"] += time.perf_counter() - t_snd
                 if finishing:
                     post = {"pictures": frames, "sound": heard[-1], "fps": env.fps, "sample_rate": rate, "encode": None,

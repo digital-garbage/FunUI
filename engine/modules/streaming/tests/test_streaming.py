@@ -1,9 +1,11 @@
 """The chunk loop around the H3 run, with a stand-in model: what each chunk is shown, what is announced, what stopping keeps."""
 
 import contextlib
+import io
 import json
 import subprocess
 import types
+import wave
 
 import pytest
 import torch
@@ -428,3 +430,33 @@ def test_a_timed_prompt_no_chunk_reaches_is_said(monkeypatch):
     server.run(manifest(85), Ctx())
     said = [n for k, n in saved if k == "note" and "was not used" in n]
     assert len(said) == 2 and "1.5 s" in said[0] and "60 s" in said[1], said
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_scene_motion_extends_only_the_first_chunk_and_stays_out_of_history(monkeypatch, enabled):
+    Ctx, pushed, saved = setup(monkeypatch, extra={"streaming": {"motion_continuity": enabled, "sound": "all"}})
+    prefix = (torch.zeros(1, 24, 5, 4, 6), torch.zeros(1, 32, 2, 28))
+    overlaps = []
+    base_denoise = Fake.denoise
+
+    def denoise(self, *args, **kwargs):
+        overlaps.append(kwargs.get("motion"))
+        return base_denoise(self, *args, **kwargs)
+
+    def load(ctx, model, names, media, width, height, audio_steps):
+        assert enabled and (width, height, audio_steps) == (96, 64, 28)
+        return prefix
+
+    monkeypatch.setattr(Fake, "denoise", denoise)
+    monkeypatch.setattr(server.motion_context, "load", load)
+    request = manifest(34)
+    request["inputs"]["media"] = {"motion_context": [{"sha256": "a" * 64}]}
+    server.run(request, Ctx())
+
+    assert overlaps[0] is (prefix if enabled else None) and overlaps[1] is None
+    assert [s["shapes"][0][2] for s in Fake.seen] == [10 if enabled else 5, 5]
+    assert [s["shapes"][1][-1] for s in Fake.seen] == [56 if enabled else 28, 29]
+    assert Fake.seen[1]["blocks"] == [(-17, 5, True)]
+    assert [frames for frames, _, _ in pushed] == [17, 34]
+    with wave.open(io.BytesIO(next(wav for kind, wav in saved if kind == "audio/wav"))) as audio:
+        assert audio.getnframes() == (28 + 29) * 800

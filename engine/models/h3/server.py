@@ -1056,16 +1056,19 @@ def _run(manifest, ctx) -> dict:
     media = prepared["media"]
     motion = None
     if media.get("motion_context"):
-        if (streaming is not None or getattr(stages_in, "c2s", False) or getattr(stages_in, "steppe", None) is not None
+        if ((streaming is not None and not streaming.get("motion_continuity"))
+                or getattr(stages_in, "c2s", False) or getattr(stages_in, "steppe", None) is not None
                 or sample_values["seed_search"] is not None or getattr(hooks.state, "dwd", False)
                 or any(k["index"] == 0 for k in keyframes)):
             ctx.note("Motion continuity", "Skipped for this run because the current sampling mode or start frame uses a different opening.")
         else:
             _, extended = latent_shapes(width, height, length + motion_context.FRAMES)
-            motion = motion_context.load(ctx, model, names, media, width, height, extended[1][-1] - shapes[1][-1])
+            audio_steps = (motion_context.AUDIO_STEPS if streaming is not None else extended[1][-1] - shapes[1][-1])
+            motion = motion_context.load(ctx, model, names, media, width, height, audio_steps)
             if motion is not None:
-                shapes = extended
-                keyframes = [{**k, "index": k["index"] + motion_context.FRAMES} for k in keyframes]
+                if streaming is None:
+                    shapes = extended
+                    keyframes = [{**k, "index": k["index"] + motion_context.FRAMES} for k in keyframes]
                 ctx.note("Motion continuity", "Carrying motion" + (" and sound" if motion[1] is not None else "") + " from the previous scene.")
     if refs and stages_in is not None and getattr(stages_in, "shrink_refs", False) and any(b["kind"] == "image" for b in ref_plan["blocks"]) \
             and not any(b["kind"] == "video" for b in ref_plan["blocks"]):          # a clip among the references stays full size, so the pictures stay beside it
@@ -1115,7 +1118,7 @@ def _run(manifest, ctx) -> dict:
             ctx=ctx, model=model, names=names, cond=cond, shapes=shapes, sigmas=sigmas, stepper=steppers.STEPPERS[settings["sampler"]], hooks=hooks,
             before=before, after=after, offset=offset, total_steps=total_steps, keyframes=keyframes, refs=refs, refs_first=refs_first,
             sample_values=sample_values, seed=manifest["seed"], length=length, fps=FPS, config=streaming, prompt=spoken,
-            encode=lambda text: _encode_timed(ctx, model, names, text, precision, images_in, ref_items)))
+            encode=lambda text: _encode_timed(ctx, model, names, text, precision, images_in, ref_items), motion=motion))
     _say(ctx, f"sampling {hooks.state.steps} steps at {width}x{height}, {length} frames")
     cards = getattr(getattr(model, "denoiser", None), "cards", None)
     if cards is not None:

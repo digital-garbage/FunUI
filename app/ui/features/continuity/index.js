@@ -14,12 +14,15 @@ export default {
     const carryHook = async ({ project, scene, slots }) => {
       // Read from the pipeline this run was frozen with, not the live one an edit may have changed since the click.
       if (app.pipeline.allOff?.(slots)) return {};        // Disable all enhancements means a plain run
-      const mine = (app.pipeline.currentValues(slots) || {}).continuity;
+      const values = app.pipeline.currentValues(slots) || {};
+      const mine = values.continuity;
       if (!mine) return {};       // the module that holds the choices is not here: this does nothing at all
       if (((scene.source || {}).type || "carry") !== "carry") return {};      // a picture on the scene is the aspect source here (a pinned one is on every scene), not a start: it does not stop the carry
       const frame = mine.carry !== false, video = mine.tail_video === true, audio = mine.tail_audio === true;
       const motionSlot = rolesAt(slots, "assets.motion_context")[0]?.slot;
-      const motion = motionSlot && mine.motion === true && !scene.first_frame;
+      const streaming = values.streaming?.enabled === true && !values._off?.modules?.includes("streaming");
+      const streamingMotion = (values.streaming?.mode || "plain") === "plain" && values.streaming?.motion_continuity === true;
+      const motion = motionSlot && mine.motion === true && !scene.first_frame && (!streaming || streamingMotion);
       if (!frame && !video && !audio && !motion) return {};
       const prev = previousClip(project, scene);
       if (!prev.sceneId) return prev.quiet ? {} : { notes: [`Starts without ${frame ? "a picture" : "the end of the clip before"}: ${prev.why}.`] };

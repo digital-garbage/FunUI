@@ -31,6 +31,9 @@ SETTINGS = {
         {"value": "plain", "label": "Plain"}, {"value": "spark", "label": "SparkStreamer"}, {"value": "mix", "label": "Mix Forcing"}],
              "hint": "Plain: the model as it is, the finished chunks laid in front of the new one. SparkStreamer: Alibaba's adapter file, "
                      "4 steps a chunk. Mix Forcing: for the Mix Forcing LoRA (load it in the LoRA list), its own rules.", "when": _ON},
+    "motion_continuity": {"type": "bool", "default": False, "label": "Use project motion continuity",
+                          "hint": "Uses the previous scene to guide the first chunk. Turn on Continue motion in Project settings. "
+                                  "Include sound there also applies. Experimental.", "when": _PLAIN},
     # every mode
     "timed": {"type": "multiline", "default": "", "label": "Timed prompts",
               "hint": "One line per change, from that time on: '30: the new prompt' (seconds) or '1:30: the new prompt'. Before the first line the job's "

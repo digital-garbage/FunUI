@@ -34,7 +34,7 @@ test("a dark last frame, a failed extraction and a missing predecessor each say 
   assert.deepEqual((await broken({ project: p, scene: p.scenes[0], slots })).notes || [], []);       // the first clip has nothing to continue from: silent
 });
 
-const make2 = (values, api) => { const app = { api, pipeline: { currentValues: () => ({ continuity: values }) }, inputHooks: [], mediaMenu: [], project: { project: null, edit: () => true } }; hub.setup({ app }); return app.inputHooks[0]; };
+const make2 = (values, api, other = {}) => { const app = { api, pipeline: { currentValues: () => ({ continuity: values, ...other }) }, inputHooks: [], mediaMenu: [], project: { project: null, edit: () => true } }; hub.setup({ app }); return app.inputHooks[0]; };
 
 test("the end of the clip before goes on as a video with its sound and/or a sound, sized in frames, as the right kinds", async () => {
   const { kinds, sounds } = await import("../../shell/bin.js");
@@ -83,4 +83,22 @@ test("motion uses its own input and only requests previous sound when both switc
   assert.deepEqual(picture.inputs.settings, { motion_context: "motion-video", motion_sound: "" });
   assert.deepEqual(picture.references, []);
   assert.equal(calls[1].audio, false);
+});
+
+test("Plain Streaming needs its own opt-in before the project motion overlap is sent", async () => {
+  const motionSlots = [...slots, { id: "settings", roles: [{ at: "assets.motion_context", input: "motion_context" }] }];
+  const p = project(), streaming = { enabled: true, mode: "plain" };
+  const calls = [];
+  const hook = make2({ carry: false, motion: true, motion_sound: true }, { tail: async (_, body) => {
+    calls.push(body);
+    return { video_id: "video", audio_id: "audio" };
+  } }, { streaming });
+  const run = () => hook({ project: p, scene: p.scenes[1], slots: motionSlots });
+
+  assert.equal((await run()).inputs, undefined);
+  streaming.motion_continuity = true;
+  assert.deepEqual((await run()).inputs.settings, { motion_context: "video", motion_sound: "audio" });
+  streaming.mode = "mix";
+  assert.equal((await run()).inputs, undefined);
+  assert.equal(calls.length, 1);
 });

@@ -7,6 +7,7 @@ from . import references, sampling
 FRAMES = 17
 VIDEO_STEPS = 5
 FPS = 24
+AUDIO_STEPS = round(FRAMES * sampling.FRAME_RESCALE)
 
 
 def load(ctx, model, names, media, width, height, audio_steps):
