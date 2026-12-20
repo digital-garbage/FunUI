@@ -18,3 +18,19 @@ test("what a rating teaches: liked or disliked, which way a dislike went, forget
   assert.equal(tasteOf(""), "clear");
   assert.equal(tasteOf("Perfect"), null);
 });
+
+test("all aspect reasons and mixed verdicts round-trip without losing the other positives", async () => {
+  const { ASPECTS, detailedRating, faultsOf } = await import("./choices.js");
+  assert.equal(detailedRating({}), "10");
+  for (const [axis, spec] of Object.entries(ASPECTS)) {
+    for (const code of Object.keys(spec.issues)) {
+      const faults = { [axis]: code };
+      const stored = detailedRating(faults);
+      assert.deepEqual(faultsOf(stored), faults);
+      assert.deepEqual(tasteOf(stored), { rating: "disliked", axis: null, faults });
+      assert.equal(nameOf(stored), spec.issues[code]);
+    }
+  }
+  const mixed = { motion: "little", quality: "blurry", variability: "inconsistent" };
+  assert.deepEqual(tasteOf(detailedRating(mixed)).faults, mixed);
+});

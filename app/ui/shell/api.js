@@ -150,7 +150,7 @@ export const api = {
     }
   },
   rateShotCamera: (promptId, rating, axis) => call("POST", "/api/m/conditioning_shot_camera/rating", { job: promptId, rating, axis: axis || null }),
-  rateTaste: (promptId, rating, axis) => call("POST", "/api/m/taste/rate", { prompt_id: promptId, rating, axis: axis || null }),
+  rateTaste: (promptId, rating, axis, faults) => call("POST", "/api/m/taste/rate", { prompt_id: promptId, rating, axis: axis || null, faults }),
   newTasteGeneration: (promptId) => call("POST", "/api/m/taste/generation", promptId ? { prompt_id: promptId } : {}),
   shotMemory: () => call("GET", "/api/m/conditioning_shot_camera/memory"),
   forgetShotMemory: (kind, name) => call("POST", "/api/m/conditioning_shot_camera/forget", { kind, name }),

@@ -50,3 +50,40 @@ test("a rating sent to the enabled enhancer does not claim that Taste taught it"
     assert.match(notTaught(result, pipeline({ enabled: false, pass_rating: true })), /^Taste not taught:/);
   } finally { teardownDom(); }
 });
+
+test("the detailed form saves multiple issues on one clip and reopens them", async () => {
+  const { setupDom, teardownDom } = await import("../../composer/tests/_dom.js");
+  setupDom();
+  try {
+    const { default: rating } = await import("./index.js");
+    const project = { scenes: [{ id: "a", text: "test", source: { type: "t2v" } }],
+      scene_renders: { a: { media: { filename: "video.mp4" }, promptId: "p1" } } };
+    const sent = [];
+    const app = { project: { project, edit: (fn) => fn(project), pref: (_, d) => d }, selection: { focus: "a" },
+      pipeline: { slots: () => [], activeModules: () => [{ id: "learner", learns: true, settings: {} }], useful: () => true, currentValues: () => ({}) },
+      api: { rateTaste: async (...args) => { sent.push(args); return {}; } }, on: () => () => {} };
+    const host = document.createElement("div");
+    document.body.append(host);
+    rating.setup({ host, app });
+    const click = async (label) => {
+      [...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith(label)).click();
+      await new Promise((r) => setTimeout(r, 10));
+    };
+    await click("Rate scene");
+    await click("Rate by aspect");
+    const fields = [...document.querySelectorAll("select")];
+    assert.equal(fields.length, 4);
+    for (const [i, code] of [[0, "wrong"], [2, "artifacts"]]) {
+      fields[i].value = code;
+      fields[i].dispatchEvent(new window.Event("change"));
+    }
+    await click("Save rating");
+    assert.deepEqual(sent, [["p1", "disliked", null, { motion: "wrong", quality: "artifacts" }]]);
+    assert.equal(project.scenes[0].rating, "Disliked: Wrong motion, Visual artifacts");
+    await click("Rate scene");
+    await click("Rate by aspect");
+    assert.deepEqual([...document.querySelectorAll("select")].map((el) => el.value), ["wrong", "good", "artifacts", "good"]);
+    await click("Cancel");
+    assert.equal(sent.length, 1);
+  } finally { teardownDom(); }
+});

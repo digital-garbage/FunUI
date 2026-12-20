@@ -3,7 +3,7 @@ import { composer as c } from "../../composer/composer.js";
 import { inPlace } from "../../shell/place.js";
 import { genUnitId, isGenerative, unitRoot } from "../../shell/scenes.js";
 import { addComment, learnClock } from "../composer/chat.js";
-import { CHOICES, FORGET, nameOf, tasteOf } from "./choices.js";
+import { ASPECTS, detailedRating, faultsOf, CHOICES, FORGET, nameOf, tasteOf } from "./choices.js";
 
 /** What to say when a rating taught nothing, or "" when it did. The run captured nothing, a learner is on and no key is
  *  set: both are said. Any other reason is the server's own. */
@@ -20,6 +20,24 @@ export function notTaught(r, ps) {
 
 /** The project's scenes as menu entries, numbered as the timeline numbers them. */
 export const sceneItems = (open) => (open ? open.scenes : []).map((s, i) => ({ id: s.id, label: `Scene ${i + 1}`, hint: (s.text || "").slice(0, 24) }));
+
+function detailedForm(previous) {
+  const faults = faultsOf(previous) || {};
+  const rows = Object.entries(ASPECTS).map(([axis, { label, issues }]) =>
+    c.settingsRow.default({ label, control: c.select.md({ label, value: faults[axis] || "good",
+      options: [{ value: "good", label: "Good" }, ...Object.entries(issues).map(([value, label]) => ({ value, label }))],
+      onChange: (value) => { faults[axis] = value; } }) }));
+  let finish;
+  const result = new Promise((resolve) => { finish = resolve; });
+  const win = c.modal.generic({ title: "Rate by aspect", size: "md",
+    onClose: (reason) => finish(reason === "save" ? detailedRating(faults) : null),
+    subtitle: "Choose what went wrong. Everything left on Good counts as a positive rating.",
+    body: c.inset.group({ rows }), actions: [
+      c.button.md({ label: "Cancel", tone: "ghost", onClick: () => win.close(null) }),
+      c.button.md({ label: "Save rating", tone: "primary", onClick: () => win.close("save") }),
+    ] });
+  return result;
+}
 
 export default {
   id: "rating",
@@ -44,11 +62,16 @@ export default {
       if (!t.render.promptId || taste === null) return;      // no run to pair it with, or a word that teaches nothing: it stays a label
       const body = taste === "clear" ? { rating: null, axis: null } : taste;
       try {
-        const r = await app.api.rateTaste(t.render.promptId, body.rating, body.axis);
+        const r = await app.api.rateTaste(t.render.promptId, body.rating, body.axis, body.faults);
         const text = notTaught(r, app.pipeline);
         if (text) c.toast.warn({ text });
-      } catch { /* no taste module here: the rating stays a label */ }
-      try { if (app.api.rateShotCamera) await app.api.rateShotCamera(t.render.promptId, body.rating, body.axis); } catch { /* no shot camera here, or it did not choose for this run: nothing to learn */ }
+      } catch (err) { c.toast.warn({ text: "Rating saved to the scene, but learning failed. " + err.message }); }
+      try {
+        if (app.api.rateShotCamera) {
+          const camera = body.faults ? (body.faults.composition || body.faults.motion ? "disliked" : "liked") : body.rating;
+          await app.api.rateShotCamera(t.render.promptId, camera, body.axis);
+        }
+      } catch { /* no shot camera here, or it did not choose for this run: nothing to learn */ }
     };
     const slotOf = () => (app.pipeline.slots() || []).find((x) => x.node === "FunUIEnhancePrompt");
     /** A comment on the enhancer's last rewrite, asked for in a window (the same as the Chat tab's). */
@@ -78,11 +101,22 @@ export default {
         const items = sceneItems(p.project);
         c.menu.dropdown({ anchor: picker, items, onPick: (id) => sel.pick(id) });
       } });
-      const now = nameOf(t.root.rating);
+      const issues = faultsOf(t.root.rating);
+      const now = issues && Object.keys(issues).length > 1 ? `${Object.keys(issues).length} issues` : nameOf(t.root.rating);
       const button = c.button.sm({ icon: "star", label: now ? `${now}` : "Rate scene…", tone: now ? "neutral" : "ghost", title: "Rate this scene's render: features that learn from ratings use it on the next generation",
         onClick: async () => {
-          const pick = await c.modal.choice({ title: "How did it turn out?", items: [...CHOICES.map((o) => ({ id: o.value, label: o.label, hint: o.hint })), { id: FORGET, label: "Forget my rating", hint: "Clears it: nothing is learned from this clip." }] }).result;
-          if (pick) rate(pick).then(() => askWhy(pick));
+          const items = [
+            ...CHOICES.map((o) => ({ id: o.value, label: o.label, hint: o.hint })),
+            { id: "details", label: "Rate by aspect", hint: "Motion, composition, visual quality and variability" },
+            { id: FORGET, label: "Forget my rating", hint: "Clear this clip’s feedback." },
+          ];
+          let pick = await c.modal.choice({ title: "How did it turn out?", items }).result;
+          if (pick === "details") pick = await detailedForm(t.root.rating);
+          const current = target();
+          if (pick && current?.render.promptId === t.render.promptId && current?.root.id === t.root.id) {
+            await rate(pick);
+            askWhy(pick);
+          }
         } });
       const comment = c.button.sm({ label: "Comment…", tone: "ghost", title: "Comment on the enhancer's last rewrite: the same as a comment in the Chat tab",
         onClick: () => askComment("Comment on the last rewrite", "The next Generate rewrites again with this applied", "e.g. warmer light, no rain") });

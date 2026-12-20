@@ -40,10 +40,19 @@ RECENCY_DECAY = 0.9
 # Two liked AND two disliked before a direction exists: one of each is two
 # points, not a direction.
 MIN_PER_GROUP = 2
-# A dislike can say WHICH half went wrong: "image" (the picture was bad) or "composition"
-# (the picture was fine, the shot plan was not). Plain disliked blames both.
-AXES = ("image", "composition")
 MAX_ROWS = 200
+AXES = ("image", "composition")  # legacy single-axis feedback
+ISSUES = {
+    "motion": ("missing", "little", "wrong", "excessive"),
+    "composition": ("framing", "placement", "camera", "wrong"),
+    "quality": ("blurry", "artifacts", "flicker", "wrong"),
+    "variability": ("repetitive", "inconsistent"),
+}
+
+
+def valid_faults(faults):
+    return isinstance(faults, dict) and bool(faults) and all(
+        reason in ISSUES.get(axis, ()) for axis, reason in faults.items())
 
 
 def valid(key) -> bool:
@@ -286,17 +295,20 @@ def _restore_pending(key, kind, prompt_id, rows, keep, only=None, mixed=False):
     _prune_aside(key, kind)
 
 
-def rate(prompt_id, rating, axis=None):
+def rate(prompt_id, rating, axis=None, faults=None):
     """-> {"recorded": [kinds], "updated": [kinds], "why": str|None}.
 
     `rating` None clears: the row is removed, nothing is learned from that clip -- and while its
     Generate is still the latest, the capture waits again so it can be rated again.
-    `axis` only goes with "disliked" (see AXES); any other rating drops it.
+    A dislike may include either a legacy axis or a map of aspect-specific faults.
+    A replacement vote clears any earlier details.
     """
     if not isinstance(prompt_id, str) or not prompt_id:
         raise ValueError("a rating names the clip it is about (no prompt id was given)")
     if rating is not None and rating not in REWARD:
         raise ValueError(f"{rating!r} is not a rating")
+    if faults is not None and (not valid_faults(faults) or rating != "disliked" or axis is not None):
+        raise ValueError("Detailed ratings need one valid reason per failed aspect and no legacy axis.")
     if axis is not None and axis not in AXES:
         raise ValueError(f"{axis!r} is not a rating axis")
     if axis is not None and rating != "disliked":
@@ -327,6 +339,9 @@ def rate(prompt_id, rating, axis=None):
                     for r in hit:
                         r["reward"] = REWARD[rating]
                         r.pop("axis", None)
+                        r.pop("faults", None)
+                        if faults:
+                            r["faults"] = faults
                         if axis:
                             r["axis"] = axis
                 _write(path, data)
@@ -374,6 +389,8 @@ def rate(prompt_id, rating, axis=None):
                     continue
                 row = {"prompt_id": prompt_id, "reward": REWARD[rating], "rows": pending["rows"], "keep": keep,
                        "only": pending.get("only"), "mixed": bool(pending.get("mixed"))}
+                if faults:
+                    row["faults"] = faults
                 if axis:
                     row["axis"] = axis
                 data["rows"].append(row)
@@ -484,6 +501,8 @@ def _sound_rows(data):
         if not isinstance(row.get("prompt_id"), str) or not row["prompt_id"]:
             return False
         if row.get("axis") not in (None, *AXES):
+            return False
+        if "faults" in row and (not valid_faults(row["faults"]) or row.get("axis") or row["reward"] >= 0):
             return False
         captured = row.get("rows")
         if not isinstance(captured, dict) or not all(isinstance(v, np.ndarray) and v.dtype.kind in "fiub" for v in captured.values()):

@@ -80,3 +80,30 @@ def test_ratings_can_select_a_stronger_pair_and_are_repeatable():
         rows.append({"rows": {"focus": np.array(focus, np.float32)}, "reward": 1 if focus == preferred else -1})
     assert sum(r["reward"] > 0 for r in rows) > 32
     assert client.choose([]) == START
+
+
+def test_detailed_rating_preserves_other_axes_and_replaces_previous(tmp_path, monkeypatch):
+    monkeypatch.setattr(taste, "ROOT", tmp_path)
+    taste.capture("test", ID, {"focus": START}, prompt_id="clip")
+
+    def read():
+        row, = taste.load("test", ID)["rows"]
+        return client.feedback(row), client.choose([row])
+
+    taste.rate("clip", "disliked", faults={"quality": "blurry", "composition": "framing"})
+    assert read()[0] == (1, 0, 0, 1)
+    taste.rate("clip", "disliked", faults={"motion": "little"})
+    votes, motion = read()
+    assert votes == (0, 1, 1, 1)
+    taste.rate("clip", "disliked", faults={"motion": "wrong"})
+    assert read()[1] != motion
+    taste.rate("clip", "disliked", faults={"variability": "repetitive"})
+    assert read()[0] == (1, 1, 1, 0)
+    taste.rate("clip", "liked")
+    assert read()[0] == (1, 1, 1, 1)
+    taste.rate("clip", "disliked")
+    assert read()[0] == (0, 0, 0, 0)
+    with pytest.raises(ValueError):
+        taste.rate("clip", "disliked", faults={"quality": "missing"})
+    taste.rate("clip", None)
+    assert taste.load("test", ID)["rows"] == []
