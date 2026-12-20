@@ -17,27 +17,50 @@ export function files(app) {
     const modelName = (key) => Object.keys(models).find((name) => models[name] === key);
     const row = (label, hint, onDelete) => c.settingsRow.default({ label, hint, control: c.button.sm({ icon: "trash", label: "Delete", tone: "danger", onClick: onDelete }) });
     // A key's kinds: one module's learning each. Deleting one kind leaves the key's other kinds as they are.
-    const kindRows = async (k) => {
-      let kinds = [];
-      try { kinds = (await app.api.tasteKindsOf(k)).kinds || []; } catch (err) { return [c.hint.default({ text: `Could not list ${k}: ${err.message}` })]; }
-      if (!kinds.length) return [c.hint.default({ text: "Nothing learned under this key yet." })];
-      return kinds.map((kd) => c.settingsRow.default({ label: kd.file || kd.title,
-        hint: kd.file ? `${kd.title} · ${kd.ratings} ratings · ${kd.observations} observations · ${kd.forecasts} prediction${kd.forecasts === 1 ? "" : "s"} · ${size(kd.fileBytes)}`
-          : kd.kind === "attention_steering" ? "Waiting for the first rating" : `${kd.hint} · ${size(kd.bytes)}`,
-        control: c.button.sm({ icon: "trash", label: "Delete", tone: "danger", onClick: async () => {
-          if (!(await sure("Delete what was learned", `Delete “${kd.title}” under “${k}”? The key's other learning stays.`))) return;
-          try { await app.api.clearTasteKind(k, kd.kind); } catch (err) { c.toast.warn({ text: err.message }); }
+    const groups = await Promise.all((keys || []).map(async (key) => {
+      try { return { key, kinds: (await app.api.tasteKindsOf(key)).kinds || [] }; }
+      catch (err) { return { key, error: err.message, kinds: [] }; }
+    }));
+    const automatic = (key) => /^H3-focus-[a-f0-9]{20}$/.test(key) || Boolean(modelName(key));
+    const ratings = [];
+    const keyBlocks = [];
+    for (const { key: k, kinds, error } of groups) {
+      const manual = [];
+      if (error && automatic(k)) {
+        ratings.push(c.hint.default({ text: `Could not list ${k}: ${error}` }));
+        continue;
+      }
+      for (const kd of kinds) {
+        if (automatic(k) && kd.kind === "attention_steering") {
+          const model = modelName(k) || k;
+          const details = kd.file
+            ? `${kd.ratings} ratings · ${kd.observations} observations · ${kd.forecasts} prediction${kd.forecasts === 1 ? "" : "s"} · ${size(kd.fileBytes)}`
+            : "Waiting for the first rating";
+          ratings.push(c.settingsRow.default({ label: kd.file || "Attention steering",
+            hint: `For ${model} · ${details}`,
+            control: c.button.sm({ icon: "trash", label: "Clear ratings", tone: "danger", onClick: async () => {
+              if (!(await sure("Clear attention ratings", `Clear stored ratings and pending observations for ${model}? The model file stays untouched.`))) return;
+              try { await app.api.clearTasteKind(k, kd.kind); } catch (err) { c.toast.warn({ text: err.message }); }
+              draw();
+            } }) }));
+        } else {
+          manual.push(row(kd.title, `${kd.hint} · ${size(kd.bytes)}`, async () => {
+            if (!(await sure("Delete what was learned", `Delete “${kd.title}” under “${k}”? The key's other learning stays.`))) return;
+            try { await app.api.clearTasteKind(k, kd.kind); } catch (err) { c.toast.warn({ text: err.message }); }
+            draw();
+          }));
+        }
+      }
+      if (automatic(k) && !manual.length) continue;
+      keyBlocks.push(
+        c.settingsRow.default({ label: k, hint: "what your ratings taught under this name", control: c.button.sm({ icon: "trash", label: "Delete key", tone: "danger", onClick: async () => {
+          if (!(await sure("Delete taste key", `Delete “${k}” and everything it learned?`))) return;
+          try { await app.api.deleteTasteKey(k); } catch (err) { c.toast.warn({ text: err.message }); }
           draw();
-        } }) }));
-    };
-    const keyBlocks = keys ? await Promise.all(keys.map(async (k) => [
-      c.settingsRow.default({ label: modelName(k) || k, hint: modelName(k) ? `taste/${k}/` : "what your ratings taught under this name", control: c.button.sm({ icon: "trash", label: "Delete key", tone: "danger", onClick: async () => {
-        if (!(await sure("Delete taste key", `Delete “${k}” and everything it learned?`))) return;
-        try { await app.api.deleteTasteKey(k); } catch (err) { c.toast.warn({ text: err.message }); }
-        draw();
-      } }) }),
-      ...(await kindRows(k)),
-    ])) : null;
+        } }) }),
+        ...manual);
+      if (!manual.length) keyBlocks.push(c.hint.default({ text: error ? `Could not list ${k}: ${error}` : "Nothing learned under this key yet." }));
+    }
     page.set([
       c.toolbar.default({ items: [c.button.sm({ label: "↻ Refresh", tone: "ghost", onClick: draw })] }),
       c.label.section({ text: "Prompt library" }),
@@ -47,8 +70,9 @@ export function files(app) {
         try { await app.api.deleteLibraryFile(f.name); } catch (err) { c.toast.warn({ text: err.message }); }
         draw();
       })) : [c.hint.default({ text: "No files." })]),
-      ...(keyBlocks ? [c.label.section({ text: "Taste keys" }),
-        ...(keys.length ? keyBlocks.flat() : [c.hint.default({ text: "No keys." })])] : []),
+      ...(ratings.length ? [c.label.section({ text: "Attention steering ratings" }), ...ratings] : []),
+      ...(keys && (keyBlocks.length || !ratings.length) ? [c.label.section({ text: "Taste keys" }),
+        ...(keyBlocks.length ? keyBlocks : [c.hint.default({ text: "No keys." })])] : []),
     ]);
   }
   draw();
