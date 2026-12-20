@@ -94,7 +94,7 @@ export default {
         if (m.id === "attention_steering") {
           const model = (ps.slots() || []).find((s) => s.id === "model")?.inputs?.denoiser;
           const key = m.ratingKeys?.[model];
-          controls.push(c.button.sm({ icon: "trash", label: "Delete stored ratings", tone: "danger",
+          const reset = c.button.sm({ icon: "trash", label: "Delete stored ratings", tone: "danger",
             disabled: !key, title: key ? "Clear attention learning for this model" : "Select a model first",
             onClick: async () => {
               if (!key || !(await c.modal.dialogue({ title: "Delete stored ratings?",
@@ -104,7 +104,8 @@ export default {
                 await app.api.clearTasteKind(key, m.id);
                 c.toast.info({ text: "Attention steering will start fresh for this model." });
               } catch (err) { c.toast.warn({ text: err.message }); }
-            } }));
+            } });
+          controls.push(c.toolbar.default({ items: [reset], label: "Attention steering ratings" }));
         }
         return controls;
       };

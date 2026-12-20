@@ -1,4 +1,4 @@
-"""Adjust prompt and previous-frame attention together on H3's final prediction."""
+"""Adjust prompt and previous-frame attention together in H3 blocks 10 through 45 throughout sampling."""
 
 CONTRACT = 2
 ID = "attention_steering"

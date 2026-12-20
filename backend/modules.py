@@ -91,7 +91,9 @@ class ModuleRun:
         self.notes.append(text)
         if self.sink is not None:
             self.sink(text)
-        if log_policy.alert(text):
+        if log_policy.steering_report(text):
+            log.info("%s: %s", self.id, text)
+        elif log_policy.alert(text):
             log.warning("%s: %s", self.id, text)
         else:
             log_policy.detail(log, "%s: %s", self.id, text)

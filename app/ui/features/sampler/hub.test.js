@@ -221,6 +221,7 @@ test("Attention steering offers a single switch and confirms a model-specific re
   await wait();
   host.querySelector("button").click();
   await wait();
+  assert.ok(button("Delete stored ratings").closest(".cx-toolbar"));
   const section = button("Delete stored ratings").closest("details");
   section.open = true;
   section.querySelector("input[type=checkbox], [role=switch]").click();

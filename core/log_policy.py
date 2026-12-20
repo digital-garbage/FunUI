@@ -14,3 +14,7 @@ def detail(logger, *args):
 
 def alert(note):
     return any(word in note for word in ("NOTHING", "left out", "without a place", "not applied"))
+
+
+def steering_report(text):
+    return text.startswith(("Steering applied,", "Steering skipped,", "Steering unconfirmed,"))

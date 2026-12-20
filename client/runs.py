@@ -481,5 +481,5 @@ def _log_notes(notes) -> None:
         source = f"FunUI {module}" if text else "FunUI"
         if log_policy.alert(note):
             log.alert(source, text or note)
-        elif log_policy.xverbose:
+        elif log_policy.xverbose or log_policy.steering_report(text):
             log.info(source, text or note)

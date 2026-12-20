@@ -363,6 +363,11 @@ class Runner:
                 station, module = skipped[0].split(":")
                 raise JobFailed(f"{self.families[family][0].title} never reached the {station} station, so the module "
                                 f"{module} could not run.", stage=station)           # the model family failed it, not the module
+            if "sample:attention_steering" in stations.done and not any(
+                    log_policy.steering_report(n.partition(": ")[2]) for n in stations.notes):
+                message = "Steering unconfirmed, final sampling callback missing. No rating captured."
+                stations.notes.append(f"Attention steering: {message}")
+                log.info("attention_steering: %s", message)
             job.captures = dict(stations.captures)       # only a finished run is something a rating can teach from
         except (JobFailed, Cancelled):
             raise

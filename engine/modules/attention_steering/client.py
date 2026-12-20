@@ -1,6 +1,5 @@
 """Deterministic, bounded exploration of joint focus settings, local to a checkpoint."""
 import hashlib
-import math
 
 from . import ID, START
 
@@ -34,6 +33,10 @@ def feedback(row):
     return tuple(int(axis not in faults) for axis in ASPECTS)
 
 
+# A smaller step in the same direction lets us test repeatability after a like.
+NEAR = {tuple(round(x * .85, 4) for x in trial): trial for trial in TRIALS}
+
+
 def choose(rows):
     # Refit from the rated records so changing or clearing a vote is reversible.
     history = []
@@ -41,42 +44,66 @@ def choose(rows):
         pair = row["rows"].get("focus")
         if pair is None or pair.shape != (2,) or not row["reward"]:
             continue
-        trial = tuple(round(float(x), 2) for x in pair)
-        if trial in TRIALS:
-            history.append((trial, feedback(row), row.get("faults", {})))
+        trial = tuple(round(float(x), 4) for x in pair)
+        if trial in TRIALS or trial in NEAR:
+            history.append((trial, feedback(row), row.get("faults") or {}))
+
+    # After repeated outright dislikes, revisit stale alternatives before
+    # letting old wins dominate. A single complaint cannot reset the model.
+    searching = len(history) >= 3 and not any(any(v) for _, v, _ in history[-3:])
 
     def score(trial):
         prompt, temporal = trial
         wins, counts = [0.] * 4, [0.] * 4
-        exact = 0
-        for (p, t), votes, faults in history:
+        for age, ((p, t), votes, faults) in enumerate(reversed(history)):
+            # Retain a long-term vote while letting a sustained reversal win.
+            relevance = .05 + .95 * 2 ** (-age / 6)
             if trial == (p, t):
                 weights = (1.,) * 4
-                exact += 1
+            elif NEAR.get(trial, trial) == NEAR.get((p, t), (p, t)):
+                weights = (.65,) * 4
             else:
                 motion = (p == prompt if faults.get("motion") == "wrong" else t == temporal)
                 quality = (abs(p), abs(t)) == (abs(prompt), abs(temporal))
                 weights = (.35 * motion, .35 * (p == prompt), .2 * quality,
                            .2 * (abs(t) == abs(temporal)))
             for i, weight in enumerate(weights):
+                weight *= relevance
                 counts[i] += weight
                 wins[i] += weight * votes[i]
         estimates = [(win + 1) / (n + 2) for win, n in zip(wins, counts)]
         balanced = .5 * min(estimates) + .5 * sum(estimates) / len(estimates)
-        return balanced + 1.0 * math.sqrt(math.log1p(len(history)) / (1 + exact))
+        return balanced
 
-    visits = {trial: 0 for trial in TRIALS}
-    for trial, _, _ in history:
-        visits[trial] += 1
-    untried = [t for t in TRIALS if visits[t] == 0]
-    if untried:
-        return max(untried, key=score)
+    if not history:
+        return START
 
-    return max(TRIALS, key=score)
+    # Count trials since a least-sampled direction was tested. Reconstructing
+    # the streak also works when the rolling history is full.
+    visits = dict.fromkeys(TRIALS, 0)
+    last_seen = dict.fromkeys(TRIALS, -1)
+    streak = 0
+    for i, (pair, _, _) in enumerate(history):
+        base = NEAR.get(pair, pair)
+        last_seen[base] = i
+        streak = 0 if visits[base] == min(visits.values()) else streak + 1
+        visits[base] += 1
+
+    last = history[-1][0]
+    if searching:
+        return max(TRIALS, key=lambda t: (-last_seen[t], score(t)))
+    if streak >= 3:
+        candidates = [t for t in TRIALS if t != last]
+        return max(candidates, key=lambda t: (-visits[t], score(t)))
+
+    # Only test nearby strengths for directions that earned a full like.
+    liked = {NEAR.get(t, t) for t, votes, _ in history if all(votes)}
+    candidates = [*TRIALS, *(t for t, base in NEAR.items() if base in liked)]
+    return max((t for t in candidates if t != last), key=score)
 
 
 def prepare(run):
     rows = run.taste.rows(KIND)
     prompt, temporal = choose(rows)
-    run.note(f"{len(rows)} model ratings, prompt {prompt:+.2f}, previous frame {temporal:+.2f}")
+    run.note(f"{len(rows)} model ratings, prompt {prompt:+.4f}, previous frame {temporal:+.4f}")
     return {"prompt": prompt, "temporal": temporal}, {}

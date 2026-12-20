@@ -1,22 +1,30 @@
 """Joint video query adjustment. The selected provider still computes attention."""
+from collections import Counter
+
 import torch
 
-from shared.blocks import block_count
 from . import START
 
 
-def steer(q, k, layout, prompt, temporal):
+def steer(q, k, layout, prompt, temporal, stats=None):
+    def skip(reason):
+        if stats is not None:
+            stats["skips"][reason] += 1
+        return q
+
     if q.ndim != 4 or q.shape != k.shape or not (prompt or temporal):
-        return q
-    spans = {kind: (a, b) for a, b, kind in getattr(layout, "segments", ())}
-    signature = getattr(layout, "signature", ())
-    if len(signature) != 5 or "text" not in spans or "video" not in spans:
-        return q
+        return skip("unsupported query/key shape or zero targets")
+    spans = {kind: (a, b) for a, b, kind in (getattr(layout, "segments", None) or ())}
+    signature = getattr(layout, "signature", None)
+    if not signature or len(signature) != 5 or "text" not in spans or "video" not in spans:
+        return skip("missing text/video layout")
     t, u = spans["text"]
     a, b = spans["video"]
     frames = signature[1]
-    if frames < 2 or not 0 <= t < u <= a < b <= q.shape[2] or (b-a) % frames:
-        return q
+    if frames < 2:
+        return skip("fewer than two latent frames")
+    if not 0 <= t < u <= a < b <= q.shape[2] or (b-a) % frames:
+        return skip("invalid frame layout")
 
     # Work after RoPE. The two contrasts are mean text vs mean video logits,
     # and previous vs current logits at the same spatial token. Accumulate
@@ -36,21 +44,29 @@ def steer(q, k, layout, prompt, temporal):
         x = q[:, :, start:end].float()
         d = (k[:, :, start-stride:end-stride].float() - k[:, :, start:end].float()) / scale
         # Minimum-norm joint solution. Skip ill-conditioned rows instead of
-        # trading one slider against the other.
+        # trading one target against the other.
         dd = d.square().sum(-1, keepdim=True)
         pd = (p*d).sum(-1, keepdim=True)
         det = pp*dd - pd.square()
-        delta = ((prompt*dd - temporal*pd)*p + (temporal*pp - prompt*pd)*d) / det.clamp_min(1e-12)
+        valid = (pp*dd > 1e-12) & (det > 1e-4*pp*dd)
+        delta = ((prompt*dd - temporal*pd)*p + (temporal*pp - prompt*pd)*d) / torch.where(valid, det, 1.)
         candidate = (x + delta).to(q.dtype)
         actual = candidate.float() - x
         # Check after rounding to the provider's precision. Cauchy-Schwarz
         # bounds the change of any one scaled dot product by 0.25.
-        tol = .2 * max(abs(prompt), abs(temporal))
-        ok = ((det > 1e-4*pp*dd) & (actual.norm(dim=-1, keepdim=True) <= cap)
-              & (((actual*p).sum(-1, keepdim=True) - prompt).abs() <= tol)
-              & (((actual*d).sum(-1, keepdim=True) - temporal).abs() <= tol))
+        norm = actual.norm(dim=-1, keepdim=True)
+        bounded = valid & (norm <= cap)
+        ok = (bounded
+              & (((actual*p).sum(-1, keepdim=True) - prompt).abs() <= .2*abs(prompt) + .001)
+              & (((actual*d).sum(-1, keepdim=True) - temporal).abs() <= .2*abs(temporal) + .001))
+        if stats is not None:
+            # Reduce on-device. Never synchronize a card per head or per block.
+            applied = ok & (norm > 0)
+            stats["rows"].append((q.device, ok.numel(), torch.stack(
+                [valid.sum(), bounded.sum(), applied.sum()])))
         out[:, :, start:end] = torch.where(ok, candidate, q[:, :, start:end])
     return out
+
 
 def sample(run):
     state = run.hooks.state
@@ -59,27 +75,47 @@ def sample(run):
     temporal = float(learned.get("temporal", START[1]))
     if not (abs(prompt) <= .06 and abs(temporal) <= .06):
         raise ValueError("Attention steering amounts must be within ±0.06.")
+    targets = f"prompt {prompt:+.4f}, temporal {temporal:+.4f}"
     if not (prompt or temporal):
-        run.note("Both attention adjustments are zero.")
+        run.note(f"Steering skipped, {targets}, both targets zero")
         return
-    changed = []
+    stats = {"rows": [], "skips": Counter()}
+    seen, steps = set(), set()
+    reported = False
 
     def attention(call, q, k, v, info):
         bi = info.get("block_index", -1)
-        if (not state.probing and state.steps > 0
-                and 10 <= bi <= 45):
-            updated = steer(q, k, info.get("layout"), prompt, temporal)
-            if updated is not q:
-                changed.append((updated != q).any())
-            q = updated
+        if not state.probing and state.steps > 0 and isinstance(bi, int):
+            seen.add(bi)
+            if 10 <= bi <= 45:
+                steps.add(state.step)
+                q = steer(q, k, info.get("layout"), prompt, temporal, stats)
         return call(q, k, v, info)
 
     def report(i, x, denoised):
-        if i == state.steps - 1:
-            if any(changed):
-                run.capture("focus", torch.tensor([prompt, temporal], device="cpu"))
-            else:
-                run.note("Attention steering skipped. No eligible video queries changed.")
+        nonlocal reported
+        if reported or i != state.steps - 1:
+            return
+        reported = True
+        if not stats["rows"]:
+            why = ("no indexed sampling attention calls" if not seen else
+                   f"no blocks in 10–45 (saw {min(seen)}–{max(seen)})")
+            if stats["skips"]:
+                why = ", ".join(stats["skips"])
+            run.note(f"Steering skipped, {targets}, {why}")
+            return
+        groups = {}
+        total = 0
+        for device, n, counts in stats["rows"]:
+            groups.setdefault(device, []).append(counts)
+            total += n
+        valid, bounded, changed = sum(torch.stack(parts).sum(0).cpu() for parts in groups.values()).tolist()
+        status = "applied" if changed else "skipped"
+        run.note(f"Steering {status}, {targets}, {changed}/{total} query rows changed ({changed/total:.1%}), "
+                 f"{len(steps)}/{state.steps} steps, rejected by conditioning {total-valid}, "
+                 f"cap {valid-bounded}, precision {bounded-changed}")
+        if changed:
+            run.capture("focus", torch.tensor([prompt, temporal], device="cpu"))
 
     run.hooks.add("attention", attention)
     run.hooks.add("step_after", report)

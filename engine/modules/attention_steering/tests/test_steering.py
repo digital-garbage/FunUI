@@ -33,7 +33,7 @@ def test_toggle_ratings_and_reset(tmp_path, monkeypatch):
     sent, pending, _ = learning.prepare(manifest)
     assert sent["learned"][ID] == dict(zip(("prompt", "temporal"), START))
     job, hooks = Stations(sent, modules), RunHooks()
-    net = tiny_h3(blocks=2)
+    net = tiny_h3(blocks=12)
     job.join("sample", None, hooks, model=net, values={})
     hooks.state.steps = 5
     cond = H3Conditioning(torch.randn(1, 4, 48), torch.ones(4, dtype=torch.long))
@@ -45,12 +45,15 @@ def test_toggle_ratings_and_reset(tmp_path, monkeypatch):
                            wrap=h.wrap, state=h.state, run_hooks=h, stages=stages, note=lambda _: None)
     v0, a0 = generate(RunHooks())
     v1, a1 = generate(hooks)
-    assert not torch.equal(v1, v0) and torch.equal(a0, a1)
+    assert not torch.equal(v1, v0)
+    assert a0.shape == a1.shape and torch.isfinite(a1).all()
+    assert any("Steering applied," in note for note in job.notes)
     learning.finish("clip", pending, {"captures": job.captures})
     assert taste.rate("clip", "disliked")["recorded"] == [ID]
     assert learning.prepare(manifest)[0]["learned"] != sent["learned"]
     assert taste.rate("clip", "liked")["updated"] == [ID]
-    assert learning.prepare(manifest)[0]["learned"] == sent["learned"]
+    liked = learning.prepare(manifest)[0]["learned"][ID]
+    assert (liked["prompt"], liked["temporal"]) == pytest.approx(tuple(x * .85 for x in START))
     learning.finish("pending", pending, {"captures": job.captures})
     taste.capture("other", ID, {"focus": START}, prompt_id="pending")
     taste.clear_kind(key, ID)
@@ -74,11 +77,18 @@ def test_ratings_can_select_a_stronger_pair_and_are_repeatable():
     import numpy as np
     rows = []
     preferred = (-.06, .06)
-    for i in range(64):
+    previous = None
+    for i in range(104):
+        if i == 64:
+            preferred = (.06, -.06)
         focus = client.choose(rows)
         assert focus == client.choose(rows)
-        rows.append({"rows": {"focus": np.array(focus, np.float32)}, "reward": 1 if focus == preferred else -1})
-    assert sum(r["reward"] > 0 for r in rows) > 32
+        assert focus != previous
+        previous = focus
+        good = client.NEAR.get(focus, focus) == preferred
+        rows.append({"rows": {"focus": np.array(focus, np.float32)}, "reward": 1 if good else -1})
+    assert sum(r["reward"] > 0 for r in rows[:64]) > 32
+    assert sum(r["reward"] > 0 for r in rows[-16:]) >= 10
     assert client.choose([]) == START
 
 
@@ -107,3 +117,37 @@ def test_detailed_rating_preserves_other_axes_and_replaces_previous(tmp_path, mo
         taste.rate("clip", "disliked", faults={"quality": "missing"})
     taste.rate("clip", None)
     assert taste.load("test", ID)["rows"] == []
+
+
+def test_normal_log_reports_missing_hook_once(monkeypatch):
+    from client import runs
+    from core import log, log_policy
+    notes, logged = [], []
+    hooks = RunHooks()
+    hooks.state.steps = 2
+    server.sample(SimpleNamespace(hooks=hooks, learned={}, note=notes.append))
+    report, = hooks.points["step_after"]
+    for i in (0, 1, 1):
+        report(i, None, None)
+    monkeypatch.setattr(log_policy, "xverbose", False)
+    monkeypatch.setattr(log, "info", lambda source, text: logged.append(text))
+    runs._log_notes(["Attention steering: " + n for n in notes] + ["Other: detail"])
+    assert logged == notes and len(notes) == 1
+    assert "no indexed sampling attention calls" in notes[0]
+
+
+def test_block_boundaries_and_zero_prompt():
+    layout = SimpleNamespace(signature=None, segments=[(0, 2, "text"), (2, 10, "video")])
+    q, k = torch.randn(2, 1, 2, 10, 32, generator=torch.Generator().manual_seed(7)).half()
+    assert server.steer(q, k, layout, 0, .06) is q
+    layout.signature = (2, 2, 2, 2, 0)
+    hooks = RunHooks()
+    hooks.state.steps = 2
+    server.sample(SimpleNamespace(hooks=hooks, learned={"prompt": 0, "temporal": .06}))
+    attend = hooks.wrap("attention", lambda q, k, v, info: q)
+    for block in (9, 10, 45, 46):
+        out = attend(q, k, k, {"block_index": block, "layout": layout})
+        assert torch.equal(q, out) == (block in (9, 46))
+        delta = out[:, :, 6:].float() - q[:, :, 6:].float()
+        logits = delta @ k.float().transpose(-2, -1) / 32**.5
+        assert (logits[..., :2].mean(-1) - logits[..., 2:].mean(-1)).abs().max() <= .00101
