@@ -265,3 +265,33 @@ def test_a_waiting_job_whose_plan_was_edited_is_not_run(tmp_path):
     path.write_text(json.dumps(data), encoding="utf-8")
     q2 = Queue(tmp_path, lambda j, c: {}, "t")
     assert q2.get(job.id).state == "failed" and "changed" in q2.get(job.id).error["reason"]
+
+
+
+def test_a_stop_that_was_answered_does_not_restart_the_server_during_the_next_job(tmp_path):
+    first_started, second_running, stuck = threading.Event(), threading.Event(), threading.Event()
+
+    def runner(job, control):
+        if job.manifest["seed"] == 1:
+            first_started.set()
+            while not control.cancel.is_set():
+                time.sleep(0.01)
+            control.check_cancel()
+        second_running.set()
+        time.sleep(0.6)                        # longer than the grace: the old Stop must not count against this run
+        return {}
+
+    q = Queue(tmp_path, runner, "t")
+    q.WATCH_EVERY, q.CANCEL_GRACE = 0.3, 0.2
+    q.on_stuck = stuck.set
+    a = q.submit(manifest(1))
+    b = q.submit(manifest(2))
+    q.start()
+    try:
+        assert first_started.wait(5)
+        q.cancel(a.id)
+        assert second_running.wait(5)
+        assert wait(lambda: q.get(b.id).state == "done", 5)
+        assert not stuck.is_set()
+    finally:
+        q.stop()

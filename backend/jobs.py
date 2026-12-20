@@ -475,6 +475,7 @@ class Queue:
                 job.partial = None                  # the finished result (if any) is the whole of it now
                 job.state, job.error, job.finished = state, error, time.time()
                 self._running = None
+                self._cancel_at = None                  # that Stop was answered: it must not count against the next run
                 self._changed(job)
             took = job.finished - (job.started or job.finished)
             if state == "done":

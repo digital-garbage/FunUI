@@ -351,7 +351,8 @@ def rate(prompt_id, rating, axis=None):
                         break
                 else:
                     continue
-                data = load(key, kind)
+                shared = load(key, kind)
+                data = {**shared, "rows": list(shared.get("rows") or [])}          # a copy: a failed write must not leave a row in the cached one
                 keep = int(pending.get("keep", MAX_ROWS))
                 if pending.get("only") == "liked" and rating != "liked":
                     # nothing here learns from it, but a changed mind may still like it
