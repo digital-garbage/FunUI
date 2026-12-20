@@ -81,4 +81,6 @@ settings.addButton();
 app.project.start().catch((err) => console.warn("could not open a project:", err.message));
 app.dom.onWindow("pagehide", () => project.leave());
 app.dom.onPage("visibilitychange", () => { if (document.visibilityState === "hidden") project.leave(); });
+// A file dropped outside a drop zone must not make the browser open it and leave the page (and the unsaved work in it).
+for (const type of ["dragover", "drop"]) window.addEventListener(type, (e) => { if (e.dataTransfer && [...(e.dataTransfer.types || [])].includes("Files")) e.preventDefault(); });
 window.FunUI = { frame, settings, app, ...result };

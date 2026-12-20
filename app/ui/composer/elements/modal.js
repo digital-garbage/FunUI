@@ -185,7 +185,7 @@ define("modal", "prompt", ({ title, label, value = "", placeholder, confirmLabel
     handle.close("confirmed");
   };
 
-  input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); submit(); } });
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); submit(); } });
 
   const handle = open({
     title,

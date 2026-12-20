@@ -181,3 +181,15 @@ test("a click on a toast does not dismiss the modal beneath", () => {
   fire(toast, "pointerdown");
   assert.equal(closed, false);
 });
+
+test("A click outside every overlay dismisses all of them, a click inside the top one only keeps the ones below", () => {
+  const closed = [];
+  const a = panel("a"), b = panel("b"), outside = panel("outside");
+  push({ nodes: a, onDismiss: () => closed.push("a") });
+  push({ nodes: b, onDismiss: () => closed.push("b") });
+  fire(b, "pointerdown");
+  assert.deepEqual(closed, []);
+  fire(outside, "pointerdown");
+  assert.deepEqual(closed.sort(), ["a", "b"]);
+  assert.equal(depth(), 0);
+});
