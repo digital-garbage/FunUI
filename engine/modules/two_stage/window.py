@@ -82,7 +82,10 @@ def attend(q, k, v, layout, win: Tuple[int, int, int], dense: bool = False):
     if dense or q.device.type != "cuda":
         mask = dense_mask(coords, sizes, win)
         return F.scaled_dot_product_attention(q, k, v, attn_mask=mask[None, None])
-    key = (id(layout), layout.signature, getattr(layout, "full_t", None), tuple(win), str(q.device))
+    token = getattr(layout, "_window_token", None)
+    if token is None:
+        token = layout._window_token = object()               # one per layout object: a freed layout's address is never mistaken for it
+    key = (token, layout.signature, getattr(layout, "full_t", None), tuple(win), str(q.device))
     fresh = key not in _FLEX["masks"]
     mask = _flex_mask(coords, sizes, win, key)
     out = _flex()(q, k, v, block_mask=mask)
