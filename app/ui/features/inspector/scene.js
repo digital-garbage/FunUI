@@ -10,15 +10,18 @@ const hasRole = (slots, at) => (slots || []).some((s) => (s.roles || []).some((r
 
 const MODES = [{ value: "project", label: "Project default" }, { value: "timeline", label: "Timeline trim" }, { value: "custom", label: "Custom" }];
 
-/** A field that holds media from the bin: what is chosen, Browse to change it, ✕ to clear it. */
-const mediaField = (app, p, sc, { label, hint, key, multiple, kinds, empty }) => {
+/** A field that holds media from the bin: what is chosen, Select to change it, and an optional clear control. */
+const mediaField = (app, p, sc, { label, hint, key, multiple, kinds, empty, clear = false }) => {
   const ids = multiple ? sc[key] || [] : sc[key] ? [sc[key]] : [];
   const set = (next) => p.setScene(sc.id, key, multiple ? next : next[0] || null);
   const full = ids.length ? namesOf(ids, app.api, () => app.say("bin")).join(", ") : empty, shownNames = c.text.sm({ text: full });
   shownNames.node.title = full;
   return c.field.default({ label, hint, control: c.toolbar.default({
     items: [shownNames],
-    trailing: [c.button.sm({ label: "Select", tone: "ghost", onClick: async () => { const got = await pick(app.api, { title: label, kinds, multiple, current: ids }); if (got) set(got); } })] }) });
+    trailing: [
+      c.button.sm({ label: "Select", tone: "ghost", onClick: async () => { const got = await pick(app.api, { title: label, kinds, multiple, current: ids }); if (got) set(got); } }),
+      clear && ids.length ? c.iconButton.sm({ icon: "close", label: `Clear ${label.toLowerCase()}`, onClick: () => set([]) }) : null,
+    ].filter(Boolean) }) });
 };
 
 /** A number-or-mode pair: "Project default / Timeline trim / Custom", and the number only when Custom. */
@@ -55,9 +58,9 @@ export function sceneRows(p, app) {
     fold("scene-pictures", "Pictures", [mediaField(app, p, sc, { label: "Aspect ratio source", hint: "The scene's picture. Its shape sets the aspect ratio; the project's Width and Height set the size.",
       key: "source_image", multiple: false, kinds: ["image", "video"], empty: "none" }),
     ...(hasRole(slots, "assets.first_frame") ? [mediaField(app, p, sc, { label: "First frame", hint: "The clip starts with this picture (image to video). Empty: made from the prompt alone.",
-      key: "first_frame", multiple: false, kinds: ["image"], empty: "none" })] : []),
+      key: "first_frame", multiple: false, kinds: ["image"], empty: "none", clear: true })] : []),
     ...(hasRole(slots, "assets.last_frame") ? [mediaField(app, p, sc, { label: "Last frame", hint: "The clip ends on this picture. Empty: the end is free.",
-      key: "last_frame", multiple: false, kinds: ["image"], empty: "none" })] : []),
+      key: "last_frame", multiple: false, kinds: ["image"], empty: "none", clear: true })] : []),
     mediaField(app, p, sc, { label: "References", key: "references", multiple: true, kinds: ["image", "video", "audio"], empty: "none" })],
       [sc.source_image, sc.first_frame, sc.last_frame].filter(Boolean).length + (sc.references || []).length ? `${[sc.source_image, sc.first_frame, sc.last_frame].filter(Boolean).length + (sc.references || []).length} set` : "none", true),
     ...(offersLength(slots) ? [fold("scene-length", "Length", [c.field.row({ fields: [

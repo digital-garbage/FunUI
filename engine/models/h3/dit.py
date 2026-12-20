@@ -31,7 +31,7 @@ Inputs of MiniMaxH3Model.forward (batch size is 1):
       seed                 seed of the condition noise augmentation
       audio_scale          the scale the sampler carries the audio at (1.0 = none)
   denoise_mask         [1, 1, T, H, W] token-grid mask, 1 = generate (see sampling.denoise_mask_values)
-  audio_denoise_mask   [1, 1, 2, A] same for audio
+  audio_denoise_mask   [1, 1, 2, A] same for audio (one channel also broadcasts)
   sample_sigmas        the sampler's sigma schedule, only needed by PDD checkpoints
   sigma_shift_video / sigma_shift_audio   override the flow shifts
   block                list of hooks hook(index, x, inner); inner(x) runs DiT block `index` and the
@@ -908,7 +908,8 @@ class MiniMaxH3Model(nn.Module):
                 else:
                     video_rows_t = rows_t
         if audio_denoise_mask is not None:
-            m = audio_denoise_mask[0, 0].to(torch.float32).reshape(-1)
+            # Audio tokens are packed channel-first. A shared mask must label both stereo streams.
+            m = audio_denoise_mask[0, 0].expand(audio_x.shape[-2:]).to(torch.float32).reshape(-1)
             if not bool((m >= 1.0 - 1e-3).all()):
                 sigma_a = 1.0 - t_a
                 rows_t = (1.0 - m * sigma_a).clamp(max=t_pin_a)

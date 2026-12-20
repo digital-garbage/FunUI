@@ -163,3 +163,36 @@ test("a pipeline that saves a picture and takes no length offers no Frames or FP
   assert.ok(words().includes("FPS"));
   host.remove();
 });
+
+test("first and last frame can be cleared independently from Pictures", () => {
+  let fire;
+  const scene = { id: "shot", first_frame: "start", last_frame: "end" };
+  const doc = { id: "P", scenes: [scene] };
+  const project = {
+    project: doc, scenes: doc.scenes, selected: scene, selectedId: scene.id,
+    setScene: (id, key, value) => {
+      assert.equal(id, scene.id);
+      scene[key] = value;
+      fire("change");
+    },
+  };
+  const slots = [{ roles: [{ at: "assets.first_frame" }, { at: "assets.last_frame" }] }];
+  const api = { media: async () => ({ media: [] }) };
+  const host = document.createElement("div");
+  document.body.append(host);
+  const stop = hub.setup({ host, app: { dom: createDom(), project, api, say: () => {}, pipeline: { slots: () => slots },
+    on: (fn) => { fire = fn; return () => {}; } } });
+  try {
+    const clear = (which) => host.querySelector(`button[aria-label="Clear ${which} frame"]`);
+    clear("first").click();
+    assert.equal(scene.first_frame, null);
+    assert.equal(scene.last_frame, "end");
+    assert.equal(clear("first"), null);
+    clear("last").click();
+    assert.equal(scene.last_frame, null);
+    assert.equal(clear("last"), null);
+  } finally {
+    stop();
+    host.remove();
+  }
+});

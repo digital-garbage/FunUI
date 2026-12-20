@@ -28,3 +28,23 @@ def test_motion_holds_only_the_prefix_on_each_stage_grid(include_sound):
             assert torch.all(masks["audio_denoise_mask"][..., audio_steps:] == 1)
         else:
             assert sound is parts[1] and "audio_denoise_mask" not in masks
+
+
+@pytest.mark.parametrize("include_sound", [False, True])
+def test_single_stage_denoiser_accepts_motion_overlap(include_sound):
+    from backend.sampling import steppers
+    from engine.models.h3.text_encoder import H3Conditioning
+    from engine.modules.block_map.tests.test_block_map import tiny_h3
+
+    model = tiny_h3(blocks=1)
+    cond = H3Conditioning(torch.zeros(1, 4, 48), torch.ones(4, dtype=torch.long))
+    shapes = [torch.Size([1, 8, 7, 3, 4]), torch.Size([1, 6, 2, 37])]
+    video = torch.ones(1, 8, 5, 3, 4)
+    audio = torch.ones(1, 6, 2, 28) if include_sound else None
+    got_video, got_audio = model.denoise(cond, shapes, 3, torch.tensor([1.0, 0.5, 0.0]), steppers.STEPPERS["euler"], {}, torch.device("cpu"),
+                                         motion=(video, audio))
+    assert got_video.shape == shapes[0] and torch.isfinite(got_video).all()
+    assert got_audio.shape == shapes[1] and torch.isfinite(got_audio).all()
+    torch.testing.assert_close(got_video[:, :, :5], video)
+    if audio is not None:
+        torch.testing.assert_close(got_audio[..., :28], audio)
