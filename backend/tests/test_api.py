@@ -811,3 +811,11 @@ def test_every_weight_format_is_offered_on_any_card(tmp_path):
     assert offered[0] == "stored"
     assert {"mxfp8", "fp8_fast", "fp8_rot", "fp8_rot_fp4", "int8_fp4"} <= set(offered)
     assert set(offered) == {"stored"} | {w for decl, _p in server.runner.families.values() for w in decl.weights}
+
+
+def test_a_client_side_module_with_no_server_part_is_not_a_warning(caplog):
+    import logging
+    from backend import modules
+    caplog.set_level(logging.WARNING)
+    modules.module_routes()
+    assert not [r for r in caplog.records if "routes left out" in r.getMessage() and "No module named" in r.getMessage()]

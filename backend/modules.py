@@ -230,7 +230,7 @@ def module_routes() -> list:
                 continue
             mount, rows = made()
         except ModuleNotFoundError as exc:
-            if exc.name == f"{name}.server":           # no server part by design (a client-side module): nothing to say
+            if exc.name == f"{name}.server" or f"'{name}.server'" in str(exc):           # no server part by design (a client-side module): nothing to say
                 continue
             log.warning("module %s routes left out: %s", name, exc)
             continue
