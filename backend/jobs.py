@@ -187,6 +187,7 @@ class Queue:
                 continue
             if job.state == "running":
                 job.state, job.finished = "failed", time.time()
+                job.partial = None
                 job.error = {"stage": "", "module": "", "reason": "The server stopped while this job was running."}
                 self._save(job)
             elif job.state == "queued":

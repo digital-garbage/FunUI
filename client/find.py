@@ -45,9 +45,12 @@ def _read(path: Path) -> dict:
 def _write(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=1))
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    fd = os.open(tmp, flags, 0o600)              # may hold a link's key: this user only, from the first byte
+    with os.fdopen(fd, "w") as f:
+        f.write(json.dumps(data, indent=1))
     if os.name != "nt":
-        os.chmod(tmp, 0o600)                     # may hold a link's key: this user only
+        os.chmod(tmp, 0o600)                     # a leftover temp file from before keeps its old mode otherwise
     os.replace(tmp, path)
 
 
