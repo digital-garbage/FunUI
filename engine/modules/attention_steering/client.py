@@ -66,7 +66,7 @@ def choose(rows):
         estimates = [(win + 1) / (n + 2) for win, n in zip(wins, counts)]
         # One failing aspect should not disappear behind three positive votes.
         balanced = .5 * min(estimates) + .5 * sum(estimates) / len(estimates)
-        return balanced + .35 * math.sqrt(math.log1p(len(history)) / (1 + exact))
+        return balanced + 1.0 * math.sqrt(math.log1p(len(history)) / (1 + exact))
 
     return max(TRIALS, key=score)
 
