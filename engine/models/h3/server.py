@@ -784,7 +784,7 @@ def card_devices(ctx, wanted="auto") -> list:
 
 # Attention hooks whose code was read for several cards: each card calls them with its own share of the heads (info["head_offset"]) over the
 # whole sequence, so a hook may not assume all heads, and a tensor it keeps must be kept per device. Any other attention hook keeps the step on one card.
-CARD_SAFE_ATTENTION = (".sla.", ".prompt_markup.", ".block_map.", ".attention_bandit.", ".attention_temperature.")
+CARD_SAFE_ATTENTION = (".attention_steering.", ".sla.", ".prompt_markup.", ".block_map.", ".attention_bandit.", ".attention_temperature.")
 
 
 def cards_unsafe_attention(hooks) -> str:

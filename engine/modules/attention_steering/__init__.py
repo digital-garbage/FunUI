@@ -1,0 +1,21 @@
+"""Adjust prompt and previous-frame attention together on H3's final prediction."""
+
+CONTRACT = 2
+ID = "attention_steering"
+TITLE = "Attention steering"
+SIDE = "both"
+STATION = "sample"
+MOUNT = "generation.sampling"
+CATEGORY = "sampling"
+STATUS = "experimental"
+REQUIRES = ["video_stream", "audio_stream", "flow_shift"]
+HOOKS = ["attention", "step_after"]
+SWITCH = "enabled"
+
+# A small starting bias. The client learns both signed amounts from rated trials.
+START = (0.03, 0.03)
+SETTINGS = {
+    "enabled": {"type": "bool", "default": False, "label": "Attention steering",
+                "hint": "Learns prompt and previous-frame focus from your scene ratings for this model. "
+                        "Starts gently and tries different settings as you rate clips. Experimental."},
+}

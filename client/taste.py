@@ -157,9 +157,23 @@ def kind_path(key, kind):
 
 def clear_kind(key, kind):
     """Forget every rated row and the waiting captures of one kind."""
-    kind_path(key, kind).unlink(missing_ok=True)
-    for path in [_pending_path(key, kind), *_dir(key).glob(f"{kind}.*.pending.npz")]:
+    with _LOCK:
+        path = kind_path(key, kind)
         path.unlink(missing_ok=True)
+        _loaded.pop(path, None)
+        for path in [_pending_path(key, kind), *_dir(key).glob(f"{kind}.*.pending.npz")]:
+            path.unlink(missing_ok=True)
+        state = _read_latest()
+        runs = state.get("runs", {})
+        for pid, entry in list(runs.items()):
+            if kind in entry.get(key, []):
+                entry[key].remove(kind)
+                if not entry[key]:
+                    del entry[key]
+                if not entry:
+                    del runs[pid]
+        if state:
+            _latest_path().write_text(json.dumps(state))
 
 
 def _latest_path():
@@ -577,6 +591,7 @@ class Handle:
 
 # What each kind of learning is for, for the Files panel. Kinds are written by modules; an unknown kind shows its name.
 KIND_INFO = {
+    "attention_steering": ("Attention steering", "Prompt and previous-frame focus tried on rated clips"),
     "attention_bandit": ("Attention explorer", "Which attention changes per depth group were liked or disliked"),
     "output_guidance": ("Taste guidance", "What the finished clips of liked and disliked runs looked like"),
     "trajectory_guidance": ("Early taste guidance", "What each quarter of liked and disliked runs looked like"),

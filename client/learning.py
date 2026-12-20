@@ -130,7 +130,11 @@ def prepare(manifest: dict, titles: Optional[Dict[str, str]] = None) -> tuple:
         if part is None or not hasattr(part, "prepare"):
             continue
         title = titles.get(module_id, module_id)
-        run = PrepareRun(module_id, dict((out.get("settings") or {}).get(module_id) or {}), handle,
+        # An opt-in learner may own a model-specific store. Never grant this
+        # handle to unrelated modules that require an explicit Taste key.
+        automatic = getattr(part, "automatic_key", None)
+        local = taste.Handle(automatic(out)) if automatic else handle
+        run = PrepareRun(module_id, dict((out.get("settings") or {}).get(module_id) or {}), local,
                          known_cond(pending["prompt"]))
         try:
             got, capture = part.prepare(run)
@@ -141,7 +145,9 @@ def prepare(manifest: dict, titles: Optional[Dict[str, str]] = None) -> tuple:
             continue
         notes.extend(f"{title}: {n}" for n in run.notes)
         learned[module_id] = got
-        if handle is not None and getattr(part, "KIND", None):
+        if local is not None and getattr(part, "KIND", None):
+            if automatic:
+                pending.setdefault("module_keys", {})[module_id] = local.key
             pending["kinds"][module_id] = (part.KIND, dict(capture or {}), {"keep": getattr(part, "KEEP", taste.MAX_ROWS), "mixed": bool(getattr(part, "MIXED", False)), "only": getattr(part, "ONLY", None)})
     if learned:
         out["learned"] = learned
@@ -167,9 +173,10 @@ def finish(job_id: str, pending: Optional[dict], job: dict) -> None:
                     part.received(job_id, {n: decode_array(e) for n, e in entries.items()})        # a module that keeps its result apart from the ratings
                 except (KeyError, ValueError, TypeError, OSError) as exc:
                     log.warning("result of %s unreadable: %s", module_id, exc)
-        if not pending.get("key"):
-            return
-        for module_id, (kind, rows, how) in pending["kinds"].items():
+        for module_id, (kind, rows, how) in pending.get("kinds", {}).items():
+            key = pending.get("module_keys", {}).get(module_id) or pending.get("key")
+            if not key:
+                continue
             rows = dict(rows)
             for name, entry in ((job.get("captures") or {}).get(module_id) or {}).items():
                 try:
@@ -178,4 +185,4 @@ def finish(job_id: str, pending: Optional[dict], job: dict) -> None:
                     log.warning("capture %s of %s unreadable: %s", name, module_id, exc)
             if not rows:
                 continue                                    # a module that recorded nothing this run leaves nothing to rate
-            taste.capture(pending["key"], kind, rows, prompt_id=job_id, **how)
+            taste.capture(key, kind, rows, prompt_id=job_id, **how)

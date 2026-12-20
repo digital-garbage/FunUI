@@ -88,8 +88,28 @@ export default {
       const unread = marked().length && !rows.some(Boolean) && (unreadable || marked().every(({ slot }) => slot.node in specs)) ? [c.hint.default({ text: "Steps, sampler and scheduler could not be read from the pipeline: change them in Settings ▸ Models & Pipeline." })] : [];
       // Steps, sampler, scheduler and seed stay pinned on top; each sampling module is one folded line saying whether it is on.
       const on = (m) => (values[m.id] || {}).enabled === true;
+      const moduleRows = (m) => {
+        const controls = Object.entries(m.settings).filter(([, spec]) => whenSatisfied(values, m.id, spec.when))
+          .map(([name, spec]) => settingRow(m.id, name, spec, values, change));
+        if (m.id === "attention_steering") {
+          const model = (ps.slots() || []).find((s) => s.id === "model")?.inputs?.denoiser;
+          const key = m.ratingKeys?.[model];
+          controls.push(c.button.sm({ icon: "trash", label: "Delete stored ratings", tone: "danger",
+            disabled: !key, title: key ? "Clear attention learning for this model" : "Select a model first",
+            onClick: async () => {
+              if (!key || !(await c.modal.dialogue({ title: "Delete stored ratings?",
+                message: `Forget Attention steering ratings and pending examples for “${model}” across all projects on this computer? Scene ratings and other models stay unchanged. This cannot be undone.`,
+                tone: "danger", confirmLabel: "Delete" }).result)) return;
+              try {
+                await app.api.clearTasteKind(key, m.id);
+                c.toast.info({ text: "Attention steering will start fresh for this model." });
+              } catch (err) { c.toast.warn({ text: err.message }); }
+            } }));
+        }
+        return controls;
+      };
       const group = (m) => c.inset.fold({ label: m.title || m.id, summary: on(m) ? "on" : "off", on: on(m), open: Boolean(memory.get(m.id) ?? folds[m.id]), onToggle: (o) => { folds[m.id] = o; memory.set(m.id, o); },
-        rows: Object.entries(m.settings).filter(([, spec]) => whenSatisfied(values, m.id, spec.when)).map(([name, spec]) => settingRow(m.id, name, spec, values, change)) });
+        rows: moduleRows(m) });
       const pinned = rows.filter(Boolean);
       body.set([...unread, pinned.length ? c.inset.group({ rows: pinned }) : null,
         mods.length ? c.label.section({ text: "Features" }) : null, ...mods.map(group)].filter(Boolean));

@@ -104,6 +104,10 @@ def ui_manifest(caps: dict, local=()) -> dict:
                     "after": [], "before": [], "stage": "", "category": public.get("category", ""), "family": public.get("family", ""), "status": public.get("status", "experimental"),
                     "learns": _learns(module_id),
                     "nodes": [NODE_NAMES.get(module_id, MODULE + module_id)] if station else []})
+        if module_id == "attention_steering":
+            from engine.modules.attention_steering.client import key_for
+            out[-1]["ratingKeys"] = {f["name"]: key_for(f["sha256"]) for f in _model_files("denoiser", caps)
+                                     if f.get("name") and f.get("sha256")}
         if h3 and decl and decl.joins_jobs and not _usable(decl, h3):
             out[-1]["unavailable_for"] = ["h3"]
         if decl is not None and decl.joins_jobs and decl.settings:          # a station module (SLA, Compile) is switched and found like any other: its settings live on its station

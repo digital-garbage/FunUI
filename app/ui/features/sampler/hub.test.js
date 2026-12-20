@@ -205,3 +205,33 @@ test("Randomize puts a new random seed into the seed input and stops the fresh s
   await new Promise((r) => setTimeout(r, 5));
   assert.equal(saved[saved.length - 1], 7);
 });
+
+test("Attention steering offers a single switch and confirms a model-specific reset", async () => {
+  const cleared = [], saved = [];
+  const m = { id: "attention_steering", title: "Attention steering", category: "sampling", ratingKeys: { "test.safetensors": "model-key" },
+    settings: { enabled: { type: "bool", default: false, label: "Attention steering" } } };
+  const ps = { slots: () => [{ id: "model", inputs: { denoiser: "test.safetensors" } }], activeModules: () => [m],
+    usefulness: () => () => true, currentValues: () => ({}), loading: () => false, loadError: () => null,
+    subscribe: () => () => {}, ensureLoaded: async () => {}, setModuleValue: async (...args) => saved.push(args) };
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dispose = hub.setup({ host, app: { pipeline: ps, api: { clearTasteKind: async (...args) => cleared.push(args) }, on: () => () => {}, actions: null } });
+  const wait = () => new Promise((r) => setTimeout(r, 10));
+  const button = (name) => [...document.querySelectorAll("button")].findLast((el) => el.textContent.trim() === name);
+  await wait();
+  host.querySelector("button").click();
+  await wait();
+  const section = button("Delete stored ratings").closest("details");
+  section.open = true;
+  section.querySelector("input[type=checkbox], [role=switch]").click();
+  await wait();
+  assert.deepEqual(saved, [["attention_steering", "enabled", true]]);
+  button("Delete stored ratings").click();
+  await wait();
+  assert.match(document.body.textContent, /test\.safetensors/);
+  assert.equal(cleared.length, 0);
+  button("Delete").click();
+  await wait();
+  assert.deepEqual(cleared, [["model-key", "attention_steering"]]);
+  dispose();
+});
