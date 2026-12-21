@@ -114,10 +114,11 @@ def sample(run):
     blocks = []
     seen, steps = set(), set()
     reported = False
+    failed = None
     samples = {}
     grids, motion = {}, {}
 
-    def attention(call, q, k, v, info):
+    def edit(q, k, v, info):
         nonlocal joint, prompt, temporal, targets, recalled
         bi = info.get("block_index", -1)
         if not state.probing and state.steps > 0 and isinstance(bi, int):
@@ -170,18 +171,29 @@ def sample(run):
                         # The direction belongs to this block's own values, so it is applied only here.
                         v = correction.suppress(v, spans["video"], layout.signature[1:4], plan, observed_correction)
                 if gain:
-                    q = steer(q, k, layout, p, t, stats)
+                    # Only the first chunk of a streamed clip is reported, so later ones count nothing.
+                    q = steer(q, k, layout, p, t, None if reported else stats)
                     blocks.extend([(bi-10, phase)] * (len(stats["rows"])-len(blocks)))
                 if boost and text:
                     # After steering, so the boost is checked against the queries the model uses.
                     k, count = correction.reinforce(q, k, text, spans["video"], marked)
-                    if count is not None:
+                    if count is not None and not reported:
                         raised_rows.append(count)
+        return q, k, v
+
+    def attention(call, q, k, v, info):
+        nonlocal failed
+        if failed is None:
+            try:
+                q, k, v = edit(q, k, v, info)
+            except Exception as exc:                 # noqa: BLE001 -- the clip is worth more than the steering
+                failed = f"{type(exc).__name__}: {str(exc)[:200]}"
+                run.note(f"Steering stopped, the rest of this clip runs without it and it is not learned from ({failed})")
         return call(q, k, v, info)
 
     def report(i, x, denoised):
         nonlocal reported
-        if reported or i != state.steps - 1:
+        if reported or failed is not None or i != state.steps - 1:
             return
         reported = True
         raised = sum(int(torch.stack([c for c in raised_rows if c.device == device]).sum())
@@ -210,7 +222,7 @@ def sample(run):
                     observed_gains[block] = gains[block]
                     applied_phases.add(phase)
         active = changed or raised or suppressed
-        status = "applied" if active else "skipped"
+        status = "applied" if changed else "changed only the marked words or region" if active else "skipped"
         observed = sum(x is not None for x in samples.values())
         if changed and observed == 3:
             paths = torch.cat([samples[i].cpu() for i in sorted(samples)], dim=1)
@@ -257,7 +269,8 @@ def sample(run):
                 run.capture(name, tensor)
             context.match(run)
             context.visual(run, state, denoised)
-            run.capture("blocks_v1", torch.tensor(observed_gains, device="cpu"))
+            # Without a changed row no block setting was tried, not even a zero one.
+            run.capture("blocks_v1", torch.tensor(observed_gains if changed else [-1.] * 36, device="cpu"))
             run.capture("joint_v1", torch.tensor(joint, dtype=torch.long, device="cpu"))
             # The clip is kept for its marks. Zero amounts tell the learner that only the marked words or region ran.
             run.capture("focus", torch.tensor([prompt, temporal] if changed else [0., 0.], device="cpu"))
