@@ -10,11 +10,34 @@ export function cellAt(video, x, y) {
   return col >= 0 && col < 4 && row >= 0 && row < 4 ? row * 4 + col : null;
 }
 
-export function mark(scene, target, reason) {
+export async function highlightText(scene, app) {
+  if (typeof scene.render.expandedText === "string") return { text: scene.render.expandedText };
+  const typed = scene.render.text ?? scene.root.text ?? "";
+  const { anchorOf } = await import("../../shell/scenes.js");
+  const { shotNumbers, splitTimed } = await import("../generate/inputs.js");
+  const project = app.project.project;
+  try {
+    const prefix = (app.promptPrefix || []).flatMap((fn) => fn(scene.root, project));
+    const result = await app.api.expandPrompt({
+      text: splitTimed(typed).text,
+      anchor: [...prefix, anchorOf(scene.root, project)].filter((x) => x && String(x).trim()).join(" "),
+      postfix: project.postfix, postfix_enabled: project.postfix_enabled,
+      variables: project.variables, shot_numbers: shotNumbers(project),
+    });
+    if (typeof result?.text === "string") {
+      return { text: result.text, note: "Rebuilt with current settings. Random choices may differ from this take." };
+    }
+  } catch { /* Original text remains selectable if expansion is unavailable. */ }
+  return { text: typed, note: "Expansion unavailable. Showing the original wording." };
+}
+
+export async function mark(scene, target, reason, app) {
   const children = [];
   const draft = { ...target };
   if (reason !== "extra") {
-    const box = c.textarea.md({ label: "Missing words", rows: 4, value: scene.render.text ?? scene.root.text ?? "" });
+    const { text, note } = await highlightText(scene, app);
+    if (note) children.push(c.hint.default({ text: note }));
+    const box = c.textarea.md({ label: "Missing words", rows: 6, value: text });
     box.node.readOnly = true;
     box.node.addEventListener("select", () => {
       draft.words = box.value.slice(box.node.selectionStart, box.node.selectionEnd).slice(0, 4096);

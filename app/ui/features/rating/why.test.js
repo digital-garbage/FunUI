@@ -57,7 +57,7 @@ test("the detailed form saves multiple issues on one clip and reopens them", asy
   try {
     const { default: rating } = await import("./index.js");
     const project = { scenes: [{ id: "a", text: "test", source: { type: "t2v" } }],
-      scene_renders: { a: { media: { filename: "video.mp4" }, promptId: "p1" } } };
+      scene_renders: { a: { media: { filename: "video.mp4" }, promptId: "p1", expandedText: "blue kite" } } };
     const sent = [], camera = [];
     const app = { project: { project, edit: (fn) => fn(project), pref: (_, d) => d }, selection: { focus: "a" },
       pipeline: { slots: () => [], activeModules: () => [{ id: "learner", learns: true, settings: {} }], useful: () => true, currentValues: () => ({}) },
@@ -89,11 +89,12 @@ test("the detailed form saves multiple issues on one clip and reopens them", asy
     adherence.dispatchEvent(new window.Event("change"));
     await click("Mark details");
     const box = document.querySelector('textarea[aria-label="Missing words"]');
+    assert.equal(box.value, "blue kite");
     box.setSelectionRange(0, 4);
     box.dispatchEvent(new window.Event("select"));
     await click("Use marks");
     await click("Save rating");
-    assert.deepEqual(sent[1][4], { words: "test" });
+    assert.deepEqual(sent[1][4], { words: "blue" });
     assert.equal(sent[1][3].adherence, "both");
     assert.equal(camera[1].length, 4);
     await click("Rate scene");

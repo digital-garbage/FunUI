@@ -21,10 +21,10 @@ export function notTaught(r, ps) {
 /** The project's scenes as menu entries, numbered as the timeline numbers them. */
 export const sceneItems = (open) => (open ? open.scenes : []).map((s, i) => ({ id: s.id, label: `Scene ${i + 1}`, hint: (s.text || "").slice(0, 24) }));
 
-function detailedForm(previous, scene, target) {
+function detailedForm(previous, scene, target, app) {
   const locate = c.button.sm({ label: "Mark details…", onClick: async () => {
     const { mark } = await import("./mark.js");
-    mark(scene, target, faults.adherence);
+    await mark(scene, target, faults.adherence, app);
   } });
   const faults = faultsOf(previous) || {};
   const rows = Object.entries(ASPECTS).map(([axis, { label, issues }]) =>
@@ -123,7 +123,7 @@ export default {
           ];
           let pick = await c.modal.choice({ title: "How did it turn out?", items }).result;
           const marks = {};
-          if (pick === "details") pick = await detailedForm(t.root.rating, t, marks);
+          if (pick === "details") pick = await detailedForm(t.root.rating, t, marks, app);
           const current = target();
           if (pick && current?.render.promptId === t.render.promptId && current?.root.id === t.root.id) {
             await rate(pick, Object.keys(marks).length ? marks : undefined);

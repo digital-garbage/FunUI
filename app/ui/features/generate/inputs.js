@@ -245,5 +245,7 @@ export async function buildInputs({ project, scene, slots, expand, nodeInfo, fra
     const typed = tree && tree.streaming ? withScene(typeof tree.streaming.timed === "string" ? tree.streaming.timed : "") : "";
     if (typed.trim()) put(slot, "settings", JSON.stringify({ ...tree, streaming: { ...tree.streaming, timed: await expandTimed(typed) } }));
   }
-  return { inputs: raw, unwired: unwired + (ignored && !source ? 1 : 0), unusedPicture: ignored && source ? scene.source_image : null, left, noPrompt: !prompt, notes, placed };
+  // Keep the actual draw after expansion and input hooks. Re-expanding later can roll different choices.
+  const expandedText = prompt ? raw[prompt.slot.id]?.[prompt.role.input] : undefined;
+  return { inputs: raw, expandedText, unwired: unwired + (ignored && !source ? 1 : 0), unusedPicture: ignored && source ? scene.source_image : null, left, noPrompt: !prompt, notes, placed };
 }
