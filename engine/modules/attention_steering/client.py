@@ -140,13 +140,24 @@ def prepare(run):
     rows = run.taste.rows(KIND)
     from client.rating_context import matching
     local = matching(rows, run.prompt, run.cond)
+    from .adherence import corrections
+    correction = corrections(local)
+    counts = len(rows), len(local)
+
+    def other_feedback(row):
+        return set(row.get("faults") or {}) != {"adherence"}
+
+    local = [r for r in local if other_feedback(r)]
+    rows = [r for r in rows if other_feedback(r)]
     prompt, temporal = choose(local or rows, run.cond, matched=bool(local))
     gains = preferences.blocks(local or rows)
     (prompt, temporal), phases, predictive, pairs = policy.select(
         local, (prompt, temporal), gains or [1.]*36, feedback)
     run.note(f"Preference predictor {'active' if predictive else 'inactive'}, matched contrasts {pairs}")
-    run.note(f"{len(rows)} model ratings, {len(local)} matching, prompt {prompt:+.4f}, previous frame {temporal:+.4f}")
+    run.note(f"{counts[0]} model ratings, {counts[1]} matching, prompt {prompt:+.4f}, previous frame {temporal:+.4f}")
     plan = {"prompt": prompt, "temporal": temporal}
+    if correction:
+        plan["correction"] = correction
     for name, value in (("gains", gains), ("phases", phases if phases != PHASES[0] else None),
                         ("recipes", preferences.recipes(local, (prompt, temporal))), ("directions", preferences.semantics(local))):
         if value:
@@ -168,7 +179,7 @@ def predict_unrated(capture, history):
     if current is None:
         return {}
     examples = [(x[0], feedback(row)) for row in history
-                if row["reward"] and (x := paths(row["rows"])) is not None]
+                if set(row.get("faults") or {}) != {"adherence"} and row["reward"] and (x := paths(row["rows"])) is not None]
     if len(examples) < 12:
         return {}
     x, y = map(np.asarray, zip(*examples))

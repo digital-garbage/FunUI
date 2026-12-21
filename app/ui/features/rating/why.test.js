@@ -72,7 +72,7 @@ test("the detailed form saves multiple issues on one clip and reopens them", asy
     await click("Rate scene");
     await click("Rate by aspect");
     const fields = [...document.querySelectorAll("select")];
-    assert.equal(fields.length, 4);
+    assert.equal(fields.length, 5);
     for (const [i, code] of [[0, "wrong"], [2, "artifacts"]]) {
       fields[i].value = code;
       fields[i].dispatchEvent(new window.Event("change"));
@@ -83,8 +83,22 @@ test("the detailed form saves multiple issues on one clip and reopens them", asy
     assert.equal(project.scenes[0].rating, "Disliked: Wrong motion, Visual artifacts");
     await click("Rate scene");
     await click("Rate by aspect");
-    assert.deepEqual([...document.querySelectorAll("select")].map((el) => el.value), ["wrong", "good", "artifacts", "good"]);
+    assert.deepEqual([...document.querySelectorAll("select")].map((el) => el.value), ["wrong", "good", "artifacts", "good", "good"]);
+    const adherence = document.querySelectorAll("select")[3];
+    adherence.value = "both";
+    adherence.dispatchEvent(new window.Event("change"));
+    await click("Mark details");
+    const box = document.querySelector('textarea[aria-label="Missing words"]');
+    box.setSelectionRange(0, 4);
+    box.dispatchEvent(new window.Event("select"));
+    await click("Use marks");
+    await click("Save rating");
+    assert.deepEqual(sent[1][4], { words: "test" });
+    assert.equal(sent[1][3].adherence, "both");
+    assert.equal(camera[1].length, 4);
+    await click("Rate scene");
+    await click("Rate by aspect");
     await click("Cancel");
-    assert.equal(sent.length, 1);
+    assert.equal(sent.length, 2);
   } finally { teardownDom(); }
 });

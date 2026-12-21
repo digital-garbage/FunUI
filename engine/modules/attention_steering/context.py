@@ -87,7 +87,7 @@ def match(run):
     config["learned"] = {k: v for k, v in (manifest.get("learned") or {}).items()
                          if k not in ("attention_steering", "shot_camera")}
     payload = [config, values.get("spoken"), values.get("camera_key"), values.get("layout_key"),
-               (run.learned or {}).get("directions")]
+               (run.learned or {}).get("directions"), (run.learned or {}).get("correction")]
     try:
         raw = json.dumps(payload, sort_keys=True, allow_nan=False).encode()
     except (TypeError, ValueError):

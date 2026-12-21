@@ -34,3 +34,12 @@ test("all aspect reasons and mixed verdicts round-trip without losing the other 
   const mixed = { motion: "little", quality: "blurry", variability: "inconsistent" };
   assert.deepEqual(tasteOf(detailedRating(mixed)).faults, mixed);
 });
+
+test("region selection accounts for letterboxing", async () => {
+  const { cellAt } = await import("./mark.js");
+  const video = { videoWidth: 200, videoHeight: 100,
+    getBoundingClientRect: () => ({ width: 200, height: 200, top: 10, left: 10 }) };
+  assert.equal(cellAt(video, 30, 25), null);
+  assert.equal(cellAt(video, 30, 65), 0);
+  assert.equal(cellAt(video, 190, 155), 15);
+});

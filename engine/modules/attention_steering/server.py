@@ -5,7 +5,7 @@ import torch
 
 from . import PHASES, MAX_RANGE, START, logit_limit, trajectory
 from .observe import compare
-from . import context
+from . import context, correction
 
 
 def steer(q, k, layout, prompt, temporal, stats=None):
@@ -92,6 +92,11 @@ def sample(run):
     if phases not in PHASES:
         raise ValueError("Invalid steering schedule")
     applied_phases = set()
+    plan = learned.get("correction") or {}
+    targets_k = set(plan.get("words", []))
+    values = getattr(run, "values", None) or {}
+    words = correction.spans(values, targets_k)
+    observed_correction = {}
     edits = context.condition(run, learned.get("directions", {}))
     joint = None
     recalled = False
@@ -121,7 +126,6 @@ def sample(run):
                 original = q
                 layout = info.get("layout")
                 if joint is None:
-                    values = getattr(run, "values", None) or {}
                     joint = (values.get("camera_key", 0), values.get("layout_key", 0))
                     recipe = learned.get("recipes", {}).get("%d/%d" % joint)
                     if recipe and len(recipe) == 2 and all(abs(x) <= MAX_RANGE for x in recipe):
@@ -137,6 +141,14 @@ def sample(run):
                     return call(q, k, v, info)
                 p, t = prompt*gain, temporal*gain
                 q = steer(q, k, layout, p, t, stats)
+                if (bi == 25 and state.step == state.steps//2 and not observed_correction
+                        and q is not original and q.shape == v.shape):
+                    spans = {kind: (a, b) for a, b, kind in layout.segments}
+                    text = spans["text"]
+                    tags = values.get("text_tags")
+                    if tags is not None and text[1]-text[0] == tags.numel():
+                        k = correction.reinforce(q, k, text, spans["video"], words, targets_k, observed_correction)
+                    v = correction.suppress(v, spans["video"], layout.signature[1:4], plan, observed_correction)
                 blocks.extend([(bi-10, phase)] * (len(stats["rows"])-len(blocks)))
                 # One read-only snapshot per phase, even with several evaluations per step.
                 if snapshot and bi == 10 and state.step not in samples and original is not q:
@@ -191,12 +203,15 @@ def sample(run):
                 tracks = 0
         schedule = phases if state.steps >= 3 else PHASES[0]
         maximum = max(gains)*max(schedule)
+        raised = int(observed_correction.pop("raised", 0))
+        suppressed = int(observed_correction.pop("suppressed", 0))
         run.note(f"Steering {status}, {targets}, {changed}/{total} query rows changed ({changed/total:.1%}), "
                  f"{len(steps)}/{state.steps} steps, rejected by conditioning {total-valid}, "
                  f"cap {valid-bounded}, precision {bounded-changed}, path observations {observed}/3, "
                  f"motion samples {tracks}/18, maximum logit limit {logit_limit(prompt*maximum, temporal*maximum):.3f}, "
                  f"blocks changed {sum(g > 0 for g in observed_gains)}, stronger {observed_gains.count(1.5)}, "
-                 f"disabled {observed_gains.count(0.)}, conditioning edits {edits}, joint recall {recalled}, phases {schedule}")
+                 f"disabled {observed_gains.count(0.)}, conditioning edits {edits}, joint recall {recalled}, phases {schedule}, "
+                 f"adherence boosts {raised} head-token pairs, suppression {suppressed} video rows")
         if changed:
             embeds = (getattr(run, "values", None) or {}).get("prompt")
             if torch.is_tensor(embeds) and embeds.ndim >= 2:
@@ -205,6 +220,8 @@ def sample(run):
                     run.capture("cond", pooled)
             if len(applied_phases) == 3:
                 run.capture("phases_v1", torch.tensor(schedule, device="cpu"))
+            for name, tensor in observed_correction.items():
+                run.capture(name, tensor)
             context.match(run)
             context.visual(run, state, denoised)
             run.capture("blocks_v1", torch.tensor(observed_gains, device="cpu"))

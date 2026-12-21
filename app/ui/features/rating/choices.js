@@ -4,8 +4,8 @@ export const FORGET = "-Just forget it-";
 export const RATING_PREFIX = "User rated this enhanced prompt as:";
 export const NOT_RATED = "This prompt was not rated.";
 export const CHOICES = [
-  { value: "10", label: "Liked", hint: "All four aspects were right." },
-  { value: "1", label: "Disliked", hint: "All four aspects were wrong." },
+  { value: "10", label: "Liked", hint: "All aspects were right." },
+  { value: "1", label: "Disliked", hint: "All aspects were wrong." },
 ];
 const LEGACY = [
   { value: "Disliked: bad image", label: "Disliked - bad image", hint: "Composition was fine; the picture itself was ruined." },
@@ -16,6 +16,7 @@ export const ASPECTS = {
   motion: { label: "Motion", issues: { missing: "Missing motion", little: "Not enough motion", wrong: "Wrong motion", excessive: "Too much motion" } },
   composition: { label: "Composition", issues: { framing: "Poor framing", placement: "Wrong subject placement", camera: "Wrong camera angle", wrong: "Bad composition" } },
   quality: { label: "Visual quality", issues: { blurry: "Blurry details", artifacts: "Visual artifacts", flicker: "Flickering", wrong: "Bad image quality" } },
+  adherence: { label: "Prompt adherence", issues: { missing: "Missing requested details", extra: "Unwanted additions", both: "Missing details and unwanted additions" } },
   variability: { label: "Variability", issues: { repetitive: "Too repetitive", inconsistent: "Too much variation" } },
 };
 

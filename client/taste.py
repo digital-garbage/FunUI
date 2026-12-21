@@ -47,6 +47,7 @@ ISSUES = {
     "motion": ("missing", "little", "wrong", "excessive"),
     "composition": ("framing", "placement", "camera", "wrong"),
     "quality": ("blurry", "artifacts", "flicker", "wrong"),
+    "adherence": ("missing", "extra", "both"),
     "variability": ("repetitive", "inconsistent"),
 }
 
@@ -314,7 +315,28 @@ def _restore_pending(key, kind, prompt_id, rows, keep, only=None, mixed=False):
     _prune_aside(key, kind)
 
 
-def rate(prompt_id, rating, axis=None, faults=None):
+def _marks(faults, marks):
+    import hashlib
+    reason = (faults or {}).get("adherence")
+    result = {}
+    if marks is None or not reason:
+        return result
+    if not isinstance(marks, dict):
+        raise ValueError("Invalid target")
+    if reason in ("missing", "both") and marks.get("words"):
+        words = marks["words"]
+        if not isinstance(words, str) or len(words) > 4096:
+            raise ValueError("Invalid selection")
+        result["words"] = list(dict.fromkeys(int.from_bytes(hashlib.blake2b(
+            w.casefold().encode(), digest_size=7).digest(), "big") for w in re.findall(r"[^\W\d_]+", words)))[:16]
+    if reason in ("extra", "both") and "cell" in marks:
+        if type(marks["cell"]) is not int or not 0 <= marks["cell"] < 16:
+            raise ValueError("Invalid region")
+        result["cell"] = marks["cell"]
+    return result
+
+
+def rate(prompt_id, rating, axis=None, faults=None, marks=None):
     """-> {"recorded": [kinds], "updated": [kinds], "why": str|None}.
 
     `rating` None clears: the row is removed, nothing is learned from that clip -- and while its
@@ -332,6 +354,7 @@ def rate(prompt_id, rating, axis=None, faults=None):
         raise ValueError(f"{axis!r} is not a rating axis")
     if axis is not None and rating != "disliked":
         raise ValueError("only a dislike can name what went wrong")
+    targets = _marks(faults, marks)
     out = {"recorded": [], "updated": [], "why": None}
     with _LOCK:
         state = _read_latest()
@@ -359,6 +382,9 @@ def rate(prompt_id, rating, axis=None, faults=None):
                         r["reward"] = REWARD[rating]
                         r.pop("axis", None)
                         r.pop("faults", None)
+                        r.pop("marks", None)
+                        if targets and path.stem == "attention_steering":
+                            r["marks"] = targets
                         if faults:
                             r["faults"] = faults
                         if axis:
@@ -414,6 +440,8 @@ def rate(prompt_id, rating, axis=None, faults=None):
                     row["faults"] = faults
                 if axis:
                     row["axis"] = axis
+                if targets and kind == "attention_steering":
+                    row["marks"] = targets
                 data["rows"].append(row)
                 data["rows"] = data["rows"][-keep:]
                 _write(_dir(key) / f"{kind}.npz", data)
@@ -525,6 +553,15 @@ def _sound_rows(data):
             return False
         if "faults" in row and (not valid_faults(row["faults"]) or row.get("axis") or row["reward"] >= 0):
             return False
+        if "marks" in row:
+            marks = row["marks"]
+            if not isinstance(marks, dict) or not (row.get("faults") or {}).get("adherence"):
+                return False
+            words = marks.get("words", [])
+            if not isinstance(words, list) or len(words) > 16 or any(type(w) is not int or not 0 < w < 2**56 for w in words):
+                return False
+            if "cell" in marks and (type(marks["cell"]) is not int or not 0 <= marks["cell"] < 16):
+                return False
         captured = row.get("rows")
         if not isinstance(captured, dict) or not all(isinstance(v, np.ndarray) and v.dtype.kind in "fiub" for v in captured.values()):
             return False

@@ -21,18 +21,26 @@ export function notTaught(r, ps) {
 /** The project's scenes as menu entries, numbered as the timeline numbers them. */
 export const sceneItems = (open) => (open ? open.scenes : []).map((s, i) => ({ id: s.id, label: `Scene ${i + 1}`, hint: (s.text || "").slice(0, 24) }));
 
-function detailedForm(previous) {
+function detailedForm(previous, scene, target) {
+  const locate = c.button.sm({ label: "Mark details…", onClick: async () => {
+    const { mark } = await import("./mark.js");
+    mark(scene, target, faults.adherence);
+  } });
   const faults = faultsOf(previous) || {};
   const rows = Object.entries(ASPECTS).map(([axis, { label, issues }]) =>
     c.settingsRow.default({ label, control: c.select.md({ label, value: faults[axis] || "good",
       options: [{ value: "good", label: "Good" }, ...Object.entries(issues).map(([value, label]) => ({ value, label }))],
-      onChange: (value) => { faults[axis] = value; } }) }));
+      onChange: (value) => {
+        faults[axis] = value;
+        if (axis === "adherence") locate.node.hidden = value === "good";
+      } }) }));
+  locate.node.hidden = !faults.adherence;
   let finish;
   const result = new Promise((resolve) => { finish = resolve; });
   const win = c.modal.generic({ title: "Rate by aspect", size: "md",
     onClose: (reason) => finish(reason === "save" ? detailedRating(faults) : null),
     subtitle: "Choose what went wrong. Everything left on Good counts as a positive rating.",
-    body: c.inset.group({ rows }), actions: [
+    body: c.region.stack({ gap: "sm", children: [c.inset.group({ rows }), locate] }), actions: [
       c.button.md({ label: "Cancel", tone: "ghost", onClick: () => win.close(null) }),
       c.button.md({ label: "Save rating", tone: "primary", onClick: () => win.close("save") }),
     ] });
@@ -53,7 +61,7 @@ export default {
       const render = root && (open.scene_renders || {})[root.id];
       return render && render.media ? { root, render, no: open.scenes.indexOf(sc) + 1 } : null;
     };
-    const rate = async (value) => {
+    const rate = async (value, marks) => {
       const t = target();
       if (!t) return;
       // What was rated and when: the prompt that made the render (the scene's text, for a render that did not keep it); when, for a run of dislikes.
@@ -62,7 +70,7 @@ export default {
       if (!t.render.promptId || taste === null) return;      // no run to pair it with, or a word that teaches nothing: it stays a label
       const body = taste === "clear" ? { rating: null, axis: null } : taste;
       try {
-        const r = await app.api.rateTaste(t.render.promptId, body.rating, body.axis, body.faults);
+        const r = await app.api.rateTaste(t.render.promptId, body.rating, body.axis, body.faults, ...(marks ? [marks] : []));
         const text = notTaught(r, app.pipeline);
         if (text) c.toast.warn({ text });
       } catch (err) { c.toast.warn({ text: "Rating saved to the scene, but learning failed. " + err.message }); }
@@ -110,14 +118,15 @@ export default {
         onClick: async () => {
           const items = [
             ...CHOICES.map((o) => ({ id: o.value, label: o.label, hint: o.hint })),
-            { id: "details", label: "Rate by aspect", hint: "Motion, composition, visual quality and variability" },
+            { id: "details", label: "Rate by aspect", hint: "Motion, composition, visual quality, prompt adherence and variability" },
             { id: FORGET, label: "Forget my rating", hint: "Clear this clip’s feedback." },
           ];
           let pick = await c.modal.choice({ title: "How did it turn out?", items }).result;
-          if (pick === "details") pick = await detailedForm(t.root.rating);
+          const marks = {};
+          if (pick === "details") pick = await detailedForm(t.root.rating, t, marks);
           const current = target();
           if (pick && current?.render.promptId === t.render.promptId && current?.root.id === t.root.id) {
-            await rate(pick);
+            await rate(pick, Object.keys(marks).length ? marks : undefined);
             askWhy(pick);
           }
         } });
