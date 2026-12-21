@@ -73,6 +73,16 @@ export default {
         const r = await app.api.rateTaste(t.render.promptId, body.rating, body.axis, body.faults, ...(marks ? [marks] : []));
         const text = notTaught(r, app.pipeline);
         if (text) c.toast.warn({ text });
+        else if (body.faults?.adherence) {
+          const saved = r?.saved_marks;
+          if (saved?.words || saved?.region) {
+            const parts = [saved.words && (saved.words === 1 ? "1 word" : saved.words + " words"),
+              saved.region && "1 region"].filter(Boolean);
+            c.toast.good({ text: "Attention steering saved " + parts.join(" and ") + "." });
+          } else if (marks?.words || marks?.cell != null) {
+            c.toast.warn({ text: "The scene was rated, but attention steering did not confirm saving the marks." });
+          } else if (marks?.clear && saved) c.toast.info({ text: "Steering marks cleared." });
+        }
       } catch (err) { c.toast.warn({ text: "Rating saved to the scene, but learning failed. " + err.message }); }
       try {
         if (app.api.rateShotCamera) {

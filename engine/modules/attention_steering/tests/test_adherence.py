@@ -76,3 +76,42 @@ def test_ambiguous_and_vision_tokens_skipped():
     values = dict(spoken="kite kite lake", text_tags=torch.tensor([1, 1, 0]),
                   prompt_offsets=lambda: (0, [(0, 4), (4, 9), (9, 14)]))
     assert not correction.spans(values, set())
+
+
+def test_marked_words_reach_next_plan_after_reload_and_rerating(tmp_path, monkeypatch):
+    import asyncio
+    import json
+    from aiohttp import web
+    from client import rating_context, taste_routes
+    from engine.modules.attention_steering import client
+
+    monkeypatch.setattr(taste, "ROOT", tmp_path)
+    text = "Blue kite"
+    taste.capture("test", ID, {"focus": [.03, .03], "terms_v1": rating_context.signature(text)}, prompt_id="one")
+    table = web.RouteTableDef()
+    taste_routes.register(table, "")
+    handler = next(route.handler for route in table if route.path.endswith("/rate"))
+
+    def save(reason, marks=None):
+        async def body():
+            return dict(prompt_id="one", rating="disliked", faults={"adherence": reason}, marks=marks)
+        response = asyncio.run(handler(SimpleNamespace(json=body)))
+        assert response.status == 200
+        taste._loaded.pop(taste.kind_path("test", ID), None)
+        return json.loads(response.text)["saved_marks"]
+
+    def plan():
+        store = SimpleNamespace(rows=lambda kind: taste.load("test", kind)["rows"])
+        return client.prepare(SimpleNamespace(taste=store, prompt=text, cond=None, note=lambda _: None))[0]
+
+    assert save("both", {"words": "kite", "cell": 0}) == {"words": 1, "region": True}
+    assert save("both") == {"words": 1, "region": True}
+    assert save("missing") == {"words": 1, "region": False}
+    learned = plan()
+    assert not learned.get("directions")
+    targets = learned["correction"]["words"]
+    spans = correction.spans(dict(spoken=text, text_tags=torch.ones(2),
+                                  prompt_offsets=lambda: (0, [(0, 4), (4, 9)])), targets)
+    assert [idx for key, idx in spans if key in targets] == [[1]]
+    assert save("missing", {"clear": True}) == {"words": 0, "region": False}
+    assert "correction" not in plan()

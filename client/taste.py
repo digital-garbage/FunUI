@@ -356,6 +356,22 @@ def rate(prompt_id, rating, axis=None, faults=None, marks=None):
         raise ValueError("only a dislike can name what went wrong")
     targets = _marks(faults, marks)
     out = {"recorded": [], "updated": [], "why": None}
+
+    def save_targets(row):
+        previous = row.pop("marks", {})
+        reason = (faults or {}).get("adherence")
+        if not reason:
+            return
+        saved = {} if (marks or {}).get("clear") else dict(previous)
+        saved.update(targets)
+        if reason == "extra":
+            saved.pop("words", None)
+        if reason == "missing":
+            saved.pop("cell", None)
+        if saved:
+            row["marks"] = saved
+        out["saved_marks"] = {"words": len(saved.get("words", [])), "region": "cell" in saved}
+
     with _LOCK:
         state = _read_latest()
         entry = state.get("runs", {}).get(prompt_id) or {}
@@ -382,9 +398,8 @@ def rate(prompt_id, rating, axis=None, faults=None, marks=None):
                         r["reward"] = REWARD[rating]
                         r.pop("axis", None)
                         r.pop("faults", None)
-                        r.pop("marks", None)
-                        if targets and path.stem == "attention_steering":
-                            r["marks"] = targets
+                        if path.stem == "attention_steering":
+                            save_targets(r)
                         if faults:
                             r["faults"] = faults
                         if axis:
@@ -440,8 +455,8 @@ def rate(prompt_id, rating, axis=None, faults=None, marks=None):
                     row["faults"] = faults
                 if axis:
                     row["axis"] = axis
-                if targets and kind == "attention_steering":
-                    row["marks"] = targets
+                if kind == "attention_steering":
+                    save_targets(row)
                 data["rows"].append(row)
                 data["rows"] = data["rows"][-keep:]
                 _write(_dir(key) / f"{kind}.npz", data)

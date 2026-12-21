@@ -91,7 +91,6 @@ test("the detailed form saves multiple issues on one clip and reopens them", asy
     const box = document.querySelector('textarea[aria-label="Missing words"]');
     assert.equal(box.value, "blue kite");
     box.setSelectionRange(0, 4);
-    box.dispatchEvent(new window.Event("select"));
     await click("Use marks");
     await click("Save rating");
     assert.deepEqual(sent[1][4], { words: "blue" });

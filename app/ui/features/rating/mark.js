@@ -33,6 +33,7 @@ export async function highlightText(scene, app) {
 
 export async function mark(scene, target, reason, app) {
   const children = [];
+  let readSelection = () => {};
   let cleanup = () => {};
   const draft = { ...target };
   if (reason !== "extra") {
@@ -40,9 +41,13 @@ export async function mark(scene, target, reason, app) {
     if (note) children.push(c.hint.default({ text: note }));
     const box = c.textarea.md({ label: "Missing words", rows: 6, value: text });
     box.node.readOnly = true;
-    box.node.addEventListener("select", () => {
-      draft.words = box.value.slice(box.node.selectionStart, box.node.selectionEnd).slice(0, 4096);
-    });
+    const remember = () => {
+      const selected = box.value.slice(box.node.selectionStart, box.node.selectionEnd).trim();
+      if (selected) draft.words = selected.slice(0, 4096);
+    };
+    box.node.addEventListener("select", remember);
+    box.node.addEventListener("blur", remember);
+    readSelection = remember;
     children.push(c.hint.default({ text: "Highlight the missing words. Up to 16 words can be marked." }), box);
   }
   if (reason !== "missing") {
@@ -115,7 +120,7 @@ export async function mark(scene, target, reason, app) {
   const win = c.modal.generic({ title: "Mark details", onClose: () => cleanup(), size: "md", body: c.region.stack({ gap: "sm", children }),
     actions: [
       c.button.sm({ label: "Cancel", onClick: () => win.close(null) }),
-      c.button.sm({ label: "Clear marks", onClick: () => { delete target.words; delete target.cell; win.close(null); } }),
-      c.button.sm({ label: "Use marks", tone: "primary", onClick: () => { Object.assign(target, draft); win.close(null); } }),
+      c.button.sm({ label: "Clear marks", onClick: () => { delete target.words; delete target.cell; target.clear = true; win.close(null); } }),
+      c.button.sm({ label: "Use marks", tone: "primary", onClick: () => { readSelection(); Object.assign(target, draft); win.close(null); } }),
     ] });
 }
