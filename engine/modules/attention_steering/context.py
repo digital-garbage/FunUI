@@ -1,9 +1,10 @@
 """Small observations from the normal H3 forward pass."""
 import base64
 import hashlib
-import re
 
 import torch
+
+from . import vocabulary
 
 
 def condition(run, directions):
@@ -15,40 +16,56 @@ def condition(run, directions):
     if not placed:
         return 0
     base, offsets = placed
-    text = values["spoken"]
-    words = {}
-    for match in re.finditer(r"[^\W\d_]{3,}", text):
-        word = match[0].casefold()
-        if word in {"shot", "the", "and", "from", "with", "into", "that", "this", "for"}:
-            continue
-        key = int.from_bytes(hashlib.blake2b(word.encode(), digest_size=7).digest(), "big")
-        words[key] = None if key in words else match.end()
     indices = {end: base+i for i, (_, end) in enumerate(offsets)}
-    selected = [(key, indices[end]) for key, end in words.items() if end in indices][:4]
-    if not selected or not (tags[[i for _, i in selected]] == 1).all():
+    flags = tags.cpu().tolist()
+    eligible = {key: indices[end] for key, end in vocabulary.unique(values["spoken"]).items()
+                if end in indices and flags[indices[end]] == 1}
+    if not eligible:
         return 0
-    ids = torch.zeros(4, dtype=torch.long, device="cpu")
-    vectors = torch.full((4, x.shape[-1]), 128, dtype=torch.uint8, device=x.device)
+    # Keep every approved target, then cover the whole prompt including its tail.
+    allowed = {str(key) for key in eligible}
+    keys = [int(key) for key in directions if key in allowed][:vocabulary.EDITS]
+    rest = [key for key in eligible if key not in keys]
+    room = vocabulary.CAPTURE-len(keys)
+    if len(rest) > room:
+        # Keep the endpoints. Rotate within each interior interval without
+        # consuming generation RNG or changing a same-seed comparison.
+        seed = (values.get("sampling_manifest") or {}).get("seed", 0)
+        phase = int.from_bytes(hashlib.blake2b(str(seed).encode(), digest_size=4).digest(), "big")
+        middle = []
+        for j in range(room-2):
+            start = 1 + j*(len(rest)-2)//(room-2)
+            end = 1 + (j+1)*(len(rest)-2)//(room-2)
+            middle.append(rest[start + phase % (end-start)])
+        rest = [rest[0], *middle, rest[-1]]
+    selected = keys + rest
+    values["semantic_coverage"] = (len(selected), len(eligible))
+    ids = torch.zeros(vocabulary.CAPTURE, dtype=torch.long, device="cpu")
+    ids[:len(selected)] = torch.tensor(selected, dtype=torch.long, device="cpu")
+    cols = vocabulary.channels(x.shape[-1])
+    vectors = torch.full((vocabulary.CAPTURE, len(cols)), 128, dtype=torch.uint8, device=x.device)
+    batch = x[0, [eligible[key] for key in selected]][:, cols].float()
+    vectors[:len(selected)] = (128 + (127*batch/batch.abs().amax(1, keepdim=True).clamp_min(1e-8)).round()).to(torch.uint8)
     changed = 0
-    for j, (key, i) in enumerate(selected):
-        ids[j] = key
+    for key in keys:
+        i = eligible[key]
         v = x[0, i].float()
-        vectors[j] = (128 + (127*v/v.abs().amax().clamp_min(1e-8)).round()).to(torch.uint8)
-        encoded = directions.get(str(key))
-        if not encoded:
-            continue
-        raw = base64.b64decode(encoded, validate=True)
-        if len(raw) != 2*v.numel():
+        raw = base64.b64decode(directions[str(key)], validate=True)
+        if len(raw) not in (2*len(cols), 2*v.numel()):
             continue
         d = torch.frombuffer(bytearray(raw), dtype=torch.float16).float()
+        if d.numel() != v.numel():
+            full = torch.zeros(v.numel(), dtype=torch.float32, device="cpu")
+            full[cols] = d
+            d = full
         if not torch.isfinite(d).all() or d.norm() < 1e-6:
             continue
         if not changed:
             values["steered_prompt"] = x.clone()
         values["steered_prompt"][0, i] = v + (.015*v.norm()) * (d/d.norm()).to(v.device)
         changed += 1
-    run.capture("words_v1", ids)
-    run.capture("contexts_v1", vectors)
+    run.capture("words_v2", ids)
+    run.capture("contexts_v2", vectors)
     return changed
 
 

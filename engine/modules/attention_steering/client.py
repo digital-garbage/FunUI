@@ -156,10 +156,14 @@ def prepare(run):
     run.note(f"Preference predictor {'active' if predictive else 'inactive'}, matched contrasts {pairs}")
     run.note(f"{counts[0]} model ratings, {counts[1]} matching, prompt {prompt:+.4f}, previous frame {temporal:+.4f}")
     plan = {"prompt": prompt, "temporal": temporal}
+    diagnostics = {}
+    directions = preferences.semantics(local, run.prompt, diagnostics)
+    if local:
+        plan["semantic_stats"] = diagnostics
     if correction:
         plan["correction"] = correction
     for name, value in (("gains", gains), ("phases", phases if phases != PHASES[0] else None),
-                        ("recipes", preferences.recipes(local, (prompt, temporal))), ("directions", preferences.semantics(local))):
+                        ("recipes", preferences.recipes(local, (prompt, temporal))), ("directions", directions)):
         if value:
             plan[name] = value
     return plan, {}

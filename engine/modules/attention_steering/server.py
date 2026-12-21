@@ -205,12 +205,16 @@ def sample(run):
         maximum = max(gains)*max(schedule)
         raised = int(observed_correction.pop("raised", 0))
         suppressed = int(observed_correction.pop("suppressed", 0))
+        captured, eligible = values.get("semantic_coverage", (0, 0))
+        semantic = learned.get("semantic_stats", {})
         run.note(f"Steering {status}, {targets}, {changed}/{total} query rows changed ({changed/total:.1%}), "
                  f"{len(steps)}/{state.steps} steps, rejected by conditioning {total-valid}, "
                  f"cap {valid-bounded}, precision {bounded-changed}, path observations {observed}/3, "
                  f"motion samples {tracks}/18, maximum logit limit {logit_limit(prompt*maximum, temporal*maximum):.3f}, "
                  f"blocks changed {sum(g > 0 for g in observed_gains)}, stronger {observed_gains.count(1.5)}, "
                  f"disabled {observed_gains.count(0.)}, conditioning edits {edits}, joint recall {recalled}, phases {schedule}, "
+                 f"semantic words {captured}/{eligible}, history {semantic.get('history', 0)}, "
+                 f"opposing votes {semantic.get('supported', 0)}, contrast passed {semantic.get('passed', 0)}, "
                  f"adherence boosts {raised} head-token pairs, suppression {suppressed} video rows")
         if changed:
             embeds = (getattr(run, "values", None) or {}).get("prompt")

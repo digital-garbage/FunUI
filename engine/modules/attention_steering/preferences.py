@@ -5,7 +5,7 @@ from collections import defaultdict
 
 import numpy as np
 
-from . import MAX_RANGE
+from . import MAX_RANGE, vocabulary
 
 
 def blocks(records):
@@ -105,28 +105,57 @@ def visual(records, history):
     return {p: .04 * float(np.mean(v)) for p, v in scores.items()}
 
 
-def semantics(records):
-    words = defaultdict(list)
-    for row in records:
-        ids, vectors = (row["rows"].get(k) for k in ("words_v1", "contexts_v1"))
-        if (getattr(ids, "shape", None) != (4,) or ids.dtype.kind not in "iu" or vectors is None
-                or vectors.ndim != 2 or vectors.shape[0] != 4 or vectors.dtype != np.uint8
-                or not row["reward"] or set(row.get("faults") or {}) == {"variability"}):
+def semantics(records, text=None, stats=None):
+    wanted = vocabulary.unique(text) if text is not None else None
+    words = defaultdict(lambda: ([], []))
+    # Limit fitting work per class, but look through the entire history for
+    # rare words. Never count the same clip twice for a single word.
+    for row in reversed(records):
+        if not row["reward"] or set(row.get("faults") or {}) in ({"variability"}, {"adherence"}):
             continue
-        for key, vector in zip(ids, vectors):
-            if key:
-                words[str(int(key))].append((vector, row["reward"] > 0))
-    result = {}
-    for key, group in sorted(words.items(), key=lambda item: -len(item[1]))[:32]:
-        if len(group) < 4 or len({v.size for v, _ in group}) != 1:
+        data = row["rows"]
+        legacy = "words_v2" not in data
+        version, size = ("v1", 4) if legacy else ("v2", vocabulary.CAPTURE)
+        ids, vectors = data.get("words_"+version), data.get("contexts_"+version)
+        if (getattr(ids, "shape", None) != (size,) or ids.dtype.kind not in "iu" or vectors is None
+                or vectors.ndim != 2 or vectors.shape[0] != size or vectors.dtype != np.uint8):
             continue
+        seen = set()
+        for key, vector in zip(ids.tolist(), vectors):
+            if not key or key in seen or (wanted is not None and key not in wanted):
+                continue
+            seen.add(key)
+            group = words[key][int(row["reward"] > 0)]
+            if len(group) < 32:
+                group.append(vector)
+
+    supported = 0
+    ranked = []
+    for key, (neg, pos) in words.items():
+        if min(len(neg), len(pos)) < 2:
+            continue
+        widths = {v.size for v in neg+pos}
+        if len(widths) > 1 and widths != {5120, vocabulary.CHANNELS}:
+            continue
+        supported += 1
+        cols = vocabulary.channels(max(widths)) if len(widths) > 1 else None
         examples = []
-        for v, liked in group:
-            x = v.astype(np.float32)-128
-            examples.append((x / max(np.linalg.norm(x), 1e-8), liked))
+        for label, group in enumerate((neg, pos)):
+            for vector in group:
+                if cols is not None and vector.size > len(cols):
+                    vector = vector[cols]
+                x = vector.astype(np.float32)-128
+                examples.append((x / max(np.linalg.norm(x), 1e-8), label))
         direction = contrast(examples)
-        if direction is not None:
-            result[key] = base64.b64encode(direction.astype("<f2").tobytes()).decode()
-        if len(result) == 4:
-            break
-    return result
+        if direction is None:
+            continue
+        # Reward separation and shrink estimates with few opposing examples.
+        projections = np.stack([x for x, _ in examples]) @ direction
+        n = len(neg)
+        score = (projections[n:].mean()-projections[:n].mean()) / (1+1/n+1/len(pos))
+        ranked.append((float(score), key, direction))
+    if stats is not None:
+        stats.update(history=len(words), supported=supported, passed=len(ranked))
+    ranked.sort(key=lambda item: (-item[0], item[1]))
+    return {str(key): base64.b64encode(direction.astype("<f2").tobytes()).decode()
+            for _, key, direction in ranked[:vocabulary.EDITS]}
