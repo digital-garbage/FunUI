@@ -27,6 +27,7 @@ export default {
     let said = false;
     const modName = (id) => { const m = app.pipeline.modulesById && app.pipeline.modulesById()[id]; return (m && m.title) || id; };          // the name the Settings page shows, not the internal id
     const tell = (text) => { if (!text) return; said = true; c.toast.warn({ text }); };       // no words, no toast: an empty one read as a message gone missing
+    let late = null;                                    // the last run that was reported lost: its result still goes on its clips if it comes after all
     let current = 0;                                    // the scene being queued: a refusal said meanwhile names it
     g.on("say", (t) => tell(t && (current ? `Scene ${current}: ${t}` : t))); g.on("warn", tell);
     g.on("hold", () => { held = true; draw(); }); g.on("release", () => { held = false; draw(); });   // while the page asks the backend whether a run is already going          // the pipeline check's refusals: said where the person is looking
@@ -170,6 +171,7 @@ export default {
           const images = g.run.state.images;
           if (end !== g.DONE) {                         // the backend's own words: which module, and why
             const e = g.run.state.error;
+            late = { promptId: g.run.state.promptId, keep: (image, id) => record(pid, unit, image, frames, id, root.text || "", expandedText) };
             tell(brief(e && e.message ? `Generation failed${e.module ? ` in ${modName(e.module)}` : ""}: ${e.message}` : "Generation failed. The log has the backend's message."));
             break;
           }
@@ -303,7 +305,17 @@ export default {
     askTools();
     const toolTimer = setInterval(askTools, 3000);
     if (toolTimer && toolTimer.unref) toolTimer.unref();
-    const offRun = g.subscribe(draw), offJobs = onJobs(draw);          // the Stop button also shows while an Upscale or Interpolate runs
+    // A run the connected backend did not know is found again once the backend that has it is connected.
+    const recover = (state) => {
+      if (!late || state.phase !== g.DONE || state.promptId !== late.promptId || !state.images.length) return;
+      const { keep, promptId } = late;
+      late = null;
+      Promise.resolve(keep(state.images[state.images.length - 1], promptId)).then((kept) => {
+        if (kept === true) c.toast.info({ text: "The run came back with its result: it is on its scene now." });
+        else if (kept === false) tell("The run came back with its result, but its scene was removed meanwhile. The result is in the results folder.");
+      });
+    };
+    const offRun = g.subscribe((state) => { recover(state); draw(); }), offJobs = onJobs(draw);          // the Stop button also shows while an Upscale or Interpolate runs
     const offApp = app.on((what) => { if (what === "generate.scene" && p.selected) runUnits(unitsOf([p.selected]));
       else if (what === "generate.selected" && pickedScenes().length) runUnits(unitsOf(pickedScenes())); else draw(); });
     const offers = [offer(app, { id: "generate-all", label: "Generate", icon: "play", run: () => { if (p.project) runUnits(unitsOf(p.scenes)); } }),

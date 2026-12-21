@@ -91,12 +91,12 @@ export function createRun({
     else if (r.state === "running") {
       const p = r.progress || {};
       const live = r.live || null;
-      emit({ phase: RUNNING, started: r.started || null, node: p.stage || null, progress: p.total ? { value: p.done || 0, max: p.total } : null,
+      emit({ phase: RUNNING, error: null, started: r.started || null, node: p.stage || null, progress: p.total ? { value: p.done || 0, max: p.total } : null,
              ...(((state.live && state.live.n) || 0) !== ((live && live.n) || 0) ? { live } : {}) });
     } else if (r.state === "done") {
       if (!r.outputs) { emit({ phase: RUNNING, started: r.started || null, node: "transfer", progress: null }); return; }
       const o = r.outputs;
-      emit({ images: [...(o.images || []), ...(o.video || [])], audio: o.audio || [], phase: DONE, progress: null, node: null, live: null });
+      emit({ images: [...(o.images || []), ...(o.video || [])], audio: o.audio || [], phase: DONE, error: null, progress: null, node: null, live: null });
     } else if (r.state === "failed") {
       const e = r.error || {};
       emit({ phase: FAILED, progress: null, node: null, live: null,

@@ -445,3 +445,17 @@ test("disconnected generation offers backend settings", async () => {
   assert.equal(page, "remote");
   (await import("../../composer/elements/notice.js"))._resetNotices();
 });
+
+test("a run reported lost that comes back with its result still lands on its scene", async () => {
+  let hear;
+  const { app, doc } = rig("idle", { DONE: "done", generate: async () => true, subscribe: (fn) => { hear = fn; return () => {}; },
+    waitForTerminal: () => Object.assign(Promise.resolve("failed"), { cancel() {} }) });
+  app.generate.run.state = { phase: "failed", promptId: "P1", images: [], error: { message: "The connected backend does not know this run" } };
+  await app.runner.units([doc.scenes[0].gen_unit_id || doc.scenes[0].id], 1);
+  hear({ phase: "running", promptId: "P1", images: [] });
+  hear({ phase: "done", promptId: "other", images: [{ filename: "stranger.mp4" }] });
+  assert.ok(!(doc.scene_renders || {})[doc.scenes[0].id]);
+  hear({ phase: "done", promptId: "P1", images: [{ filename: "back.mp4" }] });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(doc.scene_renders[doc.scenes[0].id].media.filename, "back.mp4");
+});

@@ -24,7 +24,7 @@ function place() {
   if (!card) return;
   const r = getRect ? getRect() : null;
   if (r && r.width) {
-    card.style.right = `${Math.max(0, window.innerWidth - r.right)}px`;
+    card.style.right = `${Math.max(0, Math.min(window.innerWidth - r.right, window.innerWidth - card.offsetWidth))}px`;       // on a narrow window it moves right rather than off the left edge
     card.style.bottom = `${Math.max(0, window.innerHeight - r.top)}px`;
     card.style.maxBlockSize = `min(320px, calc(${Math.max(0, r.top)}px - 2 * var(--menubar-h) - var(--sp-4)))`;          // never taller than the room above what it sits on
   } else { card.style.right = ""; card.style.bottom = ""; card.style.maxBlockSize = ""; }

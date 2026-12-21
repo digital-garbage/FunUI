@@ -316,3 +316,22 @@ test("the first tile of the bin is a pinned plus tile that opens the file choose
   assert.equal(opened, 1, "a click asks for files");
   host.remove();
 });
+
+test("deleting a file the timeline plays from says so before it is gone", async () => {
+  const doc = { fixed_references: {}, scenes: [{ id: "s1", references: [], source: { type: "video", media_ref: "m1" } }] };
+  const project = { selected: doc.scenes[0], project: doc, setScene: () => {}, edit: (fn) => fn(doc) };
+  const api = { media: async () => ({ media: [{ id: "m1", name: "cat.mp4", kind: "video" }, { id: "m2", name: "dog.png", kind: "image" }] }) };
+  const host = document.createElement("div");
+  hub.setup({ host, app: { project, api, mediaPeek: {}, say: () => {}, on: () => () => {} } });
+  await new Promise((r) => setTimeout(r, 10));
+  for (const [name, used] of [["cat.mp4", true], ["dog.png", false]]) {
+    document.querySelectorAll(".cx-popover").forEach((n) => n.remove());
+    [...host.querySelectorAll(".cx-cell:not(.cx-cell-add)")].find((x) => x.textContent.includes(name))
+      .dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    [...document.querySelectorAll(".cx-menu-item")].find((b) => b.textContent.includes("Delete from the bin")).click();
+    await new Promise((r) => setTimeout(r, 10));
+    const box = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].pop();
+    assert.equal(/item on this project's timeline plays from it/.test(box.textContent), used);
+    [...box.querySelectorAll("button")].find((b) => b.textContent.trim() === "Cancel").click();
+  }
+});

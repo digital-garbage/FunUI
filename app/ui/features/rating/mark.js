@@ -1,6 +1,8 @@
 import { composer as c } from "../../composer/composer.js";
 import { viewUrl } from "../../shell/run.js";
 
+const MAX_WORDS = 16;
+
 export async function highlightText(scene, app) {
   if (typeof scene.render.expandedText === "string") return { text: scene.render.expandedText };
   const typed = scene.render.text ?? scene.root.text ?? "";
@@ -32,12 +34,23 @@ export async function mark(scene, target, reason, app) {
     if (note) children.push(c.hint.default({ text: note }));
     const box = c.textarea.md({ label: "Missing words", rows: 6, value: text });
     box.node.readOnly = true;
+    const marked = c.hint.default({ text: "" });
+    const show = () => marked.setText(draft.words ? `Marked: ${draft.words.split(" ").join(", ")}` : "Nothing is marked yet.");
+    let selected = false;                              // something was highlighted since the window opened
     const remember = () => {
       const from = box.node.selectionStart, to = box.node.selectionEnd;
       const tokens = [...box.value.matchAll(/\p{L}+/gu)];
       // A partly selected word counts as the whole word: steering knows only whole ones.
-      const picked = tokens.filter((t) => t.index < to && t.index + t[0].length > from);
-      if (from === to || !picked.length) return;
+      let picked = from === to ? [] : tokens.filter((t) => t.index < to && t.index + t[0].length > from);
+      if (!picked.length) {
+        // The highlight was clicked away: its words go too. Marks made earlier stay until something else is highlighted.
+        if (selected) { selected = false; delete draft.words; delete draft.positions; Object.assign(draft, target.words ? { words: target.words } : {}, target.positions ? { positions: target.positions } : {}); show(); }
+        return;
+      }
+      selected = true;
+      const kept = [...new Set(picked.map((t) => t[0].toLowerCase()))].slice(0, MAX_WORDS);
+      const over = picked.some((t) => !kept.includes(t[0].toLowerCase()));
+      picked = picked.filter((t) => kept.includes(t[0].toLowerCase()));
       draft.words = picked.map((t) => t[0]).join(" ").slice(0, 4096);
       delete draft.positions;
       const positions = {};
@@ -48,11 +61,15 @@ export async function mark(scene, target, reason, app) {
         positions[word] = [at.length === 1 ? at[0] : at, same.length];
       }
       if (Object.keys(positions).length) draft.positions = positions;
+      show();
+      if (over) marked.setText(`${marked.node.textContent} (only the first ${MAX_WORDS} words count)`);
     };
     box.node.addEventListener("select", remember);
     box.node.addEventListener("blur", remember);
+    box.node.addEventListener("mouseup", () => setTimeout(remember, 0));       // the browser drops the old highlight after the button is up
+    show();
     readSelection = remember;
-    children.push(c.hint.default({ text: "Highlight the missing words. Up to 16 words can be marked." }), box);
+    children.push(c.hint.default({ text: "Highlight the missing words. Up to 16 words can be marked." }), box, marked);
   }
   if (reason !== "missing") {
     const view = c.viewer.media({ src: viewUrl(scene.render.media), kind: "video", controls: false, short: true });
@@ -92,6 +109,6 @@ export async function mark(scene, target, reason, app) {
     actions: [
       c.button.sm({ label: "Cancel", onClick: () => win.close(null) }),
       c.button.sm({ label: "Clear marks", onClick: () => { delete target.words; delete target.positions; delete target.cell; target.clear = true; win.close(null); } }),
-      c.button.sm({ label: "Use marks", tone: "primary", onClick: () => { readSelection(); delete target.positions; Object.assign(target, draft); win.close(null); } }),
+      c.button.sm({ label: "Use marks", tone: "primary", onClick: () => { readSelection(); delete target.words; delete target.positions; Object.assign(target, draft); win.close(null); } }),
     ] });
 }

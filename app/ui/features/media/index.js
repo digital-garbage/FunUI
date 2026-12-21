@@ -88,6 +88,21 @@ export default {
         p.selected && (p.selected.references || []).includes(it.id) ? { id: "unref", label: "Stop using as a reference for the selected scene" }
           : { id: "ref", label: "Use as a reference for the selected scene", disabled: !p.selected || !!(slotOf(it.id) || {}).pinned }, ...pinItem(it), { id: "rename", label: "Rename…" },
         { id: "export", label: "Save to your computer", disabled: !items.some((m) => m.id === it.id && m.kind !== "audio") }, ...extras(it).map(({ id, label, disabled }) => ({ id, label, disabled })), { separator: true }, { id: "delete", label: "Delete from the bin", danger: true }] });
+    /** What the dialog adds when clips, sounds or pictures on this project's timeline play from these files. */
+    const onTimeline = (ids) => {
+      const dead = new Set(ids);
+      let n = 0;
+      const walk = (x) => {
+        if (!x || typeof x !== "object") return;
+        if (dead.has(x.media_ref) || dead.has(x.pinned_bin_ref)) n += 1;
+        Object.values(x).forEach(walk);
+      };
+      walk(p.project);
+      if (!n) return "";
+      const from = ids.length === 1 ? "it" : "them";
+      return n === 1 ? ` One item on this project's timeline plays from ${from}: it will be empty and the export will stop there until you remove or replace it.`
+        : ` ${n} items on this project's timeline play from ${from}: they will be empty and the export will stop there until you remove or replace them.`;
+    };
     /** Delete these from the bin, and nothing in this project may keep pointing at them. */
     async function gone(ids) {
       const dead = new Set();
@@ -127,7 +142,7 @@ export default {
       export: (it) => { const m = items.find((x) => x.id === it.id); app.dom.download(`${base(it.id)}/file`, m ? m.name : it.id); },
       delete: async (it) => {
         const name = (items.find((m) => m.id === it.id) || {}).name || "this file";
-        if (!(await c.modal.dialogue({ title: "Delete media", message: `Delete “${name}” from the bin for good? Scenes in other projects that use it will lose it too.`, tone: "danger", confirmLabel: "Delete" }).result)) return;
+        if (!(await c.modal.dialogue({ title: "Delete media", message: `Delete “${name}” from the bin for good? Scenes in other projects that use it will lose it too.${onTimeline([it.id])}`, tone: "danger", confirmLabel: "Delete" }).result)) return;
         await gone([it.id]);
       },
     };
@@ -150,7 +165,7 @@ export default {
     const selectBtn = c.button.sm({ icon: "checkSquare", label: "", tone: "ghost", title: "Select: pick several files, then delete them together", onClick: () => { selecting = !selecting; chosen.clear(); draw(true); } });
     const bulk = c.button.sm({ label: "Delete (0)", tone: "danger", onClick: async () => {
       const ids = [...chosen];
-      if (!ids.length || !(await c.modal.dialogue({ title: "Delete media", message: `Delete ${ids.length} file${ids.length > 1 ? "s" : ""} from the bin for good? Scenes in other projects that use them will lose them too.`, tone: "danger", confirmLabel: "Delete" }).result)) return;
+      if (!ids.length || !(await c.modal.dialogue({ title: "Delete media", message: `Delete ${ids.length} file${ids.length > 1 ? "s" : ""} from the bin for good? Scenes in other projects that use them will lose them too.${onTimeline(ids)}`, tone: "danger", confirmLabel: "Delete" }).result)) return;
       await gone(ids);
       selecting = false; chosen.clear(); draw(true);       // Delete ends Select mode
     } });

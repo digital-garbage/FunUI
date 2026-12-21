@@ -59,5 +59,26 @@ test("marking stays independent of playback even at the bottom edge", async () =
     assert.deepEqual(await pick(0, 19), { words: "Blue kite red kite", positions: { kite: [[0, 1], 2] } }, "both copies stay marked");
     assert.deepEqual(await pick(1, 3), { words: "Blue" }, "a part of a word marks the word");
     assert.deepEqual(await pick(9, 11), {}, "no letters, no mark");
+
+    const dropped = {};
+    await mark({ render: { expandedText: "Blue kite, red kite" } }, dropped, "missing");
+    const box = [...document.querySelectorAll("textarea")].pop();
+    const said = () => [...document.querySelectorAll(".cx-hint")].map((n) => n.textContent).filter((t) => /^(Marked|Nothing)/.test(t)).pop();
+    box.setSelectionRange(0, 4);
+    box.dispatchEvent(new window.Event("select"));
+    assert.equal(said(), "Marked: Blue");
+    box.setSelectionRange(7, 7);
+    box.dispatchEvent(new window.Event("blur"));
+    assert.equal(said(), "Nothing is marked yet.");
+    [...document.querySelectorAll("button")].filter((b) => b.textContent.trim() === "Use marks").pop().click();
+    assert.deepEqual(dropped, {}, "a highlight that was clicked away marks nothing");
+
+    const many = {}, words = [..."abcdefghijklmnopqr"].map((x) => x.repeat(3)).join(" ");
+    await mark({ render: { expandedText: words } }, many, "missing");
+    [...document.querySelectorAll("textarea")].pop().setSelectionRange(0, words.length);
+    [...document.querySelectorAll("textarea")].pop().dispatchEvent(new window.Event("select"));
+    assert.match(said(), /only the first 16 words count/);
+    [...document.querySelectorAll("button")].filter((b) => b.textContent.trim() === "Use marks").pop().click();
+    assert.equal(many.words.split(" ").length, 16);
   } finally { teardownDom(); }
 });
