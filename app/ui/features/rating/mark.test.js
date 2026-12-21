@@ -1,0 +1,44 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+test("marking stays independent of playback even at the bottom edge", async () => {
+  const { setupDom, teardownDom } = await import("../../composer/tests/_dom.js");
+  setupDom();
+  try {
+    const { mark } = await import("./mark.js");
+    const target = {};
+    await mark({ render: { media: { filename: "forest.mp4" } } }, target, "extra");
+    const video = document.querySelector("video");
+    assert.equal(video.controls, false);
+    const rect = () => ({ left: 10, top: 10, width: 200, height: 200 });
+    video.getBoundingClientRect = rect;
+    const viewer = video.closest(".cx-viewer");
+    viewer.getBoundingClientRect = rect;
+    const surface = viewer.lastElementChild;
+    Object.defineProperties(video, { videoWidth: { value: 200 }, videoHeight: { value: 100 },
+      duration: { value: 3 }, readyState: { value: 1 } });
+    let pauses = 0;
+    video.pause = () => { pauses++; };
+    video.play = async () => video.dispatchEvent(new window.Event("play"));
+    video.load = () => {};
+    video.dispatchEvent(new window.Event("loadedmetadata"));
+    assert.equal(surface.style.top, "50px");
+    const button = (name) => [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === name);
+    button("Play").click();
+    assert.ok(button("Pause"));
+    const seek = document.querySelector('input[aria-label="Seek video"]');
+    assert.equal(viewer.contains(seek), false);
+    seek.value = "1.5";
+    seek.dispatchEvent(new window.Event("input"));
+    assert.equal(video.currentTime, 1.5);
+    assert.equal(surface.firstElementChild.style.display, "none");
+    for (const x of [11, 209]) {
+      surface.dispatchEvent(new window.MouseEvent("click", { clientX: x, clientY: 159 }));
+      assert.equal(surface.firstElementChild.style.left, x === 11 ? "0%" : "75%");
+      assert.equal(surface.firstElementChild.style.top, "75%");
+    }
+    assert.equal(pauses, 3);
+    button("Use marks").click();
+    assert.equal(target.cell, 15);
+  } finally { teardownDom(); }
+});

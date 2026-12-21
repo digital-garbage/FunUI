@@ -33,6 +33,7 @@ export async function highlightText(scene, app) {
 
 export async function mark(scene, target, reason, app) {
   const children = [];
+  let cleanup = () => {};
   const draft = { ...target };
   if (reason !== "extra") {
     const { text, note } = await highlightText(scene, app);
@@ -45,23 +46,73 @@ export async function mark(scene, target, reason, app) {
     children.push(c.hint.default({ text: "Highlight the missing words. Up to 16 words can be marked." }), box);
   }
   if (reason !== "missing") {
-    const view = c.viewer.media({ src: viewUrl(scene.render.media), kind: "video", controls: true });
+    const view = c.viewer.media({ src: viewUrl(scene.render.media), kind: "video", controls: false });
     view.setLook({ fit: "contain" });
     const video = view.element;
     view.node.style.blockSize = "min(32vh, 280px)";
-    const status = c.hint.default({ text: "Pause and click the unwanted area. The region applies across the clip." });
-    video.addEventListener("loadedmetadata", () => { video.currentTime = scene.render.inSec || 0; });
-    video.addEventListener("click", (event) => {
+    video.playsInline = true;
+    video.disablePictureInPicture = true;
+    video.style.pointerEvents = "none";
+    const status = c.hint.default({ text: "Click an unwanted area to pause and mark it across the clip." });
+    const play = c.button.sm({ label: "Play", onClick: () => {
+      if (video.paused) video.play().catch(() => c.toast.warn({ text: "Could not play this clip." }));
+      else video.pause();
+    } });
+    const seek = c.slider.sm({ label: "Seek video", step: .01, onChange: (seconds) => {
+      video.pause();
+      if (video.readyState) video.currentTime = seconds;
+    } });
+    seek.node.style.flex = "1";
+    const clock = c.hint.default({ text: "0.00 s" });
+    video.addEventListener("play", () => play.setLabel("Pause"));
+    video.addEventListener("pause", () => play.setLabel("Play"));
+    video.addEventListener("timeupdate", () => {
+      seek.setValue(video.currentTime);
+      clock.node.textContent = video.currentTime.toFixed(2) + " s";
+    });
+
+    // Keep the hit surface above the video and inside the letterboxed picture.
+    const surface = c.region.stack({ children: [] }).node;
+    const marker = c.region.stack({ children: [] }).node;
+    view.node.style.position = "relative";
+    Object.assign(surface.style, { position: "absolute", cursor: "crosshair", display: "none" });
+    Object.assign(marker.style, { position: "absolute", width: "25%", height: "25%", pointerEvents: "none",
+      boxShadow: "inset 0 0 0 2px white, inset 0 0 0 3px #0009", background: "#ffffff24" });
+    surface.append(marker);
+    view.node.append(surface);
+    const paint = () => {
+      if (!video.videoWidth || !video.videoHeight) return;
+      const rect = video.getBoundingClientRect(), parent = view.node.getBoundingClientRect();
+      const scale = Math.min(rect.width / video.videoWidth, rect.height / video.videoHeight);
+      const w = video.videoWidth * scale, h = video.videoHeight * scale;
+      Object.assign(surface.style, { display: "block", width: w + "px", height: h + "px",
+        left: rect.left - parent.left + (rect.width - w) / 2 + "px",
+        top: rect.top - parent.top + (rect.height - h) / 2 + "px" });
+      marker.style.display = draft.cell == null ? "none" : "block";
+      if (draft.cell != null) {
+        marker.style.left = (draft.cell % 4) * 25 + "%";
+        marker.style.top = Math.floor(draft.cell / 4) * 25 + "%";
+      }
+    };
+    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(paint) : null;
+    resize?.observe(video);
+    cleanup = () => resize?.disconnect();
+    video.addEventListener("loadedmetadata", () => {
+      seek.setMax(video.duration);
+      video.currentTime = scene.render.inSec || 0;
+      paint();
+    });
+    surface.addEventListener("click", (event) => {
       const cell = cellAt(video, event.clientX, event.clientY);
       if (cell === null) return;
-      event.preventDefault();
       video.pause();
       draft.cell = cell;
+      paint();
       status.node.textContent = "Marked row " + (1 + Math.floor(cell / 4)) + ", column " + (1 + cell % 4) + " of 4 × 4.";
     });
-    children.push(status, view);
+    children.push(status, view, c.toolbar.default({ label: "Playback", items: [play, seek, clock] }));
   }
-  const win = c.modal.generic({ title: "Mark details", size: "md", body: c.region.stack({ gap: "sm", children }),
+  const win = c.modal.generic({ title: "Mark details", onClose: () => cleanup(), size: "md", body: c.region.stack({ gap: "sm", children }),
     actions: [
       c.button.sm({ label: "Cancel", onClick: () => win.close(null) }),
       c.button.sm({ label: "Clear marks", onClick: () => { delete target.words; delete target.cell; win.close(null); } }),
