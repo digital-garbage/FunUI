@@ -195,6 +195,11 @@ def run(env: Env) -> dict:
     lead = bool(cfg.get("continue_wording", False)) and env.encode is not None and mix is None      # Mix Forcing reads one plain prompt per chunk
 
     def cond_of(i):
+        cond = chunk_cond(i)
+        env.sample_values["own_prompt"] = cond is env.cond       # a module that found words in the job's prompt must not look for them in another
+        return cond
+
+    def chunk_cond(i):
         k = prompt_at(timed, (i + 0.5) * cf / env.fps)          # the prompt ruling at the chunk's middle: a change takes the nearest chunk start
         if k >= 0:
             used.add(k)

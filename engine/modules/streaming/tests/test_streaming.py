@@ -232,6 +232,27 @@ def test_timed_prompts_reach_the_chunk_start_nearest_to_them(monkeypatch):
     assert [n for k, n in saved if k == "note" and "the prompt is" in n] == ["Streaming: from 0.8 s the prompt is: later", "Streaming: from 1.5 s the prompt is: last"]
 
 
+def test_modules_are_told_when_a_chunk_reads_another_prompt(monkeypatch):
+    Ctx, pushed, saved = setup(monkeypatch)
+    values, own = {}, []
+
+    def join(self, station, values=None, _held=values, **kw):
+        if station == "sample":
+            values["streaming"] = {"history": 2, "anchor": True, "every": 1, "timed": [(0.8, "later")]}
+            _held["now"] = values
+
+    plain = Fake.denoise
+
+    def denoise(self, *args, **kw):
+        own.append(values["now"]["own_prompt"])
+        return plain(self, *args, **kw)
+
+    monkeypatch.setattr(Ctx, "join", join)
+    monkeypatch.setattr(Fake, "denoise", denoise)
+    server.run(manifest(85), Ctx())
+    assert own == [True, False, False, False, False]
+
+
 def test_timed_prompts_are_read_and_checked():
     assert stream.parse_timed("30: b\n1:30: c\n\n5s: a") == [(5.0, "a"), (30.0, "b"), (90.0, "c")]
     with pytest.raises(ValueError, match="line 2"):

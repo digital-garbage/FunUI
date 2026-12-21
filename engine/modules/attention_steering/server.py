@@ -96,6 +96,15 @@ def sample(run):
     targets_k = set(plan.get("words", []))
     values = getattr(run, "values", None) or {}
     words = correction.spans(values, targets_k, plan.get("positions"))
+    # Every token of a marked word that this prompt holds, relative to the text.
+    marked = sorted({j for key, indices in words if key in targets_k for j in indices})
+    lean = (lambda p: max(p, 0.)) if marked else (lambda p: p)
+    if marked:
+        # Leaning away from the prompt would undo the marked words. Record the
+        # amount that really runs, so the ratings credit the right one.
+        prompt = lean(prompt)
+        targets = f"prompt {prompt:+.4f}, temporal {temporal:+.4f}"
+    raised_rows = []
     observed_correction = {}
     edits = context.condition(run, learned.get("directions", {}))
     joint = None
@@ -130,6 +139,7 @@ def sample(run):
                     recipe = learned.get("recipes", {}).get("%d/%d" % joint)
                     if recipe and len(recipe) == 2 and all(abs(x) <= MAX_RANGE for x in recipe):
                         mixed = blend((prompt, temporal), recipe)
+                        mixed = lean(mixed[0]), mixed[1]
                         if max(map(abs, mixed)) >= .004:
                             prompt, temporal = mixed
                             targets = f"prompt {prompt:+.4f}, temporal {temporal:+.4f}"
@@ -143,21 +153,30 @@ def sample(run):
                 # original query as the measured path and as the correction baseline.
                 observe = snapshot and bi == 10 and state.step not in samples
                 correct = bi == 25 and state.step == state.steps//2 and not observed_correction
-                protected = False
-                if (observe or correct) and correction.compatible(q, k, v, layout):
+                # A timed prompt of a streamed clip has other words at these places.
+                boost = marked and values.get("own_prompt", True)
+                text = None
+                if (observe or correct or boost) and correction.compatible(q, k, v, layout):
                     if observe:
                         samples[state.step] = compare(original, k, v, layout, p, t, adjust)
-                    if correct:
-                        spans = {kind: (a, b) for a, b, kind in layout.segments}
+                    spans = {kind: (a, b) for a, b, kind in layout.segments}
+                    tags = values.get("text_tags")
+                    if tags is not None and spans["text"][1]-spans["text"][0] == tags.numel():
                         text = spans["text"]
-                        tags = values.get("text_tags")
-                        if tags is not None and text[1]-text[0] == tags.numel():
-                            k = correction.reinforce(original, k, text, spans["video"], words, targets_k, observed_correction)
+                    if correct:
+                        # One fixed place keeps the measurements of different clips comparable.
+                        if text and values.get("own_prompt", True):
+                            correction.measure(original, k, text, spans["video"], words, observed_correction)
+                        # The direction belongs to this block's own values, so it is applied only here.
                         v = correction.suppress(v, spans["video"], layout.signature[1:4], plan, observed_correction)
-                        protected = "raised" in observed_correction or "suppressed" in observed_correction
-                if gain and not protected:
+                if gain:
                     q = steer(q, k, layout, p, t, stats)
                     blocks.extend([(bi-10, phase)] * (len(stats["rows"])-len(blocks)))
+                if boost and text:
+                    # After steering, so the boost is checked against the queries the model uses.
+                    k, count = correction.reinforce(q, k, text, spans["video"], marked)
+                    if count is not None:
+                        raised_rows.append(count)
         return call(q, k, v, info)
 
     def report(i, x, denoised):
@@ -165,7 +184,8 @@ def sample(run):
         if reported or i != state.steps - 1:
             return
         reported = True
-        raised = int(observed_correction.pop("raised", 0))
+        raised = sum(int(torch.stack([c for c in raised_rows if c.device == device]).sum())
+                     for device in {c.device for c in raised_rows})
         suppressed = int(observed_correction.pop("suppressed", 0))
         if not stats["rows"] and not (raised or suppressed):
             why = ("no indexed sampling attention calls" if not seen else
@@ -221,7 +241,7 @@ def sample(run):
                  f"disabled {observed_gains.count(0.)}, conditioning edits {edits}, joint recall {recalled}, phases {schedule}, "
                  f"semantic words {captured}/{eligible}, history {semantic.get('history', 0)}, "
                  f"opposing votes {semantic.get('supported', 0)}, contrast passed {semantic.get('passed', 0)}, "
-                 f"adherence boosts {raised} head-token pairs, suppression {suppressed} video rows")
+                 f"marked words boosted in {len(raised_rows)} attention calls ({raised} head-token pairs), suppression {suppressed} video rows")
         if active:
             embeds = (getattr(run, "values", None) or {}).get("prompt")
             if torch.is_tensor(embeds) and embeds.ndim >= 2:

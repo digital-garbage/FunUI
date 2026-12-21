@@ -39,24 +39,35 @@ def spans(values, targets, positions=None):
     return sorted(selected, key=lambda item: item[0] not in targets)[:64]
 
 
-def reinforce(q, k, text, video, words, targets, saved):
-    start, end = text
+def sampled(q, video):
+    # A fixed sample of at most 128 video queries, and its scaled mean.
     a, b = video
+    sample = q[:, :, a:b:max(1, (b-a+127)//128)].float()
+    return sample, sample.mean(2, keepdim=True) / q.size(-1)**.5
+
+
+def measure(q, k, text, video, words, saved):
+    """Record the mean video-to-token logit of each word. Changes nothing."""
+    start, end = text
     valid = [(key, indices) for key, indices in words if start+max(indices) < end]
     if not valid:
-        return k
-    # Mean video-to-token scaled logit on a fixed sample of at most 128 queries.
-    sample = q[:, :, a:b:max(1, (b-a+127)//128)].float()
-    mean = sample.mean(2, keepdim=True) / q.size(-1)**.5
+        return
+    _, mean = sampled(q, video)
     indices = [start+idx[-1] for _, idx in valid]
     scores = (k[:, :, indices].float()*mean).sum(-1).mean((0, 1))
     ids = torch.zeros(64, dtype=torch.long, device="cpu")
     ids[:len(valid)] = torch.tensor([key for key, _ in valid], device="cpu")
     saved["terms_k1"] = ids
     saved["scores_k1"] = torch.nn.functional.pad(scores, (0, 64-len(valid)))
-    chosen = sorted({start+j for key, idx in valid if key in targets for j in idx})
+
+
+def reinforce(q, k, text, video, tokens):
+    """Raise the marked words' keys. Returns the keys and how many head-token pairs changed."""
+    start, end = text
+    chosen = [start+j for j in tokens if start+j < end]
     if not chosen:
-        return k
+        return k, None
+    sample, mean = sampled(q, video)
     old = k[:, :, chosen].float()
     delta = .06 * mean / mean.square().sum(-1, keepdim=True).clamp_min(1e-8)
     peak = torch.linalg.vector_norm(q, dim=-1, dtype=torch.float32).amax(2, keepdim=True)
@@ -90,10 +101,9 @@ def reinforce(q, k, text, video, words, targets, saved):
 
     gain = shares(after)-shares(before)
     accepted = accepted & (gain > 0).all(-1, keepdim=True)
-    saved["raised"] = accepted.sum()
     out = k.clone()
     out[:, :, chosen] = torch.where(accepted.unsqueeze(-1), proposed, old.to(k.dtype))
-    return out
+    return out, accepted.sum()
 
 
 def suppress(v, video, shape, plan, saved):

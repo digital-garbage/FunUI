@@ -62,14 +62,87 @@ def test_target_survives_negative_focus_and_disabled_blocks(disabled):
         hooks.state.step = i
         for block in (10, 25, 26):
             x, keys, vals = attend(q, k, v, dict(block_index=block, layout=layout))
-            if i == 1 and block == 25:
-                def share(a, b):
-                    return ((a[:, :, 3::4] @ b.transpose(-1, -2))/32**.5).softmax(-1)[..., 2].mean()
-                assert share(x, keys) > share(q, k)
-                assert not torch.equal(vals, v)
+            def share(a, b):
+                return ((a[:, :, 3::4] @ b.transpose(-1, -2))/32**.5).softmax(-1)[..., 2].mean()
+            assert share(x, keys) > share(q, k)
+            assert torch.equal(vals, v) == (i != 1 or block != 25)
         hooks.stepper()["step_after"][0](i, None, None)
     assert {"paths_v1", "terms_k1", "cells_v1"} <= saved.keys()
     assert saved["blocks_v1"][disabled-10] == 0
+    # The push away from the prompt did not run, so the ratings must not see it.
+    assert saved["focus"].tolist() == pytest.approx([0., .03])
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float16, torch.bfloat16])
+def test_marked_words_are_boosted_in_every_steered_block_and_only_in_their_own_prompt(dtype):
+    layout = SimpleNamespace(signature=(3, 2, 8, 8, 0), segments=[(0, 3, "text"), (3, 35, "video")])
+    q, k, v = torch.randn(3, 1, 2, 35, 32, generator=torch.Generator().manual_seed(1)).to(dtype)
+    q[..., 0] += 3
+    hooks, saved, notes = RunHooks(), {}, []
+    hooks.state.steps = 2
+    values = dict(spoken="Blue kite", text_tags=torch.ones(3), prompt_offsets=lambda: (1, [(0, 4), (4, 9)]))
+    key = correction.spans(values, [])[-1][0]
+    server.sample(SimpleNamespace(hooks=hooks, learned=dict(correction=dict(words=[key])), values=values,
+                                  capture=saved.__setitem__, note=notes.append))
+    attend = hooks.wrap("attention", lambda q, k, v, info: k)
+
+    def boosted(block, layout=layout):
+        out = attend(q, k, v, dict(block_index=block, layout=layout))
+        assert out.dtype == dtype and torch.equal(out[:, :, [0, 1, *range(3, 35)]], k[:, :, [0, 1, *range(3, 35)]])
+        return not torch.equal(out, k)
+
+    for i in range(2):
+        hooks.state.step = i
+        assert [b for b in range(50) if boosted(b)] == list(range(10, 46))
+        if i == 0:
+            values["own_prompt"] = False
+            assert not boosted(20)
+            values["own_prompt"] = True
+            hooks.state.probing = True
+            assert not boosted(20)
+            hooks.state.probing = False
+        hooks.stepper()["step_after"][0](i, None, None)
+    assert "marked words boosted in 72 attention calls" in notes[-1]
+
+
+def test_boost_works_with_the_other_features_on_the_real_model():
+    from backend.modules import ModuleRun
+    from backend.sampling import schedules, steppers
+    from engine.models.h3.text_encoder import H3Conditioning
+    from engine.modules.attention_temperature import server as randomizer
+    from engine.modules.block_map.tests.test_block_map import tiny_h3
+    from engine.modules.two_stage.server import Stages
+
+    net = tiny_h3(blocks=12)
+    cond = H3Conditioning(torch.randn(1, 4, 48, generator=torch.Generator().manual_seed(2)), torch.ones(4, dtype=torch.long))
+    shapes = [torch.Size([1, 8, 3, 8, 12]), torch.Size([1, 6, 2, 5])]
+    grid = schedules.h3_refine(net.sampling, 5)
+
+    def generate(mark, staged, spread):
+        hooks, notes = RunHooks(), []
+        hooks.state.steps = 5
+        values = dict(spoken="Blue kite", text_tags=cond.token_tags, prompt=cond.embeds,
+                      prompt_offsets=lambda: (2, [(0, 4), (4, 9)]))
+        learned = dict(prompt=.03, temporal=.03)
+        if mark:
+            learned["correction"] = dict(words=[correction.spans(values, [])[-1][0]])
+        server.sample(SimpleNamespace(hooks=hooks, learned=learned, values=values,
+                                      capture=lambda *_: None, note=notes.append))
+        if spread:
+            randomizer.sample(ModuleRun("attention_temperature", {"enabled": True, "amount": .5, "blocks": "10-11"}, hooks, None,
+                                        model=net, learned={}, captures={}))
+        stages = Stages({"steps": 3, "refine_steps": 2, "size": .5}, lambda _: None) if staged else None
+        video, audio = net.denoise(cond, shapes, 3, grid, steppers.h3_detail, hooks.stepper(), torch.device("cpu"),
+                                   wrap=hooks.wrap, state=hooks.state, run_hooks=hooks, stages=stages, note=lambda _: None)
+        assert torch.isfinite(video).all() and torch.isfinite(audio).all()
+        return video, notes[-1]
+
+    for staged in (False, True):
+        for spread in (False, True):
+            plain, _ = generate(False, staged, spread)
+            boosted, note = generate(True, staged, spread)
+            assert "Steering applied" in note and "boosted in 0 " not in note
+            assert not torch.equal(plain, boosted)
 
 
 def test_approved_region_is_unchanged():
