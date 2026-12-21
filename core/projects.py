@@ -636,7 +636,11 @@ def get(project_id: str) -> Project | None:
         raw = json.loads(path.read_text(encoding="utf-8"))
         project = Project.from_dict(raw)
         fields = raw if isinstance(raw, dict) else {}
-        lost = [k for k, v in fields.items() if isinstance(v, (dict, list, str)) and v and getattr(project, k, v) in ([], {}, "")]
+        lost = [k for k, v in fields.items() if _not_kept(v, getattr(project, k, v))]
+        scenes = fields.get("scenes")
+        if isinstance(scenes, list) and len(scenes) == len(project.scenes):
+            lost += [f"scene {n + 1} {k}" for n, (was, now) in enumerate(zip(scenes, project.scenes)) if isinstance(was, dict)
+                     for k, v in was.items() if _not_kept(v, getattr(now, k, v))]
         if lost:
             # The next save writes what was understood, so keep the file as it was.
             _keep_a_copy(path, "not all of it: " + ", ".join(lost))
@@ -646,11 +650,28 @@ def get(project_id: str) -> Project | None:
         return None
 
 
+def _not_kept(was, now) -> bool:
+    """Whether a value of the file was dropped, or replaced by a default, when it was read. A number written as text is still that number."""
+    if not isinstance(was, (dict, list, str)) or not was:
+        return False
+    if isinstance(was, str) and not isinstance(now, str):
+        try:
+            return float(was) != float(now)
+        except (TypeError, ValueError):
+            return True
+    return now in ([], {}, "")
+
+
 def _keep_a_copy(path, exc) -> None:
-    """A project file that cannot be read is copied aside once (the original stays), and said."""
+    """A project file that cannot be read is copied aside (the original stays), and said. The same bytes are copied once; a file damaged
+    again later gets a copy of its own."""
     try:
         import shutil
+        data, n = path.read_bytes(), 1
         bad = path.with_name(path.name + ".bad")
+        while bad.exists() and bad.read_bytes() != data and n < 20:
+            n += 1
+            bad = path.with_name(f"{path.name}.bad{n}")
         if not bad.exists():
             shutil.copy2(path, bad)
             from . import log

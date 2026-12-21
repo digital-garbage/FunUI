@@ -718,7 +718,7 @@ def pull(branch: str | None = None, *, install_deps: bool = False) -> dict:
         return {"branch": branch, "before": before, "after": _current_commit(), "updated": False, "requirements": None, "realigned": False,
                 "output": f"origin has no {branch} branch, so there is nothing to pull."}
     _ignored_clash(f"origin/{branch}")
-    pull_proc = _run_git("pull", "--ff-only", "origin", branch)
+    pull_proc = _run_git("merge", "--ff-only", f"origin/{branch}")          # already fetched above: a line that drops now changes nothing
     realigned = False
     if pull_proc.returncode != 0:
         msg = (pull_proc.stderr or pull_proc.stdout or "git pull failed").strip()

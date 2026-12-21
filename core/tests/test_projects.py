@@ -694,3 +694,19 @@ def test_a_part_that_can_not_be_kept_leaves_a_copy_of_the_file(tmp_path, monkeyp
         path.write_text(json.dumps(data))
         projects.save(projects.get(made.id))
         assert json.loads((tmp_path / f"{made.id}.json.bad").read_text())[field] == value
+
+
+def test_a_value_replaced_by_a_default_and_a_second_damage_both_leave_a_copy(tmp_path, monkeypatch):
+    monkeypatch.setattr(projects.config, "PROJECTS_DIR", tmp_path)
+    made = projects.create("damaged")
+    path = tmp_path / f"{made.id}.json"
+    whole = json.loads(path.read_text())
+    copies = lambda: sorted(p.name for p in tmp_path.glob("*.bad*"))
+    path.write_text(json.dumps(dict(whole, frame_rate="fast")))
+    projects.get(made.id)
+    projects.get(made.id)
+    assert copies() == [f"{made.id}.json.bad"], "the same file is copied once"
+    scene = dict(whole["scenes"][0] if whole["scenes"] else {"id": "s1"}, audio_volume="loud")
+    path.write_text(json.dumps(dict(whole, scenes=[scene])))
+    projects.get(made.id)
+    assert copies() == [f"{made.id}.json.bad", f"{made.id}.json.bad2"]

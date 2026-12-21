@@ -94,3 +94,11 @@ def test_alternating_steps_read_one_option_and_step_merging_answers_both():
     merged, _ = run_model(values, hooks2)
     assert torch.isfinite(merged).all() and not torch.allclose(plain, merged)
     assert calls.count(True) == 2 and any("both actions answered separately" in n for n in run2.notes)
+
+
+def test_a_choice_inside_a_choice_and_stray_carriers_never_reach_the_prompt():
+    got = mk.parse("[red|[big|small]] car")
+    assert got["clean"] == "red while big while small car" and got["variants"] == ["red car", "big while small car"]
+    got = mk.parse("⟦⟦red¦blue⟧ fire¦ice⟧ (now:1.2)")
+    assert got["variants"] == ["red while blue fire now", "ice now"] and not set(got["clean"]) & set("⟦¦⟧")
+    assert mk.parse("a ⟦red¦blue")["clean"] == "a red blue" and mk.parse("a⟧ b")["clean"] == "a b"
