@@ -46,14 +46,15 @@ def load(ctx, model, names, media, width, height, audio_steps):
 def for_stage(context, shapes, packed, audio_scale):
     """Prepare the clean prefix and denoiser masks on this stage's grid."""
     video, audio = context
+    prefix = video.shape[2]
     _, _, frames, height, width = shapes[0]
     if video.shape[-2:] != (height, width):
         channels = video.shape[1]
         video = F.interpolate(video[0].transpose(0, 1), size=(height, width), mode="bilinear", align_corners=False)
-        video = video.transpose(0, 1).reshape(1, channels, VIDEO_STEPS, height, width)
+        video = video.transpose(0, 1).reshape(1, channels, prefix, height, width)
     video = video.to(packed)
     video_mask = packed.new_ones((1, 1, frames, height, width))
-    video_mask[:, :, :VIDEO_STEPS] = 0
+    video_mask[:, :, :prefix] = 0
     masks = {"denoise_mask": video_mask}
     if audio is not None:
         audio = sampling.scale_audio(audio.to(packed), audio_scale)

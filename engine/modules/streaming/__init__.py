@@ -21,6 +21,8 @@ BEFORE = ["sla"]                  # Mix Forcing's attention rules sit outside th
 
 _ON = {"enabled": True}
 _PLAIN = {"enabled": True, "mode": "plain"}
+_CLASSIC = {**_PLAIN, "motion_continuity": False}
+_MOTION = {**_PLAIN, "motion_continuity": True}
 _SPARK = {"enabled": True, "mode": "spark"}
 _MIX = {"enabled": True, "mode": "mix"}
 _NOT_SPARK = {"enabled": True, "mode": ["plain", "mix"]}
@@ -31,9 +33,14 @@ SETTINGS = {
         {"value": "plain", "label": "Plain"}, {"value": "spark", "label": "SparkStreamer"}, {"value": "mix", "label": "Mix Forcing"}],
              "hint": "Plain: the model as it is, the finished chunks laid in front of the new one. SparkStreamer: Alibaba's adapter file, "
                      "4 steps a chunk. Mix Forcing: for the Mix Forcing LoRA (load it in the LoRA list), its own rules.", "when": _ON},
-    "motion_continuity": {"type": "bool", "default": False, "label": "Use project motion continuity",
-                          "hint": "Uses the previous scene to guide the first chunk. Turn on Continue motion in Project settings. "
-                                  "Include sound there also applies. Experimental.", "when": _PLAIN},
+    "motion_continuity": {"type": "bool", "default": False, "label": "Continue motion between chunks",
+                          "hint": "Reuse up to 17 frames from the previous chunk as a fixed overlap. Only new frames are saved. "
+                                  "Project motion continuity can also guide the first chunk from the previous scene.", "when": _PLAIN},
+    "older_history": {"type": "bool", "default": False, "label": "Keep older chunk history",
+                      "hint": "Off uses only the motion overlap for chunk history. On adds earlier chunks as references, "
+                              "excluding the chunk that supplies the overlap.", "when": _MOTION},
+    "older_count": {"type": "int", "default": 1, "min": 1, "max": 5, "label": "Older chunks in view", "ui": "slider",
+                    "hint": "How many chunks before the overlap source to keep in view.", "when": {**_MOTION, "older_history": True}},
     # every mode
     "timed": {"type": "multiline", "default": "", "label": "Timed prompts",
               "hint": "One line per change, from that time on: '30: the new prompt' (seconds) or '1:30: the new prompt'. Before the first line the job's "
@@ -52,34 +59,34 @@ SETTINGS = {
     "seam": {"type": "enum", "default": "alone", "label": "Picture decoding", "ui": "segmented", "options": [
         {"value": "alone", "label": "Each chunk alone"}, {"value": "joint", "label": "With the chunk before"}],
              "hint": "Alone decodes each chunk to pictures the way the model made it, a fresh start every time. With the chunk before decodes the two "
-                     "together: smoother at the seam, but the new chunk's first latent frame was made as a single start picture and is read as four.",
+                     "together: smoother at the seam, but the new chunk's first latent frame was made as a single start picture and is read as four. Motion overlap always decodes the held frames with the new ones.",
              "when": _ON},
     "tail": {"type": "int", "default": 0, "min": 0, "max": 128, "max_from": "chunk", "max_from_default": 5, "ui": "slider",
              "label": "Latent frames of the last chunk in view",
              "hint": "0 shows the whole chunk. Fewer: the next chunk sees only this many latent frames from the end of the last one (4 video "
                      "frames each), so it cannot fall back to that chunk's start, and each chunk costs less memory. Below the whole chunk, "
-                     "only the last chunk is in view.", "when": _PLAIN},
+                     "only the last chunk is in view.", "when": _CLASSIC},
     "history": {"type": "int", "default": 2, "min": 1, "max": 5, "label": "Past chunks in view", "ui": "slider",
-                "hint": "How many finished chunks each new chunk sees. More keeps motion and look together but each chunk costs more.", "when": _PLAIN},
+                "hint": "How many finished chunks each new chunk sees. More keeps motion and look together but each chunk costs more.", "when": _CLASSIC},
     "refs_each": {"type": "bool", "default": True, "label": "Reference in every chunk",
                   "hint": "The reference pictures and clips are laid in front of every chunk, not only the first, so the look cannot drift away from them.",
                   "when": _PLAIN},
     "sound": {"type": "enum", "default": "tail", "label": "Sound the new chunk hears", "ui": "segmented", "options": [
-        {"value": "tail", "label": "Last half second"}, {"value": "all", "label": "All past chunks"}, {"value": "none", "label": "None"}],
+        {"value": "tail", "label": "Sound tail"}, {"value": "all", "label": "All past chunks"}, {"value": "none", "label": "None"}],
               "hint": "With the whole sound of the past chunks in view the model tends to play it again. The last half second lets it carry on from "
-                      "where the sound ends; none makes each chunk's sound on its own.", "when": _PLAIN},
+                      "where the sound ends. With motion continuity the tail spans the overlap. None leaves sound unconditioned.", "when": _PLAIN},
     "past_first": {"type": "bool", "default": False, "label": "Start picture of past chunks in view",
                    "hint": "Each past chunk's own first latent frame (a single start picture) is left out of what the new chunk sees, so the new chunk "
-                           "cannot fall back to it. The rest of the past chunk stays, in its place.", "when": _PLAIN},
+                           "cannot fall back to it. The rest of the past chunk stays, in its place.", "when": _CLASSIC},
     "anchor": {"type": "bool", "default": True, "label": "Keep the first frame in view",
-               "hint": "Once the first chunk is out of view, its first frame stays as a reference, so the look does not drift.", "when": _PLAIN},
+               "hint": "Once the first chunk is out of view, its first frame stays as a reference, so the look does not drift.", "when": _CLASSIC},
     "continue_wording": {"type": "bool", "default": False, "label": "Continue wording",
                          "hint": "Adds words of its own to the prompt: every chunk after the first reads it with a short lead-in saying the video continues "
                                  "without a cut. Off, the model reads only your prompt (prefixes, global prompt and postfixes). Without the lead-in each chunk "
                                  "may play the whole prompt from its start again.", "when": _PLAIN},
     "cache": {"type": "enum", "default": "off", "options": [{"value": "on", "label": "On"}, {"value": "off", "label": "Off"}], "label": "History cache",
               "hint": "Reads each finished chunk once and keeps its keys and values, so every step only works on the new chunk: much faster. Finished "
-                      "chunks do not see the new one. Off sends the finished chunks as condition rows every step.", "when": _PLAIN},
+                      "chunks do not see the new one. Off sends the finished chunks as condition rows every step.", "when": _CLASSIC},
     # SparkStreamer
     "adapter": {"type": "model", "kind": "spark_adapter", "default": "", "optional": True, "label": "SparkStreamer adapter file",
                 "hint": "Alibaba's SparkStreamer-H3 adapter (adapter.pt, in the loras or spark folder). 4 steps a chunk, the last 5 chunks in view, "

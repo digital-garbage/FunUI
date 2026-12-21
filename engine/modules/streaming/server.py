@@ -122,7 +122,10 @@ def sample(run) -> None:
                 return sigmas[idx]
             run.hooks.add("schedule", fewer)
             run.note(f"{want} steps per chunk")
-    cached = bool(sha) or (mode == "plain" and s.get("cache", "off") == "on")
+    motion = mode == "plain" and bool(s.get("motion_continuity", False))
+    if motion:
+        history = max(1, min(5, int(s.get("older_count", 1)))) if s.get("older_history") else 0
+    cached = bool(sha) or (mode == "plain" and not motion and s.get("cache", "off") == "on")
     mix_cache = None
     if mix:
         from engine.models.h3 import mixforcing
@@ -153,7 +156,10 @@ def sample(run) -> None:
                                "chunk": int(s.get("chunk", 5)), "seam": s.get("seam", "alone"), "refs_each": bool(s.get("refs_each", True)), "sound": s.get("sound", "tail") if mode == "plain" else "all",
                                "past_first": bool(s.get("past_first", False)) if mode == "plain" else True,
                                "tail": max(0, int(s.get("tail", 0) or 0)) if mode == "plain" else 0}
-    if not mix:
+    if motion:
+        run.values["streaming"]["older_count"] = history
+        run.note(f"Motion overlap between chunks, {history} older chunk(s) in view, history cache off")
+    elif not mix:
         run.note(f"{history} past chunk(s) in view{', first frame kept' if s.get('anchor', True) else ''}, video sent every {every} chunk(s)")
 
 

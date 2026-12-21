@@ -433,7 +433,7 @@ def test_a_timed_prompt_no_chunk_reaches_is_said(monkeypatch):
 
 
 @pytest.mark.parametrize("enabled", [False, True])
-def test_scene_motion_extends_only_the_first_chunk_and_stays_out_of_history(monkeypatch, enabled):
+def test_scene_motion_opens_stream_and_chunk_motion_replaces_history(monkeypatch, enabled):
     Ctx, pushed, saved = setup(monkeypatch, extra={"streaming": {"motion_continuity": enabled, "sound": "all"}})
     prefix = (torch.zeros(1, 24, 5, 4, 6), torch.zeros(1, 32, 2, 28))
     overlaps = []
@@ -453,10 +453,56 @@ def test_scene_motion_extends_only_the_first_chunk_and_stays_out_of_history(monk
     request["inputs"]["media"] = {"motion_context": [{"sha256": "a" * 64}]}
     server.run(request, Ctx())
 
-    assert overlaps[0] is (prefix if enabled else None) and overlaps[1] is None
-    assert [s["shapes"][0][2] for s in Fake.seen] == [10 if enabled else 5, 5]
-    assert [s["shapes"][1][-1] for s in Fake.seen] == [56 if enabled else 28, 29]
-    assert Fake.seen[1]["blocks"] == [(-17, 5, True)]
+    assert overlaps[0] is (prefix if enabled else None)
+    if enabled:
+        assert overlaps[1][0].shape[2] == 5 and overlaps[1][1].shape[-1] == 28
+        assert not torch.equal(overlaps[1][0], prefix[0])
+    else:
+        assert overlaps[1] is None
+    assert [s["shapes"][0][2] for s in Fake.seen] == [10 if enabled else 5] * 2
+    assert [s["shapes"][1][-1] for s in Fake.seen] == [56 if enabled else 28, 57 if enabled else 29]
+    assert Fake.seen[1]["blocks"] == ([] if enabled else [(-17, 5, True)])
     assert [frames for frames, _, _ in pushed] == [17, 34]
     with wave.open(io.BytesIO(next(wav for kind, wav in saved if kind == "audio/wav"))) as audio:
         assert audio.getnframes() == (28 + 29) * 800
+
+
+@pytest.mark.parametrize("chunk, older, sound", [(3, 0, "none"), (5, 0, "tail"), (10, 1, "all")])
+def test_motion_between_chunks_without_previous_scene(monkeypatch, chunk, older, sound):
+    cf = stream.chunk_frames(chunk)
+    config = {"motion_continuity": True, "chunk": chunk, "older_count": older, "sound": sound,
+              "history": 5, "anchor": True, "tail": 2}
+    Ctx, pushed, saved = setup(monkeypatch, extra={"streaming": config})
+    base = Fake.denoise
+    previous = []
+
+    def denoise(self, *args, **kwargs):
+        overlap = kwargs.get("motion")
+        if previous:
+            video, audio = previous[-1]
+            assert torch.equal(overlap[0], video[:, :, -5:])
+            if sound == "none":
+                assert overlap[1] is None
+            else:
+                assert torch.equal(overlap[1], audio[..., -28:])
+        else:
+            assert overlap is None
+        v, a = base(self, *args, **kwargs)
+        previous.append((v[:, :, -chunk:], a[..., -stream.audio_lengths(4, cf)[len(previous)]:]))
+        return v, a
+
+    monkeypatch.setattr(Fake, "denoise", denoise)
+    server.run(manifest(4*cf), Ctx())
+    assert [s["blocks"] for s in Fake.seen] == [[], [], *([[(-2*cf+17, chunk, True)]]*2 if older else [[], []])]
+    assert [frames for frames, _, _ in pushed] == [cf, 2*cf, 3*cf, 4*cf]
+    with wave.open(io.BytesIO(next(wav for kind, wav in saved if kind == "audio/wav"))) as audio:
+        assert audio.getnframes() == sum(stream.audio_lengths(4, cf)) * 800
+
+
+
+def test_short_motion_overlap_keeps_the_start_of_the_new_motion():
+    model = types.SimpleNamespace(decode_video=lambda z, decoder: torch.arange(stream.chunk_frames(z.shape[2])))
+    latents = torch.zeros(1, 24, 2, 4, 6)
+    frames, length = stream.window_frames(model, latents, latents, None, 5, held_frames=5)
+    assert length == 5
+    assert frames.tolist() == [5, 6, 7, 8, 9]

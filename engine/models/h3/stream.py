@@ -141,13 +141,17 @@ def history_blocks(done, i, history, anchor, frames=CHUNK_FRAMES, sound="all", f
     return blocks
 
 
-def window_frames(model, previous, current, decoder, per_chunk=None):
+def window_frames(model, previous, current, decoder, per_chunk=None, held_frames=None):
     """The pixel frames of `current` (5 latents). With the chunk before it as context the seam is not a fresh start: the window is decoded
     and only the last `per_chunk` frames (what one chunk decodes to on its own) are kept. Returns (frames, per_chunk)."""
     if previous is None:
         frames = model.decode_video(current, decoder=decoder)
         return frames, frames.shape[0]
     frames = model.decode_video(torch.cat([previous, current], dim=2), decoder=decoder)
+    if held_frames is not None:
+        # A partial VAE group can decode to more frames than the two pieces
+        # would separately. Keep the start of the new motion at the join.
+        return frames[held_frames:held_frames + per_chunk], per_chunk
     return frames[-per_chunk:], per_chunk
 
 
@@ -156,6 +160,13 @@ def run(env: Env) -> dict:
     from . import server as S
     ctx, model, cfg = env.ctx, env.model, env.config
     history = max(1, min(MAX_HISTORY, int(cfg.get("history", 2))))
+    motion = bool(cfg.get("motion_continuity")) and cfg.get("mix") is None
+    if motion:
+        history = int(cfg.get("older_count", 0))
+        stages = env.sample_values.get("stages")
+        if (getattr(stages, "c2s", False) or env.sample_values.get("seed_search") is not None
+                or getattr(env.hooks.state, "dwd", False)):
+            raise ValueError("Turn off motion overlap for streaming with C2S, seed search or DWD.")
     anchor = bool(cfg.get("anchor", True))
     every = max(1, int(cfg.get("every", 1)))
     first_in = bool(cfg.get("past_first", True))               # the start picture of each past chunk stays in view
@@ -174,7 +185,7 @@ def run(env: Env) -> dict:
     decoder_part = station["video_decoder_part"] or env.names["h3.vae"]
     S._say(ctx, f"streaming {n} chunks of {cf} frames ({lat_n} latent frames), {steps} steps each, {history} chunk(s) of history", compact="Streaming")
     video = live.LiveVideo(env.fps, ctx.job_id)
-    cache = cfg.get("cache")
+    cache = None if motion else cfg.get("cache")
     mix = cfg.get("mix")                                        # Mix Forcing: its own cache, attention rules and timeline (mixforcing.py)
     if mix is not None:
         cache = None
@@ -201,7 +212,7 @@ def run(env: Env) -> dict:
     moved = _moved(ctx)
     spent = []                                                   # seconds each chunk took, the commit pass included
     heard = []                                                   # each chunk's sound as a wave, for the growing video only                                                   # seconds each chunk took, the commit pass included
-    done, sounds = [], []
+    done = []
     stations = getattr(ctx, "stations", None)
     # The finishing modules (the post station) work on each chunk as it is made, so the clip is finished when the last chunk is: its
     # segments are joined as they are, never decoded or encoded a second time.
@@ -222,8 +233,16 @@ def run(env: Env) -> dict:
             try:
                 ctx.check_cancel()
                 opening = env.motion if i == 0 else None
-                prefix_v = motion_context.VIDEO_STEPS if opening is not None else 0
-                prefix_a = motion_context.AUDIO_STEPS if opening is not None else 0
+                if motion and i:
+                    last = done[-1]
+                    opening = (last["video"][:, :, -motion_context.VIDEO_STEPS:],
+                               last["audio"][..., -motion_context.AUDIO_STEPS:] if sound != "none" else None)
+                prefix_v = opening[0].shape[2] if opening is not None else 0
+                overlap_frames = chunk_frames(prefix_v)
+                # Keep picture and sound clocks aligned even for a picture-only overlap.
+                prefix_a = round(overlap_frames * FRAME_RESCALE)
+                if opening is not None and opening[1] is not None:
+                    prefix_a = opening[1].shape[-1]
                 shapes = [torch.Size([1, 24, lat_n + prefix_v, lat_h, lat_w]), torch.Size([*env.shapes[1][:-1], a_len[i] + prefix_a])]
                 soft = getattr(getattr(ctx, "control", None), "soft", None)
                 if soft is not None and soft.is_set() and done:
@@ -239,6 +258,12 @@ def run(env: Env) -> dict:
                     mix.ready_for(i)
                     mix.live = bool(mix.at)
                     extra = {"target_shift": place(i, mix.keep, cf), "fix_t": True}
+                elif motion:
+                    if history and i > 1:
+                        # The previous chunk already supplies the clean prefix. Older
+                        # chunks are placed relative to the beginning of that prefix.
+                        older = history_blocks(done, i-1, history, False, cf, "all" if sound == "all" else "none")
+                        kfs += [{**k, "index": k["index"] - cf + overlap_frames} for k in older]
                 elif cache is not None and cache.blocks:
                     cache.live = True                              # the finished chunks are in the stored keys and values, not in the layout
                 else:
@@ -264,14 +289,18 @@ def run(env: Env) -> dict:
                 if not (torch.isfinite(v).all() and torch.isfinite(a).all()):
                     raise FloatingPointError(f"Chunk {i + 1} came out as NaN or infinity.")
                 previous_video = done[-1]["video"] if done and joint else None
-                previous_audio = sounds[-1] if sounds else None
+                previous_audio = done[-1]["audio"] if done else None
                 if opening is not None:
                     previous_video, v = v[:, :, :prefix_v], v[:, :, prefix_v:]
-                    previous_audio, a = a[..., :prefix_a], a[..., prefix_a:]
+                    if opening[1] is not None:
+                        previous_audio = a[..., :prefix_a]
+                    a = a[..., prefix_a:]
                     per_chunk = cf
                 t_dec = time.perf_counter()
                 with ctx.memory.use(decoder_part):
-                    frames, per_chunk = window_frames(model, previous_video, v, station["video_decoder"], per_chunk)
+                    frames, per_chunk = window_frames(
+                        model, previous_video, v, station["video_decoder"], per_chunk,
+                        held_frames=overlap_frames if opening is not None else None)
                 phase["decode"] += time.perf_counter() - t_dec
                 if frames.shape[0] > 1:
                     # How far the first picture of this chunk is from the last one of the chunk before, against how far neighbouring pictures
@@ -282,6 +311,11 @@ def run(env: Env) -> dict:
                         seams.append(gap / max(inside, 1e-6))
                         ctx.note("Streaming", f"chunk {i + 1} starts {seams[-1]:.1f} times as far from the chunk before as its own neighbouring pictures are")
                     last_picture = frames[-1].detach().cpu()
+                if motion:
+                    # Keep indices for progress and cancellation, release expired latent storage.
+                    if i > history:
+                        done[i-history-1] = None
+                    v, a = v.contiguous(), a.contiguous()
                 done.append({"video": v, "audio": a})
                 if mix is not None:
                     mix.live = False
@@ -318,7 +352,6 @@ def run(env: Env) -> dict:
                 video.add(frames, S.wav_bytes(heard[-1], rate) if hasattr(ctx, "partial") else b"")    # encoded beside the next chunk's steps, with its own sound
                 if torch.cuda.is_available():
                     torch.cuda.empty_cache()                       # the next chunk may be another size: no fragments held between chunks
-                sounds.append(a)
             except Cancelled:
                 if ctx.control.cancel.is_set() if hasattr(getattr(ctx, "control", None), "cancel") else False:
                     raise                                           # a hard Stop: nothing is kept

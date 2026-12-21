@@ -48,3 +48,31 @@ def test_single_stage_denoiser_accepts_motion_overlap(include_sound):
     torch.testing.assert_close(got_video[:, :, :5], video)
     if audio is not None:
         torch.testing.assert_close(got_audio[..., :28], audio)
+
+
+@pytest.mark.parametrize("prefix, audio_steps", [(3, 15), (5, 28)])
+def test_two_stage_continuation_keeps_previous_chunk_latents(prefix, audio_steps):
+    from backend.hooks import RunHooks
+    from backend.sampling import schedules, steppers
+    from engine.models.h3.text_encoder import H3Conditioning
+    from engine.modules.block_map.tests.test_block_map import tiny_h3
+    from engine.modules.two_stage.server import Stages
+
+    model = tiny_h3(blocks=2)
+    cond = H3Conditioning(torch.zeros(1, 4, 48), torch.ones(4, dtype=torch.long))
+    grid = schedules.h3_refine(model.sampling, 8)
+
+    def generate(seed, motion=None):
+        hooks = RunHooks()
+        length = 2 if motion else 1
+        shapes = [torch.Size([1, 8, prefix*length, 8, 12]), torch.Size([1, 6, 2, audio_steps*length])]
+        stages = Stages({"steps": 5, "refine_steps": 3, "size": .5}, lambda _: None)
+        return model.denoise(cond, shapes, seed, grid, steppers.h3_detail, hooks.stepper(), torch.device("cpu"),
+                             wrap=hooks.wrap, state=hooks.state, run_hooks=hooks, stages=stages, motion=motion, note=lambda _: None)
+
+    video, audio = generate(1)
+    v, a = generate(2, (video, audio))
+    torch.testing.assert_close(v[:, :, :prefix], video)
+    torch.testing.assert_close(a[..., :audio_steps], audio)
+    assert torch.isfinite(v).all() and torch.isfinite(a).all()
+    assert not torch.equal(v[:, :, prefix:], video)

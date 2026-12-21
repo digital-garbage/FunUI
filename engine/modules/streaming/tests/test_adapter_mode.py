@@ -95,7 +95,7 @@ def test_without_an_adapter_the_module_only_asks_for_chunks(tmp_path):
     model = tiny_h3(blocks=2)
     run = ModuleRun("streaming", {"enabled": True, "history": 3, "every": 2}, RunHooks(), ctx_for(None), model=model)
     server.sample(run)
-    assert run.values["streaming"] == {"timed": [], "history": 3, "anchor": True, "every": 2, "camera": None, "cache": None, "continue_wording": False, "mix": None, "chunk": 5, "seam": "alone", "refs_each": True, "sound": "tail", "past_first": False, "tail": 0} and "stepper_wrap" not in run.values
+    assert run.values["streaming"] == {"timed": [], "motion_continuity": False, "history": 3, "anchor": True, "every": 2, "camera": None, "cache": None, "continue_wording": False, "mix": None, "chunk": 5, "seam": "alone", "refs_each": True, "sound": "tail", "past_first": False, "tail": 0} and "stepper_wrap" not in run.values
     with pytest.raises(ValueError, match="1 to 5"):
         server.sample(ModuleRun("streaming", {"history": 9}, RunHooks(), ctx_for(None), model=model))
 
@@ -167,3 +167,14 @@ def test_the_camera_follows_the_chunk_length():
     from engine.models.h3.spark import camera
     assert [camera.latent_pixel_frame(k) for k in range(7)] == [0, 4, 8, 12, 16, 17, 21]
     assert [camera.latent_pixel_frame(k, 3) for k in range(7)] == [0, 4, 8, 9, 13, 17, 18]
+
+
+@pytest.mark.parametrize("older", [False, True])
+def test_motion_disables_cache_even_with_saved_classic_settings(older):
+    settings = {"mode": "plain", "motion_continuity": True, "cache": "on",
+                "older_history": older, "older_count": 2, "history": 4}
+    run = ModuleRun("streaming", settings, RunHooks(), ctx_for(None), model=tiny_h3(blocks=2))
+    server.sample(run)
+    cfg = run.values["streaming"]
+    assert cfg["cache"] is None and "history_cache" not in run.values
+    assert cfg["older_count"] == (2 if older else 0)
