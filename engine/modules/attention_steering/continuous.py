@@ -105,7 +105,7 @@ def choose(history, context, transfer, interval, prior, near, motion=None):
     motion_faults = np.array([bool(f) for f in faults])
     axes = np.array([(1., .25) if f == "wrong" else (.25, 1.) for f in faults if f])
 
-    def best(points):
+    def score(points):
         points = points.clip(low, high).round(4)
         distance = np.linalg.norm(points-last, axis=1)
         # Avoid an identical rerun and targets too small to measure reliably.
@@ -139,7 +139,13 @@ def choose(history, context, transfer, interval, prior, near, motion=None):
             utility += .14 * np.sqrt(squared[:, -len(rejected):].sum(2).min(1))
         if interval != 3 and votes[-1, :3].min() > .5:
             utility += (.22 if interval == 1 else -.38) * distance / .17
-        return points[utility.argmax()]
+        j = utility.argmax()
+        return utility[j], points[j]
+
+    def best(points):
+        width = max(64, 160000 // len(history))
+        chunks = (score(points[i:i+width]) for i in range(0, len(points), width))
+        return max((x for x in chunks if x is not None), key=lambda x: x[0], default=(0, None))[1]
 
     point = best(np.concatenate((initial, pairs[-12:])))
     offsets = np.stack(np.meshgrid(np.arange(-2, 3), np.arange(-2, 3)), -1).reshape(-1, 2)

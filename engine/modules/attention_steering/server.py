@@ -5,6 +5,7 @@ import torch
 
 from . import MAX_RANGE, START, logit_limit, trajectory
 from .observe import compare
+from . import context
 
 
 def steer(q, k, layout, prompt, temporal, stats=None):
@@ -84,13 +85,22 @@ def sample(run):
     if not (prompt or temporal):
         run.note(f"Steering skipped, {targets}, both targets zero")
         return
+    gains = learned.get("gains", [1.] * 36)
+    if len(gains) != 36 or any(g not in (0., .5, 1., 1.5) for g in gains):
+        raise ValueError("Invalid attention block strengths")
+    edits = context.condition(run, learned.get("directions", {}))
+    joint = None
+    recalled = False
+    observed_gains = [-1.] * 36
     stats = {"rows": [], "skips": Counter()}
+    blocks = []
     seen, steps = set(), set()
     reported = False
     samples = {}
     grids, motion = {}, {}
 
     def attention(call, q, k, v, info):
+        nonlocal joint, prompt, temporal, targets, recalled
         bi = info.get("block_index", -1)
         if not state.probing and state.steps > 0 and isinstance(bi, int):
             seen.add(bi)
@@ -106,10 +116,26 @@ def sample(run):
                 steps.add(state.step)
                 original = q
                 layout = info.get("layout")
-                q = steer(q, k, layout, prompt, temporal, stats)
+                if joint is None:
+                    values = getattr(run, "values", None) or {}
+                    joint = (values.get("camera_key", 0), values.get("layout_key", 0))
+                    recipe = learned.get("recipes", {}).get("%d/%d" % joint)
+                    if recipe and len(recipe) == 2 and all(abs(x) <= MAX_RANGE for x in recipe):
+                        mixed = [.75*a + .25*b for a, b in zip((prompt, temporal), recipe)]
+                        if max(map(abs, mixed)) >= .004:
+                            prompt, temporal = mixed
+                            targets = f"prompt {prompt:+.4f}, temporal {temporal:+.4f}"
+                            recalled = True
+                gain = gains[bi-10]
+                if not gain:
+                    observed_gains[bi-10] = 0.
+                    return call(q, k, v, info)
+                p, t = prompt*gain, temporal*gain
+                q = steer(q, k, layout, p, t, stats)
+                blocks.extend([bi-10] * (len(stats["rows"])-len(blocks)))
                 # One read-only snapshot per phase, even with several evaluations per step.
                 if snapshot and bi == 10 and state.step not in samples and original is not q:
-                    samples[state.step] = compare(original, k, v, layout, prompt, temporal, adjust)
+                    samples[state.step] = compare(original, k, v, layout, p, t, adjust)
         return call(q, k, v, info)
 
     def report(i, x, denoised):
@@ -126,10 +152,18 @@ def sample(run):
             return
         groups = {}
         total = 0
-        for device, n, counts in stats["rows"]:
-            groups.setdefault(device, []).append(counts)
+        for block, (device, n, counts) in zip(blocks, stats["rows"]):
+            groups.setdefault(device, []).append((block, counts))
             total += n
-        valid, bounded, changed = sum(torch.stack(parts).sum(0).cpu() for parts in groups.values()).tolist()
+        valid = bounded = changed = 0
+        for parts in groups.values():
+            counts = torch.stack([c for _, c in parts]).cpu().tolist()
+            for (block, _), (a, b, c) in zip(parts, counts):
+                valid += a
+                bounded += b
+                changed += c
+                if c:
+                    observed_gains[block] = gains[block]
         status = "applied" if changed else "skipped"
         observed = sum(x is not None for x in samples.values())
         if changed and observed == 3:
@@ -143,7 +177,7 @@ def sample(run):
             # Preserve depth and time labels. Zero confidence denotes an unavailable sample.
             blank = torch.zeros_like(next(x for x in motion.values() if x is not None))
             order = [(step, block) for step in (0, state.steps // 2, state.steps - 1) for block in trajectory.BLOCKS]
-            track = torch.stack([motion[key] if motion.get(key) is not None else blank for key in order])
+            track = torch.stack([motion[key].cpu() if motion.get(key) is not None else blank.cpu() for key in order])
             track = track.reshape(3, len(trajectory.BLOCKS), *blank.shape).cpu()
             if torch.isfinite(track).all():
                 run.capture("motion_v1", track)
@@ -152,13 +186,18 @@ def sample(run):
         run.note(f"Steering {status}, {targets}, {changed}/{total} query rows changed ({changed/total:.1%}), "
                  f"{len(steps)}/{state.steps} steps, rejected by conditioning {total-valid}, "
                  f"cap {valid-bounded}, precision {bounded-changed}, path observations {observed}/3, "
-                 f"motion samples {tracks}/18, logit limit {logit_limit(prompt, temporal):.3f}")
+                 f"motion samples {tracks}/18, maximum logit limit {logit_limit(prompt*max(gains), temporal*max(gains)):.3f}, "
+                 f"blocks changed {sum(g > 0 for g in observed_gains)}, stronger {observed_gains.count(1.5)}, "
+                 f"disabled {observed_gains.count(0.)}, conditioning edits {edits}, joint recall {recalled}")
         if changed:
             embeds = (getattr(run, "values", None) or {}).get("prompt")
             if torch.is_tensor(embeds) and embeds.ndim >= 2:
                 pooled = embeds.reshape(-1, embeds.shape[-1]).mean(0, dtype=torch.float32).half().cpu()
                 if torch.isfinite(pooled).all():
                     run.capture("cond", pooled)
+            context.visual(run, state, denoised)
+            run.capture("blocks_v1", torch.tensor(observed_gains, device="cpu"))
+            run.capture("joint_v1", torch.tensor(joint, dtype=torch.long, device="cpu"))
             run.capture("focus", torch.tensor([prompt, temporal], device="cpu"))
 
     run.hooks.add("attention", attention)

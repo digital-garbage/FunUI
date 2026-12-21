@@ -20,11 +20,11 @@ RANGE_STEP = .02
 
 
 def logit_limit(prompt, temporal):
-    return .25 * max(1., abs(prompt)/BASE_RANGE, abs(temporal)/BASE_RANGE)
+    return min(1., .25 * max(1., abs(prompt)/BASE_RANGE, abs(temporal)/BASE_RANGE))
 
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Attention steering",
-                "hint": "Uses ratings, prompt similarity and motion patterns to choose attention settings for this model. "
+                "hint": "Uses up to 2,000 ratings per model to adapt block strengths, text conditioning and focus to similar scenes. "
                         "Variability feedback adjusts how widely it explores. Experimental."},
 }
 

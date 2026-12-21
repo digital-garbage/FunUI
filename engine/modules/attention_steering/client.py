@@ -1,7 +1,10 @@
 """Deterministic, bounded exploration of joint focus settings, local to a checkpoint."""
 import hashlib
 
-from . import ID, MAX_RANGE, START, TRIALS, explorer, continuous
+from client.taste import FOCUS_ROWS
+from . import ID, MAX_RANGE, START, TRIALS, explorer, continuous, preferences
+
+KEEP = FOCUS_ROWS
 
 KIND = ID
 REQUIRED_CAPTURE = "focus"
@@ -51,6 +54,9 @@ def choose(rows, cond=None, *, matched=False):
     prior = explorer.path_prior(records, history, cond, TRIALS) if cond is not None else {}
 
     motion = explorer.motion_preferences(records, history) if matched else {}
+    if matched:
+        for pair, bonus in preferences.visual(records, history).items():
+            motion[pair] = motion.get(pair, 0.) + bonus
     if len(history) >= 6 or any(t not in TRIALS and t not in NEAR for t, _, _ in history):
         return continuous.choose(history, context, transfer, interval, prior, NEAR, motion)
 
@@ -136,7 +142,12 @@ def prepare(run):
     local = matching(rows, run.prompt, run.cond)
     prompt, temporal = choose(local or rows, run.cond, matched=bool(local))
     run.note(f"{len(rows)} model ratings, {len(local)} matching, prompt {prompt:+.4f}, previous frame {temporal:+.4f}")
-    return {"prompt": prompt, "temporal": temporal}, {}
+    plan = {"prompt": prompt, "temporal": temporal}
+    for name, value in (("gains", preferences.blocks(local or rows)),
+                        ("recipes", preferences.recipes(local, (prompt, temporal))), ("directions", preferences.semantics(local))):
+        if value:
+            plan[name] = value
+    return plan, {}
 
 
 def predict_unrated(capture, history):

@@ -41,6 +41,7 @@ RECENCY_DECAY = 0.9
 # points, not a direction.
 MIN_PER_GROUP = 2
 MAX_ROWS = 200
+FOCUS_ROWS = 2000
 AXES = ("image", "composition")  # legacy single-axis feedback
 ISSUES = {
     "motion": ("missing", "little", "wrong", "excessive"),
@@ -82,6 +83,18 @@ def _pack(data):
             meta["rows"].append({k: v for k, v in row.items() if k != "rows"} | {"names": list(row["rows"])})
             for name, value in row["rows"].items():
                 arrays[f"r{i}.{name}"] = np.asarray(value)
+        # Stack equal columns in long steering histories to avoid opening
+        # thousands of separate zip members on each rating and generation.
+        if len(data["rows"]) >= 128 and all("focus" in r["rows"] for r in data["rows"]):
+            columns = {}
+            for key, value in arrays.items():
+                columns.setdefault((key.split(".", 1)[1], value.shape, value.dtype), []).append(key)
+            meta["columns"] = {}
+            for j, keys in enumerate(columns.values()):
+                if len(keys) >= 8:
+                    name = f"column{j}"
+                    arrays[name] = np.stack([arrays.pop(k) for k in keys])
+                    meta["columns"][name] = keys
         meta["kind"] = "rated"
     else:
         meta = {k: v for k, v in data.items() if k != "rows"} | {"names": list(data["rows"]), "kind": "pending"}
@@ -96,10 +109,16 @@ def _unpack(z):
     if meta.pop("kind", None) == "pending":
         names = meta.pop("names")
         return dict(meta, rows={n: z[f"p.{n}"] for n in names})
+    grouped = {}
+    for name, keys in meta.pop("columns", {}).items():
+        column = z[name]
+        if len(column) != len(keys):
+            raise ValueError("Invalid rating column")
+        grouped.update((key, column[i:i+1].reshape(column.shape[1:])) for i, key in enumerate(keys))
     rows = []
     for i, row in enumerate(meta.get("rows", [])):
         names = row.pop("names")
-        rows.append(dict(row, rows={n: z[f"r{i}.{n}"] for n in names}))
+        rows.append(dict(row, rows={n: grouped[key] if (key := f"r{i}.{n}") in grouped else z[key] for n in names}))
     return dict(meta, rows=rows)
 
 
@@ -383,6 +402,8 @@ def rate(prompt_id, rating, axis=None, faults=None):
                 shared = load(key, kind)
                 data = {**shared, "rows": list(shared.get("rows") or [])}          # a copy: a failed write must not leave a row in the cached one
                 keep = int(pending.get("keep", MAX_ROWS))
+                if kind == "attention_steering":
+                    keep = max(keep, FOCUS_ROWS)  # includes restored legacy captures
                 if pending.get("only") == "liked" and rating != "liked":
                     # nothing here learns from it, but a changed mind may still like it
                     out.setdefault("skipped", []).append(kind)

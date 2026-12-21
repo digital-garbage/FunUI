@@ -97,6 +97,11 @@ def prepare(run) -> None:
         # Detailed notes can contain prompt fragments. Keep the normal line
         # limited to the outcome and counts, even when focus infusion ran.
         if out != text:
+            import hashlib
+            choices = ([v["view"] for v in chose["views"]],
+                       [a for a in chose["arms"] if not a.startswith(("word:", "infused:"))])
+            run.values["camera_key"] = int.from_bytes(hashlib.blake2b(
+                repr(choices).encode(), digest_size=7).digest(), "big")
             count = len(engine.SHOT.findall(out))
             run.note(f"Camera applied, {mode} (shots={count}, views={len(chose['views'])}, "
                      f"automatic moves={chose['arms'].count('move:yes')}), {status['tagger']}")
