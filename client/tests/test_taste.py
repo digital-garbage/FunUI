@@ -226,6 +226,37 @@ def test_a_changed_mind_on_a_liked_only_clip_works_both_ways():
     assert store.rate("p", "liked")["recorded"] == ["vel"]
 
 
+def test_a_like_after_a_dislike_also_records_the_liked_only_capture():
+    store.capture("fox", "vel", {"v": _v(1)}, prompt_id="p", only="liked")
+    store.capture("fox", "reins", {"v": _v(1)}, prompt_id="p")
+    store.rate("p", "disliked")
+    out = store.rate("p", "liked")
+    assert out["updated"] == ["reins"] and out["recorded"] == ["vel"] and out["why"] is None
+    assert store.counts("fox", "vel") == store.counts("fox", "reins") == (1, 0)
+
+
+@pytest.mark.parametrize("damage", ["garbage", "truncated", "empty"])
+def test_a_damaged_file_is_set_aside_and_stops_nothing_else(damage):
+    for key in ("bear", "fox"):
+        store.capture(key, "reins", {"v": _v(1)}, prompt_id=key)
+        store.rate(key, "liked")
+    path = store.kind_path("bear", "reins")
+    good = path.read_bytes()
+    bad = {"garbage": b"not a rating file", "truncated": good[:len(good)//2], "empty": b""}[damage]
+    path.write_bytes(bad)
+    assert store.rate("fox", "disliked")["updated"] == ["reins"]
+    assert store.counts("fox", "reins") == (0, 1) and store.counts("bear", "reins") == (0, 0)
+    assert path.with_name("reins.npz.bad").read_bytes() == bad
+    # The key goes on learning, and a second damaged file does not replace the first copy.
+    store.capture("bear", "reins", {"v": _v(1)}, prompt_id="next")
+    store._pending_path("bear", "reins").write_bytes(bad)
+    store.capture("bear", "reins", {"v": _v(1)}, prompt_id="later")
+    assert store.rate("later", "liked")["recorded"] == ["reins"]
+    path.write_bytes(b"again")
+    assert store.load("bear", "reins")["rows"] == []
+    assert path.with_name("reins.npz.bad2").read_bytes() == b"again"
+
+
 def test_a_kind_of_mixed_sizes_exports_and_imports(tmp_path):
     store.capture("fox", "vel", {"v": np.ones((2, 2), np.float32)}, prompt_id="a", mixed=True)
     store.rate("a", "liked")

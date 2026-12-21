@@ -29,6 +29,8 @@ from pathlib import Path
 
 import numpy as np
 
+from core import log
+
 ROOT = Path.home() / ".funui-client" / "taste"      # the client sets <state>/taste when it starts
 _KEY = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}\Z")
 _LOCK = threading.RLock()
@@ -131,6 +133,27 @@ def _read(path, default):
         return default
 
 
+def _open(path, default):
+    """`_read`, but a damaged file is set aside under another name and said, so it stops neither the other
+    ratings nor the next Generate. Its data stays on disk."""
+    try:
+        return _read(path, default)
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError, EOFError, RuntimeError, zipfile.BadZipFile, zlib.error) as exc:
+        reason = exc
+    with _LOCK:
+        try:                       # it may have been replaced with a good one meanwhile
+            return _read(path, default)
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError, EOFError, RuntimeError, zipfile.BadZipFile, zlib.error):
+            pass
+        n = 1
+        while (aside := path.with_name(f"{path.name}.bad{n if n > 1 else ''}")).exists():
+            n += 1
+        os.replace(path, aside)
+        _loaded.pop(path, None)
+    log.alert("FunUI ratings", f"The rating file {path.name} of {path.parent.name} is damaged ({reason}). It was set aside as {aside.name}, and learning there starts again.")
+    return default
+
+
 def _write(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
@@ -152,7 +175,7 @@ def load(key, kind):
         return {"rows": []}
     hit = _loaded.get(path)
     if hit is None or hit[0] != stamp:
-        hit = _loaded[path] = (stamp, _read(path, {"rows": []}))
+        hit = _loaded[path] = (stamp, _open(path, {"rows": []}))
     return hit[1]
 
 
@@ -240,7 +263,7 @@ def capture(key, kind, rows, prompt_id=None, keep=MAX_ROWS, only=None, mixed=Fal
     clean = {str(k): np.asarray(v) for k, v in rows.items()}
     with _LOCK:
         latest = _pending_path(key, kind)
-        before = _read(latest, None)
+        before = _open(latest, None)
         earlier = before.get("prompt_id") if before else None
         if earlier is not None and earlier != prompt_id:
             if _PID.match(str(earlier)):
@@ -306,7 +329,7 @@ def _restore_pending(key, kind, prompt_id, rows, keep, only=None, mixed=False):
     """A cleared rating puts the capture back to waiting (until the next Generate), so the clip can be
     rated again. The latest slot if it is free or already this run's, else aside under the prompt id."""
     latest = _pending_path(key, kind)
-    held = _read(latest, None)
+    held = _open(latest, None)
     if held and held.get("prompt_id") not in (None, prompt_id):
         if not _PID.match(str(prompt_id)):
             return
@@ -399,7 +422,7 @@ def rate(prompt_id, rating, axis=None, faults=None, marks=None):
             for path in _dir(key).glob("*.npz"):
                 if path.name.endswith(".pending.npz"):
                     continue
-                data = _read(path, {"rows": []})
+                data = _open(path, {"rows": []})
                 hit = [r for r in data["rows"] if r.get("prompt_id") == prompt_id]
                 if not hit:
                     continue
@@ -422,7 +445,8 @@ def rate(prompt_id, rating, axis=None, faults=None, marks=None):
                             r["axis"] = axis
                 _write(path, data)
                 out["updated"].append(path.stem)
-        if out["updated"]:
+        # A clip that is now liked may still have a liked-only capture waiting.
+        if out["updated"] and (rating != "liked" or not entry):
             return out
 
         if not entry:
@@ -451,7 +475,7 @@ def rate(prompt_id, rating, axis=None, faults=None, marks=None):
                 if _PID.match(str(prompt_id)):
                     where.append(_pending_path(key, kind, prompt_id))
                 for pending_path in where:
-                    pending = _read(pending_path, None)
+                    pending = _open(pending_path, None)
                     if pending and pending.get("prompt_id") == prompt_id:
                         break
                 else:
@@ -478,7 +502,9 @@ def rate(prompt_id, rating, axis=None, faults=None, marks=None):
                 _write(_dir(key) / f"{kind}.npz", data)
                 pending_path.unlink(missing_ok=True)
                 out["recorded"].append(kind)
-        if out.get("frozen") and not out["recorded"]:
+        if out["updated"]:
+            pass                    # the vote did land, so there is nothing to explain
+        elif out.get("frozen") and not out["recorded"]:
             out["why"] = "learning is frozen for this key: the rating is kept, but nothing learns from it"
         elif not out["recorded"] and not out.get("skipped"):
             out["why"] = ("this clip's capture was not kept (more runs waited than are kept, or it was "

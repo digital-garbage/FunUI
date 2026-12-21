@@ -3,6 +3,7 @@
 import asyncio
 import os
 import tempfile
+from pathlib import Path
 
 from aiohttp import web
 
@@ -22,7 +23,7 @@ def register(table, base: str) -> None:
     @table.get(base + "/keys/{name}/kinds")
     async def _kinds(req):
         try:
-            return web.json_response({"kinds": store.key_kinds(req.match_info["name"])})
+            return web.json_response({"kinds": await asyncio.to_thread(store.key_kinds, req.match_info["name"])})
         except ValueError as exc:
             return bad(str(exc))
 
@@ -33,8 +34,8 @@ def register(table, base: str) -> None:
         if not store._KIND.match(kind):
             return bad(f"{kind!r} is not a kind name")
         try:
-            store.clear_kind(name, kind)
-            return web.json_response({"kinds": store.key_kinds(name)})
+            await asyncio.to_thread(store.clear_kind, name, kind)
+            return web.json_response({"kinds": await asyncio.to_thread(store.key_kinds, name)})
         except ValueError as exc:
             return bad(str(exc))
 
@@ -73,8 +74,7 @@ def register(table, base: str) -> None:
         os.close(fd)
         try:
             await asyncio.to_thread(store.export_key, name, tmp)
-            with open(tmp, "rb") as fh:
-                body = fh.read()
+            body = await asyncio.to_thread(Path(tmp).read_bytes)
         except ValueError as exc:
             return bad(str(exc))
         finally:

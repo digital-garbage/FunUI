@@ -4,6 +4,7 @@ The server records each run's per-block push; the ratings live here, so the dept
 differ from disliked ones) is worked out here. Ported from v5's measure.py, in numpy.
 """
 
+import asyncio
 import math
 
 import numpy as np
@@ -140,7 +141,7 @@ def register(table, base: str) -> None:
     @table.get(base + "/status")
     async def _status(req):
         try:
-            return web.json_response(state(key_of(req)))
+            return web.json_response(await asyncio.to_thread(state, key_of(req)))
         except ValueError as exc:
             return bad(str(exc))
 
@@ -148,7 +149,8 @@ def register(table, base: str) -> None:
     async def _groups(req):
         try:
             key = resolve(key_of(req))
-            return web.json_response({"key": key, "enabled": _switch().enabled(), **groups(taste.load(key, KIND)["rows"])})
+            found = await asyncio.to_thread(lambda: groups(taste.load(key, KIND)["rows"]))
+            return web.json_response({"key": key, "enabled": _switch().enabled(), **found})
         except ValueError as exc:
             return bad(str(exc))
 
@@ -180,5 +182,5 @@ def register(table, base: str) -> None:
             return bad(str(exc))
         if not path.exists():
             return bad(f"nothing recorded yet for {key!r}", 404)
-        return web.Response(body=path.read_bytes(), content_type="application/octet-stream",
+        return web.Response(body=await asyncio.to_thread(path.read_bytes), content_type="application/octet-stream",
                             headers={"Content-Disposition": f'attachment; filename="{key}.block_influence.npz"'})

@@ -1,5 +1,7 @@
 """Shot camera's screens (`/api/m/conditioning_shot_camera/...`), answered on this computer from the memory kept here."""
 
+import asyncio
+
 from aiohttp import web
 
 
@@ -31,7 +33,7 @@ def register(table, base: str) -> None:
             faults = body.get("faults")
             if faults is not None and (not valid_faults(faults) or body["rating"] != "disliked" or body.get("axis")):
                 raise ValueError("Invalid detailed camera rating")
-            memory().on_rating(str(body["job"]), body["rating"], body.get("axis"), faults)
+            await asyncio.to_thread(memory().on_rating, str(body["job"]), body["rating"], body.get("axis"), faults)
         except (KeyError, ValueError, TypeError) as exc:
             return web.json_response({"why": str(exc)}, status=400)
         return web.json_response({"ok": True})
