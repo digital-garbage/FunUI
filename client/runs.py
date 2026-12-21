@@ -426,20 +426,27 @@ class Runs:
         with self.lock:
             live = [jid for jid, j in self.jobs.items() if j["seen"].get("state") in LIVE
                     or (j["seen"].get("state") == "done" and j["outputs"] is None)]
-        if not live:
+            elsewhere = [(jid, j["lost_on"]) for jid, j in self.jobs.items() if j.get("lost_on") is not None]
+        if not (live or elsewhere):
             return
         session = self.session_of()
         if session is None:
             return
+        live += [jid for jid, asked in elsewhere if asked is not session and jid not in live]       # another backend is connected: it may be the one that has it
         for jid in live:
             try:
                 job = session.conn.job(jid)
             except ServerError as exc:
                 if exc.status == 404:
-                    self._update(jid, {"state": "failed", "error": {"message": "The backend no longer knows this run."}})
+                    with self.lock:
+                        self.jobs[jid]["lost_on"] = session
+                    self._update(jid, {"state": "failed", "error": {"message": "The connected backend does not know this run: it restarted, or the run "
+                                                                               "is on another backend. Connect to that one again to get the result."}})
                 continue
             except OSError:
                 break                              # the line is down; try again on the next beat
+            with self.lock:
+                self.jobs[jid].pop("lost_on", None)
             try:
                 self._update(jid, job)
             except Exception as exc:  # noqa: BLE001 -- one run's trouble must not stop the others; after a few tries the run says why it is stuck

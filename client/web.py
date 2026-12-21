@@ -24,6 +24,22 @@ P = "/fun"
 BOOT = __import__("uuid").uuid4().hex             # this run of the app
 
 
+def _base(session) -> str:
+    return getattr(getattr(session, "conn", None), "base", "") or ""
+
+
+def _started_and_busy(session) -> bool:
+    """Whether this is a backend the app started itself, with a run going or waiting: closing it would lose the run."""
+    child = getattr(session, "child", None)
+    if child is None or child.poll() is not None:
+        return False
+    try:
+        busy = session.conn._json("GET", "/api/health", timeout=3).get("busy") or {}
+    except Exception:  # noqa: BLE001 -- alive but not answering: it may be deep in a step
+        return True
+    return bool(busy.get("running") or busy.get("waiting"))
+
+
 class Backend:
     """The one backend this UI talks to, or none. Swapped whole, never edited in place."""
 
@@ -40,10 +56,17 @@ class Backend:
         self.misses = 0                     # checks in a row the backend did not answer
         self.stopped = False                # stopped from the app: not looked for again until asked
         self.attempt = None                 # the connection being opened now: {"cancelled": bool}
+        self.kept = []                      # backends this app started that were still working when another was connected: left to finish
         self.sync = None                    # the Media bin's line to the connected backend (client.sync.MediaSync)
 
     def search(self) -> None:
         self.stopped = False
+        with self.lock:
+            for held in [self.session, *self.kept]:
+                child = getattr(held, "child", None)
+                if child is not None and child.poll() is None:        # started by this app and still there, however busy: never a second one beside it
+                    self._set(held, "started", ["The backend on this computer is running."])
+                    return
         started_with = self.session
         got = self.finder(self.state, self.install_file, ssh_known_hosts=self.state / "known_hosts")
         with self.lock:
@@ -53,10 +76,25 @@ class Backend:
                 return
             self._set(got.session, got.how, got.tried)
 
+    def _own(self, session):
+        """`session`, or the one this app already holds for the same address: a backend it started stays the one it started."""
+        base = _base(session)
+        for held in [self.session, *self.kept]:
+            if base and held is not None and held is not session and held.mode == session.mode == "local" and _base(held) == base:
+                return held
+        return session
+
     def _set(self, session, how, tried) -> None:
+        if session is not None:
+            session = self._own(session)
         old, self.session = self.session, session
+        self.kept = [s for s in self.kept if s is not session]
         if old is not None and old is not session:
-            old.close()
+            if _started_and_busy(old):
+                self.kept.append(old)
+                tried = [*tried, "The backend on this computer is still working on a run, so it was left to finish. Look again on this computer to go back to it."]
+            else:
+                old.close()
         self._sync_to(session)
         self.how = how
         self.tried = [t for t in tried if session is None or not t.startswith("No backend is ")]      # connected: the misses on the way here are not news
@@ -202,6 +240,9 @@ class Backend:
             if self.session is not None:
                 self.session.close()
             self.session = None
+            for left in self.kept:
+                left.close()
+            self.kept = []
         self._sync_to(None)
 
     def forget(self) -> None:

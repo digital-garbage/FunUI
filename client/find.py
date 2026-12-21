@@ -14,9 +14,11 @@ can always explain itself.
 
 import importlib.util
 import json
+import logging
 import os
 import shutil
 import sys
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, List, Optional
@@ -57,35 +59,36 @@ def _write(path: Path, data: dict) -> None:
 class Memory:
     """What the UI remembers between starts, in its own folder: the last remote and the local ports seen."""
 
+    LOCK = threading.Lock()                     # connecting and looking around both write it, each on its own thread
+
     def __init__(self, folder: Path):
         self.path = Path(folder).expanduser() / "backend.json"
 
     def get(self) -> dict:
         return _read(self.path)
 
+    def _change(self, edit: Callable[[dict], None]) -> None:
+        """A full disk or a locked folder costs the memory of this connection, never the connection."""
+        with self.LOCK:
+            data = self.get()
+            edit(data)
+            try:
+                _write(self.path, data)
+            except OSError as exc:
+                logging.getLogger(__name__).warning("The connection could not be remembered for the next start: %s", exc)
+
     def remember_remote(self, remote: dict) -> None:
-        data = self.get()
-        data["remote"] = remote
-        data["last_remote"] = remote            # stays after a Disconnect, so Reconnect has something to use
-        _write(self.path, data)
+        self._change(lambda data: data.update(remote=remote, last_remote=remote))       # last_remote stays after a Disconnect, so Reconnect has something to use
 
     def forget_remote(self) -> None:
         """Not tried again at the next start (the last one stays for Reconnect)."""
-        data = self.get()
-        data.pop("remote", None)
-        _write(self.path, data)
+        self._change(lambda data: data.pop("remote", None))
 
     def forget_last(self) -> None:
-        data = self.get()
-        data.pop("remote", None)
-        data.pop("last_remote", None)
-        _write(self.path, data)
+        self._change(lambda data: (data.pop("remote", None), data.pop("last_remote", None)))
 
     def remember_port(self, port: int) -> None:
-        data = self.get()
-        ports = [port] + [p for p in data.get("ports", []) if p != port]
-        data["ports"] = ports[:4]
-        _write(self.path, data)
+        self._change(lambda data: data.update(ports=([port] + [p for p in data.get("ports", []) if p != port])[:4]))
 
 
 def installed_backend(install_file: Path, python: str = sys.executable) -> Optional[dict]:
