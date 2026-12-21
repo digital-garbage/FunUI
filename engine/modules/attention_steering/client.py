@@ -47,7 +47,10 @@ def choose(rows, cond=None, *, matched=False):
         trial = tuple(round(float(x), 4) for x in pair)
         if any(trial) and all(abs(x) <= MAX_RANGE for x in trial):
             records.append(row)
-            history.append((trial, feedback(row), row.get("faults") or {}))
+            votes = feedback(row)
+            # Variability controls exploration via the issue itself. A complaint
+            # about repeatability must not also penalize an approved focus pair.
+            history.append((trial, (1,)*4 if all(votes[:3]) else votes, row.get("faults") or {}))
 
     context, transfer, interval = explorer.evidence(records, history, cond)
 
@@ -151,19 +154,22 @@ def prepare(run):
     rows = [r for r in rows if other_feedback(r)]
     prompt, temporal = choose(local or rows, run.cond, matched=bool(local))
     gains = preferences.blocks(local or rows)
+    approved = {}
     (prompt, temporal), phases, predictive, pairs = policy.select(
-        local, (prompt, temporal), gains or [1.]*36, feedback)
+        local, (prompt, temporal), gains or [1.]*36, feedback, approved=approved)
     run.note(f"Preference predictor {'active' if predictive else 'inactive'}, matched contrasts {pairs}")
     run.note(f"{counts[0]} model ratings, {counts[1]} matching, prompt {prompt:+.4f}, previous frame {temporal:+.4f}")
     plan = {"prompt": prompt, "temporal": temporal}
     diagnostics = {}
     directions = preferences.semantics(local, run.prompt, diagnostics)
+    for key in correction.get("words", []):
+        directions.pop(str(key), None)
     if local:
         plan["semantic_stats"] = diagnostics
     if correction:
         plan["correction"] = correction
     for name, value in (("gains", gains), ("phases", phases if phases != PHASES[0] else None),
-                        ("recipes", preferences.recipes(local, (prompt, temporal))), ("directions", directions)):
+                        ("recipes", approved), ("directions", directions)):
         if value:
             plan[name] = value
     return plan, {}

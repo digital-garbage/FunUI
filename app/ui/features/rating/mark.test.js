@@ -40,5 +40,12 @@ test("marking stays independent of playback even at the bottom edge", async () =
     assert.equal(pauses, 3);
     button("Use marks").click();
     assert.equal(target.cell, 15);
+
+    const missing = {};
+    await mark({ render: { expandedText: "Blue kite, red kite" } }, missing, "missing");
+    const field = document.querySelector("textarea");
+    field.setSelectionRange(15, 19);
+    [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Use marks").click();
+    assert.deepEqual(missing, { words: "kite", positions: { kite: [1, 2] } });
   } finally { teardownDom(); }
 });

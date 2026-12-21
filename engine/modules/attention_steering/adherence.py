@@ -8,6 +8,8 @@ from .preferences import contrast
 
 def corrections(rows):
     marked = Counter()
+    approvals = Counter()
+    positions = {}
     words = defaultdict(lambda: ([], []))
     regions = [[] for _ in range(16)]
     points = Counter()
@@ -15,18 +17,26 @@ def corrections(rows):
         data = row["rows"]
         reason = (row.get("faults") or {}).get("adherence")
         marks = row.get("marks") or {}
-        good = row["reward"] > 0
+        good = row["reward"] > 0 or bool(row.get("faults") and not reason)
         missing = reason in ("missing", "both")
         extra = reason in ("extra", "both")
         selected = marks.get("words", [])
         if missing and selected:
             marked.update(selected)
+            for key in selected:
+                approvals[key] = 0
+                positions[str(key)] = marks.get("positions", {}).get(str(key))
         ids, logits = data.get("terms_k1"), data.get("scores_k1")
         if (good or (missing and not selected)) and getattr(ids, "shape", None) == (64,) and (
                 getattr(logits, "shape", None) == (64,) and ids.dtype.kind in "iu"):
             for key, score in zip(ids, logits):
                 if key and np.isfinite(score):
-                    words[int(key)][int(good)].append(float(score))
+                    key = int(key)
+                    words[key][int(good)].append(float(score))
+                    if good and key in marked:
+                        approvals[key] += 1
+                    elif missing:
+                        approvals[key] = 0
         cells = data.get("cells_v1")
         if not (good or extra) or cells is None or cells.ndim != 2 or cells.shape[0] != 16:
             continue
@@ -40,13 +50,19 @@ def corrections(rows):
             norm = np.linalg.norm(x)
             if np.isfinite(norm) and norm > 1e-6:
                 regions[i].append((x/norm, good))
-    targets = [k for k, _ in marked.most_common(16)]
+    # Retire only after six subsequent approvals with actual token coverage.
+    # Refit from scratch so changing a rating reverses its effect.
+    retired = {k for k in marked if approvals[k] >= 6}
+    targets = [k for k, _ in marked.most_common() if k not in retired][:16]
     if not targets:
         gaps = [(np.median(pos)-np.median(neg), k) for k, (neg, pos) in words.items()
-                if min(len(pos), len(neg)) >= 2]
+                if k not in retired and min(len(pos), len(neg)) >= 2]
         if gaps and max(gaps)[0] > .05:
             targets.append(max(gaps)[1])
     result = {"words": targets} if targets else {}
+    chosen = {str(k): positions[str(k)] for k in targets if positions.get(str(k))}
+    if chosen:
+        result["positions"] = chosen
     best = 0.
     for i, examples in enumerate(regions):
         if not examples or (points and not points[i]) or len({x.size for x, _ in examples}) != 1:
@@ -57,5 +73,6 @@ def corrections(rows):
         score = np.mean([float(x @ direction) * (1 if liked else -1) for x, liked in examples])
         if score > best:
             best = score
-            result.update(cell=i, direction=direction.tolist())
+            preferred = np.median([float(x @ direction) for x, liked in examples if liked])
+            result.update(cell=i, direction=direction.tolist(), preferred=float(preferred))
     return result

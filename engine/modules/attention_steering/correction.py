@@ -5,7 +5,17 @@ import re
 import torch
 
 
-def spans(values, targets):
+def compatible(q, k, v, layout):
+    signature = getattr(layout, "signature", None)
+    if not signature or len(signature) != 5 or q.ndim != 4 or q.shape != k.shape or q.shape != v.shape:
+        return False
+    spans = {kind: (a, b) for a, b, kind in getattr(layout, "segments", ())}
+    t, u = spans.get("text", (-1, -1))
+    a, b = spans.get("video", (-1, -1))
+    return signature[1] >= 2 and 0 <= t < u <= a < b <= q.size(2) and (b-a) % signature[1] == 0
+
+
+def spans(values, targets, positions=None):
     if not values.get("prompt_offsets") or values.get("text_tags") is None:
         return []
     placed = values["prompt_offsets"]()
@@ -19,12 +29,14 @@ def spans(values, targets):
         key = int.from_bytes(hashlib.blake2b(word.encode(), digest_size=7).digest(), "big")
         if key not in targets and (len(word) < 3 or word in {"shot", "the", "and", "for", "with", "from"}):
             continue
-        if key in found:
-            found[key] = []
-            continue
-        found[key] = [base+j for j, (a, b) in enumerate(offsets)
-                      if match.start() < b <= match.end() and tags[base+j] == 1]
-    return sorted(((k, v) for k, v in found.items() if v), key=lambda item: item[0] not in targets)[:64]
+        found.setdefault(key, []).append([base+j for j, (a, b) in enumerate(offsets)
+                                        if match.start() < b <= match.end() and tags[base+j] == 1])
+    selected = []
+    for key, occurrences in found.items():
+        index, count = (positions or {}).get(str(key), (0, 1))
+        if count == len(occurrences) and 0 <= index < count and occurrences[index]:
+            selected.append((key, occurrences[index]))
+    return sorted(selected, key=lambda item: item[0] not in targets)[:64]
 
 
 def reinforce(q, k, text, video, words, targets, saved):
@@ -60,9 +72,9 @@ def reinforce(q, k, text, video, words, targets, saved):
     # Sample a few video queries and stream the denominator in bounded chunks.
     probe = sample[:, :, ::max(1, (sample.size(2)+7)//8)] / q.size(-1)**.5
     changed = torch.where(accepted.unsqueeze(-1), proposed.float(), old)
-    before = torch.logsumexp(probe @ old.transpose(-1, -2), dim=-1)
-    after = torch.logsumexp(probe @ changed.transpose(-1, -2), dim=-1)
-    other = torch.full_like(before, -torch.inf)
+    before = probe @ old.transpose(-1, -2)
+    after = probe @ changed.transpose(-1, -2)
+    other = torch.full_like(before[..., 0], -torch.inf)
     width = max(1, (1 << 21) // (k.size(0)*k.size(1)*k.size(3)))
     for offset in range(0, k.size(2), width):
         scores = probe @ k[:, :, offset:offset+width].float().transpose(-1, -2)
@@ -70,8 +82,14 @@ def reinforce(q, k, text, video, words, targets, saved):
         if marked:
             scores[..., marked] = -torch.inf
         other = torch.logaddexp(other, torch.logsumexp(scores, dim=-1))
-    gain = (torch.sigmoid(after-other)-torch.sigmoid(before-other)).mean(-1, keepdim=True)
-    accepted = accepted & (gain > 0)
+    # Reject the whole head if one selected token wins at another's expense.
+    # Dropping individual updates would change the denominator we just tested.
+    def shares(logits):
+        total = torch.logaddexp(logits.logsumexp(-1), other)
+        return (logits-total.unsqueeze(-1)).exp().mean(-2)
+
+    gain = shares(after)-shares(before)
+    accepted = accepted & (gain > 0).all(-1, keepdim=True)
     saved["raised"] = accepted.sum()
     out = k.clone()
     out[:, :, chosen] = torch.where(accepted.unsqueeze(-1), proposed, old.to(k.dtype))
@@ -103,6 +121,10 @@ def suppress(v, video, shape, plan, saved):
     delta = candidate.float()-old
     shift = (delta*d).sum(-1, keepdim=True)
     ok = (shift > .8*amount) & (delta.norm(dim=-1, keepdim=True) <= 1.2*amount)
+    # If this region already resembles approved examples, leave it alone.
+    if "preferred" in plan:
+        similarity = torch.nn.functional.normalize(cells[cell], dim=0) @ d
+        ok = ok & (similarity < float(plan["preferred"]))
     saved["suppressed"] = ok.sum()
     out = v.clone()
     out[0, 0, a:b].view_as(grid)[region] = torch.where(ok, candidate, old.to(v.dtype))

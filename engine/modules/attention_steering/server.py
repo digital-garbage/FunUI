@@ -3,7 +3,7 @@ from collections import Counter
 
 import torch
 
-from . import PHASES, MAX_RANGE, START, logit_limit, trajectory
+from . import PHASES, MAX_RANGE, START, logit_limit, trajectory, blend
 from .observe import compare
 from . import context, correction
 
@@ -95,7 +95,7 @@ def sample(run):
     plan = learned.get("correction") or {}
     targets_k = set(plan.get("words", []))
     values = getattr(run, "values", None) or {}
-    words = correction.spans(values, targets_k)
+    words = correction.spans(values, targets_k, plan.get("positions"))
     observed_correction = {}
     edits = context.condition(run, learned.get("directions", {}))
     joint = None
@@ -129,7 +129,7 @@ def sample(run):
                     joint = (values.get("camera_key", 0), values.get("layout_key", 0))
                     recipe = learned.get("recipes", {}).get("%d/%d" % joint)
                     if recipe and len(recipe) == 2 and all(abs(x) <= MAX_RANGE for x in recipe):
-                        mixed = [.75*a + .25*b for a, b in zip((prompt, temporal), recipe)]
+                        mixed = blend((prompt, temporal), recipe)
                         if max(map(abs, mixed)) >= .004:
                             prompt, temporal = mixed
                             targets = f"prompt {prompt:+.4f}, temporal {temporal:+.4f}"
@@ -138,21 +138,26 @@ def sample(run):
                 gain = gains[bi-10] * (phases[phase] if state.steps >= 3 else 1.)
                 if not gain:
                     observed_gains[bi-10] = 0.
-                    return call(q, k, v, info)
                 p, t = prompt*gain, temporal*gain
-                q = steer(q, k, layout, p, t, stats)
-                if (bi == 25 and state.step == state.steps//2 and not observed_correction
-                        and q is not original and q.shape == v.shape):
-                    spans = {kind: (a, b) for a, b, kind in layout.segments}
-                    text = spans["text"]
-                    tags = values.get("text_tags")
-                    if tags is not None and text[1]-text[0] == tags.numel():
-                        k = correction.reinforce(q, k, text, spans["video"], words, targets_k, observed_correction)
-                    v = correction.suppress(v, spans["video"], layout.signature[1:4], plan, observed_correction)
-                blocks.extend([(bi-10, phase)] * (len(stats["rows"])-len(blocks)))
-                # One read-only snapshot per phase, even with several evaluations per step.
-                if snapshot and bi == 10 and state.step not in samples and original is not q:
-                    samples[state.step] = compare(original, k, v, layout, p, t, adjust)
+                # A zero gain disables the general query edit only. Keep the
+                # original query as the measured path and as the correction baseline.
+                observe = snapshot and bi == 10 and state.step not in samples
+                correct = bi == 25 and state.step == state.steps//2 and not observed_correction
+                protected = False
+                if (observe or correct) and correction.compatible(q, k, v, layout):
+                    if observe:
+                        samples[state.step] = compare(original, k, v, layout, p, t, adjust)
+                    if correct:
+                        spans = {kind: (a, b) for a, b, kind in layout.segments}
+                        text = spans["text"]
+                        tags = values.get("text_tags")
+                        if tags is not None and text[1]-text[0] == tags.numel():
+                            k = correction.reinforce(original, k, text, spans["video"], words, targets_k, observed_correction)
+                        v = correction.suppress(v, spans["video"], layout.signature[1:4], plan, observed_correction)
+                        protected = "raised" in observed_correction or "suppressed" in observed_correction
+                if gain and not protected:
+                    q = steer(q, k, layout, p, t, stats)
+                    blocks.extend([(bi-10, phase)] * (len(stats["rows"])-len(blocks)))
         return call(q, k, v, info)
 
     def report(i, x, denoised):
@@ -160,7 +165,9 @@ def sample(run):
         if reported or i != state.steps - 1:
             return
         reported = True
-        if not stats["rows"]:
+        raised = int(observed_correction.pop("raised", 0))
+        suppressed = int(observed_correction.pop("suppressed", 0))
+        if not stats["rows"] and not (raised or suppressed):
             why = ("no indexed sampling attention calls" if not seen else
                    f"no blocks in 10–45 (saw {min(seen)}–{max(seen)})")
             if stats["skips"]:
@@ -182,7 +189,8 @@ def sample(run):
                 if c:
                     observed_gains[block] = gains[block]
                     applied_phases.add(phase)
-        status = "applied" if changed else "skipped"
+        active = changed or raised or suppressed
+        status = "applied" if active else "skipped"
         observed = sum(x is not None for x in samples.values())
         if changed and observed == 3:
             paths = torch.cat([samples[i].cpu() for i in sorted(samples)], dim=1)
@@ -203,11 +211,9 @@ def sample(run):
                 tracks = 0
         schedule = phases if state.steps >= 3 else PHASES[0]
         maximum = max(gains)*max(schedule)
-        raised = int(observed_correction.pop("raised", 0))
-        suppressed = int(observed_correction.pop("suppressed", 0))
         captured, eligible = values.get("semantic_coverage", (0, 0))
         semantic = learned.get("semantic_stats", {})
-        run.note(f"Steering {status}, {targets}, {changed}/{total} query rows changed ({changed/total:.1%}), "
+        run.note(f"Steering {status}, {targets}, {changed}/{total} query rows changed ({changed/max(total, 1):.1%}), "
                  f"{len(steps)}/{state.steps} steps, rejected by conditioning {total-valid}, "
                  f"cap {valid-bounded}, precision {bounded-changed}, path observations {observed}/3, "
                  f"motion samples {tracks}/18, maximum logit limit {logit_limit(prompt*maximum, temporal*maximum):.3f}, "
@@ -216,7 +222,7 @@ def sample(run):
                  f"semantic words {captured}/{eligible}, history {semantic.get('history', 0)}, "
                  f"opposing votes {semantic.get('supported', 0)}, contrast passed {semantic.get('passed', 0)}, "
                  f"adherence boosts {raised} head-token pairs, suppression {suppressed} video rows")
-        if changed:
+        if active:
             embeds = (getattr(run, "values", None) or {}).get("prompt")
             if torch.is_tensor(embeds) and embeds.ndim >= 2:
                 pooled = embeds.reshape(-1, embeds.shape[-1]).mean(0, dtype=torch.float32).half().cpu()

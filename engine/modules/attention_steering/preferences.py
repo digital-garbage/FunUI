@@ -8,11 +8,20 @@ import numpy as np
 from . import MAX_RANGE, vocabulary
 
 
+def content_vote(row):
+    """Adherence and variety have their own controls. Do not blame the
+    executed recipe, block gains or timing for those complaints alone."""
+    faults = row.get("faults")
+    if faults and set(faults) <= {"variability", "adherence"}:
+        return 0
+    return row["reward"]
+
+
 def blocks(records):
     # Compare independently varied gains against the usual gain. Require
     # repeat observations and shrink sparse estimates toward the local mean.
     samples = [(r["rows"]["blocks_v1"], int(r["reward"] > 0)) for r in records
-               if getattr(r["rows"].get("blocks_v1"), "shape", None) == (36,) and r["reward"]]
+               if getattr(r["rows"].get("blocks_v1"), "shape", None) == (36,) and content_vote(r)]
     if len(samples) < 4:
         return None
     gains, votes = map(np.asarray, zip(*samples))
@@ -42,7 +51,7 @@ def recipes(records, proposed=None):
     for row in records:
         data = row["rows"]
         key, pair = data.get("joint_v1"), data.get("focus")
-        if (row["reward"] and getattr(key, "shape", None) == (2,) and key.dtype.kind in "iu"
+        if (content_vote(row) and getattr(key, "shape", None) == (2,) and key.dtype.kind in "iu"
                 and key.any() and getattr(pair, "shape", None) == (2,) and np.all(abs(pair) <= MAX_RANGE)):
             groups[tuple(map(int, key))].append((pair, row["reward"] > 0))
     table = {}
@@ -111,7 +120,7 @@ def semantics(records, text=None, stats=None):
     # Limit fitting work per class, but look through the entire history for
     # rare words. Never count the same clip twice for a single word.
     for row in reversed(records):
-        if not row["reward"] or set(row.get("faults") or {}) in ({"variability"}, {"adherence"}):
+        if not content_vote(row):
             continue
         data = row["rows"]
         legacy = "words_v2" not in data

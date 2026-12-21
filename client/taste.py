@@ -315,6 +315,11 @@ def _restore_pending(key, kind, prompt_id, rows, keep, only=None, mixed=False):
     _prune_aside(key, kind)
 
 
+def _valid_position(pair):
+    return (isinstance(pair, list) and len(pair) == 2 and all(type(v) is int for v in pair)
+            and 0 <= pair[0] < pair[1])
+
+
 def _marks(faults, marks):
     import hashlib
     reason = (faults or {}).get("adherence")
@@ -327,8 +332,16 @@ def _marks(faults, marks):
         words = marks["words"]
         if not isinstance(words, str) or len(words) > 4096:
             raise ValueError("Invalid selection")
-        result["words"] = list(dict.fromkeys(int.from_bytes(hashlib.blake2b(
-            w.casefold().encode(), digest_size=7).digest(), "big") for w in re.findall(r"[^\W\d_]+", words)))[:16]
+        selected = list(dict.fromkeys(w.casefold() for w in re.findall(r"[^\W\d_]+", words)))[:16]
+        keys = {w: int.from_bytes(hashlib.blake2b(w.encode(), digest_size=7).digest(), "big") for w in selected}
+        result["words"] = list(keys.values())
+        positions = marks.get("positions", {})
+        if not isinstance(positions, dict):
+            raise ValueError("Invalid word positions")
+        for word, pair in positions.items():
+            if not _valid_position(pair) or word.casefold() not in keys:
+                continue
+            result.setdefault("positions", {})[str(keys[word.casefold()])] = pair
     if reason in ("extra", "both") and "cell" in marks:
         if type(marks["cell"]) is not int or not 0 <= marks["cell"] < 16:
             raise ValueError("Invalid region")
@@ -363,6 +376,8 @@ def rate(prompt_id, rating, axis=None, faults=None, marks=None):
         if not reason:
             return
         saved = {} if (marks or {}).get("clear") else dict(previous)
+        if "words" in targets or reason == "extra":
+            saved.pop("positions", None)
         saved.update(targets)
         if reason == "extra":
             saved.pop("words", None)
@@ -574,6 +589,10 @@ def _sound_rows(data):
                 return False
             words = marks.get("words", [])
             if not isinstance(words, list) or len(words) > 16 or any(type(w) is not int or not 0 < w < 2**56 for w in words):
+                return False
+            positions = marks.get("positions", {})
+            if not isinstance(positions, dict) or any(k not in set(map(str, words)) or not _valid_position(v)
+                                                      for k, v in positions.items()):
                 return False
             if "cell" in marks and (type(marks["cell"]) is not int or not 0 <= marks["cell"] < 16):
                 return False

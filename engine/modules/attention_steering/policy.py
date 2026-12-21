@@ -4,7 +4,8 @@ from collections import defaultdict
 
 import numpy as np
 
-from . import PHASES, MAX_RANGE
+from . import PHASES, MAX_RANGE, blend
+from .preferences import content_vote, recipes
 
 
 def features(pair, gains, phases):
@@ -39,7 +40,7 @@ def predictor(x, y):
     return fit(x, y)
 
 
-def select(rows, pair, gains, feedback):
+def select(rows, pair, gains, feedback, *, approved=None):
     examples, labels = [], []
     groups = defaultdict(list)
     counts = np.zeros(len(PHASES))
@@ -48,7 +49,7 @@ def select(rows, pair, gains, feedback):
     for row in rows:
         d = row["rows"]
         focus = d.get("focus")
-        if not row["reward"] or getattr(focus, "shape", None) != (2,) or not np.all(abs(focus) <= MAX_RANGE):
+        if not content_vote(row) or getattr(focus, "shape", None) != (2,) or not np.all(abs(focus) <= MAX_RANGE):
             continue
         strength = d.get("blocks_v1", np.ones(36))
         if strength.shape != (36,) or not np.isin(strength, [-1, 0, .5, 1, 1.5]).all():
@@ -114,4 +115,18 @@ def select(rows, pair, gains, feedback):
                 value += .25*np.tanh(contrast @ (x-baseline))
             if value > best:
                 best, choice = value, (candidate, timing)
+    if approved is not None:
+        base, timing = choice
+        reference = features(base, gains, timing)
+        for key, target in recipes(rows, base).items():
+            mixed = blend(base, target)
+            if mixed == tuple(base):
+                continue
+            trial = features(mixed, gains, timing)
+            # Veto a later adjustment when either validated source objects.
+            if model is not None and model(trial) < model(reference)-1e-6:
+                continue
+            if contrast is not None and contrast @ (trial-reference) < -1e-6:
+                continue
+            approved[key] = target
     return choice[0], choice[1], model is not None, len(contrasts)

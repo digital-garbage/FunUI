@@ -43,7 +43,18 @@ export async function mark(scene, target, reason, app) {
     box.node.readOnly = true;
     const remember = () => {
       const selected = box.value.slice(box.node.selectionStart, box.node.selectionEnd).trim();
-      if (selected) draft.words = selected.slice(0, 4096);
+      if (!selected) return;
+      draft.words = selected.slice(0, 4096);
+      delete draft.positions;
+      const tokens = [...box.value.matchAll(/\p{L}+/gu)];
+      const positions = {};
+      for (const token of tokens) {
+        if (token.index < box.node.selectionStart || token.index + token[0].length > box.node.selectionEnd) continue;
+        const word = token[0].toLowerCase();
+        const same = tokens.filter((t) => t[0].toLowerCase() === word);
+        if (same.length > 1) positions[word] = [same.indexOf(token), same.length];
+      }
+      if (Object.keys(positions).length) draft.positions = positions;
     };
     box.node.addEventListener("select", remember);
     box.node.addEventListener("blur", remember);
@@ -120,7 +131,7 @@ export async function mark(scene, target, reason, app) {
   const win = c.modal.generic({ title: "Mark details", onClose: () => cleanup(), size: "md", body: c.region.stack({ gap: "sm", children }),
     actions: [
       c.button.sm({ label: "Cancel", onClick: () => win.close(null) }),
-      c.button.sm({ label: "Clear marks", onClick: () => { delete target.words; delete target.cell; target.clear = true; win.close(null); } }),
-      c.button.sm({ label: "Use marks", tone: "primary", onClick: () => { readSelection(); Object.assign(target, draft); win.close(null); } }),
+      c.button.sm({ label: "Clear marks", onClick: () => { delete target.words; delete target.positions; delete target.cell; target.clear = true; win.close(null); } }),
+      c.button.sm({ label: "Use marks", tone: "primary", onClick: () => { readSelection(); delete target.positions; Object.assign(target, draft); win.close(null); } }),
     ] });
 }

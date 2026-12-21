@@ -37,3 +37,7 @@ TRIALS = (START, (-.03, .03), (.03, -.03), (-.03, -.03),
 PHASES = ((1., 1., 1.),) + tuple(
     tuple(g if i == j else 1. for i in range(3))
     for g in (.75, 1.25) for j in range(3))
+
+
+def blend(base, target):
+    return tuple(.75*a + .25*b for a, b in zip(base, target))

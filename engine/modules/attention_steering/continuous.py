@@ -36,7 +36,7 @@ def repeated_failures(history, context):
     failed = {}
     for (pair, verdict, reasons), relevance in zip(history, context):
         if relevance >= .5:
-            if all(verdict):
+            if all(verdict[:3]):
                 failed.pop(pair, None)
             elif reasons or not any(verdict):
                 failed[pair] = failed.get(pair, 0) + 1
