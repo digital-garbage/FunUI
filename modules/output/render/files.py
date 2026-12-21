@@ -16,6 +16,7 @@ different bytes under a browser that is mid-stream.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -235,17 +236,21 @@ def duration(path: str) -> float | None:
 
 
 def dimensions(path: str) -> tuple[int, int] | None:
-    """(width, height) of the first video stream, or None."""
+    """(width, height) of the first video stream as it is shown (a phone's clip is stored lying down and turned by the player), or None."""
     probe = shutil.which("ffprobe")
     if not probe:
         return None
     proc = subprocess.run([probe, "-v", "error", "-select_streams", "v:0", "-show_entries",
-                           "stream=width,height", "-of", "csv=p=0:s=x", path],
+                           "stream=width,height:stream_tags=rotate:stream_side_data=rotation", "-of", "json", path],
                           capture_output=True, text=True)
     try:
-        w, h = proc.stdout.strip().split("x")[:2]
-        return (int(w), int(h)) if int(w) > 0 and int(h) > 0 else None
-    except ValueError:
+        stream = json.loads(proc.stdout)["streams"][0]
+        w, h = int(stream["width"]), int(stream["height"])
+        turns = [d["rotation"] for d in stream.get("side_data_list") or [] if "rotation" in d] or [(stream.get("tags") or {}).get("rotate") or 0]
+        if round(float(turns[0])) % 180 == 90:
+            w, h = h, w
+        return (w, h) if w > 0 and h > 0 else None
+    except (ValueError, KeyError, IndexError, TypeError):
         return None
 
 
@@ -259,13 +264,6 @@ def frame_rate(path: str) -> str | None:
                           capture_output=True, text=True)
     out = proc.stdout.strip()
     return out if out and out != "0/0" else None
-
-
-def add_silence(src: str, out: str) -> None:
-    """Copy `src` with a silent stereo track added, so it can be joined to clips that have sound."""
-    run([ffmpeg(), "-y", "-i", src, "-f", "lavfi", "-i", f"anullsrc=r={AUDIO_RATE}:cl=stereo",
-         "-shortest", "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-         "-movflags", "+faststart", out])
 
 
 def poster(src: str, out_jpg: str, height: int = 96) -> None:

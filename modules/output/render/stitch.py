@@ -40,6 +40,14 @@ def _f(value, default=0.0) -> float:
     return default if v != v or v in (float("inf"), float("-inf")) else v
 
 
+def _overlaps(prev: dict, clip: dict) -> bool:
+    """Whether the seam after `prev` overlaps the two. One longer than either clip can not: it is a hard cut. A gap before the seam
+    counts with `prev`."""
+    td = _f(prev.get("tdur"))
+    return (str(prev.get("transition") or "").strip() in XFADE and td > 0
+            and _f(prev.get("dur")) + max(0.0, _f(prev.get("gap_after"))) > td and _f(clip.get("dur")) > td)
+
+
 def build_filter(clips: list[dict], tracks: list[dict] | None = None, *, keep_original: bool = True,
                  base_input: int = 0, blank: dict | None = None) -> tuple[str, bool]:
     """-> (filter_complex, has_audio). Input i is clip i; extra audio track j is input
@@ -89,9 +97,7 @@ def build_filter(clips: list[dict], tracks: list[dict] | None = None, *, keep_or
                     acc_a = f"[acgap{i}]"
             name = str(prev.get("transition") or "").strip()
             td = _f(prev.get("tdur"))
-            # A seam longer than either side cannot overlap: it is a hard cut, said nowhere
-            # because xfade itself refuses it.
-            if name in XFADE and td > 0 and acc_dur > td and dur_i > td:
+            if _overlaps(prev, clips[i]):
                 parts.append(f"{acc_v}[v{i}]xfade=transition={XFADE[name]}:duration={td:.3f}:"
                              f"offset={max(0.0, acc_dur - td):.3f}[vx{i}]")
                 acc_v, acc_dur = f"[vx{i}]", acc_dur + dur_i - td
@@ -165,7 +171,7 @@ def _clip_starts(clips: list[dict]) -> dict:
             if gap > 0.001:
                 acc += gap
             td = _f(prev.get("tdur"))
-            if str(prev.get("transition") or "").strip() in XFADE and td > 0 and acc > td and dur > td:
+            if _overlaps(prev, c):
                 at, acc = max(0.0, acc - td), acc + dur - td
             else:
                 at, acc = acc, acc + dur
@@ -308,6 +314,9 @@ def render(project, clips: list[dict], real_fps: bool = False) -> dict:
             fps = max(real)
             for c in clips:
                 c["fps"] = fps
+        for c in clips:
+            if 0 < _f(c.get("dur")) < 1.0 / fps:        # a window that holds no whole frame shows one
+                c["dur"] = 1.0 / fps
         for i, (c, p) in enumerate(zip(clips, paths)):
             c["has_audio"] = files.has_audio(p)
             have, want = files.duration(p), _f(c.get("dur"))
@@ -357,6 +366,10 @@ def render(project, clips: list[dict], real_fps: bool = False) -> dict:
     warnings = []
     if len(drawn) < len(project.overlay_tracks):
         warnings.append(f"{len(project.overlay_tracks) - len(drawn)} overlay(s) left out: their picture is gone from the media library.")
+    unread = sorted({ch for ov in drawn for ch in ov.get("missing") or ()})
+    if unread:
+        warnings.append(f"Overlay text: no font on this computer has {' '.join(unread[:10])}, so the video shows empty boxes there. "
+                        "Install a font with these characters, or change the text.")
     live = len(_live_tracks(project, by_scene))
     if len(tracks) < live:
         warnings.append(f"{live - len(tracks)} audio lane(s) left out: their file is gone or has no sound.")
@@ -389,15 +402,12 @@ def concat(clips: list[dict]) -> dict:
     if not clips:
         raise RenderError("There is nothing to export.")
     stamp = _stamp()
-    parts = []
-    fps = None
+    parts, lengths = [], []
     try:
         for i, c in enumerate(clips):
             out = files.temp_file(f"funui_seg_{stamp}_{i}.mp4")
             src = files.clip_path(c)
-            if fps is None:
-                fps = files.frame_rate(src)           # the first clip's rate: the joiner keeps one
-            files.trim(src, out, c.get("in"), c.get("dur"), fps=fps)
+            files.trim(src, out, c.get("in"), c.get("dur"))
             parts.append(out)
             got, want = files.duration(out), _f(c.get("dur"))
             if got is not None and (got <= 0 or (want > 0 and got < want - max(0.5, 0.1 * want))):
@@ -405,33 +415,28 @@ def concat(clips: list[dict]) -> dict:
                     f"Clip {i + 1} has {got:.1f}s of picture where the timeline expects {want:.1f}s: "
                     f"its render is shorter than the window cut from it (or the window starts past "
                     f"its end). Generate it again, then export.")
+            lengths.append(want or got or 0.0)
         sound = [files.has_audio(p) for p in parts]
-        if any(sound) and not all(sound) and len(parts) > 1:      # the joiner keeps only the first part's streams
-            for k, p in enumerate(parts):
-                if not sound[k]:
-                    fixed = files.temp_file(f"funui_seg_{stamp}_{k}_s.mp4")
-                    files.add_silence(p, fixed)
-                    os.remove(p)
-                    parts[k] = fixed
         name = f"funui_export_{stamp}.mp4"
         out = files.temp_file(name)
         if len(parts) == 1:
             os.replace(parts[0], out)
         else:
-            listing = files.temp_file(f"funui_concat_{stamp}.txt")
-            with open(listing, "w", encoding="utf-8") as fh:
-                for p in parts:
-                    fh.write("file '" + p.replace("'", "'\\''") + "'\n")
-            try:
-                files.run([files.ffmpeg(), "-y", "-f", "concat", "-safe", "0", "-i", listing,
-                            "-c:v", "libx264", "-crf", files.REENCODE_CRF, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
-                            "-movflags", "+faststart", out])
-            finally:
-                for p in parts + [listing]:
-                    try:
-                        os.remove(p)
-                    except OSError:
-                        pass
+            # Joined as the final cut joins: every part fitted to the first one's size and rate, so none is stretched or runs long.
+            w, h = files.dimensions(parts[0]) or (int(_f(clips[0].get("w")) or 768), int(_f(clips[0].get("h")) or 512))
+            fps = _rate(files.frame_rate(parts[0])) or 25.0
+            graph, has_audio = build_filter([{"w": w, "h": h, "fps": fps, "dur": d, "has_audio": s} for d, s in zip(lengths, sound)],
+                                            keep_original=any(sound))
+            cmd = [files.ffmpeg(), "-y"]
+            for p in parts:
+                cmd += ["-i", p]
+            cmd += ["-filter_complex", graph, "-map", "[vbase]"] + (["-map", "[aout]", "-c:a", "aac", "-b:a", "192k"] if has_audio else [])
+            files.run(cmd + ["-c:v", "libx264", "-crf", files.REENCODE_CRF, "-pix_fmt", "yuv420p", "-movflags", "+faststart", out])
+            for p in parts:
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
     except files.ClipError as exc:
         for p in parts:
             try:

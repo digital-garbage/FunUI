@@ -422,3 +422,53 @@ def test_a_picture_render_trims_previews_and_exports_like_any_clip(comfy):
     still = files.temp_file("last.png")
     files.last_frame(files.clip_path(spec), still, 0, 1.0)
     assert os.path.getsize(still) > 0
+
+
+@needs_ffmpeg
+def test_export_of_picked_clips_fits_another_size_and_rate_instead_of_stretching(comfy):
+    import subprocess
+    from PIL import Image
+    make_clip(comfy.output / "wide.mp4", 1.0, size="160x90")
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=white:s=90x90:r=30:d=1.2", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    str(comfy.output / "square.mp4")], check=True, capture_output=True)
+    out = stitch.concat([{"filename": "wide.mp4", "dur": 1.0}, {"filename": "square.mp4", "dur": 1.0}])
+    path = comfy.temp / out["media"]["filename"]
+    assert files.dimensions(str(path)) == (160, 90)
+    assert _video_seconds(path) == pytest.approx(2.0, abs=0.05) and _audio_seconds(path) == pytest.approx(2.0, abs=0.05)
+    shot = comfy.temp / "shot.png"
+    subprocess.run(["ffmpeg", "-y", "-ss", "1.5", "-i", str(path), "-frames:v", "1", str(shot)], check=True, capture_output=True)
+    line = Image.open(shot).convert("L")
+    assert line.getpixel((10, 45)) < 40 and line.getpixel((80, 45)) > 200 and line.getpixel((150, 45)) < 40
+
+
+@needs_ffmpeg
+def test_a_clip_turned_by_its_metadata_gives_its_shown_size(comfy):
+    import subprocess
+    make_clip(comfy.output / "flat.mp4", 1.0, size="160x90")
+    subprocess.run(["ffmpeg", "-y", "-display_rotation", "90", "-i", str(comfy.output / "flat.mp4"), "-c", "copy",
+                    str(comfy.output / "phone.mp4")], check=True, capture_output=True)
+    assert files.dimensions(str(comfy.output / "phone.mp4")) == (90, 160)
+
+
+def test_a_seam_longer_than_the_clip_before_it_is_a_hard_cut_on_both_clocks():
+    clips = [clip("a.mp4", dur=3.0, scene_id="a"), clip("b.mp4", dur=0.2, transition="crossfade", tdur=1.0, scene_id="b"), clip("c.mp4", scene_id="c")]
+    g, _ = stitch.build_filter(clips)
+    assert "xfade" not in g
+    assert stitch._clip_starts(clips) == pytest.approx({"a": 0, "b": 3.0, "c": 3.2})
+
+
+@needs_ffmpeg
+def test_a_window_shorter_than_a_frame_does_not_fill_the_render(comfy):
+    make_clip(comfy.output / "a.mp4", 1.0)
+    out = stitch.render(projects.Project(width=160, height=120), [clip("a.mp4", dur=0.005), clip("a.mp4", dur=1.0)])
+    assert _video_seconds(comfy.temp / out["media"]["filename"]) == pytest.approx(1.04, abs=0.05)
+
+
+def test_text_no_font_can_draw_is_named(tmp_path, monkeypatch):
+    ov = {"text": "Hi \U0001f98a", "font_size": 20}
+    monkeypatch.setattr(overlays, "_WIDE", [])
+    overlays.text_png(ov, str(tmp_path / "t.png"))
+    assert ov["missing"] == ["\U0001f98a"]
+    plain = {"text": "Plain text, 1 2 3!"}
+    overlays.text_png(plain, str(tmp_path / "p.png"))
+    assert plain["missing"] == []
