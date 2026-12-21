@@ -149,7 +149,7 @@ export const api = {
       return again && again.ok === false ? { ok: true, unsure: true } : again;          // the first send may have got through: "already answered" is not "too late"
     }
   },
-  rateShotCamera: (promptId, rating, axis) => call("POST", "/api/m/conditioning_shot_camera/rating", { job: promptId, rating, axis: axis || null }),
+  rateShotCamera: (promptId, rating, axis, faults) => call("POST", "/api/m/conditioning_shot_camera/rating", { job: promptId, rating, axis: axis || null, faults }),
   rateTaste: (promptId, rating, axis, faults) => call("POST", "/api/m/taste/rate", { prompt_id: promptId, rating, axis: axis || null, faults }),
   newTasteGeneration: (promptId) => call("POST", "/api/m/taste/generation", promptId ? { prompt_id: promptId } : {}),
   shotMemory: () => call("GET", "/api/m/conditioning_shot_camera/memory"),

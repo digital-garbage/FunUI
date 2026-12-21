@@ -229,3 +229,31 @@ def test_extended_targets_and_guard():
     for value in (-.241, .241, float("nan"), float("inf")):
         with pytest.raises(ValueError):
             server.sample(SimpleNamespace(hooks=RunHooks(), learned={"temporal": value}))
+
+
+def test_related_new_prompt_retrieves_approved_layout_and_focus(tmp_path, monkeypatch):
+    from engine.modules.shot_memory import client as shots
+    monkeypatch.setattr(taste, "ROOT", tmp_path / "taste")
+    monkeypatch.setattr(shots, "choose_parent", lambda rows, *_: (
+        next((r for r in rows if r["reward"] > 0), None), "test"))
+    manifest = {"model": {"files": {"denoiser": {"sha256": "a" * 64}}},
+                "inputs": {"prompt": "woman walking slowly across a large ballroom"},
+                "plan": [{"module": ID}, {"module": "shot_memory"}]}
+    _, pending, _ = learning.prepare(manifest)
+    learning.finish("skipped", pending, {"captures": {}})
+    assert not taste.rate("skipped", "liked")["recorded"]
+    pack = learning.pack_array
+    learning.finish("clip", pending, {"captures": {
+        ID: {"focus": pack([-.06, .06])},
+        "shot_memory": {"coarse": pack(torch.ones(8, 4, 4).numpy())}}})
+    assert set(taste.rate("clip", "liked")["recorded"]) == {ID, "shot_memory"}
+    manifest["inputs"]["prompt"] += " tonight"
+    sent, _, _ = learning.prepare(manifest)
+    assert sent["learned"]["shot_memory"]["parent"]
+    assert sent["learned"][ID]["prompt"] < 0
+    taste.rate("clip", "disliked", faults={"composition": "placement"})
+    assert learning.prepare(manifest)[0]["learned"]["shot_memory"]["parent"] is None
+    taste.rate("clip", "disliked", faults={"motion": "wrong"})
+    assert learning.prepare(manifest)[0]["learned"]["shot_memory"]["parent"]
+    manifest["inputs"]["prompt"] = "ocean waves"
+    assert learning.prepare(manifest)[0]["learned"]["shot_memory"]["parent"] is None

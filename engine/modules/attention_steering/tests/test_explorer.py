@@ -151,3 +151,31 @@ def test_outer_trials_expand_only_the_liked_control(axis, sign):
 def test_no_likes_can_still_probe_beyond_initial_range():
     rows = [rated(TRIALS[0], None, -1) for _ in range(9)]
     assert max(map(abs, client.choose(rows))) == .08
+
+
+@pytest.mark.parametrize("repeat", [1, 3])
+def test_opposite_complaints_prefer_different_measured_motion(repeat):
+    slow, fast = (-.06, .06), (.06, -.06)
+    rows = []
+    for pair, amount in [(slow, 0), (fast, 1), ((.03, .03), .5)]:
+        track = np.zeros((3, 6, 4, 110), np.float16)
+        assert explorer.motion_amount({"motion_v1": track}) is None
+        track[..., 1] = amount
+        track[..., 74:] = 1
+        row = rated(pair, None, -1 if amount == .5 else 1)
+        row["rows"]["motion_v1"] = track
+        rows.extend([row] * repeat)
+    for reason, expected in [("little", fast), ("excessive", slow)]:
+        rows[-1]["faults"] = {"motion": reason}
+        assert client.choose(rows, matched=True) == expected
+
+
+def test_repeated_joint_rejection_is_local_and_reversible():
+    from engine.modules.attention_steering.continuous import repeated_failures
+    pair = TRIALS[0]
+    bad = (pair, (1, 0, 1, 1), {"composition": "placement"})
+    history = [bad, bad, (TRIALS[1], (1, 1, 1, 1), {})]
+    assert repeated_failures(history, [1, 1, 1]) == [pair]
+    assert not repeated_failures(history, [1, .1, 1])
+    history.append((pair, (1, 1, 1, 1), {}))
+    assert not repeated_failures(history, [1] * 4)

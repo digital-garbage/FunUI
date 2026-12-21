@@ -15,7 +15,7 @@ def motion_vector(data):
     # already included in displacement. Ignore missing depths and static clips.
     values = track.astype(np.float32)
     pan = values[..., :2] * 6  # comparable weight to the 36 individual cells
-    local = values[..., 2:74] * values[..., 74:].repeat(2, axis=-1)
+    local = values[..., 2:74]
     vector = np.concatenate((pan, local), axis=-1).ravel()
     length = np.linalg.norm(vector)
     return vector / length if length > 1 else None
@@ -97,3 +97,45 @@ def path_prior(records, history, cond, trials):
         return {}
     correction = np.mean(suggestions[-6:], axis=0).clip(-.25, .25) * reliable * .1
     return dict(zip(trials, correction))
+
+
+def motion_amount(data):
+    """Mean displacement at confident sites, including camera travel.
+    Local residual + pan reconstructs the already confidence-weighted flow.
+    Missing observations must never look like a stationary shot.
+    """
+    track = data.get("motion_v1")
+    if track is None or track.shape != (3, 6, 4, 110) or not np.isfinite(track).all():
+        return None
+    x = track.astype(np.float32).reshape(-1, 110)
+    confidence = x[:, 74:]
+    if confidence.sum() < 36:
+        return None
+    flow = x[:, 2:74].reshape(-1, 36, 2) + x[:, None, :2]
+    return float(np.linalg.norm(flow, axis=-1).sum() / confidence.sum())
+
+
+def motion_preferences(records, history):
+    """Bounded tie-break among previously approved recipes for comparable shots.
+    Infer no direction from a coefficient sign. Only compare actual observations.
+    """
+    bonus = {}
+    complaints = []
+    accepted = []
+    for row, (pair, votes, faults) in zip(records[-32:], history[-32:]):
+        reason = faults.get("motion")
+        if not (all(votes) or reason in ("little", "missing", "excessive")):
+            continue
+        amount = motion_amount(row["rows"])
+        if amount is None:
+            continue
+        if all(votes):
+            accepted.append((pair, amount))
+        else:
+            complaints.append((amount, -1 if reason == "excessive" else 1))
+    if complaints:
+        for pair, amount in accepted:
+            # Conflicting evidence cancels. Cap the contribution of any one recipe.
+            changes = [direction * (amount - ref) for ref, direction in complaints]
+            bonus.setdefault(pair, []).append(float(np.mean(np.clip(changes, -1, 1))))
+    return {pair: .06 * float(np.mean(values)) for pair, values in bonus.items()}

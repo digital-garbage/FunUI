@@ -27,7 +27,11 @@ def register(table, base: str) -> None:
     async def _rating(req):
         try:
             body = await req.json()
-            memory().on_rating(str(body["job"]), body["rating"], body.get("axis"))
+            from .taste import valid_faults
+            faults = body.get("faults")
+            if faults is not None and (not valid_faults(faults) or body["rating"] != "disliked" or body.get("axis")):
+                raise ValueError("Invalid detailed camera rating")
+            memory().on_rating(str(body["job"]), body["rating"], body.get("axis"), faults)
         except (KeyError, ValueError, TypeError) as exc:
             return web.json_response({"why": str(exc)}, status=400)
         return web.json_response({"ok": True})

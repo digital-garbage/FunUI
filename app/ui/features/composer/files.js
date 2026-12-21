@@ -31,7 +31,14 @@ export function files(app) {
         continue;
       }
       for (const kd of kinds) {
-        if (automatic(k) && kd.kind === "attention_steering") {
+        if (automatic(k) && kd.kind === "shot_memory") {
+          const model = modelName(k) || k;
+          ratings.push(row("Shot memory", `For ${model} · ${size(kd.bytes)}`, async () => {
+            if (!(await sure("Clear shot memory", `Forget rated and pending layouts for ${model}?`))) return;
+            try { await app.api.clearTasteKind(k, kd.kind); } catch (err) { c.toast.warn({ text: err.message }); }
+            draw();
+          }));
+        } else if (automatic(k) && kd.kind === "attention_steering") {
           const model = modelName(k) || k;
           const details = kd.file
             ? `${kd.ratings} ratings · ${kd.observations} observations · ${kd.forecasts} prediction${kd.forecasts === 1 ? "" : "s"} · ${kd.trajectories ?? 0} motion records · ${size(kd.fileBytes)}`

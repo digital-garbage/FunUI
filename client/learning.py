@@ -32,6 +32,7 @@ class PrepareRun:
     taste: Optional[taste.Handle]
     cond: Any = None
     notes: list = field(default_factory=list)
+    prompt: str = ""
 
     def note(self, text: str) -> None:
         self.notes.append(text)
@@ -135,7 +136,7 @@ def prepare(manifest: dict, titles: Optional[Dict[str, str]] = None) -> tuple:
         automatic = getattr(part, "automatic_key", None)
         local = taste.Handle(automatic(out)) if automatic else handle
         run = PrepareRun(module_id, dict((out.get("settings") or {}).get(module_id) or {}), local,
-                         known_cond(pending["prompt"]))
+                         known_cond(pending["prompt"]), prompt=pending["prompt"])
         try:
             got, capture = part.prepare(run)
         except LookupError as exc:                          # needs something the run lacks: off for this run
@@ -183,6 +184,12 @@ def finish(job_id: str, pending: Optional[dict], job: dict) -> None:
                     rows[name] = decode_array(entry)
                 except (KeyError, ValueError, TypeError) as exc:
                     log.warning("capture %s of %s unreadable: %s", name, module_id, exc)
+            required = getattr(client_part(module_id), "REQUIRED_CAPTURE", None)
+            if required and required not in rows:
+                continue
+            if required and pending.get("prompt"):
+                from .rating_context import signature
+                rows["terms_v1"] = signature(pending["prompt"])
             if not rows:
                 continue                                    # a module that recorded nothing this run leaves nothing to rate
             # Let a module record a prediction before this clip has a verdict.

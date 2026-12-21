@@ -59,3 +59,51 @@ def test_a_run_works_on_the_memory_it_was_sent_with_and_hands_back_what_it_chang
         assert mine["seen"] == {"cat": 1, "dog": 1} and "job1" in mine["runs"]
     finally:
         memory.set_path(None)
+
+
+def test_editor_switch_reaches_prepare_and_normal_log(monkeypatch, caplog):
+    import json
+    import logging
+    from backend.runner import model_families
+    from client import runs, stations
+    from core import log, log_policy
+
+    installed = modules.feature_modules()
+    caps = {"backend_version": "6.0.0", "modules": sorted(installed),
+            "families": {"h3": model_families()["h3"][0].to_public()},
+            "models": [{"name": n, "kind": k, "sha256": c * 64} for n, k, c in
+                       (("dit", "denoiser", "b"), ("te", "text_encoder", "c"), ("vv", "vae", "d"))]}
+    card = next(m for m in stations.ui_manifest(caps)["modules"] if m["title"] == "Shot camera")
+    slots, _ = stations.apply_inputs(stations.slots_for("h3", caps), {"prompt": {"text": PROMPT}})
+    settings = next(s for s in slots if s.get("hidden"))["inputs"]
+    tree = {card["id"]: {"enabled": True, "shot_cuts": True}, "shot_camera": {"enabled": False}}
+    settings["settings"] = json.dumps(tree)
+    job = modules.Stations(stations.plan(slots, caps)["prompt"], installed)
+    monkeypatch.setattr(log_policy, "xverbose", False)
+    logged = []
+    monkeypatch.setattr(log, "info", lambda source, text: logged.append((source, text)))
+    values = {"prompt": PROMPT, "seconds": 5.0}
+    with caplog.at_level(logging.INFO, logger="backend.modules"):
+        job.join("prepare", None, None, values=values)
+    assert "00:" in values["prompt"]
+    assert "Camera applied," in caplog.text
+    runs._log_notes(job.notes)
+    assert len(logged) == 1 and logged[0][0] == "FunUI Shot camera"
+    assert logged[0][1].startswith("Camera applied,")
+    for off in ({"camera": True}, {"modules": [card["id"]]}):
+        settings["settings"] = json.dumps({**tree, "_off": off})
+        assert all(s["module"] != "shot_camera" for s in stations.plan(slots, caps)["prompt"]["plan"])
+
+
+def test_normal_camera_status_explains_silent_paths():
+    from core import log_policy
+    for settings, prompt, reason in [
+        ({}, PROMPT, "no camera options"),
+        ({"shot_views": True}, "plain prompt", "no [Shot N]"),
+        ({"shot_views": True, "shot_views_chance": 0.0}, PROMPT, "Camera unchanged"),
+    ]:
+        r = run({"enabled": True, **settings}, {"prompt": prompt})
+        server.prepare(r)
+        report, = filter(log_policy.generation_report, r.notes)
+        assert reason in report and not log_policy.steering_report(report)
+        assert r.values["prompt"] == prompt

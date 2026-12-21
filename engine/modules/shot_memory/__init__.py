@@ -7,7 +7,7 @@ per 4x4-latent cell per channel, averaged over the whole clip) waits beside your
 liked shot (its coarse noise blended into the fresh noise, the fine noise always fresh so the details are new) or starts
 fresh. Both choices learn from ratings (Thompson draws, made on this computer when the run is sent): whether reusing beats
 fresh for this key, which liked shot, and how strongly. A liked child is a shot in its own right, so good shots breed.
-The noise stays unit Gaussian. Zero model calls. Sound noise is never touched. Needs a Taste key.
+The noise stays unit Gaussian. Zero model calls. Sound noise is never touched. Uses model-specific ratings.
 """
 
 CONTRACT = 2
@@ -24,7 +24,7 @@ SWITCH = "enabled"
 
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Shot memory",
-                "hint": "Some runs start from the layout of a shot you liked, with new details; ratings tune how often."},
+                "hint": "For similar prompts, sometimes reuse coarse starting noise from shots with approved composition. Stored per model."},
     "mode": {"type": "enum", "default": "learned", "options": [
         {"value": "learned", "label": "Learn from ratings"}, {"value": "manual", "label": "My value"}],
         "label": "How much", "ui": "segmented",

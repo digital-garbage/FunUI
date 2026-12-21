@@ -5,7 +5,10 @@ import random
 
 import numpy as np
 
-from client import learning
+from client import learning, rating_context
+from engine.modules.attention_steering.client import automatic_key as automatic_key
+
+REQUIRED_CAPTURE = "coarse"
 
 KIND = "shot_memory"
 KEEP = 64
@@ -83,7 +86,12 @@ def prepare(run):
         raise LookupError("off: set a Taste key first, it is what your ratings teach")
     manual = run.settings.get("mode") == "manual"
     manual_amount = min(max(float(run.settings.get("amount", START_AMOUNT)), 0.0), AMOUNT_MAX)
-    rows = shots(run.taste.rows(KIND, blind_to="image"))
+    history = run.taste.rows(KIND, blind_to="image")
+    if run.prompt or run.cond is not None:
+        history = rating_context.matching(history, run.prompt, run.cond)
+    # A detailed vote explicitly approves every aspect left on Good.
+    rows = shots([dict(r, reward=-1 if "composition" in r["faults"] else 1)
+                  if r.get("faults") else r for r in history])
     rng = run.taste.rng()
     channels = int(rows[-1]["coarse"].shape[0]) if rows else 0
     parent, why = choose_parent(rows, run.cond, channels, rng)

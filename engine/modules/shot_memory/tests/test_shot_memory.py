@@ -73,3 +73,22 @@ def test_the_client_goes_fresh_without_a_liked_shot_and_reuses_one_once_liked():
     got, cap = next((g, c) for g, c in (part.prepare(learning.PrepareRun("shot_memory", {"mode": "manual", "amount": 0.5}, taste.Handle("fox")))
                                         for _ in range(60)) if g["parent"] is not None)
     assert got["amount"] == 0.5 and int(cap["parent"]) >= 100
+
+
+def test_automatic_layout_rating_reaches_next_h3_run(monkeypatch):
+    manifest = {"model": {"files": {"denoiser": {"sha256": "a" * 64}}},
+                "inputs": {"prompt": "a fox runs"},
+                "plan": [{"module": "shot_memory"}]}
+    rng = random.Random(11)
+    monkeypatch.setattr(taste.Handle, "rng", lambda self: rng)
+    sent, pending, _ = learning.prepare(manifest)
+    _, captures, _ = generate(sent["learned"]["shot_memory"])
+    learning.finish("layout", pending, {"captures": {"shot_memory": captures}})
+    assert taste.rate("layout", "liked")["recorded"] == ["shot_memory"]
+    draws = [learning.prepare(manifest)[0]["learned"]["shot_memory"] for _ in range(24)]
+    draw = next(d for d in draws if d["parent"])
+    np.testing.assert_array_equal(learning.decode_array(draw["parent"]), learning.decode_array(captures["coarse"]))
+    _, child, run = generate(draw)
+    assert "liked layout" in run.notes[-1] and "coarse" in child
+    taste.rate("layout", "disliked", faults={"composition": "framing"})
+    assert all(learning.prepare(manifest)[0]["learned"]["shot_memory"]["parent"] is None for _ in range(24))

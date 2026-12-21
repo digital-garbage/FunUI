@@ -30,7 +30,20 @@ def frontier(history, context, interval):
     return max(options)[2] if options else None
 
 
-def choose(history, context, transfer, interval, prior, near):
+def repeated_failures(history, context):
+    # Repeated, unresolved complaints about a specific combination should
+    # outweigh success on either control in isolation. Recompute on re-rating.
+    failed = {}
+    for (pair, verdict, reasons), relevance in zip(history, context):
+        if relevance >= .5:
+            if all(verdict):
+                failed.pop(pair, None)
+            elif reasons or not any(verdict):
+                failed[pair] = failed.get(pair, 0) + 1
+    return [pair for pair, count in failed.items() if count >= 2]
+
+
+def choose(history, context, transfer, interval, prior, near, motion=None):
     pairs = np.asarray([p for p, _, _ in history])
     votes = np.array([v for _, v, _ in history], dtype=float)
     # A corroborating trajectory is at most a quarter of a motion vote.
@@ -39,8 +52,9 @@ def choose(history, context, transfer, interval, prior, near):
     age = np.arange(len(history)-1, -1, -1)
     weight = np.asarray(context) * (.05 + .95 * np.exp2(-age / 9))
     last = pairs[-1]
+    avoided = repeated_failures(history, context)
     probe = frontier(history, context, interval)
-    if probe is not None:
+    if probe is not None and probe not in avoided:
         return probe
     # Refine inside the range supported by positive feedback for this prompt.
     low, high = np.full(2, -BASE_RANGE), np.full(2, BASE_RANGE)
@@ -54,7 +68,7 @@ def choose(history, context, transfer, interval, prior, near):
             if BASE_RANGE < abs(last[axis]) < MAX_RANGE:
                 candidate = last.copy()
                 candidate[axis] = np.sign(last[axis]) * min(MAX_RANGE, abs(last[axis])+RANGE_STEP)
-                if not any(np.linalg.norm(candidate-p) < .01 for p in pairs[-12:]):
+                if tuple(candidate.round(4)) not in avoided and not any(np.linalg.norm(candidate-p) < .01 for p in pairs[-12:]):
                     return tuple(map(float, candidate.round(4)))
     # Broad coverage first, then refine the optimum locally. No sampling RNG.
     axes_grid = [np.linspace(a, b, 1 + round((b-a)/.01)) for a, b in zip(low, high)]
@@ -83,7 +97,7 @@ def choose(history, context, transfer, interval, prior, near):
             options = [base] + [t for t, parent in near.items() if parent == base]
             if any(np.linalg.norm(np.subtract(t, trial)) < .016 for t in negatives):
                 for option in options:
-                    if option != history[-1][0] and option not in negatives:
+                    if option != history[-1][0] and option not in negatives and option not in avoided:
                         return option
     curiosity = 3.0 if clustered else 1.3 if search else {1: 1., 3: .42, 6: .12}[interval]
 
@@ -114,6 +128,13 @@ def choose(history, context, transfer, interval, prior, near):
             mean += proximity @ bias / proximity.sum(1, keepdims=True).clip(min=1)
         # Combination of weakest and average aspect, with an uncertainty bonus.
         utility = .5 * (mean.min(1) + mean.mean(1)) + curiosity / np.sqrt(3 + counts[:, 0])
+        if motion:
+            delta = (points[:, None] - np.asarray(list(motion))) / .018
+            proximity = np.exp(-.5 * np.square(delta).sum(2))
+            utility += proximity @ np.asarray(list(motion.values())) / proximity.sum(1).clip(min=1)
+        if avoided:
+            delta = (points[:, None] - np.asarray(avoided)) / .008
+            utility -= .12 * np.exp(-.5 * np.square(delta).sum(2).min(1))
         if len(rejected) >= 3:
             utility += .14 * np.sqrt(squared[:, -len(rejected):].sum(2).min(1))
         if interval != 3 and votes[-1, :3].min() > .5:

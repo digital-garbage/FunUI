@@ -68,10 +68,13 @@ export default {
       } catch (err) { c.toast.warn({ text: "Rating saved to the scene, but learning failed. " + err.message }); }
       try {
         if (app.api.rateShotCamera) {
-          const camera = body.faults ? (body.faults.composition || body.faults.motion ? "disliked" : "liked") : body.rating;
-          await app.api.rateShotCamera(t.render.promptId, camera, body.axis);
+          await app.api.rateShotCamera(t.render.promptId, body.rating, body.axis, body.faults);
         }
-      } catch { /* no shot camera here, or it did not choose for this run: nothing to learn */ }
+      } catch (err) {
+        if (app.pipeline.activeModules?.().some((m) => m.id === "conditioning_shot_camera")) {
+          c.toast.warn({ text: "Shot camera could not update this rating. " + err.message });
+        }
+      }
     };
     const slotOf = () => (app.pipeline.slots() || []).find((x) => x.node === "FunUIEnhancePrompt");
     /** A comment on the enhancer's last rewrite, asked for in a window (the same as the Chat tab's). */

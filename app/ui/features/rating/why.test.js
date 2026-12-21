@@ -58,10 +58,10 @@ test("the detailed form saves multiple issues on one clip and reopens them", asy
     const { default: rating } = await import("./index.js");
     const project = { scenes: [{ id: "a", text: "test", source: { type: "t2v" } }],
       scene_renders: { a: { media: { filename: "video.mp4" }, promptId: "p1" } } };
-    const sent = [];
+    const sent = [], camera = [];
     const app = { project: { project, edit: (fn) => fn(project), pref: (_, d) => d }, selection: { focus: "a" },
       pipeline: { slots: () => [], activeModules: () => [{ id: "learner", learns: true, settings: {} }], useful: () => true, currentValues: () => ({}) },
-      api: { rateTaste: async (...args) => { sent.push(args); return {}; } }, on: () => () => {} };
+      api: { rateShotCamera: async (...args) => camera.push(args), rateTaste: async (...args) => { sent.push(args); return {}; } }, on: () => () => {} };
     const host = document.createElement("div");
     document.body.append(host);
     rating.setup({ host, app });
@@ -78,6 +78,7 @@ test("the detailed form saves multiple issues on one clip and reopens them", asy
       fields[i].dispatchEvent(new window.Event("change"));
     }
     await click("Save rating");
+    assert.deepEqual(camera, sent);
     assert.deepEqual(sent, [["p1", "disliked", null, { motion: "wrong", quality: "artifacts" }]]);
     assert.equal(project.scenes[0].rating, "Disliked: Wrong motion, Visual artifacts");
     await click("Rate scene");

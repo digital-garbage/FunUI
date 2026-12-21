@@ -498,7 +498,7 @@ def _sign(rating, axis):
 
 
 @_locked
-def on_rating(prompt_id, rating, axis=None):
+def on_rating(prompt_id, rating, axis=None, faults=None):
     """A clip was rated: the views and camera choices of the run that made it share the credit or the blame.
     Changing or clearing the rating takes the earlier lesson back first, so the last word counts and a
     forgotten rating leaves nothing behind. -> choices now rated."""
@@ -507,16 +507,42 @@ def on_rating(prompt_id, rating, axis=None):
     run = (data.get("runs") or {}).get(pid)
     if not isinstance(run, dict):
         return 0
-    before, sign = (data.get("rated") or {}).get(pid, 0), _sign(rating, axis)
+    before = (data.get("rated") or {}).get(pid, 0)
+    # Preserve the old scalar format for whole-clip votes. Their original
+    # arm weights must also be used when reversing pre-upgrade feedback.
+    sign = dict(faults) if faults else _sign(rating, axis)
     if before == sign:
         return 0
-    taught = [(lemma, phrase) for lemma, phrase in _detail_pairs(run, sign) if phrase] if sign else []
+
+    def apply(verdict, undo=False):
+        weight = -1.0 if undo else 1.0
+        if isinstance(verdict, dict):
+            composition = -1 if "composition" in verdict else 1
+            motion = -1 if "motion" in verdict else 1
+            moves, layout = [], []
+            for arm in run.get("arms") or []:
+                if isinstance(arm, str):
+                    (moves if arm.startswith(("move:", "style:")) else layout).append(arm)
+            # Insufficient motion cannot be blamed on choosing to add a move,
+            # nor excessive motion on choosing to leave the camera still.
+            if verdict.get("motion") in ("missing", "little"):
+                moves = [a for a in moves if a != "move:yes"]
+            elif verdict.get("motion") == "excessive":
+                moves = [a for a in moves if a != "move:no"]
+            # Views and framing should survive a complaint about movement.
+            # Detailed votes give no evidence about added prose.
+            return (rate_views(run.get("views"), composition, weight)
+                    + rate_arms(layout, composition, weight)
+                    + rate_arms(moves, motion, weight)), []
+        pairs = ((data.get("lessons") or {}).get(pid) if undo else
+                 [(lemma, phrase) for lemma, phrase in _detail_pairs(run, verdict) if phrase])
+        return (rate_views(run.get("views"), verdict, weight)
+                + rate_arms(run.get("arms"), verdict, weight)
+                + _apply_detail_lesson(run, verdict, undo=undo, pairs=pairs)), pairs
+
     if before:
-        rate_views(run.get("views"), before, -1.0)
-        rate_arms(run.get("arms"), before, -1.0)
-        _apply_detail_lesson(run, before, undo=True, pairs=(data.get("lessons") or {}).get(pid))
-    n = (rate_views(run.get("views"), sign) + rate_arms(run.get("arms"), sign)
-         + _apply_detail_lesson(run, sign, pairs=taught)) if sign else 0
+        apply(before, undo=True)
+    n, taught = apply(sign) if sign else (0, [])
     data = _read()
     lessons = data.setdefault("lessons", {})
     if taught:

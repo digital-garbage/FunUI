@@ -4,6 +4,7 @@ import hashlib
 from . import ID, MAX_RANGE, START, TRIALS, explorer, continuous
 
 KIND = ID
+REQUIRED_CAPTURE = "focus"
 
 
 def automatic_key(manifest):
@@ -33,7 +34,7 @@ def feedback(row):
 NEAR = {tuple(round(x * .85, 4) for x in trial): trial for trial in TRIALS}
 
 
-def choose(rows, cond=None):
+def choose(rows, cond=None, *, matched=False):
     # Refit from the rated records so changing or clearing a vote is reversible.
     history, records = [], []
     for row in rows:
@@ -49,12 +50,15 @@ def choose(rows, cond=None):
 
     prior = explorer.path_prior(records, history, cond, TRIALS) if cond is not None else {}
 
+    motion = explorer.motion_preferences(records, history) if matched else {}
     if len(history) >= 6 or any(t not in TRIALS and t not in NEAR for t, _, _ in history):
-        return continuous.choose(history, context, transfer, interval, prior, NEAR)
+        return continuous.choose(history, context, transfer, interval, prior, NEAR, motion)
 
     # After repeated outright dislikes, revisit stale alternatives before
     # letting old wins dominate. A single complaint cannot reset the model.
     searching = len(history) >= 3 and not any(any(v) for _, v, _ in history[-3:])
+
+    avoided = continuous.repeated_failures(history, context)
 
     def score(trial):
         prompt, temporal = trial
@@ -68,9 +72,9 @@ def choose(rows, cond=None):
             elif NEAR.get(trial, trial) == NEAR.get((p, t), (p, t)):
                 weights = (.65,) * 4
             else:
-                motion = (p == prompt if faults.get("motion") == "wrong" else t == temporal)
+                same_control = (p == prompt if faults.get("motion") == "wrong" else t == temporal)
                 quality = (abs(p), abs(t)) == (abs(prompt), abs(temporal))
-                weights = (.35 * motion, .35 * (p == prompt), .2 * quality,
+                weights = (.35 * same_control, .35 * (p == prompt), .2 * quality,
                            .2 * (abs(t) == abs(temporal)))
             for i, weight in enumerate(weights):
                 weight *= relevance
@@ -93,7 +97,9 @@ def choose(rows, cond=None):
             # Repetition calls for a more distant move in the bounded grid.
             distance = sum(abs(a-b) for a, b in zip(trial, last)) / .24
             balanced += (.18 if interval == 1 else -.35) * distance
-        return balanced
+        if trial in avoided or NEAR.get(trial) in avoided:
+            balanced -= .12
+        return balanced + motion.get(NEAR.get(trial, trial), 0.)
 
     if not history:
         return START
@@ -126,8 +132,10 @@ def choose(rows, cond=None):
 
 def prepare(run):
     rows = run.taste.rows(KIND)
-    prompt, temporal = choose(rows, run.cond)
-    run.note(f"{len(rows)} model ratings, prompt {prompt:+.4f}, previous frame {temporal:+.4f}")
+    from client.rating_context import matching
+    local = matching(rows, run.prompt, run.cond)
+    prompt, temporal = choose(local or rows, run.cond, matched=bool(local))
+    run.note(f"{len(rows)} model ratings, {len(local)} matching, prompt {prompt:+.4f}, previous frame {temporal:+.4f}")
     return {"prompt": prompt, "temporal": temporal}, {}
 
 
@@ -156,6 +164,4 @@ def predict_unrated(capture, history):
     baseline = y.mean(0)
     coef = np.linalg.solve(train.T @ train + 12 * np.eye(train.shape[1]), train.T @ (y - baseline))
     predictions = (baseline + ((current - center) / scale).clip(-3, 3) @ coef).clip(0, 1)
-    score = (predictions.mean(1) + predictions.min(1)) / 2
-    return {"forecast_v1": predictions.astype(np.float32), "baseline_v1": baseline.astype(np.float32),
-            "suggested_focus": np.asarray(TRIALS[score[1:].argmax()], np.float32)}
+    return {"forecast_v1": predictions.astype(np.float32), "baseline_v1": baseline.astype(np.float32)}

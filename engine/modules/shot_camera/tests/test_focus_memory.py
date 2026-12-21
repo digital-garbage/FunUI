@@ -203,3 +203,17 @@ def test_plan_reports_what_it_drew_and_a_liked_style_is_drawn_more():
     plain = sum("style:hold" in sc.add_camera_moves(P, seed=s, chance=1.0)[1][0]["arms"] for s in range(60))
     assert holds > plain
 
+
+
+def test_detailed_verdict_separates_views_and_movement_and_undo(store):
+    fm.record_run("clip", {"views": [{"view": "wide"}], "arms": ["move:yes", "style:travel"]})
+    fm.on_rating("clip", "disliked", faults={"motion": "excessive"})
+    assert fm.view_stats()["wide"] == (1, 0)
+    assert fm.effective_chance(.5) < .5
+    fm.on_rating("clip", "disliked", faults={"composition": "camera"})
+    assert fm.view_stats()["wide"] == (0, 1)
+    assert fm.effective_chance(.5) > .5
+    fm.on_rating("clip", None)
+    assert fm.view_stats()["wide"] == (0, 0)
+    assert fm.effective_chance(.5) == .5
+    assert fm.arm_stats()["style:travel"] == (0, 0)

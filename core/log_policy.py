@@ -18,3 +18,7 @@ def alert(note):
 
 def steering_report(text):
     return text.startswith(("Steering applied,", "Steering skipped,", "Steering unconfirmed,"))
+
+
+def generation_report(text):
+    return steering_report(text) or text.startswith(("Camera applied,", "Camera unchanged,", "Camera skipped,"))

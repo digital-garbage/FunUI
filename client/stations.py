@@ -104,7 +104,7 @@ def ui_manifest(caps: dict, local=()) -> dict:
                     "after": [], "before": [], "stage": "", "category": public.get("category", ""), "family": public.get("family", ""), "status": public.get("status", "experimental"),
                     "learns": _learns(module_id),
                     "nodes": [NODE_NAMES.get(module_id, MODULE + module_id)] if station else []})
-        if module_id == "attention_steering":
+        if module_id in ("attention_steering", "shot_memory"):
             from engine.modules.attention_steering.client import key_for
             out[-1]["ratingKeys"] = {f["name"]: key_for(f["sha256"]) for f in _model_files("denoiser", caps)
                                      if f.get("name") and f.get("sha256")}
@@ -487,6 +487,8 @@ def switched_off(tree: dict, caps: dict) -> set:
     """The features this project turned off (one by one, all, the guidance ones, the camera one)."""
     off = tree.get("_off") if isinstance(tree.get("_off"), dict) else {}
     ids = {i for i in (off.get("modules") or []) if isinstance(i, str)}
+    if UI_IDS["shot_camera"] in ids:
+        ids.add("shot_camera")
     decls = modules(caps)
     if off.get("all") is True:
         ids |= {i for i, d in decls.items() if not is_station(d)}
@@ -518,6 +520,11 @@ def module_settings(slots: List[dict], caps: dict) -> Tuple[Dict[str, dict], Lis
                 values[key] = value
         out[module_id] = values
     tree = tree_of(slots)
+    # The prompt menu saves its public id. Older projects can carry the
+    # engine id as well, so the current editor value must win in either order.
+    camera = tree.get(UI_IDS["shot_camera"])
+    if isinstance(camera, dict):
+        tree = {**tree, "shot_camera": camera}
     for module_id, own in tree.items():
         decl = decls.get(module_id)
         if decl is None or is_station(decl) or not isinstance(own, dict):

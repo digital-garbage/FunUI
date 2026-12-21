@@ -69,6 +69,9 @@ def prepare(run) -> None:
     text = str(run.values.get("prompt") or "")
     values = run.settings
     if not rewrites(values, text):
+        reason = ("no camera options enabled" if not any(values.get(k) for k in CAMERA_SWITCHES)
+                  else "no [Shot N] blocks in the prompt")
+        run.note(f"Camera skipped, {reason}")
         return
     learned = run.learned or {}
     pieces = learned.get("pieces") or []
@@ -78,9 +81,18 @@ def prepare(run) -> None:
         try:
             out, said, chose = rewrite(text, values, run.values.get("seconds"), pieces, str(values.get("project") or ""))
         except Exception as exc:                                 # noqa: BLE001 -- a rewrite is never worth the run
+            run.note(f"Camera skipped, rewrite failed ({type(exc).__name__})")
             run.note(f"left the prompt as written ({type(exc).__name__}: {exc})")
             return
         run.values["prompt"] = out
+        # Detailed notes can contain prompt fragments. Keep the normal line
+        # limited to the outcome and counts, even when focus infusion ran.
+        if out != text:
+            count = len(engine.SHOT.findall(out))
+            run.note(f"Camera applied, prompt rewritten ({count} shots, {len(chose['views'])} views, "
+                     f"{chose['arms'].count('move:yes')} automatic moves)")
+        else:
+            run.note("Camera unchanged, no eligible edit selected for these shots")
         run.note(said)
         if job and (chose["views"] or chose["arms"] or chose.get("text") is not None):
             try:
