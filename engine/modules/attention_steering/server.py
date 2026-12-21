@@ -3,7 +3,7 @@ from collections import Counter
 
 import torch
 
-from . import MAX_RANGE, START, logit_limit, trajectory
+from . import PHASES, MAX_RANGE, START, logit_limit, trajectory
 from .observe import compare
 from . import context
 
@@ -88,6 +88,10 @@ def sample(run):
     gains = learned.get("gains", [1.] * 36)
     if len(gains) != 36 or any(g not in (0., .5, 1., 1.5) for g in gains):
         raise ValueError("Invalid attention block strengths")
+    phases = tuple(learned.get("phases", PHASES[0]))
+    if phases not in PHASES:
+        raise ValueError("Invalid steering schedule")
+    applied_phases = set()
     edits = context.condition(run, learned.get("directions", {}))
     joint = None
     recalled = False
@@ -126,13 +130,14 @@ def sample(run):
                             prompt, temporal = mixed
                             targets = f"prompt {prompt:+.4f}, temporal {temporal:+.4f}"
                             recalled = True
-                gain = gains[bi-10]
+                phase = min(2, 3*state.step // state.steps)
+                gain = gains[bi-10] * (phases[phase] if state.steps >= 3 else 1.)
                 if not gain:
                     observed_gains[bi-10] = 0.
                     return call(q, k, v, info)
                 p, t = prompt*gain, temporal*gain
                 q = steer(q, k, layout, p, t, stats)
-                blocks.extend([bi-10] * (len(stats["rows"])-len(blocks)))
+                blocks.extend([(bi-10, phase)] * (len(stats["rows"])-len(blocks)))
                 # One read-only snapshot per phase, even with several evaluations per step.
                 if snapshot and bi == 10 and state.step not in samples and original is not q:
                     samples[state.step] = compare(original, k, v, layout, p, t, adjust)
@@ -158,12 +163,13 @@ def sample(run):
         valid = bounded = changed = 0
         for parts in groups.values():
             counts = torch.stack([c for _, c in parts]).cpu().tolist()
-            for (block, _), (a, b, c) in zip(parts, counts):
+            for ((block, phase), _), (a, b, c) in zip(parts, counts):
                 valid += a
                 bounded += b
                 changed += c
                 if c:
                     observed_gains[block] = gains[block]
+                    applied_phases.add(phase)
         status = "applied" if changed else "skipped"
         observed = sum(x is not None for x in samples.values())
         if changed and observed == 3:
@@ -183,18 +189,23 @@ def sample(run):
                 run.capture("motion_v1", track)
             else:
                 tracks = 0
+        schedule = phases if state.steps >= 3 else PHASES[0]
+        maximum = max(gains)*max(schedule)
         run.note(f"Steering {status}, {targets}, {changed}/{total} query rows changed ({changed/total:.1%}), "
                  f"{len(steps)}/{state.steps} steps, rejected by conditioning {total-valid}, "
                  f"cap {valid-bounded}, precision {bounded-changed}, path observations {observed}/3, "
-                 f"motion samples {tracks}/18, maximum logit limit {logit_limit(prompt*max(gains), temporal*max(gains)):.3f}, "
+                 f"motion samples {tracks}/18, maximum logit limit {logit_limit(prompt*maximum, temporal*maximum):.3f}, "
                  f"blocks changed {sum(g > 0 for g in observed_gains)}, stronger {observed_gains.count(1.5)}, "
-                 f"disabled {observed_gains.count(0.)}, conditioning edits {edits}, joint recall {recalled}")
+                 f"disabled {observed_gains.count(0.)}, conditioning edits {edits}, joint recall {recalled}, phases {schedule}")
         if changed:
             embeds = (getattr(run, "values", None) or {}).get("prompt")
             if torch.is_tensor(embeds) and embeds.ndim >= 2:
                 pooled = embeds.reshape(-1, embeds.shape[-1]).mean(0, dtype=torch.float32).half().cpu()
                 if torch.isfinite(pooled).all():
                     run.capture("cond", pooled)
+            if len(applied_phases) == 3:
+                run.capture("phases_v1", torch.tensor(schedule, device="cpu"))
+            context.match(run)
             context.visual(run, state, denoised)
             run.capture("blocks_v1", torch.tensor(observed_gains, device="cpu"))
             run.capture("joint_v1", torch.tensor(joint, dtype=torch.long, device="cpu"))

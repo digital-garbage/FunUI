@@ -2,7 +2,7 @@
 import hashlib
 
 from client.taste import FOCUS_ROWS
-from . import ID, MAX_RANGE, START, TRIALS, explorer, continuous, preferences
+from . import ID, MAX_RANGE, START, TRIALS, explorer, continuous, preferences, policy, PHASES
 
 KEEP = FOCUS_ROWS
 
@@ -141,9 +141,13 @@ def prepare(run):
     from client.rating_context import matching
     local = matching(rows, run.prompt, run.cond)
     prompt, temporal = choose(local or rows, run.cond, matched=bool(local))
+    gains = preferences.blocks(local or rows)
+    (prompt, temporal), phases, predictive, pairs = policy.select(
+        local, (prompt, temporal), gains or [1.]*36, feedback)
+    run.note(f"Preference predictor {'active' if predictive else 'inactive'}, matched contrasts {pairs}")
     run.note(f"{len(rows)} model ratings, {len(local)} matching, prompt {prompt:+.4f}, previous frame {temporal:+.4f}")
     plan = {"prompt": prompt, "temporal": temporal}
-    for name, value in (("gains", preferences.blocks(local or rows)),
+    for name, value in (("gains", gains), ("phases", phases if phases != PHASES[0] else None),
                         ("recipes", preferences.recipes(local, (prompt, temporal))), ("directions", preferences.semantics(local))):
         if value:
             plan[name] = value

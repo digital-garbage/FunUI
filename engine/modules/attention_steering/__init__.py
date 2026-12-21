@@ -32,3 +32,8 @@ SETTINGS = {
 TRIALS = (START, (-.03, .03), (.03, -.03), (-.03, -.03),
           (.06, 0.), (0., .06), (-.06, 0.), (0., -.06),
           (.06, .06), (-.06, .06), (.06, -.06), (-.06, -.06))
+
+# Neutral, then a single phase strengthened or softened.
+PHASES = ((1., 1., 1.),) + tuple(
+    tuple(g if i == j else 1. for i in range(3))
+    for g in (.75, 1.25) for j in range(3))

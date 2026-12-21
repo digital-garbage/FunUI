@@ -1035,7 +1035,7 @@ def _run(manifest, ctx) -> dict:
             return None
         return place(model.tokenizer, spoken, cond.embeds.shape[1], verify=True)
 
-    sample_values = {"camera_key": prepared.get("camera_key", 0), "prompt_offsets": prompt_offsets,
+    sample_values = {"sampling_manifest": manifest, "camera_key": prepared.get("camera_key", 0), "prompt_offsets": prompt_offsets,
                      "spoken": spoken, "streaming": None, "stages": None, "noise_edit": None, "seed_search": None, "stepper_wrap": None, "sampling": own_flow, "negative": negative, "options": prepared.get("options"), "placed": prepared.get("placed"),
                      "text_tags": getattr(cond, "token_tags", None), "prompt": getattr(cond, "embeds", None)}       # Two stages may hand its plan here; the prompt is read-only
     _say(ctx, "setting up the run's modules (attention, adapters, schedule)")

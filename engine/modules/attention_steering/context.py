@@ -66,3 +66,31 @@ def visual(run, state, denoised):
     vector = torch.nn.functional.normalize(grid.flatten(), dim=0).half().cpu()
     if torch.isfinite(vector).all():
         run.capture("visual_v1", vector)
+
+
+def match(run):
+    """Keep only a digest of comparable runs with a resolved seed."""
+    import json
+
+    values = getattr(run, "values", None) or {}
+    manifest = values.get("sampling_manifest") or {}
+    seed = manifest.get("seed")
+    media = (manifest.get("inputs") or {}).get("media") or {}
+    if any(not item.get("sha256") for group in media.values() for item in group):
+        return
+    if (not isinstance(seed, int) or seed < 0 or values.get("seed_search") is not None
+            or values.get("streaming") is not None):
+        return
+    # Camera memory evolves on every rating. Compare its realized output.
+    # Keep the exact layout draw, other modules and conditioning edits fixed.
+    config = dict(manifest)
+    config["learned"] = {k: v for k, v in (manifest.get("learned") or {}).items()
+                         if k not in ("attention_steering", "shot_camera")}
+    payload = [config, values.get("spoken"), values.get("camera_key"), values.get("layout_key"),
+               (run.learned or {}).get("directions")]
+    try:
+        raw = json.dumps(payload, sort_keys=True, allow_nan=False).encode()
+    except (TypeError, ValueError):
+        return
+    digest = hashlib.blake2b(raw, digest_size=16).digest()
+    run.capture("match_v1", torch.tensor(list(digest), dtype=torch.uint8, device="cpu"))
