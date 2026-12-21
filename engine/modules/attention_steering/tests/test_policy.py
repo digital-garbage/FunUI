@@ -65,6 +65,29 @@ def test_timing_votes_and_actual_query_changes():
     assert saved["phases_v1"].tolist() == list(phases)
 
 
+def test_partly_applied_timing_is_not_learned_as_neutral():
+    hooks = RunHooks()
+    hooks.state.steps = 3
+    saved = {}
+    server.sample(SimpleNamespace(hooks=hooks, learned={"phases": PHASES[5]}, values={},
+                                  capture=saved.__setitem__, note=lambda _: None))
+    attend = hooks.wrap("attention", lambda q, k, v, info: q)
+    layout = SimpleNamespace(signature=(2, 2, 2, 2, 0), segments=[(0, 2, "text"), (2, 10, "video")])
+    q, k = torch.randn(2, 1, 2, 10, 32, generator=torch.Generator().manual_seed(7))
+    for i in range(3):
+        hooks.state.step = i
+        # Identical keys leave no direction to steer along, so step 1 is rejected.
+        attend(q, torch.ones_like(k) if i == 1 else k, k, {"block_index": 11, "layout": layout})
+        hooks.stepper()["step_after"][0](i, None, None)
+    assert saved["phases_v1"].tolist() == [1., -1., 1.]
+    neutral = {"reward": 1, "rows": {"focus": np.array([.03, .03]), "phases_v1": np.array(PHASES[0])}}
+    partial = {"reward": -1, "rows": {"focus": np.array([.03, .03]), "phases_v1": saved["phases_v1"].numpy(),
+                                      "match_v1": key().numpy()}}
+    liked = {"reward": 1, "rows": {"focus": np.array([.06, .03]), "match_v1": key().numpy()}}
+    # The partial clip must not form a contrast with a matching one.
+    assert policy.select([neutral, liked, partial], (.03, .03), [1.]*36, client.feedback)[3] == 0
+
+
 def test_full_window_can_explore_and_then_reuse():
     rows = [{"prompt_id": str(i), "reward": 1,
              "rows": {"focus": np.array([.03, .03]), "phases_v1": np.array(PHASES[0])}}

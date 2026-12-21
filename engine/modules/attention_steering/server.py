@@ -228,8 +228,11 @@ def sample(run):
                 pooled = embeds.reshape(-1, embeds.shape[-1]).mean(0, dtype=torch.float32).half().cpu()
                 if torch.isfinite(pooled).all():
                     run.capture("cond", pooled)
-            if len(applied_phases) == 3:
-                run.capture("phases_v1", torch.tensor(schedule, device="cpu"))
+            if schedule != PHASES[0] or len(applied_phases) == 3:
+                # -1 marks a phase that changed nothing, as in blocks_v1. The
+                # learner skips such a schedule instead of reading it as neutral.
+                run.capture("phases_v1", torch.tensor(
+                    [g if i in applied_phases else -1. for i, g in enumerate(schedule)], device="cpu"))
             for name, tensor in observed_correction.items():
                 run.capture(name, tensor)
             context.match(run)
