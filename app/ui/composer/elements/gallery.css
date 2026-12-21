@@ -129,6 +129,17 @@
   object-fit: contain;
 }
 
+/* A clip to look at inside a window, with the window's other rows still in view. */
+.cx-viewer-short { block-size: 32vh; max-block-size: 18rem; }
+/* A grid to click over the picture. The marked cell is light with a dark edge, so it shows on any picture. */
+.cx-viewer:has(> .cx-viewer-grid) { position: relative; }
+.cx-viewer-grid { position: absolute; display: none; cursor: crosshair; }
+.cx-viewer-cell {
+  position: absolute; pointer-events: none; box-sizing: border-box;
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+  border: var(--bw) solid var(--text); outline: var(--bw) solid var(--void);
+}
+
 /* A clip carries its rating as a colour on its edge -- the one thing about a
    result you want to see without selecting it. */
 .cx-strip-cell.cx-rated { border-color: var(--muted); }

@@ -35,6 +35,9 @@ def test_marks_retire_only_after_matching_approvals_and_reactivate():
     plan = adherence.corrections(rows)
     values = dict(spoken="kite kite", text_tags=torch.ones(2), prompt_offsets=lambda: (0, [(0, 4), (4, 9)]))
     assert correction.spans(values, plan["words"], plan["positions"]) == [(key, [1])]
+    marks = taste._marks(faults, {"words": "kite kite", "positions": {"kite": [[0, 1], 2]}})
+    assert correction.spans(values, [key], marks["positions"]) == [(key, [0, 1])]
+    assert "positions" not in taste._marks(faults, {"words": "kite", "positions": {"kite": [[0, 2], 2]}})
     positive = dict(reward=1, rows=dict(terms_k1=np.pad([key], (0, 63)), scores_k1=np.ones(64)))
     assert adherence.corrections(rows+[positive]*5)["words"] == [key]
     assert not adherence.corrections(rows+[positive]*6)

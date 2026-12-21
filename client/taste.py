@@ -339,8 +339,11 @@ def _restore_pending(key, kind, prompt_id, rows, keep, only=None, mixed=False):
 
 
 def _valid_position(pair):
-    return (isinstance(pair, list) and len(pair) == 2 and all(type(v) is int for v in pair)
-            and 0 <= pair[0] < pair[1])
+    """[which copy, copies in the prompt], where "which" is one index or a list of them."""
+    if not isinstance(pair, list) or len(pair) != 2 or type(pair[1]) is not int:
+        return False
+    at = pair[0] if isinstance(pair[0], list) else [pair[0]]
+    return 0 < len(at) <= 4096 and all(type(i) is int and 0 <= i < pair[1] for i in at)
 
 
 def _marks(faults, marks):

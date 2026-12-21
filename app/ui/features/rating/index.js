@@ -96,17 +96,21 @@ export default {
     };
     const slotOf = () => (app.pipeline.slots() || []).find((x) => x.node === "FunUIEnhancePrompt");
     /** A comment on the enhancer's last rewrite, asked for in a window (the same as the Chat tab's). */
-    const askComment = async (title, label, placeholder) => {
+    const askComment = async (title, label, placeholder, promptId) => {
       const text = await c.modal.prompt({ title, label, placeholder, confirmLabel: "Send" }).result;
       if (!text || !text.trim()) return;
-      const last = await Promise.resolve().then(() => app.api.enhancerRuns()).then((r) => { learnClock(r); return (r.runs || []).slice(-1)[0] || null; }, () => null);
-      addComment(app, text, last);
+      const runs = await Promise.resolve().then(() => app.api.enhancerRuns()).then((r) => { learnClock(r); return r.runs || []; }, () => []);
+      const last = runs[runs.length - 1] || null;
+      if (promptId === undefined) return addComment(app, text, last);
+      // A reason for a dislike belongs to the clip that was rated, which need not be the last one made.
+      const own = runs.filter((r) => r.prompt_id === promptId).pop() || null;
+      addComment(app, text, own === last ? last : null, own);
     };
     /** Right after a dislike, when the person switched it on: ask what was wrong, and the answer is feedback for the next rewrite. */
-    const askWhy = (value) => {
+    const askWhy = (value, promptId) => {
       const taste = tasteOf(value), slot = slotOf();
       if (!(taste && taste.rating === "disliked") || app.project.pref("enhance_ask_dislike", false) !== true || !(slot && (slot.inputs || {}).enabled)) return;
-      askComment("What was wrong with it?", "The next Generate rewrites again with this applied", "e.g. the dog should run toward the camera");
+      askComment("What was wrong with it?", "The next Generate rewrites again with this applied", "e.g. the dog should run toward the camera", promptId ?? null);
     };
     // Rating only matters when something learns from it: a learning module that is on, or the enhancer passing ratings on.
     const rated = () => {
@@ -137,8 +141,8 @@ export default {
           const current = target();
           if (pick && current?.render.promptId === t.render.promptId && current?.root.id === t.root.id) {
             await rate(pick, Object.keys(marks).length ? marks : undefined);
-            askWhy(pick);
-          }
+            askWhy(pick, t.render.promptId);
+          } else if (pick) c.toast.warn({ text: "Not rated: this scene got a new render while the window was open. Rate it again." });
         } });
       const comment = c.button.sm({ label: "Comment…", tone: "ghost", title: "Comment on the enhancer's last rewrite: the same as a comment in the Chat tab",
         onClick: () => askComment("Comment on the last rewrite", "The next Generate rewrites again with this applied", "e.g. warmer light, no rain") });

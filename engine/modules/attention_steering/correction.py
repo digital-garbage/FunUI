@@ -34,8 +34,11 @@ def spans(values, targets, positions=None):
     selected = []
     for key, occurrences in found.items():
         index, count = (positions or {}).get(str(key), (0, 1))
-        if count == len(occurrences) and 0 <= index < count and occurrences[index]:
-            selected.append((key, occurrences[index]))
+        copies = index if isinstance(index, list) else [index]
+        if count == len(occurrences) and all(0 <= i < count for i in copies):
+            tokens = sorted({t for i in copies for t in occurrences[i]})
+            if tokens:
+                selected.append((key, tokens))
     return sorted(selected, key=lambda item: item[0] not in targets)[:64]
 
 

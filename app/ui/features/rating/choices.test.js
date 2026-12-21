@@ -36,7 +36,7 @@ test("all aspect reasons and mixed verdicts round-trip without losing the other 
 });
 
 test("region selection accounts for letterboxing", async () => {
-  const { cellAt } = await import("./mark.js");
+  const { cellAt } = await import("../../composer/elements/gallery.js");
   const video = { videoWidth: 200, videoHeight: 100,
     getBoundingClientRect: () => ({ width: 200, height: 200, top: 10, left: 10 }) };
   assert.equal(cellAt(video, 30, 25), null);

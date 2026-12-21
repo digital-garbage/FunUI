@@ -9,10 +9,10 @@ export function files(app) {
   const sure = (title, message) => c.modal.dialogue({ title, message: `${message} This cannot be undone.`, tone: "danger", confirmLabel: "Delete" }).result;
   async function draw() {
     page.set([loadState("Loading project files from the backend…")]);
-    let lib, keys = null;
+    let lib, keys = null, keysError = "";
     try { lib = await app.api.libraryFiles(); } catch (err) { return page.set([c.banner.warn({ text: `Could not list the files: ${err.message}` })]); }
     // Stored ratings belong to this client even if the current backend has no steering module.
-    try { keys = (await app.api.tasteKeys()).keys || []; } catch { /* no taste routes */ }
+    try { keys = (await app.api.tasteKeys()).keys || []; } catch (err) { keysError = err.message; }
     const models = app.pipeline?.activeModules?.().find((m) => m.id === "attention_steering")?.ratingKeys || {};
     const modelName = (key) => Object.keys(models).find((name) => models[name] === key);
     const row = (label, hint, onDelete) => c.settingsRow.default({ label, hint, control: c.button.sm({ icon: "trash", label: "Delete", tone: "danger", onClick: onDelete }) });
@@ -22,7 +22,7 @@ export function files(app) {
       catch (err) { return { key, error: err.message, kinds: [] }; }
     }));
     const automatic = (key) => /^H3-focus-[a-f0-9]{20}$/.test(key) || Boolean(modelName(key));
-    const ratings = [];
+    const ratings = keysError ? [c.hint.default({ text: `Could not list the ratings: ${keysError}` })] : [];
     const keyBlocks = [];
     for (const { key: k, kinds, error } of groups) {
       const manual = [];

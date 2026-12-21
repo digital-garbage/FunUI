@@ -47,5 +47,17 @@ test("marking stays independent of playback even at the bottom edge", async () =
     field.setSelectionRange(15, 19);
     [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Use marks").click();
     assert.deepEqual(missing, { words: "kite", positions: { kite: [1, 2] } });
+
+    const pick = async (from, to) => {
+      const out = {};
+      await mark({ render: { expandedText: "Blue kite, red kite" } }, out, "missing");
+      const fields = document.querySelectorAll("textarea");
+      fields[fields.length - 1].setSelectionRange(from, to);
+      [...document.querySelectorAll("button")].filter((b) => b.textContent.trim() === "Use marks").pop().click();
+      return out;
+    };
+    assert.deepEqual(await pick(0, 19), { words: "Blue kite red kite", positions: { kite: [[0, 1], 2] } }, "both copies stay marked");
+    assert.deepEqual(await pick(1, 3), { words: "Blue" }, "a part of a word marks the word");
+    assert.deepEqual(await pick(9, 11), {}, "no letters, no mark");
   } finally { teardownDom(); }
 });

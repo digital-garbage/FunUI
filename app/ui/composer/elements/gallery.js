@@ -301,13 +301,23 @@ define("ruler", "default", ({ marks = [], total = 1, label } = {}) => {
   return { node, set, destroy: () => node.remove() };
 });
 
+/** Which cell of a cols x rows grid over the picture itself (not the bars beside it) a point falls in, or null. */
+export function cellAt(video, x, y, cols = 4, rows = 4) {
+  const rect = video.getBoundingClientRect();
+  const scale = Math.min(rect.width / video.videoWidth, rect.height / video.videoHeight);
+  const axis = (v, box, size, n) => Math.floor(n * ((v - box / 2) / (size * scale) + .5));
+  const col = axis(x - rect.left, rect.width, video.videoWidth, cols);
+  const row = axis(y - rect.top, rect.height, video.videoHeight, rows);
+  return col >= 0 && col < cols && row >= 0 && row < rows ? row * cols + col : null;
+}
+
 /**
  * The result, big. One image or one video, or an empty state before there is
  * either -- because "nothing has been generated" and "the picture failed to
  * load" have to look different, and a bare <img> with a broken src looks like
  * neither.
  */
-define("viewer", "media", ({ src, kind = "image", empty = "Nothing yet", onError, controls = true, loop = true } = {}) => {
+define("viewer", "media", ({ src, kind = "image", empty = "Nothing yet", onError, controls = true, loop = true, short = false } = {}) => {
   const stage = el("div", { cls: "cx-viewer-stage" });
   let current = null;
   let currentKind = kind;
@@ -356,7 +366,47 @@ define("viewer", "media", ({ src, kind = "image", empty = "Nothing yet", onError
   }
 
   show(src, kind);
-  const node = el("div", { cls: "cx-viewer", children: stage });
+  const node = el("div", { cls: ["cx-viewer", short && "cx-viewer-short"], children: stage });
+  let endGrid = () => {};
+
+  // The hit surface lies above the video and covers only the picture, not the bars beside it.
+  function pickCells({ cols = 4, rows = 4, value = null, onPick } = {}) {
+    endGrid();
+    const video = mediaEl;
+    let cell = value;
+    const marker = el("div", { cls: "cx-viewer-cell" });
+    const surface = el("div", { cls: "cx-viewer-grid", children: marker });
+    marker.style.width = 100 / cols + "%";
+    marker.style.height = 100 / rows + "%";
+    const paint = () => {
+      if (!video.videoWidth || !video.videoHeight) return;
+      const rect = video.getBoundingClientRect(), parent = node.getBoundingClientRect();
+      const scale = Math.min(rect.width / video.videoWidth, rect.height / video.videoHeight);
+      const w = video.videoWidth * scale, h = video.videoHeight * scale;
+      Object.assign(surface.style, { display: "block", width: w + "px", height: h + "px",
+        left: rect.left - parent.left + (rect.width - w) / 2 + "px",
+        top: rect.top - parent.top + (rect.height - h) / 2 + "px" });
+      marker.style.display = cell == null ? "none" : "block";
+      if (cell != null) {
+        marker.style.left = (cell % cols) * (100 / cols) + "%";
+        marker.style.top = Math.floor(cell / cols) * (100 / rows) + "%";
+      }
+    };
+    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(paint) : null;
+    resize?.observe(video);
+    video.addEventListener("loadedmetadata", paint);
+    surface.addEventListener("click", (event) => {
+      const hit = cellAt(video, event.clientX, event.clientY, cols, rows);
+      if (hit === null) return;
+      cell = hit;
+      paint();
+      onPick?.(hit);
+    });
+    node.append(surface);
+    paint();
+    endGrid = () => { resize?.disconnect(); video.removeEventListener("loadedmetadata", paint); surface.remove(); endGrid = () => {}; };
+    return endGrid;
+  }
   return {
     node,
     get value() { return current; },
@@ -385,7 +435,9 @@ define("viewer", "media", ({ src, kind = "image", empty = "Nothing yet", onError
       canvas.getContext("2d").drawImage(mediaEl, 0, 0);
       return new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
     },
-    destroy: () => { show(null); node.remove(); },
+    /** Lets a click mark one cell of a grid over the video: `onPick(cell)`, counted by rows. Returns what takes it away again. */
+    pickCells,
+    destroy: () => { endGrid(); show(null); node.remove(); },
   };
 });
 

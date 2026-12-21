@@ -1,15 +1,6 @@
 import { composer as c } from "../../composer/composer.js";
 import { viewUrl } from "../../shell/run.js";
 
-export function cellAt(video, x, y) {
-  const rect = video.getBoundingClientRect();
-  const scale = Math.min(rect.width / video.videoWidth, rect.height / video.videoHeight);
-  const axis = (v, box, size) => Math.floor(4 * ((v - box / 2) / (size * scale) + .5));
-  const col = axis(x - rect.left, rect.width, video.videoWidth);
-  const row = axis(y - rect.top, rect.height, video.videoHeight);
-  return col >= 0 && col < 4 && row >= 0 && row < 4 ? row * 4 + col : null;
-}
-
 export async function highlightText(scene, app) {
   if (typeof scene.render.expandedText === "string") return { text: scene.render.expandedText };
   const typed = scene.render.text ?? scene.root.text ?? "";
@@ -42,17 +33,19 @@ export async function mark(scene, target, reason, app) {
     const box = c.textarea.md({ label: "Missing words", rows: 6, value: text });
     box.node.readOnly = true;
     const remember = () => {
-      const selected = box.value.slice(box.node.selectionStart, box.node.selectionEnd).trim();
-      if (!selected) return;
-      draft.words = selected.slice(0, 4096);
-      delete draft.positions;
+      const from = box.node.selectionStart, to = box.node.selectionEnd;
       const tokens = [...box.value.matchAll(/\p{L}+/gu)];
+      // A partly selected word counts as the whole word: steering knows only whole ones.
+      const picked = tokens.filter((t) => t.index < to && t.index + t[0].length > from);
+      if (from === to || !picked.length) return;
+      draft.words = picked.map((t) => t[0]).join(" ").slice(0, 4096);
+      delete draft.positions;
       const positions = {};
-      for (const token of tokens) {
-        if (token.index < box.node.selectionStart || token.index + token[0].length > box.node.selectionEnd) continue;
-        const word = token[0].toLowerCase();
+      for (const word of new Set(picked.map((t) => t[0].toLowerCase()))) {
         const same = tokens.filter((t) => t[0].toLowerCase() === word);
-        if (same.length > 1) positions[word] = [same.indexOf(token), same.length];
+        if (same.length === 1) continue;
+        const at = picked.filter((t) => t[0].toLowerCase() === word).map((t) => same.indexOf(t));
+        positions[word] = [at.length === 1 ? at[0] : at, same.length];
       }
       if (Object.keys(positions).length) draft.positions = positions;
     };
@@ -62,13 +55,11 @@ export async function mark(scene, target, reason, app) {
     children.push(c.hint.default({ text: "Highlight the missing words. Up to 16 words can be marked." }), box);
   }
   if (reason !== "missing") {
-    const view = c.viewer.media({ src: viewUrl(scene.render.media), kind: "video", controls: false });
+    const view = c.viewer.media({ src: viewUrl(scene.render.media), kind: "video", controls: false, short: true });
     view.setLook({ fit: "contain" });
     const video = view.element;
-    view.node.style.blockSize = "min(32vh, 280px)";
     video.playsInline = true;
     video.disablePictureInPicture = true;
-    video.style.pointerEvents = "none";
     const status = c.hint.default({ text: "Click an unwanted area to pause and mark it across the clip." });
     const play = c.button.sm({ label: "Play", onClick: () => {
       if (video.paused) video.play().catch(() => c.toast.warn({ text: "Could not play this clip." }));
@@ -78,7 +69,6 @@ export async function mark(scene, target, reason, app) {
       video.pause();
       if (video.readyState) video.currentTime = seconds;
     } });
-    seek.node.style.flex = "1";
     const clock = c.hint.default({ text: "0.00 s" });
     video.addEventListener("play", () => play.setLabel("Pause"));
     video.addEventListener("pause", () => play.setLabel("Play"));
@@ -87,45 +77,15 @@ export async function mark(scene, target, reason, app) {
       clock.node.textContent = video.currentTime.toFixed(2) + " s";
     });
 
-    // Keep the hit surface above the video and inside the letterboxed picture.
-    const surface = c.region.stack({ children: [] }).node;
-    const marker = c.region.stack({ children: [] }).node;
-    view.node.style.position = "relative";
-    Object.assign(surface.style, { position: "absolute", cursor: "crosshair", display: "none" });
-    Object.assign(marker.style, { position: "absolute", width: "25%", height: "25%", pointerEvents: "none",
-      boxShadow: "inset 0 0 0 2px white, inset 0 0 0 3px #0009", background: "#ffffff24" });
-    surface.append(marker);
-    view.node.append(surface);
-    const paint = () => {
-      if (!video.videoWidth || !video.videoHeight) return;
-      const rect = video.getBoundingClientRect(), parent = view.node.getBoundingClientRect();
-      const scale = Math.min(rect.width / video.videoWidth, rect.height / video.videoHeight);
-      const w = video.videoWidth * scale, h = video.videoHeight * scale;
-      Object.assign(surface.style, { display: "block", width: w + "px", height: h + "px",
-        left: rect.left - parent.left + (rect.width - w) / 2 + "px",
-        top: rect.top - parent.top + (rect.height - h) / 2 + "px" });
-      marker.style.display = draft.cell == null ? "none" : "block";
-      if (draft.cell != null) {
-        marker.style.left = (draft.cell % 4) * 25 + "%";
-        marker.style.top = Math.floor(draft.cell / 4) * 25 + "%";
-      }
-    };
-    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(paint) : null;
-    resize?.observe(video);
-    cleanup = () => resize?.disconnect();
     video.addEventListener("loadedmetadata", () => {
       seek.setMax(video.duration);
       video.currentTime = scene.render.inSec || 0;
-      paint();
     });
-    surface.addEventListener("click", (event) => {
-      const cell = cellAt(video, event.clientX, event.clientY);
-      if (cell === null) return;
+    cleanup = view.pickCells({ value: draft.cell ?? null, onPick: (cell) => {
       video.pause();
       draft.cell = cell;
-      paint();
       status.node.textContent = "Marked row " + (1 + Math.floor(cell / 4)) + ", column " + (1 + cell % 4) + " of 4 × 4.";
-    });
+    } });
     children.push(status, view, c.toolbar.default({ label: "Playback", items: [play, seek, clock] }));
   }
   const win = c.modal.generic({ title: "Mark details", onClose: () => cleanup(), size: "md", body: c.region.stack({ gap: "sm", children }),
