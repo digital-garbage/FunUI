@@ -17,33 +17,54 @@ def content_vote(row):
     return row["reward"]
 
 
+GROUPS = 3          # early, middle and late blocks, twelve each
+MIN_CLIPS = 6       # rated clips a strength needs before it can be judged
+MAX_TRIES = 30      # a strength still unproven after this many clips is dropped
+CLEAR = 1.6         # how far apart the like rates must be, in standard errors
+
+
 def blocks(records):
-    # Compare independently varied gains against the usual gain. Require
-    # repeat observations and shrink sparse estimates toward the local mean.
+    """One strength per depth group: normal unless another one is clearly liked more.
+
+    At most one group is tried away from its best strength, on every second
+    clip. Trials end once each strength is proven, rejected or tried enough.
+    """
     samples = [(r["rows"]["blocks_v1"], int(r["reward"] > 0)) for r in records
                if getattr(r["rows"].get("blocks_v1"), "shape", None) == (36,) and content_vote(r)]
     if len(samples) < 4:
         return None
     gains, votes = map(np.asarray, zip(*samples))
+    size = 36 // GROUPS
+    best, open_trials = [1.] * GROUPS, []
+    for group in range(GROUPS):
+        part = gains[:, group*size:(group+1)*size]
+        # A clip counts for a group only when its working blocks shared one strength.
+        level = part.max(1)
+        clean = ((part == level[:, None]) | (part < 0)).all(1) & ((part >= 0).sum(1) >= size//2)
+        normal = votes[clean & (level == 1.)]
+        top = CLEAR
+        for value in (0., .5, 1.5):
+            arm = votes[clean & (level == value)]
+            score = 0.
+            if min(len(arm), len(normal)) >= MIN_CLIPS:
+                both = np.r_[arm, normal].mean()
+                spread = max(both*(1-both), .02) * (1/len(arm) + 1/len(normal))
+                score = (arm.mean()-normal.mean()) / spread**.5
+            if score > top:
+                best[group], top = value, score
+            if score > -CLEAR and len(arm) < MAX_TRIES:
+                open_trials.append((len(arm), group, value))
     seed = hashlib.sha256(gains.tobytes() + votes.tobytes()).digest()
     rng = np.random.default_rng(int.from_bytes(seed[:8], "little"))
-    result = []
-    for column in gains.T:
-        observed = column >= 0
-        if observed.sum() < 4:
-            result.append(1.)
-            continue
-        prior = votes[observed].mean()
-        scores = {}
-        for level in (1., 0., .5, 1.5):
-            arm = votes[column == level]
-            if level == 1 or len(arm) >= 3:
-                scores[level] = (arm.sum() + 6*prior) / (len(arm)+6) + .04*(level == 1)
-        gain = max(scores, key=scores.get)
-        if rng.random() < .18:
-            gain = float(rng.choice([x for x in (0., .5, 1., 1.5) if x != gain]))
-        result.append(gain)
-    return result if any(result) else None
+    chosen = list(best)
+    open_trials = [t for t in open_trials if t[2] != best[t[1]]]
+    if open_trials and rng.random() < .5:
+        # Least tried first, ties by chance.
+        _, _, group, value = min((n, rng.random(), group, value) for n, group, value in open_trials)
+        chosen[group] = value
+    if not any(chosen) or chosen == [1.] * GROUPS:
+        return None
+    return [value for value in chosen for _ in range(size)]
 
 
 def recipes(records, proposed=None):

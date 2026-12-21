@@ -24,17 +24,45 @@ def test_history_rolls_at_two_thousand_even_with_legacy_capture(tmp_path, monkey
     assert taste.load("key", ID)["rows"][0]["reward"] < 0
 
 
-def test_different_blocks_can_prefer_opposite_gains():
-    rows = []
-    for i in range(24):
-        gains = np.ones(36)
-        if i % 2:
-            gains[::2], gains[1::2] = 1.5, 0.
-        rows.append({"rows": {"blocks_v1": gains}, "reward": 1 if i % 2 else -1})
+def rated_groups(*clips):
+    return [{"rows": {"blocks_v1": np.repeat(np.array(levels, dtype=float), 12)}, "reward": vote}
+            for levels, vote in clips]
+
+
+def test_block_groups_keep_only_clearly_liked_strengths():
+    rows = rated_groups(*[((1.5, 1, 1), 1), ((1, .5, 1), -1), ((1, 1, 1), -1), ((1, 1, 1), 1)]*8)
     plan = preferences.blocks(rows)
     assert plan == preferences.blocks(rows)
-    assert plan[::2].count(1.5) >= 10 and plan[1::2].count(0.) >= 10
     assert preferences.blocks(rows[:3]) is None
+    seen = set()
+    for i in range(40):
+        rows[0]["rows"]["blocks_v1"] = rows[0]["rows"]["blocks_v1"].copy()
+        plan = preferences.blocks(rows + rated_groups(*[((1.5, 1, 1), 1)]*(i+1))) or [1.]*36
+        groups = plan[::12]
+        assert plan == [g for g in groups for _ in range(12)]
+        # The liked strength stays unless this clip tries another one there.
+        assert sum(g != b for g, b in zip(groups, (1.5, 1., 1.))) <= 1
+        assert groups[1] != .5  # clearly disliked, never tried again
+        seen.add(tuple(groups))
+    assert (1.5, 1., 1.) in seen and len(seen) > 1
+
+
+def test_block_trials_end_and_mixed_or_unmeasured_clips_do_not_count():
+    clips = [((1, 1, 1), vote) for vote in (1, -1)*15]
+    for group in range(3):
+        for level in (0, .5, 1.5):
+            levels = [1, 1, 1]
+            levels[group] = level
+            clips += [(tuple(levels), vote) for vote in (1, -1)*15]
+    rows = rated_groups(*clips)
+    assert all(preferences.blocks(rows + rated_groups(*[((1, 1, 1), v)]*n)) is None for v in (1, -1) for n in range(3))
+    mixed = np.ones(36)
+    mixed[::2] = 1.5
+    hidden = np.full(36, -1.)
+    hidden[:5] = 1.5
+    assert not any((preferences.blocks([{"rows": {"blocks_v1": g}, "reward": 1} for g in [grid]*n]
+                                       + rated_groups(*[((1, 1, 1), -1)]*20)) or [1.]*36).count(1.5) > 12
+                   for grid in (mixed, hidden) for n in range(8, 20))
 
 
 def test_actual_hook_gains_joint_recall_and_visual_capture():
