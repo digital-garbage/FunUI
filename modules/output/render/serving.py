@@ -378,7 +378,7 @@ def tail(project, scene_id: str, render: dict | None = None, window: dict | None
             cmd += ["-af", "areverse"]
         cmd += (["-c:a", "aac", "-b:a", "192k"] if video_sound else ["-an"]) + ["-movflags", "+faststart", dst]
         _carry_file(media, files, cmd, dst, f"tail_{stem}.mp4", out, "video_id")
-        out["sound"] = video_sound
+        out["sound"] = video_sound and files.has_audio(str(media.path_for(out["video_id"])))      # the sound may end before this part starts
     if audio and has_sound:
         dst = files.temp_file(f"funui_tail_{stem}_{int(time.time() * 1000)}.wav")
         cmd = [files.ffmpeg(), *base, "-vn"] + (["-af", "areverse"] if reverse else []) + ["-c:a", "pcm_s16le", dst]
@@ -393,6 +393,9 @@ def _carry_file(media, files, cmd, dst, name, out, key):
         files.run(cmd)
         with open(dst, "rb") as fh:
             data = fh.read()
+        if key == "audio_id" and len(data) <= 128:              # a WAV header and no samples
+            out["notes"].append("The sound of the clip before it ends too early to carry.")
+            return
         out[key] = media.save_scratch(name, data, os.path.dirname(dst))["id"]
     finally:
         try:

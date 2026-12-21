@@ -88,7 +88,7 @@ def routes(table, base, web):
         if not isinstance(scene_id, str) or not scene_id:
             return bad("Send {scene_id}.")
         frames = body.get("frames")
-        if isinstance(frames, bool) or not isinstance(frames, (int, float)) or not 1 <= frames:
+        if isinstance(frames, bool) or not isinstance(frames, (int, float)) or not 1 <= frames < float("inf"):
             return bad("`frames` is how many pictures to carry (1 or more).")
         video, audio = bool(body.get("video")), bool(body.get("audio"))
         if not (video or audio):

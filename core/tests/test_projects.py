@@ -678,3 +678,19 @@ def test_an_infinite_number_in_a_project_file_costs_the_field_not_the_project():
     from core import projects
     p = projects.Project.from_dict({"name": "Hero", "scenes": [{"id": "s1"}], "video": {"width": float("inf"), "height": 512}, "updated_at": "soon"})
     assert p.name == "Hero" and p.updated_at == 0.0
+
+
+def test_a_part_that_can_not_be_kept_leaves_a_copy_of_the_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(projects.config, "PROJECTS_DIR", tmp_path)
+    monkeypatch.setattr(projects, "MAX_BLOB", 2000)
+    whole = projects.create("fine")
+    projects.get(whole.id)
+    assert not list(tmp_path.glob("*.bad")), "a file read in full needs no copy"
+    for field, value in (("scenes", {"s1": {"id": "s1"}}), ("scenes", "oops"), ("scene_variants", {"s1": [{"text": "x" * 3000}]})):
+        made = projects.create("damaged")
+        path = tmp_path / f"{made.id}.json"
+        data = json.loads(path.read_text())
+        data[field] = value
+        path.write_text(json.dumps(data))
+        projects.save(projects.get(made.id))
+        assert json.loads((tmp_path / f"{made.id}.json.bad").read_text())[field] == value

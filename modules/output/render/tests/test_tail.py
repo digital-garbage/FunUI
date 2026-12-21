@@ -121,3 +121,18 @@ def test_motion_overlap_has_exact_frame_count_and_never_muxes_previous_sound(com
     assert (got["frames"], got["fps"], got["sound"]) == (17, 24, False)
     assert _frames(clip) == 17 and probe(clip)[3] is False
     assert media.path_for(got["audio_id"]).suffix == ".wav"
+
+
+@needs_ffmpeg
+def test_sound_that_ends_before_the_carried_part_is_not_reported_as_carried(comfy):
+    make_clip(comfy.output / "long.mp4", 4.0)
+    subprocess.run([files.ffmpeg(), "-y", "-v", "error", "-i", str(comfy.output / "long.mp4"), "-c:v", "copy", "-af", "atrim=0:1", str(comfy.output / "a.mp4")], check=True)
+    got = serving.tail(_project(), "s1", frames=25, video=True, audio=True)
+    assert got["video_id"] and got["sound"] is False and got["audio_id"] is None
+    assert any("ends too early" in note for note in got["notes"])
+
+
+def test_an_endless_frame_count_is_refused(server, comfy):
+    proj = _project()
+    status, _ = _post(server, f"{BASE}/projects/{proj.id}/tail", {"scene_id": "s1", "frames": float("inf"), "video": True})
+    assert status == 400

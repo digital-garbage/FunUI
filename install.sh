@@ -113,7 +113,7 @@ if [ -d "$DIR/.git" ]; then
   CLASH="$(comm -12 <(git -C "$DIR" ls-files --others --ignored --exclude-standard | sort) <(git -C "$DIR" ls-tree -r --name-only "origin/$BRANCH" | sort))"
   [ -z "$CLASH" ] || fail "Files of your own in $DIR would be overwritten by the update: $(echo "$CLASH" | head -3 | tr '\n' ' '). Move them, then run this again."
   git -C "$DIR" checkout --quiet "$BRANCH"
-  git -C "$DIR" merge --quiet --ff-only "origin/$BRANCH" || fail "$DIR has changes of its own; FunUI left it as it is."
+  git -C "$DIR" merge --quiet --ff-only "origin/$BRANCH" || fail "$DIR is on branch $BRANCH but has changes of its own, so it was not updated to the latest version."
 else
   [ -e "$DIR" ] && fail "$DIR exists and is not a FunUI folder. Move it, or set FUNUI_DIR to another place."
   say "Downloading FunUI into $DIR"
@@ -125,7 +125,7 @@ VENV="$DIR/.venv"
 FIRST_RUN=1; [ -x "$VENV/bin/python" ] && FIRST_RUN=""
 [ -x "$VENV/bin/python" ] || "$PY" -m venv "$VENV"
 VPY="$VENV/bin/python"
-"$VPY" -m pip install --quiet --upgrade pip
+if [ -n "$FIRST_RUN" ] || [ -n "${FUNUI_UPGRADE:-}" ]; then "$VPY" -m pip install --quiet --upgrade pip; fi
 # pip install with a line per package: "Package 3 of 41 (torch 2.9.0, 812 MB): 37% ready, 54.2 MB/s" (plain pip if the helper is missing)
 pip_with_progress() {
   if [ -f "$DIR/tools/pip_progress.py" ]; then "$VPY" "$DIR/tools/pip_progress.py" "$@"; else "$VPY" -m pip install --quiet "$@"; fi
@@ -211,6 +211,7 @@ esac
 # --- done ----------------------------------------------------------------------------------------------------
 echo
 [ -n "${NEWTERM:-}" ] && say "Open a new terminal first (or use the full path) so the funui command is found."
+[ -z "${NOT_DONE:-}" ] || say "Not everything could be installed. See the note above for the packages that were left out."
 case "$ROLE" in
   bundle)
     say "FunUI is installed. To start it, type in a terminal: funui   (or run $BIN/funui)"

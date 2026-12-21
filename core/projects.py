@@ -633,7 +633,14 @@ def get(project_id: str) -> Project | None:
     if not path.exists():
         return None
     try:
-        return Project.from_dict(json.loads(path.read_text(encoding="utf-8")))
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        project = Project.from_dict(raw)
+        fields = raw if isinstance(raw, dict) else {}
+        lost = [k for k, v in fields.items() if isinstance(v, (dict, list, str)) and v and getattr(project, k, v) in ([], {}, "")]
+        if lost:
+            # The next save writes what was understood, so keep the file as it was.
+            _keep_a_copy(path, "not all of it: " + ", ".join(lost))
+        return project
     except (json.JSONDecodeError, OSError, UnicodeDecodeError, TypeError, ValueError, OverflowError, AttributeError) as exc:
         _keep_a_copy(path, exc)
         return None
@@ -647,7 +654,7 @@ def _keep_a_copy(path, exc) -> None:
         if not bad.exists():
             shutil.copy2(path, bad)
             from . import log
-            log.alert("projects", f"{path.name} could not be read ({exc}); a copy was kept as {bad.name}.")
+            log.alert("projects", f"{path.name} could not be read ({exc}). A copy was kept as {bad.name}.")
     except OSError:
         pass
 
