@@ -8,6 +8,10 @@ belonging of one ("<Subject 1>'s hand") is. A thing named in most shots (or in t
 the first shot) is a constant, not a target. Sound text (music, score...) is left alone.
 """
 
+from contextlib import contextmanager
+from contextvars import ContextVar
+from importlib.util import find_spec
+
 import math
 import random
 import re
@@ -96,6 +100,27 @@ POSSESSIVE_PRONOUNS = {"his", "her", "their", "its", "my", "your", "our"}
 
 _nlp = None
 _tried = False
+_load_error = "model unavailable"
+_report = ContextVar("camera_tagger", default=None)
+
+
+@contextmanager
+def tagger_report():
+    """Report only the path this rewrite used, without forcing a model load."""
+    status = {"tagger": "tagger not needed"}
+    token = _report.set(status)
+    try:
+        yield status
+    finally:
+        _report.reset(token)
+
+
+def _fallback_reason():
+    if find_spec("spacy") is None:
+        return "spaCy missing"
+    if find_spec("en_core_web_sm") is None:
+        return "en_core_web_sm missing"
+    return "camera add-on disabled or incompatible"
 
 
 def _say(what, error, effect):
@@ -105,8 +130,11 @@ def _say(what, error, effect):
 
 def _spacy():
     """The small English tagger, or None (said once) when it is not installed."""
-    global _nlp, _tried
-    if not addons.enabled("camera"):        # switched off, or never installed: word rules, quietly
+    global _nlp, _tried, _load_error
+    status = _report.get()
+    if not addons.enabled("camera"):
+        if status is not None:
+            status["tagger"] = f"word rules ({_fallback_reason()})"
         return None
     if not _tried:
         _tried = True
@@ -114,15 +142,19 @@ def _spacy():
             import spacy
             _nlp = spacy.load("en_core_web_sm")
         except Exception as e:  # noqa: BLE001
+            _load_error = f"spaCy load failed: {type(e).__name__}"
             if isinstance(e, ImportError):
                 fix = "spacy not installed, run `pip install spacy`"
             elif isinstance(e, OverflowError) and addons.preshed_broken():
+                _load_error = "preshed incompatible"
                 fix = f"the installed preshed breaks spaCy's model loading, run `pip install \"{addons.PRESHED_PIN}\"` and restart the backend"
             elif isinstance(e, OSError):
                 fix = "model missing, run `python -m spacy download en_core_web_sm`"
             else:
                 fix = "spaCy could not load its model (see the error above)"
             _say("spaCy tagger", e, f"simple word rules used; {fix}")
+    if status is not None:
+        status["tagger"] = "spaCy en_core_web_sm" if _nlp is not None else f"word rules ({_load_error})"
     return _nlp
 
 

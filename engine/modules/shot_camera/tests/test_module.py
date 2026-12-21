@@ -28,7 +28,7 @@ def test_it_writes_cuts_and_views_into_the_prompt_and_says_so():
     assert values["prompt"] != PROMPT and "00:" in values["prompt"] and r.notes
 
 
-def test_off_or_without_shots_the_prompt_is_untouched():
+def test_no_options_or_single_shot_cut_times_leave_prompt_untouched():
     for settings, prompt in (({"enabled": True}, PROMPT), ({"enabled": True, "shot_cuts": True}, "A plain prompt without shots.")):
         values = {"prompt": prompt, "seconds": 5.0}
         server.prepare(run(settings, values))
@@ -99,7 +99,7 @@ def test_normal_camera_status_explains_silent_paths():
     from core import log_policy
     for settings, prompt, reason in [
         ({}, PROMPT, "no camera options"),
-        ({"shot_views": True}, "plain prompt", "no [Shot N]"),
+        ({"shot_views": True}, "  ", "empty prompt"),
         ({"shot_views": True, "shot_views_chance": 0.0}, PROMPT, "Camera unchanged"),
     ]:
         r = run({"enabled": True, **settings}, {"prompt": prompt})
@@ -107,3 +107,48 @@ def test_normal_camera_status_explains_silent_paths():
         report, = filter(log_policy.generation_report, r.notes)
         assert reason in report and not log_policy.steering_report(report)
         assert r.values["prompt"] == prompt
+
+
+def test_plain_prompt_uses_single_shot_and_records_camera_choice():
+    text = "A cyclist rides past a lighthouse."
+    settings = {"enabled": True, "shot_views": True, "shot_views_chance": 1.0}
+    for prompt in (text, "[Shot 1] " + text):
+        r = run(settings, {"prompt": prompt})
+        r.ctx.job_id = "synthetic"
+        r.captures = {}
+        server.prepare(r)
+        assert r.values["prompt"] != prompt and text in r.values["prompt"]
+        assert r.values["prompt"].count("[Shot 1]") == 1
+        assert "journal" in r.captures["shot_camera"]
+        assert r.notes[0].startswith("Camera applied,") and text not in r.notes[0]
+
+
+def test_plain_prompt_missed_draw_does_not_change_encoder_input():
+    text = "  A cyclist rides past a lighthouse.  "
+    r = run({"enabled": True, "shot_views": True, "shot_views_chance": 0.0}, {"prompt": text})
+    server.prepare(r)
+    assert r.values["prompt"] == text
+    assert r.notes[0].startswith("Camera unchanged, single implicit shot")
+
+
+def test_plain_camera_move_reports_missing_model_and_uses_word_rules(monkeypatch):
+    engine = server.engine
+    monkeypatch.setattr(engine.addons, "enabled", lambda _: False)
+    monkeypatch.setattr(engine, "find_spec", lambda name: name == "spacy" or None)
+    r = run({"camera_moves": True, "camera_moves_chance": 1.0}, {"prompt": "A cyclist passes the lighthouse."})
+    server.prepare(r)
+    assert "Camera applied," in r.notes[0]
+    assert "word rules (en_core_web_sm missing)" in r.notes[0]
+    assert "lighthouse" not in r.notes[0]
+
+
+def test_cached_spacy_failure_visible_on_every_run(monkeypatch):
+    engine = server.engine
+    monkeypatch.setattr(engine.addons, "enabled", lambda _: True)
+    monkeypatch.setattr(engine, "_nlp", None)
+    monkeypatch.setattr(engine, "_tried", True)
+    monkeypatch.setattr(engine, "_load_error", "spaCy load failed: OSError")
+    for _ in range(2):
+        r = run({"camera_moves": True}, {"prompt": "A cyclist passes the lighthouse."})
+        server.prepare(r)
+        assert "word rules (spaCy load failed: OSError)" in r.notes[0]

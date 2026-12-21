@@ -20,7 +20,7 @@ SWITCH = "enabled"
 
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Shot camera",
-                "hint": "Writes cut times, views and camera moves into the [Shot N] blocks of the prompt. Each part below is off until switched on."},
+                "hint": "Treats plain prompts as one shot. Use [Shot N] for multiple shots. Enable the camera options you want below."},
     "camera_moves": {"type": "bool", "default": False, "label": "Camera moves",
                      "hint": "Adds a camera move, aimed at the most specific thing in the shot, to every [Shot N] that has none."},
     "camera_moves_chance": {"type": "float", "default": 0.7, "min": 0.05, "max": 1.0, "step": 0.05, "label": "Chance a shot gets a move",

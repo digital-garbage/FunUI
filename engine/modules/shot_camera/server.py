@@ -9,7 +9,7 @@ CAMERA_SWITCHES = ("camera_moves", "shot_cuts", "cut_same_shot", "reframe_same_s
 
 
 def rewrites(values: dict, text: str) -> bool:
-    return bool(any(values.get(k) for k in CAMERA_SWITCHES) and engine.SHOT.search(text or ""))
+    return bool(any(values.get(k) for k in CAMERA_SWITCHES) and (text or "").strip())
 
 
 def rewrite(text: str, values: dict, seconds=None, pieces=(), project: str = ""):
@@ -70,29 +70,38 @@ def prepare(run) -> None:
     values = run.settings
     if not rewrites(values, text):
         reason = ("no camera options enabled" if not any(values.get(k) for k in CAMERA_SWITCHES)
-                  else "no [Shot N] blocks in the prompt")
+                  else "empty prompt")
         run.note(f"Camera skipped, {reason}")
         return
+    # A plain prompt is a single shot. Keep the synthetic marker out of
+    # untouched prompts, including misses from the probability draws.
+    implicit = not engine.SHOT.search(text)
+    source = "[Shot 1] " + text if implicit else text
     learned = run.learned or {}
     pieces = learned.get("pieces") or []
     job = getattr(run.ctx, "job_id", None)
     # The memory belongs to the person's computer: this run works on the copy it was sent with and hands back what it changed.
-    with memory.using(learned.get("memory") or {}) as journal:
+    with memory.using(learned.get("memory") or {}) as journal, engine.tagger_report() as status:
         try:
-            out, said, chose = rewrite(text, values, run.values.get("seconds"), pieces, str(values.get("project") or ""))
+            out, said, chose = rewrite(source, values, run.values.get("seconds"), pieces, str(values.get("project") or ""))
         except Exception as exc:                                 # noqa: BLE001 -- a rewrite is never worth the run
-            run.note(f"Camera skipped, rewrite failed ({type(exc).__name__})")
+            run.note(f"Camera skipped, rewrite failed ({type(exc).__name__}), {status['tagger']}")
             run.note(f"left the prompt as written ({type(exc).__name__}: {exc})")
             return
+        if implicit and out == source:
+            out = text
+            if chose["text"] is not None:
+                chose["text"] = text
         run.values["prompt"] = out
+        mode = "single implicit shot" if implicit else "explicit shot markers"
         # Detailed notes can contain prompt fragments. Keep the normal line
         # limited to the outcome and counts, even when focus infusion ran.
         if out != text:
             count = len(engine.SHOT.findall(out))
-            run.note(f"Camera applied, prompt rewritten ({count} shots, {len(chose['views'])} views, "
-                     f"{chose['arms'].count('move:yes')} automatic moves)")
+            run.note(f"Camera applied, {mode} (shots={count}, views={len(chose['views'])}, "
+                     f"automatic moves={chose['arms'].count('move:yes')}), {status['tagger']}")
         else:
-            run.note("Camera unchanged, no eligible edit selected for these shots")
+            run.note(f"Camera unchanged, {mode}, no eligible edit selected, {status['tagger']}")
         run.note(said)
         if job and (chose["views"] or chose["arms"] or chose.get("text") is not None):
             try:
