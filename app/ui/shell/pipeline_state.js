@@ -395,12 +395,18 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   function offeredModules() {
     return Object.fromEntries(Object.entries(modulesById).filter(([, m]) => !unavailable(m)));
   }
+  const cameraId = "conditioning_shot_camera";
+  function disabledModules(values) {
+    const { modules, camera } = values._off || {};
+    const off = new Set(Array.isArray(modules) ? modules : []);
+    if (camera || off.has("shot_camera")) off.add(cameraId);
+    return off;
+  }
   function isOff(id) {
-    if (unavailable(modulesById[id])) return true;
-    const off = (currentValues()._off || {}).modules;
-    return Array.isArray(off) && off.includes(id);
+    return unavailable(modulesById[id]) || disabledModules(currentValues()).has(id);
   }
   function setOff(id, off) {
+    if (id === cameraId) return setCameraOff(off);
     const cur = new Set(((currentValues()._off || {}).modules) || []);
     if (off) cur.add(id); else cur.delete(id);
     return setModuleValue("_off", "modules", [...cur]);
@@ -410,8 +416,15 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   const allOff = (from) => Boolean((currentValues(from)._off || {}).all);
   const setAllOff = (on) => setModuleValue("_off", "all", Boolean(on));
   // "Disable automatic camera prompt enhancement": Shot camera's rewrites only; every other enhancement stays as set.
-  const cameraOff = (from) => Boolean((currentValues(from)._off || {}).camera);
-  const setCameraOff = (on) => setModuleValue("_off", "camera", Boolean(on));
+  const cameraOff = (from) => disabledModules(currentValues(from)).has(cameraId);
+  const setCameraOff = (on) => {
+    // Older projects can carry both the wheel override and a module switch.
+    // Save them together so neither can silently keep Shot camera disabled.
+    const { modules } = currentValues()._off || {};
+    const patch = { camera: Boolean(on) };
+    if (Array.isArray(modules)) patch.modules = modules.filter((id) => id !== cameraId && id !== "shot_camera");
+    return setModuleValues("_off", patch);
+  };
   // "Disable all guidance enhancements": every module of the Guidance category sits out; their choices are kept underneath.
   const guidanceOff = (from) => Boolean((currentValues(from)._off || {}).guidance);
   const setGuidanceOff = (on) => setModuleValue("_off", "guidance", Boolean(on));
@@ -450,7 +463,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   // the loader never installs is not). "Disable all enhancements" is not counted: it sits on top, and the Modules page
   // still lists what is kept underneath it. -> a predicate; the values are read once for a whole list.
   function usefulness() {
-    const values = currentValues(), list = (values._off || {}).modules, off = new Set(Array.isArray(list) ? list : []);
+    const values = currentValues(), off = disabledModules(values);
     const users = Object.values(modulesById).filter((u) => (u.uses || []).length && !off.has(u.id) && !isQuarantined(u.id));
     const has = (n) => !slots || slots.some((s) => s.node === n);
     const filled = (at) => !slots || slots.some((s) => (s.roles || []).some((r) => r.at === at));
@@ -469,7 +482,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
 
   function activeModules() {
     if (allOff()) return [];
-    const list = (currentValues()._off || {}).modules, off = new Set(Array.isArray(list) ? list : []);      // read once, not once per module
+    const off = disabledModules(currentValues());      // read once, not once per module
     return Object.values(modulesById).filter((m) => !unavailable(m) && !off.has(m.id) && !isQuarantined(m.id));
   }
 
@@ -497,10 +510,13 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   // get that from this promise as written -- it would need save() itself
   // reworked to resolve each queued caller at ITS OWN write's landing, not
   // at whichever write happens to be in flight when the queue drains.
-  async function setModuleValue(moduleId, name, value) {
+  function setModuleValue(moduleId, name, value) {
+    return setModuleValues(moduleId, { [name]: value });
+  }
+  async function setModuleValues(moduleId, patch) {
     if (adoptGate) await adoptGate;                     // the values tree must be the pipeline this lands on, not the one going out
     if (blocked()) return;
-    pendingValues[moduleId] = { ...(pendingValues[moduleId] || {}), [name]: value };
+    pendingValues[moduleId] = { ...(pendingValues[moduleId] || {}), ...patch };
     const values = currentValues();
     mirrorValues(values);
     return save({ values }).then(_reconcilePending);

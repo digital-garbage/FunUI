@@ -1004,3 +1004,24 @@ test("H3 hides unsupported controls without erasing a project's saved Detail set
   assert.equal(ps.hasModule("sharpen"), true);
   assert.equal(ps.currentValues().sharpen.enabled, true);
 });
+
+test("Shot camera settings and wheel share the project override and clear old disables together", async () => {
+  const posts = [], ps = load(posts), id = "conditioning_shot_camera";
+  lastApi.modules = async () => ({ modules: [{ id, settings: { enabled: { default: true } } }] });
+  await ps.ensureLoaded();
+  await ps.setModuleValue("_off", "modules", ["turbo_sampler", "lora"]);
+  await ps.setCameraOff(true);
+  assert.equal(ps.isOff(id), true);
+  assert.equal(ps.hasModule(id), false);
+  assert.equal(ps.activeModules().some((m) => m.id === id), false);
+  await ps.setOff(id, false);
+  assert.equal(ps.cameraOff(), false);
+  assert.equal(ps.activeModules().some((m) => m.id === id), true);
+  assert.deepEqual(posts.at(-1).values._off, { modules: ["turbo_sampler", "lora"], camera: false });
+  await ps.setOff(id, true);
+  assert.equal(ps.cameraOff(), true);
+  await ps.setModuleValue("_off", "modules", ["lora", id, "shot_camera"]);
+  await ps.setCameraOff(false);
+  assert.equal(ps.isOff(id), false);
+  assert.deepEqual(posts.at(-1).values._off, { modules: ["lora"], camera: false });
+});
