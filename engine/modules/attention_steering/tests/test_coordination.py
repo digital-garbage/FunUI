@@ -162,6 +162,7 @@ def test_clip_with_only_a_word_boost_teaches_no_amount():
     hooks.wrap("attention", lambda q, k, v, info: k)(q, k, v, dict(block_index=20, layout=layout))
     hooks.stepper()["step_after"][0](0, None, None)
     assert saved["focus"].tolist() == [0., 0.]
+    assert saved["blocks_v1"].tolist() == [-1.] * 36
     rows = [dict(reward=1, rows=dict(focus=saved["focus"].numpy(), joint_v1=np.array([7, 8])))]*4
     assert client.choose(rows) == client.choose([])
     assert not preferences.recipes(rows)
@@ -174,3 +175,56 @@ def test_approved_region_is_unchanged():
     plan = dict(cell=0, direction=[1., 0.], preferred=.5)
     assert torch.equal(correction.suppress(v, (0, 32), (2, 8, 8), plan, saved), v)
     assert saved["suppressed"] == 0
+
+
+def test_a_weighted_phrase_goes_with_steering_and_marked_words():
+    from backend import attention
+    from engine.modules.prompt_markup import server as markup
+    layout = SimpleNamespace(signature=(3, 2, 8, 8, 0), segments=[(0, 3, "text"), (3, 35, "video")])
+    q, k, v = torch.randn(3, 1, 2, 35, 32, generator=torch.Generator().manual_seed(1))
+    q[..., 0] += 3
+    values = dict(spoken="Blue kite", text_tags=torch.ones(3), prompt_offsets=lambda: (1, [(0, 4), (4, 9)]),
+                  placed=dict(base=1, length=3, spans=[(0, 1, 1.5)]))
+    key = correction.spans(values, [])[-1][0]
+
+    def generate(weighted, block=20):
+        hooks, notes = RunHooks(), []
+        hooks.state.steps = 1
+        run = SimpleNamespace(hooks=hooks, learned=dict(prompt=.06, temporal=.06, correction=dict(words=[key])), values=dict(values),
+                              capture=lambda *_: None, note=notes.append)
+        if weighted:
+            markup.prepare(run)
+        server.sample(run)
+        inner = []
+        hooks.add("attention", lambda call, q, k, v, info: (inner.append((q, k, info.get("key_bias"))), call(q, k, v, info))[1])
+        out = hooks.wrap("attention", attention.sdpa)(q, k, v, dict(block_index=block, layout=layout))
+        hooks.stepper()["step_after"][0](0, None, None)
+        return out, inner[0], notes[-1], run
+
+    plain, (steered, raised, none), _, _ = generate(False)
+    both, (q2, k2, bias), note, run = generate(True)
+    assert none is None and torch.equal(q2, steered) and torch.equal(k2, raised) and not torch.equal(q2, q)
+    assert torch.equal(both, torch.nn.functional.scaled_dot_product_attention(steered, raised, v, attn_mask=bias))
+    assert not torch.equal(both, plain) and "Steering applied" in note
+    # Another prompt of a streamed clip has other words at these places.
+    run.values["own_prompt"] = False
+    seen = []
+    run.hooks.wrap("attention", lambda q, k, v, info: seen.append(info.get("key_bias")))(q, k, v, dict(block_index=20, layout=layout))
+    assert seen == [None]
+
+
+def test_a_failure_in_steering_costs_the_steering_not_the_clip(monkeypatch):
+    layout = SimpleNamespace(signature=(3, 2, 8, 8, 0), segments=[(0, 3, "text"), (3, 35, "video")])
+    q, k, v = torch.randn(3, 1, 2, 35, 32, generator=torch.Generator().manual_seed(1))
+    hooks, saved, notes = RunHooks(), {}, []
+    hooks.state.steps = 1
+    server.sample(SimpleNamespace(hooks=hooks, learned=dict(prompt=.06, temporal=.06), values={},
+                                  capture=saved.__setitem__, note=notes.append))
+
+    def broken(*_):
+        raise RuntimeError("out of room")
+    monkeypatch.setattr(server, "steer", broken)
+    attend = hooks.wrap("attention", lambda q, k, v, info: q)
+    assert all(attend(q, k, v, dict(block_index=b, layout=layout)) is q for b in (20, 21))
+    hooks.stepper()["step_after"][0](0, None, None)
+    assert not saved and len(notes) == 1 and "out of room" in notes[0]

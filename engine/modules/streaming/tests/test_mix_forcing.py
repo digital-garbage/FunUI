@@ -133,3 +133,22 @@ def test_the_window_follows_the_chunk_length():
     assert M.place(3, 12, 9) == 27 and M.place(20, 4, 9) == 36
     cache = M.MixCache(2, rotate=lambda k, frames: k + frames, frames=9)
     assert cache.frames == 9
+
+
+def test_weighted_words_keep_their_weight_with_kept_chunks():
+    layout = types.SimpleNamespace(segments=[(0, 3, "text"), (3, 15, "video")])
+    cache = M.MixCache(2)
+    attend = M.attention(cache)
+    q, k, v = torch.randn(3, 1, 2, 15, 8, generator=torch.Generator().manual_seed(0))
+    cache.capturing = True
+    attend(None, q, k, v, {"layout": layout, "block_index": 0})
+    cache.capturing = False
+    cache.commit(0, 0)
+    cache.live = True
+    bias = torch.zeros(1, 1, 1, 15)
+    bias[..., 1] = 2.0
+    out = attend(None, q, k, v, {"layout": layout, "block_index": 0, "key_bias": bias})
+    keys, values = (torch.cat([x[:, :, :3], x[:, :, 3:], x[:, :, 3:]], dim=2) for x in (k, v))
+    want = F.scaled_dot_product_attention(q[:, :, 3:], keys, values, attn_mask=F.pad(bias, (0, 12)))
+    assert torch.allclose(out[:, :, 3:], want, atol=1e-6)
+    assert torch.allclose(out[:, :, :3], F.scaled_dot_product_attention(q[:, :, :3], k[:, :, :3], v[:, :, :3], attn_mask=bias[..., :3]), atol=1e-6)

@@ -46,6 +46,28 @@ def sdpa(q, k, v, info=None):
     return F.scaled_dot_product_attention(q, k, v)
 
 
+def fit_bias(bias, k):
+    """`bias` [1, 1, 1, S] for the keys `k`: rows a hook appended after the model's own (stored history) get none."""
+    return bias if bias.shape[-1] == k.shape[2] else F.pad(bias, (0, k.shape[2] - bias.shape[-1]))
+
+
+def needs_dense(info) -> bool:
+    """True when a call carries something only full attention can honour: weighted words (`key_bias`) or a limited window
+    (`windowed`). A hook that answers with a sparse kernel of its own passes such a call on."""
+    return bool(info) and (info.get("key_bias") is not None or bool(info.get("windowed")))
+
+
+def with_bias(inner):
+    """`inner`, except that a call whose info has a `key_bias` runs PyTorch's attention with it. This is the innermost step, so
+    every hook has had its say on the queries and keys before the words are weighted."""
+    def run(q, k, v, info=None):
+        bias = (info or {}).get("key_bias")
+        if bias is None:
+            return inner(q, k, v, info)
+        return F.scaled_dot_product_attention(q, k, v, attn_mask=fit_bias(bias, k))
+    return run
+
+
 def _plain(q, k, v) -> bool:
     """A call only PyTorch's attention takes: mixed or wide types, a tensor off the card, or a head size the kernels do not do."""
     return not (q.dtype in HALF and q.dtype == k.dtype == v.dtype and q.is_cuda and q.shape[-1] % 8 == 0)

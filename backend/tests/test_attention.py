@@ -90,3 +90,16 @@ def test_a_full_card_does_not_switch_a_kernel_off():
     finally:
         attention._failed.discard("probe")
         attention.WHY.pop("probe", None)
+
+
+def test_weighted_words_reach_the_innermost_attention_after_every_hook():
+    from backend.hooks import RunHooks
+    q, k, v = torch.randn(3, 1, 2, 6, 8, generator=torch.Generator().manual_seed(0))
+    bias = torch.zeros(1, 1, 1, 6)
+    bias[..., 1] = 2.0
+    hooks = RunHooks()
+    hooks.add("attention", lambda call, q, k, v, info: call(q, k, v, {**info, "key_bias": bias}))
+    hooks.add("attention", lambda call, q, k, v, info: call(q * 2, torch.cat([k, k[:, :, :2]], dim=2), torch.cat([v, v[:, :, :2]], dim=2), info))
+    got = hooks.wrap("attention", attention.sdpa)(q, k, v, {})
+    scores = q * 2 @ torch.cat([k, k[:, :, :2]], dim=2).transpose(-1, -2) / 8 ** .5 + torch.tensor([0, 2., 0, 0, 0, 0, 0, 0])
+    assert torch.allclose(got, scores.softmax(-1) @ torch.cat([v, v[:, :, :2]], dim=2), atol=1e-5)

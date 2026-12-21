@@ -1,7 +1,6 @@
 """Prompt markup: tells the model to read the markup, and biases the weighted words' keys in attention."""
 
 import torch
-import torch.nn.functional as F
 
 from shared import markup as mk
 
@@ -29,7 +28,8 @@ def prepare(run) -> None:
 
     def attention(call, q, k, v, info):
         placed = run.values.get("placed")
-        if not placed or not placed.get("spans") or k.dim() != 4 or q.shape[2] != k.shape[2] or k.shape[2] <= placed["length"]:
+        if (not placed or not placed.get("spans") or not run.values.get("own_prompt", True) or k.dim() != 4
+                or q.shape[2] != k.shape[2] or k.shape[2] <= placed["length"]):          # a timed prompt of a streamed clip has other words at these places
             return call(q, k, v, info)
         key = (int(k.shape[2]), k.device, k.dtype)
         if key not in cache:
@@ -37,7 +37,7 @@ def prepare(run) -> None:
         bias = cache[key]
         if bias is None:
             return call(q, k, v, info)
-        return F.scaled_dot_product_attention(q, k, v, attn_mask=bias)         # a biased call runs dense
+        return call(q, k, v, {**(info or {}), "key_bias": bias})         # applied by the innermost attention, which then runs dense
 
     run.hooks.add("attention", attention)
     run.note("reads (word:1.5) weights and [a|b] options")

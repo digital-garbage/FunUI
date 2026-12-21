@@ -130,3 +130,19 @@ def test_h3_passes_attention_and_block_hooks_into_the_model():
     params = inspect.signature(dit.MiniMaxH3.forward if hasattr(dit, "MiniMaxH3") else
                                next(c for c in vars(dit).values() if inspect.isclass(c) and "_run_blocks" in vars(c)).forward).parameters
     assert "attend" in params and "block" in params
+
+
+def test_weighted_words_and_a_window_run_full_attention(monkeypatch):
+    monkeypatch.setattr(core, "_ck_attention", lambda st, cfg, q, k, v, *a: (v * 2, 4, 0))
+    monkeypatch.setattr(core, "spans", lambda payload: (None, [], []))
+    hooks, _ = install(monkeypatch, min_seq_len=32, dense_steps="")
+    q, k, v = qkv()
+    hooks.state.step, hooks.state.steps = 0, 1
+    asked = []
+    attend = hooks.wrap("attention", lambda q, k, v, info=None: asked.append(info) or q)
+    call = lambda **extra: hooks.wrap("model_call", lambda x, s: attend(q, k, v, {"layout": None, **extra}))(None, None)
+    call()
+    assert not asked
+    call(windowed=True)
+    assert len(asked) == 1
+    assert call(key_bias=torch.zeros(1, 1, 1, 64, dtype=q.dtype)).shape == v.shape and len(asked) == 1

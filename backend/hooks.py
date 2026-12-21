@@ -20,6 +20,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import torch
 
+from backend.attention import with_bias
 from shared.vocab import HOOK_POINTS
 
 LISTS = frozenset({"step_before", "step_after", "guidance_pre", "guidance_post", "schedule"})
@@ -106,7 +107,8 @@ class RunHooks:
         """`inner` with every hook at `point` around it; `inner` itself when there are none."""
         if point not in WRAPPERS or point == "block":
             raise ValueError(f"{point!r} is not a wrapping point.")
-        return _chain(self.points.get(point, ()), inner)
+        hooks = self.points.get(point, ())
+        return _chain(hooks, with_bias(inner) if point == "attention" and hooks else inner)
 
     def wrap_block(self, i: int, inner: Callable) -> Callable:
         return _chain(list(self.blocks.get(None, ())) + list(self.blocks.get(i, ())), inner, i)

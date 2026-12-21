@@ -180,6 +180,29 @@ def test_h3_runs_a_grid_per_step_and_ends_at_the_full_size():
     assert c2s.fitted()["runs"] == 0                                              # its own output never feeds its next plan
 
 
+def test_the_attention_hooks_work_inside_the_window_too(monkeypatch):
+    from backend.hooks import RunHooks
+    layout = dit.PackedLayout(4, 9, 16, 16, 9)
+
+    class Attending(FakeDenoiser):
+        def __call__(self, xv, xa, sigma, text, payload, attend=None, **kw):
+            if tuple(xv.shape[2:]) == (9, 16, 16):
+                x = torch.ones(1, 1, layout.seq_len, 8)
+                attend(x, x, x, {"layout": layout})
+            return super().__call__(xv, xa, sigma, text, payload, attend, **kw)
+
+    m = object.__new__(h3.H3)
+    m.denoiser, m.sampling = Attending(), S.ModelSamplingAV()
+    hooks, windowed, flags = RunHooks(), [], []
+    monkeypatch.setattr(W, "attend", lambda q, k, v, layout, win: (windowed.append(float(q.max())), v)[1])
+    hooks.add("attention", lambda call, q, k, v, info: (flags.append(bool(info.get("windowed"))), call(q * 2, k, v, info))[1])
+    st = Stages({"finish_by": "c2s", "c2s_delta": 0.005, "c2s_size": 0.5, "c2s_window": True}, lambda t: None)
+    cond = types.SimpleNamespace(embeds=torch.zeros(1, 4, 8), token_tags=torch.zeros(1, 4, dtype=torch.long))
+    m.denoise(cond, [torch.Size([1, 24, 9, 16, 16]), torch.Size([1, 32, 2, 9])], 1, torch.tensor([1.0, 0.97, 0.9, 0.7, 0.4, 0.0]),
+              steppers.euler, hooks.stepper(), torch.device("cpu"), wrap=hooks.wrap, state=hooks.state, run_hooks=hooks, stages=st, note=lambda t: None)
+    assert windowed and all(x == 2.0 for x in windowed) and flags.count(True) == len(windowed)
+
+
 def test_the_papers_spectrum_is_the_default_even_after_learning():
     c2s.remember(torch.randn(1, 4, 8, 40, 40, generator=torch.Generator().manual_seed(3)))
     assert c2s.fitted()["runs"] == 1

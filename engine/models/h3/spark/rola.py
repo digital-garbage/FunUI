@@ -19,6 +19,8 @@ import math
 import torch
 import torch.nn.functional as F
 
+from backend.attention import fit_bias
+
 BLOCK = 64
 
 
@@ -40,9 +42,9 @@ def rotate(x, rope, inverse=False):
     return torch.cat((x1 * c - x2 * s, x2 * c + x1 * s, x[..., 2 * half:]), dim=-1)
 
 
-def sparse_rows(q, k, v, fixed_k, fixed_v, first, block=BLOCK, ratio=0.1, group=8):
+def sparse_rows(q, k, v, fixed_k, fixed_v, first, block=BLOCK, ratio=0.1, group=8, fixed_bias=None):
     """Block-sparse attention for picture queries. q, k, v: [H, N, D] (the picture's rows, one block grid from row 0);
-    fixed_k / fixed_v: [H, L, D] rows every query sees. Queries of blocks `first` on are answered; returns [H, N - first*block, D]."""
+    fixed_k / fixed_v: [H, L, D] rows every query sees, `fixed_bias` [L] what weighted words add to them. Queries of blocks `first` on are answered; returns [H, N - first*block, D]."""
     h, n, d = q.shape
     nb = math.ceil(n / block)
     pad = nb * block - n
@@ -75,6 +77,9 @@ def sparse_rows(q, k, v, fixed_k, fixed_v, first, block=BLOCK, ratio=0.1, group=
         if pad:
             ok = valid.reshape(nb, block)[sel].reshape(h, g, 1, keep * block)
             mask = torch.cat([torch.ones(h, g, 1, fixed_k.shape[1], dtype=torch.bool, device=q.device), ok], dim=-1)
+        if fixed_bias is not None:
+            bias = F.pad(fixed_bias, (0, keep * block)).expand(h, g, 1, -1)
+            mask = bias if mask is None else bias.masked_fill(~mask, float("-inf"))
         if fixed_k.shape[1]:
             kg = torch.cat([fixed_k[:, None].expand(h, g, -1, d), kg], dim=2)
             vg = torch.cat([fixed_v[:, None].expand(h, g, -1, d), vg], dim=2)
@@ -115,8 +120,11 @@ class Rola:
         decode = info.get("camera_decode")
         extra = info.get("extra_kv")                            # the stored keys and values of finished chunks: every query sees them
         ka, va_ = (torch.cat([k, extra[0]], dim=2), torch.cat([v, extra[1]], dim=2)) if extra is not None else (k, v)
+        bias = info.get("key_bias")                            # weighted words
+        if bias is not None:
+            bias = fit_bias(bias, ka)
         if w is None or layout is None or rope is None:
-            out = F.scaled_dot_product_attention(q, ka, va_)
+            out = F.scaled_dot_product_attention(q, ka, va_, attn_mask=bias)
             return decode(out) if decode is not None else out
         va, vb, _ = next(s for s in layout.segments if s[2] == "video")
         _, _, lat_h, lat_w, _ = layout.signature
@@ -124,20 +132,21 @@ class Rola:
         dense_rows = self.dense_chunks * chunk_rows
         first = math.ceil(dense_rows / self.block)
         if first * self.block >= vb - va:
-            out = F.scaled_dot_product_attention(q, ka, va_)
+            out = F.scaled_dot_product_attention(q, ka, va_, attn_mask=bias)
             return decode(out) if decode is not None else out
         out = torch.empty_like(q)
         cut = va + first * self.block                       # the rows from here on are answered by RoLA
-        out[:, :, :cut] = F.scaled_dot_product_attention(q[:, :, :cut], ka, va_)
+        out[:, :, :cut] = F.scaled_dot_product_attention(q[:, :, :cut], ka, va_, attn_mask=bias)
         h = q.shape[1]
         fixed_k, fixed_v = k[0, :, :va], v[0, :, :va]
         if extra is not None:
             fixed_k, fixed_v = torch.cat([fixed_k, extra[0][0]], dim=1), torch.cat([fixed_v, extra[1][0]], dim=1)
         sparse = sparse_rows(q[0, :, va:vb], k[0, :, va:vb], v[0, :, va:vb], fixed_k, fixed_v, first,
-                             self.block, self.ratio)
+                             self.block, self.ratio,
+                             fixed_bias=None if bias is None else torch.cat([bias[0, 0, 0, :va], bias[0, 0, 0, k.shape[2]:]]))
         out[:, :, cut:vb] = sparse[None]
         if vb < q.shape[2]:
-            out[:, :, vb:] = F.scaled_dot_product_attention(q[:, :, vb:], ka, va_)
+            out[:, :, vb:] = F.scaled_dot_product_attention(q[:, :, vb:], ka, va_, attn_mask=bias)
         if decode is not None:                                  # the softmax part ran under the camera encoding: map it back before the low-rank part is added
             out = decode(out)
         rq, rk, rv = info.get("raw_qkv", (q, k, v))              # the low-rank part reads the queries and keys as they were before the camera

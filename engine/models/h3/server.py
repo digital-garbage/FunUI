@@ -578,19 +578,30 @@ class H3:
         inner = extra.get("attend")
         now = {"win": None, "grid": None, "layout": None, "seen": {}}
 
-        def attend(q, k, v, info):
-            win = now["win"]
-            layout = info.get("layout")
-            sizes = None if layout is None else (layout.signature[1], layout.signature[2] // 2, layout.signature[3] // 2)
-            if layout is None or W.covers(win, sizes) or now.get("broken"):
-                return inner(q, k, v, info) if inner is not None else torch.nn.functional.scaled_dot_product_attention(q, k, v)
+        from backend import attention as attention_providers
+        usual = attention_providers.function(getattr(state, "attention", "sdpa"))
+
+        def in_window(q, k, v, info):
+            win, layout = now["win"], info.get("layout")
+            if not info.get("windowed") or now.get("broken") or q.shape[2] != k.shape[2]:
+                return usual(q, k, v, info)
             try:
                 return W.attend(q, k, v, layout, win)
             except Exception as exc:                          # noqa: BLE001 -- a kernel this card or build cannot run costs the window, not the run
                 now["broken"] = f"{type(exc).__name__}: {str(exc)[:200]}"
                 if note:
                     note(f"the attention window could not run ({now['broken']}); the rest of this run uses the usual attention")
-                return inner(q, k, v, info) if inner is not None else torch.nn.functional.scaled_dot_product_attention(q, k, v)
+                return usual(q, k, v, info)
+
+        # The window is the innermost attention: every hook changes the queries and keys before it, as in any other step.
+        hooked = in_window if run_hooks is None else run_hooks.wrap("attention", in_window)
+
+        def attend(q, k, v, info):
+            layout = info.get("layout")
+            sizes = None if layout is None else (layout.signature[1], layout.signature[2] // 2, layout.signature[3] // 2)
+            if layout is None or W.covers(now["win"], sizes) or now.get("broken"):
+                return (inner or usual)(q, k, v, info)
+            return hooked(q, k, v, {**info, "windowed": True})
 
         def on_call(sigma):
             now["win"] = stages.window(sigma, now["grid"], full, lowest)
@@ -598,7 +609,7 @@ class H3:
                 now["seen"].setdefault(now["grid"], set()).add(now["win"])
 
         if stages.windowed:
-            extra["attend"] = attend                          # the stage's model calls read `extra`: the window wraps whatever attention there was
+            extra["attend"] = attend                          # the stage's model calls read `extra`
 
         def stage_to(n):
             if run_hooks is not None:

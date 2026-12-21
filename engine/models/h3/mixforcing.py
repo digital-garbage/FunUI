@@ -151,10 +151,12 @@ def attention(cache: MixCache):
         text, refs, target, other = _spans(layout)
         dev = q.device
         out = torch.empty_like(q)
+        bias = info.get("key_bias")                                 # weighted words: the bias of the rows a part reads
         for group in (text, refs):
             if group:
                 r = _rows(group, dev)
-                out[:, :, r] = F.scaled_dot_product_attention(q[:, :, r], k[:, :, r], v[:, :, r])
+                out[:, :, r] = F.scaled_dot_product_attention(q[:, :, r], k[:, :, r], v[:, :, r],
+                                                              attn_mask=None if bias is None else bias[..., r])
         tgt = _rows(target + [(a, b) for a, b, _ in other], dev)
         if not tgt.numel():
             return out
@@ -168,6 +170,11 @@ def attention(cache: MixCache):
         seen[0].append(k[:, :, tgt])
         seen[1].append(v[:, :, tgt])
         # plain attention here: the sparse kernels read row ranges from the layout and expect the queries and keys to be those rows
-        out[:, :, tgt] = F.scaled_dot_product_attention(q[:, :, tgt], torch.cat(seen[0], dim=2), torch.cat(seen[1], dim=2))
+        keys = torch.cat(seen[0], dim=2)
+        if bias is not None:
+            read = _rows(text + refs, dev)
+            stored = 0 if hist is None else hist[0].shape[2]
+            bias = torch.cat([F.pad(bias[..., read], (0, stored)), bias[..., tgt]], dim=-1)
+        out[:, :, tgt] = F.scaled_dot_product_attention(q[:, :, tgt], keys, torch.cat(seen[1], dim=2), attn_mask=bias)
         return out
     return attend

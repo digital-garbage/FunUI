@@ -178,3 +178,16 @@ def test_motion_disables_cache_even_with_saved_classic_settings(older):
     cfg = run.values["streaming"]
     assert cfg["cache"] is None and "history_cache" not in run.values
     assert cfg["older_count"] == (2 if older else 0)
+
+
+@pytest.mark.parametrize("rows", [128, 100])
+def test_weighted_words_count_in_the_block_sparse_part(rows):
+    from engine.models.h3.spark import rola
+    g = torch.Generator().manual_seed(0)
+    q, k, v = (torch.randn(2, rows, 8, generator=g) for _ in range(3))
+    fixed_k, fixed_v = (torch.randn(2, 4, 8, generator=g) for _ in range(2))
+    bias = torch.tensor([0., 2., 0., 0.])
+    got = rola.sparse_rows(q, k, v, fixed_k, fixed_v, 1, ratio=1.0, fixed_bias=bias)
+    want = torch.nn.functional.scaled_dot_product_attention(
+        q[:, 64:], torch.cat([fixed_k, k], dim=1), torch.cat([fixed_v, v], dim=1), attn_mask=torch.nn.functional.pad(bias, (0, rows))[None])
+    assert torch.allclose(got, want, atol=1e-5)

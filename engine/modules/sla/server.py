@@ -4,6 +4,8 @@ import logging
 import time
 from pathlib import Path
 
+from backend.attention import needs_dense
+
 from . import core, veda, vsa
 
 log = logging.getLogger(__name__)
@@ -218,7 +220,7 @@ def make_attention(st, cfg, rs, memory=None):
             return call(q, k, v, info)
 
         if (q.ndim != 4 or q.shape[-1] != core.H3_HEAD_DIM or q.dtype not in ok or q.shape[2] < cfg["min_seq_len"]
-                or st["dense_now"] or st.get("off")):
+                or st["dense_now"] or st.get("off") or needs_dense(info)):
             return dense()
         try:
             return sparse(q, k, v, info)
