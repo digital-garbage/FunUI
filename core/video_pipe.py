@@ -233,8 +233,10 @@ def free_name(out_dir, filename, model):
     """A name for a file made from `filename` (upscaled, interpolated) that no file has had before. A number alone would be
     handed out again once the earlier file is deleted, and the page and the browser know a video by its name: they would
     show the deleted one. The random part makes the name this file's alone."""
-    stem = os.path.splitext(os.path.basename(filename))[0]
-    tag = os.path.splitext(os.path.basename(model))[0]
+    def short(text, limit):                     # a disk takes 255 bytes for a name; a file made from a file made from a file only grows
+        return text.encode("utf-8")[:limit].decode("utf-8", "ignore")
+    stem = short(os.path.splitext(os.path.basename(filename))[0], 120)
+    tag = short(os.path.splitext(os.path.basename(model))[0], 60)
     name = f"{stem}_{tag}_{uuid.uuid4().hex[:8]}.mp4"
     while os.path.exists(os.path.join(out_dir, name)):
         name = f"{stem}_{tag}_{uuid.uuid4().hex[:8]}.mp4"

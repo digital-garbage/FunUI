@@ -33,7 +33,10 @@ def test_the_values_a_person_set_in_v5_land_in_the_v6_stations():
     assert any("no_such_v5_module" in n for n in notes)                      # a v5 module this version lacks is said, not dropped silently
 
 
-def test_the_converted_pipeline_makes_a_request():
+def test_the_converted_pipeline_makes_a_request(tmp_path, monkeypatch):
+    from core import media
+    (tmp_path / "a.png").write_bytes(b"a picture")
+    monkeypatch.setattr(media, "path_for", lambda mid: tmp_path / "a.png")
     slots, _ = v5.from_v5(FIXTURE, CAPS_H3)
     answer = stations.plan(slots, CAPS_H3)
     assert answer["queueable"], answer["incomplete"]

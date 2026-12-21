@@ -639,8 +639,9 @@ MEDIA_FILES: Dict[str, str] = {}          # sha256 -> path of a picture this com
 _SHA_CACHE: Dict[tuple, str] = {}
 
 
-def _media_of(slots: List[dict]) -> Dict[str, list]:
-    """{role: [{"sha256", "name"}]} for the pictures the stations hold; the role is the one the backend's model reads."""
+def _media_of(slots: List[dict], gone: Optional[list] = None) -> Dict[str, list]:
+    """{role: [{"sha256", "name"}]} for the pictures the stations hold; the role is the one the backend's model reads. Roles whose file is
+    no longer on this computer are added to `gone`."""
     import hashlib
     from core import media
     out: Dict[str, list] = {}
@@ -653,6 +654,8 @@ def _media_of(slots: List[dict]) -> Dict[str, list]:
             at = {"assets.first_frame": "assets.source_image", "assets.last_frame": "assets.last_image"}.get(at, at)       # the model's own names for its first and last picture
             path = media.path_for(str(mid))
             if path is None or not path.is_file():
+                if gone is not None:
+                    gone.append(at[len("assets."):])
                 continue
             key = (str(path), path.stat().st_mtime_ns, path.stat().st_size)
             sha = _SHA_CACHE.get(key)
@@ -728,6 +731,10 @@ def plan(slots: List[dict], caps: dict, scene_prompt: bool = False) -> dict:
         project["prompt"] = "scene"
     project["settings"], missing = module_settings(slots, caps)
     waiting = [f"{n} is still being read by the backend (a big file takes a while the first time). Try again in a moment." for n in project.pop("unread", [])]
+    gone = []
+    project["media"] = _media_of(slots, gone)
+    names = {"source_image": "start picture", "last_image": "last frame"}
+    gone = [f"The {names.get(role, role.replace('_', ' '))} this run uses is no longer on this computer. Pick it again, or remove it." for role in dict.fromkeys(gone)]
     fams = families(caps)
     off = switched_off(tree_of(slots), caps) | HIDDEN_MODIFIERS
     p = compiler.compile_plan(project, [d for i, d in modules(caps).items() if i not in off], fams, caps)
@@ -735,8 +742,9 @@ def plan(slots: List[dict], caps: dict, scene_prompt: bool = False) -> dict:
         p.refusals[:] = [r for r in p.refusals if not r.endswith("file, and none is picked.")]          # the file is picked, only not read yet
     p.refusals.extend(waiting)
     p.refusals.extend(missing)
+    p.refusals.extend(gone)
     p.refusals.extend(_missing_on_backend(p.inactive, caps))
-    manifest = p.manifest if p.ok and not missing else None
+    manifest = p.manifest if p.ok and not (missing or gone) else None
     if manifest is not None:
         # The baseline-only sampling keys a model takes; others stay out of the frozen request.
         allowed = {"steps", "sampler", "schedule"} | ({"cfg"} if "cfg" in fams[project["model"]["family"]].traits else set()) \

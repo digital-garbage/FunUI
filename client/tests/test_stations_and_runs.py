@@ -512,6 +512,9 @@ def test_a_first_and_a_last_frame_reach_the_model_as_its_start_and_end_pictures(
     slots, _ = stations.apply_inputs(slots, {"prompt": {"text": "a lamp"}, "first_frame": {"media_id": "f"}, "last_frame": {"media_id": "l"}})
     media_roles = stations.plan(slots, caps)["prompt"]["inputs"]["media"]
     assert media_roles["source_image"][0]["name"] == "first.png" and media_roles["last_image"][0]["name"] == "last.png"
+    last.unlink()
+    answer = stations.plan(slots, caps)
+    assert not answer["queueable"] and any("last frame" in r and "no longer on this computer" in r for r in answer["incomplete"])
     plain = stations.slots_for("sd15", CAPS)                         # a model with no start picture has neither slot
     assert not [s for s in plain if s["id"] in ("first_frame", "last_frame")]
 
