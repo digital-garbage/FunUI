@@ -49,7 +49,7 @@ def select(rows, pair, gains, feedback, *, approved=None):
     for row in rows:
         d = row["rows"]
         focus = d.get("focus")
-        if not content_vote(row) or getattr(focus, "shape", None) != (2,) or not np.all(abs(focus) <= MAX_RANGE):
+        if not content_vote(row) or getattr(focus, "shape", None) != (2,) or not np.any(focus) or not np.all(abs(focus) <= MAX_RANGE):
             continue
         strength = d.get("blocks_v1", np.ones(36))
         if strength.shape != (36,) or not np.isin(strength, [-1, 0, .5, 1, 1.5]).all():

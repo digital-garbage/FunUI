@@ -145,6 +145,26 @@ def test_boost_works_with_the_other_features_on_the_real_model():
             assert not torch.equal(plain, boosted)
 
 
+def test_clip_with_only_a_word_boost_teaches_no_amount():
+    layout = SimpleNamespace(signature=(3, 2, 8, 8, 0), segments=[(0, 3, "text"), (3, 35, "video")])
+    q, k, v = torch.randn(3, 1, 2, 35, 32, generator=torch.Generator().manual_seed(1))
+    q[..., 0] += 3
+    k[:, :, 19:] = k[:, :, 3:19]  # a still picture leaves nothing to steer along
+    hooks, saved = RunHooks(), {}
+    hooks.state.steps = 1
+    values = dict(spoken="Blue kite", text_tags=torch.ones(3), prompt_offsets=lambda: (1, [(0, 4), (4, 9)]))
+    key = correction.spans(values, [])[-1][0]
+    server.sample(SimpleNamespace(hooks=hooks, learned=dict(prompt=.06, temporal=.06, correction=dict(words=[key])),
+                                  values=values, capture=saved.__setitem__, note=lambda _: None))
+    hooks.wrap("attention", lambda q, k, v, info: k)(q, k, v, dict(block_index=20, layout=layout))
+    hooks.stepper()["step_after"][0](0, None, None)
+    assert saved["focus"].tolist() == [0., 0.]
+    rows = [dict(reward=1, rows=dict(focus=saved["focus"].numpy(), joint_v1=np.array([7, 8])))]*4
+    assert client.choose(rows) == client.choose([])
+    assert not preferences.recipes(rows)
+    assert policy.select(rows, (.06, .03), [1.]*36, client.feedback)[0] == (.06, .03)
+
+
 def test_approved_region_is_unchanged():
     v = torch.ones(1, 1, 32, 2)
     saved = {}

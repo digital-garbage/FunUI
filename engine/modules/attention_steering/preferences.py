@@ -26,8 +26,8 @@ CLEAR = 1.6         # how far apart the like rates must be, in standard errors
 def blocks(records):
     """One strength per depth group: normal unless another one is clearly liked more.
 
-    At most one group is tried away from its best strength, on every second
-    clip. Trials end once each strength is proven, rejected or tried enough.
+    At most one group is tried away from its best strength, on about half
+    of the clips. Trials end once each strength is proven, rejected or tried enough.
     """
     samples = [(r["rows"]["blocks_v1"], int(r["reward"] > 0)) for r in records
                if getattr(r["rows"].get("blocks_v1"), "shape", None) == (36,) and content_vote(r)]
@@ -73,7 +73,7 @@ def recipes(records, proposed=None):
         data = row["rows"]
         key, pair = data.get("joint_v1"), data.get("focus")
         if (content_vote(row) and getattr(key, "shape", None) == (2,) and key.dtype.kind in "iu"
-                and key.any() and getattr(pair, "shape", None) == (2,) and np.all(abs(pair) <= MAX_RANGE)):
+                and key.any() and getattr(pair, "shape", None) == (2,) and np.any(pair) and np.all(abs(pair) <= MAX_RANGE)):
             groups[tuple(map(int, key))].append((pair, row["reward"] > 0))
     table = {}
     for key, group in sorted(groups.items(), key=lambda item: -len(item[1]))[:64]:

@@ -1077,8 +1077,8 @@ def _run(manifest, ctx) -> dict:
             ctx.note("Motion continuity", "Skipped for this run because the current sampling mode or start frame uses a different opening.")
         else:
             _, extended = latent_shapes(width, height, length + motion_context.FRAMES)
-            audio_steps = (motion_context.AUDIO_STEPS if streaming is not None else extended[1][-1] - shapes[1][-1])
-            motion = motion_context.load(ctx, model, names, media, width, height, audio_steps)
+            # Only whole steps of real sound are held. A 29th step would be mostly silence, heard at the start of the clip.
+            motion = motion_context.load(ctx, model, names, media, width, height, motion_context.AUDIO_STEPS)
             if motion is not None:
                 if streaming is None:
                     shapes = extended

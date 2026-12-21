@@ -355,7 +355,8 @@ def rate(prompt_id, rating, axis=None, faults=None, marks=None):
     `rating` None clears: the row is removed, nothing is learned from that clip -- and while its
     Generate is still the latest, the capture waits again so it can be rated again.
     A dislike may include either a legacy axis or a map of aspect-specific faults.
-    A replacement vote clears any earlier details.
+    A replacement vote clears any earlier details. Marked words and regions stay while the
+    vote still names what they belong to, until `marks` says to clear them.
     """
     if not isinstance(prompt_id, str) or not prompt_id:
         raise ValueError("a rating names the clip it is about (no prompt id was given)")

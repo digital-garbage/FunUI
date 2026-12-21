@@ -259,7 +259,8 @@ def sample(run):
             context.visual(run, state, denoised)
             run.capture("blocks_v1", torch.tensor(observed_gains, device="cpu"))
             run.capture("joint_v1", torch.tensor(joint, dtype=torch.long, device="cpu"))
-            run.capture("focus", torch.tensor([prompt, temporal], device="cpu"))
+            # The clip is kept for its marks. Zero amounts tell the learner that only the marked words or region ran.
+            run.capture("focus", torch.tensor([prompt, temporal] if changed else [0., 0.], device="cpu"))
 
     run.hooks.add("attention", attention)
     run.hooks.add("step_after", report)
