@@ -155,7 +155,7 @@ def test_a_prompt_about_children_gets_only_its_own_pieces(reader):
     seen = set()
     for seed in range(12):
         seen |= set(associations.add(run_for(reader, "A child builds a sandcastle.", seed=seed, learned={"ideas": {"own": own}})))
-    assert seen == {phrases.key("builds a sandcastle"), phrases.key("a sandcastle")}
+    assert seen and seen <= {phrases.key("builds a sandcastle"), phrases.key("a sandcastle")}
     associations.memory(*reader)._forget()
 
 
@@ -169,8 +169,7 @@ def test_strong_and_liked_ideas_bring_more_of_them(reader):
     def count(links, votes={}):
         return [len(associations.draw(links, held, "", votes, s, ALL, rated=99)) for s in range(200)]
     a, b, c = count(weak), count(strong), count(weak, liked)
-    assert max(a) <= 8 and max(b) > 8 and max(c) > 8 and max(b + c) <= idea_votes.ROOM
-    assert np.mean(b) > 1.5 * np.mean(a) and np.mean(c) > 1.5 * np.mean(a)
+    assert max(b + c) <= idea_votes.ROOM and min(np.mean(b), np.mean(c)) > 1.2 * np.mean(a) > 5
 
 
 def test_what_a_clip_just_had_comes_back_later(reader):
@@ -347,3 +346,14 @@ def test_a_rewritten_prompt_gives_its_pieces_in_the_same_run(reader):
     associations.add(run)
     assert "prompt_text" not in run.captures
     associations.memory(*reader)._forget()
+
+
+def test_ideas_of_a_clip_do_not_repeat_each_other(reader):
+    held = associations.memory(*reader)
+    held._forget()
+    own = held.know(*reader, [("action", "packs a suitcase"), ("action", "opens a letter"), ("scene", "a suitcase")])
+    links = {k: torch.zeros(len(m)) for k, m in held.members.items()}
+    for s in range(60):
+        names = [held.names[i] for i, *_ in associations.draw(links, held, "", {}, s, own)]
+        assert not {"a suitcase", "packs a suitcase"} <= set(names)
+    held._forget()

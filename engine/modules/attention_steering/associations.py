@@ -35,6 +35,7 @@ NEAR = .35                       # two phrases less alike than this teach nothin
 CURIOUS = .4                     # chance that a further idea is a probe too, before any clip of this prompt is rated
 EAGER = .85                      # chance of adding an idea at all, before any clip of this prompt is rated, whatever its link
 SETTLES = 6                      # rated clips of this prompt after which both chances are half
+KEEPS = .6                       # but the chance of adding an idea never falls below this part of what it was
 SETTLED = .4                     # a wish this clear is a favourite: its kind is not probed further
 WORD = .5                        # what a rating of a phrase counts for others with the same word, whatever their kind
 SORTS, SURE = .44, .045          # how deep in the reader phrases are told apart by kind, and how much closer another kind must be
@@ -219,6 +220,7 @@ def _against(prompt, phrase, kind="look"):
 EMPTY = frozenset("has look the camera subject background something someone slowly quickly with from into its over through whole place wall down away and".split())
 
 
+@functools.lru_cache(4096)
 def _words(text):
     return ["".join(c for c in w if c.isalpha()) for w in text.casefold().split() if sum(c.isalpha() for c in w) > 2]
 
@@ -291,7 +293,8 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=()):
             slot, further = (kind, turn), turn - dict(SLOTS)[kind] + 1        # further: how many ideas beyond the usual ones
             turn += 1
             had = {held.keys[i] for i, *_ in out}                             # one phrase may stand under two kinds
-            there = [j for j in range(len(m)) if not out_of_reach[j] and keys[j] not in had]
+            told = " ".join(held.names[i] for i, *_ in out)                  # and "packs a suitcase" adds little to "a suitcase"
+            there = [j for j in range(len(m)) if not out_of_reach[j] and keys[j] not in had and not _said(told, held.names[m[j]])]
             if not there:
                 break
             settled = float(wish[there].max()) >= SETTLED * REACH
@@ -299,7 +302,7 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=()):
             score = (FAR * link + wish.clamp_max(0) if probe else link + wish) - rest
             # Whether to add anything comes first. Otherwise many weak candidates together would outweigh adding nothing.
             best = float(score[there].topk(min(3, len(there))).values.mean())
-            often = max(1 / (1 + math.exp(-2 * (best - ENOUGH))), EAGER * early)
+            often = max(1 / (1 + math.exp(-2 * (best - ENOUGH))), 0. if must else EAGER * max(early, KEEPS))
             if further > 0:
                 if rng.random() >= often * MORE ** further:
                     break
