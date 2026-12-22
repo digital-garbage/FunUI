@@ -18,8 +18,9 @@ export const settingsShown = (values, id, settings, off = false) => {
   return Object.entries(settings || {}).flatMap(([name, spec]) => {
     const unmet = Object.entries(spec.when || {}).filter(([k, v]) => !(Array.isArray(v) ? v : [v]).includes(mine[k] ?? (settings[k] || {}).default));
     if (!unmet.every(isOff)) return [];
-    const under = Boolean(above) && parents(spec.when).includes(above);
-    if (!under) above = name;
+    const first = above === "enabled";       // the module's own switch heads its first setting
+    const under = first || (Boolean(above) && parents(spec.when).includes(above));
+    if (!under || first) above = name;
     return [[name, { ...spec, ...(under ? { under } : {}), ...(off || unmet.length ? { disabled: true } : {}) }]];
   });
 };

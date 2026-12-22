@@ -74,8 +74,8 @@ export function enhance(app, own) {
   const slot = () => (ps.slots() || []).find((s) => s.node === NODE) || null;
   const set = async (name, value) => { const sl = slot(); if (sl) { await ps.save({ inputs: { [sl.id]: { [name]: value } } }); draw(); } };
   const continuityOn = () => { const k = (ps.currentValues && ps.currentValues() || {}).continuity; return Boolean(k) && k.carry !== false; };      // hidden while Continuity is not there or not carrying the frame
-  const field = (label, control, hint) => c.field.default({ label, control, hint });
-  const num = (label, v, lo, hi, step, name, hint, disabled) => field(label, c.number.md({ label, value: v, min: lo, max: hi, step, disabled, onChange: (x) => set(name, x) }), hint);
+  const field = (label, control, hint, under) => c.field.default({ label, control, hint, under });
+  const num = (label, v, lo, hi, step, name, hint, disabled, under) => field(label, c.number.md({ label, value: v, min: lo, max: hi, step, disabled, onChange: (x) => set(name, x) }), hint, under);
 
   function readout(on) {
     const now = writing && !writing.done ? [c.label.section({ text: "Writing now" }), c.hint.default({ text: writing.status || `Writing: ${writing.label}` }),
@@ -122,15 +122,16 @@ export function enhance(app, own) {
     const styles = defaults && defaults.styles ? Object.keys(defaults.styles) : ["default", "dynamic"], style = styles.includes(val("style", "default")) ? val("style", "default") : "default";
     // A setting that hangs on another is greyed out, not hidden, while that one is off: `dep` names what it hangs on.
     const engineSet = Boolean(String(val("engine_model", "")).trim() || val("encoder_file", "")), chat = val("to_chat", false), sum = val("compact", true), rate = val("pass_rating", false), encoder = Boolean(val("encoder_file", "")), pic = val("use_image", true), cont = continuityOn();
-    const live = { own: val("scope", "whole") === "own", chat, nochat: !chat, rate: chat && rate, talk: chat && engineSet, edit: chat && engineSet && val("self_edit", false), refine: val("refine_passes", 0) > 0, sum: chat && sum };
+    const live = { own: val("scope", "whole") === "own", chat, nochat: !chat, rate: chat && rate, talk: chat && engineSet, edit: chat && engineSet && val("self_edit", false), refine: val("refine_passes", 0) > 0, sum };
+    const CHAT = ["talk", "edit", "sum"];      // prompts the Chat tab and the Helper use: not tied to the enhancer's own switch
     const off = (...needs) => !on || needs.some((n) => !n);
-    const free = (...needs) => needs.some((n) => !n);            // the model itself (pick, download, load) works with the enhancer off, so it can get ready in the background
-    const toggle = (label, hint, name, dflt, disabled) => c.toggle.default({ label, hint, checked: val(name, dflt), disabled, onChange: (x) => set(name, x) });
+    const free = (...needs) => needs.some((n) => !n);            // the model itself (pick, download, load), and what the Chat tab and the Helper write with, work with the enhancer off
+    const toggle = (label, hint, name, dflt, disabled, under) => c.toggle.default({ label, hint, checked: val(name, dflt), disabled, under, onChange: (x) => set(name, x) });
     page.set([
       c.label.section({ text: "Prompt enhancer" }),
       c.hint.default({ text: "A language model rewrites the finished prompt. Off or failed, your prompt is used as typed. Markup like (word:1.5) is kept. Dependent settings are greyed out while their switch is off." }),
       toggle("Enhance prompt", "", "enabled", false, false),
-      ...(on ? [] : [c.hint.default({ text: "The enhancer is off: prompts go to the video model as typed. The model can still be picked, downloaded and loaded below, ready for when you switch it on." })]),
+      ...(on ? [] : [c.hint.default({ text: "The enhancer is off: prompts go to the video model as typed. What stays usable below also serves the Chat tab and the Helper." })]),
       c.label.section({ text: "Model" }),
       field("Engine model", c.input.sm({ label: "Engine model", value: val("engine_model", ""), placeholder: "owner/name on Hugging Face, or a folder", disabled: free(), onCommit: (x) => { set("engine_model", x.trim()); refreshEngine(); } }),
         "Runs a model from Hugging Face or a folder inside FunUI. The first use downloads it, and a GGUF file writes fastest. Ternary GGUF models also need git and cmake on this machine."),
@@ -155,49 +156,49 @@ export function enhance(app, own) {
               c.button.sm({ label: "Unload", tone: "ghost", disabled: free(engineSet) || engine.phase !== "ready", onClick: () => app.api.enhancerEngineUnload().then(refreshEngine) })] })] }) })]; })(),
       c.collapsible.default({ label: "Main settings", open: folds.main, onToggle: (o) => { folds.main = o; }, body: c.region.stack({ gap: "xs", children: [
         field("Rewrites", c.select.md({ label: "Rewrites", value: val("scope", "whole"), disabled: off(), options: [{ value: "whole", label: "The whole prompt" }, { value: "own", label: "Only my own text" }], onChange: (x) => set("scope", x) }), "Only my own text keeps the global prefix and postfix exactly as written and rewrites what sits between them."),
-          c.toggle.default({ label: "Show live writing on this page", hint: "Off: the Enhance page stays still while the model writes, so nothing jumps under your hands. The Chat tab still streams, and Last run fills in when the run ends.", checked: liveOn(), disabled: off(), onChange: (x) => { try { localStorage.setItem("fp.enhance.live", x ? "1" : "0"); } catch { /* private window: lasts until reload */ } liveFlag = x; if (!x) writing = null; draw(); } }),
         num("Max tokens", val("max_length", 0), 0, 4096, 8, "max_length", "The longest the rewrite may be. 0 means no limit: the model stops by itself, or when the context window is full.", off()),
         toggle("Ask me a question first (briefing)", "Before rewriting, the model reads everything it was given and may ask you one short question. A window opens with an input: Send adds your answer to the request, Cancel rewrites without it. A run waits up to 15 minutes for you. Adds one short model call per rewrite.", "briefing", false, off()),
-        c.toggle.default({ label: "Ask why when I dislike a render", hint: "Right after you rate a render Disliked, a window asks what was wrong. Your answer is a comment on the last rewrite, used by the next Generate.", checked: Boolean(app.project && app.project.pref("enhance_ask_dislike", false) === true), disabled: off(), onChange: (v) => { if (app.project) app.project.setPref("enhance_ask_dislike", v); } }),
         num("Self-check passes", val("refine_passes", 0), 0, 3, 1, "refine_passes", "How many times the model checks its own rewrite against the rules and improves it. Each pass is another model call, so a rewrite takes longer.", off()),
-        toggle("Greedy (always the likeliest word)", "The same rewrite every time; the first four dials below are not used, the repeat penalties still are.", "greedy", false, off()),
-        ...DIALS.map(([n, d, lo, hi, st, hint]) => num(DIAL_LABEL[n], val(n, d), lo, hi, st, n, hint, off(!greedy || /penalty$/.test(n)))),
-        num("Seed", val("seed", 0), 0, 2 ** 53, 1, "seed", undefined, off(!greedy)),
-        c.hint.default({ text: "Seed 0 = a fresh rewrite every Generate; any other number repeats the same rewrite. Greedy does not use it." }),
+        toggle("Greedy (always the likeliest word)", "The same rewrite every time; the first four dials below are not used, the repeat penalties still are.", "greedy", false, free(engineSet)),
+        ...DIALS.filter(([n]) => !/penalty$/.test(n)).map(([n, d, lo, hi, st, hint]) => num(DIAL_LABEL[n], val(n, d), lo, hi, st, n, hint, free(engineSet, !greedy), true)),
+        num("Seed", val("seed", 0), 0, 2 ** 53, 1, "seed", "0 = a fresh rewrite every Generate; any other number repeats the same rewrite. Greedy does not use it.", free(engineSet, !greedy), true),
+        ...DIALS.filter(([n]) => /penalty$/.test(n)).map(([n, d, lo, hi, st, hint]) => num(DIAL_LABEL[n], val(n, d), lo, hi, st, n, hint, free(engineSet))),
+        c.toggle.default({ label: "Show live writing on this page", hint: "Off: the Enhance page stays still while the model writes, so nothing jumps under your hands. The Chat tab still streams, and Last run fills in when the run ends.", checked: liveOn(), disabled: off(), onChange: (x) => { try { localStorage.setItem("fp.enhance.live", x ? "1" : "0"); } catch { /* private window: lasts until reload */ } liveFlag = x; if (!x) writing = null; draw(); } }),
+        c.toggle.default({ label: "Ask why when I dislike a render", hint: "Right after you rate a render Disliked, a window asks what was wrong. Your answer is a comment on the last rewrite, used by the next Generate.", checked: Boolean(app.project && app.project.pref("enhance_ask_dislike", false) === true), disabled: off(), onChange: (v) => { if (app.project) app.project.setPref("enhance_ask_dislike", v); } }),
       ] }) }),
       c.collapsible.default({ label: "Thinking", open: folds.think, onToggle: (o) => { folds.think = o; }, body: c.region.stack({ gap: "xs", children: [
-        num("Thinking budget", val("thinking_budget", 0), 0, 16384, 64, "thinking_budget", "Most tokens a model may think before the app closes the thought and makes it answer. 0 means no limit; 512 to 1024 is short.", off()),
         toggle("Thinking", "Let a thinking model reason first on a plain rewrite, with no comments. Its reasoning eats the token budget.", "thinking", false, off()),
         toggle("Enable thinking on comments", "A rewrite that has comments to follow reasons first. Off: it answers straight away and saves time.", "thinking_comments", true, off()),
-        toggle("Enable thinking on chat messages", "Messages of the Chat tab are reasoned over first. Off: they answer straight away.", "thinking_chat", true, off()),
-        toggle("Enable thinking in Helper", "The Helper reasons first before it acts. Off: it acts straight away, which is faster.", "thinking_helper", true, off()),
+        toggle("Enable thinking on chat messages", "Messages of the Chat tab are reasoned over first. Off: they answer straight away.", "thinking_chat", true, free(engineSet, chat)),
+        toggle("Enable thinking in Helper", "The Helper reasons first before it acts. Off: it acts straight away, which is faster.", "thinking_helper", true, free(engineSet)),
+        num("Thinking budget", val("thinking_budget", 0), 0, 16384, 64, "thinking_budget", "Most tokens a model may think before the app closes the thought and makes it answer. 0 means no limit; 512 to 1024 is short.", free(engineSet)),
       ] }) }),
       c.collapsible.default({ label: "Helper", open: folds.help, onToggle: (o) => { folds.help = o; }, body: c.region.stack({ gap: "xs", children: [
-        num("Max tokens in Helper", val("helper_max_length", 0), 0, 16384, 8, "helper_max_length", "The most the Helper may write in one answer. 0 means no limit, which is the default; it has its own setting so the rewrite's limit does not cut it short.", off()),
-        num("Helper temperature", val("helper_temperature", 0.3), 0, 2, 0.05, "helper_temperature", "The temperature the Helper writes with, apart from the one above. Low (0.3) keeps its tool calls steady; higher makes it wander.", off()),
+        num("Max tokens in Helper", val("helper_max_length", 0), 0, 16384, 8, "helper_max_length", "The most the Helper may write in one answer. 0 means no limit, which is the default; it has its own setting so the rewrite's limit does not cut it short.", free(engineSet)),
+        num("Helper temperature", val("helper_temperature", 0.3), 0, 2, 0.05, "helper_temperature", "The temperature the Helper writes with, apart from the one above. Low (0.3) keeps its tool calls steady; higher makes it wander.", free(engineSet)),
       ] }) }),
       c.collapsible.default({ label: "Conversation", open: folds.conv, onToggle: (o) => { folds.conv = o; }, body: c.region.stack({ gap: "xs", children: [
-        toggle("Send everything into chat", "Keeps one running conversation with the model: each request is sent together with the earlier requests and its answers, instead of as a one-time request. Reset in the Chat tab starts it over.", "to_chat", false, off()),
-        toggle("Summarise long conversations", "When a request would nearly fill the model's context window, the conversation so far is summarised and the summary is sent instead of every turn.", "compact", true, off(chat)),
-        num("Context window (tokens)", val("context_tokens", 0), 0, 1048576, 256, "context_tokens", "Summarising starts at 80% of this. 0 uses 32768, or the model's own size if smaller.", off(chat, sum)),
-        toggle("Pass the rating", "Part of the conversation: adds the rating of this scene, or of the scene just before it, to the end of the request.", "pass_rating", false, off(chat)),
-        toggle("Let the model edit its own rules", "The model can read its system prompts and propose changes to them in the Chat tab. Each change is shown before/after and applies only if you allow it. Needs a model with tool calls (Gemma 4, Qwen 3 and most newer chat models).", "self_edit", false, off(chat, engineSet)),
+        toggle("Send everything into chat", "Keeps one running conversation with the model: each request is sent together with the earlier requests and its answers, instead of as a one-time request. Reset in the Chat tab starts it over.", "to_chat", false, free()),
+        toggle("Pass the rating", "Part of the conversation: adds the rating of this scene, or of the scene just before it, to the end of the request.", "pass_rating", false, off(chat), true),
+        toggle("Let the model edit its own rules", "The model can read its system prompts and propose changes to them in the Chat tab. Each change is shown before/after and applies only if you allow it. Needs a model with tool calls (Gemma 4, Qwen 3 and most newer chat models).", "self_edit", false, free(chat, engineSet), true),
+        toggle("Summarise long conversations", "When a request would nearly fill the model's context window, the conversation so far is summarised and the summary is sent instead of every turn.", "compact", true, free(engineSet)),
+        num("Context window (tokens)", val("context_tokens", 0), 0, 1048576, 256, "context_tokens", "Summarising starts at 80% of this. 0 uses 32768, or the model's own size if smaller.", free(engineSet, sum), true),
         toggle("Comment button", "Shows a Comment button next to a scene's rating. A comment goes to the model with the next Generate, the same as in the Chat tab.", "comment_button", false, off()),
       ] }) }),
       c.collapsible.default({ label: "Picture", open: folds.pic, onToggle: (o) => { folds.pic = o; }, body: c.region.stack({ gap: "xs", children: [
         toggle("Use the picture", "Sends the scene's picture to the model along with the prompt.", "use_image", true, off()),
-        toggle("Pass the last frame of previous scene as enhancer input", "Shows the model the previous scene's last frame instead of the first reference. The first scene uses the first reference. Needs Continuity on.", "last_frame", false, off(pic, cont)),
+        toggle("Pass the last frame of previous scene as enhancer input", "Shows the model the previous scene's last frame instead of the first reference. The first scene uses the first reference. Needs Continuity on.", "last_frame", false, off(pic, cont), true),
       ] }) }),
       c.collapsible.default({ label: "Speed", open: folds.spd, onToggle: (o) => { folds.spd = o; }, body: c.region.stack({ gap: "xs", children: [
         field("Precision", c.select.md({ label: "Precision", value: val("precision", "auto"), disabled: free(engineSet), options: [{ value: "auto", label: "Automatic" }, { value: "bf16", label: "bf16 (fastest, double memory)" }, { value: "fp8", label: "fp8 (smallest)" }] , onChange: (x) => set("precision", x) }), "How a single fp8 model file is run. Automatic widens it to bf16 once when the graphics card has room, which makes every word faster; on the processor it stays fp8. Applies the next time the model loads."),
-        toggle("Reuse the unchanged start of a request", "The start of a request that did not change since the last one (the rules, the conversation) is not read again, only the new part is.", "prefix_cache", true, off(engineSet)),
-        num("Guess ahead (words)", val("lookup_tokens", 0), 0, 64, 1, "lookup_tokens", "The model may guess up to this many words from the prompt itself and check them in one step. Only helps when a rewrite mostly repeats the prompt, and costs time otherwise: off by default (0).", off(engineSet)),
-        toggle("Compile the writing step", "Safetensors models on a graphics card only. The first request after loading is slow while it compiles, later ones can be several times faster. Replaces the reuse of the unchanged start and the guessing ahead. A model that cannot do it answers the plain way.", "compile_decode", false, off(engineSet)),
+        toggle("Reuse the unchanged start of a request", "The start of a request that did not change since the last one (the rules, the conversation) is not read again, only the new part is.", "prefix_cache", true, free(engineSet)),
+        num("Guess ahead (words)", val("lookup_tokens", 0), 0, 64, 1, "lookup_tokens", "The model may guess up to this many words from the prompt itself and check them in one step. Only helps when a rewrite mostly repeats the prompt, and costs time otherwise: off by default (0).", free(engineSet)),
+        toggle("Compile the writing step", "Safetensors models on a graphics card only. The first request after loading is slow while it compiles, later ones can be several times faster. Replaces the reuse of the unchanged start and the guessing ahead. A model that cannot do it answers the plain way.", "compile_decode", false, free(engineSet)),
       ] }) }),
       c.collapsible.default({ label: "System prompts", open: folds.sys, onToggle: (o) => { folds.sys = o; }, body: c.region.stack({ gap: "xs", children: [
         c.hint.default({ text: "In the order a request meets it. An empty field uses the built-in text shown in it. Any field can use the macros listed below. Fields that do not apply are greyed out." }),
         field("Style", c.select.md({ label: "Style", value: style, disabled: off(), options: styles.map((n) => ({ value: n, label: n === "dynamic" ? "Dynamic (more motion)" : "Default" })), onChange: (x) => set("style", x) }), "Which built-in rewrite instructions an empty Rewrite instructions field means. Dynamic asks for a concrete action beat, a change over time and secondary motion in every shot."),
-        ...PROMPTS.map(([n, label, hint, rows, dflt, dep]) => field(label, c.textarea.md({ label, rows, disabled: off(dep ? live[dep] : true), value: val(n, ""), placeholder: dflt ? dflt() : defaults && defaults.prompts ? defaults.prompts[n] || "" : "(built-in text)", onCommit: (x) => set(n, x) }), hint)),
+        ...PROMPTS.map(([n, label, hint, rows, dflt, dep]) => field(label, c.textarea.md({ label, rows, disabled: CHAT.includes(dep) ? free(engineSet, live[dep]) : off(dep ? live[dep] : true), value: val(n, ""), placeholder: dflt ? dflt() : defaults && defaults.prompts ? defaults.prompts[n] || "" : "(built-in text)", onCommit: (x) => set(n, x) }), hint)),
         c.collapsible.default({ label: "Macros", body: c.region.stack({ gap: "xs", children: [
           ...Object.entries((defaults && defaults.macros) || {}).map(([n, d]) => c.hint.default({ text: `[[${n}]]: ${d}` })),
           c.hint.default({ text: "Nothing to show yet gives \"(nothing yet: none was given so far)\". A name that is not in this list stays as written. Turns that were shortened are only in [[CONVERSATION_SUMMARY]]." })] }) })] }) }),

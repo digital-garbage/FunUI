@@ -4,6 +4,11 @@ import { loadState } from "../../shell/load_state.js";
 
 const size = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 
+const KNOWN = {
+  "shortcuts.json": { label: "Shortcuts", lost: "Delete the whole shortcut library? Every shortcut is lost, in every project." },
+  "markers.json": { label: "Cut words", lost: "Delete your cut words? The built-in word is used again." },
+};
+
 export function files(app) {
   const page = c.region.stack({ gap: "sm" });
   const sure = (title, message) => c.modal.dialogue({ title, message: `${message} This cannot be undone.`, tone: "danger", confirmLabel: "Delete" }).result;
@@ -72,14 +77,13 @@ export function files(app) {
       c.toolbar.default({ items: [c.button.sm({ label: "↻ Refresh", tone: "ghost", onClick: draw })] }),
       c.label.section({ text: "Prompt library" }),
       c.hint.default({ text: lib.dir }),
-      ...(lib.files.length ? lib.files.map((f) => row(f.name, size(f.size), async () => {
-        if (!(await sure("Delete file", `Delete “${f.name}”?`))) return;
+      ...(lib.files.length ? lib.files.map((f) => row((KNOWN[f.name] || {}).label || f.name, `${KNOWN[f.name] ? `${f.name} · ` : ""}${size(f.size)}`, async () => {
+        if (!(await sure("Delete file", (KNOWN[f.name] || {}).lost || `Delete “${f.name}”?`))) return;
         try { await app.api.deleteLibraryFile(f.name); } catch (err) { c.toast.warn({ text: err.message }); }
         draw();
       })) : [c.hint.default({ text: "No files." })]),
       ...(ratings.length ? [c.label.section({ text: "Attention steering ratings" }), ...ratings] : []),
-      ...(keys && (keyBlocks.length || !ratings.length) ? [c.label.section({ text: "Taste keys" }),
-        ...(keyBlocks.length ? keyBlocks : [c.hint.default({ text: "No keys." })])] : []),
+      ...(keyBlocks.length ? [c.label.section({ text: "Taste keys" }), ...keyBlocks] : []),
     ]);
   }
   draw();

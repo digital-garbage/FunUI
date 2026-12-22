@@ -65,9 +65,12 @@ function floatOn(rung, cls, { anchor, side = "bottom", align = "start", gap = 6,
   return handle;
 }
 
-/** `rung: "tour"` puts a callout above the corner notices, so a note never covers the tour's Next button. */
-define("popover", "anchored", ({ body, rung = "popover", wide = false, narrow = false, ...rest } = {}) =>
-  floatOn(rung, wide ? "cx-popover cx-popover-wide" : narrow ? "cx-popover cx-popover-narrow" : "cx-popover", { ...rest, content: nodeOf(body, "popover.anchored"), role: "dialog" }));
+/** `rung: "tour"` puts a callout above the corner notices, so a note never covers the tour's Next button. `outline` frames the anchor while it is open. */
+define("popover", "anchored", ({ body, rung = "popover", wide = false, narrow = false, outline = false, onClose, ...rest } = {}) => {
+  const framed = outline ? (rest.anchor && rest.anchor.node) || rest.anchor : null;
+  if (framed) framed.classList.add("cx-outlined");
+  return floatOn(rung, wide ? "cx-popover cx-popover-wide" : narrow ? "cx-popover cx-popover-narrow" : "cx-popover", { ...rest, onClose: (why) => { if (framed) framed.classList.remove("cx-outlined"); if (onClose) onClose(why); }, content: nodeOf(body, "popover.anchored"), role: "dialog" });
+});
 
 function menuList(items, onPick, close) {
   const list = el("div", { cls: "cx-menu", attrs: { role: "menu" } });

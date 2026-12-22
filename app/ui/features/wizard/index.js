@@ -33,8 +33,8 @@ export default {
     function draw() {
       const s = STEPS[step], last = step === STEPS.length - 1;
       body(s);
-      win.setFooter({ actions: [step ? c.button.sm({ label: "Back", tone: "ghost", onClick: () => { step -= 1; draw(); } }) : null,
-        c.button.sm({ label: last ? "Create project" : "Continue", tone: "primary", onClick: () => (last ? finish() : (step += 1, draw())) })].filter(Boolean) });
+      win.setFooter({ start: step ? [c.button.sm({ label: "Back", tone: "ghost", onClick: () => { step -= 1; draw(); } })] : [],
+        actions: [c.button.sm({ label: last ? "Create project" : "Continue", tone: "primary", onClick: () => (last ? finish() : (step += 1, draw())) })] });
     }
     const slot = c.region.stack({ gap: "md" });
     const body = (s) => (slot.set([c.label.section({ text: `${step + 1} / ${STEPS.length} · ${s.title}` }), c.hint.default({ text: s.sub }), s.body()]), slot);

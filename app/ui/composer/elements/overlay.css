@@ -63,7 +63,11 @@
   padding: var(--sp-7) var(--sp-9); border-top: var(--bw) solid var(--line);
   background: var(--elev-2);
 }
-.cx-modal-foot-buttons { display: flex; gap: var(--sp-5); margin-left: auto; }
+.cx-modal-foot-buttons { display: flex; align-items: center; gap: var(--sp-5); margin-left: auto; }
+.cx-modal-foot-lead { display: flex; align-items: center; gap: var(--sp-5); }
+.cx-modal-foot-lead[hidden] { display: none; }
+
+.cx-outlined { outline: var(--sp-1) solid var(--accent); outline-offset: calc(-1 * var(--sp-1)); }
 
 .cx-choice-list { display: flex; flex-direction: column; gap: var(--sp-1); }
 .cx-choice-row {

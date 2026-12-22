@@ -62,7 +62,7 @@ export const story = (app, own) => {
   loadWords();
   function sync() {
     if (!words) return;
-    warn.setText(p.project && clash(p.project, words) ? `A scene's own text contains a cut word (${words.join(", ")}), so the global prompt shows it as two scenes. Remove the word from that scene.` : "");
+    warn.setText(p.project && clash(p.project, words) ? `A scene's own text contains a cut word (${words.join(", ")}), so the global prompt shows it as two scenes. Remove the word from that scene.` : words.length ? `Write ${words[0]} between two parts to start a new scene there. The word can be changed in the Cuts tab.` : "No cut word is set, so this text is one scene. Add a cut word in the Cuts tab to write several scenes here.");
     if (!p.project || app.dom.focusOn(area) || timer) return;           // never rewrite the box while it is being typed in
     const next = joinStory(p.project, words[0] || "");
     if (area.value !== next) box.setValue(next);
@@ -100,7 +100,7 @@ export default {
       const body = c.region.stack({ gap: "sm", fill: true });
       const show = (tab) => { cleanup(); body.set([c.tabs.folder({ label: "Composer", tabs: TABS.filter((t) => !TAB_MODULE[t.value] || !app.hasModule || app.hasModule(TAB_MODULE[t.value])), value: tab, onChange: show }), c.region.stack({ scroll: true, gap: "sm", children: [sheets[tab](app, (off) => owned.push(off))] })]); };      // the tabs stay put while the sheet under them scrolls
       show("story");
-      win = c.floating.window({ id: "composer", title: "Composer", subtitle: "prompt craft", body, width: 420, height: 520, x: 320, y: 90, origin: () => button.node,
+      win = c.floating.window({ id: "composer", title: "Composer", subtitle: "prompt craft", body, width: 480, height: 560, x: 320, y: 90, origin: () => button.node,
         onClose: () => { cleanup(); win = null; } });
     };
     const button = c.button.sm({ icon: "pencil", label: "Composer", tone: "neutral", title: "Composer: write the whole global prompt, with variables and shortcuts", onClick: () => (win ? win.close() : open()) });

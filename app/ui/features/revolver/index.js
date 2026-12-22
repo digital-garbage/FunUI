@@ -14,7 +14,7 @@ export default {
         c.label.section({ text: "Shortcut revolver" }),
         c.hint.default({ text: "Off: a random pick that may repeat. On: nothing repeats until the whole set has been used." }),
         c.toggle.default({ label: "Shortcut revolver", checked: s.enabled, disabled: busy, onChange: (v) => save({ enabled: v, random: s.random }) }),
-        c.toggle.default({ label: "Random", hint: "Off: replacements fire in order, then the cycle restarts. On: any order, still no repeats. Changing either restarts all cycles.", checked: s.random, disabled: busy || !s.enabled, onChange: (v) => save({ enabled: s.enabled, random: v }) }),
+        c.toggle.default({ under: true, label: "Random", hint: "Off: replacements fire in order, then the cycle restarts. On: any order, still no repeats. Changing either restarts all cycles.", checked: s.random, disabled: busy || !s.enabled, onChange: (v) => save({ enabled: s.enabled, random: v }) }),
       ]);
       const save = async (next) => {
         draw(next, true);

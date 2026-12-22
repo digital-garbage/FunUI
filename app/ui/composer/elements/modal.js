@@ -82,12 +82,15 @@ function open({
   // through the gap underneath it.
   const buttons = el("div", { cls: "cx-modal-foot-buttons" });
   const noteText = el("p", { cls: "cx-hint" });
-  const foot = el("footer", { cls: "cx-modal-foot", children: [noteText, buttons] });
+  const lead = el("div", { cls: "cx-modal-foot-lead" });
+  const foot = el("footer", { cls: "cx-modal-foot", children: [lead, noteText, buttons] });
 
-  function setFooter({ actions: next = [], note = "" } = {}) {
+  function setFooter({ actions: next = [], start = [], note = "" } = {}) {      // `start`: buttons at the left edge (Back), which stay put when the ones on the right change
+    lead.replaceChildren(...start.map((a) => nodeOf(a, "modal actions")));
+    lead.toggleAttribute("hidden", !start.length);
     buttons.replaceChildren(...next.map((a) => nodeOf(a, "modal actions")));
     setText(noteText, note);
-    foot.toggleAttribute("hidden", !next.length && !note);
+    foot.toggleAttribute("hidden", !next.length && !start.length && !note);
   }
   card.append(foot);
   setFooter({ actions });

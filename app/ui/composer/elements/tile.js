@@ -12,9 +12,10 @@ define("card", "default", ({ children = [], gap = "md" } = {}) => {
 
 /** Tiles in rows. `pair` is two columns; `cards` fills the width with columns at least 190 wide. */
 for (const kind of ["pair", "cards"]) {
-  define("grid", kind, ({ children = [] } = {}) => {
+  define("grid", kind, ({ children = [], cols } = {}) => {
     const stack = lookup("region", "stack")({ children, gap: "none" });
     stack.node.classList.add("cx-grid", `cx-grid-${kind}`);
+    if (cols) { stack.node.classList.add("cx-grid-fixed"); stack.node.style.setProperty("--grid-cols", String(cols)); }      // exactly this many beside each other; scrolls sideways when they do not fit
     return stack;
   });
 }

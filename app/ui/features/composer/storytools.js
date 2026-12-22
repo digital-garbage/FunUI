@@ -36,10 +36,10 @@ export function variablesPanel(app, own) {
     if (JSON.stringify(next) !== JSON.stringify(rows())) p.setField("variables", next); };
   const freeName = () => { const used = new Set(rows().map((v) => v.name)); let n = 1; while (used.has(n > 1 ? `name${n}` : "name")) n += 1; return n > 1 ? `name${n}` : "name"; };          // two of one name: only the last would count
   const draw = () => { shown = JSON.stringify([p.project && p.project.id, rows()]); page.set([
-    ...rows().map((v, i) => c.toolbar.default({
-      items: [c.input.sm({ label: "Name", value: v.name, placeholder: "name", onCommit: (x) => { const l = clone(rows()); l[i].name = variableName(x, l.filter((_, k) => k !== i).map((o) => o.name)); const other = l[i].name !== x; write(l); if (other) queueMicrotask(draw); } }),
-        c.textarea.md({ fold: true, label: "Value", value: v.value, placeholder: "text", onCommit: (x) => { const l = clone(rows()); l[i].value = x; write(l); } })],
-      trailing: [c.button.sm({ icon: "close", label: "Remove", tone: "ghost", title: "Remove", onClick: () => { write(rows().filter((_, k) => k !== i)); draw(); } })] })),
+    ...rows().map((v, i) => c.region.stack({ gap: "sm", children: [c.field.row({
+      fields: [c.field.default({ label: "Name", control: c.input.sm({ label: "Name", value: v.name, placeholder: "name", onCommit: (x) => { const l = clone(rows()); l[i].name = variableName(x, l.filter((_, k) => k !== i).map((o) => o.name)); const other = l[i].name !== x; write(l); if (other) queueMicrotask(draw); } }) }),
+        c.field.default({ label: "Value", control: c.textarea.md({ fold: true, label: "Value", value: v.value, placeholder: "text", onCommit: (x) => { const l = clone(rows()); l[i].value = x; write(l); } }) })] }),
+      c.toolbar.default({ items: [], trailing: [c.button.sm({ icon: "close", label: "Remove", tone: "ghost", title: "Remove", onClick: () => { write(rows().filter((_, k) => k !== i)); draw(); } })] })] })),
     c.field.default({ label: "Variables", hint: "Write $name in a prompt; it becomes the variable's text when you generate.",
       control: c.button.sm({ label: "+ Add variable", tone: "ghost", disabled: !p.project, onClick: () => { write([...rows(), { name: freeName(), value: "" }]); draw(); } }) }),
   ]); restore(); };

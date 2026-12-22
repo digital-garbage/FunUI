@@ -23,6 +23,9 @@ test("text a model writes along the way is not shown as an answer, and the conve
     assert.ok(store.get("funui_helper_log:keep"), "kept for a reload");
     assert.ok(button("Clear"), "has its own Clear button");
     button("Clear").click();
+    assert.match(document.body.textContent, /Undo buttons go away/, "asked first");
+    [...document.querySelectorAll(".cx-modal")].pop().querySelectorAll("button").forEach((b) => { if (b.textContent === "Clear") b.click(); });
+    await new Promise((r) => setTimeout(r, 0));
     assert.equal(store.has("funui_helper_log:keep"), false);
     assert.doesNotMatch(modal.textContent, /longer now/);
   } finally { delete globalThis.localStorage; teardownDom(); }

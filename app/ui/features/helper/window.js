@@ -284,7 +284,10 @@ export function openHelper(app, origin) {
   const send = c.button.md({ label: "Ask helper", tone: "primary", onClick: () => ask() });
   const stopper = c.button.md({ label: "Stop", tone: "ghost", disabled: true, title: "Stop what the helper is doing", onClick: () => stopAll() });
   const turns = () => { if (!log.has(p.project.id)) log.set(p.project.id, saved(p.project.id)); return log.get(p.project.id); };
-  const clear = c.button.md({ label: "Clear", tone: "ghost", title: "Forget this conversation with the helper", onClick: () => { stopAll(); log.set(p.project.id, []); remember(p.project.id, []); Promise.resolve(app.api.enhancerChatClear ? app.api.enhancerChatClear(`helper:${p.project.id}`) : null).catch(() => {}); paint(true); } });
+  const clear = c.button.md({ label: "Clear", tone: "ghost", title: "Forget this conversation with the helper", onClick: async () => {
+    if (turns().length && !(await c.modal.dialogue({ title: "Clear the conversation?", message: "Everything written here is forgotten. Changes the Helper made stay in the project, but their Undo buttons go away with the conversation.", tone: "danger", confirmLabel: "Clear" }).result)) return;
+    if (!p.project) return;
+    stopAll(); log.set(p.project.id, []); remember(p.project.id, []); Promise.resolve(app.api.enhancerChatClear ? app.api.enhancerChatClear(`helper:${p.project.id}`) : null).catch(() => {}); paint(true); } });
   const later = (f) => (typeof requestAnimationFrame === "function" ? requestAnimationFrame(f) : setTimeout(f, 0));
   let tick = 0;
   // The checklist of a request sits under its message: open while the request works, folded once it is finished, and it keeps the state it ended in.

@@ -66,7 +66,7 @@ export default {
         c.button.sm({ label: "Randomize", tone: "ghost", title: "Pick a new random seed and keep it, so the clip can be repeated", onClick: randomize })] });
       return [seedMode(p, draw),
         ...(fresh ? [] : list.map(inputRow)),
-        c.settingsRow.default({ label: Number.isInteger(last) ? "Last seed used" : "Seed", hint: Number.isInteger(last) ? `The seed of the last clip generated: ${last}.` : "", control: tools })];
+        c.settingsRow.default({ label: Number.isInteger(last) ? "Last seed used" : "New seed", hint: Number.isInteger(last) ? `The seed of the last clip generated: ${last}.` : "", control: tools })];
     };
     const button = c.button.sm({ icon: "gauge", label: "Sampler", tone: "neutral", title: "Steps, sampler, scheduler and sampling settings: one click, no modal.", onClick: () => (pop ? pop.close() : open()) });
     button.node.hidden = true;

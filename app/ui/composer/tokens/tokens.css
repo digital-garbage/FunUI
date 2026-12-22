@@ -107,7 +107,7 @@
   --icon-stroke: 1.6;                  /* the line weight of every icon (unitless: an SVG stroke width) */
   --toggle-w: 34px;                    /* switch track; its knob is --sp-7 */
   --slider-min-w: 80px;  --list-control-w: 92px;  --wheel-item-w: 70px;  --skeleton-w: 90px;
-  --tile-col: 190px;  --tile-min-h: 84px;  --cell-default: 96px;
+  --tile-col: 190px;  --tile-min-w: 132px;  --tile-min-h: 84px;  --cell-default: 96px;
   --cell-glyph-min: 18px;  --cell-glyph-max: 34px;
   --field-min-w: 220px;  --menu-min-w: 180px;  --note-max-w: 260px;  --split-pane-min: 260px;
   --dialog-w: 420px;  --popover-max-w: 480px;  --popover-wide-w: 520px;  --popover-narrow-w: 280px;  --drawer-min-w: 268px;  --drawer-max-w: 360px;

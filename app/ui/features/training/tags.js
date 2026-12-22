@@ -23,7 +23,11 @@ export function tagsStep({ app, session, go, ui, peek }) {
     && (!ui.tag || splitTags(i.caption).some((t) => t.toLowerCase() === ui.tag.toLowerCase())));
   const list = shown();
   const count = c.text.sm({ text: "" });
-  const sync = () => count.setText(`${sel.size} selected of ${all.length}${ui.tag ? ` · showing "${ui.tag}"` : ""}`);
+  const reach = c.hint.default({ text: "" });
+  const sync = () => {
+    count.setText(`${sel.size} selected of ${all.length}${ui.tag ? ` · showing "${ui.tag}"` : ""}`);
+    reach.setText(sel.size ? `The buttons change the ${sel.size} ticked item${sel.size > 1 ? "s" : ""}.` : `Nothing is ticked, so the buttons change all ${all.length} items.`);
+  };
   sync();
 
   const cards = list.slice(0, ui.limit).map((item) => {
@@ -52,23 +56,28 @@ export function tagsStep({ app, session, go, ui, peek }) {
   } });
 
   // --- bulk edits on the selected (or all, when nothing is selected)
-  const tagBox = c.input.md({ label: "Tag", placeholder: "tag" });
-  const toBox = c.input.md({ label: "Replace with", placeholder: "replace with" });
+  const tagBox = c.input.md({ label: "Tag", placeholder: "the tag to add, remove or replace" });
+  const toBox = c.input.md({ label: "Replace with", placeholder: "the new tag" });
   const target = () => (sel.size ? sel : null);
-  const apply = (op) => {
+  const apply = async (op) => {
     const word = tagBox.value;
+    if (!word.trim()) { c.toast.info({ text: "Type a tag first." }); return; }
+    if (op === "replace" && !toBox.value.trim()) { c.toast.info({ text: "Type what to replace the tag with. To take the tag off, press Remove." }); return; }
+    if (!sel.size && (op === "remove" || op === "replace")
+      && !(await c.modal.dialogue({ title: op === "remove" ? "Remove from all items?" : "Replace in all items?", message: `Nothing is ticked, so "${word.trim()}" is ${op === "remove" ? "removed from" : "replaced in"} every caption of this set.`, tone: "danger", confirmLabel: op === "remove" ? "Remove" : "Replace" }).result)) return;
     let n = 0;
     session.edit((d) => { n = bulk(d.items, op, word, toBox.value, target()); });
     c.toast.info({ text: n ? `Changed ${n} caption${n > 1 ? "s" : ""}${sel.size ? " (selected)" : " (all)"}.` : "Nothing changed." });
     ui.redraw();
   };
-  const bar = c.toolbar.default({ label: "Bulk tag edits", items: [tagBox, toBox, c.button.sm({ label: "Add", tone: "neutral", title: "Add the tag at the end", onClick: () => apply("add") }),
+  const bar = c.region.stack({ gap: "sm", children: [c.field.row({ fields: [c.field.default({ label: "Tag", control: tagBox }), c.field.default({ label: "Replace with", hint: "Only for the Replace button.", control: toBox })] }), reach,
+    c.toolbar.default({ label: "Bulk tag edits", items: [c.button.sm({ label: "Add", tone: "neutral", title: "Add the tag at the end", onClick: () => apply("add") }),
     c.button.sm({ label: "Add first", tone: "neutral", title: "Put the tag at the start", onClick: () => apply("prepend") }),
-    c.button.sm({ label: "Remove", tone: "neutral", onClick: () => apply("remove") }),
-    c.button.sm({ label: "Replace", tone: "neutral", onClick: () => apply("replace") })] });
+    c.button.sm({ label: "Remove", tone: "neutral", title: "Take the tag out of the captions", onClick: () => apply("remove") }),
+    c.button.sm({ label: "Replace", tone: "neutral", title: "Put the new tag where the old one stands", onClick: () => apply("replace") })] })] });
 
   // --- tag cloud: click to show only those, x to take the tag off everything
-  const cloudEl = c.tags.cloud({ label: "Tags in this set", items: cloud, selected: ui.tag ? [ui.tag] : [], empty: "No tags yet. Type some, or use automatic tagging below.",
+  const cloudEl = c.tags.cloud({ label: "Tags in this set", items: cloud, selected: ui.tag ? [ui.tag] : [], empty: "No tags yet. Type some, or use Automatic tagging above.",
     onPick: (t) => { ui.tag = ui.tag && ui.tag.toLowerCase() === t.toLowerCase() ? "" : t; ui.limit = PAGE; ui.redraw(); },
     onRemove: async (t) => {
       if (!(await c.modal.dialogue({ title: "Remove tag", message: `Remove "${t}" from every caption in this set?`, tone: "danger", confirmLabel: "Remove" }).result)) return;
@@ -131,6 +140,8 @@ function autoTag({ app, session, ui }) {
     const items = session.doc.items;
     const ids = items.filter((i) => (t.scope === "all" ? true : t.scope === "selected" ? ui.selected.has(i.id) : !i.caption.trim())).map((i) => i.id);
     if (!ids.length) { c.toast.info({ text: "No items match that choice." }); return; }
+    const lost = t.mode === "replace" ? items.filter((i) => ids.includes(i.id) && i.caption.trim()).length : 0;
+    if (lost && !(await c.modal.dialogue({ title: "Replace the captions?", message: `${lost} item${lost > 1 ? "s have a caption" : " has a caption"} already. Tagging throws ${lost > 1 ? "them" : "it"} away and writes new tags.`, tone: "danger", confirmLabel: "Replace" }).result)) return;
     try {
       await app.api.trainAutotag({ set: session.name, tagger: t.id || (row && row.id), ids, general: t.general, characters: t.characters, limit: t.limit });
       ui.pollTaggers(true);
@@ -139,9 +150,9 @@ function autoTag({ app, session, ui }) {
   const why = job.state === "error" ? c.inlineError.default({ text: job.error }) : null;
   const problems = (job.problems || []).length ? c.hint.default({ text: `Skipped: ${job.problems.slice(0, 3).join("; ")}${job.problems.length > 3 ? "…" : ""}` }) : null;
   return c.region.stack({ gap: "sm", children: [
-    c.toolbar.default({ items: [pick], trailing: [download, remove, custom] }), info,
+    c.field.default({ label: "Tagger", hint: "The model that looks at each item and writes its tags.", control: pick }), info, c.toolbar.default({ items: [], trailing: [download, remove, custom] }),
     c.field.row({ fields: [c.field.default({ label: "Confidence", hint: "Higher keeps only sure tags.", control: general }), c.field.default({ label: "Most tags per item", hint: "0 means no limit.", control: limit })] }),
-    characters, mode, scope, bar, why, problems, c.toolbar.default({ items: [], trailing: [run] }),
+    characters, c.field.default({ label: "Which items", control: scope }), c.field.default({ label: "With existing tags", hint: "Replace throws away the caption an item has now.", control: mode }), bar, why, problems, c.toolbar.default({ items: [], trailing: [run] }),
   ].filter(Boolean) });
 }
 

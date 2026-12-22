@@ -23,15 +23,15 @@ export default {
     const offState = helperState.on(state);
     const show = () => { button.node.hidden = app.project.pref("helper", false) !== true; };
     button.node.dataset.row = "helper";       // the Composer button keeps this one beside Sampler, after the status and the current task
-    const section = () => c.region.stack({ gap: "sm", children: [
+    const section = () => { const page = c.region.stack({ gap: "sm" }); const draw = () => page.set([
       c.toggle.default({ label: "Helper", hint: "A button that opens a chat where the model can change your project, prompts, shortcuts and settings when you ask. You allow each change first.",
         checked: app.project.pref("helper", false) === true, onChange: async (v) => {
-          if (v && !(await c.modal.dialogue({ title: "Switch on the Helper?", message: RISK, tone: "danger", confirmLabel: "I understand, switch it on" }).result)) { app.project.setPref("helper", false); show(); return; }
-          app.project.setPref("helper", v); show();
+          if (v && !(await c.modal.dialogue({ title: "Switch on the Helper?", message: RISK, tone: "danger", confirmLabel: "I understand, switch it on" }).result)) { app.project.setPref("helper", false); show(); draw(); return; }
+          app.project.setPref("helper", v); show(); draw();
         } }),
-      c.toggle.default({ label: "Helper comments in the chat", hint: "Show what the Helper writes between its actions as grey lines in the chat, not only inside its thinking line.",
+      c.toggle.default({ under: true, disabled: app.project.pref("helper", false) !== true, label: "Helper comments in the chat", hint: "Show what the Helper writes between its actions as grey lines in the chat, not only inside its thinking line.",
         checked: app.project.pref("helper_comments", false) === true, onChange: (v) => { app.project.setPref("helper_comments", v); } }),
-      c.banner.warn({ text: RISK })] });
+      c.banner.warn({ text: RISK })]); draw(); return page; };
     show();
     host.append(button.node);
     const off = app.on(show);

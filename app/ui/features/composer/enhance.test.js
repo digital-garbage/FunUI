@@ -108,16 +108,20 @@ test("settings that hang on another switch follow it and are greyed out while it
   };
   const off = await grey({ enabled: false });
   assert.equal(off("From the backend's list"), false, "the model can be picked, downloaded and loaded with the enhancer off");
-  assert.equal(off("Send everything into chat"), true);
-  const noChat = await grey({ enabled: true });
+  assert.equal(off("Send everything into chat"), false, "the Chat tab works with the enhancer off");
+  assert.equal(off("Rewrites"), true); assert.equal(off("Pass the rating"), true); assert.equal(off("Use the picture"), true);
+  const ready = await grey({ enabled: false, encoder_file: "g.safetensors" });
+  for (const name of ["Max tokens in Helper", "Helper temperature", "Enable thinking in Helper", "Temperature", "Thinking budget", "Context window (tokens)", "Reuse the unchanged start"]) assert.equal(ready(name), false, `${name} serves the Helper too`);
+  assert.equal(ready("Enable thinking on chat messages"), true, "no conversation, so no chat to think in");
+  const noChat = await grey({ enabled: true, encoder_file: "g.safetensors" });
   assert.equal(noChat("Send everything into chat"), false);
-  assert.equal(noChat("Summarise long conversations"), true); assert.equal(noChat("Pass the rating"), true); assert.equal(noChat("Context window (tokens)"), true);
+  assert.equal(noChat("Summarise long conversations"), false, "the Helper's own conversation is shortened too"); assert.equal(noChat("Pass the rating"), true);
   assert.equal(noChat("Conversation, Gemma 4"), true); assert.equal(noChat("Comments"), false); assert.equal(noChat("Rewrite instructions"), false);
-  const chat = await grey({ enabled: true, to_chat: true, compact: false, greedy: true });
+  const chat = await grey({ enabled: true, to_chat: true, compact: false, greedy: true, encoder_file: "g.safetensors" });
   assert.equal(chat("Summarise long conversations"), false); assert.equal(chat("Pass the rating"), false);
   assert.equal(chat("Context window (tokens)"), true);       // summarising is off
   assert.equal(chat("Conversation, Gemma 4"), false); assert.equal(chat("Comments"), true); assert.equal(chat("Rating line opening"), true);
-  assert.equal(chat("Chat answers"), true);                  // no model picked
+  assert.equal((await grey({ enabled: true, to_chat: true }))("Chat answers"), true, "no model picked");
   assert.equal(chat("Temperature"), true);                   // greedy: the first four dials are not used
   assert.equal(chat("Repetition penalty"), false); assert.equal(chat("Seed"), true);       // the penalties still apply; the seed does not
 });

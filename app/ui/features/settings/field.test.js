@@ -94,5 +94,5 @@ test("a setting whose switch is off stays in its place, greyed; one of another m
   assert.equal(seen({ enabled: true }), "enabled mode mine (deep) always");
   assert.equal(seen({ enabled: true, mode: "b" }), "enabled mode other always");
   assert.equal(seen({ enabled: true, mine: true }, true), "(enabled) (mode) (mine) (deep) (always)", "the whole module is left out of the run");
-  assert.deepEqual(settingsShown({ m: { enabled: true, mine: true } }, "m", settings).filter(([, spec]) => spec.under).map(([name]) => name), ["deep"], "only what belongs to a switch of the module sits under it without a line");
+  assert.deepEqual(settingsShown({ m: { enabled: true, mine: true } }, "m", settings).filter(([, spec]) => spec.under).map(([name]) => name), ["mode", "deep"], "only what belongs to a switch, and the first setting after the module's own, sits under it without a line");
 });

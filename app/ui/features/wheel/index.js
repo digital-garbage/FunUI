@@ -72,7 +72,7 @@ export default {
           c.hint.default({ text: "Hold the middle mouse button anywhere, flick toward an action and let go." }),
           c.inset.group({ rows: [
             c.settingsRow.default({ label: "Shape", hint: "Full opens around the pointer, half opens from one side of the window.", control: c.select.md({ label: "Shape", value: prefs.shape, onChange: (v) => set({ shape: v }), options: [{ value: "full", label: "Full wheel" }, { value: "half", label: "Half wheel" }] }) }),
-            c.settingsRow.default({ label: "A half wheel opens", hint: "The side of the window the half wheel comes from.", control: c.select.md({ label: "A half wheel opens", disabled: prefs.shape !== "half", value: prefs.side, onChange: (v) => set({ side: v }), options: [{ value: "left", label: "On the left" }, { value: "right", label: "On the right" }] }) }),
+            c.settingsRow.default({ under: true, label: "A half wheel opens", hint: "The side of the window the half wheel comes from.", control: c.select.md({ label: "A half wheel opens", disabled: prefs.shape !== "half", value: prefs.side, onChange: (v) => set({ side: v }), options: [{ value: "left", label: "On the left" }, { value: "right", label: "On the right" }] }) }),
           ] }),
           c.checklist.default({ label: "On the wheel", items: offered, values: prefs.enabled || (app.actions || []).filter((a) => !a.optIn).map((a) => a.id), onChange: (v) => set({ enabled: v }) })]);
       };
