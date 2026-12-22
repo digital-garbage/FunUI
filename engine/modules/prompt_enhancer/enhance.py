@@ -166,7 +166,7 @@ def sources(shortcut_names=None, paths=None, say=None, library=None, loaded=None
     say = say or (lambda m: log.warning("FunUI Prompt enhancer", m))
 
     def sc_entry(sc):
-        reps = [r for r in sc.replacements if r.strip()]
+        reps = list(dict.fromkeys(r for r in sc.replacements if r.strip()))
         lines = [f"[Shortcut] {sc.name}"]
         lines += reps if len(reps) == 1 else [f"Variant {i + 1}: {r}" for i, r in enumerate(reps)]
         # triggers are expanded away by now, so the content counts as a mention too
@@ -222,7 +222,7 @@ def sources(shortcut_names=None, paths=None, say=None, library=None, loaded=None
 def reference(text, groups, intro="", names=True) -> str:
     """Appended after the prompt the model rewrites. Per group: the entries the prompt
     mentions, or the whole group when it mentions none (the model may need what the
-    prompt does not name). Shortcuts are mentioned by name, trigger, content or any
+    prompt does not name). The same entry from two places is sent once. Shortcuts are mentioned by name, trigger, content or any
     meaningful word of those; lore by its keywords, a constant entry joining any match."""
     low = str(text or "").lower()
 
@@ -255,6 +255,7 @@ def reference(text, groups, intro="", names=True) -> str:
         if hit:
             hit = [e for e in group if e.get("constant") or e in hit]
         blocks += [e["block"] if names else e.get("bare", e["block"]) for e in (hit or group)]
+    blocks = list(dict.fromkeys(blocks))                  # picked by name and in a file, or in two files: the model gets an entry once
     if not blocks:
         return ""
     return "\n\n" + (str(intro or "").strip() or (REFERENCE_INTRO if names else BARE_INTRO)) + "\n\n" + "\n\n".join(blocks)
@@ -491,7 +492,12 @@ def generate(clip, system, user, *, seed=None, rounds=(), image=None, thinking=F
                     top_p=top_p, top_k=top_k, min_p=min_p, repetition_penalty=repetition_penalty, presence_penalty=presence_penalty, do_sample=do_sample, seed=seed)
 
 
-def enhance(clip, text, *, system="", reference_text="", chat="", style="default", note="", history="", convo=None, notes="", prompts=None, macros=None, refine=0, **sampling):
+def rating_shown(turns, keep, scene="") -> bool:
+    """Whether the rating that comes with this request stands beside an answer in the turns that are sent."""
+    return any("\0" in answer for _, answer in shown_turns(turns, "\0", scene)[-keep:])
+
+
+def enhance(clip, text, *, system="", reference_text="", chat="", style="default", note="", rating="", history="", convo=None, notes="", prompts=None, macros=None, refine=0, **sampling):
     """-> (text, status, info). On any failure the ORIGINAL text comes back."""
     original = str(text or "").strip()
     info = {"before": original, "after": original, "thinking": "", "sent": "", "ok": False}
@@ -509,23 +515,24 @@ def enhance(clip, text, *, system="", reference_text="", chat="", style="default
     if note:                                            # one closing line, after everything else in the request
         user += "\n\n" + note
     fixed = any(str((macros or {}).get(k) or "").strip() not in ("", "(none)") for k in ("PROMPT_PREFIX", "PROMPT_POSTFIX"))       # a prefix or postfix is told in the system turn
-    if not chat and (str(reference_text or "").strip() or note or fixed):
+    rating = str(rating or "").strip()                  # the rating of a rewrite that is not in the request: ahead of it, never after the reference entries
+    if not chat and (str(reference_text or "").strip() or note or fixed or rating):
         user = "PROMPT TO REWRITE:\n" + user           # with a dictionary or notes after it, a model must still know which part is the request
         system += "\n\n" + REQUEST_RULE
-    rounds = ()
+    if rating:
+        user = rating + "\n\n" + user
+    summary, rounds = "", ()
     if convo and (history or convo.get("summary")) and sampling.get("image") is None:
         # real turns: the model's own earlier answers (with their ratings) go in as turns of their own, the person's part being only their comments; the summary into the system turn
         rounds = tuple((a[:CONVO_CHARS], r[:CONVO_CHARS + 200]) for a, r in shown_turns(convo.get("turns"), convo.get("pending_rating"), convo.get("pending_scene"))[-int(convo.get("keep") or CONVO_TURNS):])
         system += "\n\n" + pick(prompts, "turns_prompt")
-        if not rounds and str(convo.get("pending_rating") or "").strip():
-            user = str(convo["pending_rating"]).strip() + "\n\n" + user          # its answer was just folded into the summary: the rating still reaches the model
         user = "NEW REQUEST:\n" + user                                      # the label marks the last turn as the one to answer, whatever the earlier turns asked
         if str(convo.get("summary") or "").strip():
-            system += "\n\nSUMMARY OF THE CONVERSATION SO FAR:\n" + str(convo["summary"]).strip()
+            summary = "\n\nSUMMARY OF THE CONVERSATION SO FAR:\n" + str(convo["summary"]).strip()
     elif history:
         system += "\n\n" + pick(prompts, "conversation_prompt")
         user = str(history) + user
-    system = expand_macros(system, macros)
+    system = expand_macros(system, macros) + summary
     earlier = "".join(f"EARLIER TURN {i}\n" + (f"USER: {q}\n" if q else "") + f"MODEL: {a}\n\n" for i, (q, a) in enumerate(rounds, 1))
     info["sent"] = f"SYSTEM:\n{system}\n\n{earlier}USER:\n{user}"          # exactly what the model is given, whatever switches are on
     raw, status = generate(clip, system, user, rounds=rounds, **sampling)
@@ -576,19 +583,20 @@ def refine_once(clip, system, user, draft, prompts=None, macros=None, **sampling
     return text.strip()
 
 
-def converse(clip, message, *, convo=None, notes="", prompts=None, macros=None, system_extra="", **sampling):
+def converse(clip, message, *, convo=None, notes="", prompts=None, macros=None, system_extra="", helper_text="", **sampling):
     """-> (reply, status, notes to add, notes to drop, the model's thinking): one live chat answer inside the conversation, under its own system prompt (not the rewrite's).
-    `convo`: {"summary", "turns", "keep"} as in enhance()."""
+    `convo`: {"summary", "turns", "keep"} as in enhance(). Macros are filled in the prompts, never in what is told as it is (`helper_text`, the summary)."""
     message = str(message or "").strip()
     if not message:
         return "", "the message is empty", [], [], ""
-    system, rounds, user = pick(prompts, "chat_prompt") + "\n" + pick(prompts, "notes_prompt") + notes_system(notes, numbered=True) + (("\n\n" + system_extra) if system_extra else ""), (), message
+    system = pick(prompts, "chat_prompt") + "\n" + pick(prompts, "notes_prompt") + notes_system(notes, numbered=True) + (("\n\n" + system_extra) if system_extra else "")
+    system, rounds, user = expand_macros(system, macros) + (("\n\n" + helper_text) if helper_text else ""), (), message
     convo = convo or {}
     if convo.get("turns") or convo.get("summary"):
         rounds = tuple((a[:CONVO_CHARS], r[:CONVO_CHARS + 200]) for a, r in shown_turns(convo.get("turns"))[-int(convo.get("keep") or CONVO_TURNS):])
         if str(convo.get("summary") or "").strip():
             system += "\n\nSUMMARY OF THE CONVERSATION SO FAR:\n" + str(convo["summary"]).strip()
-    raw, status = generate(clip, expand_macros(system, macros), user, rounds=rounds, **{**sampling, "image": None})
+    raw, status = generate(clip, system, user, rounds=rounds, **{**sampling, "image": None})
     body, add, drop = parse_notes(raw)
     text, _ = trim_runaway(cut_chat_echo(clean(body, notes=False)), max_length=sampling.get("max_length")) if sampling.get("max_length") else (cut_chat_echo(clean(body, notes=False)), "")      # unlimited: only the engine's own loop guard may stop it
     if not text:

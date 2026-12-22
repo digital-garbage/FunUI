@@ -28,6 +28,8 @@ What is new in each version, in plain words. Newest first.
 - Codec pruning needs no extra download any more and runs on every system: FunUI has its own code for it.
 - A scene starts from the last frame of the clip before it even when it was added a moment before **Generate**.
 - The preview plays without dropping frames in its first seconds: the video is read ahead, and the timeline costs the browser far less while it plays.
+- The prompt enhancer sends each shortcut and lorebook entry once, also when it is picked in two places, and keeps a rating next to the rewrite it is about. The shortcuts it shows the model can be edited in Composer ▸ Enhance ▸ Reference.
+- The Helper is told your Notes and its tools once, and no longer gets copies of the enhancer's conversation.
 - The names of the timeline's tracks stay in view however far you scroll, and Render is easier to read in the light theme.
 - Roll back names the version, branch and commit it goes back to.
 - A module that fails a run is switched off for the next runs and shows "Failed while generating" with a **Turn back on** button.

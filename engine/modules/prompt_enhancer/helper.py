@@ -50,6 +50,14 @@ HELPER_RULE = ("You are the helper of a video project. You act on it with tools;
                "When a tool answers that the user refused, think about why and correct yourself, as the tool says.")
 
 
+def system_text(sheet, given=None, text_mode=False) -> str:
+    """Everything the helper is told about its work. A model that writes TOOL blocks reads each tool with its arguments here; one with
+    tool calls gets the arguments with its tools, so only a line per tool stands here."""
+    parts = {"[[PROJECT_SHEET]]": str(sheet or "(empty)"), "[[TOOL_LIST]]": tool_lines(bool(given)) if text_mode else tool_list(bool(given))}
+    text = re.sub("|".join(re.escape(k) for k in parts), lambda m: parts[m.group(0)], HELPER_RULE)          # in one go: a name inside the project's own text stays as written
+    return text + (TEXT_RULE if text_mode else "") + (rules_note(given) if given else "")
+
+
 def tool_list(with_rules=False) -> str:
     """One line per tool (its name and the first sentence of what it does), so the model knows everything it can call."""
     out = []
@@ -730,17 +738,21 @@ def announced(reply) -> bool:
 _TOOL_BLOCK = re.compile(r"(?<![A-Z_])TOOL[ \t]*:[ \t]*([A-Za-z_]+)[ \t]*\n(.*?)(?:\n?[ \t]*END_TOOL|\Z)", re.S)
 
 
-def text_rule(with_rules=False) -> str:
-    """How a model without tool calls makes its changes: it writes TOOL blocks, the app runs them and answers with the results."""
+def tool_lines(with_rules=False) -> str:
+    """Every tool with its arguments and its whole description, for a model that is given no tool definitions."""
     lines = []
     for t in tools(with_rules):
         f = t["function"]
         props = ", ".join(f["parameters"]["properties"])
         lines.append(f"- {f['name']}({props}): {f['description']}")
-    return ("\n\nYou have no built-in tool calls, so make every change or lookup by writing a block in your answer, exactly like this, one block per call:\n"
-            "TOOL: set_clip_length\n{\"seconds\": 6, \"reason\": \"why\"}\nEND_TOOL\n"
-            "The line after TOOL: holds the tool name, the next lines are its arguments as JSON. Write no text of your own before the blocks. The app shows each change to the user, runs it if allowed and "
-            "answers you with TOOL RESULTS; then write the next block, or tell the user in one or two sentences what happened. Tools:\n" + "\n".join(lines))
+    return "\n".join(lines)
+
+
+# How a model without tool calls makes its changes: it writes TOOL blocks, the app runs them and answers with the results.
+TEXT_RULE = ("\n\nYou have no built-in tool calls, so make every change or lookup by writing a block in your answer, exactly like this, one block per call:\n"
+             "TOOL: set_clip_length\n{\"seconds\": 6, \"reason\": \"why\"}\nEND_TOOL\n"
+             "The line after TOOL: holds the tool name, the next lines are its arguments as JSON. Write no text of your own before the blocks. The app shows each change to the user, runs it if allowed and "
+             "answers you with TOOL RESULTS; then write the next block, or tell the user in one or two sentences what happened.")
 
 
 def loose_json(body):

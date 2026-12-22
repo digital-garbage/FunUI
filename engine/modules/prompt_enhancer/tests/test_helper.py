@@ -109,16 +109,41 @@ def test_pipeline_inputs_are_looked_up_checked_and_changed_under_one_question():
     assert seen[0]["args"]["changes"][0]["value"] == 5 and "20 -> 5" in seen[0]["summary"]
 
 
-def test_helper_reads_notes_but_never_the_chat_conversation():
+def test_the_helper_is_given_each_thing_once_and_never_the_chat_conversation(monkeypatch):
     from engine.modules.prompt_enhancer import nodes
     from collections import deque
+
+    class Tiny:
+        tok = type("T", (), {"chat_template": "plain chat", "get_vocab": lambda self: {}})()
+        def serve(self, *a, **k): return None
+    asked = []
+
+    class Clip:
+        tools = handler = None
+        def __init__(self, *a, **k): pass
+        def run(self, system, user, rounds=(), **k):
+            asked.append(f"{system}\n{rounds}\n{user}")
+            return "It has one scene.", "ok"
+    monkeypatch.setattr(nodes, "ENGINE", Tiny())
+    monkeypatch.setattr(nodes, "EngineClip", Clip)
+    nodes.CONVOS.clear()
     nodes.CONVOS["p:0"] = {"summary": "talked about dogs", "turns": deque([{"request": "make it warmer", "reply": "ok, warmer light"}]), "seen": set()}
-    try:
-        text = nodes._chat_memory({"chat": "p:0"}, "no rain")
-    finally:
-        nodes.CONVOS.pop("p:0", None)
-    assert "no rain" in text and "dogs" not in text and "warmer" not in text
-    assert nodes._chat_memory({"chat": "none"}, "") == ""
+    for tools in (False, True):
+        Tiny.tok = type("T", (), {"chat_template": "tools" if tools else "plain chat", "get_vocab": lambda self: {"<tool_call>": 1, "</tool_call>": 2}})()
+        out = nodes.chat_reply("h:once", "How many scenes are there?", engine_model="tiny", notes="no rain", on_event=lambda ev: None,
+                               helper={"sheet": "Scene 1 (5 s): PAPERBOAT [[NOTES]] and [[TOOL_LIST]]", "scenes": 1, "chat": "p:0", "rules": {"instructions": "HIDDENRULE"}})
+        assert out["ok"], out
+        text = asked[-1]
+        assert [text.count(x) for x in ("no rain", "PAPERBOAT", "How many scenes are there?")] == [1, 1, 1]
+        assert "dogs" not in text and "warmer" not in text and "HIDDENRULE" not in text
+        # the names of the macros, not what they stand for; and the project's own text as it is
+        assert "[[CONVERSATION]]" in text and "nothing yet" not in text and "[[NOTES]] and [[TOOL_LIST]]" in text
+        for tool in helper.tools(True):
+            name, does = tool["function"]["name"], tool["function"]["description"]
+            assert text.count(f"\n- {name}") == 1, name                 # each tool stands in one list
+            assert text.count(does) == (0 if tools else 1) or len(does) < 60, name
+        nodes.CONVOS.pop("h:once", None)
+    nodes.CONVOS.clear()
 
 
 def test_chat_log_is_read_only_through_the_tool():
@@ -266,7 +291,7 @@ def test_tool_blocks_in_an_answer_are_parsed_run_and_answered():
     text, calls = helper.parse_calls('Sure.\nTOOL: set_clip_length\n{"seconds": 6, "reason": "r"}\nEND_TOOL\nTOOL: find_settings\n{"query": "contrast"}')
     assert text == "Sure." and [c["name"] for c in calls] == ["set_clip_length", "find_settings"] and calls[0]["args"]["seconds"] == 6
     assert helper.parse_calls("TOOL: x\nnot json\nEND_TOOL")[1][0]["error"]
-    assert "TOOL: set_clip_length" in helper.text_rule() and "edit_scene(" in helper.text_rule()
+    assert "TOOL: set_clip_length" in helper.TEXT_RULE and "edit_scene(" in helper.tool_lines()
 
 
 def test_text_mode_runs_blocks_until_the_model_answers_in_words():

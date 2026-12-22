@@ -136,13 +136,15 @@ def _chat_reply(conversation, message, *, stop, notes="", prompts=None, comments
     if did:
         macros = en.macro_values(state["turns"], state["summary"], comments, notes, "", "", message, rules=sheet, length=video_length, aspect=aspect_ratio)      # the shortened turns are in the notes now
     keep = en.CONVO_KEEP if compact else en.CONVO_TURNS
-    hp_rule = __import__(__package__ + ".helper", fromlist=["x"]).HELPER_RULE.replace("[[PROJECT_SHEET]]", str((helper or {}).get("sheet") or "(empty)") + _chat_memory(helper, notes)).replace("[[TOOL_LIST]]", __import__(__package__ + ".helper", fromlist=["x"]).tool_list(bool(helper.get("rules")))) + (__import__(__package__ + ".helper", fromlist=["x"]).text_rule(bool(helper.get("rules"))) if text_mode else "") + (__import__(__package__ + ".helper", fromlist=["x"]).rules_note(helper.get("rules")) if helper and helper.get("rules") else "") if helper else ""
+    if helper:
+        from .helper import system_text
+    told = lambda: system_text(helper.get("sheet"), helper.get("rules"), text_mode) if helper else ""    # noqa: E731 -- asked anew each time: the model may turn out to write blocks
     def ask(text):
         stop.check()
         out = _ask(text)
         stop.check()                                                  # the writing was cut short by the Stop: what it wrote so far is not an answer
         return out
-    _ask = lambda text: en.converse(clip, text, convo={"summary": state["summary"], "turns": list(state["turns"]), "keep": keep}, notes=notes, prompts=prompts, macros=macros, system_extra=hp_rule if helper else (en.pick(prompts, "edit_prompt") if clip.tools else en.EDIT_TEXT_RULE) if editing else "",
+    _ask = lambda text: en.converse(clip, text, convo={"summary": state["summary"], "turns": list(state["turns"]), "keep": keep}, notes=notes, prompts=prompts, macros=macros, helper_text=told(), system_extra=(en.pick(prompts, "edit_prompt") if clip.tools else en.EDIT_TEXT_RULE) if editing else "",
                                            max_length=max_length, thinking=thinking, **sampling)
     reply, status, add, drop, thought = ask(message)
     if helper and text_mode and actions is not None:
@@ -164,7 +166,6 @@ def _chat_reply(conversation, message, *, stop, notes="", prompts=None, comments
             if not clip.handler.calls and (not nudged or hp.announced(reply)):
                 # the model has tool calls on paper but does not use them: it is asked again in text mode, writing TOOL blocks that the app runs
                 clip.tools, text_mode, actions = None, True, clip.handler
-                hp_rule += hp.text_rule(bool(helper.get("rules")))
                 reply, status, add, drop, thought = hp.run_text_calls(ask, actions, message, state, ask(message))
     if helper and actions is not None and not getattr(actions, "plan", None) and __import__(__package__ + ".helper", fromlist=["x"]).several(message):
         hp = __import__(__package__ + ".helper", fromlist=["x"])
@@ -336,11 +337,6 @@ def chat_reply(conversation, message, *, on_event=None, **kw):
             stop.done = True
 
 
-def _chat_memory(helper, notes) -> str:
-    """What the helper is given besides the project: the user's standing notes. It never sees the Chat tab conversation."""
-    return ("\n\nNOTES (the user's standing instructions):\n" + str(notes).strip()) if str(notes or "").strip() else ""
-
-
 def _chat_log(helper, n=6) -> str:
     """The Chat tab conversation (its summary and latest turns), for the helper's read_chat_log tool; read only."""
     chat = CONVOS.get(str((helper or {}).get("chat") or ""))
@@ -452,7 +448,6 @@ def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_le
     if not isinstance(rounds, list):
         rounds = []
     key = str(conversation or "").strip() if to_chat else ""
-    reference_text = en.reference(body, groups, reference_intro, names=name_entries is not False)
     masked, marks = mask_markup(body)
     system = str(instructions or "").strip() or en.STYLES.get(style, en.SYSTEM_PROMPT)
     if marks:
@@ -471,28 +466,32 @@ def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_le
         fresh = [(f"{i}:{r.get('id') or r['comment']}", str(r["comment"]).strip()) for i, r in enumerate(rounds)
                  if isinstance(r, dict) and str(r.get("comment") or "").strip() and f"{i}:{r.get('id') or r['comment']}" not in seen]
     macros = en.macro_values(state["turns"] if state else (), state["summary"] if state else "", [r.get("comment") for r in rounds if isinstance(r, dict)], notes, body, rating_line if pass_rating else "", prefix=pre, postfix=post, length=video_length, aspect=aspect_ratio)
+    if pass_rating and "[[" in rating_line:                       # the words in front of the rating are the person's: a macro in them is filled in like in any other prompt
+        rating_line = macros["RATING"] = en.expand_macros(rating_line, macros)
+    reference_text = en.reference(body, groups, en.expand_macros(reference_intro, macros), names=name_entries is not False)
     feedback = ("Feedback on your earlier rewrite, apply it:\n" + "\n".join("- " + c for _, c in fresh)) if fresh else ""
     # With earlier turns to show, the rating goes with the model's answer it is about (in the history), not beside this request.
     attach = bool(key and state and any(t.get("kind") != "chat" and (not rating_scene or str(t.get("scene") or "") == str(rating_scene)) for t in state["turns"]))
     pending = rating_line if pass_rating and attach else ""
-    note_text = "\n".join(x for x in (feedback, rating_line if pass_rating and not attach else "") if x)
+    alone = rating_line if pass_rating and not attach else ""
+    note_text = feedback
     if key:
         keep = en.CONVO_KEEP if compact else en.CONVO_TURNS
-        fixed = len(system) + len(masked) + len(reference_text) + len(note_text)
+        fixed = len(system) + len(masked) + len(reference_text) + len(note_text) + len(alone)
         used, window, compacted, did = fit(clip, state, fixed, max_length, compact, context_tokens, prompts, macros)
         if did:
             macros = en.macro_values(state["turns"], state["summary"], [r.get("comment") for r in rounds if isinstance(r, dict)], notes, body, rating_line if pass_rating else "", prefix=pre, postfix=post, length=video_length, aspect=aspect_ratio)
         if state:
+            if pending and not en.rating_shown(state["turns"], keep, rating_scene):       # its answer was folded into the summary or is too far back: the rating still goes in
+                alone, pending = pending, ""
             history = en.convo_block(state["turns"], state["summary"], keep, pending, rating_scene)
-            if pending and not any(t.get("kind") != "chat" for t in state["turns"]):       # its answer was just folded into the summary: the rating still goes in
-                history = history.replace("NEW REQUEST:\n", pending + "\n\nNEW REQUEST:\n") if history else history
         context = {"used": used, "window": window, "compact": bool(compact)}
     if briefing:
-        note_text = "\n".join(x for x in (note_text, _briefed(clip, masked, key, system=system, reference_text=reference_text, notes=notes, seed=seed)) if x)
+        note_text = "\n".join(x for x in (note_text, _briefed(clip, masked, key, system=en.expand_macros(system, macros), reference_text=reference_text, notes=notes, seed=seed)) if x)
     out, status, info = en.enhance(
         clip, masked, system=system,
         reference_text=reference_text, chat="" if key else en.chat_block(rounds), style=style,
-        note=note_text, notes=notes, prompts=prompts, macros=macros, refine=refine_passes,
+        note=note_text, rating=alone, notes=notes, prompts=prompts, macros=macros, refine=refine_passes,
         history=history, convo={"summary": state["summary"], "turns": list(state["turns"]), "keep": keep, "pending_rating": pending, "pending_scene": rating_scene if pending else ""} if state else None,
         seed=seed, image=_pictures(image, image_2, image_3, image_4) if use_image else None, thinking=(bool(thinking_comments) if fresh or any(isinstance(r, dict) and str(r.get("comment") or "").strip() for r in rounds) else bool(thinking)), max_length=max_length,
         temperature=temperature, top_p=top_p, top_k=top_k, min_p=min_p,
@@ -520,7 +519,7 @@ def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_le
             log.once("enhancer:turn-cap", log.WARNING, "FunUI Prompt enhancer", f"the conversation holds its latest {turns.maxlen} turns; the oldest ones are dropped. Reset the chat to start a new conversation.")
         kept["seen"].update(k for k, _ in fresh)
         CONVOS.move_to_end(key)
-        turns.append({"request": "\n".join(x for x in (body, note_text) if x), "reply": info.get("answered") or out,
+        turns.append({"request": "\n".join(x for x in (alone, body, note_text) if x), "reply": info.get("answered") or out,
                       "prompt": body, "feedback": [c for _, c in fresh], "rating": rating_line if pass_rating else "", **({"rated_scene": str(rating_scene)} if pass_rating and rating_line and rating_scene else {}), **({"scene": scene} if scene else {})})
         while len(CONVOS) > MAX_CONVOS:
             CONVOS.popitem(last=False)

@@ -194,11 +194,11 @@ def test_style_matrix_typed_instructions_win_then_style_then_default(style, type
     assert (e.CHAT_SYSTEM in sent) is with_chat and ("REF" in sent) is with_reference and "a fox" in sent
 
 
-def test_the_rating_line_closes_the_request_only_when_asked_for(node):
+def test_a_rating_without_its_rewrite_stands_ahead_of_the_request_and_only_when_asked_for(node):
     for on, want in ((True, True), (False, False)):
         clip = FakeClip("A fox sprints.")
         _exec(clip, "a fox", enabled=True, seed=3, pass_rating=on, rating_line="RATED liked")
-        assert clip.seen["text"].rstrip().endswith("RATED liked") is want
+        assert ("RATED liked\n\nPROMPT TO REWRITE:\na fox" in clip.seen["text"]) is want and clip.seen["text"].count("RATED liked") == int(want)
 
 
 def test_send_everything_into_chat_keeps_earlier_turns_per_conversation(node):
@@ -253,7 +253,7 @@ def test_a_run_reports_the_model_s_own_words_apart_from_the_global_prefix_and_po
     _exec(FakeClip("A fox runs."), "PRE a fox POST", enabled=True, seed=3, scope="own", head="PRE", tail="POST", to_chat=True, conversation="x:0", pass_rating=True, rating_line="Rated: Liked")
     run = node.RUNS[-1]
     assert run["after"] == "PRE A fox runs. POST" and run["asked"] == "a fox" and run["rating"] == "Rated: Liked" and run["answered"] == "A fox runs."
-    assert list(node.CONVOS["x:0"]["turns"]) == [{"request": "a fox\nRated: Liked", "reply": "A fox runs.", "prompt": "a fox", "feedback": [], "rating": "Rated: Liked"}]
+    assert list(node.CONVOS["x:0"]["turns"]) == [{"request": "Rated: Liked\na fox", "reply": "A fox runs.", "prompt": "a fox", "feedback": [], "rating": "Rated: Liked"}]
 
 
 def test_a_live_chat_reply_uses_its_own_prompt_joins_the_conversation_and_is_shown_as_a_chat_entry(node, monkeypatch):

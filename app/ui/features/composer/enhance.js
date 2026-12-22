@@ -178,7 +178,7 @@ export function enhance(app, own) {
       ] }) }),
       c.collapsible.default({ label: "Conversation", open: folds.conv, onToggle: (o) => { folds.conv = o; }, body: c.region.stack({ gap: "xs", children: [
         toggle("Send everything into chat", "Keeps one running conversation with the model: each request is sent together with the earlier requests and its answers, instead of as a one-time request. Reset in the Chat tab starts it over.", "to_chat", false, free()),
-        toggle("Pass the rating", "Part of the conversation: adds the rating of this scene, or of the scene just before it, to the end of the request.", "pass_rating", false, off(chat), true),
+        toggle("Pass the rating", "Part of the conversation: adds the rating of this scene, or of the scene just before it, next to the rewrite it is about.", "pass_rating", false, off(chat), true),
         toggle("Let the model edit its own rules", "The model can read its system prompts and propose changes to them in the Chat tab. Each change is shown before/after and applies only if you allow it. Needs a model with tool calls (Gemma 4, Qwen 3 and most newer chat models).", "self_edit", false, free(chat, engineSet), true),
         toggle("Summarise long conversations", "When a request would nearly fill the model's context window, the conversation so far is summarised and the summary is sent instead of every turn.", "compact", true, free(engineSet)),
         num("Context window (tokens)", val("context_tokens", 0), 0, 1048576, 256, "context_tokens", "Summarising starts at 80% of this. 0 uses 32768, or the model's own size if smaller.", free(engineSet, sum), true),
@@ -202,6 +202,7 @@ export function enhance(app, own) {
           ...Object.entries((defaults && defaults.macros) || {}).map(([n, d]) => c.hint.default({ text: `[[${n}]]: ${d}` })),
           c.hint.default({ text: "Nothing to show yet gives \"(nothing yet: none was given so far)\". A name that is not in this list stays as written. Turns that were shortened are only in [[CONVERSATION_SUMMARY]]." })] }) })] }) }),
       c.collapsible.default({ label: "Reference", open: folds.ref, onToggle: (o) => { folds.ref = o; }, body: c.region.stack({ gap: "xs", children: [
+        field("Shortcuts to show the model", c.textarea.md({ label: "Shortcuts to show the model", rows: 2, disabled: off(), value: val("shortcuts", ""), placeholder: "one shortcut name per line", onCommit: (x) => set("shortcuts", x) }), "Names from your shortcut library. The ones a prompt mentions are sent with it, or all of them when it mentions none. An entry that is also in a file below is sent once."),
         field("Lorebook / shortcut files", c.textarea.md({ label: "Lorebook files", rows: 2, disabled: off(), value: val("lorebooks", ""), placeholder: "one path per line", onCommit: (x) => set("lorebooks", x) }), "SillyTavern lorebooks or FunUI shortcut files, on the machine running the backend."),
         toggle("Name shortcuts to the model", "Off: the model gets only the text of each shortcut or lore entry, never its name, so it cannot write one into the prompt.", "name_entries", true, off()),
       ] }) }),

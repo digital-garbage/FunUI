@@ -759,7 +759,7 @@ def test_a_helper_model_without_tool_calls_works_through_tool_blocks_in_its_answ
 
     def fake(clip, text, **kw):
         asked.append(text)
-        assert "TOOL: set_clip_length" in kw["system_extra"]                                  # the text-mode instructions went in
+        assert "TOOL: set_clip_length" in kw["helper_text"]                                  # the text-mode instructions went in
         if len(asked) == 1:
             return 'TOOL: set_clip_length\n{"seconds": 6, "reason": "asked"}\nEND_TOOL', "ok", [], [], ""
         return "Clip length is 6 seconds now.", "ok", [], [], ""
