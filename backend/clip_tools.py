@@ -6,6 +6,7 @@ own, one at a time (the RTX effects keep one buffer per kind, and an upscale mod
 jobs. Ported from v5's Render/Interpolate modules; the upscale model is read by spandrel (the library ComfyUI itself uses).
 """
 
+import contextlib
 import json
 import logging
 import os
@@ -307,10 +308,19 @@ class Tools:
         with self.lock:
             self.jobs[job] = state
 
+    @contextlib.contextmanager
+    def _my_turn(self, interrupted):
+        """One tool at a time, waited for in short steps, so a tool that is still waiting hears Stop."""
+        while not self.turn.acquire(timeout=0.5):
+            interrupted()
+        try:
+            yield
+        finally:
+            self.turn.release()
+
     def _card(self, job, interrupted):
         """The card's turn (the runner's lock) taken in short waits, so Stop still works while a generation holds it; what the runner keeps
         on the card is let go of before the tool uses it, and the next generation loads what it needs again."""
-        import contextlib
         runner = self.runner
         lock = getattr(runner, "exclusive", None)
         if lock is None:
@@ -347,7 +357,7 @@ class Tools:
                 raise Stopped()
         dst = None
         try:
-            with self.turn, self._card(job, interrupted):          # one tool at a time, and never beside a generation or a training run
+            with self._my_turn(interrupted), self._card(job, interrupted):          # one tool at a time, and never beside a generation or a training run
                 interrupted()
                 self._set(job, state="running")
                 self.temp.mkdir(parents=True, exist_ok=True)

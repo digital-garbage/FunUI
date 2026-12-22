@@ -548,6 +548,8 @@ class Server:
             except AssetError:
                 return web.json_response({"error": str(exc)}, status=400)
             return web.json_response({"error": str(exc), "offset": offset}, status=409)
+        except OSError as exc:
+            return web.json_response({"error": f"The backend could not store the file: {exc.strerror or exc}."}, status=507)
         done = have >= total
         if done:
             self.queue.poke()

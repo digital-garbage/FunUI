@@ -342,3 +342,12 @@ def test_a_key_file_with_pickled_objects_is_refused(tmp_path):
         zf.write(bad, "reins.npz")
     with pytest.raises(ValueError):
         store.import_key("evil", tmp_path / "k.zip")
+
+
+def test_replacing_a_frozen_key_leaves_it_frozen(tmp_path):
+    store.capture("fox", "reins", {"v": _v(1)}, prompt_id="p")
+    store.rate("p", "liked")
+    store.export_key("fox", tmp_path / "fox.zip")
+    store.set_frozen("fox", True)
+    store.import_key("fox", tmp_path / "fox.zip", overwrite=True)
+    assert store.is_frozen("fox") and store.counts("fox", "reins") == (1, 0)

@@ -1010,6 +1010,14 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
 
 
 def serve(port: int, state: Path, install_file: Path, open_browser: bool = True) -> None:
+    import socket
+    with socket.socket() as probe:
+        if os.name != "nt":
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind(("127.0.0.1", port))
+        except OSError:
+            raise SystemExit(f"Port {port} is in use. FunUI may be open already: http://127.0.0.1:{port}{P}/ . Close it first, or start this one on another port (--port).") from None
     backend = Backend(state, install_file)
     app = build_app(backend)
     if open_browser:

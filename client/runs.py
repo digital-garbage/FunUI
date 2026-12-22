@@ -249,7 +249,7 @@ class Runs:
         Returns whether the app has something new to show."""
         with self.lock:
             entry = self.jobs.get(job_id)
-            if entry is None or (entry.get("live") or {}).get("n") == partial.get("n"):
+            if entry is None or (entry.get("live") or {}).get("n") == partial.get("n") or entry.get("live_rest", 0) > time.monotonic():
                 return False
         session = self.session_of()
         if session is None:
@@ -263,8 +263,14 @@ class Runs:
             else:
                 session.conn.download(partial["sha"], tmp)
                 tmp.replace(path)                   # a player reading the old file keeps it until it reloads; the name stays the same
-        except (OSError, RuntimeError, ServerError, ValueError):
+        except (OSError, RuntimeError, ServerError, ValueError) as exc:
             tmp.unlink(missing_ok=True)
+            if getattr(exc, "errno", None) in (errno.ENOSPC, errno.EDQUOT):          # no room: joining it again every second would only wear the disk
+                with self.lock:
+                    first, entry["live_rest"] = "live_rest" not in entry, time.monotonic() + self.FULL_WAIT
+                if first:
+                    from core import log
+                    log.warning("Run", f"Job {job_id[:8]}: the live preview waits, the disk of this computer is full. Free some room.")
             return False                            # tried again on the next beat, if the run has not moved on
         with self.lock:
             older = (self.jobs.get(job_id, {}).get("live") or {}).get("filename")

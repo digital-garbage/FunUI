@@ -5,12 +5,8 @@
 // generation already in flight -- the run continues, the GPU time is spent, and
 // the app sits there saying Ready.
 //
-// Remembered per TAB, not per browser. the backend keys its socket table by this
-// id and evicts the old entry when a new socket arrives with the same one
-// (`self.sockets.pop(sid, None)` on connect), so two tabs sharing an id means
-// the second tab silently takes the first tab's updates -- the first freezes
-// mid-progress while the GPU carries on. Worse, the socket's `finally` pops
-// that id again on close, so closing the dead tab disconnects the live one.
+// Remembered per TAB, not per browser: a run belongs to the tab that queued it,
+// and two tabs with one id would both take it for theirs.
 // sessionStorage is exactly the right lifetime: it survives a reload of this
 // tab, which is what reattach needs, and does not reach another tab.
 //

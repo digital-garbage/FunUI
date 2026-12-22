@@ -678,7 +678,10 @@ def import_key(key, zip_path, overwrite=False):
                 if dest.exists():
                     if not overwrite:
                         raise FileExistsError(key)
+                    held = is_frozen(key)
                     shutil.rmtree(dest)
+                    if held:
+                        (stage / ".frozen").write_text("1")          # replacing what a key learned does not switch its Freeze off
                 os.replace(stage, dest)
                 # Anything waiting to be rated under this name died with the old folder.
                 _forget_key_runs(key)

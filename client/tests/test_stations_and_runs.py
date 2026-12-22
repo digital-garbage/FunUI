@@ -1238,3 +1238,36 @@ def test_a_run_whose_answer_was_lost_is_asked_again(monkeypatch):
     answers[:] = [connection.ServerError(503, "busy"), {"job": {}}]
     with pytest.raises(connection.ServerError):              # a real answer is not asked for twice
         conn.submit({})
+
+
+def test_a_live_preview_that_met_a_full_disk_rests_before_the_next_try(tmp_path, monkeypatch):
+    import errno
+    import types
+    from core import log
+    tries, said = [], []
+
+    def full(*_a):
+        tries.append(1)
+        raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(log, "warning", lambda *a: said.append(a))
+    r = runs_mod.Runs(tmp_path, lambda: types.SimpleNamespace(conn=None), lambda e: None)
+    r.close()
+    r._join_parts = full
+    r.jobs["j"] = {"seen": {"state": "running"}, "outputs": None}
+    for _ in range(3):
+        assert r._fetch_live("j", {"n": 1, "parts": ["a"], "kind": "video"}) is False
+    assert len(tries) == 1 == len(said)
+    r.jobs["j"]["live_rest"] = 0
+    r._fetch_live("j", {"n": 2, "parts": ["a"], "kind": "video"})
+    assert len(tries) == 2 and len(said) == 1
+
+
+def test_a_port_in_use_is_said_instead_of_an_address_that_is_not_ours(tmp_path, capsys):
+    import socket
+    from client import web
+    with socket.socket() as held:
+        held.bind(("127.0.0.1", 0))
+        held.listen(1)
+        with pytest.raises(SystemExit, match="in use"):
+            web.serve(held.getsockname()[1], tmp_path, tmp_path / "i", open_browser=False)
+    assert "open at" not in capsys.readouterr().out

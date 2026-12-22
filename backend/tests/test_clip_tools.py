@@ -210,3 +210,12 @@ def test_a_generation_says_it_waited_for_a_clip_tool_that_held_the_card():
     with pytest.raises(Cancelled):
         Runner._take_the_card(me, job, stopped, stations)
     holder.join()
+
+
+def test_a_tool_that_waits_for_another_hears_stop(tmp_path, monkeypatch):
+    fake_nvvfx(monkeypatch)
+    t, assets = tools(tmp_path)
+    with t.turn:                                   # another tool is at work
+        job = t.start("interpolate", assets.put(b"x", "video"), "a.mp4", {}, "")
+        assert t.get(job)["state"] == "queued" and t.stop(job)
+        assert wait(t, job, 5)["state"] == "stopped"
