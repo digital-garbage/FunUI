@@ -85,7 +85,7 @@ test("motion uses its own input and only requests previous sound when both switc
   assert.equal(calls[1].audio, false);
 });
 
-test("Plain Streaming needs its own opt-in before the project motion overlap is sent", async () => {
+test("Plain Streaming takes the project motion overlap unless its chunks do not continue the motion", async () => {
   const motionSlots = [...slots, { id: "settings", roles: [{ at: "assets.motion_context", input: "motion_context" }] }];
   const p = project(), streaming = { enabled: true, mode: "plain" };
   const calls = [];
@@ -95,8 +95,9 @@ test("Plain Streaming needs its own opt-in before the project motion overlap is 
   } }, { streaming });
   const run = () => hook({ project: p, scene: p.scenes[1], slots: motionSlots });
 
+  streaming.motion_continuity = false;
   assert.equal((await run()).inputs, undefined);
-  streaming.motion_continuity = true;
+  delete streaming.motion_continuity;
   assert.deepEqual((await run()).inputs.settings, { motion_context: "video", motion_sound: "audio" });
   streaming.mode = "mix";
   assert.equal((await run()).inputs, undefined);

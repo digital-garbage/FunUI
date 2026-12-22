@@ -93,11 +93,20 @@ def test_a_finished_chunk_in_view_is_read_by_the_context_set(tmp_path):
 
 def test_without_an_adapter_the_module_only_asks_for_chunks(tmp_path):
     model = tiny_h3(blocks=2)
-    run = ModuleRun("streaming", {"enabled": True, "history": 3, "every": 2}, RunHooks(), ctx_for(None), model=model)
+    run = ModuleRun("streaming", {"enabled": True, "motion_continuity": False, "history": 3, "every": 2}, RunHooks(), ctx_for(None), model=model)
     server.sample(run)
     assert run.values["streaming"] == {"timed": [], "motion_continuity": False, "history": 3, "anchor": True, "every": 2, "camera": None, "cache": None, "continue_wording": False, "mix": None, "chunk": 5, "seam": "alone", "refs_each": True, "sound": "tail", "past_first": False, "tail": 0} and "stepper_wrap" not in run.values
     with pytest.raises(ValueError, match="1 to 5"):
-        server.sample(ModuleRun("streaming", {"history": 9}, RunHooks(), ctx_for(None), model=model))
+        server.sample(ModuleRun("streaming", {"motion_continuity": False, "history": 9}, RunHooks(), ctx_for(None), model=model))
+
+
+def test_plain_chunks_continue_the_motion_unless_it_is_switched_off():
+    from engine.modules import streaming
+    from shared.settings import defaults
+    for settings in ({"enabled": True}, {**defaults(streaming.SETTINGS), "enabled": True}):
+        run = ModuleRun("streaming", settings, RunHooks(), ctx_for(None), model=tiny_h3(blocks=2))
+        server.sample(run)
+        assert run.values["streaming"]["motion_continuity"] is True and run.values["streaming"]["history"] == 0
 
 
 def test_the_grid_is_the_adapters_own_four_levels():
@@ -158,7 +167,7 @@ def test_the_cache_with_the_adapter_commits_then_steps_on_the_new_chunk_only(tmp
     cache.live = True
     video, audio = chunk(model, hooks, run.values)
     assert torch.isfinite(video).all() and torch.isfinite(audio).all()
-    plain = ModuleRun("streaming", {"enabled": True, "mode": "plain", "cache": "on"}, RunHooks(), ctx_for(path), model=model)
+    plain = ModuleRun("streaming", {"enabled": True, "mode": "plain", "motion_continuity": False, "cache": "on"}, RunHooks(), ctx_for(path), model=model)
     server.sample(plain)
     assert plain.values["streaming"]["cache"] is not None, "plain mode keeps its own cache switch"
 

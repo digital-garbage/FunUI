@@ -34,9 +34,9 @@ SETTINGS = {
              "hint": "Plain: the model as it is, the finished chunks laid in front of the new one. SparkStreamer: Alibaba's adapter file, "
                      "4 steps a chunk. Mix Forcing: for the Mix Forcing LoRA (load it in the LoRA list), its own rules.", "when": _ON},
     # Plain
-    "motion_continuity": {"type": "bool", "default": False, "label": "Continue motion between chunks",
-                          "hint": "Reuse up to 17 frames from the previous chunk as a fixed overlap. Only new frames are saved. "
-                                  "Project motion continuity can also guide the first chunk from the previous scene.", "when": _PLAIN},
+    "motion_continuity": {"type": "bool", "default": True, "label": "Continue motion between chunks",
+                          "hint": "Each chunk starts from the last frames (up to 17) of the one before, so the motion goes on. Off: it only sees the finished "
+                                  "chunks. With the project's motion continuity, the first chunk goes on from the scene before.", "when": _PLAIN},
     "older_history": {"type": "bool", "default": False, "label": "Keep older chunk history",
                       "hint": "Off uses only the motion overlap for chunk history. On adds earlier chunks as references, "
                               "excluding the chunk that supplies the overlap.", "when": _MOTION},

@@ -21,7 +21,7 @@ export default {
       const frame = mine.carry !== false, video = mine.tail_video === true, audio = mine.tail_audio === true;
       const motionSlot = rolesAt(slots, "assets.motion_context")[0]?.slot;
       const streaming = values.streaming?.enabled === true && !values._off?.modules?.includes("streaming");
-      const streamingMotion = (values.streaming?.mode || "plain") === "plain" && values.streaming?.motion_continuity === true;
+      const streamingMotion = (values.streaming?.mode || "plain") === "plain" && values.streaming?.motion_continuity !== false;
       const motion = motionSlot && mine.motion === true && !scene.first_frame && (!streaming || streamingMotion);
       if (!frame && !video && !audio && !motion) return {};
       const prev = previousClip(project, scene);
