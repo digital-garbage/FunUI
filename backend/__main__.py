@@ -301,10 +301,10 @@ def main(argv=None):
     shown_key = server.key if sys.__stdout__ is not None and sys.__stdout__.isatty() else "<the key is in the file named key in the state folder>"      # a file or a launcher's log must not keep the password
     link = f"{scheme}://{where}/fun/?key={shown_key}"
     if a.address or shown_host not in ("127.0.0.1", "localhost", "::1"):
-        print(f"Open it from another computer with: {link}", flush=True)
+        print(f"To use it from another computer, open FunUI there and connect in Settings > Backend with this link: {link}", flush=True)
     else:
-        print(f"Open it on this computer with: {link}", flush=True)
-        print("To open it from another computer, start the server with --host 0.0.0.0, or reach this port through an SSH tunnel.", flush=True)
+        print(f"FunUI on this computer finds it by itself. Its link: {link}", flush=True)
+        print("To use it from another computer, open FunUI there and connect in Settings > Backend with this machine's SSH address.", flush=True)
     try:
         _serve(server.app, a.host, a.port)
     finally:

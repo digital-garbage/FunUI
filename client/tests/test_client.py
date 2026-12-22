@@ -575,9 +575,9 @@ def test_a_door_that_failed_a_piece_is_left_alone_for_a_while():
     from client.connection import Connection
     conn = Connection("http://127.0.0.1:1", key="k")
     conn.add_lane("http://127.0.0.1:2", key="k", alive=lambda: True)
-    assert conn._lane() == "http://127.0.0.1:2"
+    assert conn._door() == "http://127.0.0.1:2"
     conn.__dict__.setdefault("_lane_bad", {})["http://127.0.0.1:2"] = time.monotonic()
-    assert conn._lane() is None and conn._door() is None
+    assert conn._door() is None and conn._door() is None
 
 
 def test_a_corrupt_download_is_not_waited_out_like_a_dead_line():

@@ -111,3 +111,29 @@ def test_disconnect_keeps_the_last_remote_for_reconnect_and_forget_erases_it(tmp
     assert "remote" not in m.get() and m.get()["last_remote"]["host"] == "h"
     m.forget_last()
     assert "last_remote" not in m.get()
+
+
+def test_a_backend_that_is_still_starting_is_waited_for_and_no_second_one_is_started(tmp_path, monkeypatch):
+    calls = []
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            calls.append(1)
+            ready = len(calls) > 6
+            data = json.dumps({"backend_version": "6.0.0"} if ready else {"error": "The server is starting or restarting. Try again in a moment."}).encode()
+            self.send_response(200 if ready else 503)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *a):
+            pass
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setattr(find, "installed_backend", lambda *a, **k: pytest.fail("a second backend was about to start"))
+    try:
+        got = find.find(tmp_path, tmp_path / "install.json", default_port=srv.server_address[1], quick=0.3, start_wait=10)
+    finally:
+        srv.shutdown()
+    assert got.how == "running"

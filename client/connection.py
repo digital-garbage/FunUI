@@ -83,10 +83,9 @@ class Connection:
             handlers.append(urllib.request.ProxyHandler({}))     # this machine is never reached through a proxy
         self.opener = urllib.request.build_opener(*handlers)
         self._tl = threading.local()
-        self.lanes = []                                          # (base url, alive()) of extra routes to the same server, for download pieces
+        self.lanes = []                                          # (base url, alive()) of the direct doors to the same server, for files
         self.lane_keys = {}
-        self.lane_openers = {}                                   # an https lane's opener, which trusts only that lane's certificate
-        self._turn = 0                             # per request thread: how long the server took to start answering
+        self.lane_openers = {}                                   # an https door's opener, which trusts only that door's certificate
 
     def add_lane(self, base: str, alive=lambda: True, key: Optional[str] = None, certificate: Optional[str] = None) -> None:
         """Another route to the same server for download pieces; `key` when that route asks for one (the direct door).
@@ -109,19 +108,6 @@ class Connection:
     def _door(self) -> Optional[str]:
         """The direct door for files, when there is a live one that has not just failed."""
         return next((b for b, ok in list(self.lanes) if b in self.lane_keys and ok() and self._rested(b)), None)
-
-    def _lane(self) -> Optional[str]:
-        """The base url for the next download piece: the main route and each live lane in turn."""
-        live = [b for b, ok in list(self.lanes) if ok() and self._rested(b)]
-        if not live:
-            return None
-        direct = [b for b in live if b in self.lane_keys]
-        if direct:                                               # a direct door is the fast way: every piece takes it
-            self._turn += 1
-            return direct[self._turn % len(direct)]
-        self._turn += 1
-        pick = self._turn % (len(live) + 1)
-        return None if pick == 0 else live[pick - 1]
 
     def _request(self, method: str, path: str, body: Optional[bytes] = None, headers: Optional[dict] = None,
                  timeout: float = TIMEOUT, base: Optional[str] = None):
@@ -187,14 +173,8 @@ class Connection:
     def job(self, job_id: str) -> dict:
         return self._json("GET", f"/api/jobs/{job_id}")
 
-    def jobs(self) -> dict:
-        return self._json("GET", "/api/jobs")
-
     def cancel(self, job_id: str, soft: bool = False) -> dict:
         return self._json("DELETE", f"/api/jobs/{job_id}" + ("?soft=1" if soft else ""))
-
-    def reorder(self, ids) -> dict:
-        return self._json("PATCH", "/api/queue", {"order": list(ids)})
 
     # --- files ----------------------------------------------------------------------------------
 
@@ -267,7 +247,7 @@ class Connection:
             try:
                 self._tl.wait = None
                 began = time.perf_counter()
-                lane = self._lane() if tries == 0 else None       # a piece asked again goes over the main route
+                lane = self._door() if tries == 0 else None       # a piece asked again goes over the main route
                 status, headers, data = self._request("GET", f"/api/assets/{sha}", headers={"Range": f"bytes={start}-{end}"}, timeout=300,
                                                       **({"base": lane} if lane else {}))
                 took = time.perf_counter() - began

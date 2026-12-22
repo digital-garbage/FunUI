@@ -34,7 +34,6 @@ class Session:
     def __init__(self, conn: Connection, mode: str, child: Optional[subprocess.Popen] = None,
                  tunnel: Optional[Tunnel] = None, spawn=None):
         self.conn, self.mode, self.child, self.tunnel = conn, mode, child, tunnel
-        self.lanes: list = []                     # extra SSH tunnels that only carry downloads (see `open_lanes`)
         self.direct_why = ""                      # why files go over SSH, while they do
         self.direct = ""                          # the rental's direct download door, when it forwards one (see `open_direct`)
         self.spawn = spawn
@@ -56,8 +55,6 @@ class Session:
         self.closing = True
         if self.tunnel is not None:
             self.tunnel.close()
-        for lane in self.lanes:
-            lane.close()
         if self.child is not None and self.child.poll() is None:
             self.child.terminate()
             try:
@@ -134,7 +131,6 @@ def ssh(target: Target, known_hosts: Path, confirm=None, wait: float = 30.0) -> 
         raise RuntimeError(f"The tunnel to {target.host} is open, but no FunUI server answers on its port "
                            f"{target.server_port}. Is the server started there?") from None
     session = Session(conn, "ssh", tunnel=tunnel)
-    open_lanes(session, target, known_hosts)
     open_direct(session)
     return session
 
@@ -184,33 +180,6 @@ def open_direct(session: Session) -> None:
                 return
             time.sleep(DIRECT_RETRY)
     threading.Thread(target=one, daemon=True, name="funui-direct").start()
-
-
-LANES = 0          # off: on a rental (12-10) connections started dropping once these were added
-LANES_TRIED = 3          # extra SSH connections for downloads: SSH carries all its channels over one TCP connection, and on a long route one
-                   # connection is often held to a few Mbit/s by its round trip and lost packets, whatever both ends could do
-
-
-def open_lanes(session: Session, target: Target, known_hosts, lanes=None) -> None:
-    """Opens LANES more tunnels to the same server in the background; each one that opens carries its share of a download's pieces.
-    One that fails or drops costs nothing: its pieces go over the main tunnel."""
-    import threading
-    count = LANES if lanes is None else lanes
-
-    def one():
-        lane = Tunnel(target, known_hosts=str(known_hosts))
-        try:
-            url = lane.open()
-        except Exception:  # noqa: BLE001 -- a lane is extra speed, never needed
-            return
-        if session.closing:
-            lane.close()
-            return
-        session.lanes.append(lane)
-        session.conn.add_lane(url, lane.alive)
-
-    for _ in range(count):
-        threading.Thread(target=one, daemon=True, name="funui-ssh-lane").start()
 
 
 def url(address: str, key: str = "", wait: float = 30.0, allow_plain_http: bool = False) -> Session:

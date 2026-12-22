@@ -105,12 +105,22 @@ def installed_backend(install_file: Path, python: str = sys.executable) -> Optio
     return None
 
 
-def _running(port: int, quick: float) -> Optional["launch.Session"]:
+STARTING = "starting or restarting"           # what the backend's control process answers until its worker is up
+
+
+def _running(port: int, quick: float, wait: float = 0.0) -> Optional["launch.Session"]:
+    """The backend on this port, or None. One that says it is still starting is given `wait` more seconds: it is there, and a second one
+    over the same folder would take its jobs."""
     conn = Connection(f"http://127.0.0.1:{port}")
     try:
         health = launch.wait_healthy(conn, quick)
-    except RuntimeError:
-        return None
+    except RuntimeError as exc:
+        if not wait or STARTING not in str(exc):
+            return None
+        try:
+            health = launch.wait_healthy(conn, wait)
+        except RuntimeError:
+            return None
     if not isinstance(health, dict) or "backend_version" not in health:
         return None                              # something else lives on that port
     return launch.Session(conn, "local")
@@ -126,7 +136,7 @@ def find(state: Path, install_file: Path, *, quick: float = 0.6, start_wait: flo
 
     ports = [default_port] + [p for p in seen.get("ports", []) if p != default_port]
     for port in ports:
-        session = _running(port, quick)
+        session = _running(port, quick, start_wait)
         if session is not None:
             found.session, found.how = session, "running"
             found.tried.append(f"Found a backend running on this computer (port {port}).")
