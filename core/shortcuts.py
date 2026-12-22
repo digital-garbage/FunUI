@@ -132,7 +132,7 @@ def _set_aside(p, exc) -> None:
         import shutil
         shutil.copy2(p, bad)
         from . import log
-        log.alert("shortcuts", f"the shortcut library could not be read ({exc}); a copy was kept as {bad.name}.")
+        log.alert("shortcuts", f"{p.name} could not be read ({exc}); a copy was kept as {bad.name}.")
     except OSError:
         pass
 
@@ -331,7 +331,10 @@ def _union(cats: list[dict], name, sub="") -> None:
 def _saved_categories() -> list[dict]:
     try:
         data = json.loads(config.SHORTCUT_CATEGORIES_FILE.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+    except OSError:
+        return []
+    except ValueError as exc:                            # damaged: a copy is kept before the next save writes over it
+        _set_aside(config.SHORTCUT_CATEGORIES_FILE, exc)
         return []
     out: list[dict] = []
     for e in data if isinstance(data, list) else []:

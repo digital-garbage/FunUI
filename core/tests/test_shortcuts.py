@@ -387,3 +387,12 @@ def test_branching_variables_that_come_out_empty_end_quickly():
     began = time.monotonic()
     shortcuts.resolve_variables("$v0", names + [{"name": "v60", "value": ""}, {"name": "v61", "value": ""}])
     assert time.monotonic() - began < 5
+
+
+def test_a_damaged_category_list_is_kept_as_a_copy(tmp_path, monkeypatch):
+    from core import config, shortcuts
+    path = tmp_path / "shortcut_categories.json"
+    monkeypatch.setattr(config, "SHORTCUT_CATEGORIES_FILE", path)
+    path.write_text('[{"name": "Light"')
+    assert shortcuts._saved_categories() == []
+    assert (tmp_path / "shortcut_categories.json.bad").read_text() == '[{"name": "Light"'

@@ -789,7 +789,7 @@ def checkout(branch: str, *, pull_after: bool = True, install_deps: bool = False
         raise GitUpdateError(f'Branch "{branch}" is not available locally or on origin.')
     if branch != _current_branch():
         _ignored_clash(branch)                              # refused before anything is stashed or moved
-    stashed = _stash_if_dirty(f"switching to {branch}", branch)
+    stashed = _stash_if_dirty(f"switching to {branch}", branch if _run_git("rev-parse", "--verify", "-q", f"refs/heads/{branch}").returncode == 0 else f"origin/{branch}")
 
     def _do():
         before_branch = _current_branch()
