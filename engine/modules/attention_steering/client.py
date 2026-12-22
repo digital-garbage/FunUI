@@ -140,7 +140,8 @@ def choose(rows, cond=None, *, matched=False):
 
 
 def prepare(run):
-    if (getattr(run, "settings", None) or {}).get("force"):
+    settings = getattr(run, "settings", None) or {}
+    if settings.get("force") and not settings.get("ideas_only"):
         run.note("forced strength: your ratings are not used, and nothing is learned from this clip")
         return {}, {}
     rows = run.taste.rows(KIND)
@@ -160,6 +161,10 @@ def prepare(run):
     lacking = own_ideas.missing(local, correction.get("words", []), run.prompt, own_ideas.cut(run.prompt))
     if lacking:
         ideas["missing"] = lacking
+
+    if settings.get("ideas_only"):
+        run.note(f"{counts[0]} model ratings, {counts[1]} matching, only ideas are added")
+        return {"ideas": ideas} if ideas else {}, {"said_v1": own_ideas.numbers(said)}
 
     def other_feedback(row):
         return set(row.get("faults") or {}) != {"adherence"}

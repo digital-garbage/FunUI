@@ -14,7 +14,7 @@ FIRST, LAST = 10, 45
 
 def amounts(settings):
     """(prompt, previous frame) when the push is forced, else None."""
-    if not (settings or {}).get("force"):
+    if not (settings or {}).get("force") or settings.get("ideas_only"):
         return None
     pair = float(settings.get("force_prompt", 0.)), float(settings.get("force_previous", 0.))
     if not all(abs(x) <= LIMIT for x in pair):

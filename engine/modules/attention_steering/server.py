@@ -80,12 +80,15 @@ def sample(run):
         return forced.sample(run, *pushed)
     state = run.hooks.state
     learned = run.learned or {}
+    only = bool((getattr(run, "settings", None) or {}).get("ideas_only"))
+    if only:                                         # everything but the ideas stays as H3 made it; what is measured for ratings is still measured
+        learned = {"ideas": learned.get("ideas"), "prompt": 0., "temporal": 0., "gains": [0.] * 36}
     prompt = float(learned.get("prompt", START[0]))
     temporal = float(learned.get("temporal", START[1]))
     if not (abs(prompt) <= MAX_RANGE and abs(temporal) <= MAX_RANGE):
         raise ValueError(f"Attention steering amounts must be within ±{MAX_RANGE}.")
-    targets = f"prompt {prompt:+.4f}, temporal {temporal:+.4f}"
-    if not (prompt or temporal):
+    targets = "ideas only" if only else f"prompt {prompt:+.4f}, temporal {temporal:+.4f}"
+    if not (prompt or temporal or only):
         run.note(f"Steering skipped, {targets}, both targets zero")
         return
     gains = learned.get("gains", [1.] * 36)
@@ -132,7 +135,7 @@ def sample(run):
         if not state.probing and state.steps > 0 and isinstance(bi, int):
             seen.add(bi)
             checkpoints = (0, state.steps // 2, state.steps - 1)
-            snapshot = not reported and state.steps >= 3 and state.step in checkpoints
+            snapshot = not only and not reported and state.steps >= 3 and state.step in checkpoints
             if snapshot and bi in trajectory.BLOCKS and (state.step, bi) not in motion:
                 layout = info.get("layout")
                 key = (state.step, v.device)

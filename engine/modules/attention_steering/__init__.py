@@ -28,15 +28,18 @@ SETTINGS = {
                 "hint": "Adds things, actions, camera moves, looks and sounds that belong with your prompt, and learns from your ratings which kinds to bring back and which to leave out. "
                         "Ideas come only from pieces of your own prompts, so different prompts bring more. Your prompt stays as it is, and the log names what was added. Uses up to 2,000 ratings of the model file or Taste key and gives more weight to similar scenes. "
                         "Variability feedback adjusts how widely it explores. Experimental."},
+    "ideas_only": {"type": "bool", "default": False, "label": "Ideas only",
+                   "hint": "Adds the ideas and nothing else: no pull to the prompt or the previous frame, no change to words or marked regions. "
+                           "Ratings still teach which ideas to bring back.", "when": {"enabled": True}},
     "force": {"type": "bool", "default": False, "label": "Forced strength",
               "hint": "A test of how far steering can go. Uses the two strengths below instead of what your ratings taught, "
-                      "adds no ideas, and learns nothing from the clip.", "when": {"enabled": True}},
+                      "adds no ideas, and learns nothing from the clip.", "when": {"enabled": True, "ideas_only": False}},
     "force_prompt": {"type": "float", "default": 0., "min": -8., "max": 8., "step": .02, "ui": "slider", "label": "Pull to the prompt",
                      "hint": "Above 0 follows the prompt more, below 0 less. Learned steering stays between -0.24 and 0.24.",
-                     "when": {"enabled": True, "force": True}},
+                     "when": {"enabled": True, "ideas_only": False, "force": True}},
     "force_previous": {"type": "float", "default": 0., "min": -8., "max": 8., "step": .02, "ui": "slider", "label": "Pull to the previous frame",
                        "hint": "Above 0 keeps closer to the frame before, below 0 moves away from it. Learned steering stays between -0.24 and 0.24.",
-                       "when": {"enabled": True, "force": True}},
+                       "when": {"enabled": True, "ideas_only": False, "force": True}},
 }
 
 # Both directions can vary independently. Include single-control trials too.
