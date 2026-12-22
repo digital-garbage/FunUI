@@ -23,7 +23,7 @@ export function mount({ dom, poll = EVERY, setFooter = () => {}, close = () => {
   let previous = false;              // the run before this one, from disk: what a restart took off the screen
   let copyText = "";                 // what Copy gives: the lines, never the colour bookkeeping
 
-  const view = composer.code.block({ text: "Reading…" });
+  const view = composer.code.block({ text: "Reading…", tall: true });
   const body = composer.region.stack({ gap: "sm", fill: true, children: [view] });
 
   const selecting = () => dom.selectingIn(view.node);
@@ -61,14 +61,16 @@ export function mount({ dom, poll = EVERY, setFooter = () => {}, close = () => {
 
   const footer = () => [
     composer.button.md({
-      label: previous ? "This run" : "Previous run", tone: "ghost", title: "The server's console from before its last start, kept on disk",
+      label: previous ? "This run" : "Previous run", tone: "ghost", minChars: 16, title: "The server's console from before its last start, kept on disk",
       onClick: () => { previous = !previous; last = ""; follow = true; refresh(); },
     }),
     composer.button.md({
       label: "Copy", onClick: () => {
         // Selecting a thousand lines by hand is the other reason this is hard to
         // get out of a log panel.
-        if (navigator.clipboard) navigator.clipboard.writeText(copyText).catch(() => {});
+        const failed = () => composer.toast.warn({ text: "The browser does not let this page copy. Select the text and copy it by hand." });
+        if (!navigator.clipboard) return failed();          // only a secure address (this computer, or https) has it
+        navigator.clipboard.writeText(copyText).then(() => composer.toast.good({ text: "The log is copied." }), failed);
       },
     }),
     composer.button.md({ label: "Close", tone: "primary", onClick: () => close() }),

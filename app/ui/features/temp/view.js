@@ -8,6 +8,8 @@ const EMPTY = { output: "Nothing in the results folder", temp: "Nothing generate
 const url = (f, where) => `/view?${new URLSearchParams({ filename: f.filename, subfolder: f.subfolder || "", type: where })}`;
 const size = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 const when = (t) => new Date((Number(t) || 0) * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+// A result is stored under a long code: the time it was made says more. A file with a name of its own keeps it.
+const named = (f) => (/^[0-9a-f]{32,}\b/.test(f.filename) ? when(f.mtime) : f.filename);
 const id = (f) => `${f.subfolder}/${f.filename}`;
 
 export function mount({ dom, setFooter, close, onDeleted = () => {} }) {
@@ -28,7 +30,7 @@ export function mount({ dom, setFooter, close, onDeleted = () => {} }) {
 
   async function remove(f) {
     const ok = await composer.modal.dialogue({ title: "Delete file", tone: "danger", confirmLabel: "Delete",
-      message: `Delete “${f.filename}” from ${where === "output" ? "the results folder" : "the generated files"} for good? It does not go to the trash.` }).result;
+      message: `Delete “${named(f)}” from ${where === "output" ? "the results folder" : "the generated files"} for good? It does not go to the trash. A clip that shows it loses it; the other takes of that clip stay.` }).result;
     if (!ok) return;
     setFooter({ note: payload.path || "", actions: [composer.button.md({ label: "Deleting…", disabled: true })] });
     try { await erase(f); } catch (err) { footer(); return composer.toast.warn({ text: `Could not delete it: ${err.message}` }); }
@@ -48,7 +50,7 @@ export function mount({ dom, setFooter, close, onDeleted = () => {} }) {
   async function removePicked() {
     const list = files.filter((f) => picked.has(id(f)));
     const ok = await composer.modal.dialogue({ title: `Delete ${list.length} files`, tone: "danger", confirmLabel: `Delete ${list.length}`,
-      message: `Delete ${list.length} files from ${where === "output" ? "the results folder" : "the generated files"} for good? They do not go to the trash.` }).result;
+      message: `Delete ${list.length} files from ${where === "output" ? "the results folder" : "the generated files"} for good? They do not go to the trash. Clips that show them lose them.` }).result;
     if (!ok) return;
     let gone = 0, done = 0, why = "";
     const bar = composer.progress.bar({ value: 0, max: list.length, label: "Deleting" });
@@ -101,9 +103,9 @@ export function mount({ dom, setFooter, close, onDeleted = () => {} }) {
       ? (grid = composer.gallery.adaptive({
           id: "files", cols: 4,
           items: files.map((f) => ({
-            id: id(f), label: f.filename, icon: ICON[f.kind] || "image", badge: f.kind === "image" ? null : f.kind,
+            id: id(f), label: named(f), title: f.filename, icon: ICON[f.kind] || "image", badge: f.kind === "image" ? null : f.kind,
             hint: `${f.kind} · ${size(Number(f.size) || 0)} · ${when(f.mtime)}`,
-            thumb: f.kind === "image" ? url(f, where) : null,
+            thumb: f.kind === "image" ? url(f, where) : f.kind === "video" ? `/fun/api/m/render/poster?${new URLSearchParams({ filename: f.filename, subfolder: f.subfolder || "", type: where })}` : null,
           })),
           onActivate: (cell) => {
             if (!selecting) return look(files.find((f) => id(f) === cell.id));

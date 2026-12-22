@@ -12,7 +12,7 @@ const first = (t) => { const line = (t || "").split("\n")[0] || ""; return line.
 export function videoLane(p, picked, focus, actions = () => [], tags = () => []) {
   const renders = p.scene_renders || {};
   return {
-    id: "video", label: "Video", kind: "video", reorder: true, nudge: true, slip: true,
+    id: "video", label: "Video 1", kind: "video", reorder: true, nudge: true, slip: true,
     clips: segments(p).map((seg) => {
       if (seg.kind === "gap") return { id: seg.id, start: seg.start, dur: seg.dur, title: "pause", ghost: true };
       const sc = seg.scene;

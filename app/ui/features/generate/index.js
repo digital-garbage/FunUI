@@ -2,6 +2,7 @@
 import { composer as c } from "../../composer/composer.js";
 import { isGenerative, isVideoClip, genUnitId, unitRoot, effFrames, effFps } from "../../shell/scenes.js";
 import { dropMedia } from "../../shell/edits.js";
+import { renderFor } from "../../shell/takes.js";
 import { QUEUED, RUNNING } from "../../shell/run.js";
 import { jobsRunning, onJobs, stopJobs } from "../../shell/renders.js";
 import { inPlace, noteLast } from "../../shell/place.js";
@@ -17,9 +18,7 @@ const MAX_TAKES = 24;
 export const expand = (body) => fetch("/fun/api/prompt/expand", { method: "POST", headers: { "Content-Type": "application/json" },
   body: JSON.stringify({ ...body, commit: true, seed: Math.floor(Math.random() * 2 ** 31) || 1 }) }).then((r) => (r.ok ? r.json() : null));
 
-/** The render a scene gets from its unit's one clip: a cut half plays from where its half begins. */
-export const renderFor = (sc, p, media, unitSec, promptId, text, expandedText) => ({ media, ...(promptId ? { promptId } : {}), ...(typeof text === "string" ? { text } : {}), ...(typeof expandedText === "string" ? { expandedText } : {}), inSec: (sc.cut_offset_frames || 0) / effFps(sc, p),
-  ...((sc.frames_mode || "project") === "project" ? { durationSec: unitSec } : {}) });
+export { renderFor };
 
 export default {
   id: "generate",
@@ -322,8 +321,8 @@ export default {
     const offRun = g.subscribe((state) => { recover(state); draw(); }), offJobs = onJobs(draw);          // the Stop button also shows while an Upscale or Interpolate runs
     const offApp = app.on((what) => { if (what === "generate.scene" && p.selected) runUnits(unitsOf([p.selected]));
       else if (what === "generate.selected" && pickedScenes().length) runUnits(unitsOf(pickedScenes())); else draw(); });
-    const offers = [offer(app, { id: "generate-all", label: "Generate", icon: "play", run: () => { if (p.project) runUnits(unitsOf(p.scenes)); } }),
-      offer(app, { id: "generate-selected", label: "Generate selected", icon: "play", run: () => { if (pickedScenes().length) runUnits(unitsOf(pickedScenes())); } })];
+    const offers = [offer(app, { id: "generate-all", hint: "Makes every scene of the timeline.", label: "Generate", icon: "play", run: () => { if (p.project) runUnits(unitsOf(p.scenes)); } }),
+      offer(app, { id: "generate-selected", hint: "Makes only the picked scenes.", label: "Generate selected", icon: "play", run: () => { if (pickedScenes().length) runUnits(unitsOf(pickedScenes())); } })];
     return () => { clearInterval(toolTimer); offRun(); offJobs(); offApp(); offers.forEach((f) => f()); };
   },
 };
