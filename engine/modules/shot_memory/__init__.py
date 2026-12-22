@@ -24,7 +24,7 @@ SWITCH = "enabled"
 
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Shot memory",
-                "hint": "For similar prompts, sometimes reuse coarse starting noise from shots with approved composition. Stored per model."},
+                "hint": "For similar prompts, sometimes reuse coarse starting noise from shots with approved composition. Learned for each model file, or under your Taste key."},
     "mode": {"type": "enum", "default": "learned", "options": [
         {"value": "learned", "label": "Learn from ratings"}, {"value": "manual", "label": "My value"}],
         "label": "How much", "ui": "segmented",

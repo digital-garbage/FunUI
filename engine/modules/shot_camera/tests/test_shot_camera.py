@@ -20,14 +20,14 @@ def test_a_liked_detail_is_added_only_where_that_body_part_already_is():
     and only in a shot that already names that part without describing it."""
     pytest.importorskip("spacy")
     bank = [{"lemma": "lip", "phrase": "detailed lips", "good": 2, "bad": 0, "chance": 1}]
-    bare = "[Shot 1] She kisses his lips. The music plays."
+    bare = "[Shot 1] She sees his lips move. The music plays."
     out, info = sc.add_detail_notes(bare, seed=1, chance=1, bank=bank)
     assert info["added"] == [{"shot": 1, "lemma": "lip", "phrase": "detailed lips"}]
     assert out.index("his lips") < out.index("Detailed lips.")
     assert out.index("Detailed lips.") < out.index("music")
-    assert "She kisses his lips" in out
+    assert "She sees his lips move" in out
 
-    described = "[Shot 1] She presses her wet lips to his cheek."
+    described = "[Shot 1] She licks her dry lips and starts to sing."
     kept, none = sc.add_detail_notes(described, seed=1, chance=1, bank=bank)
     assert kept == described and none["added"] == []
 
@@ -174,9 +174,9 @@ def test_a_shot_that_opens_with_a_cut_is_not_taken_for_having_a_camera_move():
     "<Subject 1> tilts <Subject 1>'s head up and down.",
     "<Subject 1> rolls onto <Subject 1>'s side and pulls out a knife.",
     "<Subject 1> looks at the camera and smiles, pushes in the last piece.",
-    "<Subject 1>'s back arcs, then <Subject 2> focuses on the screen.",
-    "<Subject 1> starts to pull out slowly and pushes in again, then will push in once more.",
-    "Pull out slowly. Push in deeper.",
+    "<Subject 1>'s arm arcs, then <Subject 2> focuses on the screen.",
+    "<Subject 1> starts to pull out the drawer slowly and pushes in again, then will push in once more.",
+    "The drawer again. Pull out slowly. Push in further.",
     "<Subject 1> moves up and down, then pans <Subject 1>'s gaze across the room.",
 ])
 def test_body_movement_and_looking_at_the_camera_are_not_camera_moves(text):
@@ -454,13 +454,13 @@ def test_some_shots_hold_still_on_one_object_and_pans_are_the_minority():
 
 
 def test_a_body_action_from_behind_is_not_a_stated_view():
-    for text in ("She is taken from behind by him.", "Water drips from above onto her.",
+    for text in ("She is greeted from behind by him.", "Water drips from above onto her.",
                  "He enters from below the stairs."):
         assert not sc.VIEW_STATED.search(text), text
     for text in ("POV view, she waves.", "Seen from behind, she walks.", "Shot from above, the room.",
                  "Side view of the table.", "The camera films from below."):
         assert sc.VIEW_STATED.search(text), text
-    out, added = sc.add_shot_views("[Shot 1] A.\n[Shot 2] She is taken from behind by him.", seed=1, chance=1.0)
+    out, added = sc.add_shot_views("[Shot 1] A.\n[Shot 2] She is greeted from behind by him.", seed=1, chance=1.0)
     assert added and added[0]["shot"] == 2
 
 

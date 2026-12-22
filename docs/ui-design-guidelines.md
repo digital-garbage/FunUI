@@ -4,7 +4,7 @@ How FunUI looks and behaves, and why. Read this before you add a screen, a setti
 
 ## Principles
 
-1. **Hide, do not warn.** If a feature cannot work (its module is missing, the model lacks a trait, it failed to load), it is not drawn. No grey button, no "unavailable" chip. A person never sees a control that cannot be used. The one place that explains absence is the Log.
+1. **Never offer what cannot work.** A feature whose module is missing, or that failed to load, is not drawn, and the Log says why. A feature the person could expect here but that this backend or model cannot run is greyed out in Models & Pipeline, and its page says the reason. Settings that hang on a switch are greyed out, not hidden, while it is off.
 2. **The screen is the truth.** Generate reads the live UI state. A module never reads the UI, and the UI never keeps a second copy of what the project already stores.
 3. **Every control that changes the output is visible.** Nothing that alters a result hides behind a mode, a tab you did not open or a default you cannot see. Advanced does not mean secret.
 4. **Never disrupt input.** A value the person is typing is not replaced under their hands. A panel redraw keeps focus and the caret. A toast never steals focus.
@@ -177,7 +177,7 @@ Use plain words. Apply it to every label, hint, error and toast.
 - [ ] Every string is passed as text. A name containing `<b>` shows as `<b>`.
 - [ ] Looks right in dark and light, at a narrow width, with reduced motion on.
 - [ ] Usable by keyboard alone; Escape closes the top overlay only.
-- [ ] If the feature cannot load, nothing is drawn and the Log says why.
+- [ ] If the feature cannot load, nothing is drawn and the Log says why. If this backend cannot run it, it is greyed out with the reason.
 - [ ] Text follows the word rules above, and has no long dashes.
 - [ ] Nothing a person is typing is overwritten by a redraw.
 - [ ] `npm test` passes; a new element has a demo in the catalogue.

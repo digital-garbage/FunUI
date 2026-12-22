@@ -22,7 +22,7 @@ function samplerCard() {
       c.settingsRow.default({ label: "Mode", control: select(["pi_h3", "ptd", "anyflow"], "pi_h3") }),
       c.settingsRow.default({ label: "Steps", hint: "Replaces Steps above.", control: c.stepper.md({ value: 4, min: 1, max: 12 }) }),
     ], true),
-    fold("Turbo sampler", "on · shift 3", true, [
+    fold("Few-step", "on · shift 3", true, [
       c.settingsRow.default({ label: "Shift", hint: "Structure versus detail.", control: c.number.md({ value: 3, min: 1, max: 10, step: 0.5, precision: 1 }) }),
       c.settingsRow.default({ label: "Stage-aware steps", control: c.toggle.default({ checked: true }) }),
     ]),

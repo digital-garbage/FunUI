@@ -8,7 +8,7 @@ Pick one line from the [README](../README.md#installation): the full bundle (app
 
 ## 2. Open FunUI
 
-Start it with `funui`. It opens in your browser at `http://127.0.0.1:8189/fun/` and finds a backend on its own: one already running on this computer, the one installed here, or the last remote one you used. The **Status** button at the top right says which. For a backend on another machine, open **Settings ▸ Backend** and give its ssh address (the whole ssh line from a rental site works) or the link it prints when started with `funui-backend --remote`. To use an app that runs on another machine, start it there with `funui --remote` and open the link it prints. The first time, FunUI shows the machine's fingerprints so you can compare them with what your provider shows.
+Start it with `funui`. It opens in your browser at `http://127.0.0.1:8189/fun/` and finds a backend on its own: one already running on this computer, the one installed here, or the last remote one you used. The **Status** button at the top right says which. For a backend on another machine, open **Settings ▸ Backend** and give its ssh address (the whole ssh line from a rental site works) or the link it prints when started with `funui-backend --remote`. The first time you connect over ssh, FunUI shows the machine's fingerprints so you can compare them with what your provider shows. To use an app that runs on another machine, start it there with `funui --remote` and open the link it prints.
 
 ## 3. Make a project
 
@@ -34,7 +34,7 @@ Click **Composer** (right end of the timeline header) and write all scenes in on
 ## 6. Generate
 
 - **▶ Generate** (timeline header) makes every scene on the timeline (not left-out scenes or video clips). An earlier render of a scene stays as a take.
-- **Selected** makes only the picked scene. **Takes ×N** makes the same scene several times, differing only by seed.
+- To make only the picked scenes, right-click **Generate** and choose **Generate selected**. **Takes ×N** makes the same scene several times, differing only by seed.
 - **Sampler** (right end of the same header) holds steps, sampler, scheduler, seed and the common switches. While a run goes, the step count shows to its left.
 - To give a scene a picture, right-click it in the media bin and open **Use as**.
 - No picture needed: on H3, a scene with no source image is generated from text alone.
@@ -43,11 +43,11 @@ Watch the Log window if nothing happens: a feature that fails says why there.
 
 ## 7. Cut, render, export
 
-Trim and split clips on the timeline. The **＋ Add** menu in the timeline toolbar adds a scene, a video clip or audio track from the bin, an effect or transition, or a text or picture overlay. **Render** (timeline header) joins the timeline into one file, and the ▾ on it saves only the sound. Both stay in the media bin under **Exports**; **⤓ Export** (toolbar) downloads the picked clip (picture only: a clip whose sound was separated is silent there, Render mixes it).
+Trim and split clips on the timeline. The **＋ Add** menu in the timeline toolbar adds a scene, a video clip or audio track from the bin, an effect or transition, or a text or picture overlay. **Render** (timeline header) joins the timeline into one file, and the ▾ on it saves only the sound. Both stay in the media bin under **Exports**; **⤓ Export** (toolbar) downloads the picked clip with its own sound and keeps a copy there too. A clip whose sound was separated is silent in that file: Render mixes it back in.
 
 ## 8. Features marked experimental
 
-**Settings ▸ Models & Pipeline** switches each feature on or off. Some features are experimental: built and run, but not yet proven over many runs, and their hint says so. If a feature fails while generating, that run stops and the Log says why. The feature then stays off for later runs until you press Turn back on beside it in Settings ▸ Models & Pipeline.
+**Settings ▸ Models & Pipeline** switches each feature on or off. Many of them are experimental: built and run, but not yet proven over many runs. If one spoils a result, switch it off and compare with the same seed. If a feature fails while generating, that run stops and the Log says why. The feature then stays off for later runs until you press Turn back on beside it in Settings ▸ Models & Pipeline.
 
 ## If something goes wrong
 
@@ -57,5 +57,5 @@ Trim and split clips on the timeline. The **＋ Add** menu in the timeline toolb
 
 ## Known limits
 
-- The Start picture slot sets the video's shape only; it is not a start frame. Use First frame for that.
-- For first steps on a smaller picture and the rest at full size, use **Two stages** in Settings ▸ Models & Pipeline. It works on H3 and is marked experimental.
+- **Aspect ratio source** sets the video's shape only; it is not a start frame. Use **First frame** for that.
+- For first steps on a smaller picture and the rest at full size, use **Two stages** in Settings ▸ Models & Pipeline. It works on H3 and is experimental.

@@ -5,7 +5,7 @@ What is new in each version, in plain words. Newest first.
 ## [6.0.0] "Dulcet Daffodil" - unreleased
 
 - FunUI runs on its own engine and needs no other backend.
-- MiniMax H3 (video with sound) and Stable Diffusion 1.5 run natively. Compared with ComfyUI, results match and speed is on par on an RTX PRO 6000.
+- MiniMax H3 (video with sound), MiniMax H3-Image and Stable Diffusion 1.5 run natively. Compared with ComfyUI, results match and speed is on par on an RTX PRO 6000.
 - Quantized model files (int8, nvfp4) run as they are.
 - `funui --remote` opens the whole app to other machines, and `funui-backend --remote` the backend alone: over https, with a link that holds the key and the machine's external address.
 - An optional encrypted direct door (`--direct`) moves files faster on rentals that forward a port; it is off unless asked for.
@@ -24,6 +24,8 @@ What is new in each version, in plain words. Newest first.
 - Menus open at once. What is still being checked or loaded is greyed out and shows a turning mark until it is ready.
 - Models & Pipeline has two small buttons above every page: Refresh, and Undo, which takes back one change at a time and names it first.
 - The LoRA page shows eight groups that open and close, one per LoRA, each with its file, strengths and stage.
+- The Taste key is back in Settings ▸ Models & Pipeline ▸ System. With a key typed, Attention steering and Shot memory learn under that name; without one they learn for each model file. **Freeze learning** stops both.
+- Codec pruning needs no extra download any more and runs on every system: FunUI has its own code for it.
 - Roll back names the version, branch and commit it goes back to.
 - A module that fails a run is switched off for the next runs and shows "Failed while generating" with a **Turn back on** button.
 - Restarting the backend asks: **Restart and keep** (keeps its temporary files), **Restart and clean** (also empties them; your media and kept results stay) or Cancel.

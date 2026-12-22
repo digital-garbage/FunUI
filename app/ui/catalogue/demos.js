@@ -150,7 +150,7 @@ export const DEMOS = {
     ],
   }),
   "inset.fold": (c) => ({
-    label: "Turbo sampler", summary: "on · 6 steps", on: true, open: true,
+    label: "Few-step", summary: "on · 6 steps", on: true, open: true,
     rows: [c.settingsRow.default({ label: "Stage rule", hint: "How steps split between stages.", control: c.toggle.default({ checked: true }) })],
   }),
   "inset.link": (c) => ({ label: "Models", note: "Files each part loads", value: "3 set" }),
@@ -290,7 +290,7 @@ export const DEMOS = {
   }),
   "modal.stacked": (c) => ({
     title: "Pick a model", size: "sm",
-    body: c.filterList.md({ items: [{ id: "a", label: "ltx-2.5-distilled" }, { id: "b", label: "minimax-h3" }] }),
+    body: c.filterList.md({ items: [{ id: "a", label: "sd15-photo" }, { id: "b", label: "minimax-h3" }] }),
   }),
   "modal.dialogue": { title: "Delete scene 3?", message: "This removes the scene and its render. It cannot be undone.",
                       tone: "danger", confirmLabel: "Delete", cancelLabel: "Keep" },

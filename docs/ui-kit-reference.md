@@ -44,6 +44,8 @@ save.destroy();
 | `gallery.js` | `gallery`, `ruler`, `viewer` (`media`, `cover`) |
 | `track.js`, `nle.js` | `track`, `timeline` |
 | `wheel.js` | `wheel` |
+| `inset.js` | `hintMark`, `inset`, `keys` |
+| `notice.js` | `notice` |
 
 ## Elements
 
@@ -92,7 +94,8 @@ Variants are listed after the group. Props shown are the ones every use needs; t
 | `autocomplete` | `default` | anchored to an input; sits above modals |
 | `color` | `swatch` | `label`, `value` |
 | `wheel` | `picker`, `half` | `edge`, `items` (1 to 12). The ring shows the icons, the middle names the one pointed at, so the size never changes. Give every item its own icon. |
-| `dropzone` | `default` | `label`, `hint` |
+| `dropzone` | `default`, `tile` | `label`, `hint`, `accept`, `multiple`, `onFiles`. `tile` is a small square one without a hint. |
+| `hintMark` | `default` | `title`, `label`, `onClick`. The small question mark that holds a hint. |
 
 `options` is a list of `{ value, label }`. Changes are reported as the value, not as an event.
 
@@ -108,6 +111,8 @@ Variants are listed after the group. Props shown are the ones every use needs; t
 | `group` | `default` | A quiet sub-block. |
 | `field` | `default`, `row` | A label, a control and a hint. `under: true` marks it as part of the option above it: no line between them. |
 | `settingsRow` | `default` | The row the Settings window uses. Takes `under` like `field`. `note` is a line that stays in view under the label, for a state such as "3 updates waiting". `.setHint(text)` and `.setNote(text)` change them later. |
+| `inset` | `group`, `fold`, `link` | `group`: `label`, `rows`, `footnote`, settings rows on one card. `fold`: `label`, `summary`, `on`, `open`, `rows`, `onToggle`, a card that folds to one line. `link`: `label`, `note`, `value`, `onClick`, `tone`, `disabled`, a row that opens a page. |
+| `keys` | `list` | `label`, `rows`. Keyboard shortcuts and what they do. |
 | `card` | `default` | `children`. Related fields on one rounded card (a `region.stack` with a background). |
 | `grid` | `pair`, `cards` | `children`. Tiles in two columns, or as many columns as fit (at least 190 wide). |
 | `tile` | `action`, `node`, `add` | `title`, `sub`, `onClick`. `node` also takes `state` (`ready`, `needs`, `skipped`) and draws a dot. `add` is the dashed empty slot. |
@@ -127,6 +132,7 @@ Variants are listed after the group. Props shown are the ones every use needs; t
 | `dot` | `default` | `tone`, `label` |
 | `inlineError` | `default` | `text` |
 | `toast` | `info`, `good`, `warn`, `danger` | `text`, `action`, `duration` (default 3200 ms) |
+| `notice` | `post` | An entry of the corner card. `id` (posting it again replaces it), `tone`, `title`, `summary`, `text`, `body`, `action`, `duration` (0 stays), `onClose`. |
 | `progress` | `bar`, `indeterminate`, `inline` | `value`, `max`, `label`. `inline` is a short bar with a line of text beside it: `.setValue`, `.setText`, `.setHidden`. |
 | `spinner` | `md`, `sm` | `label` |
 | `skeleton` | `line`, `block`, `grid` | `count`, `label` |

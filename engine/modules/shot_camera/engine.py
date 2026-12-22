@@ -875,7 +875,7 @@ def add_shot_cuts(text, seconds, seed=0, chance=0.5, pieces=(), transition=0.0, 
 # A shortcut boundary inside a shot that is NOT cut can move the camera instead: one continuous
 # take, the actions follow on, the camera travels to what the next action is about. A reframe
 # moves the camera and, when what follows has something new, changes the focus; the view may
-# turn or stay ("What matters is focus change and movement"). Only `chance` decides whether a
+# turn or stay: what counts is the change of focus and the movement. Only `chance` decides whether a
 # boundary reframes: 1.0 is every boundary. Run after the cuts, so the boundaries
 # left are exactly the ones that were kept whole.
 REFRAMES = ("Without a cut, the camera pans over to {x}{view}.",
@@ -958,8 +958,8 @@ def add_reframes(text, seed=0, chance=0.5, pieces=(), stats=None, arms=None, inf
 
 
 # ── views ───────────────────────────────────────────────────────────────────────────
-# Chosen, not detected: a prompt seldom says which view it wants. The user's own trusted
-# wording, verbatim. Shot 1 is skipped: it may sit on a reference image or a pinned first
+# Chosen, not detected: a prompt seldom says which view it wants. These phrases
+# are used exactly as written. Shot 1 is skipped: it may sit on a reference image or a pinned first
 # frame, which a new view would contradict; every later shot starts on a new angle anyway.
 VIEWS = ("POV view", "POV view from above", "POV view from below", "Side view",
          "View from above", "View from below", "View from behind", "Front view")

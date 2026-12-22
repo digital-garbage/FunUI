@@ -90,7 +90,6 @@ export function enhance(app, own) {
   // Everything the model is told, in the order a request meets it. `dflt`: what an empty field means.
   const PROMPTS = [
     ["instructions", "Rewrite instructions", "What the model does with each prompt. The Style above decides the built-in text.", 6, () => (defaults ? (defaults.styles || {})[styleNow()] || defaults.instructions : "")],
-    ["marks_prompt", "Markup rule", "Keeps (word:1.5) and [a|b] as written.", 4],
     ["fixed_prompt", "Fixed text around it", "Tells the model what the global prefix and postfix say, so it writes for the whole prompt.", 4, null, "own"],
     ["reference_intro", "Reference intro", "Opens the lorebook and shortcut entries sent along with a prompt.", 3, () => (defaults ? defaults.reference_intro : "")],
     ["conversation_prompt", "Conversation, plain encoders", "Sent with the earlier turns to an encoder that takes no chat turns.", 5, null, "chat"],
@@ -129,7 +128,7 @@ export function enhance(app, own) {
     const toggle = (label, hint, name, dflt, disabled, under) => c.toggle.default({ label, hint, checked: val(name, dflt), disabled, under, onChange: (x) => set(name, x) });
     page.set([
       c.label.section({ text: "Prompt enhancer" }),
-      c.hint.default({ text: "A language model rewrites the finished prompt. Off or failed, your prompt is used as typed. Markup like (word:1.5) is kept. Dependent settings are greyed out while their switch is off." }),
+      c.hint.default({ text: "A language model rewrites the finished prompt. Off or failed, your prompt is used as typed. Dependent settings are greyed out while their switch is off." }),
       toggle("Enhance prompt", "", "enabled", false, false),
       ...(on ? [] : [c.hint.default({ text: "The enhancer is off: prompts go to the video model as typed. What stays usable below also serves the Chat tab and the Helper." })]),
       c.label.section({ text: "Model" }),
