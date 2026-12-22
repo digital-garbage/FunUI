@@ -3,6 +3,7 @@
 import { dropEnd, engineOf, rulesOf as rulesIn, scrollParent } from "../../shell/chatkit.js";
 import { composer as c } from "../../composer/composer.js";
 import { effFps, effFrames, genUnitId, isGenerative, unitRoot } from "../../shell/scenes.js";
+import { sizeOf } from "../../shell/frame_grid.js";
 import { RATING_PREFIX } from "../rating/choices.js";
 import { sizes } from "../../shell/bin.js";
 import { askEdit } from "../../shell/editrequest.js";
@@ -29,9 +30,9 @@ export function aspectText(width, height) {
 }
 
 /** The target aspect ratio of a scene: its aspect ratio source picture, else the project's size. */
-export function aspectOf(project, scene) {
+export function aspectOf(project, scene, slots) {
   const known = scene && scene.source_image && sizes.get(scene.source_image);
-  return known ? aspectText(known[0], known[1]) : aspectText(Number(project && project.width), Number(project && project.height));
+  return known ? aspectText(known[0], known[1]) : aspectText(...sizeOf(project, slots, [0, 0]));
 }
 
 /** The length of the clip a scene is made in: its clips together, each cut sharing one frame. */
@@ -46,7 +47,7 @@ export function unitLength(project, scene) {
 export function chatHook({ project, scene, slots, frames }) {
   const settings = project.editor_settings || {}, chat = settings.enhance_chat, slot = (slots || []).find((s) => s.node === NODE);
   const notes = typeof settings.enhance_notes === "string" ? settings.enhance_notes.trim() : "";
-  const length = lengthText(frames, effFps(scene, project)), aspect = aspectOf(project, scene);
+  const length = lengthText(frames, effFps(scene, project)), aspect = aspectOf(project, scene, slots);
   if (!slot || (!Array.isArray(chat) && !notes && !length && !aspect)) return null;
   // In a conversation every comment belongs to it, whatever prompt it was made on; otherwise only the ones about this prompt apply.
   const typed = (scene.text || "").trim(), all = Array.isArray(chat) ? chat : [];
@@ -176,7 +177,7 @@ export function chat(app, own) {
       const sentIn = p.project && p.project.id;
       const pick = ["temperature", "top_p", "top_k", "min_p", "repetition_penalty", "presence_penalty", "max_length", "compact", "context_tokens", "thinking", "thinking_chat", "greedy", "seed", "encoder_file", "engine_model", "self_edit", "precision", "prefix_cache", "lookup_tokens", "compile_decode", "chat_prompt", "notes_prompt", "compact_prompt", "edit_prompt", "edit_text_prompt"];
       try {
-        const body = { conversation: ck, message, comments: list.map((x) => x.comment), notes: String(p.pref("enhance_notes", "") || ""), video_length: unitLength(p.project, shown()), aspect_ratio: aspectOf(p.project, shown()), ...Object.fromEntries(pick.filter((k) => inp[k] !== undefined).map((k) => [k, inp[k]])), ...(eng ? { engine_model: eng } : {}) };
+        const body = { conversation: ck, message, comments: list.map((x) => x.comment), notes: String(p.pref("enhance_notes", "") || ""), video_length: unitLength(p.project, shown()), aspect_ratio: aspectOf(p.project, shown(), app.pipeline && app.pipeline.slots()), ...Object.fromEntries(pick.filter((k) => inp[k] !== undefined).map((k) => [k, inp[k]])), ...(eng ? { engine_model: eng } : {}) };
         if (eng && inp.self_edit) body.rules = await rulesOf(app, inp);      // the rules the model may read and propose changes to
         let r;
         if (eng) {          // the engine writes it in front of you, piece by piece

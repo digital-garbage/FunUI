@@ -1,7 +1,7 @@
 // The Project tab: what the whole project makes.
 import { composer as c } from "../../composer/composer.js";
 import { anchorOf, DRIVEN, isVideoClip, segments, snapFrames } from "../../shell/scenes.js";
-import { gridOf, offersLength } from "../../shell/frame_grid.js";
+import { gridOf, offersLength, sizeOf } from "../../shell/frame_grid.js";
 import { card, group } from "./scene.js";
 import { projectVideoInput } from "./videoinput.js";
 import { fold } from "./fold.js";
@@ -52,9 +52,9 @@ function splitPreview(p, api) {
 }
 
 /** The final render's size can come from the first clip, the project, or any rendered clip's own. */
-function sizes(open) {
+function sizes(open, slots) {
   const rendered = segments(open).filter((s) => s.kind === "scene" && !s.scene.excluded && (open.scene_renders || {})[s.scene.id]);
-  const list = [{ value: "", label: "The first clip's own size" }, { value: "project", label: `The project's size (${open.width || 768}×${open.height || 512})` },
+  const list = [{ value: "", label: "The first clip's own size" }, { value: "project", label: `The project's size (${sizeOf(open, slots).join("×")})` },
     ...rendered.map((s, i) => ({ value: s.scene.id, label: `Clip ${i + 1}'s own size` }))];
   if (open.export_size_from && !list.some((o) => o.value === open.export_size_from)) list.push({ value: open.export_size_from, label: "A clip that is no longer here (the first clip is used)" });
   return list;
@@ -141,7 +141,7 @@ export function projectRows(p, slots, api, app = {}) {
       c.toggle.default({ label: "Number shots", hint: "Replaces \"sh\" in global prompt with \"[Shot N]\", increasing N automatically with each \"sh\" in the prompt.", checked: (((p.project || {}).editor_settings || {}).shot_numbers === true), onChange: (v) => p.setPref && p.setPref("shot_numbers", v) })], words ? words[0].toUpperCase() + words.slice(1) : "Empty"),
     ...frameCarry(app, slots),
     ...projectVideoInput(p),
-    fold("project-export", "Final render size", [c.field.default({ label: "Size taken from", place: "below", hint: "The size of the exported video: the first clip's, the project's, or any rendered clip's own.", control: c.select.md({ label: "Final render size", options: sizes(open), value: open.export_size_from || "",
+    fold("project-export", "Final render size", [c.field.default({ label: "Size taken from", place: "below", hint: "The size of the exported video: the first clip's, the project's, or any rendered clip's own.", control: c.select.md({ label: "Final render size", options: sizes(open, slots), value: open.export_size_from || "",
       onChange: (v) => p.setField("export_size_from", v) }) })], open.export_size_from === "project" ? "The project's" : open.export_size_from ? "A clip's" : "First clip's"),
     fold("project-split", "Split preview", [c.hint.default({ text: "The prompt each shot is generated with." }), splitPreview(p, api)]),
   ];

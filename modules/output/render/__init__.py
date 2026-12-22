@@ -136,7 +136,7 @@ def routes(table, base, web):
         if not clips and not stitch.has_graphics(proj):
             return bad("Nothing to render: add overlays, audio, or generated clips.")
         job = jobs.new()
-        asyncio.create_task(jobs.run(job, stitch.render, proj, clips, body.get("real_fps") is True, body.get("sound_only") is True, error=stitch.RenderError))
+        asyncio.create_task(jobs.run(job, stitch.render, proj, clips, body.get("real_fps") is True, body.get("sound_only") is True, body.get("size"), error=stitch.RenderError))
         return web.json_response({"job_id": job})
 
     @table.get(base + "/projects/{pid}/render/{job}")

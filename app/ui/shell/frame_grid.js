@@ -34,6 +34,21 @@ export async function learnGrid(api, slots) {
   return true;
 }
 
+/** The size clips are generated at, as Width and Height show it: the project's own numbers, else the pipeline's; else what the project file holds. -> [width, height] */
+export function sizeOf(project, slots, unknown = [768, 512]) {
+  const open = project || {};
+  const side = (name) => {
+    for (const s of slots || []) for (const r of s.roles || []) {
+      if (r.at !== "project.video" || !r.input || !new RegExp(name, "i").test(r.input)) continue;
+      const v = (open.video || {})[r.input] ?? (open.video || {})[r.was] ?? (s.inputs || {})[r.input];
+      if (Number.isInteger(v) && v > 0) return v;
+    }
+    return null;
+  };
+  const w = side("width"), h = side("height");
+  return w && h ? [w, h] : [open.width || unknown[0], open.height || unknown[1]];
+}
+
 /** Whether Length and FPS mean anything for the pipeline. A pipeline that saves a picture and takes no length or rate
  *  has no clip to time, so they are not offered. Any other pipeline, and one not known yet, offers them. */
 export const offersLength = (slots) => !(slots && slots.length) || slots.some((s) => (s.roles || []).some((r) => r.drives === "frames" || r.drives === "fps")) || !slots.some((s) => s.node === "FunUISavePicture" || s.node === "SaveImage");

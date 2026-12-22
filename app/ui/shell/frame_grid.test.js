@@ -35,3 +35,12 @@ test("Length and FPS are not offered only for a pipeline that saves a picture an
   assert.equal(offersLength([]), true);
   assert.equal(offersLength(undefined), true);
 });
+
+test("the project's size is the Width and Height it generates at: its own numbers, else the pipeline's, else the project file's", async () => {
+  const { sizeOf } = await import("./frame_grid.js");
+  const slots = [{ inputs: { width: 1280, height: 768 }, roles: [{ at: "project.video", input: "width" }, { at: "project.video", input: "height" }] }];
+  assert.deepEqual(sizeOf({ width: 768, height: 512 }, slots), [1280, 768]);
+  assert.deepEqual(sizeOf({ width: 768, height: 512, video: { width: 640, height: 640 } }, slots), [640, 640]);
+  assert.deepEqual(sizeOf({ width: 700, height: 500 }, []), [700, 500]);
+  assert.deepEqual(sizeOf(null, null), [768, 512]);
+});

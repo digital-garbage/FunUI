@@ -333,14 +333,22 @@ def export_canvas(project, clips: list[dict], paths: list[str], fallback: tuple[
     return int(_f(clips[idx].get("w")) or fallback[0]), int(_f(clips[idx].get("h")) or fallback[1])
 
 
-def render(project, clips: list[dict], real_fps: bool = False, sound_only: bool = False) -> dict:
+def _own_size(project, size) -> tuple[int, int]:
+    """The project's size: Width x Height as the app shows them, else what the project file holds."""
+    if isinstance(size, list) and len(size) == 2 and all(isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 16384 for n in size):
+        return size[0], size[1]
+    return int(project.width or 768), int(project.height or 512)
+
+
+def render(project, clips: list[dict], real_fps: bool = False, sound_only: bool = False, size=None) -> dict:
     """Run the final render: -> {"media": {...temp file...}, "clips": n}. Blocking: call it off the event loop.
-    `real_fps`: play at the fastest rate the clip files really run at, not the project's frame rate. `sound_only`: the same sound, as an audio file without a picture."""
+    `real_fps`: play at the fastest rate the clip files really run at, not the project's frame rate. `sound_only`: the same sound, as an audio file without a picture.
+    `size`: [width, height] the project generates at."""
     clips = [c for c in clips if _clip_spec_ok(c)] if isinstance(clips, list) else []
     blank = not clips
     if blank and not has_graphics(project):
         raise RenderError("Nothing to render: add overlays, audio, or generated clips.")
-    cw, ch, fps = int(project.width or 768), int(project.height or 512), float(project.frame_rate or 25)
+    (cw, ch), fps = _own_size(project, size), float(project.frame_rate or 25)
     paths: list[str] = []
     try:
         paths = [files.clip_path(c) for c in clips]

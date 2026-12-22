@@ -5,6 +5,7 @@ import { clipSpecs } from "../render/clips.js";
 import { sizes } from "../../shell/bin.js";
 import { viewUrl } from "../../shell/run.js";
 import { isPicture } from "../../shell/scenes.js";
+import { sizeOf } from "../../shell/frame_grid.js";
 
 /** The clip whose size the final render gets ("Final render size"): the chosen one, else the first; null when that is the project's own size. */
 export function sizingClip(open) {
@@ -15,10 +16,13 @@ export function sizingClip(open) {
 
 const shapes = new Map();        // address -> [width, height] of a finished clip; null while the browser reads it, or when it cannot
 
+/** The pipeline's parts, which hold the size when the project has none of its own. */
+export const slotsOf = (app) => (app.pipeline && app.pipeline.slots && app.pipeline.slots()) || [];
+
 /** The render's picture in the project's pixels: as wide as the project, in the shape of the clip that gives the render its size. `again` is called when
  *  that shape had to be read first. */
-export function frameOf(open, dom, again) {
-  const w = open.width || 768, h = open.height || 512, clip = sizingClip(open);
+export function frameOf(open, dom, again, slots) {
+  const w = open.width || 768, own = sizeOf(open, slots), h = w * own[1] / own[0], clip = sizingClip(open);
   if (!clip) return [w, h];
   let got = clip.bin_media_ref ? sizes.get(clip.bin_media_ref) : null;
   if (!clip.bin_media_ref) {
@@ -68,7 +72,7 @@ export default {
       if (stage.busy) return;
       const open = p.project;
       const shown = open ? shownAt(open) : [];
-      if (!shown.length || !stage.fit(...frameOf(open, app.dom, () => draw()))) { stage.clear(); drawn = ""; return; }
+      if (!shown.length || !stage.fit(...frameOf(open, app.dom, () => draw(), slotsOf(app)))) { stage.clear(); drawn = ""; return; }
       const { w, h } = stage.size;
       const key = JSON.stringify([shown, w, h, open.width, open.height]);       // the playhead ticks every frame: rebuild only when what is drawn changes
       if (key === drawn) return;

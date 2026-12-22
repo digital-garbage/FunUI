@@ -675,3 +675,12 @@ def test_many_pauses_shorter_than_a_frame_keep_picture_and_sound_together(comfy)
     said = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=duration", "-of", "csv=p=0", str(comfy.temp / out["media"]["filename"])],
                           capture_output=True, text=True, check=True).stdout.split()
     assert abs(float(said[0].strip(",")) - float(said[1].strip(","))) < 0.05
+
+
+@needs_ffmpeg
+def test_the_projects_own_size_is_the_one_it_generates_at(comfy):
+    make_clip(comfy.output / "a.mp4", 1.0)
+    proj = projects.Project(width=160, height=120, export_size_from="project")
+    for size, want in (([320, 176], (320, 176)), (None, (160, 120)), ([0, 5], (160, 120)), (["a", 5], (160, 120))):
+        out = stitch.render(proj, [clip("a.mp4", dur=0.5)], size=size)
+        assert files.dimensions(str(comfy.temp / out["media"]["filename"])) == want

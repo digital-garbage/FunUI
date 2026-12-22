@@ -1,7 +1,7 @@
 // A clip's effects drawn live on the monitor (the render does the real thing; this follows the same geometry): flips, fill, crop,
 // zoom ramp, blur, fades. Computed from the playhead, so it tracks scrubbing as well as playing.
 import { segments } from "../../shell/scenes.js";
-import { frameOf } from "../overlays/monitor.js";
+import { frameOf, slotsOf } from "../overlays/monitor.js";
 
 const num = (v, d = 0) => (Number.isFinite(+v) ? +v : d);
 
@@ -60,7 +60,7 @@ export default {
       if (!app.monitor.look) return;        // no monitor on screen: nothing to draw on
       const seg = open && segments(open).find((s) => s.kind === "scene" && head.at >= s.start - 1e-6 && head.at < s.start + s.dur - 1e-6);
       const source = seg && app.monitor.size ? app.monitor.size() : null, fx = seg && seg.scene.effects || {};
-      const frame = source && shaped(fx, source, open) ? frameOf(open, app.dom, draw) : null;
+      const frame = source && shaped(fx, source, open) ? frameOf(open, app.dom, draw, slotsOf(app)) : null;
       const st = fxStyle(fx, seg ? head.at - seg.start : 0, seg ? seg.dur : 0, seg ? num(seg.scene.fps_mode === "project" ? open.frame_rate : seg.scene.fps, 25) || 25 : 25, source, frame);
       app.monitor.look({ box: st.box || null, transform: st.transform, filter: st.filter, fit: st.objectFit, opacity: st.opacity === "" ? null : st.opacity });
     }
