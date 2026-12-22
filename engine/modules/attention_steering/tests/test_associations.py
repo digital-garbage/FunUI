@@ -1,3 +1,5 @@
+from collections import Counter
+
 import numpy as np
 import pytest
 import torch
@@ -431,3 +433,52 @@ def test_orders_are_learned_from_ratings():
     assert scores([clip([a, b], -1.), clip([a, b], -1.)], {(a, b): 1})[a, b] < 0          # ratings beat the order in a prompt
     assert scores([clip([a, b], -1., quality="blurry")]) == {}
     assert scores([clip([a, 99], 1.)]) == {}                                     # not an action it knows
+
+
+def test_a_liked_recipe_stays_and_a_few_ideas_are_swapped(reader):
+    held = associations.memory(*reader)
+    links = {k: torch.zeros(len(m)) for k, m in held.members.items()}
+    base = [m[j] for m in held.members.values() for j in (2, 9)]
+    def drawn(misses=0, **more):
+        return [[i for i, *_ in associations.draw(links, held, "", {}, s, set(ALL), base=base, misses=misses, **more)] for s in range(25)]
+    for got in drawn():
+        assert len(set(got) & set(base)) == len(base) - associations.SWAPS and len(got) <= len(base)
+        assert not Counter(held.kinds[i] for i in set(got) - set(base)) - Counter(held.kinds[i] for i in set(base) - set(got))
+    assert any(set(got) - set(base) for got in drawn())
+    assert all(len(set(got) & set(base)) == len(base) - associations.SWAPS - 2 for got in drawn(misses=2))
+    child = associations.draw(links, held, "", {}, 1, {base[0]}, base=base)
+    assert {i for i, *_ in child} <= {base[0]}                                  # never more than this prompt may get
+
+
+def test_two_ideas_that_ruin_each_other_are_not_mixed(reader):
+    held = associations.memory(*reader)
+    links = {k: torch.zeros(len(m)) for k, m in held.members.items()}
+    a, b = held.members["scene"][3], held.members["style"][3]
+    pair = tuple(sorted((held.keys[a], held.keys[b])))
+    def share(score):
+        got = [{i for i, *_ in associations.draw(links, held, "", {held.keys[a]: (20., 20.)}, s, {a, *held.members["style"][:8]}, mixes={pair: score})} for s in range(80)]
+        return np.mean([b in x for x in got if a in x])
+    assert share(-.9) == 0 < share(0.) < share(.9)
+
+
+def test_recipes_and_mixes_come_from_ratings():
+    keys = {n: phrases.key(n) for n in ("a suitcase", "a train", "an umbrella", "deep snow")}
+    good, bad, blurry = row(["a suitcase", "a train"], 1.), row(["a suitcase", "an umbrella"], -1.), row(["a suitcase", "deep snow"], -1., quality="blurry")
+    assert idea_votes.recipe([]) is None and idea_votes.recipe([bad]) is None
+    assert idea_votes.recipe([good, bad, blurry, bad]) == ([keys["a suitcase"], keys["a train"]], 2)
+    assert idea_votes.recipe([good] + [bad] * idea_votes.TRIES) is None         # taste moved on
+    rows = [row(["a suitcase", "a train"], -1.), row(["a suitcase", "a train"], -1.), row(["a suitcase", "deep snow"], 1.), row(["a train", "deep snow"], 1.),
+            row(["a suitcase", "deep snow"], 1.), row(["a train", "deep snow"], 1.)]
+    got = {frozenset(x[:2]): x[2] for x in idea_votes.mixes(rows, rows)}
+    assert got[frozenset((keys["a suitcase"], keys["a train"]))] < -.5            # good apart, bad together
+    assert idea_votes.mixes(rows[:1], rows[:1]) == []
+
+
+def test_the_log_says_when_a_liked_clip_was_the_start(reader):
+    first = run_for(reader, "a boat")
+    base = associations.add(first)
+    run = run_for(reader, "a boat", learned={"ideas": {"base": base, "misses": 0}})
+    got = associations.add(run)
+    stayed = len(set(got) & set(base))
+    assert stayed >= len(base) - associations.SWAPS and any(f"{stayed} stayed and {len(got) - stayed} are new" in n for n in run.notes)
+    associations.memory(*reader)._forget()

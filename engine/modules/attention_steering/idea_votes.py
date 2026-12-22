@@ -12,6 +12,8 @@ FIRST = .25                      # how likely an idea nothing is known about is 
 CHANCE = .1                      # how likely a clip is disliked for something no idea did
 BLAME = 1.5                      # what one complaint counts in all
 ROUNDS = 8
+TRIES = 4                        # dislikes in a row after which a liked recipe no longer is the starting point
+MIXED = 3000                     # pairs sent with a run, the clearest ones
 HINT = .5                        # what the order of actions in prompts counts beside ratings
 ROOM = 16                        # ideas one prompt may get, and kept beside a clip
 LATER = 48                       # those of the later prompts of a streamed clip
@@ -154,3 +156,48 @@ def orders(rows, local, actions, written):
             if abs(score) > .02:
                 out.append([a, b, round(max(-1., min(1., score)), 3)])
     return out
+
+
+def recipe(local):
+    """The ideas of the latest liked clip of this prompt and how many clips since then were disliked: (numbers, misses), or None. A liked mixture is
+    the starting point for the next one, so that a change for better or worse points at what was changed."""
+    misses = 0
+    for row in reversed(local):
+        ideas = ideas_of(row)
+        if ideas is None or not row["reward"]:
+            continue
+        if row["reward"] > 0:
+            return [key for key, _ in ideas], misses
+        if set(row.get("faults") or {}) <= {"quality", "variability"} and row.get("faults"):
+            continue                                                         # not about what was in the clip
+        misses += 1
+        if misses >= TRIES:
+            return None
+    return None
+
+
+def mixes(rows, local):
+    """[[number, number, how much better or worse two ideas did together than each of them does elsewhere, -1 to 1]]."""
+    near, both, alone = {id(r) for r in local}, {}, {}
+    for age, row in enumerate(reversed(rows)):
+        ideas = ideas_of(row) if row["reward"] else None
+        if ideas is None:
+            continue
+        weight = (1. if id(row) in near else OTHERS) * 2 ** (-age / MEMORY)
+        voted = [(key, v) for key, kind in ideas[:ROOM] if (v := vote(row, kind))]
+        for i, (a, v) in enumerate(voted):
+            total = alone.setdefault(a, [0., 0.])
+            total[0] += v * weight
+            total[1] += weight
+            for b, u in voted[i + 1:]:
+                total = both.setdefault((min(a, b), max(a, b)), [0., 0.])
+                total[0] += (u + v) / 2 * weight
+                total[1] += weight
+    out = []
+    for (a, b), (total, weight) in both.items():
+        apart = [(alone[k][0] - total) / (alone[k][1] - weight + 1) for k in (a, b)]
+        if all(alone[k][1] - weight > .25 for k in (a, b)):                    # both were also seen without the other
+            score = total / (weight + 1) - sum(apart) / 2
+            if abs(score) > .15:
+                out.append([a, b, round(max(-1., min(1., score)), 3)])
+    return sorted(out, key=lambda x: -abs(x[2]))[:MIXED]
