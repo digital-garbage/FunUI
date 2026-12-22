@@ -507,3 +507,13 @@ def test_a_tag_with_a_branch_name_does_not_rename_the_branch(repo):
     _git(repo, "tag", main)
     assert main in update._list_branches()
     assert not any(b.startswith("heads/") for b in update._list_branches())
+
+
+def test_packages_installed_from_downloaded_files_are_read_with_their_versions(monkeypatch):
+    """The installer downloads the wheels itself; `pip freeze` names those by file, with no version."""
+    import subprocess
+    def run(cmd, **_):
+        listed = "torch==2.9.0+cu128\ntqdm==4.67.1\n" if "list" in cmd else "torch @ file:///tmp/w/torch.whl\ntqdm @ file:///tmp/w/tqdm.whl\n"
+        return subprocess.CompletedProcess(cmd, 0, listed, "")
+    monkeypatch.setattr(update.subprocess, "run", run)
+    assert update._pip_freeze() == {"torch": "2.9.0+cu128", "tqdm": "4.67.1"}

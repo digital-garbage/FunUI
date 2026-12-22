@@ -143,15 +143,15 @@ if [ "$ROLE" != ui ] && ! "$VPY" -c 'import torch' 2>/dev/null; then
   if [ -n "$INDEX" ]; then pip_with_progress --index-url "$INDEX" torch; else pip_with_progress torch; fi
 fi
 
-[ -f "$DIR/requirements/$ROLE.txt" ] || fail "branch $BRANCH has no requirements/$ROLE.txt, so it is not a version with a $ROLE install. Set FUNUI_BRANCH to another branch, or remove $DIR and run again."
+[ -f "$DIR/requirements/$ROLE.txt" ] || fail "branch $BRANCH has no requirements/$ROLE.txt, so it is not a version with a $ROLE install. Set FUNUI_BRANCH to another branch and run this again."
 say "Installing what FunUI needs"
 if [ -n "$FIRST_RUN" ] || [ -n "${FUNUI_UPGRADE:-}" ]; then
   pip_with_progress -r "$DIR/requirements/$ROLE.txt"
 else
   # A re-run adds what is missing and leaves every installed package as it is. One that needs a newer version is named, not changed.
   KEEP="$(mktemp)"
-  "$VPY" -m pip freeze --exclude-editable 2>/dev/null | grep -E '^[A-Za-z0-9_.-]+==' > "$KEEP" || true
-  [ -s "$KEEP" ] || fail "Could not read the installed packages, so nothing was changed."
+  "$VPY" -m pip list --format=freeze --exclude-editable --disable-pip-version-check 2>/dev/null | grep -E '^[A-Za-z0-9_.-]+==' > "$KEEP" || true
+  [ -s "$KEEP" ] || fail "The code is updated, but the installed packages could not be read, so none were added. Run this again."
   if ! pip_with_progress -c "$KEEP" -r "$DIR/requirements/$ROLE.txt"; then
     # One conflict stops the whole install: go line by line so the rest still arrives.
     req_lines() { local L; while IFS= read -r L; do case "$L" in ""|\#*) ;; "-r "*) req_lines "$DIR/requirements/${L#-r }" ;; -*) ;; *) echo "$L" ;; esac; done < "$1"; }
@@ -166,7 +166,7 @@ fi
 
 # --- remember what this install is, so the app finds its backend and updates keep the right list ----------
 mkdir -p "$STATE" "$DATA" "$BIN"
-[ "$ROLE" = ui ] || mkdir -p "$DATA/models/diffusion_models" "$DATA/models/text_encoders" "$DATA/models/vae" "$DATA/models/loras" "$DATA/models/upscale_models"
+[ "$ROLE" = ui ] || mkdir -p "$DATA/models/checkpoints" "$DATA/models/diffusion_models" "$DATA/models/text_encoders" "$DATA/models/vae" "$DATA/models/loras" "$DATA/models/upscale_models"
 if [ "$ROLE" = ui ]; then BACKEND_PY=""; else BACKEND_PY="$VPY"; fi
 "$VPY" - "$STATE/install.json" "$ROLE" "$DIR" "$DATA" "$BACKEND_PY" <<'PYEOF'
 import json, sys

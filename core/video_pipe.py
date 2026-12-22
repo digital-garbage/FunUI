@@ -88,6 +88,11 @@ def scaled_fps(fps, k):
     return f"{int(num) * k}/{den or 1}"
 
 
+def _said(f) -> str:
+    f.seek(0)
+    return f.read().decode(errors="replace")
+
+
 def stream_file(src, dst, upscale, interrupted=lambda: None, fps_factor=1, part=False):
     """Stream `src` through `upscale` ([B,H,W,3] float 0-1 -> same, larger, or more frames when `fps_factor` > 1)
     into `dst` (`part`: one piece of a longer video, made so that pieces put end to end as they are keep picture and sound together),
@@ -101,7 +106,7 @@ def stream_file(src, dst, upscale, interrupted=lambda: None, fps_factor=1, part=
     exe = ffmpeg()
     # The decoder's complaints go to a file, not away: ffmpeg exits 0 on a video that was cut short, and the only
     # sign is what it printed ("partial file"). Read after the last frame; a file avoids a full pipe stalling it.
-    problems = tempfile.TemporaryFile()
+    problems, complaints = tempfile.TemporaryFile(), tempfile.TemporaryFile()       # the decoder's and the encoder's
     dec = subprocess.Popen([exe, "-v", "error", "-i", src, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
                            stdout=subprocess.PIPE, stderr=problems)
     enc, frames = None, 0
@@ -123,12 +128,12 @@ def stream_file(src, dst, upscale, interrupted=lambda: None, fps_factor=1, part=
                     cmd += ["-i", src, "-map", "0:v:0", "-map", "1:a:0", *(["-c:a", "pcm_s16le"] if part else ["-c:a", "aac", "-b:a", "192k"])]
                 cmd += ["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-crf", "16", *(["-bf", "0"] if part else []),
                         "-pix_fmt", "yuv420p", *COLOURS, *(["-f", "mov"] if part else ["-movflags", "+faststart"]), dst]
-                enc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+                enc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=complaints)
             try:
                 enc.stdin.write(y.tobytes())
             except BrokenPipeError:                        # the encoder died: its own message says why
                 enc.wait()
-                raise ClipError(f"ffmpeg could not encode the video: {enc.stderr.read().decode(errors='replace')[-500:]}") from None
+                raise ClipError(f"ffmpeg could not encode the video: {_said(complaints)[-500:]}") from None
             frames += y.shape[0]
             tail = y[-1:]
         if enc is not None and fps_factor > 1 and not part:         # a piece of a longer video has a next piece to blend with. The last picture has no partner to blend with: hold it, so frames = source x factor and the length stays
@@ -137,7 +142,7 @@ def stream_file(src, dst, upscale, interrupted=lambda: None, fps_factor=1, part=
                 enc.stdin.write(hold.tobytes())
             except BrokenPipeError:
                 enc.wait()
-                raise ClipError(f"ffmpeg could not encode the video: {enc.stderr.read().decode(errors='replace')[-500:]}") from None
+                raise ClipError(f"ffmpeg could not encode the video: {_said(complaints)[-500:]}") from None
             frames += hold.shape[0]
         dec.wait()
         problems.seek(0)
@@ -148,14 +153,15 @@ def stream_file(src, dst, upscale, interrupted=lambda: None, fps_factor=1, part=
             raise ClipError(f"no frames could be read from {os.path.basename(src)}")
         interrupted()                                      # a stop that came during the last read is still a stop
         enc.stdin.close()
-        err = enc.stderr.read().decode(errors="replace")
         if enc.wait() != 0:
-            raise ClipError(f"ffmpeg could not encode the video: {err[-500:]}")
+            raise ClipError(f"ffmpeg could not encode the video: {_said(complaints)[-500:]}")
         interrupted()                                      # ... and one that came while the encoder flushed: the file is removed below
         problems.close()
+        complaints.close()
         return frames
     except BaseException:
         problems.close()
+        complaints.close()
         for p in (dec, enc):
             if p is not None and p.poll() is None:
                 p.kill()

@@ -12,8 +12,9 @@ import { showCompare } from "./compare.js";
 import { brief } from "./brief.js";
 
 const MAX_TAKES = 24;
-const expand = (body) => fetch("/fun/api/prompt/expand", { method: "POST", headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ ...body, seed: Math.floor(Math.random() * 2 ** 31) || 1 }) }).then((r) => (r.ok ? r.json() : null));
+// `commit`: a real run, so the shortcut revolver moves on to its next replacement
+export const expand = (body) => fetch("/fun/api/prompt/expand", { method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ ...body, commit: true, seed: Math.floor(Math.random() * 2 ** 31) || 1 }) }).then((r) => (r.ok ? r.json() : null));
 
 /** The render a scene gets from its unit's one clip: a cut half plays from where its half begins. */
 export const renderFor = (sc, p, media, unitSec, promptId, text, expandedText) => ({ media, ...(promptId ? { promptId } : {}), ...(typeof text === "string" ? { text } : {}), ...(typeof expandedText === "string" ? { expandedText } : {}), inSec: (sc.cut_offset_frames || 0) / effFps(sc, p),

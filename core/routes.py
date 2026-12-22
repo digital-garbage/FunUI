@@ -295,6 +295,8 @@ def register(routes, prefix=None):
                 saved.append(await asyncio.to_thread(media.save_upload, part.filename, data))
             except ValueError as exc:
                 problems.append(f"{part.filename}: {exc}")
+            except OSError as exc:                 # a full or read-only disk
+                problems.append(f"{part.filename}: could not be saved on this computer ({exc.strerror or exc})")
         if not saved and problems:
             return web.json_response({"problems": problems}, status=400)
         return web.json_response({"media": saved, "problems": problems})
@@ -543,6 +545,14 @@ def register(routes, prefix=None):
                 {"problems": [f"a request is an object, not a {type(body).__name__}"]}, status=400)
         variables = body.get("variables")
         seed = body.get("seed")
+        out = {}
+        if body.get("parts") is True:              # the enhancer's "only my own text" mode: where the anchor and postfix sit. Read before a real run moves the revolver on
+            out["parts"] = await asyncio.to_thread(
+                prompt_build.build_parts, body.get("text") or "", anchor=body.get("anchor") or "",
+                postfix=body.get("postfix") or "", postfix_enabled=body.get("postfix_enabled") is not False,
+                variables=variables if isinstance(variables, list) else None,
+                seed=seed if isinstance(seed, int) and not isinstance(seed, bool) else 0,
+                shot_numbers=body.get("shot_numbers") is True)
         expanded = await asyncio.to_thread(
             prompt_build.build,
             body.get("text") or "",
@@ -554,14 +564,7 @@ def register(routes, prefix=None):
             commit=body.get("commit") is True,
             shot_numbers=body.get("shot_numbers") is True,
         )
-        out = {"text": expanded}
-        if body.get("parts") is True:              # the enhancer's "only my own text" mode: where the anchor and postfix sit
-            out["parts"] = await asyncio.to_thread(
-                prompt_build.build_parts, body.get("text") or "", anchor=body.get("anchor") or "",
-                postfix=body.get("postfix") or "", postfix_enabled=body.get("postfix_enabled") is not False,
-                variables=variables if isinstance(variables, list) else None,
-                seed=seed if isinstance(seed, int) and not isinstance(seed, bool) else 0,
-                shot_numbers=body.get("shot_numbers") is True)
+        out["text"] = expanded
         return web.json_response(out)
 
     @routes.get(P + "/api/log/fun")

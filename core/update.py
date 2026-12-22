@@ -660,8 +660,8 @@ def _pip_freeze() -> dict:
     """{name: version} for the environment FunUI is running in. {} if pip cannot be read  - 
     an unreadable freeze must never block the install it was only meant to describe."""
     try:
-        out = subprocess.run([sys.executable, "-m", "pip", "freeze",
-                              "--disable-pip-version-check"],
+        out = subprocess.run([sys.executable, "-m", "pip", "list", "--format=freeze",       # `pip freeze` names a package installed from a downloaded file by that file, without its version
+                              "--exclude-editable", "--disable-pip-version-check"],
                              capture_output=True, text=True, timeout=120)
         if out.returncode != 0:
             return {}

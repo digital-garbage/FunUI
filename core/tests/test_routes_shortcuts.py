@@ -157,6 +157,8 @@ def test_revolver_over_http_only_a_real_run_commits(server):
     assert st == {"enabled": True, "random": False}
     ask = lambda commit: _request(server, "POST", "/fun/api/prompt/expand", {"text": "lt", "commit": commit})[1]["text"]
     assert [ask(False), ask(False), ask(True), ask(True), ask(True)] == ["A", "A", "A", "B", "A"]
+    _, both = _request(server, "POST", "/fun/api/prompt/expand", {"text": "cat", "postfix": "lt", "commit": True, "parts": True})
+    assert both["text"].endswith(both["parts"]["tail"].strip()), "the parts are those of the prompt that runs"
     assert _request(server, "GET", "/fun/api/shortcuts/revolver")[1]["enabled"] is True
     assert _request(server, "POST", "/fun/api/shortcuts/revolver", [])[0] == 400
 

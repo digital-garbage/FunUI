@@ -17,10 +17,14 @@ def name(value):
     return _OLD.sub(lambda m: "FunUI" if m.group(1) == "FunPack" else "funui", value, count=1)
 
 
+#: What a person typed: never an identifier, whatever it reads.
+_PROSE = {"text", "anchor", "postfix", "negative", "expandedText"}
+
+
 def data(obj):
-    """A JSON-shaped value with every old-style key and string value renamed."""
+    """A JSON-shaped value with every old-style key and string value renamed, except what a person typed."""
     if isinstance(obj, dict):
-        return {name(k): data(v) for k, v in obj.items()}
+        return {name(k): v if k in _PROSE and isinstance(v, str) else data(v) for k, v in obj.items()}
     if isinstance(obj, list):
         return [data(v) for v in obj]
     return name(obj)
