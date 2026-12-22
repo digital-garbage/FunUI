@@ -69,3 +69,10 @@ def test_a_file_error_raised_inside_the_compiler_counts_as_a_compiler_failure():
         raise FileNotFoundError("elsewhere")
     except FileNotFoundError as exc:
         assert not server.from_compiler(exc)
+
+
+def test_it_is_offered_only_where_the_model_has_the_pieces():
+    from backend.runner import model_families
+    from engine.modules import compile_model
+    offered = {name for name, (decl, *_rest) in model_families().items() if set(compile_model.REQUIRES) <= set(decl.traits)}
+    assert offered == {"h3", "h3_image"}

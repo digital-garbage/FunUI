@@ -253,6 +253,7 @@ class H3:
         # the video decoder works in float32 on a CPU and fp16 on a GPU, as ComfyUI picks
         self.video_vae, self.video_info = load_video_vae(
             files["video_vae"], torch.float32 if dtype == torch.float32 else torch.float16)
+        check()
         self.audio_vae = load_audio_vae(files["audio_vae"])
         self.sampling = S.ModelSamplingAV(shift=self.denoiser.sigma_shift_video, audio_shift=self.denoiser.sigma_shift_audio)
 
@@ -915,8 +916,6 @@ def _run(manifest, ctx) -> dict:
     if not free and size.get("fps", FPS) != FPS:
         raise ValueError(f"MiniMax H3 makes {FPS} frames a second; the request asks for {size.get('fps')}.")
     frames_out = frame_count(length)
-    if frames_out != length:
-        ctx.note("Length", f"H3 makes {frames_out} frames where {length} were asked: its clips are 5, 22, 39 ... frames long (steps of 17)")
     need = frames_out * width * height * 3 * 4                # the decoded clip, in float
     total = _host_memory()
     if total and need > total // 3:                           # said, not refused: the machine may have swap, or room the count does not see
@@ -1076,6 +1075,8 @@ def _run(manifest, ctx) -> dict:
     hooks.state.steps = len(sigmas) - 1
 
     streaming = sample_values.get("streaming")
+    if streaming is None and frames_out != length:
+        ctx.note("Length", f"H3 makes {frames_out} frames where {length} were asked: its clips are 5, 22, 39 ... frames long (steps of 17)")
     offset, total_steps, shown = [0], [0], [0]
 
     def before(i, sigma, x):

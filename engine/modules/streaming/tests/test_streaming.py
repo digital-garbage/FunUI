@@ -27,7 +27,7 @@ class Fake:
     audio_vae = types.SimpleNamespace(sample_rate=32000)
     seen = []
 
-    def __init__(self, files, dtype, weights="stored", device=None):
+    def __init__(self, files, dtype, weights="stored", device=None, check=None):
         self.weights_note = ""
 
     def parts(self):
@@ -117,6 +117,13 @@ def test_each_chunk_sees_the_last_finished_ones_and_the_video_is_announced_as_it
     assert [(f, t) for f, t, _ in pushed] == [(17, 51), (34, 51), (51, 51)]
     got = joined(pushed, tmp_path)
     assert int(got["video"]["nb_read_frames"]) == 51 and "audio" in got
+
+
+def test_the_length_note_names_the_length_that_is_made(monkeypatch):
+    Ctx, _pushed, saved = setup(monkeypatch)
+    server.run(manifest(40), Ctx())
+    said = [n for k, n in saved if k == "note" and n.startswith("Length")]
+    assert len(said) == 1 and "makes 51 frames where 40 were asked" in said[0], said
 
 
 def test_the_first_frame_stays_in_view_once_the_first_chunk_is_out_of_it(monkeypatch):

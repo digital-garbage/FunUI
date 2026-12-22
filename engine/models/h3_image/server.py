@@ -52,14 +52,18 @@ def size_short_edge(width, height, low, high):
 
 
 class H3Image:
-    def __init__(self, files: Dict[str, Path], dtype=torch.float32, weights: str = "stored", device=None):
+    def __init__(self, files: Dict[str, Path], dtype=torch.float32, weights: str = "stored", device=None, check=lambda: None):
+        """`check` runs between the parts and raises when the run was stopped."""
         from engine.models.h3.tokenizer import H3Tokenizer
         self.text_encoder = load_text_encoder(files["text_encoder"])
+        check()
         self.tokenizer = H3Tokenizer()
         self.denoiser = load_image_denoiser(files["denoiser"], dtype)
+        check()
         self.weights_note = (mxfp8_denoiser(self.denoiser, device) if weights == "mxfp8"
                              else int8_denoiser(self.denoiser, device) if weights == "int8"
                              else fp8_denoiser(self.denoiser) if weights == "fp8" else "")
+        check()
         self.vae, self.vae_info = load_video_vae(files["video_vae"], torch.float32 if dtype == torch.float32 else torch.float16)
         if self.vae_info.kind not in ("h3_image", "ph3_image"):
             raise ValueError(f"{Path(files['video_vae']).name} is not an H3-Image VAE (it decodes video).")
@@ -204,7 +208,7 @@ def run(manifest, ctx) -> dict:
     if hit is None:
         _say(ctx, f"loading MiniMax H3-Image ({weights_kind} weights) to {ctx.device}", compact="Loading MiniMax H3-Image")
         dtype = torch.float32 if ctx.device.type == "cpu" else ctx.dtype
-        model = H3Image({p: ctx.model_file(s) for p, s in shas.items()}, dtype=dtype, weights=weights_kind, device=ctx.device)
+        model = H3Image({p: ctx.model_file(s) for p, s in shas.items()}, dtype=dtype, weights=weights_kind, device=ctx.device, check=ctx.check_cancel)
         if model.weights_note:
             ctx.note("MiniMax H3-Image", model.weights_note)
         names = ctx.cache.add(key, model, model.parts(), stream={"h3i.dit": "blocks", "h3i.text": "model.layers"})

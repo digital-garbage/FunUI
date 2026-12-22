@@ -70,7 +70,7 @@ def test_a_whole_run_reads_pictures_in_order_and_saves_a_png(monkeypatch, tmp_pa
         sampling = S.ModelSamplingImage([1.0, 0.0])
         vae_info = types.SimpleNamespace(kind=kind)
 
-        def __init__(self, files, dtype, weights="stored", device=None):
+        def __init__(self, files, dtype, weights="stored", device=None, check=None):
             self.weights_note = ""
 
         def parts(self):

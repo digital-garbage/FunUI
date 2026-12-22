@@ -195,5 +195,6 @@ class UNet(nn.Module):
             hs.append(h)
         h = run(self.middle_block, h)
         for step in self.output_blocks:
-            h = run(step, torch.cat([h, hs.pop()], dim=1))
+            skip = hs.pop()
+            h = run(step, torch.cat([h[..., :skip.shape[-2], :skip.shape[-1]], skip], dim=1))         # halving an odd side rounds up, so doubling it back is one too many
         return self.out(h)

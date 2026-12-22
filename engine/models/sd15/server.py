@@ -36,7 +36,8 @@ def check(path) -> None:
 class SD15:
     family = "sd15"
 
-    def __init__(self, path, dtype: torch.dtype = torch.float32, attend=None):
+    def __init__(self, path, dtype: torch.dtype = torch.float32, attend=None, stop=lambda: None):
+        """`stop` runs between the parts and raises when the run was stopped."""
         check(path)
         self.path, self.dtype = Path(path), dtype
         self.sampling = DiscreteEps()
@@ -44,7 +45,9 @@ class SD15:
         self.unet = UNet(**({"attend": attend} if attend else {})).to(dtype).eval()
         self.clip = clip_mod.ClipL().float().eval()          # text encoding stays in float32
         self.vae = AutoencoderKL().to(dtype).eval()
+        stop()
         weights.assign(self.unet, weights.load(path, UNET), WHAT[UNET])
+        stop()
         state = weights.load(path, CLIP)
         state.pop("text_model.embeddings.position_ids", None)
         state.pop("text_projection.weight", None)
@@ -148,7 +151,7 @@ def run(manifest, ctx) -> dict:
     key = ("sd15", sha, str(ctx.dtype))
     hit = ctx.cache.get(key)
     if hit is None:
-        model = SD15(ctx.model_file(sha), dtype=ctx.dtype)
+        model = SD15(ctx.model_file(sha), dtype=ctx.dtype, stop=ctx.check_cancel)
         names = ctx.cache.add(key, model, model.parts())
     else:
         model, names = hit

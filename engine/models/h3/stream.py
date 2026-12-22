@@ -176,6 +176,8 @@ def run(env: Env) -> dict:
     lat_n = max(2, min(128, int(cfg.get("chunk", CHUNK_LATENTS))))
     cf = chunk_frames(lat_n)
     n = chunk_count(env.length, cf)
+    if n * cf != env.length:
+        ctx.note("Length", f"streaming makes {n * cf} frames where {env.length} were asked: it works in whole chunks of {cf}")
     lat_h, lat_w = int(env.shapes[0][-2]), int(env.shapes[0][-1])
     a_len = audio_lengths(n, cf)
     steps = len(env.sigmas) - 1

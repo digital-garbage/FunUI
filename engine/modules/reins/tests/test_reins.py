@@ -78,7 +78,7 @@ def test_h3_plan_learns_from_rated_runs_and_changes_a_repeat_seed(pinned_steppe,
     slots, _ = stations.apply_inputs(slots, {"prompt": {"text": "a fox"}, "sampling": {"steps": 3}})
     plan = stations.plan(slots, caps)
     assert plan["queueable"], plan["incomplete"]
-    manifest = plan["prompt"]
+    manifest = dict(plan["prompt"], taste={"key": "fox"})
     assert {"station": "sample", "module": "reins"} in manifest["plan"]
 
     model = tiny_h3()

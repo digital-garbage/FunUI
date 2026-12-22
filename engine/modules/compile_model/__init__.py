@@ -10,6 +10,7 @@ TITLE = "Compile the model"
 SIDE = "server"
 STATION = "load"
 MOUNT = "station.compile_model"
+REQUIRES = ["start_picture"]          # the H3 models: the pieces it compiles are part of their denoiser, which SD 1.5 does not use
 CATEGORY = "model"
 STATUS = "experimental"
 HOOKS = ["model_call"]
