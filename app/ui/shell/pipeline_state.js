@@ -26,55 +26,16 @@ const bounded = (api, ms) => new Proxy(api, {
 export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   const API = bounded(rawApi, answerMs);
 
-  // Loader nodes core knows how to point /api/probe at, and which of their
-  // inputs names the file. Mirrors the same map api.js's probeFamily() is
-  // meant to be fed from -- nothing else in this app currently resolves
-  // "the file the pipeline's model loader points at" from raw slots.
-  const MODEL_FILE_INPUT = {
-    FunUICheckpointLoader: "ckpt_name",
-    FunUIDiffusionModelLoader: "model_name",
-  };
-
-  function currentModelFile(pipelineSlots) {
-    const slot = (pipelineSlots || []).find((s) => MODEL_FILE_INPUT[s.node] && s.inputs);
-    return slot ? slot.inputs[MODEL_FILE_INPUT[slot.node]] || null : null;
-  }
-
-  // Which traits the pipeline's chosen model has; null when that is not knowable (no file, or no model
-  // module recognised it, or the one that did names no traits): null means "do not filter", while a list,
-  // even an empty one, hides every module needing a trait it lacks. undefined: the probe failed, try again.
-  let modelBlocks = null;     // how many transformer blocks the chosen file has, when its header says
-  let modelNote = null;       // why nothing is hidden for the chosen file, when no model module recognised it
-  async function probeModelTraits(pipelineSlots) {
-    const filename = currentModelFile(pipelineSlots);
-    modelNote = null;
-    modelBlocks = null;
-    if (!filename) return null;
-    try {
-      const data = await API.probeFamily(filename);
-      modelBlocks = Number.isInteger(data.blocks) && data.blocks > 0 ? data.blocks : null;
-      if (!data.detected && data.reason) modelNote = `${data.reason}, so every module is offered, including ones this model cannot use.`;
-      return data.detected && Array.isArray(data.traits) ? data.traits : null;
-    } catch (_) {
-      return undefined;
-    }
-  }
-
   let modulesById = {};
   let offered = null;         // the server's default pipeline, as first fetched: what a project's saved copy is laid over
   let slots = null;           // null = never loaded this session; loaded exactly once
-  // The model file `modulesById` was last filtered for. A save() whose slots
-  // still name the same file has nothing new to learn -- re-probing on every
-  // unrelated edit (a prompt, a slider) would mean one extra round trip per
-  // keystroke-driven save for no reason.
-  let lastProbedFile;         // undefined = never probed (a pipeline with no model file is null, and still needs its first probe)
-
-  let lastTraits;             // the traits the module list was last asked for
+  let listed = false;         // whether the module list is the one of the backend as it is now
+  let anew = false;           // the next look at it must not be answered from what was kept
   let installed = null;       // ids of every module that loaded (null until the server says): saved settings for any other id belong to nothing
   // Ask again for the modules, for the choices a setting reads from disk (a folder of files) that may have changed.
   async function reloadModules() {
     try {
-      const manifest = await API.modules(lastTraits ? lastTraits.join(",") : undefined, true);       // the backend's files as they are now
+      const manifest = await API.modules(true);       // the backend's files as they are now
       if (!Array.isArray(manifest.modules)) return false;
       modulesById = {};
       manifest.modules.forEach((m) => { modulesById[m.id] = m; });
@@ -84,17 +45,14 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   }
 
   async function refreshManifest() {
-    const file = currentModelFile(slots);
-    if (file === lastProbedFile) return false;
-    const traits = await probeModelTraits(slots);
-    const manifest = await API.modules(traits ? traits.join(",") : undefined);
-    lastTraits = traits;
+    if (listed) return false;
+    const manifest = await API.modules(anew);
     modulesById = {};
     (manifest.modules || []).forEach((m) => { modulesById[m.id] = m; });
     controlState = manifest.control || controlState;
     installed = Array.isArray(manifest.installed) && !(manifest.failed || []).length ? new Set(manifest.installed) : null;       // a module that failed to load may be back next time: its settings are only cleared when none failed
     if (Array.isArray(manifest.sinks)) sinks = manifest.sinks;
-    if (traits !== undefined) lastProbedFile = file;    // only once it worked: a failed probe is tried again
+    listed = true; anew = false;
     loadError = null;                                   // the pipeline is in and its modules are known: nothing is failing now
     return true;
   }
@@ -191,10 +149,6 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
     loading = true; loadError = null;
     loadPromise = (async () => {
       try {
-        // Sequential, not Promise.all: which modules are even compatible
-        // depends on which model the pipeline's loader slot names, so the
-        // manifest fetch has to know that before it can ask -- refreshManifest()
-        // reads `slots`, so it has to be set first.
         const pipe = await API.pipeline();
         slots = pipe.slots || [];
         offered = JSON.parse(JSON.stringify(slots));
@@ -306,10 +260,8 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
         writeRefusals = refused.filter((r) => !baseRefused.includes(r));          // what this write was refused for, not what stood refused when the pipeline went in
         queueable = !!(res && res.queueable);
         saveNotes = (res && res.notes) || [];
-        _changed("edit");                               // now: the project this edit was made in takes it, even if another opens during the probe
-        // A no-op for the common case (same file as last time) -- see
-        // refreshManifest()'s own guard. Only a Models & Pipeline edit that
-        // actually changes the loader's file does a second round trip here.
+        _changed("edit");                               // now: the project this edit was made in takes it, even if another opens while the modules are asked for
+        // Does nothing unless the list has to be asked for again (another backend, or the last answer never came).
         // Its own try/catch: a failure here is not "could not save" -- the
         // edit above already landed -- so it must not overwrite saveNotes
         // with a message about the wrong failure.
@@ -317,9 +269,9 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
         try {
           fresh = await refreshManifest();
         } catch (e) {
-          console.warn(`[FunUI] could not refresh modules for the new model: ${e && e.message ? e.message : e}`);
+          console.warn(`[FunUI] could not refresh the modules: ${e && e.message ? e.message : e}`);
         }
-        if (fresh && mine === epoch) _changed("edit");        // again once a new model's modules are known: a listener sees those
+        if (fresh && mine === epoch) _changed("edit");        // again once the new list is known: a listener sees it
       } catch (e) {
         saveNotes = [`Could not save: ${e && e.message ? e.message : e}`];
       }
@@ -780,8 +732,6 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
           incomplete = res.incomplete || []; refused = []; baseRefused = []; queueable = !!res.queueable;
           skipped = skipMap(res);
           saveNotes = [...(res.notes || []), ...lostNote];
-          // The modules offered depend on the model this pipeline names, which may differ from the
-          // previous project's: refresh, or the next settings edit drops this project's modules.
           try { await refreshManifest(); } catch (_) { /* the next save retries it */ }
           if (staleModuleIds().length) { const values = currentValues(); mirrorValues(values); save({ values }); }     // settings of modules that no longer exist are cleared from the project now, not at some later edit
           return (adoptedOk = true);
@@ -809,9 +759,9 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
    *  would otherwise leave "No backend is connected" standing until the next edit. */
   async function recheck() {
     if (slots === null || saving || loading) return false;
-    lastProbedFile = null;                                // the model's traits are probed again too: they could not be read without a backend
-    const done = await save({});
-    return !(done.refused && done.refused.length);
+    listed = false; anew = true;                          // the modules too: the files a setting offers and what the card can do come from the backend
+    await save({});
+    return listed && !writeRefusals.length;
   }
 
   return {
@@ -827,16 +777,12 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
     skipped: () => skipped,
     /** Whether a module is here and switched on for this project (its own feature may still be off in its settings). */
     hasModule: (id) => Boolean(modulesById[id]) && !isOff(id) && !isQuarantined(id),
-    /** The traits the chosen model has (null: not known, so nothing is hidden for it). */
-    traits: () => lastTraits || null,
-    /** How many transformer blocks the chosen model file has (null: not known). */
-    blocks: () => modelBlocks,
     incomplete: () => incomplete,
     refused: () => refused,
     queueable: () => queueable,
     loading: () => loading,
     loadError: () => loadError,
     saving: () => saving,
-    saveNotes: () => (modelNote ? [...saveNotes, modelNote] : saveNotes),
+    saveNotes: () => saveNotes,
   };
 }

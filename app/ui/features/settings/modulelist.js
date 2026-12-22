@@ -103,7 +103,7 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
     if (head && head.node) head.node.dataset.setting = `${m.id}.enabled`;
     const on = local || (!control.quarantine && here);
     const rows = settingsShown(values, m.id, m.settings, !on || Boolean(held)).filter(([key, spec]) => key !== "enabled" && shownSetting(spec)).map(([key, spec]) => {
-      const row = settingRow(m.id, key, spec, values, change, ps.blocks?.(), chooser(app));
+      const row = settingRow(m.id, key, spec, values, change, chooser(app));
       if (row && row.node) row.node.dataset.setting = `${m.id}.${key}`;          // search finds this row by it
       return row;
     });

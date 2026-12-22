@@ -166,7 +166,7 @@ All overlays use the portal, the z-ladder and the dismiss stack.
 | Element | Variants | Main props |
 |---|---|---|
 | `gallery` | `adaptive`, `icons`, `list`, `rows`, `cards`, `strip` | `id`, `cols`, `items`. Density through `internals/density.js`. `adaptive`, `icons` and `list` have `setSweep({onStart, onSweep(ids)})`: tiles are picked by pulling a rectangle over them, `null` turns it off. |
-| `viewer` | `media`, `cover` | `media`: `src`, `empty`; `.setLook({ transform, filter, fit, opacity })` changes how the picture is drawn (kept across sources). `cover` is a layer over its parent that shows a picture, clip or sound with a close button: `.show({ src, kind })`, `.close()`, `onClose`. |
+| `viewer` | `media`, `cover` | `media`: `src`, `empty`; `.setLook({ transform, filter, fit, opacity, box })` changes how the picture is drawn (kept across sources); `box` (`frame` and `picture` as width / height, `wide` in frame widths, `cut: [x, y]` hidden at each side) places it in a frame of another shape. `cover` is a layer over its parent that shows a picture, clip or sound with a close button: `.show({ src, kind })`, `.close()`, `onClose`. |
 | `stage` | `overlay` | A transparent layer over a picture holding text and pictures that can be dragged and resized. Gives data (`items`: position as 0..1, size in picture pixels, colours, text); `onMove(id, {x, y})` and `onResize(id, factor)` report numbers, never styles. `.fit(w, h)` sizes it to the picture inside its parent, `.setItems(items)` draws, `.busy` is true during a gesture. |
 | `ruler` | `default` | `label`, `total`, `marks` |
 | `track` | `default` | `label`, `pxPerSecond`, `playhead`, `selection`, `items` |

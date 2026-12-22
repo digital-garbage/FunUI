@@ -202,8 +202,7 @@ export const models = (app) => function mount(ctx = {}) {
     if (spec === null && (ps.skipped && ps.skipped() || {})[slot.id]) return [head, c.banner.warn({ text: `${label(slot)} is skipped because the backend does not have it, so the run goes without it. The Log says why.` })];
     if (spec === null) return [head, c.banner.warn({ text: `${label(slot)} is not on the backend, so this step can't be edited or run. Update FunUI on the backend.` }), installRow(slot.node)];
     // A field that belongs to a module (the stage a LoRA works in belongs to Two stages) is not drawn while that module is absent or switched off.
-    // A field only some models have (SLA is H3's) is not drawn for a model known to lack the trait, nor are the fields that hang off it.
-    const have = ps.traits && ps.traits(), gone = new Set((spec.widgets || []).filter((w) => (have && (w.requires || []).some((t) => !have.includes(t))) || (w.needs_module || []).some((id) => ps.hasModule && !ps.hasModule(id))).map((w) => w.name));
+    const gone = new Set((spec.widgets || []).filter((w) => (w.needs_module || []).some((id) => ps.hasModule && !ps.hasModule(id))).map((w) => w.name));
     const seeds = seedOf(slot), hidden = new Set([...(slot.module && ownSwitch(slot) ? ["enabled"] : []), ...(freshSeed() ? seeds : [])]);
     const fields = (spec.widgets || []).filter((w) => !gone.has(w.name) && !hidden.has(w.name) && !(w.shows || []).some((x) => gone.has(x.input)) && (showing(w, slot, spec) || greyed(w, slot, spec)));
     const drawn = (list) => list.flatMap((w) => {

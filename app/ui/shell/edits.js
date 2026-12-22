@@ -228,8 +228,7 @@ export function split(p, id, atFrames, grid = LTX_GRID) {
   if (at < 0) return false;
   const sc = p.scenes[at];
   const fps = effFps(sc, p);
-  let frames = effFrames(sc, p);
-  if (isVideoClip(sc) && sc.source_dur != null) frames = snapFrames(sc.source_dur * fps, "round", grid);
+  const frames = snapFrames(seconds(sc, p) * fps, "round", grid);          // as long as the clip shows: a render keeps the length it was made at
   const cut = snapFrames(atFrames != null ? atFrames : frames / 2, "round", grid);
   if (cut <= grid.step + grid.base || cut >= frames) return false;
   const cutSec = cut / fps;

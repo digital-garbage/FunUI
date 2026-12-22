@@ -130,6 +130,10 @@
   object-fit: contain;
 }
 
+/* The picture placed in a frame of its own shape (`box` of setLook): it may be larger than the stage, and what lies outside the frame is cut off. */
+.cx-viewer-framed { container-type: size; }
+.cx-viewer-framed > .cx-viewer-media { flex: none; block-size: auto; }
+
 /* A clip to look at inside a window, with the window's other rows still in view. */
 .cx-viewer-short { block-size: 32vh; max-block-size: 18rem; }
 /* A grid to click over the picture. The marked cell is light with a dark edge, so it shows on any picture. */

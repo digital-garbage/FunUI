@@ -37,6 +37,9 @@ What is new in each version, in plain words. Newest first.
 - The preview plays without dropping frames in its first seconds: the video is read ahead, and the timeline costs the browser far less while it plays.
 - Playing a clip costs the computer far less: H.264 takes are played from the file as it was made, where each clip, and each trim of it, was encoded again first. H.265 and AV1 takes are converted once, on half of the processor.
 - Two parts of one split clip play on without a stop between them.
+- Crop edges, Fill frame, zoom and blur look in the monitor as they do in the finished video, whatever the shape of the monitor.
+- Splitting a clip keeps its length when the project's clip length was changed after it was made.
+- The file lists in the module settings fill in when a backend connects after the page was opened.
 - The takes of a scene fold to one line that keeps the Earlier and Later buttons. Every take can be reached, and generating again with the same seed and settings shows the take it already made instead of listing it twice.
 - The variables in the Composer stand in one list, a line for each.
 - The prompt enhancer sends each shortcut and lorebook entry once, also when it is picked in two places, and keeps a rating next to the rewrite it is about. The shortcuts it shows the model can be edited in Composer ▸ Enhance ▸ Reference.

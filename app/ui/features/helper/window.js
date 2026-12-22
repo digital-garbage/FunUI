@@ -8,7 +8,6 @@ import { applyStory, shownStory } from "../../shell/story.js";
 import { MAX_REFERENCES, sceneReferences } from "../../shell/reference_wiring.js";
 import { dropEnd, engineOf, rulesOf, scrollParent } from "../../shell/chatkit.js";
 import { askEdit } from "../../shell/editrequest.js";
-import { clampBlocks } from "../../shell/blocks.js";
 import { watched } from "./revert.js";
 
 const NODE = "FunUIEnhancePrompt";
@@ -248,7 +247,7 @@ export function applyAction(project, ev, ps, api, app) {
   if (ev.tool === "set_setting" && ps) {
     const spec = (ps.modulesById()[a.module] || { settings: {} }).settings[a.setting];
     if (!spec) return "no such setting";
-    const blocks = ps.blocks && ps.blocks(), value = spec.model_blocks && typeof a.value === "string" ? clampBlocks(a.value, blocks) : a.value;
+    const value = a.value;
     return Promise.resolve(ps.setModuleValue(a.module, a.setting, value)).then(() => saveFailed(ps) || `${a.title || a.module}: ${a.label || a.setting} set to ${value}`);
   }
   if (ev.tool === "set_clip_length" && typeof a.seconds === "number" && a.seconds > 0) {

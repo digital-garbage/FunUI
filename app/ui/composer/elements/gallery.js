@@ -347,6 +347,12 @@ define("viewer", "media", ({ src, kind = "image", empty = "Nothing yet", onError
     mediaEl.style.filter = l.filter || "";
     mediaEl.style.objectFit = l.fit || "";
     mediaEl.style.opacity = l.opacity == null ? "" : String(l.opacity);
+    // `box`: the picture as it lies in a frame of another shape. Sizes follow the stage by themselves (container units), so a resize needs no redraw.
+    const b = l.box, part = (x) => `${(x * 100).toFixed(3)}%`;
+    stage.classList.toggle("cx-viewer-framed", Boolean(b));
+    mediaEl.style.inlineSize = b ? `calc(min(100cqw, 100cqh * ${b.frame.toFixed(5)}) * ${b.wide.toFixed(5)})` : "";
+    mediaEl.style.aspectRatio = b ? b.picture.toFixed(5) : "";
+    mediaEl.style.clipPath = b && (b.cut[0] > 0.0005 || b.cut[1] > 0.0005) ? `inset(${part(b.cut[1])} ${part(b.cut[0])})` : "";
   }
 
   // `preload: auto`: Firefox otherwise reads only the start of the file until Play, then drops frames in the first seconds while it catches up.
@@ -432,7 +438,7 @@ define("viewer", "media", ({ src, kind = "image", empty = "Nothing yet", onError
     get file() { return currentFile; },
     /** The <video>/<img> element on screen, or null. */
     get element() { return mediaEl; },
-    /** { transform, filter, fit: "contain" | "cover", opacity } -> how the picture is drawn now; null clears it. Kept across sources. */
+    /** { transform, filter, fit: "contain" | "cover", opacity, box: { frame, picture, wide, cut } } -> how the picture is drawn now; null clears it. Kept across sources. */
     setLook(next) { look = next || null; paintLook(); },
     setValue: (next) => show(next, kind),
     setSource: (next, nextKind, file) => show(next, nextKind || kind, file),

@@ -36,7 +36,8 @@ test("overlays are laid out on the shape of the clip the render is sized by, not
   assert.equal(tall.font, Math.round(40 * 240 / 768), "a size is a share of the width, as in the render");
   assert.equal(tall.asked.length, 1);
   assert.deepEqual((await boxOf(project({ export_size_from: "project" }), [384, 640])).box, [600, 400]);
-  assert.deepEqual((await boxOf(project(), null)).box, [600, 400], "a clip that cannot be read leaves the project's shape");
+  const unread = project({ scene_renders: { a: { media: { filename: "unread.mp4", type: "output" }, durationSec: 4 } } });
+  assert.deepEqual((await boxOf(unread, null)).box, [600, 400], "a clip that cannot be read leaves the project's shape");
 });
 
 test("a clip from the media bin gives the shape the bin knows", async () => {

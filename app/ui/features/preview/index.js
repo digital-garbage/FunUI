@@ -105,6 +105,7 @@ export default {
       const again = retry.n ? `${src && src.url.includes("?") ? "&" : "?"}try=${retry.n}` : "";      // a new address, so the browser asks again
       viewer.setSource(src ? (src.picture ? src.url + again : `${src.url}${again}#t=${src.from}`) : null, src && src.picture ? "image" : "video");
       const v = viewer.element;
+      if (v) v.addEventListener(src && src.picture ? "load" : "loadedmetadata", () => { if (v === viewer.element) app.say("preview.frame"); });          // its size is known now
       if (v) v.addEventListener(src && src.picture ? "load" : "loadeddata", () => { retryButton.node.hidden = true; retryButton.setLabel("Retry preview"); });
       if (!v || v.tagName !== "VIDEO") return;           // a picture has no clock of its own: the playhead's does the timing
       v.addEventListener("loadedmetadata", () => { if (v === viewer.element && from && from >= v.duration) c.toast.warn({ text: "This clip starts past the end of its video. Generate it again." }); });
@@ -177,6 +178,7 @@ export default {
     app.monitor.saveFrame = saveFrame;
     app.monitor.canSaveFrame = () => frameReady;
     app.say("preview.frame");
+    app.monitor.size = () => { const v = viewer.element, w = v && (v.videoWidth || v.naturalWidth); return w ? [w, v.videoHeight || v.naturalHeight] : null; };
     app.monitor.look = (look) => viewer.setLook(look);          // the effects feature draws on the picture through this
     // The growing video of a streaming run: { url, n, frames, total } each time it got longer, null when the run is over. A longer file takes
     // the place of the shorter one where the viewer was, playing on if it was playing.
@@ -223,6 +225,6 @@ export default {
       else if (what === "open") { pause(); head.set(0); }          // another project: nothing carries over
       else { const v = video(); if (playing && seg && v && !v.paused) onTime(v); sync(); }       // the video is the clock while it plays: a playhead left behind on a busy computer would pull it back
     })];
-    return () => { clearTimeout(retryTimer); clearTimeout(cut); clearInterval(walk); off.forEach((f) => f()); delete app.monitor.look; delete app.monitor.live; delete app.monitor.saveFrame; delete app.monitor.canSaveFrame; viewer.destroy(); };
+    return () => { clearTimeout(retryTimer); clearTimeout(cut); clearInterval(walk); off.forEach((f) => f()); delete app.monitor.look; delete app.monitor.size; delete app.monitor.live; delete app.monitor.saveFrame; delete app.monitor.canSaveFrame; viewer.destroy(); };
   },
 };

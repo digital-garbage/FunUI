@@ -13,6 +13,22 @@ export function sizingClip(open) {
   return clips.find((x) => open.export_size_from && x.scene_id === open.export_size_from) || clips[0] || null;
 }
 
+const shapes = new Map();        // address -> [width, height] of a finished clip; null while the browser reads it, or when it cannot
+
+/** The render's picture in the project's pixels: as wide as the project, in the shape of the clip that gives the render its size. `again` is called when
+ *  that shape had to be read first. */
+export function frameOf(open, dom, again) {
+  const w = open.width || 768, h = open.height || 512, clip = sizingClip(open);
+  if (!clip) return [w, h];
+  let got = clip.bin_media_ref ? sizes.get(clip.bin_media_ref) : null;
+  if (!clip.bin_media_ref) {
+    const src = viewUrl(clip);
+    if (!shapes.has(src)) { shapes.set(src, null); dom.shape(src, isPicture(clip.filename)).then((s) => { shapes.set(src, s); again(); }); }
+    got = shapes.get(src);
+  }
+  return got ? [w, w * got[1] / got[0]] : [w, h];
+}
+
 /** An overlay of the project as the kit's stage draws it: plain data, sizes in the picture's own pixels. */
 function asItem(o, open) {
   const base = { id: o.id, x: o.x, y: o.y, flipH: o.flip_h, flipV: o.flip_v, opacity: o.opacity };
@@ -32,19 +48,6 @@ export default {
   setup({ host, app }) {
     const p = app.project, head = app.playhead;
     let drawn = "";
-    const shapes = new Map();        // address -> [width, height] of a finished clip; null while the browser reads it, or when it cannot
-    /** The render's picture in the project's pixels: as wide as the project, in the shape of the clip that gives the render its size. */
-    function frameOf(open) {
-      const w = open.width || 768, h = open.height || 512, clip = sizingClip(open);
-      if (!clip) return [w, h];
-      let got = clip.bin_media_ref ? sizes.get(clip.bin_media_ref) : null;
-      if (!clip.bin_media_ref) {
-        const src = viewUrl(clip);
-        if (!shapes.has(src)) { shapes.set(src, null); app.dom.shape(src, isPicture(clip.filename)).then((s) => { shapes.set(src, s); draw(); }); }
-        got = shapes.get(src);
-      }
-      return got ? [w, w * got[1] / got[0]] : [w, h];
-    }
     const shownAt = (open) => ov.inStackOrder(open).filter((o) => head.at >= (o.start_sec || 0) && head.at <= (o.start_sec || 0) + (o.duration_sec || 0));
     const again = () => { drawn = ""; draw(); };
     const stage = c.stage.overlay({
@@ -65,7 +68,7 @@ export default {
       if (stage.busy) return;
       const open = p.project;
       const shown = open ? shownAt(open) : [];
-      if (!shown.length || !stage.fit(...frameOf(open))) { stage.clear(); drawn = ""; return; }
+      if (!shown.length || !stage.fit(...frameOf(open, app.dom, () => draw()))) { stage.clear(); drawn = ""; return; }
       const { w, h } = stage.size;
       const key = JSON.stringify([shown, w, h, open.width, open.height]);       // the playhead ticks every frame: rebuild only when what is drawn changes
       if (key === drawn) return;

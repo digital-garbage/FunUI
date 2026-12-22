@@ -19,7 +19,6 @@ function load(posts, opts = {}) {
         if (bad >= 0) { const e = new Error(`slot ${bad} has no node`); throw e; } for (const [id, edits] of Object.entries(body.inputs || {})) { const sl = body.slots.find((x) => x.id === id); if (sl) sl.inputs = { ...sl.inputs, ...edits }; }
         return { slots: body.slots, incomplete: [], refused: [], queueable: true }; },
       modules: async () => ({ modules: [] }),
-      probeFamily: async () => ({}),
   };
   lastApi = API;
   return createPipelineState(API, { answerMs: opts.answerMs });
@@ -331,50 +330,37 @@ test("an edited default stays a layer: the default's new values still fill in, a
   assert.strictEqual(PS.whole(), false);
 });
 
-const withCheckpoint = (PS) => { lastApi.pipeline = async () => ({ slots: [{ id: "model", node: "FunUICheckpointLoader", inputs: { ckpt_name: "a" } }], incomplete: [], refused: [], queueable: true }); return PS; };
+const withModel = (PS) => { lastApi.pipeline = async () => ({ slots: [{ id: "model", node: "FunUI Model", inputs: { family: "h3" } }], incomplete: [], refused: [], queueable: true }); return PS; };
 
 test("a module's settings count only when something would read them: its own node, or a user of what it serves that is on", async () => {
   const learner = (mode, enabled = true) => ({ id: "learner", settings: { enabled: { type: "bool", default: enabled }, mode: { type: "enum", default: mode } }, uses: ["taste_store"], uses_when: { mode: "learned" } });
   const cam = { id: "cam", nodes: ["CamNode"], settings: { on: { default: false } } }, taste = { id: "taste", serves: ["taste_store"], settings: { key: { default: "" } } };
-  const check = async (mods) => { const PS = withCheckpoint(load([])); lastApi.modules = async () => ({ modules: mods }); await PS.ensureLoaded(); const by = PS.modulesById(); return [PS.useful(by.cam), PS.useful(by.taste)]; };
+  const check = async (mods) => { const PS = withModel(load([])); lastApi.modules = async () => ({ modules: mods }); await PS.ensureLoaded(); const by = PS.modulesById(); return [PS.useful(by.cam), PS.useful(by.taste)]; };
   assert.deepStrictEqual(await check([cam, taste, learner("learned")]), [false, true]);     // the pipeline has no CamNode
   assert.deepStrictEqual(await check([cam, taste, learner("manual")]), [false, false]);    // its one user is on a manual value
   const always = { ...learner("manual"), uses_when: {} };                                   // a manual mode that still reads the store (shot memory)
   assert.deepStrictEqual(await check([cam, taste, always]), [false, true]);
   assert.deepStrictEqual(await check([cam, taste, learner("learned", false)]), [false, false]);
-  assert.deepStrictEqual(await check([{ ...cam, nodes: ["FunUICheckpointLoader"] }, taste]), [true, false]);
+  assert.deepStrictEqual(await check([{ ...cam, nodes: ["FunUI Model"] }, taste]), [true, false]);
 });
 
-test("a file picked in a save is announced after its modules are known", async () => {
-  const PS = withCheckpoint(load([]));
+test("another backend's module list is asked for again, and announced once it is in", async () => {
+  const PS = load([]);
   await PS.ensureLoaded();
-  lastApi.probeFamily = async () => ({ detected: true, traits: [] });
-  lastApi.modules = async () => ({ modules: [{ id: "new" }] });
+  const asked = [];
+  lastApi.modules = async (fresh) => { asked.push(fresh); return { modules: [{ id: "lora", settings: { file: { type: "enum", options: ["a.safetensors"] } } }] }; };
+  await PS.save({ inputs: { gen: { steps: 4 } } });
+  assert.deepStrictEqual(asked, [], "an ordinary edit asks for nothing");
   let seen = null;
   PS.subscribe(() => { seen = Object.keys(PS.modulesById()); });
-  await PS.save({ inputs: { model: { ckpt_name: "picked" } } });
-  assert.deepStrictEqual(seen, ["new"]);
-});
-
-test("a model file no module recognises says so, and why nothing is hidden", async () => {
-  const PS = withCheckpoint(load([]));
-  lastApi.probeFamily = async () => ({ detected: false, reason: "a.ckpt: only .safetensors can be inspected without loading it" });
-  await PS.ensureLoaded();
-  assert.match(PS.saveNotes().join(" "), /only \.safetensors.*every module is offered/);
-});
-
-test("a save reaches listeners before the model probe answers, so a project switched to meanwhile cannot take it", async () => {
-  const PS = withCheckpoint(load([]));
-  await PS.ensureLoaded();
-  let answer;
-  lastApi.probeFamily = () => new Promise((r) => { answer = r; });
-  let heard = 0;
-  PS.subscribe(() => { heard += 1; });
-  const saving = PS.save({ inputs: { model: { ckpt_name: "picked" } } });
-  await new Promise((r) => setTimeout(r, 0));
-  assert.ok(heard >= 1, "announced while the probe is still out");
-  answer({ detected: true, traits: [] });
-  await saving;
+  assert.strictEqual(await PS.recheck(), true);
+  assert.deepStrictEqual([asked, seen], [[true], ["lora"]]);
+  lastApi.modules = async () => { throw new Error("gone"); };
+  assert.strictEqual(await PS.recheck(), false);
+  assert.deepStrictEqual(Object.keys(PS.modulesById()), ["lora"], "keeps the list it has");
+  lastApi.modules = async () => ({ modules: [{ id: "new" }] });
+  await PS.save({ inputs: { gen: { steps: 5 } } });
+  assert.deepStrictEqual(Object.keys(PS.modulesById()), ["new"], "the next edit asks again");
 });
 
 const sink = (blob) => ({ id: "settings", node: "Sink", inputs: { settings: JSON.stringify(blob) } });
@@ -744,7 +730,7 @@ test("a skipped optional node keeps only the controls its pass-through needs, in
   const API = {
     pipeline: async () => ({ slots, incomplete: [], refused: [], queueable: true, skipped: [{ slot: "enhance", node: "Enhance", keeps: ["text"] }] }),
     editPipeline: async (b) => ({ slots: b.slots, incomplete: [], refused: [], queueable: true }),
-    modules: async () => ({ modules: [] }), probeFamily: async () => ({}),
+    modules: async () => ({ modules: [] }),
   };
   const PS = createPipelineState(API, {});
   await PS.ensureLoaded();

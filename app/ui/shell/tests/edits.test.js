@@ -157,3 +157,13 @@ test("what is set for all scenes is what a new scene starts with, wherever it is
   useForAll(p, "source_image", "y");
   assert.deepEqual([p.fixed_source_image, p.scenes[0].source_image], [null, ""]);
 });
+
+test("a split keeps the length of a clip made before the project's length was changed", () => {
+  for (const frames of [72, 192]) {          // the project's length is now shorter, or longer, than the 5 s video
+    const p = { num_frames_per_scene: frames, frame_rate: 24, scenes: [{ id: "a", text: "x", frames_mode: "project" }], scene_renders: { a: { media: { filename: "v.mp4" }, durationSec: 121 / 24, inSec: 0 } } };
+    const second = split(p, "a", 97, { step: 8, base: 1 });
+    assert.ok(second, "inside what is shown");
+    const total = (p.scenes[0].frames + second.frames) / 24;
+    assert.ok(Math.abs(total - 121 / 24) < 0.1, `5 s stay 5 s, got ${total}`);
+  }
+});

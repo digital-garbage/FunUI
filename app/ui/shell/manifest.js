@@ -2,9 +2,8 @@
 
 const ENDPOINT = "/fun/api/modules";
 
-export async function fetchManifest(traits) {
-  const url = traits ? `${ENDPOINT}?traits=${encodeURIComponent(traits.join(","))}` : ENDPOINT;
-  const response = await fetch(url);
+export async function fetchManifest() {
+  const response = await fetch(ENDPOINT);
   if (!response.ok) throw new Error(`${ENDPOINT} answered ${response.status}`);
   return response.json();
 }
