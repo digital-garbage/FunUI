@@ -12,6 +12,10 @@ What is new in each version, in plain words. Newest first.
 - Settings ▸ Models & Pipeline has one page per kind of module (Sampling, Guidance and so on), and the search finds a single setting by its name and opens its page.
 - Every module has one on/off switch. Its settings stay readable, greyed out, while it is off, and they are ordered from the main choice to the details.
 - The arrow beside **Render** saves only the sound of the timeline, as one audio file.
+- Quick A/B compares each clip at the seed it was made with, and can put the earlier clip back. Upscale and Interpolate keep the original as a take.
+- The welcome window offers a tour that starts with writing a prompt and making the first video, and frames the part of the screen it talks about.
+- **Number shots** goes on counting from a shot tag already written in the prefix or a variable.
+- Roll back names the version, branch and commit it goes back to.
 - A module that fails a run is switched off for the next runs and shows "Failed while generating" with a **Turn back on** button.
 - Restarting the backend asks: **Restart and keep** (keeps its temporary files), **Restart and clean** (also empties them; your media and kept results stay) or Cancel.
 - Models bigger than the computer's memory still run: weights are read from disk as they are needed.

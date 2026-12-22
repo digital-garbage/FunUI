@@ -38,8 +38,9 @@ export default {
         title: "Welcome to FunUI", size: "lg",
         body: c.region.stack({ gap: "md", children: [
           c.hint.default({ text: "Multi-scene video on a real timeline." }),
-          c.button.lg({ label: "Begin", tone: "primary", onClick: done }),
-          ...(recent ? [c.button.md({ label: `Continue with “${short(recent.name)}”`, onClick: done })] : []),
+          c.button.lg({ label: "Show me around", tone: "primary", title: "A short tour: writing a prompt, making a video, and what each part of the screen is for", onClick: () => { done(); setTimeout(() => app.say("tour.start"), 300); } }),
+          c.hint.default({ text: "Or on your own: click a clip on the timeline, write its prompt on the right, press Generate." }),
+          c.button.md({ label: recent ? `Continue with “${short(recent.name)}”` : "Begin without the tour", onClick: done }),
           c.button.md({ label: "Load an existing project", tone: "ghost", onClick: load }),
           tiles,
         ] }),
