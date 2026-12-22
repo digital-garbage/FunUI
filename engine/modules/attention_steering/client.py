@@ -154,6 +154,10 @@ def prepare(run):
     offered = others + [list(x) for x in said]
     if offered:
         ideas["own"] = offered
+        ideas["typed"] = own_ideas.digest(run.prompt)
+    lacking = own_ideas.missing(local, correction.get("words", []), run.prompt, said)
+    if lacking:
+        ideas["missing"] = lacking
 
     def other_feedback(row):
         return set(row.get("faults") or {}) != {"adherence"}
@@ -209,3 +213,15 @@ def predict_unrated(capture, history):
     coef = np.linalg.solve(train.T @ train + 12 * np.eye(train.shape[1]), train.T @ (y - baseline))
     predictions = (baseline + ((current - center) / scale).clip(-3, 3) @ coef).clip(0, 1)
     return {"forecast_v1": predictions.astype(np.float32), "baseline_v1": baseline.astype(np.float32)}
+
+
+def finished(store, rows):
+    """What a finished clip brought back, before it is kept for its rating. A prompt rewritten on the backend arrives as text: its pieces are kept with
+    those of the typed ones, and the text itself is not stored."""
+    rows = dict(rows)
+    text = rows.pop("prompt_text", None)
+    if text is not None:
+        _, said = own_ideas.learn(store, bytes(text.tolist()).decode("utf-8", "ignore"))
+        if said:
+            rows["said_v1"] = own_ideas.numbers(said)
+    return rows

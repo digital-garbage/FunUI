@@ -6,9 +6,11 @@ neighbours, all of them pieces of the user's prompts (own_ideas.py), are drawn, 
 
 Ratings move the odds: what was in liked clips, and what is close to it, comes up more often, what was in disliked ones less.
 """
+import functools
 import hashlib
 import math
 import random
+import re
 
 import torch
 import torch.nn.functional as F
@@ -18,7 +20,7 @@ from . import idea_votes, own_ideas, phrases, usual
 DEPTHS = (.6, .8, 1.)            # how deep in the reader the states are compared
 TEMPERATURE = .4                 # 0 would take the strongest link every time
 WORDS = 4                        # a phrase is compared with this many of the prompt's nearest words, so one odd word does not decide
-SLOTS = (("scene", 2), ("action", 1), ("camera", 1), ("look", 1), ("sound", 1))
+SLOTS = (("scene", 2), ("action", 1), ("camera", 1), ("look", 1), ("sound", 1), ("style", 1))
 MORE = .7                        # each idea beyond those is this much less likely than the one before; only strong links and likes get that far
 ENOUGH = 1.5                     # links this strong are added about every second time; the first thing is always added
 RARELY, MOSTLY = .5, .95         # how often at least and at most
@@ -34,6 +36,10 @@ CURIOUS = .4                     # chance that a further idea is a probe too, be
 EAGER = .85                      # chance of adding an idea at all, before any clip of this prompt is rated, whatever its link
 SETTLES = 6                      # rated clips of this prompt after which both chances are half
 SETTLED = .4                     # a wish this clear is a favourite: its kind is not probed further
+WORD = .5                        # what a rating of a phrase counts for others with the same word, whatever their kind
+SORTS, SURE = .44, .045          # how deep in the reader phrases are told apart by kind, and how much closer another kind must be
+MUST = 4                         # words the last ratings called missing that are asked for again in one clip
+SPARE = 2000                     # phrases of other Taste keys that stay read
 BATCH = 256
 
 
@@ -73,6 +79,10 @@ class Memory:
             own = middle[:, m]
             self.center[kind], self.spread[kind] = own.mean(1, keepdim=True), own.std(1, keepdim=True).clamp_min(1e-6)
             self.unit[kind] = F.normalize((own - self.center[kind]) / self.spread[kind], dim=-1)
+        self.sorts, self.sorted = max(1, round(len(encoder.model.layers) * SORTS)), {}
+        plain = self._plain(encoder, tokenizer, self.names)
+        self.plain_center, self.plain_spread = plain.mean(0), plain.std(0).clamp_min(1e-6)
+        self.sticks = F.normalize((plain - self.plain_center) / self.plain_spread, dim=-1)
         self.ordinary = []
         for texts in (usual.SHORT, usual.FULL):
             ids = [tokenizer.encode_text(t) for t in texts]
@@ -90,9 +100,32 @@ class Memory:
             for j, i in enumerate(part):
                 a = len(self.lead[kinds[i]])
                 own = got[j, :, a:a + len(words[i])]
-                rows[i] = own[-1].float().cpu()
+                rows[i] = own[-1].to(torch.bfloat16).cpu()
                 middle[i] = own.float().mean(1).cpu()
         return rows, torch.stack(middle, 1)
+
+    def _plain(self, encoder, tokenizer, names):
+        """[phrases, C] states of phrases read behind the same words, whatever their kind."""
+        lead = tokenizer.encode_text(phrases.PLAIN)
+        ids = [lead + tokenizer.encode_text(" " + p) for p in names]
+        out = [None] * len(ids)
+        order = sorted(range(len(ids)), key=lambda i: len(ids[i]))
+        for at in range(0, len(order), BATCH):
+            part = order[at:at + BATCH]
+            got = _read(encoder, [ids[i] for i in part], (self.sorts,))
+            for j, i in enumerate(part):
+                out[i] = got[j, 0, len(lead):len(ids[i])].float().mean(0).cpu()
+        return torch.stack(out)
+
+    def _sort(self, encoder, tokenizer, names):
+        """The kind of phrases that were cut as things, as the reader takes them: "tense mood" is a style. In doubt they stay things. What looks like
+        a trait stays one too: whether a trait may be used was decided where its prompt was known."""
+        unit = F.normalize((self._plain(encoder, tokenizer, names) - self.plain_center) / self.plain_spread, dim=-1)
+        near = unit @ self.sticks.T
+        kinds = [k for k in phrases.KINDS if k != "look"]
+        close = torch.stack([near[:, [i for i in range(self.base) if self.kinds[i] == k]].topk(3, 1).values.mean(1) for k in kinds], 1)
+        close[:, kinds.index("scene")] += SURE
+        return [kinds[i] for i in close.argmax(1).tolist()]
 
     def _ordinary(self, texts, unit):
         # Short and full prompts apart: general words about light and mood touch the same phrases in every full prompt.
@@ -102,8 +135,11 @@ class Memory:
 
     def know(self, encoder, tokenizer, own):
         """Read further phrases, [(kind, phrase)], those not read yet. -> the numbers of all of them in this memory."""
-        if len(self.names) > self.base + 2 * own_ideas.LIMIT:                 # phrases of prompts long gone
-            self._forget()
+        own = list(dict.fromkeys(own))
+        unsorted = [p for k, p in own if k == "scene" and p not in self.sorted]
+        if unsorted:
+            self.sorted.update(zip(unsorted, self._sort(encoder, tokenizer, unsorted)))
+        own = [(self.sorted[p] if k == "scene" else k, p) for k, p in own]
         have = {(k, p): i for i, (k, p) in enumerate(zip(self.kinds, self.names))}
         new = [x for x in dict.fromkeys(own) if x not in have]
         if new:
@@ -128,6 +164,7 @@ class Memory:
         return {have[x] for x in own}
 
     def _forget(self):
+        self.sorted = {}
         for kind, m in self.members.items():
             n = sum(i < self.base for i in m)
             self.members[kind], self.unit[kind] = m[:n], self.unit[kind][:, :n]
@@ -173,40 +210,71 @@ def _said(prompt, phrase):
     return bool(own) and 2 * sum(w in stems for w in own) >= len(own)
 
 
-def _against(prompt, look):
-    """Whether the prompt describes this part of its subject in another way: black hair where it says red hair."""
-    stems, own = {w[:5] for w in _words(prompt)}, [w[:5] for w in _words(look)[1:]]
-    return look.startswith("has ") and bool(own) and own[-1] in stems and not all(w in stems for w in own)
+def _against(prompt, phrase, kind="look"):
+    """Whether the prompt describes this part of its subject or its style in another way: black hair where it says red hair."""
+    stems, own = {w[:5] for w in _words(prompt)}, [w[:5] for w in _words(phrase.removeprefix("has "))]
+    return (kind == "style" or phrase.startswith("has ")) and bool(own) and own[-1] in stems and not all(w in stems for w in own)
+
+
+EMPTY = frozenset("has look the camera subject background something someone slowly quickly with from into its over through whole place wall down away and".split())
 
 
 def _words(text):
     return ["".join(c for c in w if c.isalpha()) for w in text.casefold().split() if sum(c.isalpha() for c in w) > 2]
 
 
-def wishes(unit, keys, votes):
-    """What ratings say about each phrase, -1 to 1. votes {key: (sum, weight)}; a vote also counts for phrases like the one it was about."""
-    known = [(i, *votes[k]) for i, k in enumerate(keys) if k in votes]
-    if not known:
+@functools.lru_cache(4096)
+def _stems(phrase):
+    """The words of a phrase that ratings are kept for, without their endings."""
+    return frozenset(re.sub(r"(?<=\w{3})(?:ing|ed|s)$", "", w) for w in _words(phrase)) - EMPTY
+
+
+def word_votes(names, keys, votes):
+    """{word: [sum of votes, weight]}: what the ratings of all rated phrases say about each word in them."""
+    out = {}
+    for phrase, (total, weight) in {n: votes[k] for n, k in zip(names, keys) if k in votes}.items():
+        for w in _stems(phrase):
+            held = out.setdefault(w, [0., 0.])
+            held[0] += total
+            held[1] += weight
+    return out
+
+
+def wishes(unit, names, keys, votes, words):
+    """What ratings say about each phrase, -1 to 1. votes {key: (sum, weight)}; a vote also counts for phrases like the one it was about,
+    and, through words (word_votes), for phrases of any kind that share a word with it."""
+    if not votes:
         return torch.zeros(len(keys))
-    at, total, weight = (list(x) for x in zip(*known))
-    alike = (unit @ unit[:, at].transpose(1, 2)).mean(0)
-    alike = ((alike - NEAR) / (1 - NEAR)).clamp(0, 1)
-    return (alike @ torch.tensor(total, dtype=alike.dtype)) / (DOUBT + alike @ torch.tensor(weight, dtype=alike.dtype))
+    total, weight = torch.zeros(len(keys)), torch.zeros(len(keys))
+    known = [(i, *votes[k]) for i, k in enumerate(keys) if k in votes]
+    if known:
+        at, t, w = (list(x) for x in zip(*known))
+        alike = (unit @ unit[:, at].transpose(1, 2)).mean(0)
+        alike = ((alike - NEAR) / (1 - NEAR)).clamp(0, 1)
+        total, weight = alike @ torch.tensor(t, dtype=alike.dtype), alike @ torch.tensor(w, dtype=alike.dtype)
+    shared = []
+    for name, key in zip(names, keys):
+        mine, own = votes.get(key, (0., 0.)), _stems(name)                      # its own ratings are counted already
+        got = [(words[w][0] - mine[0], words[w][1] - mine[1]) for w in own if w in words]
+        shared.append([WORD * sum(x) / len(own) for x in zip(*got)] if got else [0., 0.])
+    shared = torch.tensor(shared, dtype=total.dtype)
+    return (total + shared[:, 0]) / (DOUBT + weight + shared[:, 1])
 
 
-def draw(links, held, prompt, votes, seed, own, resting=(), rated=0):
+def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=()):
     """-> [(number of a drawn phrase in the memory, its link, whether it is the probe)]. The same seed, prompt and ratings give the same ideas.
     own: the numbers of the user's phrases. Only these are drawn; the built-in ones are what links are measured with.
-    rated: how many clips of this prompt have a rating."""
+    rated: how many clips of this prompt have a rating. must: the numbers of phrases ratings called missing: they are added whatever the draw says."""
     rng = random.Random(seed)
-    out = []
+    out = [(i, STRONG, False) for i in must]
     slots = [(kind, turn) for kind, count in SLOTS for turn in range(count)]
-    free = {kind: [i in own and not (kind == "look" and _against(prompt, held.names[i])) for i in held.members[kind]] for kind in phrases.KINDS}
+    free = {kind: [i in own and i not in must and not _against(prompt, held.names[i], kind) for i in held.members[kind]] for kind in phrases.KINDS}
     slots = [s for s in slots if any(free[s[0]])]
     if not slots:
-        return []
+        return out
     probed = rng.choice(slots)
-    early = SETTLES / (SETTLES + rated)
+    early = 0. if must else SETTLES / (SETTLES + rated)                       # what the prompt lacks comes before new things to try
+    words = word_votes(held.names, held.keys, votes)
     for kind in phrases.KINDS:
         m = held.members[kind]
         link = STRONG * torch.tanh(links[kind] / STRONG)
@@ -214,14 +282,16 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0):
         link = torch.where(said, link.clamp_max(SAME), link)
         out_of_reach = ~torch.tensor(free[kind])
         keys = [held.keys[i] for i in m]
-        wish = REACH * wishes(held.unit[kind], keys, votes)
+        wish = REACH * wishes(held.unit[kind], [held.names[i] for i in m], keys, votes, words)
         rest = REST * torch.tensor([sum(.5 ** age for age, had in enumerate(resting) if k in had) for k in keys])
         rest = rest.masked_fill(wish < 0, 0)                                  # a dislike already makes it rarer
         turn = 0
-        while len(out) < idea_votes.ROOM:
+        later = sum(phrases.KINDS.index(k) > phrases.KINDS.index(kind) for k, _ in slots)              # places kept for the kinds after this one
+        while len(out) < idea_votes.ROOM - (later if turn >= dict(SLOTS)[kind] else 0):
             slot, further = (kind, turn), turn - dict(SLOTS)[kind] + 1        # further: how many ideas beyond the usual ones
             turn += 1
-            there = [j for j in range(len(m)) if not out_of_reach[j]]
+            had = {held.keys[i] for i, *_ in out}                             # one phrase may stand under two kinds
+            there = [j for j in range(len(m)) if not out_of_reach[j] and keys[j] not in had]
             if not there:
                 break
             settled = float(wish[there].max()) >= SETTLED * REACH
@@ -268,19 +338,28 @@ def add(run):
     plan = (run.learned or {}).get("ideas") or {}
     votes = {int(k): (float(v[0]), float(v[1])) for k, v in (plan.get("votes") or {}).items()}
     offered = [(k, p) for k, p in plan.get("own") or () if k in phrases.KINDS and isinstance(p, str) and 0 < len(p) <= 120]
+    missing = [(k, p) for k, p in plan.get("missing") or () if k in phrases.KINDS and isinstance(p, str) and 0 < len(p) <= 120][:MUST]
     resting, clips = [{int(k) for k in had} for had in plan.get("resting") or ()], int(plan.get("clips") or 0)
     rated = int(plan.get("here") or 0)
     seed = (values.get("sampling_manifest") or {}).get("seed")
     if seed is not None:                                                      # a rating changes the draw, also at the same seed
         seed = int.from_bytes(hashlib.blake2b(f"{seed}/{clips}".encode(), digest_size=8).digest(), "big")
     used = {}
+    if plan.get("typed") not in (None, own_ideas.digest(prompt)):                # rewritten on the way: this computer has not seen it
+        run.capture("prompt_text", torch.tensor(list(prompt.encode("utf-8")), dtype=torch.uint8, device="cpu"))
 
     def mine_for(text):
-        """The phrases this prompt may get. One about children gets only its own, nothing from other prompts."""
-        if not own_ideas.about_children(text):
-            return offered
-        own = set(own_ideas.cut(text))
-        return [x for x in offered if x in own]
+        """The phrases this prompt may get. One about children gets only its own, nothing from other prompts. Cut here again, because a prompt
+        may have been rewritten or split since it was sent."""
+        own = own_ideas.cut(text)
+        return own if own_ideas.about_children(text) else list(dict.fromkeys(offered + own))
+
+    def lacking(text):
+        """The phrases ratings called missing, for a later prompt of the clip those it asks for."""
+        if text == prompt:
+            return missing
+        asked_for = set(re.findall(r"[^\W\d_]+", text.casefold()))
+        return [(k, p) for k, p in missing if set(re.findall(r"[^\W\d_]+", p.casefold())) - {"is", "has", "looks", "someone", "a", "an", "the", "subject"} <= asked_for]
 
     def rows_for(text):
         """The rows of the ideas for one prompt, None when there are none. A streamed clip asks again for each new prompt."""
@@ -288,10 +367,14 @@ def add(run):
             if not supported(encoder):
                 return None
             held = memory(encoder, tokenizer)
-            mine = held.know(encoder, tokenizer, mine_for(text))
-            return held, draw(held.links(encoder, tokenizer, text), held, text, votes, seed, mine, resting, rated)
+            if len(held.names) > held.base + 2 * len(offered) + SPARE:            # most of them belong to other keys by now
+                held._forget()
+            lacks = lacking(text)
+            mine = held.know(encoder, tokenizer, mine_for(text) + lacks)
+            must = held.know(encoder, tokenizer, lacks) if lacks else ()
+            return held, draw(held.links(encoder, tokenizer, text), held, text, votes, seed, mine, resting, rated, sorted(must)), must
 
-        why = "" if mine_for(text) else "nothing in your prompts could be used as an idea"
+        why = "" if mine_for(text) or lacking(text) else "nothing in your prompts could be used as an idea"
         if not why:
             with torch.no_grad():
                 got = reader(work)
@@ -301,14 +384,20 @@ def add(run):
         if why:
             run.note(f"Ideas: none added, {why}")
             return None
-        held, chosen = got
+        held, chosen, must = got
         used.update({held.keys[i]: held.kinds[i] for i, *_ in chosen})
         run.capture("ideas_v2", idea_votes.record(list(used.items())))
-        what = {"scene": "thing", "action": "action", "camera": "camera move", "look": "look", "sound": "sound"}
+        what = {"scene": "thing", "action": "action", "camera": "camera move", "look": "look", "sound": "sound", "style": "style"}
         run.note(f"Ideas added, {clips} rated clips with ideas so far: " + ", ".join(
-            f"{what[held.kinds[i]]} ({_strength(link)} link{', probe' if probe else ''})" for i, link, probe in chosen))
+            f"{what[held.kinds[i]]} ({'was missing' if i in must else _strength(link) + ' link'}{', probe' if probe else ''})" for i, link, probe in chosen))
         # The words are the user's own, so they stand on a line of their own: the one above can be shared without them.
         run.note("Idea words from your prompts: " + "; ".join(held.names[i] for i, *_ in chosen))
+        if "idea_rows" not in values:                                           # where the rating looks for what caused it
+            at = values["prompt"].shape[1]
+            values["idea_rows"] = []
+            for i, *_ in chosen:
+                values["idea_rows"].append((at, at + len(held.rows[i])))
+                at += len(held.rows[i])
         return torch.cat([held.rows[i] for i, *_ in chosen])
 
     rows = rows_for(prompt)

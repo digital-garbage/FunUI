@@ -4,7 +4,7 @@ import torch
 from types import SimpleNamespace
 
 from engine.models.h3.text_encoder import H3Config, H3TextEncoder, VisionConfig
-from engine.modules.attention_steering import associations, idea_votes, phrases
+from engine.modules.attention_steering import associations, idea_votes, own_ideas, phrases
 
 WIDTH = 32
 ALL = range(len(phrases.ALL))
@@ -112,15 +112,17 @@ def test_every_clip_has_a_probe_and_a_new_prompt_more(reader):
 
 def test_only_the_users_phrases_are_drawn(reader):
     encoder, words = reader
+    associations.memory(encoder, words)._forget()
     own = [["scene", "a paper boat"], ["action", "opens the window"], ["camera", "the camera follows the train"], ["scene", ""], ["other", "x"]]
     run = run_for(reader, "a boxer sits", learned={"ideas": {"own": own}})
     seen = set()
     for seed in range(30):
         run.values["sampling_manifest"] = {"seed": seed}
         seen |= set(associations.add(run))
-    assert seen == {phrases.key(p) for _, p in own[:3]}
+    mine = [x for x in own_ideas.cut("a boxer sits")]
+    assert seen == {phrases.key(p) for _, p in own[:3] + mine}                 # and those of the prompt itself, as it is now
     held = associations.memory(encoder, words)
-    assert held.names[held.base:] == [p for _, p in own[:3]]                   # read once
+    assert held.names[held.base:] == [p for _, p in own[:3] + mine]                   # read once
     assert all(len(held.members[k]) == held.unit[k].shape[1] == held.usual[0][1][k][0].shape[1] for k in phrases.KINDS)
     links = {k: torch.zeros(len(m)) for k, m in held.members.items()}
     shares = [len(associations.draw(links, held, "a boxer", {phrases.key("a paper boat"): (99., 99.)}, s, {held.base})) for s in range(200)]
@@ -129,7 +131,7 @@ def test_only_the_users_phrases_are_drawn(reader):
     assert all(len(held.members[k]) == held.unit[k].shape[1] == held.usual[1][1][k][1].shape[1] for k in phrases.KINDS)
 
 
-@pytest.mark.parametrize("prompt, own", [("a boxer sits", []), ("a child sits on a swing", OWN)])
+@pytest.mark.parametrize("prompt, own", [("a child", OWN)])
 def test_nothing_to_draw_adds_nothing_and_says_why(reader, prompt, own):
     run = run_for(reader, prompt, learned={"ideas": {"own": own}})
     assert associations.add(run) == [] and "steered_prompt" not in run.values
@@ -138,6 +140,7 @@ def test_nothing_to_draw_adds_nothing_and_says_why(reader, prompt, own):
 
 def test_a_prompt_gets_its_own_pieces_without_crowding_out_others(reader):
     held = associations.memory(*reader)
+    held._forget()
     links = {k: torch.zeros(len(m)) for k, m in held.members.items()}
     names = [phrases.ALL[i][1] for i in held.members["scene"]]
     own, other = names.index("a suitcase"), names.index("a train")
@@ -152,7 +155,7 @@ def test_a_prompt_about_children_gets_only_its_own_pieces(reader):
     seen = set()
     for seed in range(12):
         seen |= set(associations.add(run_for(reader, "A child builds a sandcastle.", seed=seed, learned={"ideas": {"own": own}})))
-    assert seen == {phrases.key("builds a sandcastle")}
+    assert seen == {phrases.key("builds a sandcastle"), phrases.key("a sandcastle")}
     associations.memory(*reader)._forget()
 
 
@@ -166,7 +169,7 @@ def test_strong_and_liked_ideas_bring_more_of_them(reader):
     def count(links, votes={}):
         return [len(associations.draw(links, held, "", votes, s, ALL, rated=99)) for s in range(200)]
     a, b, c = count(weak), count(strong), count(weak, liked)
-    assert max(a) <= 7 and max(b) > 7 and max(c) > 7 and max(b + c) <= idea_votes.ROOM
+    assert max(a) <= 8 and max(b) > 8 and max(c) > 8 and max(b + c) <= idea_votes.ROOM
     assert np.mean(b) > 1.5 * np.mean(a) and np.mean(c) > 1.5 * np.mean(a)
 
 
@@ -248,8 +251,78 @@ def test_votes_go_to_the_kind_a_complaint_is_about():
     assert votes(composition="camera") == [1, 1, -1]
     assert votes(motion="wrong") == [1, -1, 1]
     assert votes(adherence="extra") == [-1, -1, -1]
+    assert votes(adherence="missing") == [-1, -1, -1]
     assert votes(quality="blurry") == [0, 0, 0]
 
+
+def voted(rows):
+    got = idea_votes.collect(rows, rows)["votes"]
+    return {i: got.get(str(phrases.key(i)), [0., 0.]) for i in ("a suitcase", "a train", "an umbrella", "deep snow")}
+
+
+def test_a_complaint_goes_to_the_idea_with_the_record():
+    alone = voted([row(["a suitcase", "a train"], -1., adherence="extra")])
+    assert alone["a suitcase"][0] == pytest.approx(alone["a train"][0]) and -1 < alone["a train"][0] < 0
+    rows = [row(["a train", "an umbrella"], 1.), row(["a train", "deep snow"], 1.), row(["a suitcase", "an umbrella"], -1.), row(["a suitcase", "deep snow"], -1.),
+            row(["a suitcase", "a train"], -1., adherence="extra")]
+    got = voted(rows)
+    assert got["a suitcase"][0] < -2 and got["a train"][0] > 1                 # the train was in good clips
+    assert min(got["an umbrella"][0], got["deep snow"][0]) > got["a suitcase"][0] / 2
+    rows[0]["reward"] = rows[1]["reward"] = -1.                                # changed ratings change who is to blame
+    assert voted(rows)["a train"][0] < 0
+
+
+def test_the_marked_region_points_at_an_idea():
+    seen = np.zeros((idea_votes.ROOM, 16), dtype=np.float16)
+    seen[0] = seen[1] = np.linspace(0, 1, 16)
+    seen[1, 5] = 9.
+    marked = row(["a suitcase", "a train"], -1., adherence="extra")
+    marked["rows"]["ideas_at_v1"], marked["marks"] = seen, {"cell": 5}
+    got = voted([marked])
+    assert got["a train"][0] < 1.5 * got["a suitcase"][0] < 0
+    marked["rows"]["ideas_at_v1"] = np.full_like(seen, np.nan)
+    assert voted([marked])["a train"] == voted([marked])["a suitcase"]
+
+
+def test_a_word_carries_its_ratings_to_other_phrases(reader):
+    held = associations.memory(*reader)
+    names, keys = ["has a red scarf", "red light", "opens the door", "has a green scarf"], [1, 2, 3, 4]
+    apart = torch.eye(4)[None]
+    def wish(votes):
+        return associations.wishes(apart, names, keys, votes, associations.word_votes(names, keys, votes)).tolist()
+    a, b, c, d = wish({1: (3., 3.)})
+    assert a > b > 0 and a > d > 0 and c == 0
+    a, b, c, d = wish({1: (3., 3.), 4: (-3., 3.)})                             # the scarf cancels out, red and green are what differs
+    assert a > 0 > d and b > 0
+    assert associations._stems("lights") == associations._stems("the light")
+
+
+def test_a_word_marked_as_missing_is_asked_for_again(reader):
+    plan = {"ideas": {"own": [["scene", "a train"]], "missing": [["action", "opens the window"], ["scene", "a kite"]]}}
+    run = run_for(reader, "A woman opens the window.", learned=plan)
+    for seed in range(5):
+        run.values["sampling_manifest"] = {"seed": seed}
+        assert set(associations.add(run)[:2]) == {phrases.key("opens the window"), phrases.key("a kite")}
+    assert run.notes[-2].count("was missing") == 2
+    run.notes.clear()
+    x = run.values["prompt"]
+    run.values["with_ideas"]("The woman opens a window. The train leaves.", x, run.values["text_tags"])
+    assert run.notes[0].count("was missing") <= 1                              # a later prompt has not lost what it does not ask for
+    first, last = run.values["idea_rows"][0]
+    assert first == run.values["prompt"].shape[1] and last > first
+    associations.memory(*reader)._forget()
+
+
+def test_phrases_are_sorted_by_what_they_are_close_to(reader):
+    held = associations.memory(*reader)
+    names = ["high contrast", "a suitcase", "a forest path"]
+    kinds = held._sort(*reader, names)
+    assert kinds[1] == "scene" and set(kinds) <= set(phrases.KINDS) - {"look"}
+    held.sorted["odd thing"] = "style"
+    at = held.know(*reader, [("scene", "odd thing")])
+    assert [held.kinds[i] for i in at] == ["style"] and held.know(*reader, [("scene", "odd thing")]) == at
+    held._forget()
+    assert not held.sorted
 
 def test_other_prompts_and_old_votes_count_less():
     new, old = row(["a suitcase"], 1.), row(["a suitcase"], -1.)
@@ -263,3 +336,14 @@ def test_clips_are_counted_not_ideas():
     got = idea_votes.collect([a, {"rows": {}, "reward": 1.}, b], [a, b])
     assert got["clips"] == 2
     assert got["resting"] == [[str(phrases.key("a suitcase"))], [str(phrases.key(i)) for i in ("a suitcase", "a train")]]
+
+
+def test_a_rewritten_prompt_gives_its_pieces_in_the_same_run(reader):
+    text = "A paper boat drifts past a rusty pier."
+    run = run_for(reader, text, learned={"ideas": {"own": [["scene", "a train"]], "typed": own_ideas.digest("A boat.")}})
+    seen = {k for s in range(8) if not run.values.update(sampling_manifest={"seed": s}) for k in associations.add(run)}
+    assert phrases.key("a paper boat") in seen and bytes(run.captures["prompt_text"].tolist()).decode() == text
+    run = run_for(reader, text, learned={"ideas": {"typed": own_ideas.digest(text)}})
+    associations.add(run)
+    assert "prompt_text" not in run.captures
+    associations.memory(*reader)._forget()

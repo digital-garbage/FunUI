@@ -64,6 +64,22 @@ def measure(q, k, text, video, words, saved):
     saved["scores_k1"] = torch.nn.functional.pad(scores, (0, 64-len(valid)))
 
 
+def looked_at(q, k, text, video, shape, ideas, saved):
+    """Record how strongly each of 4 x 4 regions of the video looks at each added idea. Changes nothing. ideas: [(first, last + 1)] of their rows."""
+    a, b = video
+    frames, h, w = shape
+    h, w = h//2, w//2
+    ideas = [(text[0]+i, text[0]+j) for i, j in ideas[:16]]
+    if not ideas or min(h, w) < 4 or b-a != frames*h*w or ideas[-1][1] > text[1]:
+        return
+    mean = q[0, :, a:b].reshape(q.size(1), frames, h, w, -1).mean(1, dtype=torch.float32)
+    cells = torch.stack([mean[:, y*h//4:(y+1)*h//4, x*w//4:(x+1)*w//4].mean((1, 2)) for y in range(4) for x in range(4)], 1) / q.size(-1)**.5
+    seen = torch.stack([(cells @ k[0, :, i:j].float().transpose(-1, -2)).amax(-1).mean(0) for i, j in ideas])
+    out = seen.new_zeros(16, 16)
+    out[:len(ideas)] = seen
+    saved["ideas_at_v1"] = out.half()
+
+
 def reinforce(q, k, text, video, tokens):
     """Raise the marked words' keys. Returns the keys and how many head-token pairs changed."""
     start, end = text

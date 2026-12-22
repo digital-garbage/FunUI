@@ -115,3 +115,16 @@ def test_marked_words_reach_next_plan_after_reload_and_rerating(tmp_path, monkey
     assert [idx for key, idx in spans if key in targets] == [[1]]
     assert save("missing", {"clear": True}) == {"words": 0, "region": False}
     assert "correction" not in plan()
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+def test_where_the_video_looks_at_an_idea_is_recorded(dtype):
+    q, k = torch.zeros(2, 1, 2, 38, 8, dtype=dtype)
+    k[:, :, 4, 0] = 1.                                       # the second idea
+    q[:, :, 6 + 5, 0] = q[:, :, 6 + 16 + 5, 0] = 2.          # one place in both frames
+    saved = {}
+    correction.looked_at(q, k, (0, 6), (6, 38), (2, 8, 8), [(2, 4), (4, 6)], saved)
+    seen = saved["ideas_at_v1"]
+    assert seen.shape == (16, 16) and seen[1].argmax() == 5 and int((seen != 0).sum()) == 1
+    correction.looked_at(q, k, (0, 6), (6, 38), (2, 8, 8), [(2, 9)], untouched := {})
+    assert not untouched

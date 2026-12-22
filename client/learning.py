@@ -187,6 +187,9 @@ def finish(job_id: str, pending: Optional[dict], job: dict) -> None:
                     rows[name] = decode_array(entry)
                 except (KeyError, ValueError, TypeError) as exc:
                     log.warning("capture %s of %s unreadable: %s", name, module_id, exc)
+            finished = getattr(client_part(module_id), "finished", None)
+            if finished is not None:                        # a module may sort out what came back, such as text that belongs to no rating
+                rows = finished(taste.Handle(key), rows)
             required = getattr(client_part(module_id), "REQUIRED_CAPTURE", None)
             if required and required not in rows:
                 continue

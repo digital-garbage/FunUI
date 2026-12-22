@@ -5,6 +5,7 @@ glasses", "looks shy"). Sounds come
 from the soundscape. A clause that fits none of these is kept as it is. Names and spoken lines stay out. The words are kept in a text file in the Taste key's folder; an exported key holds
 ratings only.
 """
+import hashlib
 import json
 import logging
 import re
@@ -13,7 +14,6 @@ from . import phrases
 
 log = logging.getLogger(__name__)
 
-LIMIT = 1000                     # pieces kept, the latest prompts first
 LONGEST = 8                      # words in one piece
 SAID = 48                        # pieces of a clip's own prompt noted beside its rating
 
@@ -49,7 +49,8 @@ DOING = re.compile(r"(?:(?P<before>[^\W\d_]+)\s+)?\b(?P<act>(?!(?:during|evening
 HELD = re.compile(r"^(?:in|with|on|of|at|from)\s+(?:\w+\s+){1,4}?(?=(?:\w+ly\s+)?[a-z]+[^su\W]s\b)", re.I)       # "the woman | in the red dress | opens"
 SPLIT_TRAITS = re.compile(r"\b(an?|the|his|her|their|with|in)\s+((?:slow|soft|warm|cold|cool|dark|bright|deep|long|low|wide|big|small|old|new|hot|loud|wild|thin|thick|tight|loose|rough|smooth|heavy|round|sharp|white|black|red|blue|green|[a-z-]+(?:y|ful|ous|ive|less|ent|ant|ish|ed|ing|al|ic)))\b,\s+(?!(?:an?|the|his|her|their|and|then|while|he|she|they|it|with|in|on)\b|[a-z]+(?:[^su\W]s|ing|ly)\b)(?=[a-z-]+\s+[a-z])", re.I)
 EMPTY = {"says", "speaks", "cuts", "shows", "becomes", "his", "its", "this", "always", "perhaps", "sometimes"}
-VAGUE = set("moment while second minute bit lot few way time side part kind sort piece number look sense feeling view image video clip scene mood tone atmosphere style blur sad".split())
+VAGUE = set("moment while second minute bit lot few way time side part kind sort piece number look sense feeling view image video clip scene blur sad".split())
+BARE = {"mood", "tone", "atmosphere", "style"}                            # an idea only with a word that says which
 YOUNG = re.compile(r"\b(?:child(?:ren|hood)?|kids?|boys?|girls?|bab(?:y|ies)|toddlers?|infants?|teen\w*|minors?|school(?:boy|girl)s?|(?:grand)?(?:son|daughter)s?|(?:[1-9]|1[0-7])[- ]years?[- ]old|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen)[- ]years?[- ]old|(?:about|of) (?:\w+ )?(?:five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen) years)\b", re.I)
 
 
@@ -158,7 +159,7 @@ def _things(text, starts):
         at = max(end, at + 1)
         while got and (got[-1] in LINK or len(got) > 1 and got[-1] in ("early", "late", "alone")):
             got.pop()
-        if not got or TRAIT.fullmatch(got[-1]) or {got[0], got[-1]} & VAGUE or not all(re.fullmatch(r"[^\W\d_][^\W\d_'-]*(?:-[^\W\d_]+)*", w) for w in got):
+        if not got or TRAIT.fullmatch(got[-1]) or {got[0], got[-1]} & VAGUE or got[0] in BARE or not all(re.fullmatch(r"[^\W\d_][^\W\d_'-]*(?:-[^\W\d_]+)*", w) for w in got):
             continue
         if article in ("a", "an"):
             out.append(("an " if got[0][0] in "aeiou" else "a ") + " ".join(got))
@@ -252,6 +253,26 @@ def cut(prompt):
     return [(kind, phrase) for phrase, kind in found.items()]
 
 
+def missing(rows, targets, prompt, said):
+    """The pieces of this prompt that hold a word the ratings of it marked as missing: [[kind, phrase]]. targets: the marked words still not settled, as numbers."""
+    marked = {k for r in rows for k in (r.get("marks") or {}).get("words", [])}
+    out = []
+    for word in dict.fromkeys(re.findall(r"[^\W\d_]+", QUOTED.sub(" ", prompt or ""))):
+        number = int.from_bytes(hashlib.blake2b(word.casefold().encode(), digest_size=7).digest(), "big")
+        if number not in marked or number not in targets:
+            continue
+        held = [[k, p] for k, p in said if word.casefold() in re.findall(r"[^\W\d_]+", p.casefold())]
+        if held:
+            out.append(min(held, key=lambda x: len(x[1])))
+        elif len(word) > 3 and word.islower() and not about_children(word):
+            out.append(["scene", word])
+    return [x for i, x in enumerate(out) if x not in out[:i]]
+
+
+def digest(text):
+    return hashlib.blake2b(text.encode("utf-8"), digest_size=8).hexdigest()
+
+
 def _file(taste):
     from client import taste as store
     return store._dir(taste.key) / "attention_steering.phrases.json"
@@ -277,11 +298,11 @@ def learn(taste, prompt):
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.with_name("attention_steering.words.json").unlink(missing_ok=True)          # cut by older rules, some of them half phrases
-            tmp.write_text(json.dumps((others + [list(x) for x in own])[-LIMIT:], ensure_ascii=False), encoding="utf-8")
+            tmp.write_text(json.dumps(others + [list(x) for x in own], ensure_ascii=False), encoding="utf-8")
             tmp.replace(path)
         except OSError as exc:                                                 # the run is worth more than its pieces
             log.warning("could not keep the phrases of this prompt: %s", exc)
-    return others[-LIMIT:], own
+    return others, own
 
 
 def numbers(pieces):

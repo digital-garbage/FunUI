@@ -176,6 +176,7 @@ def sample(run):
                         # One fixed place keeps the measurements of different clips comparable.
                         if text and values.get("own_prompt", True):
                             correction.measure(original, k, text, spans["video"], words, observed_correction)
+                            correction.looked_at(original, k, text, spans["video"], layout.signature[1:4], values.get("idea_rows") or [], observed_correction)
                         # The direction belongs to this block's own values, so it is applied only here.
                         v = correction.suppress(v, spans["video"], layout.signature[1:4], plan, observed_correction)
                 if gain:

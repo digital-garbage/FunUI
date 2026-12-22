@@ -54,9 +54,17 @@ footsteps on wood, footsteps on gravel, a creaking door, a slamming door, a tick
 quiet breathing, heavy breathing, a deep sigh, soft laughter, loud laughter, quiet sobbing, a whisper, a heartbeat, voices of a crowd, applause, cheering, soft piano music, slow jazz, a guitar, a violin, electronic music, drums, an orchestra, a soft melody, silence
 """)
 
-KINDS = ("scene", "action", "camera", "look", "sound")
-LEAD = {"scene": "A photo of", "action": "The subject", "camera": "In this shot", "look": "The subject", "sound": "The sound of"}      # read with the phrase, then left out
-ALL = tuple((kind, phrase) for kind, phrases in zip(KINDS, (SCENE, ACTION, CAMERA, LOOK, SOUND)) for phrase in dict.fromkeys(phrases))
+STYLE = _list("""
+soft warm light, cold blue light, harsh light, golden evening light, dim light, bright daylight, neon light, high contrast, deep shadows, soft shadows
+muted colors, bright saturated colors, pastel colors, black and white, warm tones, natural colors, film grain, motion blur, sharp details, natural skin texture, realistic, photorealistic
+a tense mood, a dreamy mood, a cozy atmosphere, a gloomy atmosphere, a romantic mood, a playful mood, a quiet and sad mood, an epic look, a cinematic look, a documentary style, a film noir style, an anime style, a vintage look, a watercolor style, slow pacing, energetic pacing
+""")
+
+KINDS = ("scene", "action", "camera", "look", "sound", "style")
+LEAD = {"scene": "A photo of", "action": "The subject", "camera": "In this shot", "look": "The subject", "sound": "The sound of", "style": "The video has"}      # read with the phrase, then left out
+ALL = tuple((kind, phrase) for kind, phrases in zip(KINDS, (SCENE, ACTION, CAMERA, LOOK, SOUND, STYLE)) for phrase in dict.fromkeys(phrases))
+PLAIN = "In the video:"                                                  # read before a phrase when its kind is the question
+
 
 def key(phrase):
     """A stable number for a phrase, kept beside a rated clip instead of the words."""

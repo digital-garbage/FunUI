@@ -69,11 +69,10 @@ def test_pieces_reach_later_prompts_only(store):
     assert ["scene", "a wooden box"] in others
 
 
-def test_a_frozen_key_learns_no_pieces_and_the_list_stays_short(store, monkeypatch):
-    monkeypatch.setattr(own_ideas, "LIMIT", 5)
+def test_nothing_is_dropped_and_a_frozen_key_learns_no_pieces(store):
     for word in "box lamp chair clock vase kite".split():
         own_ideas.learn(store, f"There is a small {word}.")
-    assert [p for _, p in own_ideas.read(store)] == [f"a small {w}" for w in "lamp chair clock vase kite".split()]
+    assert [p for _, p in own_ideas.read(store)] == [f"a small {w}" for w in "box lamp chair clock vase kite".split()]
     taste.set_frozen("key", True)
     own_ideas.learn(store, "There is a green door.")
     assert "a green door" not in [p for _, p in own_ideas.read(store)]
@@ -104,7 +103,7 @@ def test_the_words_stay_out_of_an_exported_key_and_go_when_it_is_cleared(store, 
 def test_a_rating_also_counts_for_what_the_prompt_said(store):
     run = SimpleNamespace(taste=store, prompt="There is a small box.", cond=None, note=lambda _: None)
     plan, capture = client.prepare(run)
-    assert capture["said_v1"].shape == (own_ideas.SAID,) and plan["ideas"] == {"own": [["scene", "a small box"]]}      # from the first run on
+    assert capture["said_v1"].shape == (own_ideas.SAID,) and plan["ideas"]["own"] == [["scene", "a small box"]]      # from the first run on
     taste.capture("key", "attention_steering", {"focus": [.01, .01], **capture}, prompt_id="one")
     taste.rate("one", "disliked")
     run.prompt = "A dog runs on a beach."
@@ -113,3 +112,31 @@ def test_a_rating_also_counts_for_what_the_prompt_said(store):
     total, weight = plan["ideas"]["votes"][str(phrases.key("a small box"))]
     assert total == -weight < 0
     json.dumps(plan["ideas"])
+
+
+def test_missing_words_find_their_piece():
+    from client import taste
+    prompt = 'A woman opens the window. A lamp glows softly. She says "a kite".'
+    rows = [{"marks": taste._marks({"adherence": "missing"}, {"words": "window, softly, kite"})}]
+    targets = rows[0]["marks"]["words"]
+    said = own_ideas.cut(prompt)
+    got = own_ideas.missing(rows, targets, prompt, said)
+    assert ["action", "opens the window"] in got or ["scene", "the window"] in got
+    assert not any("kite" in p for _, p in got) and not own_ideas.missing(rows, [], prompt, said) and not own_ideas.missing([], targets, prompt, said)
+    child = "A child waits."
+    rows = [{"marks": taste._marks({"adherence": "missing"}, {"words": "child"})}]
+    assert own_ideas.missing(rows, rows[0]["marks"]["words"], child, own_ideas.cut(child)) == []
+
+
+def test_a_rewritten_prompt_fills_the_list_and_leaves_no_text(tmp_path, monkeypatch):
+    from client import learning, taste
+    from engine.modules.attention_steering import ID
+    monkeypatch.setattr(taste, "ROOT", tmp_path)
+    text = "A paper boat drifts past a rusty pier."
+    captures = {ID: {"focus": learning.pack_array(np.zeros(2, np.float32)), "prompt_text": learning.pack_array(np.frombuffer(text.encode(), np.uint8))}}
+    learning.finish("job", {"key": "k", "kinds": {ID: (ID, {"said_v1": own_ideas.numbers([])}, {})}, "prompt": "A boat."}, {"captures": captures})
+    pieces = own_ideas.read(taste.Handle("k"))
+    assert ["scene", "a paper boat"] in pieces
+    taste.rate("job", "liked")
+    row = taste.load("k", ID)["rows"][0]["rows"]
+    assert "prompt_text" not in row and phrases.key("a paper boat") in row["said_v1"]
