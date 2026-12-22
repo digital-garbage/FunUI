@@ -63,6 +63,16 @@ test("the page reloads itself once when the app or the backend comes back as a n
   assert.equal(reloads, 1, "the backend came back as a new run: one reload, edits saved first");
   assert.equal(saved, 1);
 });
+test("a backend connected for the first time, or another one, leaves the page as it is", async () => {
+  const { watchRestarts } = await import("./maintenance.js");
+  let h = { ok: true, boot: "a", backend: "", where: "" }, reloads = 0;
+  const w = watchRestarts({ api: { health: async () => h }, flush: async () => {}, reload: () => { reloads += 1; }, timers: { set: () => 0 } });
+  await tick();
+  for (const [backend, where] of [["x", "http://127.0.0.1:1"], ["", ""], ["x", "http://127.0.0.1:1"], ["y", "http://127.0.0.1:2"]]) { h = { ...h, backend, where }; await w.look(); }
+  assert.equal(reloads, 0);
+  h = { ...h, backend: "z" }; await w.look();
+  assert.equal(reloads, 1, "the same backend started again");
+});
 test("a new run of the app itself reloads the page, and a failed save does not", async () => {
   const { watchRestarts } = await import("./maintenance.js");
   let h = { ok: true, boot: "a", backend: "" }, reloads = 0, ok = false;

@@ -12,6 +12,7 @@ What is new in each version, in plain words. Newest first.
 - Settings ▸ Models & Pipeline has one page per kind of module (Sampling, Guidance and so on), and the search finds a single setting by its name and opens its page.
 - Every module has one on/off switch. Its settings stay readable, greyed out, while it is off, and they are ordered from the main choice to the details.
 - The triangle on **Render** offers to save only the sound of the timeline, as one audio file.
+- The page no longer reloads when a backend is connected for the first time, or when another one is connected.
 - The media bin has an **Exports** tab: finished renders, sounds and clips saved from the timeline stay there until you delete them.
 - A right-click on a file in the media bin has one **Use as** menu: reference, first frame, last frame or aspect ratio source, for the selected scene or for all scenes, new ones included. A second click takes it back.
 - Select mode in the media bin has **Select all** and **Deselect all**, and picks files by pulling a rectangle over them.

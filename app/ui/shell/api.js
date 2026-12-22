@@ -84,6 +84,7 @@ export const api = {
   pipeline: () => call("GET", "/api/pipeline"),
   editPipeline: (body) => call("POST", "/api/pipeline", body),
   modules: (traits, fresh) => call("GET", `/api/modules${traits != null || fresh ? `?${[traits != null ? `traits=${encodeURIComponent(traits)}` : "", fresh ? "fresh=1" : ""].filter(Boolean).join("&")}` : ""}`),
+  moduleNames: () => call("GET", "/api/modules?names=1").then((m) => m.modules || []),       // the app's own answer: no backend is asked
   releaseModule: (id) => call("POST", "/api/control/release", { id }),
   // Which add-ons the connected backend has is asked once per connection and remembered (an add-on that is not there stays "Not installed"
   // without asking again); an install or a switch answers with the new list, which replaces it. While one is installing it is asked afresh.

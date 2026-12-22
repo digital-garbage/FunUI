@@ -22,7 +22,7 @@ export default {
   mount: "menubar.right",
   needs: ["project", "api"],
   setup({ host, app }) {
-    let state = { phase: "searching" }, was = null, load = null, pop = null, reading = false;
+    let state = { phase: "searching" }, was = null, load = null, pop = null, reading = false, due = false;
     const body = c.region.stack({ gap: "sm" });
     const tone = () => state.phase === "none" ? "danger" : state.phase !== "connected" || app.project.unsaved ? "warn" : "good";
     let mark = null, shown = "";
@@ -47,9 +47,12 @@ export default {
       try { state = await app.api.backend(); } catch { state = { phase: "none" }; }
       const now = state.phase === "connected" ? state.where : null;
       if (was && !now) c.toast.warn({ text: "The backend is gone. Projects and media still work; generating waits for a backend (Settings ▸ Backend)." });
-      if (now && !was && app.pipeline && app.pipeline.recheck) app.pipeline.recheck().catch(() => {});          // the pipeline's "No backend is connected" is out of date now
       const moved = now !== was;
       was = now;
+      if (moved && app.api.forgetKept) app.api.forgetKept();
+      if (moved) due = Boolean(now);
+      const busy = app.pipeline && ((app.pipeline.saving && app.pipeline.saving()) || (app.pipeline.loading && app.pipeline.loading()));       // asked at the next look then
+      if (due && !busy && app.pipeline && app.pipeline.recheck) { due = false; app.pipeline.recheck().catch(() => {}); }          // "No backend is connected", or what the last backend had, is out of date now
       if (moved && app.say) app.say("backend");           // came, went, or is another one: what depends on it looks again
       draw();
     };

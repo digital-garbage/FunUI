@@ -65,20 +65,21 @@ watchRestarts({ api, flush: async () => { await project.flush(); if (project.uns
       app.maintenance.restart().catch((err) => c.toast.warn({ text: err.message }));
     }
   } });
-const readModules = (m) => (Array.isArray(m.modules) ? new Set([...m.modules, ...(m.incompatible || [])].map((x) => x.id)) : null);
-let installed = await Promise.race([api.modules(), new Promise((_, no) => setTimeout(() => no(new Error("slow")), 4000))])      // a stalled server must not leave the page blank
+const readModules = (ids) => (ids.length ? new Set(ids) : null);
+let recheck = () => {};
+let installed = await Promise.race([api.moduleNames(), new Promise((_, no) => setTimeout(() => no(new Error("slow")), 4000))])      // a stalled server must not leave the page blank
   .then(readModules).catch(() => null);
-if (!installed) {            // until the server answers nothing is hidden by the failed fetch; once it does, what it does not have is hidden
-  const again = setInterval(() => { api.modules().then(readModules).then((got) => { if (got) {
-    installed = got; clearInterval(again); say("modules");
-    // The pages built while nothing was known keep what they showed, so a page that has only just opened starts again once, with the gates applied.
-    if (performance.now() < 60000) project.flush().then(() => { if (!project.unsaved) location.reload(); }).catch(() => {});
+if (!installed) {            // until the server answers nothing is hidden by the failed fetch; once it does, what it does not have goes
+  const again = setInterval(() => { api.moduleNames().then(readModules).then((got) => { if (got) {
+    installed = got; clearInterval(again); recheck(); say("modules");
   } }).catch(() => {}); }, 3000);
 }
 app.hasModule = (id) => !installed || installed.has(id);
 const settings = createSettings({ menubar: hostFor("menubar.menus") });
 app.openSettings = (id) => settings.open(id);
 const result = await loadFeatures(paths, { app, onProgress: loading.progress }).finally(loading.done);
+recheck = result.recheck;
+recheck();                    // the list may have come while the features were loading
 settings.addButton();
 app.project.start().catch((err) => console.warn("could not open a project:", err.message));
 app.dom.onWindow("pagehide", () => project.leave());

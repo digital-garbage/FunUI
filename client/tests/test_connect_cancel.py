@@ -150,3 +150,31 @@ def test_disconnecting_from_a_backend_on_this_computer_stays(tmp_path, monkeypat
         backend.session = s
         backend.disconnect()
         assert backend.session is None and backend.stopped is stays
+
+
+def test_the_page_gets_its_module_names_without_a_backend_that_hangs_and_health_names_the_address(tmp_path, monkeypatch):
+    backend, app = make(tmp_path, monkeypatch, lambda *a, **k: None)
+    asked = []
+
+    class Conn:
+        def capabilities(self, timeout=None):
+            asked.append(timeout)
+            raise OSError("no answer")
+
+        def health(self):
+            return {"boot": "b1"}
+
+    session = Session()
+    session.conn = Conn()
+
+    async def go():
+        async with TestClient(TestServer(app)) as tc:
+            async def get(path):
+                return await (await tc.get("/fun/api/" + path)).json()
+            alone, none = (await get("modules?names=1"))["modules"], await get("health")
+            backend.session, backend.where = session, "http://127.0.0.1:5"
+            names = (await get("modules?names=1"))["modules"]
+            assert asked == [] and names == alone and "render" in names
+            assert (none["where"], (await get("health"))["where"]) == ("", "http://127.0.0.1:5")
+            assert [m["id"] for m in (await get("modules"))["modules"]] == names
+    asyncio.run(go())

@@ -11,6 +11,7 @@ export function createSettings({ menubar }) {
   const host = { childNodes: [], add: (section) => { sections.push(section); sections.sort((a, b) => GROUPS.indexOf(a.group || "") - GROUPS.indexOf(b.group || "")); } };
   offer("settings", host);
   let current = null;
+  const offered = () => sections.filter((s) => !s.when || s.when());       // `when`: whether the section's module is here, asked each time the window opens
 
   function open(id) {
     if (current) { current.show(id); return current; }
@@ -44,7 +45,7 @@ export function createSettings({ menubar }) {
     function show(pick) {
       // The Modules and Engine pages are folded into Models & Pipeline; links that still name them land there.
       const want = pick === "modules" || pick === "engine" ? "models" : pick;
-      spec = sections.find((x) => x.id === want) || sections[0];
+      spec = offered().find((x) => x.id === want) || offered()[0];
       if (!spec) return;
       const mine = spec;
       drop(trail);
@@ -55,10 +56,10 @@ export function createSettings({ menubar }) {
     }
 
     const nav = composer.filterList.md({
-      items: sections.map((s) => ({ id: s.id, label: s.title, icon: s.icon, keywords: s.keywords, tone: s.tone || "neutral", group: s.group || "" })),
+      items: offered().map((s) => ({ id: s.id, label: s.title, icon: s.icon, keywords: s.keywords, tone: s.tone || "neutral", group: s.group || "" })),
       value: id, placeholder: "Search settings", clearable: true,
       // Entries inside a section (a module, say) are found too; picking one opens that section and then the entry itself.
-      extra: (q) => sections.flatMap((x) => (x.search ? x.search(q) : []).map((hit) => ({ id: `${x.id}\0${hit.id}`, label: hit.label, hint: [x.title, hit.hint].filter(Boolean).join(" · "), icon: x.icon, tone: x.tone || "neutral", deep: true }))),
+      extra: (q) => offered().flatMap((x) => (x.search ? x.search(q) : []).map((hit) => ({ id: `${x.id}\0${hit.id}`, label: hit.label, hint: [x.title, hit.hint].filter(Boolean).join(" · "), icon: x.icon, tone: x.tone || "neutral", deep: true }))),
       onChange: (pick) => {
         const [section, entry] = String(pick).split("\0");
         show(section);
@@ -83,5 +84,5 @@ export function createSettings({ menubar }) {
 
   // Added once the other menus are in, so it sits last as in v4.
   const addButton = () => menubar.append(composer.button.menu({ label: "Settings", onClick: () => open() }).node);
-  return { open, addButton, sections: () => [...sections] };
+  return { open, addButton, sections: offered };
 }

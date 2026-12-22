@@ -366,12 +366,16 @@ def session_json(backend, path):
     return backend.session.conn._json("GET", path)
 
 
+def _own_caps() -> dict:
+    from . import catalog
+    return {"families": dict(catalog.family_decls()), "modules": sorted(catalog.module_decls()), "models": []}
+
+
 def _editor_caps(backend: Backend, fresh: bool = False) -> dict:
     """What the editor works from: the client's own declarations (models, features, their settings and defaults), with the connected backend's
     answer laid over them (the files it holds, what it can run, hardware). `live` says whether the backend answered. The editor never
     waits for a backend to edit a plain setting; only what depends on its files or add-ons reads them from `models` and the rest of its answer."""
-    from . import catalog
-    mine = {"families": dict(catalog.family_decls()), "modules": sorted(catalog.module_decls()), "models": []}
+    mine = _own_caps()
     got = _caps(backend, fresh)
     if not got:
         return {**mine, "live": False}
@@ -877,7 +881,8 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
 
     @table.get(P + "/api/health")
     async def _health(_req):
-        """Names this app's run and the connected backend's run: an open page that sees either change reloads itself."""
+        """Names this app's run and the connected backend's run: an open page that sees either start again reloads itself.
+        `where` is the backend's address, so another backend is told apart from the same one started again."""
         session = backend.session
         theirs, maintenance, addon_restart = "", None, False
         if session is not None and session.conn is not None:
@@ -888,7 +893,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
                 addon_restart = bool(said.get("addon_restart"))
             except Exception:  # noqa: BLE001  restarting or busy: no name now
                 theirs = ""
-        return web.json_response({"ok": True, "boot": BOOT, "backend": theirs, "maintenance": maintenance,
+        return web.json_response({"ok": True, "boot": BOOT, "backend": theirs, "where": backend.where if theirs else "", "maintenance": maintenance,
                                   "addon_restart": addon_restart})
 
     @table.get(P + "/api/backend")
@@ -989,7 +994,11 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
     @table.get(P + "/api/modules")
     async def _modules(_req):
         """Which feature modules this app has: the ones the connected backend offers (under the names the screens know them by)
-        and the preview tools this client serves itself. A screen whose module is absent stays hidden."""
+        and the preview tools this client serves itself. A screen whose module is absent stays hidden.
+        ?names=1 answers only {"modules": [ids]}, from this app alone: the page needs them to start and never waits for a backend."""
+        if _req.query.get("names") == "1":
+            known = await off(lambda: stations.ui_manifest(_own_caps(), local=LOCAL_SCREENS))
+            return web.json_response({"modules": [m["id"] for m in known["modules"]]})
         caps = await asyncio.get_running_loop().run_in_executor(probes, lambda: _editor_caps(backend, fresh=_req.query.get("fresh") == "1"))
         return web.json_response(stations.ui_manifest(caps, local=LOCAL_SCREENS))
 
