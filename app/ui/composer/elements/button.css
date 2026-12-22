@@ -85,12 +85,23 @@
   position: relative; z-index: 1;              /* its border wins over its neighbours' */
 }
 
+/* the triangle on a button that can do its thing in more ways: the button's own end, set off by a thin line */
+.cx-btn-has-more { padding-inline-end: 0; }
+.cx-btn-more {
+  align-self: stretch; display: inline-flex; align-items: center; padding-inline: var(--sp-3);
+  border-inline-start: var(--bw) solid color-mix(in srgb, currentColor 30%, transparent);
+  border-start-end-radius: inherit; border-end-end-radius: inherit;
+}
+.cx-btn:not(:disabled) > .cx-btn-more:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
+
 .cx-btn-spin {
   width: var(--ctl-icon-xs); height: var(--ctl-icon-xs); border-radius: var(--r-pill);
   border: var(--bw-2) solid color-mix(in srgb, currentColor 30%, transparent);
   border-top-color: currentColor;
   animation: cx-spin 800ms linear infinite;
 }
+.cx-btn.cx-turning { opacity: 1; color: var(--accent-text); }
+.cx-turning .cx-btn-icon { animation: cx-spin 1400ms linear infinite; }
 @keyframes cx-spin { to { transform: rotate(360deg); } }
 /* Render: the teal one, as v4 had it -- the output side of Generate. */
 .cx-btn-render {

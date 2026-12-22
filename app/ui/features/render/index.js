@@ -32,15 +32,15 @@ export default {
         const { media } = await call("POST", `${RENDER}/import-clip`, { clip: state.media });
         if (app.say) app.say("media");                   // the bin shows it now
         (state.warnings || []).forEach(tell);
-        c.toast.good({ text: `Rendered: saved to the media bin as ${media.name}.` });
+        c.toast.good({ text: `Rendered: kept in the media bin under Exports as ${media.name}.` });
       } catch (err) { tell(err.message); } finally { busy = false; draw(); }
     }
     function draw() {
       const off = busy || !p.project;
-      node = c.button.sm({ icon: busy ? undefined : "clapper", label: busy ? status : "Render", minChars: 14, tone: "render", title: "Join the generated clips into one video and save it in the media bin", busy, disabled: off, onClick: () => render() }).node;
-      const more = c.button.sm({ label: "▾", title: "Choose what to render: the video, or only its sound", tone: "ghost", disabled: off, onClick: () => c.menu.dropdown({ anchor: more, items: [
-        { id: "video", label: "Video with sound", hint: "MP4" }, { id: "sound", label: "Sound only", hint: "M4A" }], onPick: (id) => render(id === "sound") }) }).node;
-      put(node, more);
+      // The label stays while it works, so the button never changes its width; what it is at is in the hint.
+      node = c.button.sm({ icon: busy ? undefined : "clapper", label: "Render", tone: "render", title: busy ? status : "Join the generated clips into one video and keep it in the media bin, under Exports", busy, disabled: off, onClick: () => render(),
+        menu: { title: "Choose what to render: the video, or only its sound", items: [{ id: "video", label: "Video with sound", hint: "MP4" }, { id: "sound", label: "Sound only", hint: "M4A" }], onPick: (id) => render(id === "sound") } }).node;
+      put(node);
     }
     app.editorSettings.push(() => c.region.stack({ gap: "md", children: [
       c.label.section({ text: "Render" }),

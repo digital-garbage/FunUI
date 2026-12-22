@@ -423,5 +423,6 @@ export const VARIANTS = {
     { label: "Primary", tone: "primary" },
     { label: "Danger", tone: "danger" },
     { label: "Ghost", tone: "ghost" },
+    { label: "Render", tone: "render", menu: { title: "Choose what to render", items: [{ id: "video", label: "Video with sound" }, { id: "sound", label: "Sound only" }] } },
   ],
 };

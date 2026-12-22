@@ -4,7 +4,7 @@
 // inputs and gave buttons none, so keyboard users lost their place the moment
 // they tabbed onto one.
 
-import { define } from "../internals/register.js";
+import { define, lookup } from "../internals/register.js";
 import { el } from "../internals/el.js";
 import { glyphNode } from "../internals/icons.js";
 import { setText } from "../internals/text.js";
@@ -12,7 +12,7 @@ import { roving } from "../internals/focus.js";
 
 const TONES = new Set(["neutral", "primary", "good", "danger", "ghost", "plain", "render"]);
 
-function base(size, { label, onClick, tone = "neutral", icon, disabled = false, busy = false, type = "button", title, pressed, expanded, minChars } = {}) {
+function base(size, { label, onClick, tone = "neutral", icon, disabled = false, busy = false, type = "button", title, pressed, expanded, minChars, menu } = {}) {
   if (!TONES.has(tone)) throw new RangeError(`Unknown button tone "${tone}". Known: ${[...TONES].join(", ")}.`);
 
   const node = el("button", {
@@ -32,9 +32,28 @@ function base(size, { label, onClick, tone = "neutral", icon, disabled = false, 
 
   if (glyph) node.appendChild(glyph);
   node.appendChild(text);
-  if (busy) node.appendChild(spinner);
+  // A button whose own icon is the turning arrows turns that; any other gets a small ring after its label.
+  const wait = (on) => { if (icon === "refresh") node.classList.toggle("cx-turning", on); else if (on) text.after(spinner); else spinner.remove(); };
+  if (busy) wait(true);
 
   if (onClick) node.addEventListener("click", onClick);
+
+  // `menu` = { title, items, onPick }: other ways to do the same thing, behind a small triangle on the button itself (and a right-click).
+  if (menu) {
+    let open = null;
+    const toggle = (e) => {
+      e.preventDefault();
+      e.stopPropagation();                              // the triangle does not press the button it sits on
+      if (open) return open.close("toggle");
+      if (node.disabled) return;
+      open = lookup("menu", "dropdown")({ anchor: node, items: menu.items, onPick: menu.onPick, onClose: () => { open = null; } });
+    };
+    const more = el("span", { cls: "cx-btn-more", text: "▾", attrs: { title: menu.title, "aria-hidden": "true" } });
+    more.addEventListener("click", toggle);
+    node.addEventListener("contextmenu", toggle);
+    node.classList.add("cx-btn-has-more");
+    node.appendChild(more);
+  }
 
   // Busy and disabled are two independent reasons a button is not clickable, so
   // both are tracked. Deriving the attribute from the constructor's `disabled`
@@ -56,8 +75,8 @@ function base(size, { label, onClick, tone = "neutral", icon, disabled = false, 
     setBusy(value) {
       isBusy = Boolean(value);
       sync();
-      if (isBusy) { node.setAttribute("aria-busy", "true"); node.appendChild(spinner); }
-      else { node.removeAttribute("aria-busy"); spinner.remove(); }
+      if (isBusy) node.setAttribute("aria-busy", "true"); else node.removeAttribute("aria-busy");
+      wait(isBusy);
     },
     setDisabled(value) { isDisabled = Boolean(value); sync(); },
     setPressed(value) {

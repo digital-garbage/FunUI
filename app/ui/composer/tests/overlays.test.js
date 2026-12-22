@@ -790,3 +790,22 @@ test("a modal closed by a click outside stops and lets go of the video in it", (
   assert.equal(loaded, 1);
   assert.equal(document.querySelectorAll(".cx-modal").length, 0);
 });
+
+test("a triangle on a button opens its menu without pressing the button; a right-click does the same", () => {
+  const pressed = [], picked = [];
+  const b = composer.button.sm({ label: "Render", onClick: () => pressed.push(1), menu: { title: "What to render", items: [{ id: "sound", label: "Sound only" }], onPick: (id) => picked.push(id) } });
+  document.body.append(b.node);
+  b.node.querySelector(".cx-btn-more").click();
+  assert.deepEqual([pressed.length, rowsOf("Sound only").length], [0, 1]);
+  b.node.querySelector(".cx-btn-more").click();
+  assert.equal(rowsOf("Sound only").length, 0, "a second click closes it");
+  b.node.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  rowsOf("Sound only")[0].click();
+  assert.deepEqual([pressed, picked], [[], ["sound"]]);
+  b.node.click();
+  assert.equal(pressed.length, 1);
+  b.setDisabled(true);
+  b.node.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  assert.equal(rowsOf("Sound only").length, 0, "off: no menu either");
+  b.node.remove();
+});

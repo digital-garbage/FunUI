@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { setupDom, teardownDom } from "../../composer/tests/_dom.js";
 
-test("the arrow beside Render saves only the sound, the button itself the video", async () => {
+test("the triangle on Render saves only the sound, the button itself the video", async () => {
   setupDom();
   const real = globalThis.setTimeout, sent = [];
   globalThis.setTimeout = (fn) => real(fn, 0);
@@ -19,7 +19,7 @@ test("the arrow beside Render saves only the sound, the button itself the video"
     feature.setup({ host, app });
     const settle = async (n) => { for (let i = 0; i < 200 && sent.length < n; i += 1) await new Promise((r) => real(r, 5)); await new Promise((r) => real(r, 20)); };
     host.querySelectorAll("button")[0].click(); await settle(2);
-    host.querySelectorAll("button")[1].click(); await new Promise((r) => real(r, 20));
+    host.querySelector(".cx-btn-more").click(); await new Promise((r) => real(r, 20));
     [...document.querySelectorAll('[role="menuitem"]')].find((b) => /Sound only/.test(b.textContent)).click(); await settle(4);
     assert.deepEqual(sent.filter(([to]) => to === "render").map(([, body]) => body.sound_only), [false, true]);
   } finally { globalThis.setTimeout = real; teardownDom(); }
