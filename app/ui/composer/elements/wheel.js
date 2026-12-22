@@ -5,7 +5,11 @@
 // flick toward the wedge you already know the position of, release. The muscle
 // memory is the feature -- the same choice always lives at the same angle.
 //
-// One GEOMETRY object per variant drives the drawn wedges, the label placement,
+// Only the icons sit on the ring, and the middle names the one pointed at: the
+// wheel stays one small size, however many choices it has and however long their
+// names are.
+//
+// One GEOMETRY object per variant drives the drawn wedges, the icon placement,
 // the hub and the hit test, so what you see and what you can hit cannot drift
 // apart.
 
@@ -21,9 +25,9 @@ const MAX = 12;
 
 /** The full circle, opened wherever the pointer is. */
 export const FULL = {
-  size: 240,
-  rIn: 42, rOut: 117, rLabel: 80,
-  hub: { r: 42, x: 0, y: 0 },
+  size: 236,
+  rIn: 48, rOut: 115, rIcon: 84,
+  hub: { r: 48, x: 0, y: 0 },
 };
 
 /**
@@ -35,9 +39,9 @@ export const FULL = {
  * hub so the two never overlap.
  */
 export const HALF = {
-  size: 300,
-  rIn: 84, rOut: 147, rLabel: 115,
-  hub: { r: 40, x: 0, y: 0 },              // x/y filled in per edge, below
+  size: 332,
+  rIn: 98, rOut: 163, rIcon: 132,
+  hub: { r: 48, x: 0, y: 0 },              // x/y filled in per edge, below
 };
 
 // Which half faces inward from each edge, where a panel pinned there sits, and
@@ -130,102 +134,25 @@ export function wedgePath(index, count, geo = {}) {
          `L ${f(x3)} ${f(y3)} A ${rIn} ${rIn} 0 ${largeArc} 0 ${f(x4)} ${f(y4)} Z`;
 }
 
-/**
- * Every shape a label can take: for each number of lines, the narrowest box that
- * holds it, without ever breaking a word. `words` are widths in px. Fewest
- * lines first.
- */
-export function labelShapes(words, { space = 3, line = 12, icon = 0 } = {}) {
-  const shapes = [];
-  for (let lines = 1; lines <= words.length; lines += 1) {
-    const need = (from, left) => {                      // the narrowest width that puts words[from...] on `left` lines
-      let width = 0, best = Infinity;
-      for (let to = from; to < words.length; to += 1) {
-        width += words[to] + (to > from ? space : 0);
-        if (to === words.length - 1) best = Math.min(best, width);
-        else if (left > 1) best = Math.min(best, Math.max(width, need(to + 1, left - 1)));
-      }
-      return best;
-    };
-    const w = need(0, lines);
-    if (!shapes.length || w < shapes[shapes.length - 1].w) shapes.push({ w, h: icon + lines * line, lines });
-  }
-  return shapes;
-}
-
-/** Whether a box centred at `r` in the direction `deg` stays inside its own wedge, `pad` px clear of every edge of it. */
-export function fitsWedge({ w, h }, { deg, r, slice, rIn, rOut, pad = 0 }) {
-  const [cx, cy] = point(0, 0, r, deg);
-  const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => [cx + (sx * w) / 2, cy + (sy * h) / 2]);
-  if (corners.some(([x, y]) => Math.hypot(x, y) > rOut - pad)) return false;
-  const nearest = Math.hypot(Math.max(Math.abs(cx) - w / 2, 0), Math.max(Math.abs(cy) - h / 2, 0));
-  if (nearest < rIn + pad) return false;
-  if (slice > 180) return true;                          // one item: the whole ring is its wedge
-  const [sx, sy] = point(0, 0, 1, deg - slice / 2), [ex, ey] = point(0, 0, 1, deg + slice / 2);
-  return corners.every(([x, y]) => sx * y - sy * x >= pad && x * ey - y * ex >= pad);
-}
-
-/**
- * The smallest wheel on which every label sits inside its own wedge.
- *
- * `labels` holds the shapes of each label (labelShapes). -> { rOut, rLabel,
- * picks } with the chosen shape per item, or null when nothing up to `cap`
- * (what the window has room for) is big enough.
- */
-export function fitWheel(labels, { startDeg, spanDeg, rIn, rOut, cap, pad = 5 }) {
-  const slice = spanDeg / labels.length;
-  const choose = (r, out) => {
-    const picks = [];
-    for (let i = 0; i < labels.length; i += 1) {
-      const deg = startDeg + slice * (i + 0.5);
-      const shape = labels[i].find((s) => fitsWedge(s, { deg, r, slice, rIn, rOut: out, pad }));
-      if (!shape) return null;
-      picks.push(shape);
-    }
-    return picks;
-  };
-  for (let out = Math.min(rOut, cap); out <= cap; out += 3) {
-    const found = [];
-    for (let r = rIn + pad; r < out; r += 3) { const picks = choose(r, out); if (picks) found.push({ r, picks }); }
-    if (found.length) { const mid = found[found.length >> 1]; return { rOut: out, rLabel: mid.r, picks: mid.picks }; }
-  }
-  return null;
-}
-
-/** Widths of the words of each label, and the heights of an icon and a line, read from the page in one go. */
-function measure(node, items) {
-  const row = el("div", { cls: "cx-wheel-measure", attrs: { "aria-hidden": "true" } });
-  const word = (text) => { const span = el("span", { text }); row.append(span); return span; };
-  const spans = items.map((item) => String(item.label).split(/\s+/).filter(Boolean).map(word));
-  const icon = el("span", { cls: "cx-wheel-icon", children: glyphNode("close", "cx-btn-icon") });
-  row.append(icon);
-  node.append(row);
-  const wide = (span) => (span.offsetWidth ? span.offsetWidth + 1 : span.textContent.length * 6);      // no layout (a test page): a guess
-  const read = { words: spans.map((list) => list.map(wide)), line: spans[0]?.[0]?.offsetHeight || 12, icon: (icon.offsetHeight || 18) + 4 };
-  row.remove();
-  return read;
-}
-
-function buildWheel({ items, onPick, onClose, base, room, recentre, cancelOnCentre, cls, hubText }) {
+function buildWheel({ items, onPick, onClose, geo, recentre, cancelOnCentre, cls, hubText }) {
   if (items.length < MIN || items.length > MAX) {
     throw new RangeError(`A picker takes ${MIN}-${MAX} items; got ${items.length}. More than that and nobody can aim.`);
   }
 
-  // Filled in by layout(): the drawn wheel, the labels and the hit test all read this one object.
-  const geo = { ...base };
+  const { size } = geo, slice = geo.spanDeg / items.length;
   const centre = { x: 0, y: 0 };
-  const opened = recentre(base.rOut);                   // where it was asked to open, before it is moved to fit the window
+  const opened = recentre(0);                           // where it was asked to open, before it is moved to fit the window
 
   const node = el("div", { cls, attrs: { role: "menu", "aria-label": "Quick pick" } });
   const layer = claimFor("popover", node);
 
   let active = -1;
 
-  // The wedges are drawn behind the labels, so the highlight is the pickable
+  // The wedges are drawn behind the icons, so the highlight is the pickable
   // region itself rather than a box around some text.
-  const canvas = svg("svg", { class: "cx-wheel-canvas", "aria-hidden": "true" });
-  const shapes = items.map(() => {
-    const path = svg("path", { class: "cx-wheel-wedge" });
+  const canvas = svg("svg", { class: "cx-wheel-canvas", "aria-hidden": "true", viewBox: `0 0 ${size} ${size}`, width: size, height: size });
+  const shapes = items.map((_item, i) => {
+    const path = svg("path", { class: "cx-wheel-wedge", d: wedgePath(i, items.length, geo) });
     canvas.append(path);
     return path;
   });
@@ -234,71 +161,40 @@ function buildWheel({ items, onPick, onClose, base, room, recentre, cancelOnCent
   const wedges = items.map((item, i) => {
     const wedge = el("button", {
       cls: ["cx-wheel-item", "cx-focusable"],
-      attrs: { type: "button", role: "menuitem", "aria-label": item.label },       // no tooltip: it would repeat the label and cover the neighbours
-      children: [
-        item.icon ? glyphNode(item.icon, "cx-wheel-icon") : null,
-        el("span", { cls: "cx-wheel-label", text: item.label }),
-      ].filter(Boolean),
+      attrs: { type: "button", role: "menuitem", "aria-label": item.label },       // no tooltip: the middle says the name, and a tooltip would cover the neighbours
+      children: item.icon ? glyphNode(item.icon, "cx-wheel-icon") : el("span", { cls: "cx-wheel-label", text: item.label }),
     });
+    const [x, y] = point(size / 2, size / 2, geo.rIcon, geo.startDeg + slice * (i + 0.5));
+    Object.assign(wedge.style, { left: `${x}px`, top: `${y}px` });
     wedge.addEventListener("click", () => commit(i));
     node.append(wedge);
     return wedge;
   });
 
-  // A glyph, not a sentence: the hub is small and round, and wrapped text in a
-  // circle reads badly at any size. The label survives as the accessible name.
+  // The middle always says what letting go would do: the name of the choice
+  // pointed at, or the cross with "Cancel".
   const hub = el("div", {
     cls: "cx-wheel-hub",
-    attrs: cancelOnCentre ? { role: "img", "aria-label": hubText, title: hubText } : { "aria-hidden": "true" },
+    attrs: cancelOnCentre ? { role: "img", "aria-label": hubText } : { "aria-hidden": "true" },
     children: cancelOnCentre ? el("span", { cls: "cx-wheel-hub-glyph", children: glyphNode("close", "cx-btn-icon") }) : null,
   });
-  const hubName = el("span", { cls: "cx-wheel-hub-name", attrs: { "aria-hidden": "true" } });
+  const hubName = el("span", { cls: "cx-wheel-hub-name", attrs: { "aria-hidden": "true" }, text: cancelOnCentre ? "Cancel" : "" });
+  Object.assign(hub.style, { width: `${geo.hub.r * 2}px`, height: `${geo.hub.r * 2}px`, left: `${size / 2 + geo.hub.x}px`, top: `${size / 2 + geo.hub.y}px` });
+  Object.assign(node.style, { width: `${size}px`, height: `${size}px` });
   hub.append(hubName);
   if (cancelOnCentre) hub.addEventListener("click", () => commit(-1));      // the cross is a button too, not only a release target
   node.append(hub);
 
-  let sizes = null, compact = false;
-
-  // As big as the labels need, never bigger than the window. In a window too
-  // small for the names the wheel shows the icons, and the middle names the one
-  // that is pointed at.
   function layout() {
-    if (!sizes) sizes = measure(node, items);
-    const cap = Math.max(room(), geo.rIn + 24);
-    const fit = fitWheel(sizes.words.map((words, i) => labelShapes(words, { line: sizes.line, icon: items[i].icon ? sizes.icon : 0 })), { ...geo, rOut: base.rOut, cap });
-    compact = !fit;
-    geo.rOut = fit ? fit.rOut : Math.min(cap, Math.max(base.rOut, Math.round(items.length * 13 * (360 / geo.spanDeg))));
-    geo.rLabel = fit ? fit.rLabel : (geo.rIn + geo.rOut) / 2;
-    geo.size = (geo.rOut + 3) * 2;
-    const { size } = geo, slice = geo.spanDeg / items.length;
-    Object.assign(centre, recentre(geo.rOut + 3));
-    node.classList.toggle("cx-wheel-compact", compact);
-    node.style.width = `${size}px`;
-    node.style.height = `${size}px`;
+    Object.assign(centre, recentre(size / 2));
     node.style.left = `${centre.x - size / 2}px`;
     node.style.top = `${centre.y - size / 2}px`;
-    canvas.setAttribute("viewBox", `0 0 ${size} ${size}`);
-    canvas.setAttribute("width", size);
-    canvas.setAttribute("height", size);
-    shapes.forEach((path, i) => path.setAttribute("d", wedgePath(i, items.length, geo)));
-    // Placed on a circle rather than drawn as a pie slice: a round label that
-    // stays upright is far easier to read than text bent around a wedge.
-    wedges.forEach((wedge, i) => {
-      const [lx, ly] = point(size / 2, size / 2, geo.rLabel, geo.startDeg + slice * (i + 0.5));
-      wedge.style.left = `${lx}px`;
-      wedge.style.top = `${ly}px`;
-      wedge.style.width = fit ? `${Math.ceil(fit.picks[i].w)}px` : "";
-    });
-    hub.style.width = `${geo.hub.r * 2}px`;
-    hub.style.height = `${geo.hub.r * 2}px`;
-    hub.style.left = `${size / 2 + geo.hub.x}px`;
-    hub.style.top = `${size / 2 + geo.hub.y}px`;
   }
 
   function highlight(index) {
     active = index;
-    hubName.textContent = compact && index >= 0 ? items[index].label : "";
-    hub.classList.toggle("cx-named", Boolean(hubName.textContent));
+    hubName.textContent = index >= 0 ? items[index].label : cancelOnCentre ? "Cancel" : "";
+    hub.classList.toggle("cx-named", index >= 0);
     wedges.forEach((w, i) => w.classList.toggle("cx-on", i === index));
     shapes.forEach((sh, i) => sh.classList.toggle("cx-on", i === index));
     hub.classList.toggle("cx-on", index === -1);
@@ -400,8 +296,7 @@ define("wheel", "picker", ({ items = [], onPick, onClose, x, y, cancelOnCentre =
     items, onPick, onClose, cancelOnCentre,
     cls: "cx-wheel",
     hubText: "Release here to cancel",
-    base: { ...FULL, startDeg: -(360 / Math.max(items.length, 1)) / 2, spanDeg: 360 },
-    room: () => Math.min(window.innerWidth, window.innerHeight) / 2 - EDGE_GAP - 3,
+    geo: { ...FULL, startDeg: -(360 / Math.max(items.length, 1)) / 2, spanDeg: 360 },
     recentre: (radius) => ({
       x: within(x ?? Math.round(window.innerWidth / 2), radius, window.innerWidth),
       y: within(y ?? Math.round(window.innerHeight / 2), radius, window.innerHeight),
@@ -424,7 +319,7 @@ define("wheel", "half", ({ items = [], edge = "right", at, onPick, onClose, canc
   if (!spec) throw new RangeError(`Unknown edge "${edge}". Known: ${Object.keys(EDGES).join(", ")}.`);
 
   const [ix, iy] = spec.inward;
-  const base = {
+  const geo = {
     ...HALF,
     startDeg: spec.startDeg,
     spanDeg: spec.spanDeg,
@@ -437,11 +332,7 @@ define("wheel", "half", ({ items = [], edge = "right", at, onPick, onClose, canc
     items, onPick, onClose, cancelOnCentre,
     cls: `cx-wheel cx-wheel-half cx-wheel-${edge}`,
     hubText: "Release here to cancel",
-    base,
-    room: () => {
-      const along = ix ? window.innerHeight : window.innerWidth, across = ix ? window.innerWidth : window.innerHeight;
-      return Math.min(along / 2, across) - EDGE_GAP - 3;
-    },
+    geo,
     recentre: (radius) => {
       const [cx, cy] = spec.anchor(window.innerWidth, window.innerHeight, at);
       return ix ? { x: cx, y: within(cy, radius, window.innerHeight) } : { x: within(cx, radius, window.innerWidth), y: cy };

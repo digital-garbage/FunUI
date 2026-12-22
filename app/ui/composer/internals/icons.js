@@ -8,6 +8,7 @@ const rect = (x, y, w, h, r = 0) => `M${x + r} ${y}h${w - 2 * r}a${r} ${r} 0 0 1
 
 const ICONS = {
   play: ["M8 5.5v13l10.5-6.5z"],
+  playOne: [rect(4, 4, 16, 16, 3.5), "M10 8.5v7l5.5-3.5z"],
   pause: ["M8.5 5.5v13", "M15.5 5.5v13"],
   stop: [rect(6, 6, 12, 12, 2)],
   close: ["M6 6l12 12", "M18 6L6 18"],

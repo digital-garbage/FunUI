@@ -91,7 +91,7 @@ Variants are listed after the group. Props shown are the ones every use needs; t
 | `filterList` | `md` | `value`, `items` |
 | `autocomplete` | `default` | anchored to an input; sits above modals |
 | `color` | `swatch` | `label`, `value` |
-| `wheel` | `picker`, `half` | `edge`, `items` (1 to 12). As big as its labels need, inside the window; in a window too small for the names it shows the icons, and the middle names the one pointed at. |
+| `wheel` | `picker`, `half` | `edge`, `items` (1 to 12). The ring shows the icons, the middle names the one pointed at, so the size never changes. Give every item its own icon. |
 | `dropzone` | `default` | `label`, `hint` |
 
 `options` is a list of `{ value, label }`. Changes are reported as the value, not as an event.

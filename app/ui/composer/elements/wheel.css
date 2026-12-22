@@ -23,22 +23,17 @@
 
 .cx-wheel-item {
   position: absolute; transform: translate(-50%, -50%);
-  display: flex; flex-direction: column; align-items: center; gap: var(--sp-1);
-  padding: 0; line-height: 1.15;                /* the width comes from the layout: names wrap between words, inside their own wedge */
-  background: transparent; border: 0; color: var(--muted);
-  font-size: var(--fs-7); cursor: pointer; text-align: center;
+  display: flex; align-items: center; justify-content: center; padding: var(--sp-2);
+  background: transparent; border: 0; color: var(--muted); cursor: pointer;
   transition: color var(--dur-1) var(--ease-standard);
 }
-/* the words, laid out once out of sight to learn how wide they are */
-.cx-wheel-measure { position: absolute; visibility: hidden; display: flex; align-items: flex-start; white-space: nowrap; line-height: 1.15; font-size: var(--fs-7); }
-.cx-wheel-measure > span { flex: none; }
-.cx-wheel-compact .cx-wheel-label { display: none; }
-.cx-wheel-measure .cx-wheel-icon, .cx-wheel-item .cx-wheel-icon { font-size: var(--fs-2); line-height: 1; }
+.cx-wheel-item .cx-wheel-icon { font-size: var(--fs-1); line-height: 1; }
+.cx-wheel-label { max-inline-size: var(--ctl-h-xl); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-7); }      /* a choice without an icon */
 .cx-wheel-item.cx-on {
   color: var(--accent-text);
 }
 
-/* Sized to the dead zone exactly (radius 42), so the cancel target you can see
+/* Sized to the dead zone exactly, so the cancel target you can see
  * is the cancel target you can hit. */
 /* left/top/size come from the geometry so the drawn hub and the cancel region
  * are the same circle. */
@@ -46,15 +41,15 @@
   position: absolute; transform: translate(-50%, -50%);
   border-radius: var(--r-pill);
   border: var(--bw) dashed var(--line);
-  display: flex; align-items: center; justify-content: center;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-1);
   color: var(--faint);
   transition: border-color var(--dur-1) var(--ease-standard),
               color var(--dur-1) var(--ease-standard),
               background var(--dur-1) var(--ease-standard);
 }
 .cx-wheel-hub-glyph { font-size: var(--fs-2); line-height: 1; }
-.cx-wheel-hub-name { display: none; padding: var(--sp-1); font-size: var(--fs-7); line-height: 1.15; text-align: center; color: var(--accent-text); }
-.cx-wheel-hub.cx-named .cx-wheel-hub-name { display: block; }
+.cx-wheel-hub-name { padding-inline: var(--sp-2); font-size: var(--fs-7); line-height: 1.15; text-align: center; overflow-wrap: anywhere; }
+.cx-wheel-hub.cx-named .cx-wheel-hub-name { color: var(--accent-text); }
 .cx-wheel-hub.cx-named .cx-wheel-hub-glyph { display: none; }
 .cx-wheel-hub.cx-on {
   border-color: var(--danger); color: var(--danger);

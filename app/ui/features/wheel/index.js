@@ -69,7 +69,7 @@ export default {
         const prefs = readPrefs(app), set = (patch) => { writePrefs(app, { ...readPrefs(app), ...patch }); if (patch.shape) draw(); };
         const offered = (app.actions || []).map((a) => ({ value: a.id, label: a.label, icon: a.icon, hint: a.hint }));
         page.set([c.label.section({ text: "Picker wheel" }),
-          c.hint.default({ text: "Hold the middle mouse button anywhere, flick toward an action and let go. Up to 12 actions fit." }),
+          c.hint.default({ text: "Hold the middle mouse button anywhere, flick toward an action and let go. The wheel shows the icons below, and its middle names the one you point at. Up to 12 actions fit." }),
           c.inset.group({ rows: [
             c.settingsRow.default({ label: "Shape", hint: "Full opens around the pointer, half opens from one side of the window.", control: c.select.md({ label: "Shape", value: prefs.shape, onChange: (v) => set({ shape: v }), options: [{ value: "full", label: "Full wheel" }, { value: "half", label: "Half wheel" }] }) }),
             c.settingsRow.default({ under: true, label: "A half wheel opens", hint: "The side of the window the half wheel comes from.", control: c.select.md({ label: "A half wheel opens", disabled: prefs.shape !== "half", value: prefs.side, onChange: (v) => set({ side: v }), options: [{ value: "left", label: "On the left" }, { value: "right", label: "On the right" }] }) }),

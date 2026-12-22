@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 const here = dirname(fileURLToPath(import.meta.url));
 
 import { setupDom, teardownDom, key, fire } from "./_dom.js";
-import { EDGES, FULL, HALF, fitWheel, fitsWedge, labelShapes, sectorAt, sectorInArc } from "../elements/wheel.js";
+import { EDGES, sectorAt, sectorInArc } from "../elements/wheel.js";
 
 let composer, liveCount, LADDER;
 let entries;
@@ -435,29 +435,6 @@ test("the wheel refuses a count nobody could aim at", () => {
   assert.throws(() => composer.wheel.picker({ items: many }), RangeError);
 });
 
-test("a label is broken only between words, each time into the narrowest box", () => {
-  assert.deepEqual(labelShapes([40, 20, 30], { space: 4, line: 10, icon: 20 }), [
-    { w: 98, h: 30, lines: 1 }, { w: 54, h: 40, lines: 2 }, { w: 40, h: 50, lines: 3 }]);
-});
-
-test("every number of items gets a wheel whose labels stay in their own wedges", () => {
-  const long = labelShapes([42, 13, 50, 74], { line: 13, icon: 24 }), short = labelShapes([45], { line: 13, icon: 24 });
-  for (const [geo, cap] of [[{ ...FULL, startDeg: null, spanDeg: 360 }, 340], [{ ...HALF, startDeg: 0, spanDeg: 180 }, 500]]) {
-    let last = 0;
-    for (let n = 1; n <= 12; n += 1) {
-      const at = { ...geo, startDeg: geo.startDeg ?? -180 / n };
-      const labels = Array.from({ length: n }, (_, i) => (i % 3 ? long : short));
-      const fit = fitWheel(labels, { ...at, cap });
-      assert.ok(fit, `${n} items fit`);
-      assert.ok(fit.rOut >= geo.rOut && fit.rOut <= cap);
-      fit.picks.forEach((shape, i) => assert.ok(fitsWedge(shape, { ...at, rOut: fit.rOut, r: fit.rLabel, slice: at.spanDeg / n, deg: at.startDeg + (at.spanDeg / n) * (i + 0.5) }), `${n} items, label ${i}`));
-      last = Math.max(last, fit.rOut);
-    }
-    assert.ok(last > geo.rOut, "more items make a bigger wheel");
-    assert.equal(fitWheel(Array(12).fill(long), { ...geo, startDeg: 0, cap: geo.rOut + 5 }), null, "no room: said, not squeezed in");
-  }
-});
-
 test("a wheel opened in a corner stays inside the window, and a twitch there picks nothing", () => {
   window.innerWidth = 1280; window.innerHeight = 720;
   let picked = null;
@@ -471,16 +448,22 @@ test("a wheel opened in a corner stays inside the window, and a twitch there pic
   w.destroy();
 });
 
-test("a window too small for the names shows the icons and names the one pointed at in the middle", () => {
-  window.innerWidth = 300; window.innerHeight = 300;
-  const w = composer.wheel.picker({ items: Array.from({ length: 12 }, () => ({ label: "Disable all guidance enhancements", icon: "play" })) });
-  assert.ok(w.node.classList.contains("cx-wheel-compact"));
-  w.highlight(3);
-  assert.equal(w.node.querySelector(".cx-wheel-hub-name").textContent, "Disable all guidance enhancements");
-  w.highlight(-1);
-  assert.equal(w.node.querySelector(".cx-wheel-hub-name").textContent, "", "over the middle it is the cross again");
-  w.destroy();
-  window.innerWidth = 1280; window.innerHeight = 720;
+test("the ring holds icons only, one size for any number, and the middle says what letting go does", () => {
+  for (const make of [composer.wheel.picker, composer.wheel.half]) {
+    const few = make({ items: [{ label: "Render", icon: "clapper" }] }), size = few.node.style.width;
+    few.destroy();
+    const w = make({ items: Array.from({ length: 12 }, () => ({ label: "Disable all guidance enhancements", icon: "play" })) });
+    const middle = w.node.querySelector(".cx-wheel-hub-name");
+    assert.equal(w.node.style.width, size);
+    assert.ok([...w.node.querySelectorAll(".cx-wheel-item")].every((n) => n.querySelector("svg") && !n.textContent && n.getAttribute("aria-label")));
+    assert.equal(w.node.querySelector("[title]"), null, "no tooltip over the ring");
+    assert.equal(middle.textContent, "Cancel");
+    w.highlight(3);
+    assert.equal(middle.textContent, "Disable all guidance enhancements");
+    w.highlight(-1);
+    assert.equal(middle.textContent, "Cancel");
+    w.destroy();
+  }
 });
 
 // --- menus ------------------------------------------------------------------

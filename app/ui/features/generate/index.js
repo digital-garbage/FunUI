@@ -336,7 +336,7 @@ export default {
     const offApp = app.on((what) => { if (what === "generate.scene" && p.selected) runUnits(unitsOf([p.selected]));
       else if (what === "generate.selected" && pickedScenes().length) runUnits(unitsOf(pickedScenes())); else draw(); });
     const offers = [offer(app, { id: "generate-all", hint: "Makes every scene of the timeline.", label: "Generate", icon: "play", run: () => { if (p.project) runUnits(unitsOf(p.scenes)); } }),
-      offer(app, { id: "generate-selected", hint: "Makes only the picked scenes.", label: "Generate selected", icon: "play", run: () => { if (pickedScenes().length) runUnits(unitsOf(pickedScenes())); } })];
+      offer(app, { id: "generate-selected", hint: "Makes only the picked scenes.", label: "Generate selected", icon: "playOne", run: () => { if (pickedScenes().length) runUnits(unitsOf(pickedScenes())); } })];
     return () => { clearInterval(toolTimer); offRun(); offJobs(); offApp(); offers.forEach((f) => f()); };
   },
 };
