@@ -107,7 +107,7 @@ Variants are listed after the group. Props shown are the ones every use needs; t
 | `panel` | `default`, `zone` | A titled card. |
 | `group` | `default` | A quiet sub-block. |
 | `field` | `default`, `row` | A label, a control and a hint. `under: true` marks it as part of the option above it: no line between them. |
-| `settingsRow` | `default` | The row the Settings window uses. Takes `under` like `field`. `.setHint(text)` changes its hint later. |
+| `settingsRow` | `default` | The row the Settings window uses. Takes `under` like `field`. `note` is a line that stays in view under the label, for a state such as "3 updates waiting". `.setHint(text)` and `.setNote(text)` change them later. |
 | `card` | `default` | `children`. Related fields on one rounded card (a `region.stack` with a background). |
 | `grid` | `pair`, `cards` | `children`. Tiles in two columns, or as many columns as fit (at least 190 wide). |
 | `tile` | `action`, `node`, `add` | `title`, `sub`, `onClick`. `node` also takes `state` (`ready`, `needs`, `skipped`) and draws a dot. `add` is the dashed empty slot. |

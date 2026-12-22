@@ -242,7 +242,9 @@ def rollback_target() -> dict | None:
     if not commit or commit.startswith(_current_commit()):
         return None
     subject = _run_git("log", "-1", "--format=%s", commit)
-    return {"commit": commit, "subject": (subject.stdout or "").strip()}
+    version = _run_git("show", f"{commit}:VERSION")              # "" for a commit from before the file existed
+    return {"commit": commit, "subject": (subject.stdout or "").strip(), "branch": branch,
+            "version": (version.stdout or "").strip() if version.returncode == 0 else ""}
 
 
 def rollback() -> dict:

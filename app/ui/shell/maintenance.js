@@ -111,6 +111,9 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
 
   const far = (r) => `${r && r.stopped_runs ? ` ${r.stopped_runs} running or waiting job(s) were stopped.` : ""}${r && r.backend && r.backend.say ? ` ${r.backend.say}` : ""}`;
 
+  /** "v6.0.0 on stable, commit 1a2b3c4d": what is known of the place a roll back goes to. */
+  const place = (t) => `${t.version ? `v${t.version}` : ""}${t.branch ? `${t.version ? " " : ""}on ${t.branch}` : ""}${t.version || t.branch ? ", " : ""}commit ${String(t.commit).slice(0, 8)}`;
+
   return {
     /** What each action would do right now: {update, branch, rollback, ok} for the cards' hints. */
     async hints() {
@@ -123,7 +126,7 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
         update: gs.behind > 0 || !there ? `${here}${there}` : `Update available for the backend: ${far.say} (this app: ${gs.fetch_ok === false ? "origin could not be reached" : `origin/${gs.branch} up to date`})`,
         branch: `On ${gs.branch}${gs.dirty ? " · local changes - commit first" : " · pick another"}`,
         rollbackOk: Boolean(gs.rollback_target),
-        rollback: gs.rollback_target ? `Undo last update - back to ${String(gs.rollback_target.commit).slice(0, 8)}` : "Nothing to undo yet" };
+        rollback: gs.rollback_target ? `Undo the last update: back to ${place(gs.rollback_target)}` : "Nothing to undo yet" };
     },
     async update() {
       if (setupRunning()) return tell("Wait for backend setup to finish first.");
@@ -155,9 +158,9 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
       if (setupRunning()) return tell("Wait for backend setup to finish first.");
       const gs = await status(true); if (!gs) return;
       const target = gs.rollback_target;
-      if (!target) return tell("Nothing to roll back to - no update or branch switch on record.");
-      if (!(await ask("Roll back", `Roll back to ${String(target.commit).slice(0, 8)}${target.subject ? ` ("${target.subject}")` : ""}? If that update changed requirements.txt, dependencies are not reinstalled: run pip by hand afterwards if things do not load. FunUI and the backend restart, always, and a generation still running and any waiting ones are stopped.`))) return;
-      return run(`Rolling back to ${String(target.commit).slice(0, 8)}…`, () => api.git("rollback"), (r) => `Rolled back ${r.before} → ${r.after}.${far(r)}`);
+      if (!target) return tell("Nothing to roll back to - no update of this branch on record.");
+      if (!(await ask("Roll back", `Roll back to ${place(target)}${target.subject ? ` ("${target.subject}")` : ""}? If that update changed requirements.txt, dependencies are not reinstalled: run pip by hand afterwards if things do not load. FunUI and the backend restart, always, and a generation still running and any waiting ones are stopped.`))) return;
+      return run(`Rolling back to ${place(target)}…`, () => api.git("rollback"), (r) => `Rolled back ${r.before} → ${r.after}.${far(r)}`);
     },
     /** Switch torch to the newest CUDA build of the same versions that this card's driver can run, then restart. `why` is the warning that offered it. */
     async cuda13(why) {

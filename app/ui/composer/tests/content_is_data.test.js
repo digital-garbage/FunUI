@@ -33,7 +33,7 @@ test.after(() => teardownDom());
 // named here, and until it is, `assertPoisoned` fails rather than passing
 // vacuously.
 const CONTENT_KEYS = new Set([
-  "text", "label", "hint", "title", "placeholder", "unit", "message",
+  "text", "label", "hint", "note", "title", "placeholder", "unit", "message",
   "subtitle", "addLabel", "confirmLabel", "cancelLabel", "name", "caption",
   // Three elements take an `empty`, and it is shown to a person like any other
   // string here. It was not on this list, so none of them were ever asked to

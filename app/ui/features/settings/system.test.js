@@ -15,6 +15,7 @@ test("Update turns green only when an update is available", async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     const button = [...page.node.querySelectorAll("button")].find((b) => b.textContent.trim() === "Update");
     assert.equal(button.classList.contains("cx-btn-good"), updateAvailable);
+    assert.deepEqual([...page.node.querySelectorAll(".cx-note")].map((n) => [n.textContent, n.hidden]), [["status", false], ["branch", false], ["rollback", false]], "said openly, not behind a ?");
     page.node.remove();
   }
 });

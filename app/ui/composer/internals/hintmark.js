@@ -31,5 +31,5 @@ function foldHint(hint) {
   hint.hidden = true;
 }
 
-/** Fold every note of `node` that sits beside a label into its "?". Returns `node`. */
-export function foldHints(node) { node.querySelectorAll(".cx-hint").forEach(foldHint); return node; }
+/** Fold every hint of `node` that sits beside a label into its "?"; a `cx-note` (a state worth reading at once) stays in view. Returns `node`. */
+export function foldHints(node) { node.querySelectorAll(".cx-hint:not(.cx-note)").forEach(foldHint); return node; }

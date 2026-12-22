@@ -47,7 +47,7 @@ define("field", "row", ({ fields = [] } = {}) =>
      destroy() { this.node.remove(); } }));
 
 /** Title and hint on the left, control on the right. The settings-window row. */
-define("settingsRow", "default", ({ label, hint, control, danger, under = false } = {}) => {
+define("settingsRow", "default", ({ label, hint, note, control, danger, under = false } = {}) => {      // `note`: a line that stays in view, for a state such as "3 updates waiting"
   const inner = nodeOf(control, "settingsRow.default");
   const hintId = hint ? uid("hint") : null;
   if (inner && hintId) inner.setAttribute("aria-describedby", hintId);
@@ -56,12 +56,13 @@ define("settingsRow", "default", ({ label, hint, control, danger, under = false 
     el("div", { cls: "cx-settings-text", children: [
       el("div", { cls: "cx-settings-label", text: label }),
       hint ? el("p", { cls: "cx-hint", text: hint, attrs: { id: hintId } }) : null,
+      note ? el("p", { cls: "cx-hint cx-note", text: note }) : null,
     ].filter(Boolean) }),
     inner ? el("div", { cls: "cx-settings-control", children: inner }) : null,
   ].filter(Boolean) });
 
-  const hintNode = () => node.querySelector(".cx-hint");
-  return { node: foldHints(node), setHint: (value) => { const h = hintNode(); if (h) setText(h, value); }, destroy: () => node.remove() };
+  const put = (at) => (value) => { const h = node.querySelector(at); if (h) setText(h, value); };
+  return { node: foldHints(node), setHint: put(".cx-hint:not(.cx-note)"), setNote: put(".cx-note"), destroy: () => node.remove() };
 });
 
 /** The mark, a big title and one line under it. The top of an About page. */

@@ -6,14 +6,14 @@ export const system = (app) => function mount() {
   const rows = [["Update", "update", "update", "Update"], ["Switch branch", "branch", "switchBranch", "Switch…"], ["Restart backend", null, "restart", "Restart"], ["Rollback update", "rollback", "rollback", "Roll back"]]
     .map(([label, hint, act, action]) => {
       const button = c.button.sm({ label: action, disabled: Boolean(hint), onClick: () => m[act]() });
-      const row = c.settingsRow.default({ label, hint: hint ? "Checking…" : "Reload the server without updating", control: button });
+      const row = c.settingsRow.default({ label, ...(hint ? { note: "Checking…" } : { hint: "Reload the server without updating" }), control: button });
       return { hint, button, row };
     });
   m.hints().then((h) => rows.forEach((r) => {
     if (!r.hint) return;
     r.button.node.disabled = !h.ok || (r.hint === "rollback" && !h.rollbackOk);
     if (r.hint === "update") r.button.setTone(h.ok && h.updateAvailable ? "good" : "neutral");
-    r.row.setHint(h[r.hint]);
+    r.row.setNote(h[r.hint]);
   }));
   return c.inset.group({ rows: rows.map((r) => r.row) });
 };

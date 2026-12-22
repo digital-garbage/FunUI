@@ -112,11 +112,21 @@ def test_rollback_after_a_branch_switch_keeps_the_branch_on_its_own_history(repo
     main = _git(repo, "branch", "--format=%(refname:short)").stdout.split()
     main = next(b for b in main if b != "other")
     _git(repo, "checkout", "-q", main)
-    assert update.rollback_target()["commit"] == first
+    target = update.rollback_target()
+    assert target["commit"] == first and target["branch"] == _git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    assert target["version"] == "", "no VERSION file in that commit: nothing is made up"
     _git(repo, "update-ref", "refs/remotes/origin/pub", "HEAD")        # what was rolled back is on origin too
     update.rollback()
     head = _git(repo, "rev-parse", "HEAD").stdout.strip()
     assert head == first and head != elsewhere and second != head
+
+
+def test_the_rollback_target_names_the_version_it_goes_back_to(repo):
+    for number in ("6.0.0", "6.1.0"):
+        (repo / "VERSION").write_text(number + "\n")
+        _git(repo, "add", "VERSION")
+        _git(repo, "commit", "-m", number)
+    assert update.rollback_target()["version"] == "6.0.0"
 
 
 def test_rollback_still_refuses_when_there_is_nothing_to_roll_back_to(repo):
