@@ -1,4 +1,5 @@
 import asyncio
+import json
 import sys
 from pathlib import Path
 
@@ -111,9 +112,14 @@ def test_hung_worker_is_replaced_on_restart_with_drop(front, monkeypatch):
             leftover = sup.root / "temp" / "job.part"
             leftover.parent.mkdir(parents=True, exist_ok=True)
             leftover.write_bytes(b"x")
+            jobs = sup.root / "state" / "jobs"
+            jobs.mkdir(parents=True, exist_ok=True)
+            for name in ("queued", "running", "done"):
+                (jobs / f"{name}.json").write_text(json.dumps({"id": name, "state": name}))
             async with s.post(base + "/api/restart", json={"mode": "clean", "drop_queue": True}) as r:
                 said = await r.json()
                 assert r.status == 202 and said["forced"] is True and said["cleaned"] == 1
+            assert [json.loads((jobs / f"{n}.json").read_text())["state"] for n in ("queued", "running", "done")] == ["cancelled", "cancelled", "done"]
             assert not leftover.exists()                                 # a forced "clean" empties temp like a normal one
             for _ in range(100):                                        # a new worker took its place
                 if sup.proc.pid != old and sup.proc.poll() is None:
@@ -297,3 +303,26 @@ def test_a_worker_tells_an_older_control_process_from_a_new_one():
     finally:
         old.shutdown(); new.shutdown()
     assert _old_control(free_port()) is False
+
+
+def test_a_run_that_crashes_the_worker_is_named_and_never_ends_the_server(tmp_path, monkeypatch):
+    import backend.supervisor as sv
+    monkeypatch.setattr(sv, "reap_llama", lambda: None)
+    real, jobs = asyncio.sleep, tmp_path / "state" / "jobs"
+    jobs.mkdir(parents=True)
+    script = ("import json, os, pathlib, signal, sys; d = pathlib.Path(sys.argv[1]); n = len(list(d.glob('*.txt'))); "
+              "(d / f'{n}.txt').write_text(os.environ.get('FUNUI_LAST_EXIT', '')); (d / 'a.json').write_text(json.dumps({'id': 'a', 'state': sys.argv[2]})); "
+              "sys.exit(0) if n == 8 else os.kill(os.getpid(), signal.SIGSEGV)")
+
+    async def go(state):
+        for f in jobs.glob("*"):
+            f.unlink()
+        sup = Supervisor(tmp_path, "127.0.0.1", 0, [])
+        sup.command = lambda: [sys.executable, "-c", script, str(jobs), state]
+        sup.stop_loop = lambda: None
+        monkeypatch.setattr(asyncio, "sleep", lambda s: real(min(s, 0.02)))
+        await sup.keep_worker()
+        return len(list(jobs.glob("*.txt")))
+    assert asyncio.run(go("running")) == 9                       # every crash was a run's own: the next ones still get their turn
+    assert "native code" in (jobs / "1.txt").read_text() and (jobs / "0.txt").read_text() == ""
+    assert asyncio.run(go("done")) == 6                          # nothing ran: a server that cannot stay up gives up

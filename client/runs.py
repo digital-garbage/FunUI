@@ -16,6 +16,8 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
+from shared.manifest import job_id
+
 from .connection import CorruptDownload, ServerError
 
 EXT = {"picture": ".png", "video": ".mp4", "audio": ".wav"}
@@ -50,8 +52,14 @@ class Runs:
         self._send_media(session.conn, manifest)
         self._send_learned(session.conn, manifest)
         sent = time.perf_counter()
-        answer = session.conn.submit(manifest)
-        job = answer["job"]
+        try:
+            job = session.conn.submit(manifest)["job"]
+        except ServerError as exc:
+            if exc.status or not exc.lost:
+                raise
+            # A backend too busy to answer may still have taken the run: it is followed under the name the backend gives it, not left unseen.
+            job = {"id": job_id(manifest), "state": "queued", "progress": {}, "results": {}, "error": None, "notes": []}
+            log.warning("Run", f"Job {job['id'][:8]}: the backend did not say whether it took the run. It is followed, and marked failed if the backend does not have it.")
         _log_notes([f"Run: handed to the backend in {time.perf_counter() - began:.1f} s ({prepared - began:.1f} s preparing on this computer, "
                     f"{sent - prepared:.1f} s sending pictures and clips, {time.perf_counter() - sent:.1f} s for the backend to accept)"])
         with self.lock:

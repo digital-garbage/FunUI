@@ -4,7 +4,8 @@ A job is its manifest (frozen when it arrives) plus a state: queued, running,
 done, failed or cancelled. The queue lives on disk, so a restart keeps every
 waiting job; a job that was running when the server stopped is marked failed,
 never silently rerun. The same manifest is the same job: sending it again
-returns the job that already exists, and a finished one keeps its results.
+returns the job that already exists, and a finished one keeps its results
+until the code changes: after an update it is made again.
 """
 
 from core import log_policy
@@ -75,6 +76,7 @@ class Job:
     notes: List[str] = field(default_factory=list)       # what the job's modules did, or why they did less
     captures: Dict[str, Dict[str, dict]] = field(default_factory=dict)    # module id -> what it kept of the run, for ratings
     briefing: Optional[Dict[str, str]] = None            # a question a module asks the person while the run waits: {id, question}
+    code: str = ""                                       # the commit it was made on
     partial: Optional[Dict[str, Any]] = None             # a growing result while the run goes on (a streamed video): {kind, sha, frames, total, n}; the finished result replaces it
 
     def to_public(self, with_manifest: bool = False) -> dict:
@@ -83,12 +85,42 @@ class Job:
                "error": self.error, "memory": dict(self.memory), "notes": list(self.notes),
                "captures": self.captures, "briefing": self.briefing, "partial": self.partial}
         if with_manifest:
-            out["manifest"] = self.manifest
+            out["manifest"], out["code"] = self.manifest, self.code
         return out
 
     @classmethod
     def from_dict(cls, d: dict) -> "Job":
         return cls(**{k: d[k] for k in cls.__dataclass_fields__ if k in d})
+
+
+def _saved(state: Path, states: tuple):
+    """(file, what it holds) of the saved jobs in these states, for the control process while no worker runs."""
+    for path in sorted((Path(state) / "jobs").glob("*.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue                                     # the next start sets it aside
+        if isinstance(data, dict) and data.get("state") in states:
+            yield path, data
+
+
+def left_running(state: Path) -> bool:
+    """Whether the worker that just left was making something."""
+    return any(True for _ in _saved(state, ("running",)))
+
+
+def drop_saved(state: Path) -> int:
+    """Cancel every saved job that waits or runs: the person chose to drop them and the worker that held them was ended. -> how many"""
+    n = 0
+    for path, data in _saved(state, ("queued", "running")):
+        tmp = path.with_name(path.name + ".tmp")
+        try:
+            tmp.write_text(json.dumps({**data, "state": "cancelled", "finished": time.time(), "partial": None}), encoding="utf-8")
+            os.replace(tmp, path)
+            n += 1
+        except OSError as exc:
+            log.warning("The saved run %s could not be dropped: %s", path.stem[:8], exc)
+    return n
 
 
 Runner = Callable[["Job", "RunControl"], Dict[str, List[str]]]
@@ -155,7 +187,7 @@ class RunControl:
 
 class Queue:
     def __init__(self, state: Path, runner: Runner, backend_version: str,
-                 ready: Optional[Callable[[Job], bool]] = None):
+                 ready: Optional[Callable[[Job], bool]] = None, code: str = ""):
         self.dir = Path(state) / "jobs"
         self.dir.mkdir(parents=True, exist_ok=True)
         self.order_file = Path(state) / "queue.json"
@@ -163,6 +195,7 @@ class Queue:
         self.ready = ready or (lambda job: True)       # a job waits, without holding up the others, until it is ready
         self.save_error = ""
         self.backend_version = backend_version
+        self.code = code                               # the commit this server runs
         self.jobs: Dict[str, Job] = {}
         self.order: List[str] = []
         self.listeners: List[Callable[[dict], None]] = []
@@ -189,7 +222,7 @@ class Queue:
             if job.state == "running":
                 job.state, job.finished = "failed", time.time()
                 job.partial = None
-                job.error = {"stage": "", "module": "", "reason": "The server stopped while this job was running."}
+                job.error = {"stage": "", "module": "", "reason": "The server stopped while this job was running" + (f": {why}." if (why := os.environ.get("FUNUI_LAST_EXIT", "")) else ".")}
                 self._save(job)
             elif job.state == "queued":
                 why = self._refusal(job.manifest)
@@ -269,7 +302,7 @@ class Queue:
             if self.paused:
                 raise Paused(self.paused)
             job = self.jobs.get(job_id)
-            if job is not None and job.state in ("queued", "running", "done"):
+            if job is not None and (job.state in ("queued", "running") or job.state == "done" and job.code == self.code):
                 return job
             job = Job(id=job_id, manifest=manifest_mod.thaw(_frozen))
             self.jobs[job_id] = job
@@ -432,7 +465,7 @@ class Queue:
             self.order.remove(pick)
             job = self.jobs[pick]
             self._save_order()
-            job.state, job.started, job.progress = "running", time.time(), {}
+            job.state, job.started, job.progress, job.code = "running", time.time(), {}, self.code
             log.info("job %s started: %s", job.id[:8], _describe(job.manifest) if log_policy.xverbose else (job.manifest.get("model") or {}).get("family", "generation"))
             self._running = RunControl(self, job)
             self._changed(job)

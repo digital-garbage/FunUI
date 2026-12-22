@@ -260,7 +260,9 @@ class Backend:
 
     def disconnect(self) -> None:
         with self.lock:
-            self._set(None, "", ["Disconnected."])
+            here = self.session is not None and self.session.mode == "local"
+            self.stopped = self.stopped or here          # a backend on this computer would be found again within seconds
+            self._set(None, "", ["Disconnected. Look again to go back to the backend on this computer." if here else "Disconnected."])
         self.memory.forget_remote()
 
     def close(self) -> None:

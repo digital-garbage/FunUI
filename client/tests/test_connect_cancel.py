@@ -140,3 +140,13 @@ def test_a_backend_that_does_not_answer_can_be_forced_like_a_busy_one(tmp_path, 
             got["status"], got["body"] = r.status, await r.json()
     asyncio.run(go())
     assert got["status"] == 409 and got["body"]["busy"] is True
+
+
+def test_disconnecting_from_a_backend_on_this_computer_stays(tmp_path, monkeypatch):
+    backend, _app = make(tmp_path, monkeypatch, None)
+    for mode, stays in (("local", True), ("ssh", False)):
+        s = Session()
+        s.mode, backend.stopped = mode, False
+        backend.session = s
+        backend.disconnect()
+        assert backend.session is None and backend.stopped is stays

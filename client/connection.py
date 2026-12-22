@@ -30,9 +30,10 @@ RETRIES = 12            # a download that loses its connection asks again (about
 
 
 class ServerError(RuntimeError):
-    def __init__(self, status: int, message: str):
+    def __init__(self, status: int, message: str, lost: bool = False):
         super().__init__(message)
         self.status = status
+        self.lost = lost                  # the request went out and no answer came back: it may have been taken
 
 
 class CorruptDownload(ServerError):
@@ -142,11 +143,11 @@ class Connection:
                 data = b""
             return exc.code, dict(exc.headers or {}), data
         except http.client.HTTPException as exc:          # a connection cut mid-answer is not an OSError
-            raise ServerError(0, f"The connection broke during the answer ({type(exc).__name__}).") from None
+            raise ServerError(0, f"The connection broke during the answer ({type(exc).__name__}).", lost=True) from None
         except urllib.error.URLError as exc:
             raise ServerError(0, f"The server cannot be reached: {exc.reason}.") from None
         except OSError as exc:                            # a read that timed out or a socket that broke is not a URLError
-            raise ServerError(0, f"The server did not answer in time ({type(exc).__name__}).") from None
+            raise ServerError(0, f"The server did not answer in time ({type(exc).__name__}).", lost=True) from None
 
     def _json(self, method: str, path: str, payload=None, ok=(200, 201), timeout: float = TIMEOUT):
         body = None if payload is None else json.dumps(payload).encode("utf-8")
@@ -172,14 +173,16 @@ class Connection:
 
     def submit(self, manifest: dict) -> dict:
         """The same request always makes the same job, so one whose answer was lost is asked again rather than left running unseen."""
-        for wait in (1.0, 3.0):
+        lost = False
+        for wait in (1.0, 3.0, None):
             try:
                 return self._json("POST", "/api/jobs", manifest)
             except ServerError as exc:
-                if exc.status:
+                lost = lost or exc.lost
+                exc.lost = lost
+                if exc.status or wait is None:
                     raise
             time.sleep(wait)
-        return self._json("POST", "/api/jobs", manifest)
 
     def job(self, job_id: str) -> dict:
         return self._json("GET", f"/api/jobs/{job_id}")
@@ -280,7 +283,7 @@ class Connection:
             except OSError as exc:                                   # a connection reset while the body was read
                 if lane:
                     self.__dict__.setdefault("_lane_bad", {})[lane] = time.monotonic()
-                exc = ServerError(0, f"The connection broke during the answer ({type(exc).__name__}).")
+                exc = ServerError(0, f"The connection broke during the answer ({type(exc).__name__}).", lost=True)
                 if tries >= RETRIES:
                     raise exc from None
                 tries += 1

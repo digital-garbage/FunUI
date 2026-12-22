@@ -1271,3 +1271,24 @@ def test_a_port_in_use_is_said_instead_of_an_address_that_is_not_ours(tmp_path, 
         with pytest.raises(SystemExit, match="in use"):
             web.serve(held.getsockname()[1], tmp_path, tmp_path / "i", open_browser=False)
     assert "open at" not in capsys.readouterr().out
+
+
+def test_a_run_the_backend_may_have_taken_without_answering_is_followed(tmp_path, monkeypatch):
+    from client.connection import ServerError
+    from shared.manifest import job_id
+    monkeypatch.setattr(runs_mod, "POLL", 0.02)
+    session, name = FakeSession(), job_id({"x": 1})
+    session.conn.jobs[name] = {"id": name, "state": "queued", "progress": {}, "results": {}, "error": None}
+
+    def silent(manifest):
+        raise ServerError(0, "no answer", lost=silent.lost)
+    session.conn.submit = silent
+    r = runs_mod.Runs(tmp_path, lambda: session, lambda e: None)
+    try:
+        silent.lost = True
+        assert r.submit({"x": 1}, "c1") == name and r.wait(name, 5)["state"] == "done"
+        silent.lost = False                       # never reached: nothing to follow
+        with pytest.raises(ServerError):
+            r.submit({"x": 2}, "c1")
+    finally:
+        r.close()

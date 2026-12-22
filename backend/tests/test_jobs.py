@@ -329,3 +329,27 @@ def test_a_finished_result_waits_for_room_on_a_full_disk_and_stop_ends_the_wait(
     room.set()
     assert wait(lambda: q.jobs[second.id].state == "done")
     assert store.path(q.jobs[second.id].results["video"][0]).read_bytes() == b"minutes of work"
+
+
+def test_a_finished_job_is_made_again_after_the_code_changed(tmp_path, monkeypatch):
+    made = []
+
+    def server(code):
+        q = Queue(tmp_path, lambda job, c: made.append(code) or {"picture": [code]}, "t", code=code)
+        q.start()
+        return q
+    for code, want in (("one", ["one"]), ("one", ["one"]), ("two", ["two"])):
+        q = server(code)
+        a = q.submit(manifest())
+        assert wait(lambda: q.get(a.id).state == "done") and q.get(a.id).results == {"picture": want}
+        q.stop()
+    assert made == ["one", "two"]
+
+
+def test_a_crashed_run_says_why_the_server_left(tmp_path, monkeypatch):
+    q = Queue(tmp_path, lambda job, c: {}, "t")
+    job = q.submit(manifest())
+    job.state = "running"
+    q._save(job)
+    monkeypatch.setenv("FUNUI_LAST_EXIT", "it crashed inside native code")
+    assert Queue(tmp_path, lambda job, c: {}, "t").get(job.id).error["reason"].endswith("was running: it crashed inside native code.")

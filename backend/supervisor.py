@@ -27,6 +27,7 @@ from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 from aiohttp import client_exceptions
 
 from . import access
+from .jobs import drop_saved, left_running
 
 log = logging.getLogger("funui.control")
 
@@ -130,6 +131,7 @@ class Supervisor:
         self.last_health: Optional[dict] = None
         self.exiting = False
         self.starts: List[float] = []
+        self.last_exit = ""
         self.runner: Optional[asyncio.Task] = None
         self.lock = None
         self.direct_on = direct_wanted()      # the door is opt-in
@@ -151,7 +153,8 @@ class Supervisor:
                 *self.worker_args]
 
     def spawn(self) -> None:
-        env = dict(os.environ)
+        env = {**os.environ, "FUNUI_LAST_EXIT": self.last_exit}        # why the one before left, for the run it was making
+        self.last_exit = ""
         self.proc = subprocess.Popen(self.command(), env=env, stdin=subprocess.DEVNULL, cwd=os.getcwd())
         log_policy.detail(log, "The worker started (process %s, port %s).", self.proc.pid, self.worker_port)
         if self.route and log_policy.xverbose:
@@ -213,13 +216,15 @@ class Supervisor:
                 self.renew = True
                 break
             now = time.monotonic()
+            if await asyncio.to_thread(left_running, self.root / "state"):
+                self.starts = []                          # a run brought it down: that run is failed at the next start, so this cannot go round for ever
             self.starts = [t for t in self.starts if now - t < 60] + [now]
             if code != RESTART_CODE and len(self.starts) > 5:
                 log.error("The worker keeps stopping (code %s). Giving up.", code)
                 break
-            why = {-9: " (ended by the system: most often it ran out of host memory)", -11: " (it crashed inside native code)",
-                   -6: " (it aborted inside native code)"}.get(code, "")
-            log.info("The worker left with code %s%s; starting it again.", code, why)
+            self.last_exit = {-9: "ended by the system, most often because the computer's memory ran out", -11: "it crashed inside native code",
+                              -6: "it aborted inside native code"}.get(code, "")
+            log.info("The worker left with code %s%s; starting it again.", code, f" ({self.last_exit})" if self.last_exit else "")
             await asyncio.sleep(0.5 if code == RESTART_CODE else 2.0)
         self.exiting = True
         asyncio.get_running_loop().call_soon(self.stop_loop)
@@ -369,12 +374,21 @@ class Supervisor:
     def target_of(self, path: str) -> str:
         return f"http://127.0.0.1:{self.worker_port}{path}"
 
+    async def end_and_drop(self) -> None:
+        """The worker is ended and what it had to do is cancelled, before another one can read it."""
+        held, self.holding = self.holding, True
+        try:
+            await asyncio.to_thread(self.kill)
+            await asyncio.to_thread(drop_saved, self.root / "state")
+        finally:
+            self.holding = held
+
     async def force(self, action: str, body) -> web.Response:
         log.warning("The worker did not answer %s: doing it from the control process.", action)
         if action == "restart":
             if not isinstance(body, dict) or body.get("mode") not in ("clean", "keep"):
                 return web.json_response({"error": "Say whether to clean or keep."}, status=400)
-            await asyncio.to_thread(self.kill)
+            await self.end_and_drop()
             cleaned = 0
             if body["mode"] == "clean":                              # the worker is gone, so its temp folder can be emptied from here
                 from .assets import Assets
@@ -382,7 +396,7 @@ class Supervisor:
             return web.json_response({"restarting": True, "forced": True, "mode": body["mode"], "cleaned": cleaned}, status=202)
         if action == "stop":
             self.exiting = True
-            await asyncio.to_thread(self.kill)
+            await self.end_and_drop()
             asyncio.get_running_loop().call_later(0.3, self.stop_loop)
             return web.json_response({"stopping": True, "forced": True}, status=202)
         if action == "update":
@@ -394,7 +408,7 @@ class Supervisor:
                 return web.json_response({"error": "That is not a commit."}, status=400)
             self.holding = True                       # the worker that starts after this one is ended must see the moved code, whole
             try:
-                await asyncio.to_thread(self.kill)
+                await self.end_and_drop()
                 try:
                     from .codemove import move_code
                     result = await asyncio.to_thread(move_code, branch, commit)
