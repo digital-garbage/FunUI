@@ -33,6 +33,7 @@ class PrepareRun:
     cond: Any = None
     notes: list = field(default_factory=list)
     prompt: str = ""
+    size: Dict[str, Any] = field(default_factory=dict)          # the run's width, height and length
 
     def note(self, text: str) -> None:
         self.notes.append(text)
@@ -136,7 +137,7 @@ def prepare(manifest: dict, titles: Optional[Dict[str, str]] = None) -> tuple:
         automatic = getattr(part, "automatic_key", None)
         local = taste.Handle(automatic(out)) if automatic else handle
         run = PrepareRun(module_id, dict((out.get("settings") or {}).get(module_id) or {}), local,
-                         known_cond(pending["prompt"]), prompt=pending["prompt"])
+                         known_cond(pending["prompt"]), prompt=pending["prompt"], size=dict(out.get("size") or {}))
         try:
             got, capture = part.prepare(run)
         except LookupError as exc:                          # needs something the run lacks: off for this run

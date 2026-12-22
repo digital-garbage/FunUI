@@ -245,11 +245,12 @@ def _with_file(optional):
                   settings={"enabled": {"type": "bool", "default": True, "label": "On"}, "file": spec})
 
 
-def test_a_module_whose_file_is_optional_runs_without_one_and_a_required_one_does_not():
+def test_a_module_whose_file_is_optional_runs_without_one_and_one_with_no_switch_is_left_out():
     plan = compile_plan(project(), [_with_file(True)], MODELS, server(["x"]))
     assert "x" in plan.manifest["settings"] and not [i for i in plan.inactive if i[0] == "x"]
-    plan = compile_plan(project(), [_with_file(False)], MODELS, server(["x"]))
-    assert ("x", "no file picked") in plan.inactive
+    m = module("x", mount="m", settings={"file": {"type": "model", "kind": "lora", "default": "", "label": "F"}})          # no switch: with no file it is simply not used
+    plan = compile_plan(project(), [m], MODELS, server(["x"]))
+    assert ("x", "no file picked") in plan.inactive and plan.ok
 
 
 def test_a_choice_saved_as_text_for_a_numeric_option_is_that_option():
@@ -281,3 +282,19 @@ def test_a_block_list_that_names_no_block_is_refused_before_the_job(text, ok):
     plan = compile_plan(project(settings={"x": {"enabled": True, "blocks": text}}), [m], MODELS, server(["x"]))
     assert plan.ok is ok and (ok or "names no block" in plan.refusals[0])
     assert compile_plan(project(settings={"x": {"enabled": False, "blocks": text}}), [m], MODELS, server(["x"])).ok
+
+
+def test_a_switched_on_part_without_its_file_is_said_before_the_run():
+    on = compile_plan(project(settings={"x": {"enabled": True}}), [_with_file(False)], MODELS, server(["x"]))
+    assert not on.ok and any("no file is picked for F" in r for r in on.refusals)
+    off = compile_plan(project(settings={"x": {"enabled": False}}), [_with_file(False)], MODELS, server(["x"]))
+    assert not any("no file" in r for r in off.refusals)
+
+
+def test_a_required_text_that_is_empty_is_said_before_the_run_only_where_it_applies():
+    m = module("x", mount="m", settings={
+        "mark": {"type": "enum", "default": "off", "label": "M", "options": [{"value": "off", "label": "Off"}, {"value": "text", "label": "Text"}]},
+        "words": {"type": "text", "default": "", "label": "W", "when": {"mark": "text"}, "required": "no text is written."}})
+    said = lambda **v: compile_plan(project(settings={"x": v}), [m], MODELS, server(["x"])).refusals        # noqa: E731
+    assert any("no text is written" in r for r in said(mark="text", words="  "))
+    assert not said(mark="off") and not said(mark="text", words="Fox")

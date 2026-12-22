@@ -203,13 +203,6 @@ def _ignored_clash(ref: str) -> None:
         raise GitUpdateError(f"Your own ignored file(s) {', '.join(clash[:5])} would be overwritten. Move them first.")
 
 
-def _remote_names() -> set[str]:
-    proc = _run_git("remote")
-    if proc.returncode != 0:
-        return set()
-    return {ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()}
-
-
 def _list_branches() -> list[str]:
     proc = _run_git("for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes")      # full names: a tag of the same name cannot shorten a branch into "heads/x"
     if proc.returncode != 0:

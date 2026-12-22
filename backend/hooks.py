@@ -113,6 +113,17 @@ class RunHooks:
     def wrap_block(self, i: int, inner: Callable) -> Callable:
         return _chain(list(self.blocks.get(None, ())) + list(self.blocks.get(i, ())), inner, i)
 
+    def replace_output(self, layer, hook) -> None:
+        """`hook` gives this layer another answer than its own weights do (an adapter file that brings the layer's weights). It goes first in line,
+        so every LoRA on the layer still adds to that answer. Changes waiting to be folded into the layer's weights ride beside it instead:
+        the hook does not read those weights."""
+        waiting = self.merges.pop(layer, [])
+        for addition in waiting:
+            self.additions.add(layer, addition)
+        if waiting:
+            self.merge_key.append(("beside", len(self.merge_key)))         # merged weights made without this layer are not those of the same files
+        self.additions.handles.append(layer.register_forward_hook(hook, prepend=True))
+
     def merge_in(self, device, room: bool = True, state: Optional[dict] = None, part=None) -> int:
         """Fold the pending changes into their layers' weights (how many layers); where `room` is False (the model is only partly on the card) they
         ride beside the layers as before.

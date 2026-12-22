@@ -81,17 +81,6 @@ class H3Config:
     connector_dim: int = PH3_IMAGE_TEXT_DIM
 
 
-def h3_32b_config():
-    return H3Config()
-
-
-def ph3_image_config():
-    """Qwen3-VL-4B with the five-layer tap and the text connector."""
-    vision = VisionConfig(**KNOWN_VISION_TOWERS[24], depth=24, out_hidden_size=2560)
-    return H3Config(hidden_size=2560, intermediate_size=9728, num_hidden_layers=36, num_attention_heads=32,
-                    final_norm=True, vision=vision, hidden_taps=PH3_IMAGE_HIDDEN_STATES)
-
-
 # Same prefix changes the backend applies to a Hugging Face layout file before loading P-H3-Image.
 HF_PREFIX_MAP = {"model.language_model.": "model.", "model.visual.": "visual.", "lm_head.": "model.lm_head."}
 

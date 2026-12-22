@@ -57,26 +57,28 @@ class ModelCache:
         self.items: Dict[Any, Any] = {}
         self.parts: Dict[Any, List[str]] = {}
         self.touched: set = set()                       # the keys the current job asked for
+        self.serving = False                            # between begin() and trim(): what the job asked for is not dropped for the next thing it asks for
 
     def get(self, key):
         if key in self.items:
             self.items[key] = self.items.pop(key)       # most recently used goes last
             self.touched.add(key)
             return self.items[key]
-        while len(self.items) >= self.limit:            # a different model is about to load: the old one goes first, from the card and the host alike
-            old = next(iter(self.items))
+        self._make_room()                                # a different model is about to load: the old one goes first, from the card and the host alike
+        return None
+
+    def _make_room(self) -> None:
+        while len(self.items) >= self.limit:
+            old = next((k for k in self.items if not (self.serving and k in self.touched)), None)
+            if old is None:                             # everything here belongs to the running job, which still needs it
+                break
             self.discard(old)
             if old in self.items:                       # still in use: it cannot go now
                 break
-        return None
 
     def add(self, key, model, parts: Dict[str, torch.nn.Module], stream: Dict[str, str] = None) -> Dict[str, str]:
         """Register the model's parts (all or none) and keep it. Returns part name -> memory name."""
-        while len(self.items) >= self.limit:
-            old = next(iter(self.items))
-            self.discard(old)
-            if old in self.items:
-                break
+        self._make_room()
         names, done = {}, []
         try:
             for name, module in parts.items():
@@ -93,7 +95,7 @@ class ModelCache:
         return names
 
     def begin(self) -> None:
-        self.touched = set()
+        self.touched, self.serving = set(), True
 
     def keep_only_for(self, modules, known) -> None:
         """At the start of a request: a part whose module is not in this request is not needed and goes now. A part is named by a key
@@ -105,6 +107,7 @@ class ModelCache:
 
     def trim(self) -> None:
         """What the job that just ended did not ask for is not kept: it is not needed now and nothing says the next one will."""
+        self.serving = False
         for key in [k for k in self.items if k not in self.touched]:
             self.discard(key)
 

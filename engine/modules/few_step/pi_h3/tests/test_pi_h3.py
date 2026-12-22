@@ -180,3 +180,27 @@ def test_a_bias_alone_is_replaced_in_any_layer():
     r.tensors["bias"] = torch.ones(3)
     x = torch.randn(2, 4)
     assert torch.allclose(r.hook(layer, (x,), layer(x)), x @ layer.weight.T + 1, atol=1e-6)
+
+
+@pytest.mark.parametrize("merge", [False, True])
+def test_an_ordinary_lora_still_acts_on_a_layer_the_file_replaces(tmp_path, merge):
+    from backend.hooks import Addition
+    model = tiny_h3(blocks=2)
+    layer = model.denoiser.blocks[0].attn.out_proj
+    made = lambda: Addition(down=torch.randn(2, layer.in_features, generator=torch.Generator().manual_seed(3)),        # noqa: E731
+                            up=torch.randn(layer.out_features, 2, generator=torch.Generator().manual_seed(4)), scale=1.0)
+    path = make_file(tmp_path, model, lora=False)
+    x = torch.randn(3, layer.in_features)
+    answers = []
+    for with_lora in (False, True):
+        hooks = RunHooks()
+        if with_lora and merge:
+            hooks.merges[layer], hooks.merge_key = [made()], [("sha", 1.0, "denoiser")]
+        elif with_lora:
+            hooks.additions.add(layer, made())
+        server.sample(ModuleRun("pi_h3", {"adapter": "x"}, hooks, ctx_for(path), model=model))
+        assert layer not in hooks.merges and (not merge or not with_lora or len(hooks.merge_key) == 2)
+        answers.append(layer(x))
+        hooks.close()
+    one = made()
+    assert torch.allclose(answers[1] - answers[0], x @ one.down.T @ one.up.T, atol=1e-4)

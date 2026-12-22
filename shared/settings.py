@@ -98,6 +98,9 @@ def validate_setting(key: str, spec: Any, siblings: Dict[str, dict]) -> dict:
         if not isinstance(spec["default"], str):
             raise SchemaError(f"{where} is a {kind} but its default is not a string.")
 
+    if "required" in spec and (kind not in ("text", "path") or not isinstance(spec["required"], str) or not spec["required"]):
+        raise SchemaError(f"{where}: required is, for a text or a path, the sentence said when it is empty.")
+
     if "when" in spec:
         _validate_when(spec["when"], where, siblings, key)
 

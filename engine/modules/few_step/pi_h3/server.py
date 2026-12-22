@@ -69,7 +69,7 @@ def install(run, adapter, denoiser, strength, sound):
         if r is None:
             r = replaced[layer] = Replace(layer)
             r.strength = min(strength, sound) if "audio_out" in key else strength
-            run.hooks.additions.handles.append(layer.register_forward_hook(r.hook))
+            run.hooks.replace_output(layer, r.hook)
         r.tensors[leaf] = tensor
     for key, (a, b) in adapter.lora.items():
         layer, _ = layer_of(denoiser, key)

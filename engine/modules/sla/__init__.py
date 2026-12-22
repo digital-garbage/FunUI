@@ -61,7 +61,7 @@ SETTINGS = {
     "references": {"type": "enum", "default": "off", "label": "Reference pictures", "when": {"enabled": True, "method": ["sla", "sol-attn"]},
                    "options": [{"value": "off", "label": "off"}, {"value": "light", "label": "light"}, {"value": "heavy", "label": "heavy"}],
                    "hint": "off: skipped like the video. light: keeps the most relevant parts. heavy: kept exact, but slow with big references."},
-    "veda_predictor": {"type": "model", "kind": "veda_predictor", "default": "", "label": "Veda predictor", "when": {"enabled": True, "method": "veda"},
+    "veda_predictor": {"type": "model", "kind": "veda_predictor", "default": "", "optional": True, "label": "Veda predictor", "when": {"enabled": True, "method": "veda"},
                        "hint": "The predictor file for Veda. Blank takes the text-to-video one when it is there, else the first. It runs at the budget it was trained for, so the sparsity settings do not apply."},
     "tail": {"type": "bool", "default": False, "label": "Keep a summary of skipped parts", "when": {"enabled": True, "method": "sla", "engine": "comfy_kitchen"},
              "hint": "Compiled kernel engine: also keeps a rough summary of the skipped parts. Leave it off to match the SLA turbo LoRA."},

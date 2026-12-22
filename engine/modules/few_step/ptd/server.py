@@ -90,7 +90,7 @@ def sample(run) -> None:
     if adapter.heads:
         for name in adapter.heads[0]:
             parent, _, attr = name.rpartition(".")
-            handles.append(getattr(denoiser.get_submodule(parent), attr).register_forward_hook(hops.head_hook(name)))
+            run.hooks.replace_output(getattr(denoiser.get_submodule(parent), attr), hops.head_hook(name))
     handles.append(denoiser.final_layer.audio_out.register_forward_hook(hops.audio_clock))
 
     own = SharedClock(shift=1.0, audio_shift=schedule.native_audio_shift(adapter.grid[0]))

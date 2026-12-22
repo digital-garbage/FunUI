@@ -2,7 +2,7 @@ import weakref
 
 import torch
 
-from backend.runner import let_go
+from backend.runner import ModelCache, let_go
 
 
 class Holder:
@@ -109,3 +109,21 @@ def test_a_module_that_is_not_asked_for_lets_go_of_the_files_it_kept():
     few_step.release()
     streaming.release()
     assert not ptd._kept and not streaming._kept
+
+
+def test_parts_of_the_running_job_never_push_each_other_out():
+    class Mem:
+        parts = {}
+        def register(self, *a, **k): pass
+        def discard(self, *a): pass
+        def forget(self, *a): pass
+    cache = ModelCache(Mem(), limit=2)
+    cache.add("old", object(), {})
+    cache.begin()
+    for key in ("a", "b", "c"):
+        assert cache.get(key) is None
+        cache.add(key, object(), {})
+    assert set(cache.items) == {"a", "b", "c"}, "the job needs all three, and the one it does not need is gone"
+    cache.trim()
+    cache.add("later", object(), {})
+    assert len(cache.items) <= 2

@@ -1,5 +1,7 @@
 """EchoShift: the disliked direction leaves a matching frame, the client packs the right clips, a tiny H3 run captures its clip."""
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 import torch
@@ -83,3 +85,14 @@ def test_a_tiny_h3_run_keeps_its_clip_and_steers_with_a_bank():
     assert not torch.allclose(plain, steered) and "steered" in run.notes[-1]
     with pytest.raises(ValueError):
         server.sample(ModuleRun("echoshift", {}, RunHooks(), None))
+
+
+def test_clips_of_another_length_count_and_the_runs_own_size_decides(monkeypatch):
+    rows = [{"reward": r, "rows": {"latent": np.zeros(s, np.float16)}} for r, s in
+            ((-1, (8, 7, 6, 10)), (-1, (8, 3, 6, 10)), (1, (8, 3, 6, 10)), (-1, (8, 3, 4, 4)))]
+    handle = SimpleNamespace(key="fox", frozen=False, rows=lambda *a, **k: rows)
+    run = learning.PrepareRun("echoshift", {}, handle, size={"width": 160, "height": 96, "length": 22})
+    bank = part.prepare(run)[0]["bank"]
+    assert len(bank["neg"]) == 2 and len(bank["pos"]) == 1, "both lengths at this size, not the newest clip's other size"
+    run = learning.PrepareRun("echoshift", {}, handle, size={"width": 512, "height": 256})
+    assert part.prepare(run)[0]["bank"] == {"neg": [], "pos": []} and "none of the 4" in run.notes[0]

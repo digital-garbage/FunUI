@@ -140,11 +140,18 @@ def _choose(project: dict, modules: Sequence[ModuleDecl], model: ModelDecl, serv
             plan.refusals.extend(problems)
             continue
         files = [k for k, spec in decl.settings.items() if spec["type"] == "model" and not spec.get("optional") and _applies(spec, values)]
+        if files and not any(values.get(k) for k in files) and decl.switch:      # it is on, so it must not be left out in silence
+            plan.refusals.append(f"{decl.title}: no file is picked for {decl.settings[files[0]]['label']}. Pick one, or switch {decl.title} off.")
+            continue
         if files and not any(values.get(k) for k in files):
             plan.inactive.append((decl.id, "no file picked"))       # a module that applies files has nothing to read
             continue
         if decl.id not in installed:
             plan.inactive.append((decl.id, "not installed on the server"))
+            continue
+        blank = [spec["required"] for key, spec in decl.settings.items() if spec.get("required") and _applies(spec, values) and not str(values.get(key) or "").strip()]
+        if blank:
+            plan.refusals.extend(f"{decl.title}: {why}" for why in blank)
             continue
         empty = [spec for key, spec in decl.settings.items() if spec.get("model_blocks") and _applies(spec, values)
                  and not blocks.parse_blocks(values.get(key), 10_000)[0]]
