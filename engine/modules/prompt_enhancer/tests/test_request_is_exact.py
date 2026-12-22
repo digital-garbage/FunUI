@@ -13,8 +13,8 @@ PIER, PINES, FOX = ({"name": "Harbour", "triggers": ["HARB"], "replacements": ["
 BOOK = {"entries": [{"comment": "Mira", "content": "GREENEYES", "keys": ["mira"]}, {"comment": "Again", "content": "GREENEYES", "keys": ["mira"]}]}
 
 # Everything the app writes into a rewrite request by itself.
-APP = [en.REQUEST_RULE, "STANDING NOTES from the user (they always apply):\n- ", "PROMPT TO REWRITE:", "NEW REQUEST:", "ORIGINAL PROMPT:",
-       "YOUR LATEST REWRITE:", "USER FEEDBACK (oldest first):\n- ", "Feedback on your earlier rewrite, apply it:\n- ",
+APP = [en.REQUEST_RULE, "STANDING NOTES from the user (they always apply):\n- ", "PROMPT TO REWRITE:", "NEW REQUEST:",
+       "Feedback on your earlier rewrite, apply it:\n- ",
        "EARLIER IN THIS CONVERSATION (oldest first):", "User commented: ", "You: ", "[Shortcut] ", "Variant 1: ", "Variant 2: ", "[Lore] "]
 
 
@@ -40,7 +40,7 @@ def _clean(monkeypatch):
 
 
 def ask(clip, **kw):
-    given = {"enabled": True, "instructions": "MYRULES", "revision_prompt": "MYREVISION", "turns_prompt": "MYTURNS", "conversation_prompt": "MYPLAIN",
+    given = {"enabled": True, "instructions": "MYRULES", "turns_prompt": "MYTURNS", "conversation_prompt": "MYPLAIN",
              "reference_intro": "MYINTRO", "fixed_prompt": "MYFIXED [[PROMPT_PREFIX]] [[PROMPT_POSTFIX]]", **kw}
     out, status = nodes.enhance_prompt(given.pop("text", "PAPERBOAT"), clip=clip, **given)
     assert "ANSWER" in out, status
@@ -73,9 +73,10 @@ def test_every_mix_of_fields_sends_exactly_those_fields_once():
         kw = {"shortcuts": "Harbour", "lorebooks": "a.json"} if picks else {}
         kw.update({"notes": "NORAIN"} if notes else {}, **({"chat": comment} if said else {}), **({"pass_rating": True, "rating_line": "RATEDGOOD"} if rating else {"rating_line": "RATEDGOOD"}))
         kw.update({"scope": "own", "head": "PREFIX", "tail": "POSTFIX", "text": "PREFIX PAPERBOAT POSTFIX"} if own else {})
-        want = ["MYRULES", "PAPERBOAT", *(["MYINTRO", "Harbour", "WOODENPIER"] if picks else []), *(["NORAIN"] if notes else []),
-                *(["WARMER"] if said else []), *(["RATEDGOOD"] if rating else []), *(["MYFIXED", "PREFIX", "POSTFIX"] if own else [])]
-        assert left_over(ask(Clip(), **kw), *want, *(["MYREVISION"] if said else [])) == [], (picks, notes, said, rating, own)
+        alone = ["MYRULES", "PAPERBOAT", *(["MYINTRO", "Harbour", "WOODENPIER"] if picks else []), *(["NORAIN"] if notes else []), *(["MYFIXED", "PREFIX", "POSTFIX"] if own else [])]
+        want = [*alone, *(["WARMER"] if said else []), *(["RATEDGOOD"] if rating else [])]
+        # without a conversation nothing that was said before goes along: no comment, no rating
+        assert left_over(ask(Clip(), **kw), *alone) == [], (picks, notes, said, rating, own)
         # in a conversation: the first request, and one after an answer
         for later, picture in ((False, False), (True, False), (True, True)):
             nodes.CONVOS.clear()
@@ -169,3 +170,15 @@ def test_the_briefing_question_is_asked_with_the_rules_filled_in(monkeypatch):
     monkeypatch.setattr(en, "briefing_question", lambda clip, text, **kw: seen.append(kw["system"]) or "")
     ask(Clip(), briefing=True, instructions="MYRULES for [[ASPECT_RATIO]]", aspect_ratio="1:1 square")
     assert seen == ["MYRULES for 1:1 square"]
+
+
+@pytest.mark.parametrize("picture", [False, True])
+def test_nothing_said_before_reaches_the_model_once_the_conversation_is_switched_off(picture):
+    said = {"chat": json.dumps([{"id": "1", "comment": "WARMER", "rewrites": {"whole": "OLDREWRITE"}}]), "pass_rating": True, "rating_line": "RATEDGOOD", "rating_scene": "s1", "conversation": "c", "scene": "s1"}
+    clip = Clip()
+    ask(clip, text="FIRSTONE", to_chat=True, **said)
+    nodes.CONVOS["c"]["summary"] = "OLDSUMMARY"
+    macros = "MYRULES [[CONVERSATION]] [[PREVIOUS_MODEL_OUTPUT]] [[PREVIOUS_PROMPT]] [[LAST_USER_COMMENT]] [[COMMENTS_HISTORY]] [[RATING]] [[LAST_RATING]] [[CONVERSATION_SUMMARY]]"
+    text = ask(clip, instructions=macros, to_chat=False, image=object() if picture else None, **said)
+    assert not [x for x in ("ANSWER1", "FIRSTONE", "WARMER", "OLDREWRITE", "RATEDGOOD", "OLDSUMMARY", "MYTURNS", "MYPLAIN") if x in text], text
+    assert clip.parts[-1][1] == () and len(nodes.CONVOS["c"]["turns"]) == 1          # and the conversation itself is left as it was

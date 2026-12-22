@@ -1,5 +1,5 @@
-// Chat: comment on the enhancer's last rewrite. The next Generate rewrites again with every comment still applying; Reset starts over.
-// The comments are the project's own (editor_settings.enhance_chat); a generate hook hands them to the enhancer node for the prompt they were about.
+// Chat: talk to the enhancer and comment on its last rewrite while "Send everything into chat" is on. Reset starts over.
+// The comments are the project's own (editor_settings.enhance_chat); a generate hook hands them to the enhancer node.
 import { dropEnd, engineOf, rulesOf as rulesIn, scrollParent } from "../../shell/chatkit.js";
 import { composer as c } from "../../composer/composer.js";
 import { effFps, effFrames, genUnitId, isGenerative, unitRoot } from "../../shell/scenes.js";
@@ -43,16 +43,15 @@ export function unitLength(project, scene) {
   return lengthText(group.reduce((t, s) => t + effFrames(s, project), 0) - Math.max(0, group.length - 1), effFps(root, project));
 }
 
-/** Generate hook: the comments about THIS typed prompt go to the enhancer slot; the others are said to be left out. The clip's length goes with them. */
+/** Generate hook: the comments of the conversation, the notes and the clip's length and shape go to the enhancer slot. */
 export function chatHook({ project, scene, slots, frames }) {
   const settings = project.editor_settings || {}, chat = settings.enhance_chat, slot = (slots || []).find((s) => s.node === NODE);
   const notes = typeof settings.enhance_notes === "string" ? settings.enhance_notes.trim() : "";
   const length = lengthText(frames, effFps(scene, project)), aspect = aspectOf(project, scene, slots);
   if (!slot || (!Array.isArray(chat) && !notes && !length && !aspect)) return null;
-  // In a conversation every comment belongs to it, whatever prompt it was made on; otherwise only the ones about this prompt apply.
-  const typed = (scene.text || "").trim(), all = Array.isArray(chat) ? chat : [];
-  const mine = all.filter((r) => r && ((slot.inputs || {}).to_chat === true || r.original === undefined || r.original === typed)), left = all.length - mine.length;
-  return { inputs: mine.length || notes || length || aspect ? { [slot.id]: { ...(mine.length ? { chat: JSON.stringify(mine) } : {}), ...(notes ? { notes } : {}), ...(length ? { video_length: length } : {}), ...(aspect ? { aspect_ratio: aspect } : {}) } } : {}, notes: left ? [`${left} Chat comment(s) are about a different prompt and were left out of this run.`] : [] };
+  // Comments are part of the conversation, whatever prompt they were made on; with it off the model gets nothing that was said before.
+  const mine = (slot.inputs || {}).to_chat === true && Array.isArray(chat) ? chat.filter(Boolean) : [];
+  return { inputs: mine.length || notes || length || aspect ? { [slot.id]: { ...(mine.length ? { chat: JSON.stringify(mine) } : {}), ...(notes ? { notes } : {}), ...(length ? { video_length: length } : {}), ...(aspect ? { aspect_ratio: aspect } : {}) } } : {}, notes: [] };
 }
 
 /** The notes after the model's REMEMBER / FORGET lines: numbers (or exact texts) are dropped from the list as it was, then new ones are added once. */
@@ -198,9 +197,9 @@ export function chat(app, own) {
       } catch (e) { draft = [message, draft].filter((x) => x.trim()).join("\n\n"); c.toast.warn({ text: `No reply: ${(e && e.message) || e}` }); }
       refocus = app.dom.typingIn(page.node, "TEXTAREA"); replying = false; stick = true; look(true);        // forced: a person typing the next message must still see this answer arrive
     };
-    page.set([c.label.section({ text: "Chat" }), c.hint.default({ text: "Send gets an answer now. Comment is kept and goes with the next prompt as part of one message. With \"Send everything into chat\" on (Enhance tab), every request and answer shows here. Reset starts over." }),
+    page.set([c.label.section({ text: "Chat" }), c.hint.default({ text: "Send gets an answer now. Comment is kept and goes with the next prompt as part of one message. Both need \"Send everything into chat\" (Enhance tab): with it off the enhancer gets each prompt alone, and what was said here stays out. Reset starts over." }),
       c.region.stack({ gap: "sm", children: bubbles }), notesBox, box,
-      c.toolbar.default({ items: [c.button.sm({ label: replying ? "Replying…" : "Send", tone: "primary", busy: Boolean(replying), disabled: !canChat || replying, title: canChat ? "Send a message and get an answer now" : "Needs \"Send everything into chat\" and an Engine model in the Enhance tab", onClick: say }), c.button.sm({ label: "Comment", title: "Kept for the next Generate: it goes with that prompt as part of one message", onClick: comment })], trailing: [c.button.sm({ label: "Refresh", tone: "ghost", title: "Reload the conversation from the enhancer", onClick: () => { stick = true; look().then(() => draw(true)); } }), c.button.sm({ label: "Top ^", tone: "ghost", title: "Back to the start of the conversation", onClick: () => scrollTo(false) }), c.button.sm({ label: "Reset", tone: "ghost", title: "Forget the conversation and the comments, and start over", disabled: !list.length && !convo.length, onClick: async () => { const pid = p.project && p.project.id; if (!(await c.modal.dialogue({ title: "Reset the chat?", message: "The conversation and every comment kept for the next Generate are forgotten.", tone: "danger", confirmLabel: "Reset" }).result) || !p.project || p.project.id !== pid) return; p.setPref("enhance_chat", []); p.setPref("enhance_chat_epoch", (Number(p.pref("enhance_chat_epoch", 0)) || 0) + 1); draw(true); } })] })]);
+      c.toolbar.default({ items: [c.button.sm({ label: replying ? "Replying…" : "Send", tone: "primary", busy: Boolean(replying), disabled: !canChat || replying, title: canChat ? "Send a message and get an answer now" : "Needs \"Send everything into chat\" and an Engine model in the Enhance tab", onClick: say }), c.button.sm({ label: "Comment", disabled: inp.to_chat !== true, title: inp.to_chat === true ? "Kept for the next Generate: it goes with that prompt as part of one message" : "Needs \"Send everything into chat\" in the Enhance tab", onClick: comment })], trailing: [c.button.sm({ label: "Refresh", tone: "ghost", title: "Reload the conversation from the enhancer", onClick: () => { stick = true; look().then(() => draw(true)); } }), c.button.sm({ label: "Top ^", tone: "ghost", title: "Back to the start of the conversation", onClick: () => scrollTo(false) }), c.button.sm({ label: "Reset", tone: "ghost", title: "Forget the conversation and the comments, and start over", disabled: !list.length && !convo.length, onClick: async () => { const pid = p.project && p.project.id; if (!(await c.modal.dialogue({ title: "Reset the chat?", message: "The conversation and every comment kept for the next Generate are forgotten.", tone: "danger", confirmLabel: "Reset" }).result) || !p.project || p.project.id !== pid) return; p.setPref("enhance_chat", []); p.setPref("enhance_chat_epoch", (Number(p.pref("enhance_chat_epoch", 0)) || 0) + 1); draw(true); } })] })]);
     if (refocus) { refocus = false; const t = box.node.tagName === "TEXTAREA" ? box.node : box.node.querySelector("textarea"); if (t) { t.focus(); if (t.setSelectionRange) t.setSelectionRange(t.value.length, t.value.length); } }        // the caret returns to the message being typed
   }
   const look = (force) => app.api.enhancerRuns().then((r) => { learnClock(r); all = r.runs || []; last = all.filter((x) => x.kind !== "chat").slice(-1)[0] || null; draw(force); if (stick) { stick = false; later(() => scrollTo(true)); } }).catch(() => {});

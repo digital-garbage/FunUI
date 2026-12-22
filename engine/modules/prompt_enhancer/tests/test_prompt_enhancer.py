@@ -77,16 +77,6 @@ def test_a_looping_model_is_cut_at_a_sentence_and_a_long_one_by_the_users_limit(
 
 # --- chat -------------------------------------------------------------------
 
-def test_chat_shows_only_the_latest_rewrite_and_every_comment():
-    e = en()
-    rounds = [{"rewrites": {"whole": "v1"}, "comment": "warmer"},
-              {"rewrites": {"whole": "v2"}, "comment": "no rain"}]
-    block = e.chat_block(rounds)
-    assert "v2" in block and "v1" not in block and "- warmer\n- no rain" in block
-    assert e.chat_block([{"comment": "  "}, "junk", None]) == ""
-    assert e.chat_block([{"rewrites": {"3": "only scene 3"}, "comment": "x"}], scene=3).count("only scene 3") == 1
-
-
 def test_an_echoed_conversation_is_cut():
     e = en()
     assert e.cut_chat_echo("The fox runs.\n\nUSER FEEDBACK (oldest first):\n- warmer") == "The fox runs."
@@ -157,15 +147,6 @@ def test_an_empty_prompt_is_skipped_not_sent():
     assert out == "   " and "empty" in status and clip.seen == {}
 
 
-def test_chat_revision_goes_in_the_system_turn_and_an_echo_is_cut():
-    e = en()
-    clip = FakeClip("The fox runs.\nUSER FEEDBACK: warmer")
-    chat = e.chat_block([{"rewrites": {"whole": "old"}, "comment": "warmer"}])
-    out, _, info = e.enhance(clip, "a fox", chat=chat)
-    assert out == "The fox runs." and e.CHAT_SYSTEM in clip.seen["text"]
-    assert "ORIGINAL PROMPT:\na fox" in clip.seen["text"] and info["sent"]
-
-
 # --- style -------------------------------------------------------------------
 
 def test_dynamic_asks_for_motion_and_keeps_every_guard_of_the_default():
@@ -179,28 +160,19 @@ def test_dynamic_asks_for_motion_and_keeps_every_guard_of_the_default():
 
 @pytest.mark.parametrize("style", ["default", "dynamic", "nonsense"])
 @pytest.mark.parametrize("typed", ["", "Make it blue."])
-@pytest.mark.parametrize("with_chat", [False, True])
 @pytest.mark.parametrize("with_reference", [False, True])
-def test_style_matrix_typed_instructions_win_then_style_then_default(style, typed, with_chat, with_reference):
+def test_style_matrix_typed_instructions_win_then_style_then_default(style, typed, with_reference):
     e = en()
     clip = FakeClip("A fox runs.")
-    chat = e.chat_block([{"rewrites": {"whole": "old"}, "comment": "faster"}]) if with_chat else ""
     ref = "\n\nREF" if with_reference else ""
-    out, _, info = e.enhance(clip, "a fox", system=typed, style=style, chat=chat, reference_text=ref)
+    out, _, info = e.enhance(clip, "a fox", system=typed, style=style, reference_text=ref)
     assert out == "A fox runs." and info["ok"]
     sent = clip.seen["text"]
     want = typed or e.STYLES.get(style, e.SYSTEM_PROMPT)           # an unknown style falls back to the default
     assert sent.startswith(want)
     other = e.DYNAMIC_PROMPT if want is not e.DYNAMIC_PROMPT else e.SYSTEM_PROMPT
     assert other not in sent
-    assert (e.CHAT_SYSTEM in sent) is with_chat and ("REF" in sent) is with_reference and "a fox" in sent
-
-
-def test_a_rating_without_its_rewrite_stands_ahead_of_the_request_and_only_when_asked_for(node):
-    for on, want in ((True, True), (False, False)):
-        clip = FakeClip("A fox sprints.")
-        _exec(clip, "a fox", enabled=True, seed=3, pass_rating=on, rating_line="RATED liked")
-        assert ("RATED liked\n\nPROMPT TO REWRITE:\na fox" in clip.seen["text"]) is want and clip.seen["text"].count("RATED liked") == int(want)
+    assert ("REF" in sent) is with_reference and "a fox" in sent
 
 
 def test_send_everything_into_chat_keeps_earlier_turns_per_conversation(node):
@@ -590,7 +562,7 @@ def test_every_run_gets_a_chat_id_that_only_rises(node):
 
 def test_every_system_prompt_can_be_replaced_and_empty_means_the_built_in_one(node, monkeypatch):
     node.CONVOS.clear()
-    assert set(en().PROMPT_FIELDS) == {"chat_prompt", "notes_prompt", "compact_prompt", "revision_prompt", "conversation_prompt", "turns_prompt", "marks_prompt", "fixed_prompt", "edit_prompt", "refine_prompt",
+    assert set(en().PROMPT_FIELDS) == {"chat_prompt", "notes_prompt", "compact_prompt", "conversation_prompt", "turns_prompt", "marks_prompt", "fixed_prompt", "edit_prompt", "refine_prompt",
                                        "request_prompt", "briefing_prompt", "edit_text_prompt", "helper_prompt", "helper_text_prompt", "helper_compact_prompt"}
     assert all(en().defaults()[k].strip() for k in en().PROMPT_FIELDS) and en().pick({"chat_prompt": "  "}, "chat_prompt") == en().CHAT_REPLY_SYSTEM
     run = lambda clip, text, **kw: _exec(clip, text, enabled=True, seed=3, to_chat=True, conversation="s:0", **kw)
@@ -603,10 +575,6 @@ def test_every_system_prompt_can_be_replaced_and_empty_means_the_built_in_one(no
     turns = FakeClip("A bat.")
     run(turns, "a bat", turns_prompt="MY TURN RULES")
     assert "MY TURN RULES" in turns.seen["text"] and en().CONVO_NATIVE_SYSTEM not in turns.seen["text"]
-    # the revision rules for comments outside a conversation
-    rev = FakeClip("A fox.")
-    _exec(rev, "a fox", enabled=True, seed=3, chat=json.dumps([{"comment": "warmer", "rewrites": {"whole": "A fox."}}]), revision_prompt="MY REVISION")
-    assert "MY REVISION" in rev.seen["text"] and en().CHAT_SYSTEM not in rev.seen["text"]
     # the chat answer and the notes rule, and the note-taker
     chat = FakeClip("Sure.")
     pick_engine(monkeypatch, node, chat)
@@ -796,8 +764,8 @@ def test_thinking_follows_the_comments_switch_when_there_is_something_to_follow_
     node.CONVOS.clear()
     comment = json.dumps([{"id": "a", "comment": "warmer", "original": "x"}])
     _exec(FakeClip("A fox runs."), "fox", enabled=True, seed=3, thinking=True, thinking_comments=False)
-    _exec(FakeClip("A fox runs."), "fox", enabled=True, seed=3, thinking=False, thinking_comments=True, chat=comment)
-    _exec(FakeClip("A fox runs."), "fox", enabled=True, seed=3, thinking=True, thinking_comments=False, chat=comment)
+    _exec(FakeClip("A fox runs."), "fox", enabled=True, seed=3, thinking=False, thinking_comments=True, chat=comment, to_chat=True, conversation="t:1")
+    _exec(FakeClip("A fox runs."), "fox", enabled=True, seed=3, thinking=True, thinking_comments=False, chat=comment, to_chat=True, conversation="t:2")
     _exec(FakeClip("A fox runs."), "fox", enabled=True, seed=3, thinking=False, thinking_comments=True)        # the main switch off, nothing to follow: no thinking
     _exec(FakeClip("A fox runs."), "fox", enabled=True, seed=3, thinking=False, thinking_comments=True, pass_rating=True, rating_line="Rating: 4/5 stars")   # a rating alone is not a comment
     assert seen == [True, True, False, False, False]
@@ -865,7 +833,7 @@ def test_a_briefing_question_is_asked_of_the_person_and_the_answer_reaches_the_r
     assert briefing.answer("999", "late") is False
 
 
-def test_a_briefing_question_is_asked_once_for_a_while_across_runs_and_the_answers_are_kept(monkeypatch):
+def test_a_briefing_question_is_asked_once_for_a_while_across_takes_of_one_prompt(monkeypatch):
     from engine.modules.prompt_enhancer import briefing, nodes, enhance as en
     asked = []
     ids = iter(["run-1", "run-2", "run-3", "run-4"])
@@ -884,12 +852,13 @@ def test_a_briefing_question_is_asked_once_for_a_while_across_runs_and_the_answe
     monkeypatch.setattr(en, "briefing_question", fake)
     briefing._ASKED.clear()
     first = nodes._briefed(object(), "scene 1")
-    again = nodes._briefed(object(), "scene 2")                       # the same question in other words: not asked again
-    third = nodes._briefed(object(), "scene 3")
-    last = nodes._briefed(object(), "scene 4")                        # nothing new to ask: the answers still go with the request
+    again = nodes._briefed(object(), "scene 1")                       # the same question in other words: not asked again
+    third = nodes._briefed(object(), "scene 1")
+    last = nodes._briefed(object(), "scene 1")                        # nothing new to ask: the answers still go with the request
     assert asked == ["Which season is it?", "Day or night?"]
+    assert briefing.asked(about="scene 2") == []                       # another prompt gets nothing that was said about this one
     briefing._ASKED[0] = (0, *briefing._ASKED[0][1:])                  # an answer older than half an hour is forgotten
-    assert [q for q, _ in briefing.asked()] == ["Day or night?"]
+    assert [q for q, _ in briefing.asked(about="scene 1")] == ["Day or night?"]
     assert seen[1] == [("Which season is it?", "Winter")]             # the model is told what was already asked
     assert "Winter" in first and "Winter" in again and third.count("Their answer") == 2 and last.count("Their answer") == 2
 

@@ -96,7 +96,6 @@ export function enhance(app, own) {
     ["briefing_prompt", "Briefing question", "How the model decides on the one question it may ask you before a rewrite.", 4, null, "brief"],
     ["conversation_prompt", "Conversation, plain encoders", "Sent with the earlier turns to an encoder that takes no chat turns.", 5, null, "chat"],
     ["turns_prompt", "Conversation, Gemma 4", "Sent to a model that takes real chat turns.", 5, null, "chat"],
-    ["revision_prompt", "Comments", "How comments are applied when there is no conversation.", 5, null, "nochat"],
     ["rating_prefix", "Rating line opening", "The words in front of the rating when Pass the rating is on.", 2, () => RATING_PREFIX, "rate"],
     ["chat_prompt", "Chat answers", "Send in the Chat tab: how the model answers you.", 5, null, "talk"],
     ["edit_prompt", "Editing its own rules", "Tells the chat model it can read and propose changes to its own rules; [[RULES_SHEET]] is the list.", 5, null, "edit"],
@@ -127,7 +126,7 @@ export function enhance(app, own) {
     const styles = defaults && defaults.styles ? Object.keys(defaults.styles) : ["default", "dynamic"], style = styles.includes(val("style", "default")) ? val("style", "default") : "default";
     // A setting that hangs on another is greyed out, not hidden, while that one is off: `dep` names what it hangs on.
     const engineSet = Boolean(String(val("engine_model", "")).trim() || val("encoder_file", "")), chat = val("to_chat", false), sum = val("compact", true), rate = val("pass_rating", false), encoder = Boolean(val("encoder_file", "")), pic = val("use_image", true), cont = continuityOn();
-    const live = { own: val("scope", "whole") === "own", chat, nochat: !chat, rate: chat && rate, talk: chat && engineSet, edit: chat && engineSet && val("self_edit", false), refine: val("refine_passes", 0) > 0, brief: val("briefing", false), helper: true, sum };
+    const live = { own: val("scope", "whole") === "own", chat, rate: chat && rate, talk: chat && engineSet, edit: chat && engineSet && val("self_edit", false), refine: val("refine_passes", 0) > 0, brief: val("briefing", false), helper: true, sum };
     const CHAT = ["talk", "edit", "helper", "sum"];      // prompts the Chat tab and the Helper use: not tied to the enhancer's own switch
     const off = (...needs) => !on || needs.some((n) => !n);
     const free = (...needs) => needs.some((n) => !n);            // the model itself (pick, download, load), and what the Chat tab and the Helper write with, work with the enhancer off
@@ -147,7 +146,7 @@ export function enhance(app, own) {
     const group = (id, label, summary, rows, dflt = false) => c.inset.fold({ label, summary, open: folds[id] ?? dflt, onToggle: (o) => { folds[id] = o; }, rows: rows.filter(Boolean) });
     // What each group says while it is closed: its main choice.
     const count = (name) => String(val(name, "")).split(/\r?\n/).filter((x) => x.trim()).length, some = (n, one) => (n ? `${n} ${one}${n > 1 ? "s" : ""}` : "");
-    const thinks = [val("thinking", false) && "rewrites", val("thinking_comments", true) && "comments", chat && val("thinking_chat", true) && "chat", val("thinking_helper", true) && "Helper"].filter(Boolean);
+    const thinks = [val("thinking", false) && "rewrites", chat && val("thinking_comments", true) && "comments", chat && val("thinking_chat", true) && "chat", val("thinking_helper", true) && "Helper"].filter(Boolean);
     const own = PROMPTS.filter(([n]) => String(val(n, "")).trim()).length;
     const modelName = String(val("engine_model", "") || val("encoder_file", "")).replace(/^comfy:/, "").split(/::|@/)[0].split("/").pop();
     const modelState = engine.download ? "downloading" : engine.loading || engine.phase === "loading" ? "loading" : engine.phase === "ready" ? "ready" : engine.phase === "error" ? "could not load" : "not loaded";
@@ -193,11 +192,11 @@ export function enhance(app, own) {
         num("Seed", val("seed", 0), 0, 2 ** 53, 1, "seed", "0 = a fresh rewrite every Generate; any other number repeats the same rewrite. Greedy does not use it.", free(engineSet, !greedy), true),
         ...DIALS.filter(([n]) => /penalty$/.test(n)).map(([n, d, lo, hi, st, hint]) => num(DIAL_LABEL[n], val(n, d), lo, hi, st, n, hint, free(engineSet))),
         c.toggle.default({ label: "Show live writing on this page", hint: "Off: the Enhance page stays still while the model writes, so nothing jumps under your hands. The Chat tab still streams, and Last run fills in when the run ends.", checked: liveOn(), disabled: off(), onChange: (x) => { try { localStorage.setItem("fp.enhance.live", x ? "1" : "0"); } catch { /* private window: lasts until reload */ } liveFlag = x; if (!x) writing = null; draw(); } }),
-        c.toggle.default({ label: "Ask why when I dislike a render", hint: "Right after you rate a render Disliked, a window asks what was wrong. Your answer is a comment on the last rewrite, used by the next Generate.", checked: Boolean(app.project && app.project.pref("enhance_ask_dislike", false) === true), disabled: off(), onChange: (v) => { if (app.project) app.project.setPref("enhance_ask_dislike", v); } }),
+        c.toggle.default({ label: "Ask why when I dislike a render", hint: "Right after you rate a render Disliked, a window asks what was wrong. Your answer is a comment on the last rewrite, used by the next Generate. Needs \"Send everything into chat\".", checked: Boolean(app.project && app.project.pref("enhance_ask_dislike", false) === true), disabled: off(chat), onChange: (v) => { if (app.project) app.project.setPref("enhance_ask_dislike", v); } }),
       ]),
       group("think", "Thinking", thinks.length ? thinks.join(", ").replace(/^./, (x) => x.toUpperCase()) : "Off", [
         toggle("Thinking", "Let a thinking model reason first on a plain rewrite, with no comments. Its reasoning eats the token budget.", "thinking", false, off()),
-        toggle("Enable thinking on comments", "A rewrite that has comments to follow reasons first. Off: it answers straight away and saves time.", "thinking_comments", true, off()),
+        toggle("Enable thinking on comments", "A rewrite that has comments to follow reasons first. Off: it answers straight away and saves time.", "thinking_comments", true, off(chat)),
         toggle("Enable thinking on chat messages", "Messages of the Chat tab are reasoned over first. Off: they answer straight away.", "thinking_chat", true, free(engineSet, chat)),
         toggle("Enable thinking in Helper", "The Helper reasons first before it acts. Off: it acts straight away, which is faster.", "thinking_helper", true, free(engineSet)),
         num("Thinking budget", val("thinking_budget", 0), 0, 16384, 64, "thinking_budget", "Most tokens a model may think before the app closes the thought and makes it answer. 0 means no limit; 512 to 1024 is short.", free(engineSet)),
@@ -220,12 +219,12 @@ export function enhance(app, own) {
           c.hint.default({ text: "Nothing to show yet gives \"(nothing yet: none was given so far)\". A name that is not in this list stays as written. Turns that were shortened are only in [[CONVERSATION_SUMMARY]]." })] }) }),
       ]),
       group("conv", "Conversation", chat ? "On" : "Off", [
-        toggle("Send everything into chat", "Keeps one running conversation with the model: each request goes out with its earlier answers, your ratings and comments on them. Your earlier prompts are not sent again. Reset in the Chat tab starts it over.", "to_chat", false, free()),
+        toggle("Send everything into chat", "Keeps one running conversation with the model: each request goes out with its earlier answers, your ratings and comments on them. Your earlier prompts are not sent again. Off: each request goes out alone, with nothing said before it. Reset in the Chat tab starts it over.", "to_chat", false, free()),
         toggle("Pass the rating", "Part of the conversation: adds the rating of this scene, or of the scene just before it, next to the rewrite it is about.", "pass_rating", false, off(chat), true),
         toggle("Let the model edit its own rules", "The model can read its system prompts and propose changes to them in the Chat tab. Each change is shown before/after and applies only if you allow it. Needs a model with tool calls (Gemma 4, Qwen 3 and most newer chat models).", "self_edit", false, free(chat, engineSet), true),
         toggle("Summarise long conversations", "When a request would nearly fill the model's context window, the conversation so far is summarised and the summary is sent instead of every turn.", "compact", true, free(engineSet)),
         num("Context window (tokens)", val("context_tokens", 0), 0, 1048576, 256, "context_tokens", "Summarising starts at 80% of this. 0 uses 32768, or the model's own size if smaller.", free(engineSet, sum), true),
-        toggle("Comment button", "Shows a Comment button next to a scene's rating. A comment goes to the model with the next Generate, the same as in the Chat tab.", "comment_button", false, off()),
+        toggle("Comment button", "Shows a Comment button next to a scene's rating. A comment goes to the model with the next Generate, the same as in the Chat tab.", "comment_button", false, off(chat), true),
       ]),
       group("help", "Helper", `Temperature ${val("helper_temperature", 0.3)}`, [
         num("Max tokens in Helper", val("helper_max_length", 0), 0, 16384, 8, "helper_max_length", "The most the Helper may write in one answer. 0 means no limit, which is the default; it has its own setting so the rewrite's limit does not cut it short.", free(engineSet)),

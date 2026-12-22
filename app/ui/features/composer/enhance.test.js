@@ -116,11 +116,11 @@ test("settings that hang on another switch follow it and are greyed out while it
   const noChat = await grey({ enabled: true, encoder_file: "g.safetensors" });
   assert.equal(noChat("Send everything into chat"), false);
   assert.equal(noChat("Summarise long conversations"), false, "the Helper's own conversation is shortened too"); assert.equal(noChat("Pass the rating"), true);
-  assert.equal(noChat("Conversation, Gemma 4"), true); assert.equal(noChat("Comments"), false); assert.equal(noChat("Rewrite instructions"), false);
+  assert.equal(noChat("Conversation, Gemma 4"), true); assert.equal(noChat("Comment button"), true); assert.equal(noChat("Enable thinking on comments"), true); assert.equal(noChat("Rewrite instructions"), false);
   const chat = await grey({ enabled: true, to_chat: true, compact: false, greedy: true, encoder_file: "g.safetensors" });
   assert.equal(chat("Summarise long conversations"), false); assert.equal(chat("Pass the rating"), false);
   assert.equal(chat("Context window (tokens)"), true);       // summarising is off
-  assert.equal(chat("Conversation, Gemma 4"), false); assert.equal(chat("Comments"), true); assert.equal(chat("Rating line opening"), true);
+  assert.equal(chat("Conversation, Gemma 4"), false); assert.equal(chat("Comment button"), false); assert.equal(chat("Rating line opening"), true);
   assert.equal((await grey({ enabled: true, to_chat: true }))("Chat answers"), true, "no model picked");
   assert.equal(chat("Temperature"), true);                   // greedy: the first four dials are not used
   assert.equal(chat("Repetition penalty"), false); assert.equal(chat("Seed"), true);       // the penalties still apply; the seed does not
@@ -312,7 +312,7 @@ test("every group says its main choice while it is closed, and stays as the pers
   document.body.append(page.node);
   await new Promise((r) => setTimeout(r, 20));
   const folds = () => [...page.node.querySelectorAll("details.cx-inset-fold")], says = () => Object.fromEntries(folds().map((d) => [d.querySelector(".cx-inset-name").textContent, d.querySelector(".cx-inset-sum").textContent]));
-  assert.deepEqual(says(), { "Engine model": "m · ready", Speed: "fp8", "Main settings": "Only my own text", Thinking: "Chat", Picture: "Every picture of the scene", Reference: "2 shortcuts", "System prompts": "1 of 18 changed",
+  assert.deepEqual(says(), { "Engine model": "m · ready", Speed: "fp8", "Main settings": "Only my own text", Thinking: "Chat", Picture: "Every picture of the scene", Reference: "2 shortcuts", "System prompts": "1 of 17 changed",
     Conversation: "On", Helper: "Temperature 0.3", "Last rewrite": "Nothing yet" });
   const speed = folds().find((d) => d.textContent.startsWith("Speed"));
   speed.open = true; speed.dispatchEvent(new window.Event("toggle"));

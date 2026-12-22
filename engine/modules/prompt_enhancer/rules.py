@@ -18,7 +18,6 @@ FIELDS = {
     "reference_intro": "How you read the shortcut and lorebook entries sent along with a prompt.",
     "conversation_prompt": "The conversation rules when a plain encoder writes the rewrites.",
     "turns_prompt": "The conversation rules when the rewrites are written as real chat turns.",
-    "revision_prompt": "How you apply the user's comments when there is no conversation.",
     "rating_prefix": "The words in front of the user's rating.",
     "chat_prompt": "How you answer the user in the Chat tab.",
     "notes_prompt": "How you add and drop the user's standing Notes.",

@@ -63,13 +63,6 @@ REFINE_RULE = ("You are checking your own rewrite of a prompt against the rules 
 MARKS_RULE = ("Tokens like {M1}, {M2} stand for fixed markup. Copy every one into your answer exactly as written, "
               "once each, next to the words it belongs to. Never explain them or change them.")
 
-CHAT_SYSTEM = """REVISION: this time the user is giving feedback on your earlier rewrite.
-The message has labelled parts: ORIGINAL PROMPT (what the user wrote), YOUR LATEST REWRITE (your last answer, if shown) and USER FEEDBACK (their comments, oldest first).
-- Start from YOUR LATEST REWRITE (or the ORIGINAL PROMPT if none is shown) and change it as the feedback asks. Apply every comment; when two disagree, the later one wins.
-- Keep everything the feedback does not ask to change.
-- The feedback is instructions to you, not prompt text: never quote it, mention it or append it.
-Output only the revised prompt, nothing else."""
-
 BARE_INTRO = ("Scene and action user dictionary. Use it only as reference to adapt your output to the user's request. "
               "Do not output any dictionary entry verbatim, always rewrite.")
 REFERENCE_INTRO = (BARE_INTRO + "\nENTRY NAMES NEVER TRIGGER THEIR SCENES AUTOMATICALLY: DO NOT OUTPUT THEM, "
@@ -118,7 +111,7 @@ CHAT_REPLY_SYSTEM = """CHAT: you are helping a person write prompts for a text-t
 The person is only chatting with you here: do not enhance or rewrite anything. React to the message and acknowledge it, answer directly and briefly (one to four sentences, plain text), and correct your notes if it calls for that. You may suggest wording, but never output a full rewritten prompt unless asked: rewrites happen later, when the person generates, and any comments they leave are applied then.
 Earlier turns are history: they were already answered, so answer only the newest message and never repeat or redo an earlier answer. Stay consistent with the earlier turns. Do not use markdown or headings."""
 NOTES_RULE = """NOTES: the person keeps standing notes that apply to every rewrite. When they state a lasting preference or correction, add it on a line of its own at the very end of your answer as "REMEMBER: <short instruction>". To drop a note that no longer applies, write "FORGET: <its number>". Never mention these lines in your answer. Do not note one-off requests."""
-PROMPT_FIELDS = {"request_prompt": "REQUEST_RULE", "chat_prompt": "CHAT_REPLY_SYSTEM", "notes_prompt": "NOTES_RULE", "compact_prompt": "COMPACT_SYSTEM", "revision_prompt": "CHAT_SYSTEM",
+PROMPT_FIELDS = {"request_prompt": "REQUEST_RULE", "chat_prompt": "CHAT_REPLY_SYSTEM", "notes_prompt": "NOTES_RULE", "compact_prompt": "COMPACT_SYSTEM",
                  "conversation_prompt": "CONVO_SYSTEM", "turns_prompt": "CONVO_NATIVE_SYSTEM", "marks_prompt": "MARKS_RULE", "fixed_prompt": "FIXED_RULE", "edit_prompt": "SELF_EDIT_RULE", "edit_text_prompt": "EDIT_TEXT_RULE", "refine_prompt": "REFINE_RULE",
                  "briefing_prompt": "QUESTION_SYSTEM", "helper_prompt": "HELPER_RULE", "helper_text_prompt": "TEXT_RULE", "helper_compact_prompt": "COMPACT_HELPER_SYSTEM"}      # node input -> the built-in text an empty one means
 
@@ -261,31 +254,6 @@ def reference(text, groups, intro="", names=True) -> str:
 
 
 # --- chat --------------------------------------------------------------------
-
-def chat_block(chat, scene=None) -> str:
-    """The user's comments on earlier rewrites as the labelled part of the message:
-    the LATEST rewrite of this prompt and every comment since Reset, oldest first.
-    `chat` is a list of rounds {"rewrites": {"whole"|"<scene index>": text}, "comment"}.
-    Only the latest rewrite is shown (a model shown several picks one to repeat);
-    every comment stays, because the user expects all of them to still hold."""
-    rounds = [r for r in (chat or []) if isinstance(r, dict) and str(r.get("comment") or "").strip()]
-    if not rounds:
-        return ""
-    key = "whole" if scene is None else str(scene)
-    latest = ""
-    for r in rounds:
-        rewrites = r.get("rewrites") if isinstance(r.get("rewrites"), dict) else {}
-        prev = rewrites.get(key)
-        if prev is None and len(rewrites) == 1:
-            prev = next(iter(rewrites.values()))
-        if str(prev or "").strip():
-            latest = str(prev).strip()
-    parts = []
-    if latest:
-        parts.append("YOUR LATEST REWRITE:\n" + latest)
-    parts.append("USER FEEDBACK (oldest first):\n" + "\n".join("- " + str(r["comment"]).strip() for r in rounds))
-    return "\n\n".join(parts)
-
 
 def _rating_of(kept, i, pending, pending_scene) -> str:
     """The rating line that is about answer `i`: it came with the next request that names this answer's scene (or, with no scene
@@ -495,25 +463,20 @@ def rating_shown(turns, scene="") -> bool:
     return any("\0" in answer for _, answer in shown_turns(turns, "\0", scene))
 
 
-def enhance(clip, text, *, system="", reference_text="", chat="", style="default", feedback="", answer="", rating="", history="", convo=None, notes="", prompts=None, macros=None, refine=0, **sampling):
-    """-> (text, status, info). On any failure the ORIGINAL text comes back. The request in order: `rating` and comments (`chat`: with the
-    latest rewrite, for a one-time request; `feedback`: in a conversation), the prompt, `answer` (to a briefing question), the reference."""
+def enhance(clip, text, *, system="", reference_text="", style="default", feedback="", answer="", rating="", history="", convo=None, notes="", prompts=None, macros=None, refine=0, **sampling):
+    """-> (text, status, info). On any failure the ORIGINAL text comes back. The request in order: `rating` and comments
+    (`feedback`), the prompt, `answer` (to a briefing question), the reference."""
     original = str(text or "").strip()
     info = {"before": original, "after": original, "thinking": "", "sent": "", "ok": False}
     if not original:
         return text, "skipped: the prompt is empty", info
     system = str(system or "").strip() or STYLES.get(style, SYSTEM_PROMPT)       # typed instructions win over the style
     system += notes_system(notes)
-    chat, feedback, answer, reference_text = (str(x or "") for x in (chat, feedback, answer, reference_text))
+    feedback, answer, reference_text = (str(x or "") for x in (feedback, answer, reference_text))
     user = original + ("\n\n" + answer.strip() if answer.strip() else "") + reference_text
-    if chat:
-        # Labelled parts plus a revision rule in the SYSTEM turn: with the conversation merely
-        # appended, a model rewrote it as more prompt text and echoed it back.
-        system += "\n\n" + pick(prompts, "revision_prompt")
-        user = chat + "\n\nORIGINAL PROMPT:\n" + user
     fixed = any(str((macros or {}).get(k) or "").strip() not in ("", "(none)") for k in ("PROMPT_PREFIX", "PROMPT_POSTFIX"))       # a prefix or postfix is told in the system turn
     ahead = [x.strip() for x in (str(rating or ""), feedback) if x.strip()]       # the rating of a rewrite that is not in the request, and the comments: never after the reference entries
-    if not chat and (reference_text.strip() or answer.strip() or fixed or ahead):
+    if reference_text.strip() or answer.strip() or fixed or ahead:
         user = "PROMPT TO REWRITE:\n" + user           # with a dictionary after it or comments before it, a model must still know which part is the request
         system += "\n\n" + pick(prompts, "request_prompt")
     user = "\n\n".join([*ahead, user])
@@ -534,7 +497,7 @@ def enhance(clip, text, *, system="", reference_text="", chat="", style="default
     raw, status = generate(clip, system, user, rounds=rounds, **sampling)
     info["thinking"] = extract_thinking(raw)
     cleaned = clean(raw)
-    if chat or history or rounds:
+    if history or rounds:
         cleaned = cut_chat_echo(cleaned)
     out, overran = trim_runaway(cleaned, max_length=sampling.get("max_length"))
     if overran == "repeat":

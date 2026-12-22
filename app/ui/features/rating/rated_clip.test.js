@@ -10,7 +10,7 @@ test("a reason belongs to the rated clip, and a pick for a replaced render says 
     const prefs = { enhance_ask_dislike: true }, sent = [];
     const app = { project: { project, pref: (k, d) => (k in prefs ? prefs[k] : d), setPref: (k, v) => { prefs[k] = v; }, edit: (fn) => fn(project) },
       selection: { focus: "a", pick() {} }, api: { rateTaste: async (...args) => { sent.push(args); return {}; }, enhancerRuns: async () => ({ runs: [{ prompt_id: "run-a", chat_id: 1 }, { prompt_id: "run-b", chat_id: 2 }] }) },
-      pipeline: { slots: () => [{ node: "FunUIEnhancePrompt", id: "e", inputs: { enabled: true } }], currentValues: () => ({}), activeModules: () => [{ id: "learner", learns: true, settings: {} }], useful: () => true }, lastRun: { n: 0 }, on: () => () => {} };
+      pipeline: { slots: () => [{ node: "FunUIEnhancePrompt", id: "e", inputs: { enabled: true, to_chat: true } }], currentValues: () => ({}), activeModules: () => [{ id: "learner", learns: true, settings: {} }], useful: () => true }, lastRun: { n: 0 }, on: () => () => {} };
     const host = document.createElement("div");
     document.body.append(host);
     rating.setup({ host, app });

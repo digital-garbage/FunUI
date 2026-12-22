@@ -38,6 +38,7 @@ What is new in each version, in plain words. Newest first.
 - **Stop** ends a training also while its pictures and clips are still being sent, and a page opened in that time shows how far it is.
 - Automatic tagging puts its tags into the set it was started for and treats existing captions as chosen at the start, also when the window was closed or another set is open.
 - After an update FunUI says when a requirement of the new version could not be installed, here or on the backend.
+- With **Send everything into chat** off, the enhancer gets each prompt alone: no earlier rewrites, comments, ratings or answers given for another prompt. Comments are kept and count again once it is on.
 - **The project's size** under Final render size is the Width and Height the project generates at, also for the picture shape the enhancer is told.
 - A text or picture laid over a place that is already taken gets a lane of its own, and its window greys out what its switches turn off.
 - A long project list scrolls inside its own part of the Assets panel, so the media bin stays in sight.

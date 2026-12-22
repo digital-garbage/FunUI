@@ -12,7 +12,7 @@ export function notTaught(r, ps) {
   if (!(r && r.why)) return "";
   const enhancer = (ps.slots && ps.slots() || []).find((slot) => slot.node === "FunUIEnhancePrompt");
   const enhancerInputs = (enhancer && enhancer.inputs) || {};
-  if (enhancerInputs.enabled && enhancerInputs.pass_rating) return "";
+  if (enhancerInputs.enabled && enhancerInputs.to_chat && enhancerInputs.pass_rating) return "";
   const taste = ps.modulesById && ps.modulesById().taste;
   const keyless = r.reason === "nothing" && taste && needsKey(ps) && !String((ps.currentValues().taste || {}).key || "").trim();
   // two facts, both true, not a claimed cause: the key on screen now may not be the one the run had
@@ -110,7 +110,7 @@ export default {
     /** Right after a dislike, when the person switched it on: ask what was wrong, and the answer is feedback for the next rewrite. */
     const askWhy = (value, promptId) => {
       const taste = tasteOf(value), slot = slotOf();
-      if (!(taste && taste.rating === "disliked") || app.project.pref("enhance_ask_dislike", false) !== true || !(slot && (slot.inputs || {}).enabled)) return;
+      if (!(taste && taste.rating === "disliked") || app.project.pref("enhance_ask_dislike", false) !== true || !(slot && (slot.inputs || {}).enabled && (slot.inputs || {}).to_chat)) return;
       askComment("What was wrong with it?", "The next Generate rewrites again with this applied", "e.g. the dog should run toward the camera", promptId ?? null);
     };
     // Rating only matters when something learns from it: a learning module that is on, or the enhancer passing ratings on.
@@ -118,7 +118,7 @@ export default {
       const ps = app.pipeline, values = ps.currentValues ? ps.currentValues() : {};
       const learner = (ps.activeModules ? ps.activeModules() : []).some((m) => m.learns && (!("enabled" in (m.settings || {})) || (values[m.id] || {}).enabled) && ps.useful(m));
       const slot = slotOf();
-      return learner || Boolean(slot && (slot.inputs || {}).enabled && (slot.inputs || {}).pass_rating);
+      return learner || Boolean(slot && (slot.inputs || {}).enabled && (slot.inputs || {}).to_chat && (slot.inputs || {}).pass_rating);
     };
     const draw = () => {
       const t = target(), open = p.project, focus = open ? open.scenes.findIndex((s) => s.id === sel.focus) : -1;
@@ -147,7 +147,7 @@ export default {
         } });
       const comment = c.button.sm({ label: "Comment…", tone: "ghost", title: "Comment on the enhancer's last rewrite: the same as a comment in the Chat tab",
         onClick: () => askComment("Comment on the last rewrite", "The next Generate rewrites again with this applied", "e.g. warmer light, no rain") });
-      const slot = slotOf(), commenting = Boolean(slot && (slot.inputs || {}).enabled && (slot.inputs || {}).comment_button);      // only while the enhancer is on and has it switched on
+      const slot = slotOf(), commenting = Boolean(slot && (slot.inputs || {}).enabled && (slot.inputs || {}).to_chat && (slot.inputs || {}).comment_button);      // only while the enhancer is on, keeps a conversation and has it switched on
       put(...(rated() ? [picker.node, button.node] : []), ...(commenting ? [comment.node] : []));
     };
     draw();

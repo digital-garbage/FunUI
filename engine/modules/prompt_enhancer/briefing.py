@@ -18,18 +18,18 @@ QUESTION_SYSTEM = (
     "If the material is enough, write only the word NONE.")
 
 
-KEEP = 1800                                                 # seconds an answer is remembered outside a conversation: the next runs do not ask it again
-_ASKED = []                                                 # [(when, question, answer)], newest last
+KEEP = 1800                                                 # seconds an answer is remembered outside a conversation: another take of the same prompt does not ask it again
+_ASKED = []                                                 # [(when, question, answer, the prompt it was about)], newest last
 _BOOK = {}                                                  # conversation -> [(question, answer)]: kept as long as the conversation is
 
 
-def asked(key="") -> list:
-    """What was asked lately (in this conversation, for the whole of it), and what was answered ("" for no answer): [(question, answer)]."""
+def asked(key="", about="") -> list:
+    """What was asked in this conversation, or without one lately about the prompt `about`, and what was answered ("" for no answer): [(question, answer)]."""
     if key:
         return list(_BOOK.get(key, ()))
     now = time.time()
     _ASKED[:] = [x for x in _ASKED if now - x[0] < KEEP][-20:]
-    return [(q, a) for _, q, a in _ASKED]
+    return [(q, a) for _, q, a, prompt in _ASKED if prompt == about]
 
 
 def same(a, b) -> bool:
@@ -38,7 +38,7 @@ def same(a, b) -> bool:
     return norm(a) == norm(b)
 
 
-def remember(question, reply, key=""):
+def remember(question, reply, key="", about=""):
     if key:
         _BOOK[key] = _BOOK.pop(key, [])                     # in use now: it goes to the end, so the longest unused one is the first to go
         _BOOK[key].append((question, reply))
@@ -46,7 +46,7 @@ def remember(question, reply, key=""):
         while len(_BOOK) > 20:                              # the longest unused conversations go first
             _BOOK.pop(next(iter(_BOOK)))
     else:
-        _ASKED.append((time.time(), question, reply))
+        _ASKED.append((time.time(), question, reply, about))
 
 
 def forget(key):

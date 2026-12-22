@@ -52,7 +52,7 @@ test("the rating button is absent while nothing that learns from ratings is on, 
     };
     assert.doesNotMatch(make([], []), /Rate scene|Scene 1/);
     assert.match(make([], [{ id: "learner", learns: true, settings: {} }]), /Rate scene/);
-    assert.match(make([{ node: "FunUIEnhancePrompt", inputs: { enabled: true, pass_rating: true } }], []), /Rate scene/);
+    assert.match(make([{ node: "FunUIEnhancePrompt", inputs: { enabled: true, to_chat: true, pass_rating: true } }], []), /Rate scene/);
     assert.doesNotMatch(make([{ node: "FunUIEnhancePrompt", inputs: { enabled: false, comment_button: true } }], []), /Comment/);
   } finally { teardownDom(); }
 });

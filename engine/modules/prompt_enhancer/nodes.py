@@ -356,10 +356,11 @@ def _log(entry):
 
 def _briefed(clip, masked, conversation="", **given) -> str:
     """The question the model has before it rewrites, put to the person, and their answers as a note for the request ("" when there is none).
-    Each thing is asked once for a while: what was asked lately goes to the model, and a question that comes up again is answered from before."""
+    Each thing is asked once: what was asked in this conversation, or without one lately about this very prompt, goes to the model, and a question
+    that comes up again is answered from before."""
     from . import briefing
     run = _prompt_id()
-    before = briefing.asked(conversation)
+    before = briefing.asked(conversation, masked)
     new = []                                                        # what this request asked and was answered (a conversation keeps the rest in its history)
     try:
         question = en.briefing_question(clip, masked, earlier=before, **given)
@@ -371,11 +372,11 @@ def _briefed(clip, masked, conversation="", **given) -> str:
         send = SEND
         if send:
             new_answer = briefing.ask(question, run, send, _stop_if_interrupted)
-            briefing.remember(question, new_answer, conversation)
+            briefing.remember(question, new_answer, conversation, masked)
             if conversation:
                 new = [(question, new_answer)]
     # in a conversation the earlier answers are already in its history (they went in with the request they belong to): only what this request asked is new
-    notes = new if conversation else briefing.asked(conversation)
+    notes = new if conversation else briefing.asked(about=masked)
     return "\n".join(f'You asked the person: "{q}"\nTheir answer: {a}' for q, a in notes if a)
 
 
@@ -395,7 +396,7 @@ def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_le
             temperature=0.7, top_p=0.92, top_k=50, min_p=0.05, repetition_penalty=1.3,
             presence_penalty=0.0, seed=0, thinking=False, thinking_comments=True, thinking_chat=True, thinking_helper=True, helper_max_length=0, helper_temperature=0.3, thinking_budget=0, encoder_file="", image=None, markup=True, use_image=True, shortcuts="",
             lorebooks="", reference_intro="", name_entries=True, chat="", style="default", scope="whole", last_frame=False, pass_rating=False, comment_button=False, notes="", video_length="", aspect_ratio="", rating_prefix="", rating_scene="", rating_line="", to_chat=False, conversation="", scene="", compact=True, context_tokens=0, head="", tail="",
-            chat_prompt="", notes_prompt="", compact_prompt="", revision_prompt="", conversation_prompt="", turns_prompt="", marks_prompt="", fixed_prompt="", edit_prompt="", self_edit=False, refine_passes=0, refine_prompt="", request_prompt="", briefing_prompt="", edit_text_prompt="", helper_prompt="", helper_text_prompt="", helper_compact_prompt="", precision="auto", prefix_cache=True, lookup_tokens=0, compile_decode=False, briefing=False, settings=None, clip=None):
+            chat_prompt="", notes_prompt="", compact_prompt="", conversation_prompt="", turns_prompt="", marks_prompt="", fixed_prompt="", edit_prompt="", self_edit=False, refine_passes=0, refine_prompt="", request_prompt="", briefing_prompt="", edit_text_prompt="", helper_prompt="", helper_text_prompt="", helper_compact_prompt="", precision="auto", prefix_cache=True, lookup_tokens=0, compile_decode=False, briefing=False, settings=None, clip=None):
     """`image`: the pictures of the run, one or a list. `markup`: whether (word:1.5) and [a|b] mean something in this run; without it they are plain text."""
     from . import engine as _eng
     _eng.ASKING.budget = max(int(thinking_budget or 0), 0)
@@ -404,7 +405,7 @@ def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_le
         _log({"prompt_id": _prompt_id(), "status": "off: the prompt ran as typed", "before": text, "after": text,
                      "thinking": "", "sent": "", "ok": True})
         return (text, "off")
-    prompts = {"chat_prompt": chat_prompt, "notes_prompt": notes_prompt, "compact_prompt": compact_prompt, "revision_prompt": revision_prompt,
+    prompts = {"chat_prompt": chat_prompt, "notes_prompt": notes_prompt, "compact_prompt": compact_prompt,
                "conversation_prompt": conversation_prompt, "turns_prompt": turns_prompt, "marks_prompt": marks_prompt, "fixed_prompt": fixed_prompt, "edit_prompt": edit_prompt, "refine_prompt": refine_prompt,
                "request_prompt": request_prompt, "briefing_prompt": briefing_prompt}
     text = prepare(str(text or ""), settings, video_length)
@@ -443,6 +444,8 @@ def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_le
     if not isinstance(rounds, list):
         rounds = []
     key = str(conversation or "").strip() if to_chat else ""
+    if not key:                                                   # comments and ratings are about earlier rewrites: without the conversation the model gets this request alone
+        rounds, pass_rating, rating_line = [], False, ""
     masked, marks = mask_markup(body) if markup else (body, [])
     system = str(instructions or "").strip() or en.STYLES.get(style, en.SYSTEM_PROMPT)
     if marks:
@@ -453,8 +456,8 @@ def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_le
     history, compacted, context, did = "", "", None, False
     state = CONVOS.get(key) if key else None
     scene = str(scene or "").strip()
-    # In a conversation every comment is part of it, in order: the ones it has not seen yet go in with this request (and so into
-    # its turn), and the next request does not repeat them. Outside one, the comments are the Chat tab's labelled block.
+    # Every comment is part of the conversation, in order: the ones it has not seen yet go in with this request (and so into
+    # its turn), and the next request does not repeat them.
     fresh = []
     if key:
         seen = state["seen"] if state else set()
@@ -484,7 +487,7 @@ def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_le
         answer = _briefed(clip, masked, key, system=en.expand_macros(system, macros), reference_text=reference_text, notes=notes, prompts=prompts, macros=macros, seed=seed)
     out, status, info = en.enhance(
         clip, masked, system=system,
-        reference_text=reference_text, chat="" if key else en.chat_block(rounds), style=style,
+        reference_text=reference_text, style=style,
         feedback=feedback, answer=answer, rating=alone, notes=notes, prompts=prompts, macros=macros, refine=refine_passes,
         history=history, convo={"summary": state["summary"], "turns": list(state["turns"]), "pending_rating": pending, "pending_scene": rating_scene if pending else ""} if state else None,
         seed=seed, image=image if use_image else None, thinking=(bool(thinking_comments) if fresh or any(isinstance(r, dict) and str(r.get("comment") or "").strip() for r in rounds) else bool(thinking)), max_length=max_length,

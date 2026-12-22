@@ -7,12 +7,12 @@ test("a dislike asks what was wrong when that is switched on and the enhancer is
   try {
     const { default: rating } = await import("./index.js");
     const flush = () => new Promise((r) => setTimeout(r, 20));
-    const run = async (ask, enabled, choice) => {
+    const run = async (ask, enabled, choice, chat = true) => {
       const project = { scenes: [{ id: "a", text: "a dog", source: { type: "t2v" } }], scene_renders: { a: { media: { filename: "a.mp4" }, promptId: "p1", text: "a dog" } }, editor_settings: {} };
       const prefs = { enhance_ask_dislike: ask };
       const app = { project: { project, selected: null, pref: (k, d) => (k in prefs ? prefs[k] : d), setPref: (k, v) => { prefs[k] = v; }, edit: (fn) => fn(project) },
         selection: { focus: "a", pick() {} }, api: { rateTaste: async () => ({}), enhancerRuns: async () => ({ runs: [] }) },
-        pipeline: { slots: () => [{ node: "FunUIEnhancePrompt", id: "e", inputs: { enabled } }], currentValues: () => ({}), activeModules: () => [{ id: "learner", learns: true, settings: {} }], useful: () => true }, lastRun: { n: 0 }, on: () => () => {} };
+        pipeline: { slots: () => [{ node: "FunUIEnhancePrompt", id: "e", inputs: { enabled, to_chat: chat } }], currentValues: () => ({}), activeModules: () => [{ id: "learner", learns: true, settings: {} }], useful: () => true }, lastRun: { n: 0 }, on: () => () => {} };
       const host = document.createElement("div");
       document.body.append(host);
       rating.setup({ host, app });
@@ -29,6 +29,7 @@ test("a dislike asks what was wrong when that is switched on and the enhancer is
     assert.equal(await run(false, true, "Disliked"), false);
     assert.equal(await run(true, false, "Disliked"), false);
     assert.equal(await run(true, true, "Liked"), false);
+    assert.equal(await run(true, true, "Disliked", false), false, "a comment needs the conversation");
   } finally { teardownDom(); }
 });
 
@@ -46,7 +47,7 @@ test("a rating sent to the enabled enhancer does not claim that Taste taught it"
       currentValues: () => ({ taste: {} }),
     });
 
-    assert.equal(notTaught(result, pipeline({ enabled: true, pass_rating: true })), "");
+    assert.equal(notTaught(result, pipeline({ enabled: true, to_chat: true, pass_rating: true })), "");
     assert.match(notTaught(result, pipeline({ enabled: true, pass_rating: false })), /^Taste not taught:/);
     assert.match(notTaught(result, pipeline({ enabled: false, pass_rating: true })), /^Taste not taught:/);
   } finally { teardownDom(); }
