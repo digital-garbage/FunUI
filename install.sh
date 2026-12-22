@@ -109,7 +109,7 @@ command -v ffmpeg >/dev/null || say "Note: ffmpeg is still missing. Pictures wor
 # --- the code ------------------------------------------------------------------------------------------
 if [ -d "$DIR/.git" ]; then
   say "Updating FunUI in $DIR"
-  git -C "$DIR" fetch --quiet origin "$BRANCH"
+  git -C "$DIR" fetch --quiet origin "$BRANCH" || fail "The latest FunUI could not be fetched (no connection, or no branch $BRANCH). The installed copy is unchanged."
   CLASH="$(comm -12 <(git -C "$DIR" ls-files --others --ignored --exclude-standard | sort) <(git -C "$DIR" ls-tree -r --name-only "origin/$BRANCH" | sort))"
   [ -z "$CLASH" ] || fail "Files of your own in $DIR would be overwritten by the update: $(echo "$CLASH" | head -3 | tr '\n' ' '). Move them, then run this again."
   git -C "$DIR" checkout --quiet "$BRANCH"
@@ -117,7 +117,7 @@ if [ -d "$DIR/.git" ]; then
 else
   [ -e "$DIR" ] && fail "$DIR exists and is not a FunUI folder. Move it, or set FUNUI_DIR to another place."
   say "Downloading FunUI into $DIR"
-  git clone --quiet --branch "$BRANCH" "$REPO" "$DIR"
+  git clone --quiet --branch "$BRANCH" "$REPO" "$DIR" || fail "FunUI could not be downloaded (no connection, or no branch $BRANCH)."
 fi
 
 # --- its own Python environment --------------------------------------------------------------------------

@@ -433,7 +433,7 @@ async def segment(request, project) -> "web.StreamResponse":
         return web.json_response({"detail": "Source video is still being written."}, status=503, headers=RETRY_AFTER)
     reverse = str(q.get("rev") or "") in ("1", "true", "yes")
     if reverse:
-        refusal = effects.reverse_refusal(clip.get("dur"), clip.get("fps") or 24)
+        refusal = effects.reverse_refusal(clip.get("dur"), files.rate(src) or clip.get("fps") or 24, files.dimensions(src))          # the file's own frames are what is held
         if refusal:
             return web.json_response({"detail": refusal}, status=400)
     # Everything that changes the bytes is in the key (the source's signature too: a clip

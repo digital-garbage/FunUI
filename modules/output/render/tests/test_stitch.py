@@ -509,3 +509,29 @@ def test_text_no_font_can_draw_is_named(tmp_path, monkeypatch):
     plain = {"text": "Plain text, 1 2 3!"}
     overlays.text_png(plain, str(tmp_path / "p.png"))
     assert plain["missing"] == []
+
+
+def test_overlays_keep_their_share_of_the_picture_and_are_faded_once(tmp_path, monkeypatch):
+    from PIL import Image
+    text = {"kind": "text", "id": "t", "text": "HELLO", "font_size": 40, "opacity": 0.5, "duration_sec": 1}
+    pic = tmp_path / "p.png"
+    Image.new("RGB", (10, 10)).save(pic)
+    image = {"kind": "image", "id": "i", "media_ref": "m", "width_px": 100, "duration_sec": 1}
+    sizes = {}
+    for scale in (1.0, 2.0):
+        ready, paths = overlays.prepare([text, image], None, tempdir=str(tmp_path), image_path=lambda _r: str(pic), scale=scale)
+        sizes[scale] = (ready[0]["width_px"], ready[1]["width_px"])
+        with Image.open(paths[0]) as im:
+            assert im.getextrema()[3][1] == 255                     # opaque here: the see-through is applied when it is laid over the picture
+        assert ready[0]["opacity"] == 0.5
+    assert sizes[2.0][0] == pytest.approx(2 * sizes[1.0][0], rel=0.05) and sizes[2.0][1] == 200
+    assert text["font_size"] == 40 and text["opacity"] == 0.5             # the project itself is not touched
+
+
+def test_a_font_this_computer_lacks_is_named(tmp_path, monkeypatch):
+    monkeypatch.setitem(overlays._FONTS, "impact", ["/nowhere/Impact.ttf"])
+    ov = {"text": "x", "font_family": "impact"}
+    overlays.text_png(ov, str(tmp_path / "t.png"))
+    assert ov["font_gone"] == "impact"
+    overlays.text_png(plain := {"text": "x", "font_family": "arial"}, str(tmp_path / "t.png"))
+    assert not plain["font_gone"]

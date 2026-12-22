@@ -12,8 +12,9 @@ from typing import Any
 # ffmpeg's `reverse` holds every frame of its input in memory (there is no streaming
 # form). Inputs are trimmed to the clip first, so the bound is the clip's own length,
 # but a long imported video would try to buffer gigabytes and take the server down with it.
-# At 768x768 yuv420p a frame is ~0.9 MB: this cap is roughly 1 GB.
+# At 768x768 yuv420p a frame is ~0.9 MB: this cap is roughly 1 GB. Bigger pictures are held to the bytes.
 REVERSE_MAX_FRAMES = 1200
+REVERSE_MAX_BYTES = 4 * 2 ** 30
 
 
 def _f(value, default=0.0) -> float:
@@ -98,30 +99,31 @@ def reverse_frames(dur_sec: Any, fps: Any) -> int:
         return 0
 
 
-def reverse_refusal(dur_sec: Any, fps: Any) -> str | None:
+def reverse_refusal(dur_sec: Any, fps: Any, size: tuple[int, int] | None = None) -> str | None:
     """Why reverse cannot run on this clip, or None when it can. Said, never skipped: a
     clip rendered forwards when reverse was asked for is a wrong result that looks right."""
     frames = reverse_frames(dur_sec, fps)
-    if frames <= REVERSE_MAX_FRAMES:
+    limit = min(REVERSE_MAX_FRAMES, int(REVERSE_MAX_BYTES / max(1.0, size[0] * size[1] * 1.5))) if size else REVERSE_MAX_FRAMES
+    if frames <= limit:
         return None
-    secs = REVERSE_MAX_FRAMES / float(fps or 24)
+    secs = limit / float(fps or 24)
     return (f"Reverse needs every frame in memory at once, and this clip is {frames} frames "
-            f"(limit {REVERSE_MAX_FRAMES}, about {secs:.0f}s at {float(fps or 24):g} fps). "
+            f"(limit {limit}{f" at {size[0]}x{size[1]}" if size else ""}, about {secs:.0f}s at {float(fps or 24):g} fps). "
             f"Split the clip and reverse the parts.")
 
 
 def clip_filters(fx: dict | None, cw: int, ch: int, fps: float, dur: float) -> list[str]:
     """Everything one clip goes through before it is joined to the next, in order:
-    reverse, geometry, fixed fps, zoom, blur, fades, then a common pixel format.
+    geometry, fixed fps, reverse, zoom, blur, fades, then a common pixel format.
     Raises ValueError when reverse is asked for and cannot be done."""
     fx = fx or {}
     vf: list[str] = []
+    vf += geometry(fx, cw, ch) + ["setsar=1", f"fps={fps:g}"]
     if fx.get("reverse"):
-        refusal = reverse_refusal(dur, fps)
+        refusal = reverse_refusal(dur, fps, (cw, ch))
         if refusal:
             raise ValueError(refusal)
-        vf.append("reverse")                 # before the geometry: the SOURCE is what turns around
-    vf += geometry(fx, cw, ch) + ["setsar=1", f"fps={fps:g}"]
+        vf += ["format=yuv420p", "reverse"]  # after the size and rate are the render's own, so what is held in memory is what was counted; before zoom and fades, which play forwards
     zoom = fx.get("zoom")
     if zoom in ("in", "out") and dur > 0:
         z = zoompan_z(zoom, fx, max(1, round(dur * fps)))

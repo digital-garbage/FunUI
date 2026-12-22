@@ -32,11 +32,11 @@ def test_a_junk_effect_value_is_not_set_not_a_crash(junk):
     assert any(x.startswith("zoompan") for x in vf)       # the zoom itself still runs on defaults
 
 
-def test_filters_order_reverse_geometry_fps_zoom_blur_fade():
+def test_filters_order_geometry_fps_reverse_zoom_blur_fade():
     vf = effects.clip_filters({"reverse": True, "zoom": "out", "blur": 0.1, "fade_in": 0.5, "fade_out": 0.5},
                               160, 120, 25.0, 2.0)
     names = [x.split("=")[0] for x in vf]
-    assert names.index("reverse") < names.index("scale") < names.index("fps") < names.index("zoompan") \
+    assert names.index("scale") < names.index("fps") < names.index("reverse") < names.index("zoompan") \
         < names.index("gblur") < names.index("fade")
     assert vf[-2:] == ["format=yuv420p", "setsar=1"]
     assert "fade=t=out:st=1.500:d=0.500" in vf
@@ -46,6 +46,7 @@ def test_reverse_too_long_is_refused_in_words_not_rendered_forwards():
     with pytest.raises(ValueError, match="every frame in memory"):
         effects.clip_filters({"reverse": True}, 160, 120, 25.0, 60.0)
     assert effects.reverse_refusal(10, 25) is None
+    assert effects.reverse_refusal(30, 25, (1920, 1080)) is None and "3840x2160" in effects.reverse_refusal(30, 25, (3840, 2160))
 
 
 def test_the_zoom_ramp_clamps_to_the_clip_and_matches_its_expression():

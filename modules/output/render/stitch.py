@@ -292,15 +292,6 @@ def export_canvas(project, clips: list[dict], paths: list[str], fallback: tuple[
     return int(_f(clips[idx].get("w")) or fallback[0]), int(_f(clips[idx].get("h")) or fallback[1])
 
 
-def _rate(text) -> float:
-    """ffprobe's "48/1" -> 48.0; 0.0 when unreadable."""
-    try:
-        num, _, den = str(text).partition("/")
-        return float(num) / float(den or 1)
-    except (ValueError, ZeroDivisionError):
-        return 0.0
-
-
 def render(project, clips: list[dict], real_fps: bool = False) -> dict:
     """Run the final render: -> {"media": {...temp file...}, "clips": n}. Blocking: call it off the event loop.
     `real_fps`: play at the fastest rate the clip files really run at, not the project's frame rate."""
@@ -319,7 +310,7 @@ def render(project, clips: list[dict], real_fps: bool = False) -> dict:
         for c in clips:
             c["w"], c["h"] = cw, ch                 # build_filter reads the canvas off the clips
         fps = _f(clips[0].get("fps")) or fps
-        real = [r for r in (_rate(files.frame_rate(p)) for p in paths) if r > 0] if real_fps else []
+        real = [r for r in (files.rate(p) for p in paths) if r > 0] if real_fps else []
         if real:                                    # what the files really run at (interpolated renders are faster than the project's setting); only when asked for; the fastest wins so none is thinned
             fps = max(real)
             for c in clips:
@@ -352,7 +343,8 @@ def render(project, clips: list[dict], real_fps: bool = False) -> dict:
         found = media.path_for(ref) if isinstance(ref, str) and media.is_id(ref) else None
         return str(found) if found else None
 
-    drawn, pictures = overlays.prepare(project.overlay_tracks, project.overlay_lanes, tempdir=tempdir,
+    # Sizes of overlays are in the project's own pixels, as the monitor shows them: carried to the size this render is made at.
+    drawn, pictures = overlays.prepare(project.overlay_tracks, project.overlay_lanes, tempdir=tempdir, scale=cw / max(1, int(project.width or 768)),
                                        image_path=image_path)
     if blank and not tracks and not drawn:
         raise RenderError("Nothing to render: the timeline's audio or overlay source files are missing or have no usable streams.")
@@ -380,6 +372,9 @@ def render(project, clips: list[dict], real_fps: bool = False) -> dict:
     if unread:
         warnings.append(f"Overlay text: no font on this computer has {' '.join(unread[:10])}, so the video shows empty boxes there. "
                         "Install a font with these characters, or change the text.")
+    fonts = sorted({ov["font_gone"] for ov in drawn if ov.get("font_gone")})
+    if fonts:
+        warnings.append(f"Overlay text: this computer has no {', '.join(fonts)} font, so another one is used in the video.")
     live = len(_live_tracks(project, by_scene))
     if len(tracks) < live:
         warnings.append(f"{live - len(tracks)} audio lane(s) left out: their file is gone or has no sound.")
@@ -435,7 +430,7 @@ def concat(clips: list[dict]) -> dict:
         else:
             # Joined as the final cut joins: every part fitted to the first one's size and rate, so none is stretched or runs long.
             w, h = files.dimensions(parts[0]) or (int(_f(clips[0].get("w")) or 768), int(_f(clips[0].get("h")) or 512))
-            fps = _rate(files.frame_rate(parts[0])) or 25.0
+            fps = files.rate(parts[0]) or 25.0
             graph, has_audio = build_filter([{"w": w, "h": h, "fps": fps, "dur": d, "has_audio": s} for d, s in zip(lengths, sound)],
                                             keep_original=any(sound))
             cmd = [files.ffmpeg(), "-y"]

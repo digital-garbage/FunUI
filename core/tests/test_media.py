@@ -523,3 +523,21 @@ def test_a_turned_photo_is_listed_with_the_size_it_is_shown_with(store):
     media._save_index(items)
     assert [(m["width"], m["height"]) for m in media.listing() if m["id"] == entry["id"]] == [(30, 40)]
     assert not list(config.MEDIA_DIR.rglob("*.tmp"))
+
+
+def test_a_turned_phone_clip_is_listed_standing(store, monkeypatch):
+    """The picture is stored lying down; the note to turn it counts."""
+    import sys
+    import types
+    frame = types.SimpleNamespace(rotation=-90)
+    stream = types.SimpleNamespace(codec_context=types.SimpleNamespace(width=320, height=180))
+
+    class Box:
+        streams = types.SimpleNamespace(video=[stream])
+        __enter__ = lambda self: self
+        __exit__ = lambda self, *a: None
+        decode = lambda self, s: iter([frame])
+    monkeypatch.setitem(sys.modules, "av", types.SimpleNamespace(open=lambda p: Box()))
+    assert media._dims(store / "x.mp4", "video") == (180, 320)
+    frame.rotation = 0
+    assert media._dims(store / "x.mp4", "video") == (320, 180)

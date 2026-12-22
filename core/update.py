@@ -304,7 +304,7 @@ def status(*, remote: bool = True) -> dict:
     try:
         branch = _current_branch()
         commit = _current_commit()
-        dirty = _is_dirty()
+        dirty = _is_dirty(untracked=False)          # what an update refuses: a file of the person's own beside the code does not count
         branches = _list_branches()
         fetch_ok = False
         if remote:
@@ -313,7 +313,7 @@ def status(*, remote: bool = True) -> dict:
                 fetch_ok = fetch.returncode == 0
             except (subprocess.TimeoutExpired, GitUpdateError, OSError):       # a hung or missing git: the honest answer is "may be out of date"
                 fetch_ok = False
-        ahead, behind = _ahead_behind(branch) if fetch_ok else (0, 0)
+        ahead, behind = _ahead_behind(branch) if fetch_ok and branch != "HEAD" else (0, 0)
         return {
             "ok": True,
             "version": funui_version(),

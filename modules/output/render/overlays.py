@@ -160,6 +160,8 @@ def text_png(ov: dict, out_path: str) -> tuple[int, int]:
     opacity = _num(ov.get("opacity"), 1.0, 0.0, 1.0)
     fill = _rgba(ov.get("color"), opacity)
     bold, italic = bool(ov.get("bold")), bool(ov.get("italic"))
+    family = str(ov.get("font_family") or "").strip().lower()
+    ov["font_gone"] = family if family in _FONTS and family != "arial" and not any(map(os.path.isfile, _FONTS[family])) else ""
     font, has_bold, has_italic, ov["missing"] = _font_for(text, ov.get("font_family"), size, bold, italic)
     align = str(ov.get("text_align") or "center").lower()
     align = align if align in ("left", "center", "right") else "center"
@@ -221,19 +223,34 @@ def in_stacking_order(overlays: list[dict], lanes: list[dict] | None) -> list[di
                                                   _num(ov.get("start_sec"), 0.0)))
 
 
+_PIXELS = {"text": {"font_size": 42.0, "stroke_width": 0.0}, "image": {"width_px": None, "height_px": None}}
+
+
+def _scaled(ov: dict, scale: float) -> dict:
+    """The overlay with its pixel sizes at the render's size."""
+    ov = dict(ov)
+    for key, default in _PIXELS.get(ov.get("kind") or "image", {}).items():
+        value = _num(ov.get(key), default)
+        if value is not None:
+            ov[key] = value * scale
+    return ov
+
+
 def prepare(overlays: list[dict], lanes: list[dict] | None, *, tempdir: str,
-            image_path: Callable[[str | None], str | None]) -> tuple[list[dict], list[str]]:
+            image_path: Callable[[str | None], str | None], scale: float = 1.0) -> tuple[list[dict], list[str]]:
     """(overlays ready to composite, the image files they read -- one per overlay, in order).
 
-    A text overlay becomes an image overlay at its rendered size; an image overlay whose file is
+    `scale`: how many pixels of the render one project pixel is. A text overlay becomes an image overlay at its rendered size; an image overlay whose file is
     gone is left out (the caller says so by comparing counts)."""
     ready, paths = [], []
     for i, ov in enumerate(in_stacking_order(overlays, lanes)):
         kind = ov.get("kind") or "image"
+        ov = _scaled(ov, scale)
         if kind == "text":
             png = os.path.join(tempdir, f"ov_text_{re.sub(r'[^A-Za-z0-9_-]', '', str(ov.get('id') or ''))[:40]}_{i}.png")
-            ov = dict(ov)
+            opacity, ov["opacity"] = ov.get("opacity"), 1.0          # the whole overlay is made see-through once, when it is laid over the picture
             w, h = text_png(ov, png)
+            ov["opacity"] = opacity
             paths.append(png)
             ready.append({**ov, "kind": "image", "width_px": w, "height_px": h, "keep_aspect": False,
                           "flip_h": False, "flip_v": False})

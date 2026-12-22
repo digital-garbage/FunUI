@@ -175,7 +175,9 @@ def _dims(path: Path, kind: str):
             import av
             with av.open(str(path)) as container:
                 s = container.streams.video[0]
-                return int(s.codec_context.width), int(s.codec_context.height)
+                w, h = int(s.codec_context.width), int(s.codec_context.height)
+                first = next(container.decode(s), None)          # a phone's clip is stored lying down, with a note to turn it
+                return (h, w) if first is not None and round(getattr(first, "rotation", 0) or 0) % 180 == 90 else (w, h)
     except Exception:  # noqa: BLE001 -- an unreadable file simply has no known size
         pass
     return None
@@ -192,7 +194,7 @@ def listing() -> list[dict]:
         if it.get("kind") == "video" and "sound" not in it and path.is_file():
             it["sound"] = _has_sound(path)
             fresh = True
-        old = it.get("kind") == "image" and "upright" not in it          # its size was kept before turned photos were understood
+        old = "upright" not in it          # its size was kept before turned photos and clips were understood
         if it.get("kind") in ("image", "video") and ("width" not in it or old) and path.is_file():      # looked up once and kept, like the sound
             dims = _dims(path, it["kind"])
             it["width"], it["height"] = dims if dims else (0, 0)
