@@ -911,6 +911,8 @@ def _run(manifest, ctx) -> dict:
     if not free and size.get("fps", FPS) != FPS:
         raise ValueError(f"MiniMax H3 makes {FPS} frames a second; the request asks for {size.get('fps')}.")
     frames_out = frame_count(length)
+    if frames_out != length:
+        ctx.note("Length", f"H3 makes {frames_out} frames where {length} were asked: its clips are 5, 22, 39 ... frames long (steps of 17)")
     need = frames_out * width * height * 3 * 4                # the decoded clip, in float
     total = _host_memory()
     if total and need > total // 3:                           # said, not refused: the machine may have swap, or room the count does not see
@@ -970,6 +972,8 @@ def _run(manifest, ctx) -> dict:
     images_in = [p["image"] for p in pictures_in]
     ref_plan = _reference_plan(manifest, ctx, width, height, frames_out)
     ref_items = ([{"type": "image", "data": im} for im in images_in] + ref_plan["items"]) if ref_plan["items"] else None
+    if ref_items and images_in and "<picture" in spoken.lower():
+        ctx.note("Pictures", f"the first and last frame count as pictures in the prompt too: the first reference picture is <Picture {len(images_in) + 1}>")
     report = getattr(ctx.memory, "report", None)
     began, moving = time.perf_counter(), getattr(report, "load_seconds", 0.0)
     with ctx.memory.use(names["h3.text"], working_bytes=TEXT_WORKING):
@@ -1225,7 +1229,7 @@ def _pictures(manifest, ctx, width: int, height: int) -> list:
             path = ctx.assets.path(item["sha256"])
             w, h = pictures.size(path)
             if abs(w * height / (h * width) - 1) > 0.05:
-                ctx.note("Pictures", f"the {'start picture' if index == 0 else 'last frame'} is {w}x{h} and the clip {width}x{height}: it was stretched to "
+                ctx.note("Pictures", f"the {'first frame' if index == 0 else 'last frame'} is {w}x{h} and the clip {width}x{height}: it was stretched to "
                                      "fit. Crop it to the clip's shape to avoid that.")
             out.append({"index": index, "image": pictures.load(path, width, height, stretch=True)})
     return out

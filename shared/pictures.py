@@ -11,12 +11,17 @@ def shown_size(im) -> tuple:
 
 
 def upright(im):
-    """An open PIL picture turned as its camera noted, in RGB. 16-bit grey (scans, depth maps) is scaled down: a plain convert clips it to white."""
+    """An open PIL picture turned as its camera noted, in RGB. 16-bit and floating point grey (scans, depth maps) is scaled to 8 bits: a plain
+    convert clips it to white or black."""
     from PIL import ImageOps
+    deep = im.mode.startswith("I;16")
     im = ImageOps.exif_transpose(im)
+    if im.mode == "F":
+        top = im.getextrema()[1]
+        im = im.point(lambda v: v * (255 if top <= 1 else 1 if top <= 255 else 1 / 257) + 0.5).convert("L")
     if im.mode.startswith("I"):
         im = im.convert("I")
-        if im.getextrema()[1] > 255:
+        if deep or im.getextrema()[1] > 255:           # a file that only says "whole numbers" is judged by its brightest one
             im = im.point(lambda v: v * (1 / 257) + 0.5)
         im = im.convert("L")
     return im.convert("RGB")

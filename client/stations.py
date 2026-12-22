@@ -368,7 +368,7 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
                    combo("resolution_basis", ("short", "long", "area"), required=False,
                          tooltip="What Width and Height mean when the scene's picture sets the shape: its shorter side, its longer side, or the pixel count.")]
         if model is None or model.baseline["defaults"].get("length", 1) > 1:
-            widgets.append(number("length", "INT", 124, 5, 3600, 1, tooltip="Frames."))
+            widgets.append(number("length", "INT", 124, 5, 3600, 1, tooltip="Frames. A model that only makes certain lengths rounds up to its next one."))
         title = "Size"
     elif node == SAMPLING:
         schedules = SCHEDULES.get(family or "", _names.SCHEDULERS)
@@ -396,7 +396,8 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
         title = "First frame" if first else "Last frame"
     elif node == REFERENCE:
         widgets = [{"name": "media_id", "type": "STRING", "multiline": False, "default": "", "required": False,
-                    "tooltip": "A picture the shot refers to as <Picture 1>, <Picture 2> ... in the prompt. Empty: not used."}]
+                    "tooltip": "A picture the shot refers to as <Picture 1>, <Picture 2> ... in the prompt, counted without the empty slots. "
+                               "A First frame and a Last frame come first in that count. Empty: not used."}]
         title = "Reference"
     elif node == TASTE:
         widgets = [{"name": "key", "type": "STRING", "multiline": False, "default": "", "required": False,
