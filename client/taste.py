@@ -212,6 +212,7 @@ def clear_kind(key, kind):
     with _LOCK:
         path = kind_path(key, kind)
         path.unlink(missing_ok=True)
+        path.with_name(f"{kind}.words.json").unlink(missing_ok=True)          # phrases of the user's prompts, kept beside some kinds
         _loaded.pop(path, None)
         for path in [_pending_path(key, kind), *_dir(key).glob(f"{kind}.*.pending.npz")]:
             path.unlink(missing_ok=True)

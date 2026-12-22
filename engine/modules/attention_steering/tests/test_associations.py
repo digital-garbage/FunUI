@@ -59,8 +59,8 @@ def test_ideas_are_added_after_an_untouched_prompt(reader):
     assert torch.equal(out[:, :x.shape[1]], x) and out.dtype == x.dtype
     assert run.values["steered_tags"].tolist() == [1] * out.shape[1]
     kept = run.captures["ideas_v2"]
-    assert kept.shape == (idea_votes.ROOM, 2) and idea_votes.ideas_of({"rows": {"ideas_v2": kept}}) == [(phrases.KEYS[i], phrases.ALL[i][0]) for i in chosen]
-    assert run.notes[0].startswith("Ideas added") and phrases.ALL[chosen[0]][1] in run.notes[0]
+    assert kept.shape == (idea_votes.ROOM, 2) and idea_votes.ideas_of({"rows": {"ideas_v2": kept}}) == [(k, KIND[NAME[k]]) for k in chosen]
+    assert run.notes[0].startswith("Ideas added") and NAME[chosen[0]] in run.notes[0]
     again = run_for(reader, "a boxer sits in the corner")
     assert associations.add(again) == chosen                                   # the same seed gives the same ideas
     assert len({tuple(associations.add(run_for(reader, "a boxer sits in the corner", seed=s))) for s in range(6)}) > 1
@@ -86,10 +86,46 @@ def test_a_likely_idea_follows_the_votes(reader):
     target = held.members["scene"][7]
     key = phrases.KEYS[target]
     def share(votes):
-        return np.mean([target in [i for i, _ in associations.draw(links, held, prompt, votes, s)] for s in range(300)])
-    assert share({key: (6., 6.)}) > .5 > .05 > share({}) >= share({key: (-6., 6.)})
+        return np.mean([target in [i for i, *_ in associations.draw(links, held, prompt, votes, s)] for s in range(300)])
+    assert .8 > share({key: (20., 20.)}) > share({key: (6., 6.)}) > .25 > .05 > share({}) >= share({key: (-6., 6.)})
     links["scene"][7] = 3.
-    assert share({key: (-6., 6.)}) < .05 < .5 < share({})                      # dislikes beat a strong link
+    assert share({key: (-6., 6.)}) < .05 < .2 < share({})                      # dislikes beat a strong link
+
+
+def test_every_clip_has_a_probe_and_a_new_prompt_more(reader):
+    held = associations.memory(*reader)
+    links = {k: torch.zeros(len(m)) for k, m in held.members.items()}
+    liked = {held.keys[m[3]]: (20., 20.) for m in held.members.values()}
+    def probes(votes, rated):
+        return [sum(p for *_, p in associations.draw(links, held, "a boxer", votes, s, rated=rated)) for s in range(200)]
+    new, known, settled = probes({}, 0), probes({}, 40), probes(liked, 0)
+    assert min(new) >= 1 and min(known) >= 1 and set(settled) == {1}
+    assert np.mean(new) > 1.3 * np.mean(known)
+
+
+def test_phrases_of_other_prompts_join_the_built_in_ones(reader):
+    encoder, words = reader
+    own = [["scene", "a paper boat"], ["action", "opens the window"], ["camera", "the camera follows the train"], ["scene", ""], ["other", "x"]]
+    run = run_for(reader, "a boxer sits", learned={"ideas": {"own": own, "votes": {str(phrases.key("a paper boat")): [20., 20.]}}})
+    seen = set()
+    for seed in range(30):
+        run.values["sampling_manifest"] = {"seed": seed}
+        seen |= {held for held in associations.add(run)}
+    assert phrases.key("a paper boat") in seen and "from your prompts" in " ".join(run.notes)
+    held = associations.memory(encoder, words)
+    count = len(held.names)
+    assert held.names[held.base:] == ["a paper boat", "opens the window", "the camera follows the train"]
+    assert all(len(held.members[k]) == held.unit[k].shape[1] == held.usual[0][1][k][0].shape[1] for k in phrases.KINDS)
+    associations.add(run)
+    assert len(held.names) == count                                            # read once
+    links = {k: torch.zeros(len(m)) for k, m in held.members.items()}
+    drawn = {i for s in range(300) for i, *_ in associations.draw(links, held, "a boxer", {phrases.key("a paper boat"): (9., 9.)}, s)}
+    assert max(drawn) < held.base                                              # another key's phrases stay out
+    run = run_for(reader, "a child sits on a swing", learned=run.learned)
+    associations.add(run)
+    assert "from your prompts" not in " ".join(run.notes)
+    held._forget()
+    assert all(len(held.members[k]) == held.unit[k].shape[1] == held.usual[1][1][k][1].shape[1] for k in phrases.KINDS)
 
 
 def test_what_a_clip_just_had_comes_back_later(reader):
@@ -98,7 +134,7 @@ def test_what_a_clip_just_had_comes_back_later(reader):
     links["scene"][7] = 2.
     target = held.members["scene"][7]
     def share(resting):
-        return np.mean([target in [i for i, _ in associations.draw(links, held, "a boxer", {}, s, resting)] for s in range(300)])
+        return np.mean([target in [i for i, *_ in associations.draw(links, held, "a boxer", {}, s, resting)] for s in range(300)])
     key = phrases.KEYS[target]
     assert share([{key}]) < share([set(), set(), {key}]) < share([])
 
@@ -124,7 +160,7 @@ def test_another_prompt_of_the_clip_gets_ideas_too(reader):
     other, other_tags = extend("a train leaves", x.to(torch.bfloat16), tags)
     assert other.dtype == torch.bfloat16 and other.shape[1] > 5 and len(other_tags) == other.shape[1]
     kept = [k for k, _ in idea_votes.ideas_of({"rows": run.captures})]
-    assert kept[:len(chosen)] == [phrases.KEYS[i] for i in chosen]             # a rating is about all ideas of the clip
+    assert kept[:len(chosen)] == chosen             # a rating is about all ideas of the clip
 
 
 def test_a_rating_changes_the_ideas_of_the_same_seed(reader):
@@ -147,6 +183,7 @@ def test_no_reader_or_swapped_prompts_add_nothing(reader):
 
 
 KIND = {phrase: kind for kind, phrase in phrases.ALL}
+NAME = {phrases.key(phrase): phrase for phrase in KIND}
 
 
 def row(ideas, reward, **faults):

@@ -101,7 +101,7 @@ def test_marked_words_reach_next_plan_after_reload_and_rerating(tmp_path, monkey
         return json.loads(response.text)["saved_marks"]
 
     def plan():
-        store = SimpleNamespace(rows=lambda kind: taste.load("test", kind)["rows"])
+        store = taste.Handle("test")
         return client.prepare(SimpleNamespace(taste=store, prompt=text, cond=None, note=lambda _: None))[0]
 
     assert save("both", {"words": "kite", "cell": 0}) == {"words": 1, "region": True}

@@ -13,21 +13,24 @@ import random
 import torch
 import torch.nn.functional as F
 
-from . import idea_votes, phrases, usual
+from . import idea_votes, own_ideas, phrases, usual
 
 DEPTHS = (.6, .8, 1.)            # how deep in the reader the states are compared
-TEMPERATURE = .35                # 0 would take the strongest link every time
+TEMPERATURE = .4                 # 0 would take the strongest link every time
 WORDS = 4                        # a phrase is compared with this many of the prompt's nearest words, so one odd word does not decide
 SLOTS = (("scene", 2), ("action", 1), ("camera", 1))
 ENOUGH = 1.5                     # links this strong are added about every second time; the first thing is always added
 RARELY, MOSTLY = .5, .95         # how often at least and at most
 STRONG = 3.                      # links flatten out here, so the middle ones get a chance beside the few a prompt lights up most
-REACH = 4.                       # how far ratings can move a phrase, on the scale of the links: clear likes beat any link
+REACH = 5.                       # how far ratings can move a phrase, on the scale of the links: clear likes beat any link
 DOUBT = 3.                       # ratings needed before they count half, so that one like does not settle anything
 REST = 1.                        # what a phrase loses right after a clip that had it; it comes back over the next ones
-PROBE = .25                      # share of draws that look further: likes are left out and links count little, so every path gets its try
-FAR = .25                        # what a link still counts then
+TOP = .6                         # an idea never gets more of a draw than this, however much it was liked
+FAR = .25                        # one idea of every clip is a probe: likes are left out and links count only this much, so every path gets its try
 NEAR = .35                       # two phrases less alike than this teach nothing about each other
+CURIOUS = .4                     # chance that a further idea is a probe too, before any clip of this prompt is rated
+SETTLES = 6                      # rated clips of this prompt after which that chance is half
+SETTLED = .4                     # a wish this clear is a favourite: its kind is not probed further
 BATCH = 256
 
 
@@ -58,50 +61,96 @@ class Memory:
         lead = {kind: tokenizer.encode_text(text) for kind, text in phrases.LEAD.items()}
         words = [tokenizer.encode_text(" " + phrase) for _, phrase in phrases.ALL]
         ids = [lead[kind] + w + tokenizer.encode_text(".") for (kind, _), w in zip(phrases.ALL, words)]
-        self.rows, middle = [None] * len(ids), [None] * len(ids)
-        order = sorted(range(len(ids)), key=lambda i: len(ids[i]))
-        for at in range(0, len(order), BATCH):
-            part = order[at:at + BATCH]
-            got = _read(encoder, [ids[i] for i in part], self.taps)
-            for j, i in enumerate(part):
-                a = len(lead[phrases.ALL[i][0]])
-                own = got[j, :, a:a + len(words[i])]
-                self.rows[i] = own[-1].float().cpu()
-                middle[i] = own.float().mean(1).cpu()
-        middle = torch.stack(middle, 1)                                       # [taps, phrases, C]
-        self.members = {k: [i for i, (kind, _) in enumerate(phrases.ALL) if kind == k] for k in phrases.KINDS}
+        self.names, self.kinds, self.keys = [p for _, p in phrases.ALL], [k for k, _ in phrases.ALL], list(phrases.KEYS)
+        self.lead, self.base = lead, len(ids)
+        self.rows, middle = self._phrases(encoder, ids, words, self.kinds)
+        self.members = {k: [i for i, kind in enumerate(self.kinds) if kind == k] for k in phrases.KINDS}
         self.center, self.spread, self.unit = {}, {}, {}
         for kind, m in self.members.items():
             own = middle[:, m]
             self.center[kind], self.spread[kind] = own.mean(1, keepdim=True), own.std(1, keepdim=True).clamp_min(1e-6)
             self.unit[kind] = F.normalize((own - self.center[kind]) / self.spread[kind], dim=-1)
-        # Short and full prompts apart: general words about light and mood touch the same phrases in every full prompt.
-        self.usual = []
+        self.ordinary = []
         for texts in (usual.SHORT, usual.FULL):
             ids = [tokenizer.encode_text(t) for t in texts]
-            got = _read(encoder, ids, self.taps).float().cpu()
-            seen = [self._near(got[i, :, :len(row)]) for i, row in enumerate(ids)]
-            stacked = {k: torch.stack([s[k] for s in seen]) for k in phrases.KINDS}
-            self.usual.append((sum(map(len, ids)) / len(ids), {k: (v.mean(0), v.std(0) + .01) for k, v in stacked.items()}))
+            got = _read(encoder, ids, self.taps).half().cpu()
+            self.ordinary.append([got[i, :, :len(row)].clone() for i, row in enumerate(ids)])
+        self.usual = [(sum(x.shape[1] for x in texts) / len(texts), self._ordinary(texts, self.unit)) for texts in self.ordinary]
 
-    def _near(self, states):
+    def _phrases(self, encoder, ids, words, kinds):
+        """Phrases read behind the words of their kind. -> their own states for the video model, and [taps, phrases, C] to compare with."""
+        rows, middle = [None] * len(ids), [None] * len(ids)
+        order = sorted(range(len(ids)), key=lambda i: len(ids[i]))
+        for at in range(0, len(order), BATCH):
+            part = order[at:at + BATCH]
+            got = _read(encoder, [ids[i] for i in part], self.taps)
+            for j, i in enumerate(part):
+                a = len(self.lead[kinds[i]])
+                own = got[j, :, a:a + len(words[i])]
+                rows[i] = own[-1].float().cpu()
+                middle[i] = own.float().mean(1).cpu()
+        return rows, torch.stack(middle, 1)
+
+    def _ordinary(self, texts, unit):
+        # Short and full prompts apart: general words about light and mood touch the same phrases in every full prompt.
+        seen = [self._near(x.float(), unit) for x in texts]
+        stacked = {k: torch.stack([s[k] for s in seen]) for k in unit}
+        return {k: (v.mean(0), v.std(0) + .01) for k, v in stacked.items()}
+
+    def know(self, encoder, tokenizer, own):
+        """Read further phrases, [(kind, phrase)], those not read yet. -> the numbers of all of them in this memory."""
+        if len(self.names) > self.base + 4 * own_ideas.LIMIT:                 # phrases of prompts long gone
+            self._forget()
+        have = {(k, p): i for i, (k, p) in enumerate(zip(self.kinds, self.names))}
+        new = [x for x in dict.fromkeys(own) if x not in have]
+        if new:
+            words = [tokenizer.encode_text(" " + p) for _, p in new]
+            kinds = [k for k, _ in new]
+            rows, middle = self._phrases(encoder, [self.lead[k] + w + tokenizer.encode_text(".") for k, w in zip(kinds, words)], words, kinds)
+            unit = {}
+            for kind in dict.fromkeys(kinds):
+                at = [i for i, k in enumerate(kinds) if k == kind]
+                unit[kind] = F.normalize((middle[:, at] - self.center[kind]) / self.spread[kind], dim=-1)
+                self.members[kind] = self.members[kind] + [len(self.names) + i for i in at]
+                self.unit[kind] = torch.cat([self.unit[kind], unit[kind]], 1)
+            for (_, usual_), texts in zip(self.usual, self.ordinary):
+                for kind, (mean, std) in self._ordinary(texts, unit).items():
+                    usual_[kind] = torch.cat([usual_[kind][0], mean], 1), torch.cat([usual_[kind][1], std], 1)
+            for at, (kind, phrase) in enumerate(new):
+                have[kind, phrase] = len(self.names) + at
+            self.names += [p for _, p in new]
+            self.kinds += kinds
+            self.keys += [phrases.key(p) for _, p in new]
+            self.rows += rows
+        return {have[x] for x in own}
+
+    def _forget(self):
+        for kind, m in self.members.items():
+            n = sum(i < self.base for i in m)
+            self.members[kind], self.unit[kind] = m[:n], self.unit[kind][:, :n]
+            for _, usual_ in self.usual:
+                usual_[kind] = tuple(x[:, :n] for x in usual_[kind])
+        for name in ("names", "kinds", "keys", "rows"):
+            setattr(self, name, getattr(self, name)[:self.base])
+
+    def _near(self, states, units):
         """[taps, S, C] -> for each kind [taps, phrases]: how close the prompt's nearest words come. The first word is left out: having nothing
         before it, its state is dozens of times larger than the others and says little about the word."""
         states = states[:, 1:] if states.shape[1] > 1 else states
         n = min(WORDS, states.shape[1])
-        return {k: (F.normalize((states - self.center[k]) / self.spread[k], dim=-1) @ self.unit[k].transpose(1, 2)).topk(n, dim=1).values.mean(1) for k in phrases.KINDS}
+        return {k: (F.normalize((states - self.center[k]) / self.spread[k], dim=-1) @ unit.transpose(1, 2)).topk(n, dim=1).values.mean(1) for k, unit in units.items()}
 
     def links(self, encoder, tokenizer, prompt):
         """For each kind [phrases]: how much more this prompt lights a phrase up than ordinary prompts of its length do, in their spreads,
         and than it does the other phrases."""
         ids = tokenizer.encode_text(prompt)
-        near = self._near(_read(encoder, [ids], self.taps)[0].float().cpu())
+        near = self._near(_read(encoder, [ids], self.taps)[0].float().cpu(), self.unit)
         (short, a), (full, b) = self.usual
         part = min(1., max(0., math.log(max(len(ids), 1) / short) / math.log(full / short)))
         out = {}
         for k in phrases.KINDS:
             z = sum(w * (near[k] - u[k][0]) / u[k][1] for w, u in ((1 - part, a), (part, b))).mean(0)
-            out[k] = z - z.median()
+            out[k] = z - z[:sum(i < self.base for i in self.members[k])].median()
         return out
 
 
@@ -114,11 +163,11 @@ def memory(encoder, tokenizer):
 
 
 def _said(prompt, phrase):
-    """Whether the prompt already asks for this, or for a part of it."""
+    """Whether the prompt already asks for this, or for half of it."""
     skip = set("the camera subject background something someone slowly quickly with from into its over through whole place wall down away".split())
     stems = {w[:5] for w in _words(prompt)}
     own = [w[:5] for w in _words(phrase) if w not in skip]
-    return any(w in stems for w in own)
+    return bool(own) and 2 * sum(w in stems for w in own) >= len(own)
 
 
 def _words(text):
@@ -136,28 +185,40 @@ def wishes(unit, keys, votes):
     return (alike @ torch.tensor(total, dtype=alike.dtype)) / (DOUBT + alike @ torch.tensor(weight, dtype=alike.dtype))
 
 
-def draw(links, held, prompt, votes, seed, resting=()):
-    """-> [(index of a drawn phrase, its link)]. The same seed, prompt and ratings give the same ideas."""
+def draw(links, held, prompt, votes, seed, resting=(), own=(), rated=0):
+    """-> [(number of a drawn phrase in the memory, its link, whether it is the probe)]. The same seed, prompt and ratings give the same ideas.
+    own: the numbers of the user's phrases that may be drawn beside the built-in ones. rated: how many clips of this prompt have a rating."""
     rng = random.Random(seed)
     out = []
-    for kind, count in SLOTS:
+    slots = [(kind, turn) for kind, count in SLOTS for turn in range(count)]
+    probed = rng.choice(slots)
+    young = own_ideas.about_children(prompt)
+    for kind in phrases.KINDS:
         m = held.members[kind]
         link = STRONG * torch.tanh(links[kind] / STRONG)
-        said = torch.tensor([_said(prompt, phrases.ALL[i][1]) for i in m])
-        keys = [phrases.KEYS[i] for i in m]
+        out_of_reach = torch.tensor([i >= held.base and i not in own or _said(prompt, held.names[i]) or young and "kiss" in held.names[i] for i in m])
+        keys = [held.keys[i] for i in m]
         wish = REACH * wishes(held.unit[kind], keys, votes)
         rest = REST * torch.tensor([sum(.5 ** age for age, had in enumerate(resting) if k in had) for k in keys])
-        for turn in range(count):
-            probe = rng.random() < PROBE
-            score = ((FAR * link + wish.clamp_max(0) if probe else link + wish) - rest).masked_fill(said, -1e4)
+        rest = rest.masked_fill(wish < 0, 0)                                  # a dislike already makes it rarer
+        for slot in (s for s in slots if s[0] == kind):
+            settled = float(wish.masked_fill(out_of_reach, -1).max()) >= SETTLED * REACH
+            probe = slot == probed or rng.random() < CURIOUS * SETTLES / (SETTLES + rated) and not settled
+            score = ((FAR * link + wish.clamp_max(0) if probe else link + wish) - rest).masked_fill(out_of_reach, -1e4)
             # Whether to add anything comes first. Otherwise many weak candidates together would outweigh adding nothing.
             best = float(score.topk(min(3, len(score))).values.mean())
             often = min(MOSTLY, max(RARELY, 1 / (1 + math.exp(-2 * max(-50., best - ENOUGH)))))
-            if rng.random() >= often and (kind, turn) != ("scene", 0):
+            if best < -1e3 or slot != probed and rng.random() >= often:
                 continue
-            j = rng.choices(range(len(m)), torch.softmax(score.double() / TEMPERATURE, 0).tolist())[0]
-            out.append((m[j], float(links[kind][j])))
-            said[j] = True                                                    # not twice in one clip
+            share = torch.softmax(score.double() / TEMPERATURE, 0)
+            top = float(share.max())
+            if top > TOP:                                                     # a sure thing leaves room for the rest
+                rest_of = share.masked_fill(share == share.max(), 0)
+                spread = torch.softmax(score.double().masked_fill(share == share.max(), -1e4) / (4 * TEMPERATURE), 0) if float(rest_of.sum()) < 1e-6 else rest_of / rest_of.sum()
+                share = torch.where(share == share.max(), TOP, spread * (1 - TOP))
+            j = rng.choices(range(len(m)), share.tolist())[0]
+            out.append((m[j], float(links[kind][j]), probe))
+            out_of_reach[j] = True                                            # not twice in one clip
     return out
 
 
@@ -166,7 +227,7 @@ def _strength(link):
 
 
 def add(run):
-    """Add the drawn ideas to this run's prompt. -> the indices of the phrases, [] when none were added."""
+    """Add the drawn ideas to this run's prompt. -> the numbers of the phrases, [] when none were added."""
     values = getattr(run, "values", None) or {}
     reader, prompt, x, tags = values.get("reader"), values.get("spoken"), values.get("prompt"), values.get("text_tags")
     if not callable(reader) or not prompt or x is None or tags is None:
@@ -177,11 +238,13 @@ def add(run):
         return []
     plan = (run.learned or {}).get("ideas") or {}
     votes = {int(k): (float(v[0]), float(v[1])) for k, v in (plan.get("votes") or {}).items()}
+    offered = [(k, p) for k, p in plan.get("own") or () if k in phrases.KINDS and isinstance(p, str) and 0 < len(p) <= 120]
     resting, clips = [{int(k) for k in had} for had in plan.get("resting") or ()], int(plan.get("clips") or 0)
+    rated = int(plan.get("here") or 0)
     seed = (values.get("sampling_manifest") or {}).get("seed")
     if seed is not None:                                                      # a rating changes the draw, also at the same seed
         seed = int.from_bytes(hashlib.blake2b(f"{seed}/{clips}".encode(), digest_size=8).digest(), "big")
-    used = []
+    used = {}
 
     def rows_for(text):
         """The rows of the ideas for one prompt, None when there are none. A streamed clip asks again for each new prompt."""
@@ -189,17 +252,19 @@ def add(run):
             if not supported(encoder):
                 return None
             held = memory(encoder, tokenizer)
-            return held, draw(held.links(encoder, tokenizer, text), held, text, votes, seed, resting)
+            mine = held.know(encoder, tokenizer, offered) if offered and not own_ideas.about_children(text) else ()
+            return held, draw(held.links(encoder, tokenizer, text), held, text, votes, seed, resting, mine, rated)
 
         with torch.no_grad():
             got = reader(work)
         if got is None or not got[1]:
             return None
         held, chosen = got
-        used.extend(i for i, _ in chosen if i not in used)
-        run.capture("ideas_v2", idea_votes.record([(phrases.KEYS[i], phrases.ALL[i][0]) for i in used]))
-        run.note(f"Ideas added ({clips} rated clips with ideas so far): " + ", ".join(f"{phrases.ALL[i][1]} ({_strength(link)} link)" for i, link in chosen))
-        return torch.cat([held.rows[i] for i, _ in chosen])
+        used.update({held.keys[i]: held.kinds[i] for i, *_ in chosen})
+        run.capture("ideas_v2", idea_votes.record(list(used.items())))
+        said = [f"{held.names[i]} ({'from your prompts, ' if i >= held.base else ''}{_strength(link)} link{', probe' if probe else ''})" for i, link, probe in chosen]
+        run.note(f"Ideas added ({clips} rated clips with ideas so far): " + ", ".join(said))
+        return torch.cat([held.rows[i] for i, *_ in chosen])
 
     rows = rows_for(prompt)
     asked = {prompt: rows}

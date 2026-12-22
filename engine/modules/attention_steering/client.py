@@ -2,7 +2,7 @@
 import hashlib
 
 from client.taste import FOCUS_ROWS
-from . import ID, MAX_RANGE, START, TRIALS, explorer, continuous, idea_votes, preferences, policy, PHASES
+from . import ID, MAX_RANGE, START, TRIALS, explorer, continuous, idea_votes, own_ideas, preferences, policy, PHASES
 
 KEEP = FOCUS_ROWS
 
@@ -150,6 +150,9 @@ def prepare(run):
     correction = corrections(local)
     counts = len(rows), len(local)
     ideas = idea_votes.collect(rows, local)
+    offered, said = own_ideas.learn(run.taste, run.prompt)
+    if offered:
+        ideas["own"] = offered
 
     def other_feedback(row):
         return set(row.get("faults") or {}) != {"adherence"}
@@ -176,7 +179,7 @@ def prepare(run):
                         ("recipes", approved), ("directions", directions), ("ideas", ideas)):
         if value:
             plan[name] = value
-    return plan, {}
+    return plan, {"said_v1": own_ideas.numbers(said)}
 
 
 def predict_unrated(capture, history):
