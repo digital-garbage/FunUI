@@ -263,6 +263,32 @@ def cut(prompt):
     return [(kind, phrase) for phrase, kind in found.items()]
 
 
+def shortcut_groups():
+    """Read enabled replacement text without expanding triggers or advancing the revolver.
+    Keep groups separate so a long template cannot crowd out short ones.
+    """
+    from core import shortcuts
+    groups = []
+    for item in shortcuts.listing():
+        if not item.enabled:
+            continue
+        pieces = {}
+        for text in item.replacements:
+            text = text.strip()
+            if not text or about_children(text):
+                continue
+            # Let the usual noun filter screen standalone words, then keep their original form.
+            standalone = bool(re.fullmatch(r"[^\W\d_]{4,}", text) and text.islower() and text not in EMPTY)
+            for kind, phrase in cut("a " + text if standalone else text):
+                if standalone and kind == "scene":
+                    phrase = text
+                if len(phrase) <= 120:
+                    pieces.setdefault(phrase, kind)
+        if pieces:
+            groups.append([[kind, p] for p, kind in pieces.items()])
+    return groups
+
+
 def missing(rows, targets, prompt, said):
     """The pieces of this prompt that hold a word the ratings of it marked as missing: [[kind, phrase]]. targets: the marked words still not settled, as numbers."""
     marked = {k for r in rows for k in (r.get("marks") or {}).get("words", [])}

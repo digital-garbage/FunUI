@@ -139,7 +139,7 @@ def choose(rows, cond=None, *, matched=False):
     return max((t for t in candidates if t != last), key=score)
 
 
-HISTORY_LIMIT = 256
+HISTORY_LIMIT = 2048
 
 
 def shortlist(history, prompt, clips):
@@ -150,6 +150,47 @@ def shortlist(history, prompt, clips):
     older = history[:-recent]
     start = (int(own_ideas.digest(prompt), 16) + clips * recent) % len(older)
     return [older[(start + i) % len(older)] for i in range(HISTORY_LIMIT - recent)] + history[-recent:]
+
+
+def candidates(history, said, prompt, clips, seed):
+    """One pass over shortcuts before seconds. Rotate overflowing groups across seeds."""
+    from collections import deque
+    groups = own_ideas.shortcut_groups()
+    if not groups:
+        return shortlist(history, prompt, clips)
+    offset = int(own_ideas.digest(f"{prompt}/{seed}"), 16) + clips
+    start = offset % len(groups)
+    queue = deque()
+    for group in groups[start:] + groups[:start]:
+        pos = offset % len(group)
+        queue.append(deque(group[pos:] + group[:pos]))
+    seen = {p for _, p in said}
+    selected = []
+    def take(group, limit):
+        while group and len(selected) < limit:
+            kind, p = group.popleft()
+            if p not in seen:
+                seen.add(p)
+                selected.append([kind, p])
+                return
+
+    # Leave room for rated history even with hundreds of shortcuts.
+    limit = HISTORY_LIMIT - min(len(history), HISTORY_LIMIT // 8)
+    for _ in range(len(queue)):
+        group = queue.popleft()
+        take(group, limit)
+        if group:
+            queue.append(group)
+    past = deque(reversed(shortlist(history, prompt, clips)))
+    while past and len(selected) < HISTORY_LIMIT:
+        take(past, HISTORY_LIMIT)
+    while queue and len(selected) < HISTORY_LIMIT:
+        group = queue.popleft()
+        take(group, HISTORY_LIMIT)
+        if group:
+            queue.append(group)
+    # The reader starts from the end when it has to spread the work over runs.
+    return selected[::-1]
 
 
 def prepare(run):
@@ -168,9 +209,10 @@ def prepare(run):
     # A prompt about to be rewritten gives no ideas: the text that replaces it does, and comes back with the clip.
     rewritten = getattr(run, "rewritten", False)
     others, said = own_ideas.learn(run.taste, "" if rewritten else run.prompt)
-    if not rewritten and own_ideas.about_children(run.prompt):
-        others = []
-    offered = shortlist(others, run.prompt, ideas.get("clips", 0)) + [list(x) for x in said]
+    offered = []
+    if rewritten or not own_ideas.about_children(run.prompt):
+        offered = candidates(others, said, run.prompt, ideas.get("clips", 0), getattr(run, "seed", None))
+    offered.extend(list(x) for x in said)
     if offered or rewritten:
         ideas["own"] = offered
         actions = {phrases.key(p) for k, p in offered if k == "action"}

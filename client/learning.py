@@ -35,6 +35,7 @@ class PrepareRun:
     prompt: str = ""
     size: Dict[str, Any] = field(default_factory=dict)          # the run's width, height and length
 
+    seed: Optional[int] = None
     rewritten: bool = False                                     # the Prompt enhancer is on: the video model will read another text than `prompt`
 
     def note(self, text: str) -> None:
@@ -142,7 +143,7 @@ def prepare(manifest: dict, titles: Optional[Dict[str, str]] = None) -> tuple:
         if automatic and bool(chosen.get("freeze")) != local.frozen:
             taste.set_frozen(local.key, bool(chosen.get("freeze")))
         run = PrepareRun(module_id, dict((out.get("settings") or {}).get(module_id) or {}), local,
-                         known_cond(pending["prompt"]), prompt=pending["prompt"], size=dict(out.get("size") or {}), rewritten=rewritten)
+                         known_cond(pending["prompt"]), prompt=pending["prompt"], size=dict(out.get("size") or {}), rewritten=rewritten, seed=out.get('seed'))
         try:
             got, capture = part.prepare(run)
         except LookupError as exc:                          # needs something the run lacks: off for this run

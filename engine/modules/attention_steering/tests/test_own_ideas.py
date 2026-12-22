@@ -182,7 +182,7 @@ def test_a_refusal_of_the_enhancer_is_not_learned():
 
 
 def test_worker_gets_a_rotating_subset_without_trimming_local_history(store):
-    history = [["scene", f"a blue boat {i}"] for i in range(600)]
+    history = [["scene", f"a blue boat {i}"] for i in range(client.HISTORY_LIMIT + 300)]
     own_ideas._file(store).parent.mkdir(parents=True, exist_ok=True)
     own_ideas._write(own_ideas._file(store), history)
     run = SimpleNamespace(taste=store, prompt="Still.", cond=None, note=lambda _: None)
@@ -209,3 +209,44 @@ def test_unused_opening_gets_no_word_credit_or_prompt_match(store):
     assert phrases.key("a rusty pier") in rows["said_v1"]
     assert np.array_equal(rows["terms_v1"], rating_context.signature(actual))
     assert "timed_opening" not in rows and "prompt_text" not in rows
+
+
+def test_unused_shortcuts_enter_ideas_without_becoming_rated_history(store, monkeypatch):
+    from core import shortcuts
+    from client import learning
+    from engine.modules.attention_steering import ID
+    items = [shortcuts.Shortcut(name="label", triggers=["trigger"], replacements=["A paper boat waits.", "Soundscape: soft rain", "thunder"]),
+             shortcuts.Shortcut(enabled=False, replacements=["a silver kite"])]
+    monkeypatch.setattr(shortcuts, "listing", lambda: items)
+    manifest = {"inputs": {"prompt": "Still."}, "plan": [{"module": ID}], "taste": {"key": store.key},
+                "settings": {ID: {"ideas_only": True}}, "seed": 1}
+
+    def plan():
+        sent, pending, _ = learning.prepare(manifest)
+        assert not pending["kinds"][ID][1]["said_v1"].any()
+        return sent["learned"][ID].get("ideas", {}).get("own", [])
+
+    got = plan()
+    assert ["scene", "a paper boat"] in got and ["sound", "soft rain"] in got and ["scene", "thunder"] in got
+    assert all(x not in str(got) for x in ("silver kite", "trigger", "label"))
+    assert own_ideas.read(store) == []
+    items[0].replacements = ["a golden bell"]
+    assert plan() == [["scene", "a golden bell"]]
+    items.clear()
+    assert plan() == []
+
+
+def test_one_candidate_per_shortcut_before_more(monkeypatch):
+    from core import shortcuts
+    from string import ascii_lowercase
+    words = ["a blue " + a + b + "boat" for a in ascii_lowercase for b in ascii_lowercase][:200]
+    items = [shortcuts.Shortcut(replacements=[word, word.replace("blue", "yellow")]) for word in words]
+    monkeypatch.setattr(shortcuts, "listing", lambda: items)
+    history = [["scene", w] for w in words[:30]]
+    assert len(client.candidates(history, [], "A river.", 0, 7)) == 400
+    monkeypatch.setattr(client, "HISTORY_LIMIT", 256)
+    got = client.candidates(history, [], "A river.", 0, 7)
+    assert {p.split()[-1] for _, p in got} == {w.split()[-1] for w in words}
+    assert len(set(p for _, p in got)) == len(got) == 256
+    assert got == client.candidates(history, [], "A river.", 0, 7)
+    assert got != client.candidates(history, [], "A river.", 0, 8)
