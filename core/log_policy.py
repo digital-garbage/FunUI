@@ -4,7 +4,7 @@ xverbose = False
 
 
 def add_flag(parser):
-    parser.add_argument("--xverbose", action="store_true", help="show detailed generation, module and transfer diagnostics")
+    parser.add_argument("--xverbose", action="store_true", help="write more to the log: every step, module and file transfer, to find out why something goes wrong")
 
 
 def detail(logger, *args):

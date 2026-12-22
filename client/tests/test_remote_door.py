@@ -142,3 +142,15 @@ def test_the_link_names_the_address_other_machines_can_reach(monkeypatch):
 
 def test_a_link_in_a_log_file_does_not_hold_the_key(tmp_path):
     assert "secret" not in door.shown("secret", tmp_path)               # the tests' output is not a terminal
+
+
+@pytest.mark.parametrize("args", [["client"], ["client", "local"], ["client", "ssh"], ["client", "url"], ["backend"]])
+def test_help_says_what_every_flag_is_for(args):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    said = subprocess.run([sys.executable, "-m", *args, "-h"], capture_output=True, text=True, cwd=Path(__file__).parents[2], env={**os.environ, "COLUMNS": "400"}).stdout
+    flags = [line for line in said.splitlines() if re.match(r"  -", line)]
+    assert len(flags) >= 2 and all(re.match(r"  (-\S+( \S+)?, )?--?\S+( \S+)?\s{2,}\w", line) for line in flags), said
+    assert "--remote" in said or len(args) == 2

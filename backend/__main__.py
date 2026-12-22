@@ -231,22 +231,31 @@ def _hold_port(host: str, port: int) -> None:
 def main(argv=None):
     from core.update import default_requirements
     default_requirements("backend")                  # Update installs this process's own list, never the other's
-    p = argparse.ArgumentParser(prog="funui-server")
-    p.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
-    p.add_argument("--host", default="127.0.0.1")
-    p.add_argument("--port", type=int, default=8190)
-    p.add_argument("--comfy", action="append", default=[], help="a ComfyUI folder whose models FunUI may use (read only)")
-    p.add_argument("--no-comfy-search", action="store_true")
-    p.add_argument("--device", default="auto")
-    p.add_argument("--always-key", action="store_true", help="ask for the key even on this machine")
-    p.add_argument("--direct", action="store_true", help="open the encrypted direct door for file transfers on a server that forwards a port; it listens on every network interface (off unless asked)")
+    p = argparse.ArgumentParser(prog="funui-backend", formatter_class=argparse.RawDescriptionHelpFormatter,
+                                description="Start the FunUI backend: the part that holds the models and generates. FunUI connects to it.", epilog="""\
+examples:
+  funui-backend                          for FunUI on this machine, or on another one over SSH
+  funui-backend --remote                 for FunUI on another machine without SSH, by the link it prints
+  funui-backend --address my.name.com    a tunnel or gateway with its own https stands in front""")
+    p.add_argument("--root", default=str(Path(__file__).resolve().parent.parent), metavar="FOLDER", help="folder with models, results and settings (default: the FunUI folder)")
+    p.add_argument("--port", type=int, default=8190, help="port to listen on (default: 8190); use another one when it is taken")
+    p.add_argument("--host", default="127.0.0.1", metavar="ADDRESS",
+                   help="address to listen on (default: 127.0.0.1, this machine only). Another one is not encrypted: put a gateway with https in front, or use --remote")
     p.add_argument("--remote", nargs="?", type=int, const=0, default=None, metavar="PORT",
-                   help="let other machines use this backend over https with the key, and print the link for them (PORT: where to listen, else a port the rental forwards, or 8191)")
-    p.add_argument("--address", default="", help="the public address to print in the link, for example a tunnel name")
-    p.add_argument("--parent-pid", type=int, default=0, help="stop when this process is gone (set by the client)")
-    p.add_argument("--worker", action="store_true", help="run the server itself (the control process starts it this way)")
-    p.add_argument("--public-port", type=int, default=0, help="the port the control process listens on, for the printed link")
-    p.add_argument("--public-host", default="", help="the address the control process listens on, for the printed link")
+                   help="let other machines use this backend over https, and print the link for them. PORT is where it listens; without it, a port the rental forwards, or 8191")
+    p.add_argument("--address", default="", metavar="NAME",
+                   help="the public name to print in the link. Without --remote it means that a tunnel or gateway brings https itself and passes on to --port")
+    p.add_argument("--direct", action="store_true",
+                   help="for connections over SSH: move files past SSH, encrypted, through a port the rental forwards, which is faster. It listens on every network interface")
+    p.add_argument("--always-key", action="store_true", help="ask for the key on this machine too, for a machine that other people use")
+    p.add_argument("--device", default="auto", help="what to generate on: auto, cuda, cuda:1 for the second card, or cpu (default: auto, the graphics card when there is one)")
+    p.add_argument("--comfy", action="append", default=[], metavar="FOLDER", help="also use the models of this ComfyUI folder, read only; can be given more than once")
+    p.add_argument("--no-comfy-search", action="store_true", help="do not look for ComfyUI folders with models on this machine")
+    # Set by FunUI itself when it starts its own parts, so not shown.
+    p.add_argument("--parent-pid", type=int, default=0, help=argparse.SUPPRESS)          # stop when this process is gone
+    p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)              # run the server itself: the control process starts it this way
+    p.add_argument("--public-port", type=int, default=0, help=argparse.SUPPRESS)         # where the control process listens, for what is printed
+    p.add_argument("--public-host", default="", help=argparse.SUPPRESS)
     log_policy.add_flag(p)
     a = p.parse_args(argv)
     log_policy.xverbose = a.xverbose
