@@ -62,9 +62,9 @@ export default {
         const seed = lo + Math.floor(Math.random() * (hi - lo + 1));          // one number for every seed input
         Promise.all(list.map((x) => setter(x)(seed))).then(draw);
       };
-      const tools = c.toolbar.default({ items: [
-        ...(Number.isInteger(last) ? [c.button.sm({ label: "Use last seed", tone: "ghost", title: `Use ${last} from now on`, onClick: keep })] : []),
-        c.button.sm({ label: "Randomize", tone: "ghost", title: "Pick a new random seed and keep it, so the clip can be repeated", onClick: randomize })] });
+      const dice = c.button.sm({ label: "Randomize", tone: "ghost", title: "Pick a new random seed and keep it, so the clip can be repeated", onClick: randomize });
+      const tools = !Number.isInteger(last) ? dice
+        : c.toolbar.default({ items: [c.button.sm({ label: "Use last seed", tone: "ghost", title: `Use ${last} from now on`, onClick: keep }), dice] });
       return [seedMode(p, draw),
         ...(fresh ? [] : list.map(inputRow)),
         c.settingsRow.default({ label: Number.isInteger(last) ? "Last seed used" : "New seed", hint: Number.isInteger(last) ? `The seed of the last clip generated: ${last}.` : "", control: tools })];

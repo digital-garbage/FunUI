@@ -151,7 +151,8 @@ export const DEMOS = {
   }),
   "inset.fold": (c) => ({
     label: "Few-step", summary: "on · 6 steps", on: true, open: true,
-    rows: [c.settingsRow.default({ label: "Stage rule", hint: "How steps split between stages.", control: c.toggle.default({ checked: true }) })],
+    rows: [c.settingsRow.default({ label: "Stage rule", hint: "How steps split between stages.", control: c.toggle.default({ checked: true }) }),
+      c.field.default({ label: "Steps", control: c.number.md({ value: 6 }) }), c.field.default({ label: "Note", place: "beside", control: c.input.md({ value: "slow push in" }) })],
   }),
   "inset.link": (c) => ({ label: "Models", note: "Files each part loads", value: "3 set" }),
   "keys.list": { label: "Timeline keys", rows: [["J", "Back 1 s"], ["I / O", "Jump to clip start / end"]] },

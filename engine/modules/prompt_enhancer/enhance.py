@@ -43,7 +43,7 @@ Output: one paragraph of plain prose. No preamble, no headings, no markdown, no 
 
 #: what the Style choice selects; "default" must stay SYSTEM_PROMPT so an old workflow rewrites as before
 STYLES = {"default": SYSTEM_PROMPT, "dynamic": DYNAMIC_PROMPT}
-REQUEST_RULE = "The text under PROMPT TO REWRITE is the request: rewrite it. Whatever comes after it (a dictionary of entries, notes, a rating) is reference for you, not part of the prompt."
+REQUEST_RULE = "The text under PROMPT TO REWRITE is the request: rewrite it. Whatever stands around it (a rating, comments, an answer from the user, a dictionary of entries) is reference for you, not part of the prompt."
 FIXED_RULE = ("The prompt you rewrite is only the middle of a longer one. Fixed text before it: [[PROMPT_PREFIX]]\nFixed text after it: [[PROMPT_POSTFIX]]\n"
               "That text is added around your answer afterwards and stays exactly as it is. Use it only to understand the whole prompt: never repeat it, "
               "and write what you add so it reads well between the two.")

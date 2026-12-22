@@ -109,7 +109,7 @@ Variants are listed after the group. Props shown are the ones every use needs; t
 | `region` | `stack` | `children`, `gap`, `label`, `fill`. `.set(children)` replaces them. |
 | `panel` | `default`, `zone` | A titled card. |
 | `group` | `default` | A quiet sub-block. |
-| `field` | `default`, `row` | A label, a control and a hint. `under: true` marks it as part of the option above it: no line between them. |
+| `field` | `default`, `row` | A label, a control and a hint. `under: true` marks it as part of the option above it: no line between them. In an `inset` card a number, a choice or a button stands right of the label, anything longer under it; `place: "beside"` or `"below"` says otherwise. |
 | `settingsRow` | `default` | The row the Settings window uses. Takes `under` like `field`. `note` is a line that stays in view under the label, for a state such as "3 updates waiting". `.setHint(text)` and `.setNote(text)` change them later. |
 | `inset` | `group`, `fold`, `link` | `group`: `label`, `rows`, `footnote`, settings rows on one card. `fold`: `label`, `summary`, `on`, `open`, `rows`, `onToggle`, `actions`, a card that folds to one line; `actions` are buttons that stay in that line. `link`: `label`, `note`, `value`, `onClick`, `tone`, `disabled`, a row that opens a page. |
 | `keys` | `list` | `label`, `rows`. Keyboard shortcuts and what they do. |

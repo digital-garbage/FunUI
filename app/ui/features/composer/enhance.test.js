@@ -135,7 +135,7 @@ test("downloaded models are listed in Load; checking one and pressing Load model
   document.body.append(page.node);
   await new Promise((r) => setTimeout(r, 0));
   assert.match(page.node.textContent, /a\/big: 3\.0 GB \(loaded\)/);
-  const ld = () => [...page.node.querySelectorAll("details.cx-collapsible")].find((d) => d.querySelector("summary").textContent === "Load");
+  const ld = () => [...page.node.querySelectorAll("details.cx-inset-fold")].find((d) => d.querySelector(".cx-inset-name").textContent === "Engine model");
   ld().querySelectorAll('input[type="checkbox"]')[1].click();
   await new Promise((r) => setTimeout(r, 0));
   [...ld().querySelectorAll("button")].find((b) => b.textContent === "Load model").click();
@@ -229,7 +229,7 @@ test("files of a repo are checkboxes, and every checked one goes into the model 
   assert.deepEqual(saved.slice(-1), [{ inputs: { e: { engine_model: "o/m::a-2.gguf" } } }]);
 });
 
-test("Download and Load are collapsible lists of checkboxes with their own buttons; Load lists only what is downloaded", async () => {
+test("Download and Load are lists of checkboxes with their own buttons; Load lists only what is downloaded", async () => {
   const ps = { slots: () => [{ id: "e", node: "FunUIEnhancePrompt", inputs: { enabled: true, engine_model: "a/b::q8.gguf" } }], currentValues: () => ({ engine_model: "a/b::q8.gguf" }), ensureLoaded: async () => {}, save: async () => {}, subscribe: () => () => {} };
   const api = { enhancerEngine: async () => ({ phase: "idle" }), enhancerEncoders: async () => ({ files: [], families: [] }), enhancerRuns: async () => ({ runs: [] }), enhancerDefaults: async () => ({}),
     enhancerEngineFiles: async () => ({ files: [{ name: "q4.gguf", size: 2 ** 30 }, { name: "q8.gguf", size: 2 ** 31 }] }),
@@ -237,11 +237,10 @@ test("Download and Load are collapsible lists of checkboxes with their own butto
   const page = enhance({ dom: createDom(), pipeline: ps, api }, () => {});
   document.body.append(page.node);
   await new Promise((r) => setTimeout(r, 10));
-  const [dl, ld] = [...page.node.querySelectorAll("details.cx-collapsible")].filter((d) => /^(Download|Load)$/.test(d.querySelector("summary").textContent));
-  assert.equal(dl.querySelectorAll('input[type="checkbox"]').length, 2);
-  assert.equal(ld.querySelectorAll('input[type="checkbox"]').length, 1);
-  assert.ok([...dl.querySelectorAll("button")].some((b) => b.textContent === "Download"));
-  assert.ok([...ld.querySelectorAll("button")].some((b) => b.textContent === "Load model"));
+  const model = [...page.node.querySelectorAll("details.cx-inset-fold")].find((d) => d.querySelector(".cx-inset-name").textContent === "Engine model");
+  assert.equal(model.querySelector(".cx-inset-sum").textContent, "b · not loaded");
+  const order = [...model.querySelectorAll('input[type="checkbox"], button:not(.cx-hintmark)')].map((n) => (n.type === "checkbox" ? n.closest("label, .cx-check-row, .cx-checkrow").textContent.trim() : n.textContent));
+  assert.match(order.join(" | "), /^q4\.gguf \(1\.0 GB\) \| q8\.gguf \(2\.0 GB\), downloaded \| Download \| a\/b__q8: 2\.0 GB \| Load model/);
 });
 
 test("a busy counter ticking on the engine line updates that line only, so a field being edited is never rebuilt", async () => {
@@ -268,7 +267,7 @@ test("the Load list shows every downloaded model, whatever repo is typed, and Lo
   const page = enhance({ dom: createDom(), pipeline: ps, api }, () => {});
   document.body.append(page.node);
   await new Promise((r) => setTimeout(r, 20));
-  const ld = [...page.node.querySelectorAll("details.cx-collapsible")].find((d) => d.querySelector("summary").textContent === "Load");
+  const ld = [...page.node.querySelectorAll("details.cx-inset-fold")].find((d) => d.querySelector(".cx-inset-name").textContent === "Engine model");
   assert.equal(ld.querySelectorAll('input[type="checkbox"]').length, 2);
   const dl = [...page.node.querySelectorAll("button")].find((b) => b.textContent === "Download");
   assert.equal(dl.disabled, false);                                                // a load is running, a download may still start
@@ -303,6 +302,23 @@ test("a load that wants something installed asks first, and only a yes lets the 
   yes.click();
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(allowed.length, 1);
+});
+
+test("every group says its main choice while it is closed, and stays as the person left it when the page redraws", async () => {
+  let inputs = { enabled: true, engine_model: "o/m::a.gguf", scope: "own", to_chat: true, precision: "fp8", shortcuts: "Fox\nHarbour", notes_prompt: "Mine", thinking_comments: false, thinking_helper: false }, heard;
+  const ps = { slots: () => [{ id: "e", node: "FunUIEnhancePrompt", inputs }], currentValues: () => ({}), ensureLoaded: async () => {}, save: async () => {}, subscribe: (fn) => { heard = fn; return () => {}; } };
+  const api = { enhancerEngine: async () => ({ phase: "ready", message: "x" }), enhancerEncoders: async () => ({ files: [], families: [] }), enhancerRuns: async () => ({ runs: [] }), enhancerDefaults: async () => ({}) };
+  const page = enhance({ dom: createDom(), pipeline: ps, api }, () => {});
+  document.body.append(page.node);
+  await new Promise((r) => setTimeout(r, 20));
+  const folds = () => [...page.node.querySelectorAll("details.cx-inset-fold")], says = () => Object.fromEntries(folds().map((d) => [d.querySelector(".cx-inset-name").textContent, d.querySelector(".cx-inset-sum").textContent]));
+  assert.deepEqual(says(), { "Engine model": "m · ready", Speed: "fp8", "Main settings": "Only my own text", Thinking: "Chat", Picture: "Every picture of the scene", Reference: "2 shortcuts", "System prompts": "1 of 18 changed",
+    Conversation: "On", Helper: "Temperature 0.3", "Last rewrite": "Nothing yet" });
+  const speed = folds().find((d) => d.textContent.startsWith("Speed"));
+  speed.open = true; speed.dispatchEvent(new window.Event("toggle"));
+  inputs = { ...inputs, precision: "auto" }; heard();
+  assert.equal(says().Speed, "Automatic");
+  assert.equal(folds().find((d) => d.textContent.startsWith("Speed")).open, true);
 });
 
 // A declined install is not asked again by the status poll: only pressing Load model asks again.

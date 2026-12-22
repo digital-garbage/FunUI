@@ -12,19 +12,18 @@ function settingsCard(use, save, size) {
     c.toggle.default({ label: "Prepare video inputs", hint: "Size, crop, frame rate and which frames a picked reference video gives the model. Off: the video loads whole. Reference videos are always read at 24 fps, whatever the settings here say.", checked: use.on, onChange: set("on") }),
     ...(use.on ? [
       c.label.section({ text: "Frames" }),
-      c.field.row({ fields: [n("Skip first", "skip_first", { hint: "Frames dropped from the start." }), n("Cut last", "cut_last", { hint: "Frames dropped from the end." })] }),
-      c.field.row({ fields: [n("Every Nth frame", "every_nth", { min: 1, max: 1000, hint: "1 keeps every frame." }), n("Frame cap", "frame_cap", { hint: "0 = no limit." })] }),
-      c.field.row({ fields: [c.field.default({ label: "Frame rate", control: c.select.md({ label: "Frame rate", options: RATES, value: use.fps_from, onChange: set("fps_from") }) }),
-        use.fps_from === "custom" ? n("FPS", "fps", { min: 1, max: 1000 }) : null].filter(Boolean) }),
+      n("Skip first", "skip_first", { hint: "Frames dropped from the start." }), n("Cut last", "cut_last", { hint: "Frames dropped from the end." }),
+      n("Every Nth frame", "every_nth", { min: 1, max: 1000, hint: "1 keeps every frame." }), n("Frame cap", "frame_cap", { hint: "0 = no limit." }),
+      c.field.default({ label: "Frame rate", control: c.select.md({ label: "Frame rate", options: RATES, value: use.fps_from, onChange: set("fps_from") }) }),
+      use.fps_from === "custom" ? n("FPS", "fps", { min: 1, max: 1000 }) : null,
       c.label.section({ text: "Picture" }),
-      c.field.row({ fields: [n("Width", "width", { max: 16384, hint: "0 keeps the video's own." }), n("Height", "height", { max: 16384, hint: "0 keeps the video's own." })] }),
-      c.button.sm({ label: "⇄ Flip width and height", tone: "plain", onClick: () => save({ ...use, width: use.height, height: use.width }) }),
+      n("Width", "width", { max: 16384, hint: "0 keeps the video's own." }), n("Height", "height", { max: 16384, hint: "0 keeps the video's own." }),
+      c.field.default({ label: "Turn the picture", hint: "Swaps width and height.", control: c.button.sm({ label: "⇄ Flip", tone: "ghost", title: "Flip width and height", onClick: () => save({ ...use, width: use.height, height: use.width }) }) }),
       size ? c.button.sm({ label: `Use the project's size (${size[0]}×${size[1]})`, tone: "ghost", onClick: () => save({ ...use, width: size[0], height: size[1] }) }) : null,
-      c.field.row({ fields: [c.field.default({ label: "When the shape differs", control: c.select.md({ label: "When the shape differs", options: FITS, value: use.fit, onChange: set("fit") }) }),
-        n("Round to a multiple of", "multiple_of", { min: 1, max: 256, hint: "Most models want 32." })] }),
+      c.field.default({ label: "When the shape differs", control: c.select.md({ label: "When the shape differs", options: FITS, value: use.fit, onChange: set("fit") }) }),
+      n("Round to a multiple of", "multiple_of", { min: 1, max: 256, hint: "Most models want 32." }),
       c.label.section({ text: "Crop the edges first (%)" }),
-      c.field.row({ fields: [n("Left", "crop_left", { max: 90 }), n("Right", "crop_right", { max: 90 })] }),
-      c.field.row({ fields: [n("Top", "crop_top", { max: 90 }), n("Bottom", "crop_bottom", { max: 90 })] }),
+      n("Left", "crop_left", { max: 90 }), n("Right", "crop_right", { max: 90 }), n("Top", "crop_top", { max: 90 }), n("Bottom", "crop_bottom", { max: 90 }),
     ] : [])];
 }
 

@@ -25,14 +25,15 @@ function nodeOf(control, where) {
 
 /** Label above a control, with an optional hint and error beneath. */
 // `under`: this field belongs to the switch right above it, so no line is drawn between the two.
-define("field", "default", ({ label, hint, control, error, under = false } = {}) => {
+/** `place`: in an inset card a number, a choice or a button stands right of the label and everything else under it; "beside" and "below" say otherwise. */
+define("field", "default", ({ label, hint, control, error, under = false, place } = {}) => {
   const id = uid("field");
   const hintId = hint ? uid("hint") : null;
   const inner = nodeOf(control, "field.default");
   if (inner && !inner.id) inner.id = id;
   if (inner && hintId) inner.setAttribute("aria-describedby", hintId);
 
-  const node = el("div", { cls: ["cx-field", under ? "cx-under" : null], children: [
+  const node = el("div", { cls: ["cx-field", under ? "cx-under" : null, place ? `cx-${place}` : null], children: [
     label ? el("label", { cls: "cx-label", text: label, attrs: { for: inner ? inner.id : undefined } }) : null,
     inner,
     hint ? el("p", { cls: "cx-hint", text: hint, attrs: { id: hintId } }) : null,

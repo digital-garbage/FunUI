@@ -80,7 +80,7 @@ test("the Project tab flips width and height in one undo step", async () => {
   document.body.append(host);
   hub.setup({ host, app: { dom: createDom(), project: p, on: (fn) => { fire = fn; return () => {}; }, api: {}, say: () => {}, pipeline: { slots: () => slots } } });
   [...host.querySelectorAll("[role=radio]")].find((b) => b.textContent === "Project").click();
-  const button = () => [...host.querySelectorAll("button")].find((b) => b.textContent.includes("Flip width and height"));
+  const button = () => [...host.querySelectorAll("button")].find((b) => b.textContent.includes("Flip"));
   assert.ok(button(), "the flip button is on the Project tab");
   button().click();
   assert.deepEqual([doc.video.width, doc.video.height], [512, 768]);
@@ -97,7 +97,7 @@ test("the Video input card flips its width and height", async () => {
   document.body.append(host);
   hub.setup({ host, app: { dom: createDom(), project: p, on: (fn) => { fire = fn; return () => {}; }, api: {}, say: () => {}, pipeline: { slots: () => [] } } });
   [...host.querySelectorAll("[role=radio]")].find((b) => b.textContent === "Project").click();
-  [...host.querySelectorAll("button")].find((b) => b.textContent.includes("Flip width and height")).click();
+  [...host.querySelectorAll("button")].find((b) => b.textContent.includes("Flip")).click();
   assert.deepEqual([doc.video_input.width, doc.video_input.height], [720, 1280]);
   host.remove();
 });
@@ -115,11 +115,11 @@ test("the Project tab offers Short side / Long side only when the pipeline fits 
   hub.setup({ host, app: { dom: createDom(), project: p, on: (fn) => { fire = fn; return () => {}; }, api: {}, say: () => {}, pipeline: { slots: () => slots } } });
   const tab = () => [...host.querySelectorAll("[role=radio]")].find((b) => b.textContent === "Project").click();
   tab();
-  assert.ok(!host.textContent.includes("Adapt aspect ratio and resolution to"), "a model that takes no picture's shape has nothing to choose");
+  assert.ok(!host.textContent.includes("Fit size to"), "a model that takes no picture's shape has nothing to choose");
   slots = [{ roles: [...size, { at: "project.resolution_basis", input: "basis" }], inputs: { width: 768, height: 512 } }];
   fire("change");
   tab();
-  assert.ok(host.textContent.includes("Adapt aspect ratio and resolution to") && host.textContent.includes("Pixel count"), "the choice is on the Project tab");
+  assert.ok(host.textContent.includes("Fit size to") && host.textContent.includes("Pixel count"), "the choice is on the Project tab");
   const shown = [...host.querySelectorAll("input")].map((i) => i.value);
   assert.ok(shown.includes("1344") && shown.includes("768"), "the size saved under the old name shows");
   host.remove();

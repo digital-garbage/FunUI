@@ -21,6 +21,7 @@ What is new in each version, in plain words. Newest first.
 - The welcome window offers a tour that starts with writing a prompt and making the first video, and frames the part of the screen it talks about.
 - **Number shots** goes on counting from a shot tag already written in the prefix or a variable.
 - The picker wheel shows one icon per action and names the one you point at in its middle. It keeps one compact size and stays inside the window when opened near an edge.
+- Composer ▸ Enhance and the Project tab follow the layout of Settings: folding groups with bold title bars that show their main choice while closed, and rows with the name on the left and the control on the right.
 - Menus open at once. What is still being checked or loaded is greyed out and shows a turning mark until it is ready.
 - Models & Pipeline has two small buttons above every page: Refresh, and Undo, which takes back one change at a time and names it first.
 - The LoRA page shows eight groups that open and close, one per LoRA, each with its file, strengths and stage.

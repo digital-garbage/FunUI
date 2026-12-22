@@ -8,13 +8,13 @@ import { fold } from "./fold.js";
 import { settingRow, whenSatisfied } from "../settings/field.js";
 
 const BASES = [{ value: "short", label: "Short side" }, { value: "long", label: "Long side" }, { value: "area", label: "Pixel count" }];
-const BASIS_HINT = { short: "With Short side: the clip's shorter side is the smaller of Width and Height; the scene's picture sets the shape. 1024 × 1024 and a 16:9 picture make 1824 × 1024.",
-  long: "With Long side: the clip's longer side is the larger of Width and Height; the scene's picture sets the shape. 1024 × 1024 and a 16:9 picture make 1024 × 576.",
-  area: "With Pixel count only: the clip has about Width × Height pixels; the scene's picture sets the shape. 1024 × 1024 and a 16:9 picture make 1376 × 768." };
+const BASIS_HINT = { short: "What Width and Height set for a clip made from a picture. With Short side: the clip's shorter side is the smaller of Width and Height; the scene's picture sets the shape. 1024 × 1024 and a 16:9 picture make 1824 × 1024.",
+  long: "What Width and Height set for a clip made from a picture. With Long side: the clip's longer side is the larger of Width and Height; the scene's picture sets the shape. 1024 × 1024 and a 16:9 picture make 1024 × 576.",
+  area: "What Width and Height set for a clip made from a picture. With Pixel count only: the clip has about Width × Height pixels; the scene's picture sets the shape. 1024 × 1024 and a 16:9 picture make 1376 × 768." };
 
 /** For a model that fits the scene picture's shape to Width and Height: what those two numbers mean. */
-const basis = (p, slots) => (slots || []).some((s) => (s.roles || []).some((r) => r.at === "project.resolution_basis")) ? c.field.default({ label: "Adapt aspect ratio and resolution to", hint: BASIS_HINT[p.project.resolution_basis] || BASIS_HINT.short,
-  control: c.select.md({ label: "Adapt aspect ratio and resolution to", options: BASES, value: BASES.some((b) => b.value === p.project.resolution_basis) ? p.project.resolution_basis : "area", onChange: (v) => p.setField("resolution_basis", v) }) }) : null;
+const basis = (p, slots) => (slots || []).some((s) => (s.roles || []).some((r) => r.at === "project.resolution_basis")) ? c.field.default({ label: "Fit size to", hint: BASIS_HINT[p.project.resolution_basis] || BASIS_HINT.short,
+  control: c.select.md({ label: "Fit size to", options: BASES, value: BASES.some((b) => b.value === p.project.resolution_basis) ? p.project.resolution_basis : "area", onChange: (v) => p.setField("resolution_basis", v) }) }) : null;
 
 /** For a pipeline that fits the start picture to the clip's shape: crop, pad or stretch (every such pipeline reads this one setting). */
 const FITS = [{ value: "crop", label: "Crop" }, { value: "pad", label: "Pad" }, { value: "stretch", label: "Stretch" }];
@@ -72,12 +72,12 @@ function custom(p, open) {
 function flip(p, size) {
   const w = size.find((x) => /width/i.test(x.key)), h = size.find((x) => /height/i.test(x.key));
   if (!w || !h) return null;
-  return c.button.sm({ label: "⇄ Flip width and height", tone: "plain", title: `Make it ${h.now}×${w.now}`, onClick: () => p.edit((pr) => {
+  return c.field.default({ label: "Turn the picture", hint: `Swaps width and height: ${h.now} × ${w.now}.`, control: c.button.sm({ label: "⇄ Flip", tone: "ghost", title: "Flip width and height", onClick: () => p.edit((pr) => {
     pr.video = pr.video || {};
     pr.video[w.key] = h.now;
     pr.video[h.key] = w.now;
     return h.now !== w.now;
-  }) });
+  }) }) });
 }
 
 /** Module settings that belong in Project settings (they declare `home: "project"`), for the modules acting on this pipeline: [[module, name, spec]]. */
@@ -98,9 +98,10 @@ function frameCarry(app, slots) {
   if (!ps || !ps.activeModules) return [];
   const values = ps.currentValues();
   const motion = (slots || []).some((s) => s.roles?.some((r) => r.at === "assets.motion_context"));
-  const rows = homedSettings(ps)
-    .filter(([m, name, spec]) => (motion || m.id !== "continuity" || !["motion", "motion_sound"].includes(name)) && whenSatisfied(values, m.id, spec.when))
-    .map(([m, name, spec]) => {
+  const shown = homedSettings(ps)
+    .filter(([m, name, spec]) => (motion || m.id !== "continuity" || !["motion", "motion_sound"].includes(name)) && whenSatisfied(values, m.id, spec.when));
+  const rowsOf = shown.map(([, name]) => name);
+  const rows = shown.map(([m, name, spec]) => {
       const control = m.id === "continuity" && name === "motion_sound" ? { ...spec, under: true, disabled: values.continuity?.motion !== true } : m.id === "continuity" && ["tail_seconds", "tail_frames"].includes(name) ? { ...spec, under: true, disabled: !values.continuity?.tail_video && !values.continuity?.tail_audio } : spec;          // the length in frames is the same setting as the one in seconds
       return settingRow(m.id, name, control, values, (id, n, v) => {
         ps.setModuleValue(id, n, v);
@@ -108,7 +109,9 @@ function frameCarry(app, slots) {
         if (other != null) ps.setModuleValue(id, spec.sync.with, other);
       });
     });
-  return rows.length ? [fold("project-scenes", "Between scenes", rows, "", true)] : [];
+  const carried = values.continuity || {}, on = (...names) => names.some((n) => carried[n] === true && rowsOf.includes(n));
+  const what = [on("carry") && "last frame", on("motion") && "motion", on("tail_video") && "video", on("tail_audio") && "sound"].filter(Boolean).join(", ");
+  return rows.length ? [fold("project-scenes", "Between scenes", rows, what ? what[0].toUpperCase() + what.slice(1) : "Off")] : [];
 }
 
 export function projectRows(p, slots, api, app = {}) {
@@ -123,24 +126,23 @@ export function projectRows(p, slots, api, app = {}) {
   const per = (open.num_frames_per_scene || 97) / (open.frame_rate || 25);
   const negative = (slots || []).some((s) => (s.roles || []).some((r) => r.at === "project.negative"));
   const timed = offersLength(slots);               // a pipeline that holds a picture for a fixed time takes no length or rate
+  const words = [p.anchor && "prefix", negative && p.negative && "negative", open.postfix_enabled !== false && p.postfix && "postfix"].filter(Boolean).join(", ");
   return [
-    group("Project", c.field.default({ label: "Project name", control: c.input.md({ label: "Project name", value: open.name || "", onCommit: (v) => p.rename(v) }) })),
-    fold("project-video", "Video settings", [timed ? c.field.row({ fields: [frames.field, fps.field] }) : null,
-      timed ? c.hint.default({ text: `≈ ${per.toFixed(2)} s per shot` }) : null,
-      size.length ? c.field.row({ fields: size.map((x) => x.field) }) : null,
+    group("Project", c.field.default({ label: "Name", place: "beside", control: c.input.md({ label: "Project name", value: open.name || "", onCommit: (v) => p.rename(v) }) })),
+    fold("project-video", "Video", [...(timed ? [frames.field, fps.field] : []), ...size.map((x) => x.field),
       flip(p, size),
       basis(p, slots),
       pictureFit(p, slots),
-      ...custom(p, open)], size.length ? size.map((x) => x.now).join(" × ") : `${frames.now ?? ""}`, true),
-    ...frameCarry(app, slots),
+      ...custom(p, open)], [size.map((x) => x.now).join(" × "), timed ? `${per.toFixed(1)} s` : ""].filter(Boolean).join(" · "), true),
     fold("project-prompt", "Prompt", [c.field.default({ label: "Prefix", hint: "Put in front of every scene's prompt.", control: c.textarea.md({ label: "Prefix", value: p.anchor, rows: 2, onInput: (v) => p.setAnchor(v) }) }),
       negative ? c.field.default({ label: "Negative prompt", hint: "What to steer away from.", control: c.textarea.md({ label: "Negative prompt", value: p.negative, rows: 2, onInput: (v) => p.setNegative(v) }) }) : null,
       c.toggle.default({ label: "Postfix", hint: "Appended to every scene (a style or quality tag, say).", checked: open.postfix_enabled !== false, onChange: (v) => p.setField("postfix_enabled", v) }),
       c.field.default({ under: true, label: "Postfix text", control: c.textarea.md({ label: "Postfix", value: p.postfix, rows: 2, disabled: open.postfix_enabled === false, onInput: (v) => p.setPostfix(v) }) }),
-      c.toggle.default({ label: "Number shots", hint: "Replaces \"sh\" in global prompt with \"[Shot N]\", increasing N automatically with each \"sh\" in the prompt.", checked: (((p.project || {}).editor_settings || {}).shot_numbers === true), onChange: (v) => p.setPref && p.setPref("shot_numbers", v) })], [p.anchor, negative && p.negative, p.postfix].filter(Boolean).length ? "set" : "empty", true),
-    fold("project-export", "Final render size", [c.field.default({ label: "Final render size", hint: "The size of the exported video: the first clip's, the project's, or any rendered clip's own.", control: c.select.md({ label: "Final render size", options: sizes(open), value: open.export_size_from || "",
-      onChange: (v) => p.setField("export_size_from", v) }) })]),
+      c.toggle.default({ label: "Number shots", hint: "Replaces \"sh\" in global prompt with \"[Shot N]\", increasing N automatically with each \"sh\" in the prompt.", checked: (((p.project || {}).editor_settings || {}).shot_numbers === true), onChange: (v) => p.setPref && p.setPref("shot_numbers", v) })], words ? words[0].toUpperCase() + words.slice(1) : "Empty"),
+    ...frameCarry(app, slots),
     ...projectVideoInput(p),
-    fold("project-split", "Split preview (generation prompt)", [splitPreview(p, api)]),
+    fold("project-export", "Final render size", [c.field.default({ label: "Size taken from", place: "below", hint: "The size of the exported video: the first clip's, the project's, or any rendered clip's own.", control: c.select.md({ label: "Final render size", options: sizes(open), value: open.export_size_from || "",
+      onChange: (v) => p.setField("export_size_from", v) }) })], open.export_size_from === "project" ? "The project's" : open.export_size_from ? "A clip's" : "First clip's"),
+    fold("project-split", "Split preview", [c.hint.default({ text: "The prompt each shot is generated with." }), splitPreview(p, api)]),
   ];
 }

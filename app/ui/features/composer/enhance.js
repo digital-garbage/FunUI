@@ -14,7 +14,7 @@ const DIAL_LABEL = { temperature: "Temperature", top_p: "Top p", top_k: "Top k",
 
 export function enhance(app, own) {
   const ps = app.pipeline, page = c.region.stack({ gap: "sm" });
-  let defaults = null, last = null, alive = true, engine = { phase: "idle", message: "", downloaded: 0, total: 0 }, poll = 0, encoders = { files: [], families: [] }, repoFiles = { repo: "", files: [], why: "" }, downloads = [], statusHint = null, loadPick = "", liveFlag = null, folds = { dl: false, ld: false, main: false, think: false, help: false, conv: false, pic: false, spd: false, sys: false, ref: false }, writing = null, tick = 0, watchUntil = 0;
+  let defaults = null, last = null, alive = true, engine = { phase: "idle", message: "", downloaded: 0, total: 0 }, poll = 0, encoders = { files: [], families: [] }, repoFiles = { repo: "", files: [], why: "" }, downloads = [], statusHint = null, loadPick = "", liveFlag = null, folds = {}, writing = null, tick = 0, watchUntil = 0;
   own(() => { alive = false; clearTimeout(poll); clearTimeout(tick); });
   const liveOn = () => { if (liveFlag === null) { try { liveFlag = localStorage.getItem("fp.enhance.live") === "1"; } catch { liveFlag = false; } } return liveFlag; };
   const pickNow = () => { const typed = String((((slot() || {}).inputs) || {}).engine_model || ""); const hit = downloads.find((m) => (m.source || m.name.replace("__", "/")) === loadPick) || downloads.find((m) => m.source === typed); return hit ? (hit.source || hit.name.replace("__", "/")) : ""; };
@@ -74,17 +74,17 @@ export function enhance(app, own) {
   const slot = () => (ps.slots() || []).find((s) => s.node === NODE) || null;
   const set = async (name, value) => { const sl = slot(); if (sl) { await ps.save({ inputs: { [sl.id]: { [name]: value } } }); draw(); } };
   const continuityOn = () => { const k = (ps.currentValues && ps.currentValues() || {}).continuity; return Boolean(k) && k.carry !== false; };      // hidden while Continuity is not there or not carrying the frame
-  const field = (label, control, hint, under) => c.field.default({ label, control, hint, under });
+  const field = (label, control, hint, under, place) => c.field.default({ label, control, hint, under, place });
   const num = (label, v, lo, hi, step, name, hint, disabled, under) => field(label, c.number.md({ label, value: v, min: lo, max: hi, step, disabled, onChange: (x) => set(name, x) }), hint, under);
 
   function readout(on) {
-    const now = writing && !writing.done ? [c.label.section({ text: "Writing now" }), c.hint.default({ text: writing.status || `Writing: ${writing.label}` }),
+    const now = writing && !writing.done ? [c.hint.default({ text: writing.status || `Writing: ${writing.label}` }),
       ...(writing.thinking ? [c.collapsible.default({ label: "Thinking", open: true, body: c.code.block({ text: writing.thinking, label: "Thinking" }) })] : []), ...(writing.answer ? [c.code.block({ text: writing.answer, label: "Rewrite so far" })] : [])] : [];
-    if (!last) return [...now, c.label.section({ text: "Last run" }), c.hint.default({ text: "Nothing yet. The rewrite of a run shows here." })];
+    if (!last) return [...now, c.hint.default({ text: "Nothing yet. The rewrite of a run shows here." })];
     const part = (title, body) => (body ? c.collapsible.default({ label: title, body: c.code.block({ text: body, label: title }) }) : null);
     // While the enhancer is off it does not run, so the last rewrite below is an older one: say so, or it reads as what the video model got.
     const stale = on === false ? c.banner.warn({ text: "The enhancer is off: prompts go to the video model exactly as typed. The rewrite below is the last one made while it was on." }) : null;
-    return [...now, c.label.section({ text: "Last rewrite" }), stale, c.hint.default({ text: last.status || "" }), part("Before", last.before),
+    return [...now, stale, c.hint.default({ text: last.status || "" }), part("Before", last.before),
       c.field.default({ label: "After (what the video model got)", control: c.text.sm({ text: last.after || "" }) }), part("Sent to the rewriting model (its instructions, history and your prompt)", last.sent)].filter(Boolean);
   }
   // Everything the model is told, in the order a request meets it. `dflt`: what an empty field means.
@@ -132,16 +132,32 @@ export function enhance(app, own) {
     const off = (...needs) => !on || needs.some((n) => !n);
     const free = (...needs) => needs.some((n) => !n);            // the model itself (pick, download, load), and what the Chat tab and the Helper write with, work with the enhancer off
     const toggle = (label, hint, name, dflt, disabled, under) => c.toggle.default({ label, hint, checked: val(name, dflt), disabled, under, onChange: (x) => set(name, x) });
+    const download = () => app.api.enhancerEngineDownload(val("engine_model", "")).then((r) => {
+      watchUntil = Date.now() + 15000;
+      if (r && r.started === false) c.toast.warn({ text: "Not started: a download is still running. Try again when it ends." });
+      refreshEngine(); refreshDownloads();
+    }).catch((e) => c.toast.warn({ text: `Could not start downloading: ${e.message}` }));
+    const load = () => {
+      askedFor = "";
+      const src = pickNow() || val("engine_model", "");
+      if ((downloads.find((m) => (m.source || m.name.replace("__", "/")) === src) || {}).loaded && engine.phase === "ready") return c.toast.info({ text: "That model is already loaded." });
+      return (pickNow() ? set("engine_model", src) : Promise.resolve()).then(() => app.api.enhancerEngineLoad(src, val("precision", "auto")))
+        .then(() => { watchUntil = Date.now() + 15000; return refreshEngine(); }).catch((e) => c.toast.warn({ text: `Could not start loading: ${e.message}` }));
+    };
+    const group = (id, label, summary, rows, dflt = false) => c.inset.fold({ label, summary, open: folds[id] ?? dflt, onToggle: (o) => { folds[id] = o; }, rows: rows.filter(Boolean) });
+    // What each group says while it is closed: its main choice.
+    const count = (name) => String(val(name, "")).split(/\r?\n/).filter((x) => x.trim()).length, some = (n, one) => (n ? `${n} ${one}${n > 1 ? "s" : ""}` : "");
+    const thinks = [val("thinking", false) && "rewrites", val("thinking_comments", true) && "comments", chat && val("thinking_chat", true) && "chat", val("thinking_helper", true) && "Helper"].filter(Boolean);
+    const own = PROMPTS.filter(([n]) => String(val(n, "")).trim()).length;
+    const modelName = String(val("engine_model", "") || val("encoder_file", "")).replace(/^comfy:/, "").split(/::|@/)[0].split("/").pop();
+    const modelState = engine.download ? "downloading" : engine.loading || engine.phase === "loading" ? "loading" : engine.phase === "ready" ? "ready" : engine.phase === "error" ? "could not load" : "not loaded";
     page.set([
-      c.label.section({ text: "Prompt enhancer" }),
-      c.hint.default({ text: "A language model rewrites the finished prompt. Off or failed, your prompt is used as typed. Dependent settings are greyed out while their switch is off." }),
-      toggle("Enhance prompt", "", "enabled", false, false),
-      ...(on ? [] : [c.hint.default({ text: "The enhancer is off: prompts go to the video model as typed. What stays usable below also serves the Chat tab and the Helper." })]),
-      c.label.section({ text: "Model" }),
+      c.inset.group({ rows: [toggle("Enhance prompt", "A language model rewrites the finished prompt before the video is made. Off or failed, your prompt is used as typed. What stays usable below while this is off also serves the Chat tab and the Helper.", "enabled", false, false)] }),
+      group("model", "Engine model", engineSet ? `${modelName} · ${modelState}` : "None chosen", [
       field("Engine model", c.input.sm({ label: "Engine model", value: val("engine_model", ""), placeholder: "owner/name on Hugging Face, or a folder", disabled: free(), onCommit: (x) => { set("engine_model", x.trim()); refreshEngine(); } }),
         "Runs a model from Hugging Face or a folder inside FunUI. The first use downloads it, and a GGUF file writes fastest. Ternary GGUF models also need git and cmake on this machine."),
       field("From the backend's list", c.select.md({ label: "From the backend's list", value: String(val("engine_model", "")).startsWith("comfy:") ? String(val("engine_model", "")).slice(6).split("@")[0] : (String(val("engine_model", "")).trim() ? "" : String(val("encoder_file", ""))), disabled: free(), options: [{ value: "", label: "None" }, ...encoders.files.map((f) => ({ value: f, label: f }))], onChange: (x) => { setMany({ engine_model: x ? `comfy:${x}` : "", encoder_file: "" }).then(refreshEngine); } }),
-        "Uses a text encoder file from the backend's models list as the engine model. Its config and tokenizer are downloaded from Hugging Face once; add @owner/name to the model above if the right one is not found."),
+        "Uses a text encoder file from the backend's models list as the engine model. Its config and tokenizer are downloaded from Hugging Face once; add @owner/name to the model above if the right one is not found.", false, "below"),
       ...(() => { const r = repoOf(val("engine_model", "")); if (r) listRepo(val("engine_model", "")); const sel = r && repoFiles.repo === r.repo ? repoFiles.files : [];
         const picked = r ? r.file.split("|").filter(Boolean) : [];
         const choose = (name, on) => { const next = pickFiles(sel.map((f) => f.name), picked, name, on); set("engine_model", next.length ? `${r.repo}::${next.join("|")}${r.base ? `@${r.base}` : ""}` : r.repo).then(refreshEngine); };
@@ -150,16 +166,24 @@ export function enhance(app, own) {
         const listed = Boolean(r) && (sel.length > 0 || Boolean(r.file));
         return [
           (statusHint = c.hint.default({ text: engineSet ? engineLine() : "No model chosen: nothing is rewritten. Type an Engine model above, or pick one from the backend's list." })),
-          c.collapsible.default({ label: "Download", open: folds.dl, onToggle: (o) => { folds.dl = o; }, body: c.region.stack({ gap: "xs", children: [
-            ...(listed ? [c.hint.default({ text: "Nothing checked downloads the whole repo. Pick one model file (a new pick replaces it) and its mmproj for pictures. Only missing files download." }), rows(sel)] : []),
-            c.toolbar.default({ items: [c.button.sm({ label: "Download", tone: "ghost", title: "Download the model's files only (the checked ones); nothing is loaded into memory and the loaded model stays", disabled: free(engineSet) || Boolean(engine.download), onClick: () => app.api.enhancerEngineDownload(val("engine_model", "")).then((r) => { watchUntil = Date.now() + 15000; if (r && r.started === false) c.toast.warn({ text: "Not started: a download is still running. Try again when it ends." }); refreshEngine(); refreshDownloads(); }).catch((e) => c.toast.warn({ text: `Could not start downloading: ${e.message}` })) })] })] }) }),
-          c.collapsible.default({ label: "Load", open: folds.ld, onToggle: (o) => { folds.ld = o; }, body: c.region.stack({ gap: "xs", children: [
-            c.field.default({ label: "Downloaded models", hint: "Check the model to load. The loaded model keeps working until the new one's files are ready, then it is unloaded first.", control: c.region.stack({ gap: "none" }) }),
-            ...(downloads.length ? [c.region.stack({ gap: "xs", children: downloads.map((m) => { const src = m.source || m.name.replace("__", "/"); return c.checkboxRow.default({ label: `${m.name.replace("__", "/")}: ${gb(m.size)}${m.loaded ? " (loaded)" : ""}`, checked: pickNow() === src, disabled: free(), onChange: (x) => { loadPick = x ? src : ""; draw(); } }); }) })] : [c.hint.default({ text: "Nothing is downloaded yet. Loading downloads the model typed above first." })]),
-            c.toolbar.default({ items: [c.button.sm({ label: "Load model", disabled: free(engineSet || pickNow()) || Boolean(engine.loading), onClick: () => { askedFor = ""; const src = pickNow() || val("engine_model", ""); if ((downloads.find((m) => (m.source || m.name.replace("__", "/")) === src) || {}).loaded && engine.phase === "ready") return c.toast.info({ text: "That model is already loaded." }); (pickNow() ? set("engine_model", src) : Promise.resolve()).then(() => app.api.enhancerEngineLoad(src, val("precision", "auto"))).then(() => { watchUntil = Date.now() + 15000; return refreshEngine(); }).catch((e) => c.toast.warn({ text: `Could not start loading: ${e.message}` })); } }),
-              c.button.sm({ label: "Delete", tone: "ghost", title: "Remove the checked model's downloaded files from disk", disabled: !pickNow() || Boolean(engine.loading), onClick: () => forget(downloads.find((m) => (m.source || m.name.replace("__", "/")) === pickNow())) }),
-              c.button.sm({ label: "Unload", tone: "ghost", disabled: free(engineSet) || engine.phase !== "ready", onClick: () => app.api.enhancerEngineUnload().then(refreshEngine) })] })] }) })]; })(),
-      c.collapsible.default({ label: "Main settings", open: folds.main, onToggle: (o) => { folds.main = o; }, body: c.region.stack({ gap: "xs", children: [
+          c.label.section({ text: "Download" }),
+          ...(listed ? [c.hint.default({ text: "Nothing checked downloads the whole repo. Pick one model file (a new pick replaces it) and its mmproj for pictures. Only missing files download." }), rows(sel)] : []),
+          c.toolbar.default({ items: [c.button.sm({ label: "Download", tone: "ghost", title: "Download the model's files only (the checked ones); nothing is loaded into memory and the loaded model stays", disabled: free(engineSet) || Boolean(engine.download), onClick: download })] }),
+          c.label.section({ text: "Load" }),
+          ...(downloads.length ? [c.hint.default({ text: "Check the model to load. The loaded model keeps working until the new one's files are ready, then it is unloaded first." }),
+            c.region.stack({ gap: "xs", children: downloads.map((m) => { const src = m.source || m.name.replace("__", "/"); return c.checkboxRow.default({ label: `${m.name.replace("__", "/")}: ${gb(m.size)}${m.loaded ? " (loaded)" : ""}`, checked: pickNow() === src, disabled: free(), onChange: (x) => { loadPick = x ? src : ""; draw(); } }); }) })]
+            : [c.hint.default({ text: "Nothing is downloaded yet. Loading downloads the model typed above first." })]),
+          c.toolbar.default({ items: [c.button.sm({ label: "Load model", disabled: free(engineSet || pickNow()) || Boolean(engine.loading), onClick: load }),
+            c.button.sm({ label: "Delete", tone: "ghost", title: "Remove the checked model's downloaded files from disk", disabled: !pickNow() || Boolean(engine.loading), onClick: () => forget(downloads.find((m) => (m.source || m.name.replace("__", "/")) === pickNow())) }),
+            c.button.sm({ label: "Unload", tone: "ghost", title: "Free the memory the loaded model takes", disabled: free(engineSet) || engine.phase !== "ready", onClick: () => app.api.enhancerEngineUnload().then(refreshEngine) })] })]; })(),
+      ], !engineSet),
+      group("spd", "Speed", { bf16: "bf16", fp8: "fp8" }[val("precision", "auto")] || "Automatic", [
+        field("Precision", c.select.md({ label: "Precision", value: val("precision", "auto"), disabled: free(engineSet), options: [{ value: "auto", label: "Automatic" }, { value: "bf16", label: "bf16 (fastest, double memory)" }, { value: "fp8", label: "fp8 (smallest)" }] , onChange: (x) => set("precision", x) }), "How a single fp8 model file is run. Automatic widens it to bf16 once when the graphics card has room, which makes every word faster; on the processor it stays fp8. Applies the next time the model loads."),
+        toggle("Reuse the unchanged start of a request", "The start of a request that did not change since the last one (the rules, the conversation) is not read again, only the new part is.", "prefix_cache", true, free(engineSet)),
+        num("Guess ahead (words)", val("lookup_tokens", 0), 0, 64, 1, "lookup_tokens", "The model may guess up to this many words from the prompt itself and check them in one step. Only helps when a rewrite mostly repeats the prompt, and costs time otherwise: off by default (0).", free(engineSet)),
+        toggle("Compile the writing step", "Safetensors models on a graphics card only. The first request after loading is slow while it compiles, later ones can be several times faster. Replaces the reuse of the unchanged start and the guessing ahead. A model that cannot do it answers the plain way.", "compile_decode", false, free(engineSet)),
+      ]),
+      group("main", "Main settings", val("scope", "whole") === "own" ? "Only my own text" : "The whole prompt", [
         field("Rewrites", c.select.md({ label: "Rewrites", value: val("scope", "whole"), disabled: off(), options: [{ value: "whole", label: "The whole prompt" }, { value: "own", label: "Only my own text" }], onChange: (x) => set("scope", x) }), "Only my own text keeps the global prefix and postfix exactly as written and rewrites what sits between them."),
         num("Max tokens", val("max_length", 0), 0, 4096, 8, "max_length", "The longest the rewrite may be. 0 means no limit: the model stops by itself, or when the context window is full.", off()),
         toggle("Ask me a question first (briefing)", "Before rewriting, the model reads everything it was given and may ask you one short question. A window opens with an input: Send adds your answer to the request, Cancel rewrites without it. A run waits up to 15 minutes for you. Adds one short model call per rewrite.", "briefing", false, off()),
@@ -170,49 +194,44 @@ export function enhance(app, own) {
         ...DIALS.filter(([n]) => /penalty$/.test(n)).map(([n, d, lo, hi, st, hint]) => num(DIAL_LABEL[n], val(n, d), lo, hi, st, n, hint, free(engineSet))),
         c.toggle.default({ label: "Show live writing on this page", hint: "Off: the Enhance page stays still while the model writes, so nothing jumps under your hands. The Chat tab still streams, and Last run fills in when the run ends.", checked: liveOn(), disabled: off(), onChange: (x) => { try { localStorage.setItem("fp.enhance.live", x ? "1" : "0"); } catch { /* private window: lasts until reload */ } liveFlag = x; if (!x) writing = null; draw(); } }),
         c.toggle.default({ label: "Ask why when I dislike a render", hint: "Right after you rate a render Disliked, a window asks what was wrong. Your answer is a comment on the last rewrite, used by the next Generate.", checked: Boolean(app.project && app.project.pref("enhance_ask_dislike", false) === true), disabled: off(), onChange: (v) => { if (app.project) app.project.setPref("enhance_ask_dislike", v); } }),
-      ] }) }),
-      c.collapsible.default({ label: "Thinking", open: folds.think, onToggle: (o) => { folds.think = o; }, body: c.region.stack({ gap: "xs", children: [
+      ]),
+      group("think", "Thinking", thinks.length ? thinks.join(", ").replace(/^./, (x) => x.toUpperCase()) : "Off", [
         toggle("Thinking", "Let a thinking model reason first on a plain rewrite, with no comments. Its reasoning eats the token budget.", "thinking", false, off()),
         toggle("Enable thinking on comments", "A rewrite that has comments to follow reasons first. Off: it answers straight away and saves time.", "thinking_comments", true, off()),
         toggle("Enable thinking on chat messages", "Messages of the Chat tab are reasoned over first. Off: they answer straight away.", "thinking_chat", true, free(engineSet, chat)),
         toggle("Enable thinking in Helper", "The Helper reasons first before it acts. Off: it acts straight away, which is faster.", "thinking_helper", true, free(engineSet)),
         num("Thinking budget", val("thinking_budget", 0), 0, 16384, 64, "thinking_budget", "Most tokens a model may think before the app closes the thought and makes it answer. 0 means no limit; 512 to 1024 is short.", free(engineSet)),
-      ] }) }),
-      c.collapsible.default({ label: "Helper", open: folds.help, onToggle: (o) => { folds.help = o; }, body: c.region.stack({ gap: "xs", children: [
-        num("Max tokens in Helper", val("helper_max_length", 0), 0, 16384, 8, "helper_max_length", "The most the Helper may write in one answer. 0 means no limit, which is the default; it has its own setting so the rewrite's limit does not cut it short.", free(engineSet)),
-        num("Helper temperature", val("helper_temperature", 0.3), 0, 2, 0.05, "helper_temperature", "The temperature the Helper writes with, apart from the one above. Low (0.3) keeps its tool calls steady; higher makes it wander.", free(engineSet)),
-      ] }) }),
-      c.collapsible.default({ label: "Conversation", open: folds.conv, onToggle: (o) => { folds.conv = o; }, body: c.region.stack({ gap: "xs", children: [
+      ]),
+      group("pic", "Picture", !pic ? "Off" : cont && val("last_frame", false) ? "Last frame of the previous scene" : "Every picture of the scene", [
+        toggle("Use the picture", "Sends the scene's pictures (the aspect ratio source and every reference picture) to the model along with the prompt.", "use_image", true, off()),
+        toggle("Pass the last frame of previous scene as enhancer input", "Shows the model the previous scene's last frame instead of the first reference. The first scene uses the first reference. Needs Continuity on.", "last_frame", false, off(pic, cont), true),
+      ]),
+      group("ref", "Reference", [some(count("shortcuts"), "shortcut"), some(count("lorebooks"), "file")].filter(Boolean).join(", ") || "None", [
+        field("Shortcuts to show the model", c.textarea.md({ label: "Shortcuts to show the model", rows: 2, disabled: off(), value: val("shortcuts", ""), placeholder: "one shortcut name per line", onCommit: (x) => set("shortcuts", x) }), "Names from your shortcut library. All of them are sent with every prompt. An entry that is also in a file below is sent once."),
+        field("Lorebook / shortcut files", c.textarea.md({ label: "Lorebook files", rows: 2, disabled: off(), value: val("lorebooks", ""), placeholder: "one path per line", onCommit: (x) => set("lorebooks", x) }), "SillyTavern lorebooks or FunUI shortcut files on this computer. Only the entries a prompt mentions are sent; a prompt that mentions none sends none."),
+        toggle("Name shortcuts to the model", "Off: the model gets only the text of each shortcut or lore entry, never its name, so it cannot write one into the prompt.", "name_entries", true, off()),
+      ]),
+      group("sys", "System prompts", own ? `${own} of ${PROMPTS.length} changed` : "All built-in", [
+        c.hint.default({ text: "In the order a request meets it. An empty field uses the built-in text shown in it. Any field can use the macros listed below. Fields that do not apply are greyed out." }),
+        field("Style", c.select.md({ label: "Style", value: style, disabled: off(), options: styles.map((n) => ({ value: n, label: n === "dynamic" ? "Dynamic (more motion)" : "Default" })), onChange: (x) => set("style", x) }), "Which built-in rewrite instructions an empty Rewrite instructions field means. Dynamic asks for a concrete action beat, a change over time and secondary motion in every shot."),
+        ...PROMPTS.map(([n, label, hint, rows, dflt, dep]) => field(label, c.textarea.md({ label, rows, disabled: CHAT.includes(dep) ? free(engineSet, live[dep]) : off(dep ? live[dep] : true), value: val(n, ""), placeholder: dflt ? dflt() : defaults && defaults.prompts ? defaults.prompts[n] || "" : "(built-in text)", onCommit: (x) => set(n, x) }), hint)),
+        c.collapsible.default({ label: "Macros", body: c.region.stack({ gap: "xs", children: [
+          ...Object.entries((defaults && defaults.macros) || {}).map(([n, d]) => c.hint.default({ text: `[[${n}]]: ${d}` })),
+          c.hint.default({ text: "Nothing to show yet gives \"(nothing yet: none was given so far)\". A name that is not in this list stays as written. Turns that were shortened are only in [[CONVERSATION_SUMMARY]]." })] }) }),
+      ]),
+      group("conv", "Conversation", chat ? "On" : "Off", [
         toggle("Send everything into chat", "Keeps one running conversation with the model: each request goes out with its earlier answers, your ratings and comments on them. Your earlier prompts are not sent again. Reset in the Chat tab starts it over.", "to_chat", false, free()),
         toggle("Pass the rating", "Part of the conversation: adds the rating of this scene, or of the scene just before it, next to the rewrite it is about.", "pass_rating", false, off(chat), true),
         toggle("Let the model edit its own rules", "The model can read its system prompts and propose changes to them in the Chat tab. Each change is shown before/after and applies only if you allow it. Needs a model with tool calls (Gemma 4, Qwen 3 and most newer chat models).", "self_edit", false, free(chat, engineSet), true),
         toggle("Summarise long conversations", "When a request would nearly fill the model's context window, the conversation so far is summarised and the summary is sent instead of every turn.", "compact", true, free(engineSet)),
         num("Context window (tokens)", val("context_tokens", 0), 0, 1048576, 256, "context_tokens", "Summarising starts at 80% of this. 0 uses 32768, or the model's own size if smaller.", free(engineSet, sum), true),
         toggle("Comment button", "Shows a Comment button next to a scene's rating. A comment goes to the model with the next Generate, the same as in the Chat tab.", "comment_button", false, off()),
-      ] }) }),
-      c.collapsible.default({ label: "Picture", open: folds.pic, onToggle: (o) => { folds.pic = o; }, body: c.region.stack({ gap: "xs", children: [
-        toggle("Use the picture", "Sends the scene's pictures (the aspect ratio source and every reference picture) to the model along with the prompt.", "use_image", true, off()),
-        toggle("Pass the last frame of previous scene as enhancer input", "Shows the model the previous scene's last frame instead of the first reference. The first scene uses the first reference. Needs Continuity on.", "last_frame", false, off(pic, cont), true),
-      ] }) }),
-      c.collapsible.default({ label: "Speed", open: folds.spd, onToggle: (o) => { folds.spd = o; }, body: c.region.stack({ gap: "xs", children: [
-        field("Precision", c.select.md({ label: "Precision", value: val("precision", "auto"), disabled: free(engineSet), options: [{ value: "auto", label: "Automatic" }, { value: "bf16", label: "bf16 (fastest, double memory)" }, { value: "fp8", label: "fp8 (smallest)" }] , onChange: (x) => set("precision", x) }), "How a single fp8 model file is run. Automatic widens it to bf16 once when the graphics card has room, which makes every word faster; on the processor it stays fp8. Applies the next time the model loads."),
-        toggle("Reuse the unchanged start of a request", "The start of a request that did not change since the last one (the rules, the conversation) is not read again, only the new part is.", "prefix_cache", true, free(engineSet)),
-        num("Guess ahead (words)", val("lookup_tokens", 0), 0, 64, 1, "lookup_tokens", "The model may guess up to this many words from the prompt itself and check them in one step. Only helps when a rewrite mostly repeats the prompt, and costs time otherwise: off by default (0).", free(engineSet)),
-        toggle("Compile the writing step", "Safetensors models on a graphics card only. The first request after loading is slow while it compiles, later ones can be several times faster. Replaces the reuse of the unchanged start and the guessing ahead. A model that cannot do it answers the plain way.", "compile_decode", false, free(engineSet)),
-      ] }) }),
-      c.collapsible.default({ label: "System prompts", open: folds.sys, onToggle: (o) => { folds.sys = o; }, body: c.region.stack({ gap: "xs", children: [
-        c.hint.default({ text: "In the order a request meets it. An empty field uses the built-in text shown in it. Any field can use the macros listed below. Fields that do not apply are greyed out." }),
-        field("Style", c.select.md({ label: "Style", value: style, disabled: off(), options: styles.map((n) => ({ value: n, label: n === "dynamic" ? "Dynamic (more motion)" : "Default" })), onChange: (x) => set("style", x) }), "Which built-in rewrite instructions an empty Rewrite instructions field means. Dynamic asks for a concrete action beat, a change over time and secondary motion in every shot."),
-        ...PROMPTS.map(([n, label, hint, rows, dflt, dep]) => field(label, c.textarea.md({ label, rows, disabled: CHAT.includes(dep) ? free(engineSet, live[dep]) : off(dep ? live[dep] : true), value: val(n, ""), placeholder: dflt ? dflt() : defaults && defaults.prompts ? defaults.prompts[n] || "" : "(built-in text)", onCommit: (x) => set(n, x) }), hint)),
-        c.collapsible.default({ label: "Macros", body: c.region.stack({ gap: "xs", children: [
-          ...Object.entries((defaults && defaults.macros) || {}).map(([n, d]) => c.hint.default({ text: `[[${n}]]: ${d}` })),
-          c.hint.default({ text: "Nothing to show yet gives \"(nothing yet: none was given so far)\". A name that is not in this list stays as written. Turns that were shortened are only in [[CONVERSATION_SUMMARY]]." })] }) })] }) }),
-      c.collapsible.default({ label: "Reference", open: folds.ref, onToggle: (o) => { folds.ref = o; }, body: c.region.stack({ gap: "xs", children: [
-        field("Shortcuts to show the model", c.textarea.md({ label: "Shortcuts to show the model", rows: 2, disabled: off(), value: val("shortcuts", ""), placeholder: "one shortcut name per line", onCommit: (x) => set("shortcuts", x) }), "Names from your shortcut library. All of them are sent with every prompt. An entry that is also in a file below is sent once."),
-        field("Lorebook / shortcut files", c.textarea.md({ label: "Lorebook files", rows: 2, disabled: off(), value: val("lorebooks", ""), placeholder: "one path per line", onCommit: (x) => set("lorebooks", x) }), "SillyTavern lorebooks or FunUI shortcut files on this computer. Only the entries a prompt mentions are sent; a prompt that mentions none sends none."),
-        toggle("Name shortcuts to the model", "Off: the model gets only the text of each shortcut or lore entry, never its name, so it cannot write one into the prompt.", "name_entries", true, off()),
-      ] }) }),
-      ...readout(on),
+      ]),
+      group("help", "Helper", `Temperature ${val("helper_temperature", 0.3)}`, [
+        num("Max tokens in Helper", val("helper_max_length", 0), 0, 16384, 8, "helper_max_length", "The most the Helper may write in one answer. 0 means no limit, which is the default; it has its own setting so the rewrite's limit does not cut it short.", free(engineSet)),
+        num("Helper temperature", val("helper_temperature", 0.3), 0, 2, 0.05, "helper_temperature", "The temperature the Helper writes with, apart from the one above. Low (0.3) keeps its tool calls steady; higher makes it wander.", free(engineSet)),
+      ]),
+      group("last", "Last rewrite", writing && !writing.done ? "Writing now" : last ? String(last.status || "") : "Nothing yet", readout(on), true),
     ]);
   }
   draw();

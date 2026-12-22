@@ -27,11 +27,9 @@ const mediaField = (app, p, sc, { label, hint, key, multiple, kinds, empty, clea
 /** A number-or-mode pair: "Project default / Timeline trim / Custom", and the number only when Custom. */
 const lengthField = (p, sc, label, modeKey, valueKey, shown, grid) => {
   const mode = sc[modeKey] || "project";
-  return c.field.default({ label, control: c.region.stack({ gap: "xs", children: [
-    c.select.md({ label, options: MODES, value: mode, onChange: (v) => p.setScene(sc.id, modeKey, v) }),
-    mode === "custom" ? c.number.md({ label: `${label} (custom)`, min: grid ? grid.step + grid.base : 1, max: 16384, step: grid ? grid.step : 1, precision: 0, value: sc[valueKey] ?? shown,
-      snap: grid ? (v) => snapFrames(v, "round", grid) : undefined, onChange: (v) => p.setScene(sc.id, valueKey, v) }) : null,
-  ] }) });
+  return [c.field.default({ label, control: c.select.md({ label, options: MODES, value: mode, onChange: (v) => p.setScene(sc.id, modeKey, v) }) }),
+    mode === "custom" ? c.field.default({ under: true, label: `${label} of this scene`, control: c.number.md({ label: `${label} (custom)`, min: grid ? grid.step + grid.base : 1, max: 16384, step: grid ? grid.step : 1, precision: 0, value: sc[valueKey] ?? shown,
+      snap: grid ? (v) => snapFrames(v, "round", grid) : undefined, onChange: (v) => p.setScene(sc.id, valueKey, v) }) }) : null];
 };
 
 /** "Rendered ≈ Xs · plan Ys - Regenerate to apply" when the render was made at another length than the plan now says. */
@@ -64,10 +62,8 @@ export function sceneRows(p, app) {
       key: "last_frame", multiple: false, kinds: ["image"], empty: "none", clear: true })] : []),
     mediaField(app, p, own, { label: "References", hint: "Pictures, videos and sounds the model takes looks, people or a voice from. In the prompt, <Picture 1> is the first picture, <Picture 2> the second. How many are used depends on the model.", key: "references", multiple: true, kinds: ["image", "video", "audio"], empty: "none", clear: true })],
       [own.source_image, own.first_frame, own.last_frame].filter(Boolean).length + (own.references || []).length ? `${[own.source_image, own.first_frame, own.last_frame].filter(Boolean).length + (own.references || []).length} set` : "none", true),
-    ...(offersLength(slots) ? [fold("scene-length", "Length", [c.field.row({ fields: [
-        lengthField(p, sc, "Frames", "frames_mode", "frames", effFrames(sc, open), gridOf(slots)),
-        lengthField(p, sc, "FPS", "fps_mode", "fps", effFps(sc, open)),
-      ] }),
+    ...(offersLength(slots) ? [fold("scene-length", "Length", [lengthField(p, sc, "Frames", "frames_mode", "frames", effFrames(sc, open), gridOf(slots)),
+      lengthField(p, sc, "FPS", "fps_mode", "fps", effFps(sc, open)),
       drift(sc, open, modelRate(slots))], `${(effFrames(sc, open) / effFps(sc, open)).toFixed(1)} s`)] : []),
     group("", c.checkboxRow.default({ label: "Exclude from full generation", hint: "Generate and Render leave this scene out.", checked: Boolean(sc.excluded), onChange: (v) => p.setScene(sc.id, "excluded", v) })),
   ];

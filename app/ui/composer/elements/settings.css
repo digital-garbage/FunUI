@@ -90,7 +90,7 @@
 .cx-settings-modal .cx-inset-rows { --row-pad: var(--sp-8); }
 :is(.cx-settings-modal, .cx-modal-sheet) .cx-inset-rows { background: var(--card-fill); padding-inline: var(--row-pad); }
 .cx-modal-sheet .cx-inset-rows { --row-pad: 0px; background: transparent; padding-inline: 0; }
-:is(.cx-settings-modal, .cx-modal-sheet) .cx-inset-fold { background: var(--card-fill); }
+:is(.cx-settings-modal, .cx-modal-sheet) .cx-inset-fold { --head-fill: color-mix(in srgb, var(--text) 8%, var(--card-fill)); background: var(--card-fill); }
 :is(.cx-settings-modal, .cx-modal-sheet) .cx-inset-fold > .cx-inset-rows { background: transparent; }       /* an open fold is one card: head and rows share its colour and its corners */
 :is(.cx-settings-modal, .cx-modal-sheet) .cx-inset-head { padding-inline: var(--sp-8); }
 :is(.cx-settings-modal, .cx-modal-sheet) .cx-inset-rows > :not(.cx-settings-row, .cx-toggle-row) { padding: var(--sp-4) 0; }
