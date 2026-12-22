@@ -359,6 +359,8 @@ class Runs:
         outputs = {"images": [], "video": [], "audio": []}
         failed, full = None, False
         for kind, shas in (job.get("results") or {}).items():
+            if kind == "clean":                        # not a result of its own: see _keep_clean
+                continue
             if kind == "video_parts":                  # a streamed video: the parts it was made in, joined here
                 name = f"{job_id}-whole.mp4"
                 try:
@@ -408,6 +410,8 @@ class Runs:
                     continue
                 key = "images" if kind == "picture" else kind
                 outputs[key].append({"filename": name, "subfolder": "", "type": "temp", "kind": kind})
+        if outputs["video"] and not failed:
+            self._keep_clean(session, (job.get("results") or {}).get("clean"), outputs["video"][0])
         with self.lock:
             self.jobs[job_id]["outputs"] = outputs
             self.jobs[job_id].pop("fetch_again", None)
@@ -416,6 +420,21 @@ class Runs:
                 self.jobs[job_id].update(outputs=None, fetch_again=time.monotonic() + self.FULL_WAIT)
             if failed:
                 self.jobs[job_id]["seen"] = dict(job, state="failed", error={"message": failed})
+
+    def _keep_clean(self, session, shas, video: dict) -> None:
+        """The same clip before its look and watermark, when the run kept one: Continuity takes the next scene's start from it."""
+        for sha in (shas or [])[:1]:
+            path = self.cache / (sha + ".mp4")
+            try:
+                if not path.is_file():
+                    tmp = path.with_suffix(".mp4.part")
+                    session.conn.download(sha, tmp)
+                    tmp.replace(path)
+            except (OSError, RuntimeError, ServerError, AttributeError) as exc:
+                _log_notes([f"Continuity: the frames as generated could not be brought to this computer ({exc}). A scene that continues from this one starts from the finished video."])
+                return
+            from core import video_pipe
+            video_pipe.inherit_raw({"filename": path.name, "subfolder": "", "type": "temp"}, video["filename"])
 
     FULL_WAIT = 20.0                                    # seconds between tries while this computer's disk is full
     FETCH_TRIES = 300                                   # beats a finished result is waited for while the line is down

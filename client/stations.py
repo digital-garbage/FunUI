@@ -754,6 +754,8 @@ def plan(slots: List[dict], caps: dict, scene_prompt: bool = False) -> dict:
         allowed = {"steps", "sampler", "schedule"} | ({"cfg"} if "cfg" in fams[project["model"]["family"]].traits else set()) \
             | ({"shift", "audio_shift"} if "flow_shift" in fams[project["model"]["family"]].traits else set())
         manifest["sampling"] = {k: v for k, v in manifest["sampling"].items() if k in allowed}
+        if {"clarity", "output_save"} & set(manifest["settings"]) and _carries(tree_of(slots), caps):
+            manifest["keep_clean"] = True               # the next scene continues from the frames as generated, not from the look or the watermark
     chosen = taste_of(slots)
     if manifest is not None and chosen is not None:
         from . import taste
@@ -766,6 +768,15 @@ def plan(slots: List[dict], caps: dict, scene_prompt: bool = False) -> dict:
     skipped = [{"slot": by_module[m], "why": why} for m, why in p.inactive if m in by_module and why != "no file picked"]
     return {"slots": slots, "refused": [], "incomplete": list(p.refusals), "skipped": skipped, "notes": list(p.notes),
             "queueable": manifest is not None, "prompt": manifest}
+
+
+def _carries(tree: dict, caps: dict) -> bool:
+    """Whether Continuity hands the end of a finished scene to the one after it."""
+    decl = catalog.module_decls().get("continuity")
+    if decl is None or (tree.get("_off") or {}).get("all") is True or "continuity" in switched_off(tree, caps):
+        return False
+    own = tree.get("continuity") if isinstance(tree.get("continuity"), dict) else {}
+    return any(own.get(key, decl["settings"][key]["default"]) is True for key in ("motion", "carry", "tail_video", "tail_audio"))
 
 
 def _switchable(decl) -> bool:

@@ -534,3 +534,23 @@ def test_short_motion_overlap_keeps_the_start_of_the_new_motion():
     frames, length = stream.window_frames(model, latents, latents, None, 5, held_frames=5)
     assert length == 5
     assert frames.tolist() == [5, 6, 7, 8, 9]
+
+
+@pytest.mark.parametrize("touched", [True, False])
+def test_a_streamed_clip_keeps_its_frames_from_before_the_look_when_asked(monkeypatch, tmp_path, touched):
+    Ctx, _pushed, saved = setup(monkeypatch)
+    c = Ctx()
+    c.stations = types.SimpleNamespace(has=lambda *names: True, busy=lambda *names: True)
+    plain_join = c.join
+
+    def join(station, values=None, **kw):
+        plain_join(station, values=values, **kw)
+        if station == "post" and touched:
+            values.pop("keep_clean")(values["pictures"])
+            values["pictures"] = values["pictures"] * 0.5
+    c.join = join
+    out = server.run({**manifest(40), "keep_clean": True}, c)
+    assert out["video_parts"] == ["sha"] * 3 and ("clean" in out) is touched
+    if touched:
+        got = probe([d for k, d in saved if k == "video/mp4"][0], tmp_path)
+        assert int(got["video"]["nb_read_frames"]) == 51 and "audio" in got

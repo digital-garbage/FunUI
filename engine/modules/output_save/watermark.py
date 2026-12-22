@@ -1,8 +1,8 @@
 """The Watermark of Post: a text or a picture in one corner of the finished video.
 
 `build(values, width, height, picture)` draws it once (a small RGBA layer and where it goes); `apply(frames, layer)` lays it over a chunk of
-frames. It runs last, after the picture's own look, so contrast, colour and smoothing never touch it, and the carried last frame
-(which never sees Post) never has it. Everything the layer meets is moved to that tensor's device and dtype first.
+frames. It runs last, after the picture's own look, so contrast, colour and smoothing never touch it, and the picture the
+next scene continues from never has it (it is taken from the clip as it was before this). Everything the layer meets is moved to that tensor's device and dtype first.
 """
 
 from collections import namedtuple

@@ -50,6 +50,7 @@ class Env:
     prompt: str = ""                         # the job's own prompt text
     encode: Any = None                      # text -> conditioning, for the prompts that start later in the clip
     motion: Any = None                      # clean overlap from the previous scene, used only for the first chunk
+    keep_clean: bool = False                # keep the clip as it is before its look and watermark too, for the scene that continues from it
 
 
 CONTINUES = "The video continues without a cut from the footage before it. Now: "
@@ -187,6 +188,9 @@ def run(env: Env) -> dict:
     decoder_part = station["video_decoder_part"] or env.names["h3.vae"]
     S._say(ctx, f"streaming {n} chunks of {cf} frames ({lat_n} latent frames), {steps} steps each, {history} chunk(s) of history", compact="Streaming")
     video = live.LiveVideo(env.fps, ctx.job_id)
+    clean = live.LiveVideo(env.fps, ctx.job_id) if env.keep_clean else None
+    if clean is not None:
+        clean.encode_as({"encoder": "auto"})
     cache = None if motion else cfg.get("cache")
     mix = cfg.get("mix")                                        # Mix Forcing: its own cache, attention rules and timeline (mixforcing.py)
     if mix is not None:
@@ -352,6 +356,8 @@ def run(env: Env) -> dict:
                 if finishing:
                     post = {"pictures": frames, "sound": heard[-1], "fps": env.fps, "sample_rate": rate, "encode": None,
                             "chunk": i, "stream": finish_state}
+                    if clean is not None:
+                        post["keep_clean"] = clean.add
                     ctx.join("post", model=model, values=post)
                     frames, heard[-1] = post["pictures"], post["sound"]
                     if i == 0 and post.get("encode"):
@@ -393,16 +399,24 @@ def run(env: Env) -> dict:
             if k not in used:
                 ctx.note("Streaming", f"the timed prompt at {start:g} s was not used: chunks change the prompt only at their start, every "
                                       f"{cf / env.fps:.1f} s, and none came close enough to {start:g} s ({text[:60]})")
+        untouched = {}
+        if clean is not None and clean.frames:
+            try:
+                untouched["clean"] = [ctx.save(clean.snapshot(wav), "video/mp4")]
+            except (OSError, ValueError) as exc:
+                ctx.note("Save", f"the frames as generated could not be kept, so a scene that continues from this one starts from the finished video ({exc})")
         if hasattr(ctx, "partial"):
             _push(ctx, video, heard, rate, n * cf, S, sent_parts, wait=True)      # what is left unsent, and every part before it is out
-            return {"video_parts": list(sent_parts)}                  # the app joins the parts on its own computer: nothing is decoded or joined here
-        return {"video": [ctx.save(video.snapshot(wav), "video/mp4")]}          # the parts are joined as they are: a streamed run never encodes the finished clip again
+            return {"video_parts": list(sent_parts), **untouched}                  # the app joins the parts on its own computer: nothing is decoded or joined here
+        return {"video": [ctx.save(video.snapshot(wav), "video/mp4")], **untouched}          # the parts are joined as they are: a streamed run never encodes the finished clip again
     finally:
         if cache is not None:
             cache.clear()
         if mix is not None:
             mix.clear()
         video.close()
+        if clean is not None:
+            clean.close()
 
 
 def _commit(env, cache, done, nxt, history, anchor, lat_h, lat_w, a_len, S, cond, lat_n=CHUNK_LATENTS, cf=CHUNK_FRAMES, sound="all", first_in=True, tail=0):

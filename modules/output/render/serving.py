@@ -277,16 +277,15 @@ DARK_MEAN, DARK_PEAK = 20.0, 70.0     # a fade-out is dark AND flat: a night sce
 _frames: dict = {}                   # what a window's last frame was saved as: key -> (media id, brightness)
 
 
-def lossless_last(src: str, clip: dict) -> str | None:
-    """The lossless copy Save Video kept of a render's last picture, when the clip ends where the render does; else None."""
-    have = files.duration(src)
-    if not have or float(clip["in"]) + float(clip["dur"] or 0) < have - 1.5 / (clip["fps"] or 25.0):
-        return None                 # trimmed short of the render's end: that picture is not this clip's last
-    found = os.path.join(files.comfy_dir("temp") or "", video_pipe.last_frame_name(src))
-    if not (os.path.isfile(found) and os.path.getsize(found)):
-        return None
-    # The picture is written right after its video. One older than the video belongs to an earlier video of the same name.
-    return found if os.path.getmtime(found) >= os.path.getmtime(src) - 1.0 else None
+def as_generated(clip: dict) -> tuple:
+    """-> (the file holding the clip's frames as generated, before look, watermark, upscale and interpolation; whether it is that file):
+    the clip's own file when it was never changed, or when the original is gone."""
+    here = {"filename": clip["filename"], "subfolder": clip["subfolder"], "type": clip["type"]}
+    original = video_pipe.raw_of(here)
+    src = files.comfy_path(original["filename"], original["subfolder"], original["type"])
+    if src and os.path.isfile(src) and (original != here or not video_pipe.was_changed(here)):
+        return src, True
+    return files.clip_path(clip), False
 
 
 def last_frame(project, scene_id: str, render: dict | None = None, window: dict | None = None, first: bool = False, at_fraction=None) -> dict:
@@ -296,23 +295,15 @@ def last_frame(project, scene_id: str, render: dict | None = None, window: dict 
     (v4's i2i lesson), so the caller may refuse it. The same window answers from the bin it saved to."""
     from ..._core import media
     clip = scene_clip(project, scene_id, render, window)       # a render just made, and the trim the page shows, win over the saved project
-    src = files.clip_path(clip)
+    src, raw = as_generated(clip)
     sig = files.signature(src)
     key = (clip["filename"], clip["subfolder"], clip["type"], clip["in"], clip["dur"], first, at_fraction, sig)
     hit = _frames.get(key)
     if hit and media.path_for(hit[0]):
         return {"media_id": hit[0], "brightness": hit[1], "dark": hit[1] < DARK_MEAN and hit[2] < DARK_PEAK}
-    exact = None if first or at_fraction is not None else lossless_last(src, clip)
-    if exact:                       # the picture the sampler decoded, not the encoded video's copy of it
-        brightness, peak = files.judge(exact)
-        with open(exact, "rb") as fh:
-            entry = media.save_scratch(f"last_frame_{projects.safe_part(scene_id)[:12]}.png", fh.read(), os.path.dirname(exact))
-        log_policy.detail(log, "Continuity", f"took the lossless last frame of scene {projects.safe_part(scene_id)[:40]} -> {entry['filename']} (brightness {brightness:.0f})")
-        _frames[key] = (entry["id"], brightness, peak)
-        return {"media_id": entry["id"], "brightness": brightness, "dark": brightness < DARK_MEAN and peak < DARK_PEAK}
     out = files.temp_file(f"funui_last_{projects.safe_part(project.id)[:8]}_{projects.safe_part(scene_id)}_{int(time.time() * 1000)}.png")
     try:
-        brightness, peak = files.last_frame(src, out, clip["in"], clip["dur"], clip["fps"], first, at_fraction)
+        brightness, peak = files.last_frame(src, out, clip["in"], clip["dur"], native_fps(src, clip["fps"]) if raw else clip["fps"], first, at_fraction)
         with open(out, "rb") as fh:
             entry = media.save_scratch(f"last_frame_{projects.safe_part(scene_id)[:12]}.png", fh.read(), os.path.dirname(out))      # a working file in the temp folder, not an upload in the bin
     finally:
@@ -343,20 +334,13 @@ def tail(project, scene_id: str, render: dict | None = None, window: dict | None
          frames: int = 49, video: bool = True, audio: bool = False, *, at_fps: int | None = None, mute_video: bool = False) -> dict:
     """The end of a scene's render as a working file for the next shot: {video_id, sound, audio_id, frames, fps, raw, notes}.
 
-    The last `frames` pictures are cut from the file holding them as generated (before any upscale or interpolation, when that file
-    is still there), counted at that file's own frame rate, never the interpolated one. `video`: the pictures with their sound.
+    The last `frames` pictures are cut from the file holding them as generated (before any look, watermark, upscale or interpolation, when
+    that file is still there), counted at that file's own frame rate, never the interpolated one. `video`: the pictures with their sound.
     `audio`: their sound alone. A reversed clip ends on the render's first pictures, so those are taken and played backwards."""
     from ..._core import media
     clip = scene_clip(project, scene_id, render, window)
-    here = {"filename": clip["filename"], "subfolder": clip["subfolder"], "type": clip["type"]}
-    original = video_pipe.raw_of(here)
-    src = files.comfy_path(original["filename"], original["subfolder"], original["type"])
-    notes = []
-    raw = bool(src and os.path.isfile(src)) and (original != here or not video_pipe.was_changed(here))
-    if not raw:
-        src = files.clip_path(clip)
-        if video_pipe.was_changed(here):
-            notes.append("The file as generated is gone, so the end of the finished (upscaled or interpolated) video was used.")
+    src, raw = as_generated(clip)
+    notes = [] if raw else ["The file as generated is gone, so the end of the finished video was used."]
     if files.is_picture(src):
         raise files.ClipError("The clip before it is a picture, so there is no video to take the end of.")
     fps = native_fps(src, float(clip["fps"] or 25.0)) if raw else float(clip["fps"] or 25.0)      # a finished file may hold more frames per second than were generated

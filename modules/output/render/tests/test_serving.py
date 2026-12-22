@@ -277,23 +277,6 @@ def test_carry_log_route_records_the_slot_in_the_log_and_refuses_junk(comfy, ser
 
 
 @needs_ffmpeg
-def test_last_frame_takes_the_lossless_copy_when_the_clip_ends_with_the_render(comfy, server):
-    from PIL import Image
-    from core import media
-    make_clip(comfy.output / "a.mp4", 2.5)
-    proj = _project(comfy, frames=50, frames_mode="timeline")         # 0.5 s + 2 s: ends where the 2.5 s render does
-    Image.new("RGB", (32, 24), (200, 40, 40)).save(comfy.temp / "funui_last_a.png")
-    serving._frames.clear()
-    status, a = _post(server, f"{BASE}/projects/{proj.id}/last-frame", {"scene_id": "s1"})
-    assert status == 200 and a["dark"] is False
-    assert Image.open(media.path_for(a["media_id"])).convert("RGB").getpixel((3, 3)) == (200, 40, 40)           # the kept picture, not an extraction from the video
-    short = _project(comfy, frames=25, frames_mode="timeline")         # trimmed short of the render's end: that picture is not its last
-    serving._frames.clear()
-    b = _post(server, f"{BASE}/projects/{short.id}/last-frame", {"scene_id": "s1"})[1]
-    assert Image.open(media.path_for(b["media_id"])).convert("RGB").getpixel((3, 3)) != (200, 40, 40)
-
-
-@needs_ffmpeg
 def test_a_new_video_under_a_deleted_videos_name_is_what_plays_and_the_browser_is_told_to_ask(comfy, server):
     """The output folder was emptied and ComfyUI numbered from 00001 again: the name the project holds now means another video."""
     make_clip(comfy.output / "a.mp4", 4.0, size="160x120")
@@ -321,22 +304,6 @@ def test_an_address_that_names_the_run_may_be_kept_by_the_browser(comfy, server)
     proj = _project(comfy, source_in=0.5, frames=50, frames_mode="timeline")
     assert get(server, f"{BASE}/projects/{proj.id}/preview-segment/s1?v=run1")[1]["Cache-Control"] == "private, max-age=3600"
     assert get(server, f"{BASE}/poster?filename=a.mp4&type=output&v=run1")[1]["Cache-Control"] == "private, max-age=86400"
-
-
-@needs_ffmpeg
-def test_a_kept_last_picture_older_than_its_video_belongs_to_an_earlier_video_and_is_not_used(comfy, server):
-    import os
-    from PIL import Image
-    from core import media
-    Image.new("RGB", (32, 24), (200, 40, 40)).save(comfy.temp / "funui_last_a.png")
-    make_clip(comfy.output / "a.mp4", 2.5)
-    old = os.path.getmtime(comfy.output / "a.mp4") - 3600
-    os.utime(comfy.temp / "funui_last_a.png", (old, old))             # kept an hour before this video was written
-    proj = _project(comfy, frames=50, frames_mode="timeline")
-    serving._frames.clear()
-    status, got = _post(server, f"{BASE}/projects/{proj.id}/last-frame", {"scene_id": "s1"})
-    assert status == 200
-    assert Image.open(media.path_for(got["media_id"])).convert("RGB").getpixel((3, 3)) != (200, 40, 40)
 
 
 def test_renders_whose_files_are_gone_are_named_and_nothing_is_concluded_without_comfyui(comfy, server, monkeypatch):

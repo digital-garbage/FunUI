@@ -13,6 +13,7 @@ SIDE = "both"
 STATION = "post"
 MOUNT = "settings.general"
 CATEGORY = "post"
+AFTER = ["cut_opening"]
 STATUS = "proven"
 REQUIRES = ["video_stream"]
 HOOKS = []
@@ -47,6 +48,7 @@ SETTINGS = {
     },
     "watermark_text": {
         "type": "text", "default": "", "label": "Watermark text", "when": {"watermark": "text"},
+        "required": "the watermark is set to Text, but no text is written. Write one, or set Watermark to Off.",
         "hint": "The words to show. They are scaled to the width below, whatever their length.",
     },
     "watermark_colour": {
@@ -55,6 +57,7 @@ SETTINGS = {
     },
     "watermark_picture": {
         "type": "path", "default": "", "label": "Watermark picture", "when": {"watermark": "picture"},
+        "required": "the watermark is set to Picture, but no picture is picked. Pick one, or set Watermark to Off.",
         "hint": "Press Choose file to pick a picture, or type the path of one on this computer. A transparent PNG keeps its transparency.",
     },
     "watermark_corner": {

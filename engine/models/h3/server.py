@@ -1167,7 +1167,7 @@ def _run(manifest, ctx) -> dict:
             ctx=ctx, model=model, names=names, cond=cond, shapes=shapes, sigmas=sigmas, stepper=steppers.STEPPERS[settings["sampler"]], hooks=hooks,
             before=before, after=after, offset=offset, total_steps=total_steps, keyframes=keyframes, refs=refs, refs_first=refs_first,
             sample_values=sample_values, seed=manifest["seed"], length=length, fps=FPS, config=streaming, prompt=spoken,
-            encode=lambda text: _encode_timed(ctx, model, names, text, precision, images_in, ref_items), motion=motion))
+            encode=lambda text: _encode_timed(ctx, model, names, text, precision, images_in, ref_items), motion=motion, keep_clean=bool(manifest.get("keep_clean"))))
     _say(ctx, f"sampling {hooks.state.steps} steps at {width}x{height}, {length} frames")
     cards = getattr(getattr(model, "denoiser", None), "cards", None)
     if cards is not None:
@@ -1215,6 +1215,8 @@ def _run(manifest, ctx) -> dict:
     elif not steppe_frames:
         pictures = pictures[:frames]                                  # a doubled frame rate has about twice the frames: all of them stay
     station = {"pictures": pictures, "fps": FPS * 2 if steppe_frames else FPS, "sound": sound, "sample_rate": model.audio_vae.sample_rate, "encode": None}       # a module may add or cut frames here (and raise the rate), or finish the look
+    if manifest.get("keep_clean"):
+        station["keep_clean"] = lambda frames: _keep_clean(ctx, station, frames)
     ctx.join("post", model=model, values=station)
     pictures, fps, sound = station["pictures"], station["fps"], station["sound"]
     ctx.join("save", model=model)
@@ -1223,7 +1225,7 @@ def _run(manifest, ctx) -> dict:
     audio_sha = ctx.save(wav, "audio/wav")                        # kept even if the video cannot be written
     options = {"encode": station["encode"], "note": lambda t: ctx.note("Save", t)} if station.get("encode") else {}
     video = getattr(ctx, "when_room", lambda make: make())(lambda: mp4_bytes(pictures, wav, fps, ctx.job_id, **options))
-    return {"video": [ctx.save(video, "video/mp4")]}                 # the sound is inside the video; the separate file stays in the store only
+    return {"video": [ctx.save(video, "video/mp4")], **({"clean": [station["clean"]]} if station.get("clean") else {})}                 # the sound is inside the video; the separate file stays in the store only
 
 
 def _encode_timed(ctx, model, names, text, precision, images, ref_items):
@@ -1343,6 +1345,16 @@ def video_codec_args(codec: str, gpu: bool, quality: str) -> list:
 
 
 _GPU_ENCODER_REFUSED: set = set()        # the codecs the GPU encoder refused to start for in this process (a container without the encoder)
+
+
+def _keep_clean(ctx, station, frames) -> None:
+    """The clip as it stands before its look and watermark, kept beside the finished one for the scene that continues from it. A module
+    of the post station calls this right before it changes the frames; an untouched clip needs no second file."""
+    try:
+        data = mp4_bytes(frames, wav_bytes(station["sound"], station["sample_rate"]), station["fps"], ctx.job_id, encode={"encoder": "auto"})
+        station["clean"] = ctx.save(data, "video/mp4")
+    except (OSError, ValueError) as exc:
+        ctx.note("Save", f"the frames as generated could not be kept, so a scene that continues from this one starts from the finished video ({exc})")
 
 
 def mp4_bytes(pictures: torch.Tensor, wav: bytes, fps: int, job: str, encode=None, note=None) -> bytes:

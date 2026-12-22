@@ -136,3 +136,17 @@ def test_an_endless_frame_count_is_refused(server, comfy):
     proj = _project()
     status, _ = _post(server, f"{BASE}/projects/{proj.id}/tail", {"scene_id": "s1", "frames": float("inf"), "video": True})
     assert status == 400
+
+
+@needs_ffmpeg
+def test_the_next_scene_starts_from_the_picture_before_the_look_and_watermark(comfy):
+    from PIL import Image
+    from modules.output.render.tests.test_serving import make_clip as _clip
+    _clip(comfy.output / "clean.mp4", 2.0)
+    _clip(comfy.output / "marked.mp4", 2.0, size="640x360")
+    video_pipe.inherit_raw({"filename": "clean.mp4", "subfolder": "", "type": "output"}, "marked.mp4")
+    proj = _project("marked.mp4")
+    serving._frames.clear()
+    got = serving.last_frame(proj, "s1")
+    clean, marked = probe(comfy.output / "clean.mp4")[1:3], probe(comfy.output / "marked.mp4")[1:3]
+    assert clean != marked and Image.open(media.path_for(got["media_id"])).size == clean

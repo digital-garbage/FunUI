@@ -107,12 +107,17 @@ def post(run) -> None:
     if packed:
         from client import learning
         picture = learning.decode_array(packed)
-    elif values.get("watermark") == "picture":
-        raise ValueError("Watermark is set to Picture but the request carries no picture (it is read from your computer when the run is sent).")
+    if (values.get("watermark") == "picture" and picture is None) or (values.get("watermark") == "text" and not str(values.get("watermark_text") or "").strip()):
+        values["watermark"] = "off"                        # a mark with nothing to draw never costs the finished video
+        if not run.values.get("chunk"):
+            run.note("no watermark: there is nothing to draw")
     run.values["encode"] = {k: values[k] for k in ("encoder", "codec", "quality") if values.get(k)}
     if neutral(values):
         return
     state = run.values.get("stream")                  # a streamed run: one chunk at a time, the look measured on the first
+    keep = run.values.pop("keep_clean", None)
+    if keep is not None:
+        keep(run.values["pictures"])
     look = None
     if state is not None:
         look = state.get("look") or clip_look(run.values["pictures"], values)

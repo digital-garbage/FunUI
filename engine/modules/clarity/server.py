@@ -40,6 +40,9 @@ def post(run):
     if idle(values):
         return
     images = run.values["pictures"]
+    keep = run.values.pop("keep_clean", None)
+    if keep is not None:
+        keep(images)
     # Bound temporary buffers even when processing a long clip in one go.
     chunk = min(8, max(1, 2_000_000 // (images.shape[1] * images.shape[2])))
     out = torch.empty_like(images)

@@ -51,8 +51,27 @@ def test_a_picture_watermark_travels_from_the_client(tmp_path):
     v = {"pictures": clip()}
     server.post(ModuleRun("output_save", settings, RunHooks(), None, values=v, learned=got))
     assert not torch.allclose(v["pictures"], clip())
-    with pytest.raises(LookupError):
-        part.prepare(learning.PrepareRun("output_save", {"watermark": "picture", "watermark_picture": ""}, None))
+    run = learning.PrepareRun("output_save", {"watermark": "picture", "watermark_picture": ""}, None)
+    assert part.prepare(run) == ({}, {}) and "no watermark" in run.notes[0]
+
+
+@pytest.mark.parametrize("settings", [{"watermark": "picture"}, {"watermark": "text", "watermark_text": " "}])
+def test_a_mark_with_nothing_to_draw_costs_neither_the_video_nor_the_other_settings(settings):
+    v = {"pictures": clip()}
+    run = ModuleRun("output_save", {**settings, "saturation": 0.0, "codec": "h265"}, RunHooks(), None, values=v)
+    server.post(run)
+    assert v["encode"]["codec"] == "h265" and torch.allclose(v["pictures"], server.apply(clip(), {"saturation": 0.0}))
+    assert any("no watermark" in n for n in run.notes)
+
+
+def test_the_frames_are_handed_over_before_they_are_changed_and_only_then():
+    kept = []
+    v = {"pictures": clip(), "keep_clean": kept.append}
+    server.post(ModuleRun("output_save", {"saturation": 0.0}, RunHooks(), None, values=v))
+    assert len(kept) == 1 and torch.equal(kept[0], clip()) and "keep_clean" not in v
+    v = {"pictures": clip(), "keep_clean": kept.append}
+    server.post(ModuleRun("output_save", {}, RunHooks(), None, values=v))
+    assert len(kept) == 1, "an untouched video needs no second file"
 
 
 def test_a_picture_chosen_in_settings_is_read_from_the_kept_media(tmp_path, monkeypatch):
@@ -64,5 +83,5 @@ def test_a_picture_chosen_in_settings_is_read_from_the_kept_media(tmp_path, monk
     kept = media.save_upload("mark.png", shot.read_bytes())
     got, _ = part.prepare(learning.PrepareRun("output_save", {"watermark": "picture", "watermark_picture": f"media:{kept['id']}"}, None))
     assert "picture" in got
-    with pytest.raises(LookupError, match="choose it again"):
-        part.prepare(learning.PrepareRun("output_save", {"watermark": "picture", "watermark_picture": "media:" + "0" * 12}, None))
+    run = learning.PrepareRun("output_save", {"watermark": "picture", "watermark_picture": "media:" + "0" * 12}, None)
+    assert part.prepare(run) == ({}, {}) and "choose it again" in run.notes[0]

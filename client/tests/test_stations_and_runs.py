@@ -1320,3 +1320,41 @@ def test_the_length_role_carries_the_frame_counts_and_rate_the_model_makes():
     slots = stations.slots_for("h3", CAPS)
     role = next(r for s in slots if s["id"] == "size" for r in s["roles"] if r.get("drives") == "frames")
     assert (role["grid"], role["fps"]) == ([17, 5], 24)
+
+
+def test_the_untouched_clip_is_kept_beside_the_finished_one_and_is_no_result_of_its_own(tmp_path):
+    from core import video_pipe
+
+    class Conn:
+        def download(self, sha, dest):
+            dest.write_bytes(sha.encode())
+            return dest
+    cache = tmp_path / "cache"
+    r = runs_mod.Runs(cache, lambda: types.SimpleNamespace(conn=Conn()), lambda e: None)
+    done, clean = "a" * 64, "b" * 64
+    try:
+        r.jobs["j"] = {"seen": {}, "outputs": None, "extra": {}, "client": ""}
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(video_pipe, "comfy_dir", lambda kind: str(cache))
+            r._fetch("j", {"state": "done", "results": {"video": [done], "clean": [clean]}})
+            name = r.jobs["j"]["outputs"]["video"][0]["filename"]
+            assert len(r.jobs["j"]["outputs"]["video"]) == 1 and name.startswith(done)
+            assert video_pipe.raw_of({"filename": name}) == {"filename": clean + ".mp4", "subfolder": "", "type": "temp"}
+    finally:
+        r.close()
+
+
+def test_a_run_is_asked_to_keep_its_untouched_frames_only_when_a_look_and_continuity_meet():
+    import copy
+    import engine.modules.output_save as look
+    from shared.contract import read, validate
+    caps = {**copy.deepcopy(CAPS), "modules": ["output_save"], "module_decls": {"output_save": validate(read(look)).to_public()},
+            "models": CAPS["models"] + [{"name": n, "kind": k, "sha256": c * 64} for n, k, c in
+                                        (("dit", "denoiser", "b"), ("te", "text_encoder", "c"), ("vv", "vae", "d"), ("av", "vae", "e"))]}
+    slots, _ = stations.apply_inputs(stations.slots_for("h3", caps), {"prompt": {"text": "a lamp"}})
+
+    def asked(tree):
+        next(s for s in slots if s["node"] == stations.SETTINGS)["inputs"]["settings"] = json.dumps(tree)
+        return stations.plan(slots, caps)["prompt"].get("keep_clean", False)
+    assert asked({"output_save": {"saturation": 0.5}}) is True
+    assert asked({"output_save": {"saturation": 0.5}, "continuity": {"carry": False}}) is False

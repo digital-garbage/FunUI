@@ -88,7 +88,6 @@ def run_tool(backend, tool, media, model, options, interrupted=lambda: None) -> 
         raise jobs.Stopped() from None
     except ServerError as exc:
         raise ToolFailed(f"The result could not be brought to this computer: {exc}") from None
-    video_pipe.inherit_last_frame(media["filename"], name)
     video_pipe.inherit_raw(media, name)             # the next shot continues from the picture before this step, not after it
     return {"media": {"filename": name, "subfolder": SUBFOLDERS[tool], "type": "temp"}}
 
