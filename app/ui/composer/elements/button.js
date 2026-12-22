@@ -32,8 +32,10 @@ function base(size, { label, onClick, tone = "neutral", icon, disabled = false, 
 
   if (glyph) node.appendChild(glyph);
   node.appendChild(text);
-  // A button whose own icon is the turning arrows turns that; any other gets a small ring after its label.
-  const wait = (on) => { if (icon === "refresh") node.classList.toggle("cx-turning", on); else if (on) text.after(spinner); else spinner.remove(); };
+  // A button whose own icon is the turning arrows turns that; any other icon gives its place to a small ring, and a button of words alone
+  // shows the ring over its faded words: it never changes its width.
+  if (!glyph) spinner.classList.add("cx-btn-spin-over");
+  const wait = (on) => { if (icon === "refresh") node.classList.toggle("cx-turning", on); else if (on) { if (glyph) glyph.replaceWith(spinner); else text.after(spinner); } else if (glyph) spinner.replaceWith(glyph); else spinner.remove(); };
   if (busy) wait(true);
 
   if (onClick) node.addEventListener("click", onClick);

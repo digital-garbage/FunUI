@@ -429,6 +429,7 @@
 .cx-stack { display: flex; flex-direction: column; min-inline-size: 0; }
 .cx-stack > * { min-inline-size: 0; }
 .cx-stack-none { gap: 0; }
+.cx-stack-xs { gap: var(--sp-3); }
 /* Pinned to the top of the scrolling panel body: the controls stay in reach while the list under them scrolls.
    The body pads its top, so the stack reaches back over that padding and gives it back inside. */
 .cx-stack-sticky { position: sticky; inset-block-start: calc(-1 * var(--sp-7)); z-index: 1; margin-block-start: calc(-1 * var(--sp-7)); padding-block: var(--sp-7) var(--sp-4); background: var(--elev-1); }

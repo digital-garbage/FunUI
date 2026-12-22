@@ -49,7 +49,7 @@ export function sceneRows(p, app) {
   const cuts = p.scenes.filter((s) => genUnitId(s) === genUnitId(sc)).length > 1;
   return [
     ...(sc.removed_from_plan ? [c.banner.info({ text: "Removed from plan - its generated clip stays on the timeline.", action: { label: "Restore to plan", onClick: () => p.edit((pr) => restoreToPlan(pr, sc.id)) } })] : []),
-    ...(cuts ? [c.hint.default({ text: "This scene has editorial cuts - Generate regens the whole uncut scene." })] : []),
+    ...(cuts ? [c.hint.default({ text: "This scene is split into parts. Generate makes the whole scene again, and every part shows its piece of the new video." })] : []),
     ...(isSubclip(sc) ? [c.hint.default({ text: "This is a cut: its prompt is the first part's. Pictures picked here are for the whole uncut scene." })] : [group("Prompt",
       c.textarea.md({ label: "Prompt", value: sc.text || "", rows: 4, onInput: (v) => p.setText(sc.id, v) }),
       c.toggle.default({ label: "Own prefix", hint: "Put this text in front of this scene's prompt instead of the project's prefix. Empty: no prefix for this scene.", checked: typeof sc.anchor === "string", onChange: (v) => p.setScene(sc.id, "anchor", v ? (open.anchor || "") : null) }),

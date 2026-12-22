@@ -106,7 +106,7 @@ Variants are listed after the group. Props shown are the ones every use needs; t
 | `frame` | `app` | The page frame. Owned by the shell. |
 | `workspace` | `docked` | Docked areas around a centre. |
 | `splitPane` | `h`, `v` | Two children with a draggable divider. |
-| `region` | `stack` | `children`, `gap`, `label`, `fill`. `.set(children)` replaces them. |
+| `region` | `stack` | `children`, `gap` (`none`, `xs`, `sm`, `md`, `lg`), `label`, `fill`. `.set(children)` replaces them. |
 | `panel` | `default`, `zone` | A titled card. |
 | `group` | `default` | A quiet sub-block. |
 | `field` | `default`, `row` | A label, a control and a hint. `under: true` marks it as part of the option above it: no line between them. In an `inset` card a number, a choice or a button stands right of the label, anything longer under it; `place: "beside"` or `"below"` says otherwise. |
@@ -165,7 +165,7 @@ All overlays use the portal, the z-ladder and the dismiss stack.
 
 | Element | Variants | Main props |
 |---|---|---|
-| `gallery` | `adaptive`, `icons`, `list`, `rows`, `cards`, `strip` | `id`, `cols`, `items`. Density through `internals/density.js`. `adaptive`, `icons` and `list` have `setSweep({onStart, onSweep(ids)})`: tiles are picked by pulling a rectangle over them, `null` turns it off. |
+| `gallery` | `adaptive`, `icons`, `list`, `rows`, `cards`, `strip` | `id`, `cols`, `items`. Density through `internals/density.js`. `adaptive`, `icons` and `list` have `setSweep({onStart, onSweep(ids)})`: tiles are picked by pulling a rectangle over them, `null` turns it off. `rows` with `short` scrolls a long list inside a part of the window; `showValue()` brings the chosen row in sight. |
 | `viewer` | `media`, `cover` | `media`: `src`, `empty`; `.setLook({ transform, filter, fit, opacity, box })` changes how the picture is drawn (kept across sources); `box` (`frame` and `picture` as width / height, `wide` in frame widths, `cut: [x, y]` hidden at each side) places it in a frame of another shape. `cover` is a layer over its parent that shows a picture, clip or sound with a close button: `.show({ src, kind })`, `.close()`, `onClose`. |
 | `stage` | `overlay` | A transparent layer over a picture holding text and pictures that can be dragged and resized. Gives data (`items`: position as 0..1, size in picture pixels, colours, text); `onMove(id, {x, y})` and `onResize(id, factor)` report numbers, never styles. `.fit(w, h)` sizes it to the picture inside its parent, `.setItems(items)` draws, `.busy` is true during a gesture. |
 | `ruler` | `default` | `label`, `total`, `marks` |

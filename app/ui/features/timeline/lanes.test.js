@@ -43,3 +43,8 @@ test("split target follows the playhead and excludes gaps and clip edges", async
   assert.equal(clipAtPlayhead(p, 4.5), undefined);
   assert.equal(clipAtPlayhead(p, 0), undefined);
 });
+
+test("a cut without words of its own is named by the scene it was cut from", () => {
+  const p = { num_frames_per_scene: 97, frame_rate: 25, scenes: [{ id: "a", gen_unit_id: "a", text: "a fox runs" }, { id: "a2", gen_unit_id: "a", cut_offset_frames: 40, text: "" }, { id: "b", text: "" }] };
+  assert.deepEqual(videoLane(p, [], "").clips.map((x) => x.title), ["a fox runs", "a fox runs", "(empty scene)"]);
+});

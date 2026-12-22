@@ -1,5 +1,5 @@
 // The project as lanes of clips: what the timeline stage draws. Pure.
-import { segments, isVideoClip, isPicture, effFps } from "../../shell/scenes.js";
+import { segments, isVideoClip, isPicture, isSubclip, ownerOf, effFps } from "../../shell/scenes.js";
 import { mood } from "../../shell/mood.js";
 
 export { mood };
@@ -23,7 +23,7 @@ export function videoLane(p, picked, focus, actions = () => [], tags = () => [])
         head: [isVideoClip(sc) ? "▶ video" : rendered ? "✓" : "◌", ...(sc.source_image ? ["◐"] : []), `${seg.dur.toFixed(1)}s`, ...(mood(sc.rating) ? [mood(sc.rating) === "liked" ? "★" : "✕"] : []), ...tags(sc)],
         thumbs: renders[sc.id] && renders[sc.id].media && isPicture(renders[sc.id].media.filename) ? [stillOf(renders[sc.id].media, renders[sc.id].promptId)]       // a picture render shows as that picture
           : sc.source_image ? [`/fun/api/media/${encodeURIComponent(sc.source_image)}/thumb`] : undefined,       // else the picture it starts from
-        title: first(sc.text) || "(empty scene)",
+        title: first(sc.text) || (isSubclip(sc) ? first((ownerOf(p, sc) || {}).text) : "") || "(empty scene)",       // a cut is part of the scene it was cut from
         selected: picked.includes(sc.id), focus: sc.id === focus, excluded: Boolean(sc.excluded),
         actions: actions(sc),
       };

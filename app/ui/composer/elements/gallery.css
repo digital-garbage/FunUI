@@ -23,7 +23,7 @@
   position: relative; aspect-ratio: 16 / 10; background: var(--void);
   display: flex; align-items: center; justify-content: center;
 }
-.cx-cell-img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cx-cell-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }          /* out of the flow: a tall picture does not stretch its tile */
 .cx-cell-glyph { font-size: clamp(var(--cell-glyph-min), calc(var(--cell, var(--cell-default)) * .3), var(--cell-glyph-max)); color: var(--faint); }
 .cx-cell-badge, .cx-cell-duration {
   position: absolute; bottom: var(--sp-1); font-size: var(--fs-8);
@@ -36,8 +36,8 @@
 .cx-cell-flag { font-size: var(--fs-7); font-weight: 700; line-height: 1; padding: var(--sp-1) var(--sp-2); border-radius: var(--r-1); background: var(--accent); color: var(--void); }
 .cx-cell-name {
   font-size: clamp(var(--fs-7), calc(var(--cell, var(--cell-default)) * .115), var(--fs-4));
-  line-height: var(--lh-snug); padding: 0 var(--sp-3) var(--sp-3);
-  text-align: left; display: -webkit-box; -webkit-line-clamp: 2;
+  line-height: var(--lh-snug); padding: 0 var(--sp-3); margin-block-end: var(--sp-3);          /* a margin: a third line would show in a padding */
+  text-align: left; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2;
   -webkit-box-orient: vertical; overflow: hidden;
 }
 
@@ -166,6 +166,9 @@
 }
 
 .cx-pick-rows { display: flex; flex-direction: column; gap: var(--sp-1); }
+/* a long list keeps to a part of the window and scrolls inside, so what is under it stays in sight */
+.cx-pick-rows-short { max-block-size: clamp(calc(3.5 * var(--ctl-h-xl)), 18dvh, calc(8.5 * var(--ctl-h-xl))); overflow-y: auto; }
+.cx-pick-rows-short > .cx-pick-row { flex: none; }
 .cx-pick-row {
   display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-3) var(--sp-2); text-align: left;
   border: var(--bw) solid transparent; border-radius: var(--ctl-r); background: none; color: var(--text); cursor: pointer;

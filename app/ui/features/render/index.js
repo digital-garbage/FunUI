@@ -4,6 +4,7 @@ import { composer as c } from "../../composer/composer.js";
 import { call } from "../../shell/api.js";
 import { inPlace } from "../../shell/place.js";
 import { clipSpecs } from "./clips.js";
+import { sizeOf } from "../../shell/frame_grid.js";
 import { RENDER, runJob } from "./job.js";
 
 export default {
@@ -27,7 +28,7 @@ export default {
       busy = true; status = "Rendering…"; draw();
       try {
         await p.flush();
-        const state = await runJob(`${RENDER}/projects/${open.id}/render`, { clips, real_fps: p.pref("renderRealFps", false) === true, sound_only: sound }, (next) => { const says = next.replace("Render queued", "Queued"); if (status !== says) { status = says; draw(); } });
+        const state = await runJob(`${RENDER}/projects/${open.id}/render`, { clips, size: sizeOf(open, app.pipeline && app.pipeline.slots && app.pipeline.slots()), real_fps: p.pref("renderRealFps", false) === true, sound_only: sound }, (next) => { const says = next.replace("Render queued", "Queued"); if (status !== says) { status = says; draw(); } });
         if (state.state !== "done") return tell(state.detail || "The render failed.");
         const { media } = await call("POST", `${RENDER}/import-clip`, { clip: state.media });
         if (app.say) app.say("media");                   // the bin shows it now
@@ -38,7 +39,7 @@ export default {
     function draw() {
       const off = busy || !p.project;
       // The label stays while it works, so the button never changes its width; what it is at is in the hint.
-      node = c.button.sm({ icon: busy ? undefined : "clapper", label: "Render", tone: "render", title: busy ? status : "Join the generated clips into one video and keep it in the media bin, under Exports", busy, disabled: off, onClick: () => render(),
+      node = c.button.sm({ icon: "clapper", label: "Render", tone: "render", title: busy ? status : "Join the generated clips into one video and keep it in the media bin, under Exports", busy, disabled: off, onClick: () => render(),
         menu: { title: "Choose what to render: the video, or only its sound", items: [{ id: "video", label: "Video with sound", hint: "MP4" }, { id: "sound", label: "Sound only", hint: "M4A" }], onPick: (id) => render(id === "sound") } }).node;
       put(node);
     }

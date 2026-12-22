@@ -190,7 +190,7 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
     get pxPerSecond() { return px; },
     timeAt,
     setLanes(next = []) { lanes = next; draw(); },
-    setZoom(next) { px = Math.max(4, next); draw(); },
+    setZoom(next) { px = Math.max(1, next); draw(); },
     /** `follow`: scroll along when the playhead leaves the visible part (while playing). */
     setPlayhead(seconds, follow = false) {
       playhead = seconds;

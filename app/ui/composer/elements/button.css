@@ -16,7 +16,7 @@
 .cx-btn-sm { height: var(--ctl-h-sm); padding: 0 var(--ctl-pad-x-sm); font-size: var(--fs-6); }
 
 /* only an icon: a square, the same as every other icon button of its height */
-.cx-btn:not(.cx-btn-has-more):has(> .cx-btn-icon):has(> .cx-btn-label:empty) { aspect-ratio: 1; padding: 0; gap: 0; flex: none; }
+.cx-btn:not(.cx-btn-has-more):has(> :is(.cx-btn-icon, .cx-btn-spin)):has(> .cx-btn-label:empty) { aspect-ratio: 1; padding: 0; gap: 0; flex: none; }
 
 .cx-btn:hover:not(:disabled) { border-color: var(--line-hover); background: var(--hover); }
 .cx-btn:active:not(:disabled) { border-color: var(--line-active); }
@@ -98,11 +98,14 @@
 .cx-btn:not(:disabled) > .cx-btn-more:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
 
 .cx-btn-spin {
-  width: var(--ctl-icon-xs); height: var(--ctl-icon-xs); border-radius: var(--r-pill);
+  box-sizing: border-box; flex: none; inline-size: 1.25em; block-size: 1.25em; border-radius: var(--r-pill);          /* as large as the icon it stands for */
   border: var(--bw-2) solid color-mix(in srgb, currentColor 30%, transparent);
   border-top-color: currentColor;
   animation: cx-spin 800ms linear infinite;
 }
+.cx-btn:has(> .cx-btn-spin-over) { position: relative; }
+.cx-btn-spin-over { position: absolute; inset: 0; margin: auto; }
+.cx-btn:has(> .cx-btn-spin-over) > .cx-btn-label { opacity: 0.35; }
 .cx-btn.cx-turning { opacity: 1; color: var(--accent-text); }
 .cx-turning .cx-btn-icon { animation: cx-spin 1400ms linear infinite; }
 @keyframes cx-spin { to { transform: rotate(360deg); } }

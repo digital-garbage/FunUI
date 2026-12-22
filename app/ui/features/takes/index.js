@@ -37,8 +37,8 @@ export default {
         const step = (label, d, off, title) => c.button.sm({ label, title, disabled: off, onClick: go(d) });
         return [fold("scene-takes", at < 0 ? `${list.length} take${list.length === 1 ? "" : "s"}, none on the clip` : `Take ${at + 1} of ${list.length}`, [
           c.gallery.adaptive({ id: "takes", items, selection: at < 0 ? [] : [String(at)], cols: 3, empty: "", onActivate: (it) => p.edit((x) => pickTake(x, x.scenes.find((s) => s.id === sc.id), Number(it.id))) })], "", true, [
-          step("‹ Earlier", -1, at <= 0, "Put the earlier render of this scene on the clip. Each take keeps its own rating."),
-          step("Later ›", 1, at === list.length - 1, "Put the later render of this scene on the clip. Each take keeps its own rating.")])];
+          step("‹", -1, at <= 0, "Earlier: put the earlier render of this scene on the clip. Each take keeps its own rating."),
+          step("›", 1, at === list.length - 1, "Later: put the later render of this scene on the clip. Each take keeps its own rating.")])];
       },
     };
     app.sceneSections.push(section);

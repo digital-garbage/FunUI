@@ -38,6 +38,9 @@ What is new in each version, in plain words. Newest first.
 - **Stop** ends a training also while its pictures and clips are still being sent, and a page opened in that time shows how far it is.
 - Automatic tagging puts its tags into the set it was started for and treats existing captions as chosen at the start, also when the window was closed or another set is open.
 - After an update FunUI says when a requirement of the new version could not be installed, here or on the backend.
+- **The project's size** under Final render size is the Width and Height the project generates at, also for the picture shape the enhancer is told.
+- A text or picture laid over a place that is already taken gets a lane of its own, and its window greys out what its switches turn off.
+- A long project list scrolls inside its own part of the Assets panel, so the media bin stays in sight.
 - A LoRA made for the full MiniMax H3 is placed on the right blocks of an H3-Tiny file that was made without some of them.
 - When a server's SSH key has changed, FunUI says so and lets you accept the new one instead of only refusing.
 - A video is saved as H.264 when the backend's ffmpeg cannot write the chosen H.265 or AV1. **Check this machine** in Settings ▸ Ready to generate? names it before a run.

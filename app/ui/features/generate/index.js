@@ -185,7 +185,7 @@ export default {
           if (kept === false) tell(`Scene ${snap.scenes.findIndex((s) => s.id === root.id) + 1} was removed while it was being made, so its result is not on the timeline. It is in the results folder as ${images[images.length - 1].filename}.`);
           snap.scene_renders = structuredClone(p.project.scene_renders || {});                       // ...and in what the next shot reads
         }
-        if (!made && !stopped && !said) tell("Nothing to generate: every scene is left out or a video clip.");
+        if (!made && !stopped && !said) tell(p.project && p.project.scenes.length ? "Nothing to generate: every scene is left out or a video clip." : "Nothing to generate yet: add a scene with “＋ Add” above the timeline and write its prompt.");
       } finally { busy = false; draw(); }
     }
     app.runner.units = (units, times) => runUnits(units, times);

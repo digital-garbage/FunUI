@@ -134,7 +134,7 @@
 .cx-swatch:disabled { opacity: var(--disabled-opacity); cursor: default; }
 
 .cx-swatch-hex {
-  inline-size: 10ch;
+  inline-size: calc(9ch + 3 * var(--ctl-pad-x-md));          /* "#rrggbbaa" in full */
   font-family: var(--font-mono);
 }
 

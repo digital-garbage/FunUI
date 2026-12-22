@@ -198,16 +198,19 @@ define("gallery", "list", (props = {}) => {
   };
 });
 
-/** Rows of a name and what it is, nothing to look at: a list of projects. */
+/** Rows of a name and what it is, nothing to look at: a list of projects. `short`: a long list scrolls inside a part of the window's height. */
 define("gallery", "rows", (props = {}) => {
-  const body = el("div", { cls: "cx-pick-rows", attrs: { role: "listbox" } });
+  const body = el("div", { cls: ["cx-pick-rows", props.short ? "cx-pick-rows-short" : null], attrs: { role: "listbox" } });
   const api = collection(props, body, (item, on) => el("button", {
     cls: ["cx-pick-row", on ? "cx-on" : null, "cx-focusable"],
     attrs: option(on),
     children: [el("span", { cls: "cx-pick-name", text: item.label }),
       item.hint ? el("span", { cls: "cx-pick-hint", text: item.hint }) : null].filter(Boolean),
   }));
-  return { node: body, get value() { return api.value; }, setValue: api.setValue, setItems: api.setItems, destroy: () => body.remove() };
+  return { node: body, get value() { return api.value; }, setValue: api.setValue, setItems: api.setItems,
+    /** Scrolls the list alone until the chosen row is in sight. */
+    showValue() { const on = body.querySelector(".cx-on"); if (on) body.scrollTop = Math.min(on.offsetTop - body.offsetTop, Math.max(body.scrollTop, on.offsetTop - body.offsetTop + on.offsetHeight - body.clientHeight)); },
+    destroy: () => body.remove() };
 });
 
 /** Large clickable cards: the wizard's "what are you making?" choices. */

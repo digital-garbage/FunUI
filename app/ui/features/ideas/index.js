@@ -36,22 +36,22 @@ export default {
       try { stats = await app.api.suggestionStats(); } catch { /* habits are optional */ }
       if (!box) return;                                 // the box went away while the library was read
       const text = box.value, { used, missing } = analyze(library, text), here = presentIn(library, text), hereNames = new Set(here.map((s) => s.name)), weight = liking(stats, hereNames);
-      const body = c.region.stack({ gap: "xs" });
+      const body = c.region.stack({ gap: "sm" }), together = (...rows) => c.region.stack({ gap: "xs", children: rows });
       const row = (sc, why) => c.button.sm({ label: `${cut(first(sc))}${(sc.replacements || [])[0] ? ` - ${cut(sc.replacements[0])}` : ""}${why ? `  (${why})` : ""}`, title: first(sc), tone: "ghost", onClick: () => { insert(first(sc)); pop && pop.close(); } });
       const draw = () => {
         const parts = [];
         if (stats && hereNames.size) {
           const pairs = byHabit(library, stats.pairs || [], hereNames, hereNames, { both: true, weight });
-          if (pairs.length) parts.push(c.label.section({ text: "You've paired these before" }), ...pairs.map((i) => row(i.sc, `with ${cut(first(i.with))} ×${i.n}`)));
+          if (pairs.length) parts.push(together(c.label.section({ text: "You've paired these before" }), ...pairs.map((i) => row(i.sc, `with ${cut(first(i.with))} ×${i.n}`))));
         }
         const prev = new Set(presentIn(library, prevText()).map((s) => s.name));
         if (stats && prev.size) {
           const next = byHabit(library, stats.follows || [], prev, hereNames, { weight });
-          if (next.length) parts.push(c.label.section({ text: "Your usual next shot" }), ...next.map((i) => row(i.sc, `after ${cut(first(i.with))} ×${i.n}`)));
+          if (next.length) parts.push(together(c.label.section({ text: "Your usual next shot" }), ...next.map((i) => row(i.sc, `after ${cut(first(i.with))} ×${i.n}`))));
         }
         const more = used.map((g) => ({ cat: g.cat, items: g.items.filter((s) => !hereNames.has(s.name)) })).filter((g) => g.items.length);
-        if (more.length) parts.push(c.label.section({ text: "Continue the thread" }), ...shuffled(more).slice(0, 3).flatMap((g) => [c.hint.default({ text: `more ${g.cat}` }), ...drawn(g.items, weight).slice(0, 2).map((s) => row(s))]));
-        if (missing.length) parts.push(c.label.section({ text: "New directions" }), ...missing.sort((a, b) => a.cat.localeCompare(b.cat)).flatMap((g) => [c.hint.default({ text: `${g.cat} (${g.items.length})` }), ...drawn(g.items, weight).slice(0, 3).map((s) => row(s))]));
+        if (more.length) parts.push(c.label.section({ text: "Continue the thread" }), ...shuffled(more).slice(0, 3).map((g) => together(c.hint.default({ text: `more ${g.cat}` }), ...drawn(g.items, weight).slice(0, 2).map((s) => row(s)))));
+        if (missing.length) parts.push(c.label.section({ text: "New directions" }), ...missing.sort((a, b) => a.cat.localeCompare(b.cat)).map((g) => together(c.hint.default({ text: `${g.cat} (${g.items.length})` }), ...drawn(g.items, weight).slice(0, 3).map((s) => row(s)))));
         if (!parts.length) parts.push(c.hint.default({ text: "Every shortcut category already appears here - nothing left to browse." }));
         body.set([c.toolbar.default({ items: [c.label.section({ text: "Ideas" })], trailing: [c.button.sm({ label: "⟳", tone: "ghost", title: "Shuffle the samples", onClick: draw })] }), ...parts]);
       };

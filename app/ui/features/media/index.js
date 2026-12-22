@@ -148,7 +148,7 @@ export default {
       onClick: async () => { syncBtn.setBusy(true); try { await api.mediaSyncRun(); } catch (err) { tell(err.message); } await where(); draw(true); } });
     const clearRefs = c.button.md({ icon: "eraser", label: "", tone: "ghost", title: "Clear references: stop using every reference picture in every scene (pinned ones stay)", onClick: () => p.edit(clearReferences) });
     const pickBar = c.toolbar.default({ items: [all, none], trailing: [bulk] });       // only in Select mode
-    const bar = c.region.stack({ gap: "sm", sticky: true, children: [c.toolbar.default({ grow: true, items: [tabs], trailing: [syncBtn, clearRefs, selectBtn] }), pickBar, note, sending, c.toolbar.default({ grow: true, items: [filter], trailing: [search, looks] })] });
+    const bar = c.region.stack({ gap: "sm", sticky: true, children: [c.toolbar.default({ grow: true, items: [tabs], trailing: [clearRefs, syncBtn, selectBtn] }), pickBar, note, sending, c.toolbar.default({ grow: true, items: [filter], trailing: [search, looks] })] });
     const nothing = c.hint.default({ text: "" });
     nothing.node.hidden = true;
     host.append(bar.node, nothing.node, shelf.node);
@@ -207,8 +207,8 @@ export default {
       bulk.setLabel(String(chosen.size));
       bulk.setDisabled(!chosen.size);
       const inUse = allReferences(p.project || {}).size;
-      clearRefs.node.hidden = !inUse;
-      clearRefs.node.title = `Clear references: stop using every reference picture in every scene (${inUse} in use; pinned ones stay)`;
+      clearRefs.setDisabled(!inUse);
+      clearRefs.node.title = inUse ? `Clear references: stop using every reference picture in every scene (${inUse} in use; pinned ones stay)` : "Clear references: no scene uses a reference picture";
     }
     let strips = {}, poll = null;                       // file name -> "local" | "both" | "server", as the line to the backend says (nothing when none is connected)
     async function where() {

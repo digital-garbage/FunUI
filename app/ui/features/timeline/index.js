@@ -102,9 +102,9 @@ const tools = {
     const split = () => {
       if (!p.project) return;
       const target = { ...app.timelineSelection, ids: sel.ids, grid: TRIM_GRID };
-      if (!p.edit((pr) => splitAtSelection(pr, head.at, target))) c.toast.warn({ text: "Place the playhead inside a clip or track you can split." });
+      if (!p.edit((pr) => splitAtSelection(pr, head.at, target))) c.toast.warn({ text: sel.ids.length && !target.audio && !target.overlay ? "Split cuts the picked clip: move the playhead inside it, or pick the clip under the playhead." : "Place the playhead inside a clip or track you can split." });
     };
-    const splitButton = c.button.sm({ label: "Split", tone: "ghost", title: "Split at the playhead (S)", onClick: split });
+    const splitButton = c.button.sm({ label: "Split", tone: "ghost", title: "Split the picked clip at the playhead (S). With nothing picked: everything under the playhead.", onClick: split });
     // One "Add" for everything that can go on the timeline: a scene, a clip or sound from the bin, an effect, an overlay.
     const addButton = c.button.menu({ icon: "plus", label: "Add", tone: "ghost", onClick: () => {
       const groups = [...(app.addMenu || [])].sort((a, b) => a.order - b.order).map((g) => { try { return g.items(); } catch { return []; } }).filter((g) => g.length);
