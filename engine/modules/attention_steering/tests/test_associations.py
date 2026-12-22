@@ -381,3 +381,53 @@ def test_later_prompts_of_a_clip_keep_its_looks_and_are_rated_too(reader):
         kept += bool(begun)
     assert kept
     associations.memory(*reader)._forget()
+
+
+def test_added_actions_are_one_sequence_in_the_order_that_works(reader):
+    held = associations.memory(*reader)
+    held._forget()
+    own = [["action", "opens a box"], ["action", "waves slowly"]]
+    a, b = (phrases.key(p) for _, p in own)
+    def acts(order, prompt="a boat"):
+        seen = []
+        for seed in range(25):
+            run = run_for(reader, prompt, seed=seed, learned={"ideas": {"own": own, "order": order}})
+            associations.add(run)
+            if "order_v1" in run.captures:
+                seen.append(tuple(run.captures["order_v1"][:2].tolist()))
+                assert run.captures["order_v1"].shape == (associations.ORDERED,) and "as a sequence" in run.notes[0]
+                spans = run.values["idea_rows"]
+                assert spans[-1][1] == run.values["steered_prompt"].shape[1] and all(x[1] == y[0] for x, y in zip(spans, spans[1:]))
+        return seen
+    assert set(acts([])) == {(a, b), (b, a)}                                     # nothing known: both are tried
+    assert set(acts([[a, b, .5]])) == {(a, b)} and set(acts([[a, b, -.8], [b, a, .1]])) == {(b, a)}
+    assert acts([[a, b, -1.], [b, a, -1.]]) == []                                 # a mess in both orders: not together
+    i, j = (held.names.index(p) for _, p in own)
+    with torch.no_grad():
+        first, second = held.chain(*reader, [i, j])
+        torch.testing.assert_close(first, held.rows[i], rtol=.02, atol=.02)
+    assert len(second) > len(held.rows[j]) and not torch.allclose(second[-1], held.rows[j][-1], atol=.02)
+    held._forget()
+
+
+def test_an_action_follows_what_the_prompt_does(reader):
+    held = associations.memory(*reader)
+    links = {k: torch.zeros(len(m)) for k, m in held.members.items()}
+    m = held.members["action"]
+    def share(score):
+        return np.mean([m[5] in [i for i, *_ in associations.draw(links, held, "", {}, s, set(m), order={(1, held.keys[m[5]]): score}, before=[1])] for s in range(120)])
+    assert share(-1.) < .05 < .2 < share(1.)
+
+
+def test_orders_are_learned_from_ratings():
+    a, b, c = 11, 12, 13
+    def clip(keys, reward, **faults):
+        return {"rows": {"order_v1": np.array([*keys, 0, 0])}, "reward": reward, "faults": faults}
+    def scores(rows, written=()):
+        return {(x, y): s for x, y, s in idea_votes.orders(rows, rows, {a, b, c}, dict(written))}
+    assert scores([], {(a, b): 2})[a, b] > 0 > scores([], {(b, a): 2, (a, b): 1})[a, b]
+    got = scores([clip([a, b], 1.), clip([b, a], -1.)])
+    assert got[a, b] > .3 and got[b, a] < -.3
+    assert scores([clip([a, b], -1.), clip([a, b], -1.)], {(a, b): 1})[a, b] < 0          # ratings beat the order in a prompt
+    assert scores([clip([a, b], -1., quality="blurry")]) == {}
+    assert scores([clip([a, 99], 1.)]) == {}                                     # not an action it knows

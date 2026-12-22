@@ -1,7 +1,7 @@
 """What rated clips say about the ideas they were given."""
 import math
 
-from . import phrases
+from . import own_ideas, phrases
 
 OTHERS = .3                      # what a rating of another prompt counts
 MEMORY = 30                      # ratings after which a vote counts half, so a change of taste gets through
@@ -12,6 +12,7 @@ FIRST = .25                      # how likely an idea nothing is known about is 
 CHANCE = .1                      # how likely a clip is disliked for something no idea did
 BLAME = 1.5                      # what one complaint counts in all
 ROUNDS = 8
+HINT = .5                        # what the order of actions in prompts counts beside ratings
 ROOM = 16                        # ideas one prompt may get, and kept beside a clip
 LATER = 48                       # those of the later prompts of a streamed clip
 
@@ -125,3 +126,31 @@ def collect(rows, local):
     if not votes and not clips:
         return {}
     return {"votes": {k: [round(a, 4), round(b, 4)] for k, (a, b) in votes.items()}, "resting": resting, "clips": clips, "here": here}
+
+
+def orders(rows, local, actions, written):
+    """[[number, number, how well the second action goes after the first, -1 to 1]]. actions: the numbers of all phrases that are actions, written: own_ideas.order.
+    The order in prompts is a hint, ratings of clips with that order decide."""
+    near, held = {id(r) for r in local}, {}
+    for age, row in enumerate(reversed(rows)):
+        v = vote(row, "action")
+        if not row["reward"] or not v:
+            continue
+        weight = (1. if id(row) in near else OTHERS) * 2 ** (-age / MEMORY)
+        added, said = row["rows"].get("order_v1"), row["rows"].get("said_v1")
+        for keys, part in ((added, 1.), (said, SAID)):
+            found = [] if keys is None else own_ideas.pairs([int(k) for k in keys.ravel() if int(k) in actions])
+            for pair in found:                                               # one bad order is enough for a complaint, so the orders share it
+                total = held.setdefault(pair, [0., 0.])
+                share = weight * part * (min(1., BLAME / len(found)) if v < 0 else 1.)
+                total[0] += v * share
+                total[1] += share
+    out = []
+    for a, b in {**written, **held}:
+        if a in actions and b in actions:
+            there, back = written.get((a, b), 0), written.get((b, a), 0)
+            total, weight = held.get((a, b), (0., 0.))
+            score = HINT * (there - back) / (there + back + 1) + total / (weight + 1)
+            if abs(score) > .02:
+                out.append([a, b, round(max(-1., min(1., score)), 3)])
+    return out

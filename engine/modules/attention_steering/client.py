@@ -2,7 +2,7 @@
 import hashlib
 
 from client.taste import FOCUS_ROWS
-from . import ID, MAX_RANGE, START, TRIALS, explorer, continuous, idea_votes, own_ideas, preferences, policy, PHASES
+from . import ID, MAX_RANGE, START, TRIALS, explorer, continuous, idea_votes, own_ideas, phrases, preferences, policy, PHASES
 
 KEEP = FOCUS_ROWS
 
@@ -157,6 +157,8 @@ def prepare(run):
     offered = others + [list(x) for x in said]
     if offered or rewritten:
         ideas["own"] = offered
+        actions = {phrases.key(p) for k, p in offered if k == "action"}
+        ideas["order"] = idea_votes.orders(rows, local, actions, own_ideas.order(run.taste))
         ideas["typed"] = "" if rewritten else own_ideas.digest(run.prompt)
     lacking = own_ideas.missing(local, correction.get("words", []), run.prompt, own_ideas.cut(run.prompt))
     if lacking:

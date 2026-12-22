@@ -8,6 +8,7 @@ Ratings move the odds: what was in liked clips, and what is close to it, comes u
 """
 import functools
 import hashlib
+import itertools
 import math
 import random
 import re
@@ -39,6 +40,9 @@ KEEPS = .6                       # but the chance of adding an idea never falls 
 SETTLED = .4                     # a wish this clear is a favourite: its kind is not probed further
 WORD = .5                        # what a rating of a phrase counts for others with the same word, whatever their kind
 SORTS, SURE = .44, .045          # how deep in the reader phrases are told apart by kind, and how much closer another kind must be
+FOLLOWS = 2.                     # what a known order adds to or takes from the link of an action, on the scale of the links
+MESS = -.3                       # below this an order is taken for a bad one
+ORDERED = 8                      # actions of a clip whose order is kept for its rating
 MUST = 4                         # words the last ratings called missing that are asked for again in one clip
 SPARE = 2000                     # phrases of other Taste keys that stay read
 BATCH = 256
@@ -104,6 +108,16 @@ class Memory:
                 rows[i] = own[-1].to(torch.bfloat16).cpu()
                 middle[i] = own.float().mean(1).cpu()
         return rows, torch.stack(middle, 1)
+
+    def chain(self, encoder, tokenizer, actions):
+        """The rows of several actions read as one sequence, "opens a box, then waves", so that each one knows what came before it. -> a list like actions."""
+        ids, ends = list(self.lead["action"]), []
+        for n, i in enumerate(actions):
+            begin = len(ids)
+            ids += (tokenizer.encode_text(", then") if n else []) + tokenizer.encode_text(" " + self.names[i])
+            ends.append((begin, len(ids)))
+        got = _read(encoder, [ids], self.taps)[0, -1]
+        return [got[a:b].to(torch.bfloat16).cpu() for a, b in ends]
 
     def _plain(self, encoder, tokenizer, names):
         """[phrases, C] states of phrases read behind the same words, whatever their kind."""
@@ -263,11 +277,12 @@ def wishes(unit, names, keys, votes, words):
     return (total + shared[:, 0]) / (DOUBT + weight + shared[:, 1])
 
 
-def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), kept=()):
+def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), kept=(), order=None, before=()):
     """-> [(number of a drawn phrase in the memory, its link, whether it is the probe)]. The same seed, prompt and ratings give the same ideas.
     own: the numbers of the user's phrases. Only these are drawn; the built-in ones are what links are measured with.
     rated: how many clips of this prompt have a rating. must: the numbers of phrases ratings called missing: they are added whatever the draw says.
-    kept: the numbers of phrases an earlier prompt of the clip had; none of their kinds is drawn again."""
+    kept: the numbers of phrases an earlier prompt of the clip had; none of their kinds is drawn again.
+    order: {(a, b): how well b goes after a}, by phrase numbers as in keys. before: the actions of the prompt itself, which come first."""
     rng = random.Random(seed)
     out = [(i, STRONG, False) for i in must] + [(i, float(links[held.kinds[i]][held.members[held.kinds[i]].index(i)]), False) for i in kept if i not in must]
     closed = {held.kinds[i] for i in kept}
@@ -289,6 +304,8 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), ke
         wish = REACH * wishes(held.unit[kind], [held.names[i] for i in m], keys, votes, words)
         rest = REST * torch.tensor([sum(.5 ** age for age, had in enumerate(resting) if k in had) for k in keys])
         rest = rest.masked_fill(wish < 0, 0)                                  # a dislike already makes it rarer
+        if kind == "action" and order:
+            link = link + FOLLOWS * torch.tensor([max(-1., min(1., sum(order.get((b, k), 0.) for b in before))) for k in keys])
         turn = 0
         later = sum(phrases.KINDS.index(k) > phrases.KINDS.index(kind) for k, _ in slots)              # places kept for the kinds after this one
         while len(out) < idea_votes.ROOM - (later if turn >= dict(SLOTS)[kind] else 0):
@@ -297,6 +314,8 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), ke
             had = {held.keys[i] for i, *_ in out}                             # one phrase may stand under two kinds
             told = " ".join(held.names[i] for i, *_ in out)                  # and "packs a suitcase" adds little to "a suitcase"
             there = [j for j in range(len(m)) if not out_of_reach[j] and keys[j] not in had and not _said(told, held.names[m[j]])]
+            if kind == "action" and order:                                    # two that went badly in both orders are not added together
+                there = [j for j in there if not any(max(order.get((k, keys[j]), 0.), order.get((keys[j], k), 0.)) < MESS for k in had)]
             if not there:
                 break
             settled = float(wish[there].max()) >= SETTLED * REACH
@@ -326,6 +345,22 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), ke
     return out
 
 
+def arrange(chosen, held, order):
+    """The actions among the drawn ideas in the order that goes best, side by side where the first of them stood. Unknown orders stay as drawn: that is
+    how new ones get their try. -> (all ideas, the actions)."""
+    acts = [x for x in chosen if held.kinds[x[0]] == "action"]
+    if len(acts) < 2:
+        return chosen, acts
+    def worth(row):
+        return sum(order.get((held.keys[a[0]], held.keys[b[0]]), 0.) for a, b in itertools.combinations(row, 2))
+    if order:
+        head, tail = acts[:6], acts[6:]
+        acts = list(max(itertools.permutations(head), key=worth)) + tail
+    at = next(i for i, x in enumerate(chosen) if held.kinds[x[0]] == "action")
+    rest = [x for x in chosen if held.kinds[x[0]] != "action"]
+    return rest[:at] + acts + rest[at:], acts
+
+
 def _strength(link):
     return "strong" if link >= 2.5 else "medium" if link >= 1.2 else "weak"
 
@@ -344,6 +379,7 @@ def add(run):
     votes = {int(k): (float(v[0]), float(v[1])) for k, v in (plan.get("votes") or {}).items()}
     offered = [(k, p) for k, p in plan.get("own") or () if k in phrases.KINDS and isinstance(p, str) and 0 < len(p) <= 120]
     missing = [(k, p) for k, p in plan.get("missing") or () if k in phrases.KINDS and isinstance(p, str) and 0 < len(p) <= 120][:MUST]
+    order = {(int(a), int(b)): float(s) for a, b, s in plan.get("order") or ()}
     resting, clips = [{int(k) for k in had} for had in plan.get("resting") or ()], int(plan.get("clips") or 0)
     rated = int(plan.get("here") or 0)
     seed = (values.get("sampling_manifest") or {}).get("seed")
@@ -385,7 +421,13 @@ def add(run):
             must = held.know(encoder, tokenizer, lacks) if lacks else ()
             # A streamed clip keeps the looks and the style it began with, also where its prompt changes. The rest follows the new prompt.
             kept = [i for i in held.know(encoder, tokenizer, begun) if not _against(text, held.names[i], held.kinds[i])] if text != prompt and not own_ideas.about_children(text) else []
-            return held, draw(held.links(encoder, tokenizer, text), held, text, votes, seed, mine | set(kept), resting, rated, sorted(must), sorted(kept)), must
+            before = [phrases.key(p) for k, p in own_ideas.cut(text) if k == "action"]
+            chosen = draw(held.links(encoder, tokenizer, text), held, text, votes, seed, mine | set(kept), resting, rated, sorted(must), sorted(kept), order, before)
+            chosen, acts = arrange(chosen, held, order)
+            rows = {i: held.rows[i] for i, *_ in chosen}
+            if len(acts) > 1:
+                rows.update(zip([i for i, *_ in acts], held.chain(encoder, tokenizer, [i for i, *_ in acts])))
+            return held, chosen, must, rows, [held.keys[i] for i, *_ in acts]
 
         why = "" if mine_for(text) or lacking(text) else "nothing in your prompts could be used as an idea"
         if not why:
@@ -397,7 +439,7 @@ def add(run):
         if why:
             run.note(f"Ideas: none added, {why}")
             return None
-        held, chosen, must = got
+        held, chosen, must, states, acts = got
         if text == prompt:
             begun.extend((held.kinds[i], held.names[i]) for i, *_ in chosen if held.kinds[i] in ("look", "style"))
         used.update({held.keys[i]: held.kinds[i] for i, *_ in chosen})
@@ -406,18 +448,21 @@ def add(run):
         run.capture("ideas_v2", idea_votes.record(ideas[:first[0]]))
         if ideas[first[0]:]:
             run.capture("ideas_later_v1", idea_votes.record(ideas[first[0]:], idea_votes.LATER))
+        if text == prompt and len(acts) > 1:
+            run.capture("order_v1", torch.tensor((acts + [0] * ORDERED)[:ORDERED], dtype=torch.long, device="cpu"))
         what = {"scene": "thing", "action": "action", "camera": "camera move", "look": "look", "sound": "sound", "style": "style"}
         run.note(f"Ideas added, {clips} rated clips with ideas so far: " + ", ".join(
-            f"{what[held.kinds[i]]} ({'was missing' if i in must else _strength(link) + ' link'}{', probe' if probe else ''})" for i, link, probe in chosen))
+            f"{what[held.kinds[i]]} ({'was missing' if i in must else _strength(link) + ' link'}{', probe' if probe else ''})" for i, link, probe in chosen)
+                 + (f"; {len(acts)} actions as a sequence" + (", in an order you used or liked" if sum(order.get(x, 0.) for x in own_ideas.pairs(acts)) > 0 else "") if len(acts) > 1 else ""))
         # The words are the user's own, so they stand on a line of their own: the one above can be shared without them.
         run.note("Idea words from your prompts: " + "; ".join(held.names[i] for i, *_ in chosen))
         if "idea_rows" not in values:                                           # where the rating looks for what caused it
             at = values["prompt"].shape[1]
             values["idea_rows"] = []
             for i, *_ in chosen:
-                values["idea_rows"].append((at, at + len(held.rows[i])))
-                at += len(held.rows[i])
-        return torch.cat([held.rows[i] for i, *_ in chosen])
+                values["idea_rows"].append((at, at + len(states[i])))
+                at += len(states[i])
+        return torch.cat([states[i] for i, *_ in chosen])
 
     rows = rows_for(prompt)
     asked = {prompt: rows}

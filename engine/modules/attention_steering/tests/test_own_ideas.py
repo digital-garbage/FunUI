@@ -157,3 +157,19 @@ def test_with_the_enhancer_on_only_its_text_is_read(tmp_path, monkeypatch):
     learning.finish("job", pending, {"captures": {ID: {"focus": learning.pack_array(np.zeros(2, np.float32)), "prompt_text": learning.pack_array(np.frombuffer(text.encode(), np.uint8))}}})
     assert ["scene", "a rusty pier"] in own_ideas.read(taste.Handle("k"))
     assert ["scene", "a paper boat"] in send(False)[0]["learned"][ID]["ideas"]["own"]
+
+
+def test_the_order_of_actions_is_kept_and_cleared(store):
+    prompt = "A woman opens a wooden box, takes out a letter and sits on a chair."
+    for _ in range(5):
+        own_ideas.learn(store, prompt)
+    acts = [phrases.key(p) for k, p in own_ideas.cut(prompt) if k == "action"]
+    assert len(acts) >= 2
+    known = own_ideas.order(store)
+    assert known[acts[0], acts[1]] == own_ideas.OFTEN and (acts[1], acts[0]) not in known
+    run = SimpleNamespace(taste=store, prompt="A dog runs on a beach.", cond=None, note=lambda _: None)
+    order = client.prepare(run)[0]["ideas"]["order"]
+    assert [acts[0], acts[1]] in [x[:2] for x in order]
+    json.dumps(order)
+    taste.clear_kind("key", "attention_steering")
+    assert own_ideas.order(store) == {} == {k: v for k, v in own_ideas.order(store).items()} and own_ideas.read(store) == []

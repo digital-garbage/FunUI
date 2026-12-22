@@ -15,6 +15,8 @@ from . import phrases
 log = logging.getLogger(__name__)
 
 LONGEST = 8                      # words in one piece
+AHEAD = 3                        # how many later actions of a prompt an action is known to come before
+OFTEN = 3                        # prompts after which an order counts no more, so running one prompt again and again proves nothing
 SAID = 48                        # pieces of a clip's own prompt noted beside its rating
 
 QUOTED = re.compile(r"\"[^\"]*\"|“[^”]*”|«[^»]*»|„[^“”]*[“”]")
@@ -289,6 +291,25 @@ def read(taste):
         return []
 
 
+def pairs(keys):
+    """What comes before what in a sequence of actions, for neighbours up to AHEAD apart."""
+    return [(a, b) for i, a in enumerate(keys) for b in keys[i + 1:i + 1 + AHEAD] if a != b]
+
+
+def order(taste):
+    """{(number, number): in how many prompts the first action came before the second}, at most OFTEN."""
+    try:
+        return {(int(a), int(b)): int(n) for a, b, n in json.loads(_file(taste).with_name("attention_steering.order.json").read_text(encoding="utf-8"))}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def _write(path, data):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
 def learn(taste, prompt):
     """Add this prompt's pieces and -> (the pieces of other prompts, this prompt's own)."""
     held, own = read(taste), cut(prompt)
@@ -296,12 +317,15 @@ def learn(taste, prompt):
     others = [[k, p] for k, p in held if p not in mine]
     if own and not taste.frozen:
         path = _file(taste)
-        tmp = path.with_suffix(".tmp")
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.with_name("attention_steering.words.json").unlink(missing_ok=True)          # cut by older rules, some of them half phrases
-            tmp.write_text(json.dumps(others + [list(x) for x in own], ensure_ascii=False), encoding="utf-8")
-            tmp.replace(path)
+            _write(path, others + [list(x) for x in own])
+            found = pairs([phrases.key(p) for k, p in own if k == "action"])
+            if found:
+                known = order(taste)
+                known.update({x: min(OFTEN, known.get(x, 0) + 1) for x in found})
+                _write(path.with_name("attention_steering.order.json"), [[a, b, n] for (a, b), n in known.items()])
         except OSError as exc:                                                 # the run is worth more than its pieces
             log.warning("could not keep the phrases of this prompt: %s", exc)
     return others, own
