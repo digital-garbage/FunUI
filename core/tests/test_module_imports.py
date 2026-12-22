@@ -143,3 +143,29 @@ def test_the_guard_sees_every_way_to_import_another_module_at_load(tmp_path):
     for src in ("from .b import x", "from ..loaders.c import x", "from ..loaders import c"):
         helper.write_text(src + "\n")
         assert _other_module_imports(helper, mods, tmp_path), f"a shared helper may not import a module: {src}"
+
+
+def test_every_file_reads_on_the_oldest_python_the_installer_takes():
+    """Python 3.12 lets an f-string use its own quote sign inside its braces; 3.10 and 3.11 cannot read such a file."""
+    import subprocess
+    import tokenize
+    from pathlib import Path
+    if not hasattr(tokenize, "FSTRING_START"):
+        return                                       # this Python would have refused the file itself
+    root, bad = Path(__file__).resolve().parents[2], []
+    for name in subprocess.run(["git", "ls-files", "*.py"], cwd=root, capture_output=True, text=True).stdout.split("\n"):
+        if not name or not (root / name).is_file():
+            continue
+        open_quotes = []
+        with open(root / name, "rb") as f:
+            for tok in tokenize.tokenize(f.readline):
+                if tok.type in (tokenize.FSTRING_START, tokenize.STRING):
+                    quote = tok.string.lstrip("rRbBfFuU")
+                    quote = quote[:3] if quote[:3] in ('"""', "'''") else quote[:1]
+                    if quote in open_quotes:
+                        bad.append(f"{name}:{tok.start[0]}")
+                    if tok.type == tokenize.FSTRING_START:
+                        open_quotes.append(quote)
+                elif tok.type == tokenize.FSTRING_END:
+                    open_quotes.pop()
+    assert not bad, bad

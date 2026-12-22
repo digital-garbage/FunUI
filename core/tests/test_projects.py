@@ -729,3 +729,11 @@ def test_two_writers_at_once_never_lose_or_break_a_project(store):
     for t in threads:
         t.join()
     assert not errors and not list(projects._path(made.id).parent.glob("*.tmp"))
+
+
+def test_a_project_file_answers_to_its_own_name_whatever_id_is_inside(store):
+    import json
+    made = projects.create("copied")
+    path = projects._path(made.id)
+    path.write_text(json.dumps({**json.loads(path.read_text()), "id": "NOT-AN-ID"}))
+    assert projects.get(made.id).id == made.id

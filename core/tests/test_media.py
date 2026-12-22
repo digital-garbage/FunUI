@@ -541,3 +541,24 @@ def test_a_turned_phone_clip_is_listed_standing(store, monkeypatch):
     assert media._dims(store / "x.mp4", "video") == (180, 320)
     frame.rotation = 0
     assert media._dims(store / "x.mp4", "video") == (320, 180)
+
+
+def test_two_programs_on_one_media_folder_lose_no_entry(store):
+    import subprocess
+    import sys
+    code = ("import sys, pathlib; from core import config, media; config.MEDIA_DIR = pathlib.Path(sys.argv[1]); "
+            "[media.save_upload(f'{sys.argv[2]}{n}.wav', b'x') for n in range(40)]")
+    runs = [subprocess.Popen([sys.executable, "-c", code, str(config.MEDIA_DIR), who]) for who in "ab"]
+    assert [r.wait(60) for r in runs] == [0, 0]
+    assert len(media.listing()) == 80
+
+
+def test_an_upload_the_list_could_not_take_leaves_no_file(store, monkeypatch):
+    media.save_upload("first.wav", b"x")
+
+    def full(_items):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(media, "_save_index", full)
+    with pytest.raises(OSError):
+        media.save_upload("second.wav", b"y")
+    assert len(list(config.MEDIA_DIR.glob("*.wav"))) == 1

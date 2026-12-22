@@ -99,7 +99,12 @@ def _is_dirty(untracked: bool = True) -> bool:
     return bool((proc.stdout or "").strip())
 
 
-def _stash_if_dirty(context: str) -> str | None:
+def _names(*command: str) -> set:
+    """The file names a git command lists, one a line."""
+    return set((_run_git("-c", "core.quotepath=off", *command).stdout or "").splitlines()) - {""}
+
+
+def _stash_if_dirty(context: str, target: str) -> str | None:
     """Auto-stash local changes rather than refuse, for the two actions where
     they are almost always incidental to what was just asked for -- a rollback
     or a branch switch, not "I was in the middle of something on THIS branch"
@@ -108,20 +113,19 @@ def _stash_if_dirty(context: str) -> str | None:
     silent discard the first time someone goes looking for the change and it
     is not where they left it.
 
-    `-u` includes untracked files, matching exactly what `_is_dirty()` itself
-    considers dirty (`git status --porcelain` reports those too) -- stashing
-    only tracked changes would leave the tree just as blocked by the ones
-    `_is_dirty()` is still counting.
+    A new file of the person's own stays where it is: git leaves it alone. Only
+    when `target` holds a file of the same name do the new files go too (`-u`).
     """
-    if not _is_dirty():
+    new = _names("ls-files", "--others", "--exclude-standard") & _names("ls-tree", "-r", "--name-only", target)
+    if not new and not _is_dirty(untracked=False):
         return None
     # Named plainly, including "new files" rather than just "changes": `-u`
     # sweeps up anything untracked too, which reads very differently from an
     # edit to a file already in the repo, and this message is the one place
     # that gets shown -- in the UI, and in `git stash list` for anyone who
     # goes looking on the command line instead.
-    message = f"FunUI: auto-stashed (incl. new files) before {context}"
-    proc = _run_git("stash", "push", "-u", "-m", message)
+    message = f"FunUI: auto-stashed{' (incl. new files)' if new else ''} before {context}"
+    proc = _run_git("stash", "push", *(("-u",) if new else ()), "-m", message)
     if proc.returncode != 0:
         raise GitUpdateError((proc.stderr or proc.stdout or "git stash failed").strip())
     return message
@@ -273,7 +277,7 @@ def rollback() -> dict:
     if own:
         raise GitUpdateError(f"This checkout has {len(own)} local commit(s) that are not on origin; rolling back would drop them. Push or move them first.")
     _ignored_clash(target["commit"])
-    stashed = _stash_if_dirty("rolling back")
+    stashed = _stash_if_dirty("rolling back", target["commit"])
 
     def _do():
         before = _current_commit()
@@ -785,7 +789,7 @@ def checkout(branch: str, *, pull_after: bool = True, install_deps: bool = False
         raise GitUpdateError(f'Branch "{branch}" is not available locally or on origin.')
     if branch != _current_branch():
         _ignored_clash(branch)                              # refused before anything is stashed or moved
-    stashed = _stash_if_dirty(f"switching to {branch}")
+    stashed = _stash_if_dirty(f"switching to {branch}", branch)
 
     def _do():
         before_branch = _current_branch()

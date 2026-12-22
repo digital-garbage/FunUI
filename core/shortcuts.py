@@ -695,7 +695,7 @@ def resolve_variables(text: str, variables) -> str:
             else:
                 result = _expand(var_map[name], stack | {name}, depth + 1)
                 memo[key] = result
-            budget[0] -= len(result)
+            budget[0] -= len(result) + 1                 # an empty text counts too: it is still a step
             return result
 
         return _VARIABLE_TOKEN.sub(_repl, s)

@@ -112,7 +112,7 @@ if [ -d "$DIR/.git" ]; then
   git -C "$DIR" fetch --quiet origin "$BRANCH" || fail "The latest FunUI could not be fetched (no connection, or no branch $BRANCH). The installed copy is unchanged."
   CLASH="$(comm -12 <(git -C "$DIR" ls-files --others --ignored --exclude-standard | sort) <(git -C "$DIR" ls-tree -r --name-only "origin/$BRANCH" | sort))"
   [ -z "$CLASH" ] || fail "Files of your own in $DIR would be overwritten by the update: $(echo "$CLASH" | head -3 | tr '\n' ' '). Move them, then run this again."
-  git -C "$DIR" checkout --quiet "$BRANCH"
+  git -C "$DIR" checkout --quiet "$BRANCH" || fail "$DIR could not be switched to branch $BRANCH (see above). The installed copy is unchanged."
   git -C "$DIR" merge --quiet --ff-only "origin/$BRANCH" || fail "$DIR is on branch $BRANCH but has changes of its own, so it was not updated to the latest version."
 else
   [ -e "$DIR" ] && fail "$DIR exists and is not a FunUI folder. Move it, or set FUNUI_DIR to another place."

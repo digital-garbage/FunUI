@@ -41,32 +41,34 @@ def repo(tmp_path, monkeypatch):
 # --- _stash_if_dirty, directly ---------------------------------------------
 
 def test_a_clean_tree_is_not_stashed(repo):
-    assert update._stash_if_dirty("testing") is None
+    assert update._stash_if_dirty("testing", "HEAD") is None
     assert _git(repo, "stash", "list").stdout.strip() == ""
 
 
 def test_a_dirty_tree_is_stashed_and_the_message_says_so(repo):
     (repo / "a.txt").write_text("changed\n")
-    message = update._stash_if_dirty("testing")
+    message = update._stash_if_dirty("testing", "HEAD")
     assert message and "testing" in message
     assert not update._is_dirty()
     assert message in _git(repo, "stash", "list").stdout
 
 
-def test_an_untracked_file_is_stashed_too(repo):
-    """`_is_dirty()` (git status --porcelain) counts an untracked file as
-    dirty, so the stash that resolves it has to cover the same ground -- one
-    that stashed only tracked changes would leave the tree just as blocked."""
+def test_a_new_file_of_ones_own_stays_unless_the_target_holds_its_name(repo):
     (repo / "new.txt").write_text("scratch\n")
-    assert update._is_dirty()
-    update._stash_if_dirty("testing")
-    assert not update._is_dirty()
+    assert update._stash_if_dirty("testing", "HEAD") is None
+    assert (repo / "new.txt").read_text() == "scratch\n"
+    _git(repo, "checkout", "-q", "-b", "holds-it")
+    _git(repo, "add", "new.txt")
+    _git(repo, "commit", "-q", "-m", "theirs")
+    _git(repo, "checkout", "-q", "-")
+    (repo / "new.txt").write_text("mine\n")
+    assert "new files" in update._stash_if_dirty("testing", "holds-it")
     assert not (repo / "new.txt").exists()
 
 
 def test_the_stash_is_real_and_recoverable(repo):
     (repo / "a.txt").write_text("changed\n")
-    update._stash_if_dirty("testing")
+    update._stash_if_dirty("testing", "HEAD")
     popped = _git(repo, "stash", "pop")
     assert popped.returncode == 0, popped.stderr
     assert (repo / "a.txt").read_text() == "changed\n"

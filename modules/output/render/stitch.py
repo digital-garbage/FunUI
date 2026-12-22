@@ -413,7 +413,7 @@ def concat(clips: list[dict]) -> dict:
         for i, c in enumerate(clips):
             out = files.temp_file(f"funui_seg_{stamp}_{i}.mp4")
             src = files.clip_path(c)
-            files.trim(src, out, c.get("in"), c.get("dur"))
+            files.trim(src, out, c.get("in"), c.get("dur"), volume=_f(c.get("volume"), 1.0))
             parts.append(out)
             got, want = files.duration(out), _f(c.get("dur"))
             if got is not None and (got <= 0 or (want > 0 and got < want - max(0.5, 0.1 * want))):

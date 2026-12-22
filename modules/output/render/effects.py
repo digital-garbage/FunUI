@@ -107,8 +107,9 @@ def reverse_refusal(dur_sec: Any, fps: Any, size: tuple[int, int] | None = None)
     if frames <= limit:
         return None
     secs = limit / float(fps or 24)
+    at = f" at {size[0]}x{size[1]}" if size else ""
     return (f"Reverse needs every frame in memory at once, and this clip is {frames} frames "
-            f"(limit {limit}{f" at {size[0]}x{size[1]}" if size else ""}, about {secs:.0f}s at {float(fps or 24):g} fps). "
+            f"(limit {limit}{at}, about {secs:.0f}s at {float(fps or 24):g} fps). "
             f"Split the clip and reverse the parts.")
 
 

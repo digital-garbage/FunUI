@@ -64,7 +64,7 @@ def still_clip(path: str, seconds: float) -> str:
         part = f"{out}.{os.getpid()}.{threading.get_ident()}.part.mp4"       # written aside, under a name of its own: a failed or a second encode is never served
         try:
             run([ffmpeg(), "-y", "-loop", "1", "-framerate", str(STILL_FPS), "-i", path, "-t", f"{seconds:.2f}",
-                 "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-crf", REENCODE_CRF, "-pix_fmt", "yuv420p",
+                 "-vf", "format=gbrap,premultiply=inplace=1,scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-crf", REENCODE_CRF, "-pix_fmt", "yuv420p",
                  "-movflags", "+faststart", part], timeout=120 + 4 * seconds)
             os.replace(part, out)
         finally:
@@ -174,7 +174,7 @@ def remux_faststart(src: str, out: str) -> None:
     run([ffmpeg(), "-y", "-i", src, "-c", "copy", "-movflags", "+faststart", out])
 
 
-def trim(src: str, out: str, start=None, dur=None, *, fast=False, reverse=False, fps=None) -> None:
+def trim(src: str, out: str, start=None, dur=None, *, fast=False, reverse=False, fps=None, volume=1.0) -> None:
     """Cut [start, start+dur) out of `src` into a seekable h264/aac mp4.
 
     `fast` is for previews, where the latency of a scrub across a clip boundary matters
@@ -187,6 +187,8 @@ def trim(src: str, out: str, start=None, dur=None, *, fast=False, reverse=False,
     cmd += ["-i", src]
     even = "crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0"         # yuv420p cannot be encoded at an odd size
     cmd += ["-vf", f"{even},format=yuv420p,reverse", "-af", "areverse"] if reverse else ["-vf", even]     # after the trim: only the clip is buffered
+    if volume != 1.0 and not reverse:
+        cmd += ["-af", f"volume={max(0.0, float(volume)):g}"]
     if fps:
         cmd += ["-r", str(fps)]                          # parts to be joined must share one rate
     # A re-encode of a generation: libx264's own default (crf 23) would stack a second lossy pass on the first.

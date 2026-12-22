@@ -378,3 +378,12 @@ def test_a_damaged_shortcut_library_is_copied_aside_before_a_save_replaces_it(tm
     path.write_text('{"not": "a list"}', encoding="utf-8")
     assert shortcuts.listing() == []
     assert (tmp_path / "shortcuts.json.bad").read_text(encoding="utf-8") == '{"not": "a list"}'
+
+
+def test_branching_variables_that_come_out_empty_end_quickly():
+    import time
+    from core import shortcuts
+    names = [{"name": f"v{i}", "value": f"$v{i + 1}$v{i + 2}"} for i in range(60)]
+    began = time.monotonic()
+    shortcuts.resolve_variables("$v0", names + [{"name": "v60", "value": ""}, {"name": "v61", "value": ""}])
+    assert time.monotonic() - began < 5

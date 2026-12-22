@@ -635,6 +635,7 @@ def get(project_id: str) -> Project | None:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
         project = Project.from_dict(raw)
+        project.id = project_id                  # the file's name says who it is: a copied or edited file may hold another id
         fields = raw if isinstance(raw, dict) else {}
         lost = [k for k, v in fields.items() if _not_kept(v, getattr(project, k, v))]
         scenes = fields.get("scenes")

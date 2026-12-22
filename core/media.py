@@ -28,7 +28,35 @@ from . import config
 #: itself enforces, and the first `asyncio.to_thread` wrapped around a big
 #: upload (core/routes.py already does this for other slow I/O) turns two
 #: concurrent writers into a lost update or a crash on the shared tmp file.
-_LOCK = threading.RLock()                 # re-entered by the list made again from the files
+
+
+class _IndexLock:
+    """One change of the media list at a time: among this program's threads, and among FunUI programs open on the same folder.
+    Re-entered by the list made again from the files."""
+
+    def __init__(self):
+        self.threads, self.depth, self.file = threading.RLock(), 0, None
+
+    def __enter__(self):
+        self.threads.acquire()
+        self.depth += 1
+        if self.depth == 1:
+            try:
+                import fcntl
+                self.file = open(_dir() / ".index.lock", "a")
+                fcntl.flock(self.file, fcntl.LOCK_EX)
+            except (ImportError, OSError):          # Windows, or a folder without locks: this program's own threads still wait for each other
+                pass
+
+    def __exit__(self, *_exc):
+        self.depth -= 1
+        if self.depth == 0 and self.file is not None:
+            self.file.close()                       # closing lets go of it
+            self.file = None
+        self.threads.release()
+
+
+_LOCK = _IndexLock()
 
 _ID = re.compile(r"\A[0-9a-f]{12}\Z")
 
@@ -267,7 +295,12 @@ def save_upload(orig_name: str, data: bytes, limit=..., mid: str | None = None) 
         items = _load_index()
         items = [it for it in items if it.get("id") != entry["id"]]          # a list made again from the files may already hold this file
         items.append(entry)
-        _save_index(items)
+        try:
+            _save_index(items)
+        except OSError:                          # the list could not take it: no file stays behind that nothing shows
+            if not any(it.get("id") == mid for it in _load_index()):
+                (config.MEDIA_DIR / filename).unlink(missing_ok=True)
+            raise
     return entry
 
 

@@ -535,3 +535,29 @@ def test_a_font_this_computer_lacks_is_named(tmp_path, monkeypatch):
     assert ov["font_gone"] == "impact"
     overlays.text_png(plain := {"text": "x", "font_family": "arial"}, str(tmp_path / "t.png"))
     assert not plain["font_gone"]
+
+
+def loudest(path):
+    import re
+    said = subprocess.run(["ffmpeg", "-i", str(path), "-af", "volumedetect", "-vn", "-f", "null", "-"], capture_output=True, text=True).stderr
+    return float(re.search(r"max_volume: (-?[\d.]+|-inf) dB", said).group(1))
+
+
+@needs_ffmpeg
+def test_an_exported_clip_has_the_volume_it_has_on_the_timeline(comfy):
+    make_clip(comfy.output / "a.mp4", 1.0)
+    level = lambda **kw: loudest(comfy.temp / stitch.concat([{"filename": "a.mp4", "in": 0, "dur": 1.0, **kw}])["media"]["filename"])  # noqa: E731
+    full = level()
+    assert level(volume=0) < -80 and level(volume=0.5) == pytest.approx(full - 6, abs=1)
+
+
+@needs_ffmpeg
+def test_a_see_through_picture_as_a_clip_shows_black_where_it_is_see_through(comfy):
+    Image = pytest.importorskip("PIL.Image")
+    im = Image.new("RGBA", (64, 64), (0, 255, 0, 0))
+    im.paste((255, 0, 0, 255), (32, 0, 64, 64))
+    im.save(comfy.output / "p.png")
+    out = comfy.temp / "f.png"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", files.still_clip(str(comfy.output / "p.png"), 0.5), "-frames:v", "1", str(out)], check=True)
+    seen = Image.open(out).convert("RGB")
+    assert max(seen.getpixel((8, 32))) < 12 and seen.getpixel((56, 32))[0] > 230 and seen.getpixel((56, 32))[1] < 25
