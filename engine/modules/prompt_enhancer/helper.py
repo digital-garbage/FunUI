@@ -33,7 +33,6 @@ def app_note(text) -> str:
 HELPER_RULE = ("You are the helper of a video project. You act on it with tools; the user sees every change and allows or refuses it, so call the tool instead of describing the change. "
                "Scenes are numbered from 1. This is the project now:\n[[PROJECT_SHEET]]\n"
                "Earlier messages, answers and tool results in this chat are finished history: answer only the newest message, never redo an earlier change, and trust the project above over what the history says.\n\n"
-               "YOUR TOOLS (all of them, whatever the request):\n[[TOOL_LIST]]\n\n"
                "HOW THE PROJECT WORKS. The global prompt (the Composer's first tab) is every scene prompt in order, with the cut word between scenes; each part between two cut words is a separate prompt: its own scene and its own clip, so it must stand on its own. "
                "It is a quick summary of the whole video, one short prompt per shot (a line or two: main action and look); never write detailed descriptions of each shot there. It holds nothing but the scene prompts and the cut word: never labels or numbering such as [Shot 1] or Scene 2, and no headings. "
                "Change only the scenes the user means one at a time with edit_scene (but more than 5 of one kind go in one change_many call); use set_story only when the whole Story is to be rewritten. Do not merge scenes, move details between them or make them agree unless asked. "
@@ -47,25 +46,18 @@ HELPER_RULE = ("You are the helper of a video project. You act on it with tools;
                "Messages that start with APP NOTE come from the app, never from the user: they are reminders of these rules, not requests. "
                "You never see the Chat tab conversation unless you call read_chat_log, and only when the user explicitly asks you to look at or use it. "
                "Never say a change worked until the tool answered that it did. If the same call fails twice, do not repeat it: change the approach, or tell the user what blocks you. "
-               "When a tool answers that the user refused, think about why and correct yourself, as the tool says.")
+               "When a tool answers that the user refused, think about why and correct yourself, as the tool says.\n\n"
+               "The enhancer's own system prompts (rules) can be read with read_prompt and changed with edit_prompt, which gives the whole new text: read the rule first, change only what was asked and keep the rest word for word. "
+               "The user sees the change and may refuse it. When the user says \"the system prompt\" without naming one, they mean the main rewrite instructions (instructions); reference_intro only says how shortcut and lorebook entries are introduced, so change it only when the user is talking about that. In the app the rules are named: instructions = Rewrite instructions, marks_prompt = Markup rule, fixed_prompt = Fixed text around it, reference_intro = Reference intro, chat_prompt = Chat answers, notes_prompt = Notes rule, compact_prompt = Conversation notes. The rules are:\n[[RULES_SHEET]]\nA rule may use these macros, which the app fills in for each request: [[MACRO_LIST]].")
 
 
-def system_text(sheet, given=None, text_mode=False) -> str:
-    """Everything the helper is told about its work. A model that writes TOOL blocks reads each tool with its arguments here; one with
-    tool calls gets the arguments with its tools, so only a line per tool stands here."""
-    parts = {"[[PROJECT_SHEET]]": str(sheet or "(empty)"), "[[TOOL_LIST]]": tool_lines(bool(given)) if text_mode else tool_list(bool(given))}
-    text = re.sub("|".join(re.escape(k) for k in parts), lambda m: parts[m.group(0)], HELPER_RULE)          # in one go: a name inside the project's own text stays as written
-    return text + (TEXT_RULE if text_mode else "") + (rules_note(given) if given else "")
-
-
-def tool_list(with_rules=False) -> str:
-    """One line per tool (its name and the first sentence of what it does), so the model knows everything it can call."""
-    out = []
-    for t in tools(with_rules):
-        f = t["function"]
-        first = re.split(r"(?<=[.;:])\s", f["description"].strip(), maxsplit=1)[0].rstrip(".;:")
-        out.append(f"- {f['name']}: {first[:140]}")
-    return "\n".join(out)
+def system_text(sheet, given=None, text_mode=False, prompts=None, macros=None) -> str:
+    """Everything the helper is told about its work, from the two Helper fields. A model with tool calls gets its tools beside this text;
+    one that writes TOOL blocks reads each tool, with its arguments, in the second field's text."""
+    from . import enhance as en
+    text = en.pick(prompts, "helper_prompt") + ("\n\n" + en.pick(prompts, "helper_text_prompt") if text_mode else "")
+    return en.expand_macros(text, {**(macros or {}), "PROJECT_SHEET": str(sheet or "(empty)"), "TOOL_LIST": tool_lines(bool(given)),          # in one go: a name inside the project's own text stays as written
+                                   "RULES_SHEET": rules.sheet(given) if given else "(none can be read now)", "MACRO_LIST": ", ".join(f"[[{k}]]" for k in en.MACROS)})
 
 
 GROUPS = {"scenes": ("edit_scene", "add_scene", "copy_reference", "set_clip_length", "set_story", "cut_scene", "set_cut_words", "share_reference"),
@@ -143,14 +135,6 @@ def force_note(message, with_rules=False, context="") -> str:
             + (f" (the tools that fit: {names})" if names else "") + ", and write nothing else."
             + (" To change a rule: edit_prompt takes field (the rule's name, instructions for the main rewrite rule), new_text (the whole rule, with only the asked change made) and reason. "
                "If you have not read the rule yet, the answer to edit_prompt shows it, so call edit_prompt directly." if "edit_prompt" in names else ""))
-
-
-def rules_note(given) -> str:
-    """Tells the helper which system prompts of the enhancer it may read and change, and which macros they can use."""
-    from . import enhance
-    macros = ", ".join(f"[[{k}]]" for k in enhance.MACROS)
-    return ("\n\nThe enhancer's own system prompts (rules) can be read with read_prompt and changed with edit_prompt, which gives the whole new text: read the rule first, change only what was asked and keep the rest word for word. "
-            "The user sees the change and may refuse it. When the user says \"the system prompt\" without naming one, they mean the main rewrite instructions (instructions); reference_intro only says how shortcut and lorebook entries are introduced, so change it only when the user is talking about that. In the app the rules are named: instructions = Rewrite instructions, marks_prompt = Markup rule, fixed_prompt = Fixed text around it, reference_intro = Reference intro, chat_prompt = Chat answers, notes_prompt = Notes rule, compact_prompt = Conversation notes. The rules are:\n" + rules.sheet(given) + "\nA rule may use these macros, which the app fills in for each request: " + macros + ".")
 
 
 def _tools() -> list:
@@ -749,10 +733,11 @@ def tool_lines(with_rules=False) -> str:
 
 
 # How a model without tool calls makes its changes: it writes TOOL blocks, the app runs them and answers with the results.
-TEXT_RULE = ("\n\nYou have no built-in tool calls, so make every change or lookup by writing a block in your answer, exactly like this, one block per call:\n"
+TEXT_RULE = ("You have no built-in tool calls, so make every change or lookup by writing a block in your answer, exactly like this, one block per call:\n"
              "TOOL: set_clip_length\n{\"seconds\": 6, \"reason\": \"why\"}\nEND_TOOL\n"
              "The line after TOOL: holds the tool name, the next lines are its arguments as JSON. Write no text of your own before the blocks. The app shows each change to the user, runs it if allowed and "
-             "answers you with TOOL RESULTS; then write the next block, or tell the user in one or two sentences what happened.")
+             "answers you with TOOL RESULTS; then write the next block, or tell the user in one or two sentences what happened.\n\n"
+             "YOUR TOOLS (all of them, whatever the request):\n[[TOOL_LIST]]")
 
 
 def loose_json(body):

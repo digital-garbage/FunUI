@@ -80,7 +80,7 @@ const actionsLine = (app) => {
 export function sheetOf(project) {
   if (!project) return "";
   const fps = Number(project.frame_rate) || 25, units = (project.scenes || []).map(genUnitId), lines = (project.scenes || []).map((s, i) => `Scene ${i + 1} (${(effFrames(s, project) / effFps(s, project)).toFixed(2)} s${s.excluded ? ", left out" : ""}${refsOf(ownerOf(project, s), project.fixed_references)}${typeof s.anchor === "string" ? `, own prefix: ${s.anchor.trim() || "(none)"}` : ""}${units.filter((u) => u === units[i]).length > 1 ? `, one clip with scenes ${units.map((u, j) => (u === units[i] ? j + 1 : 0)).filter(Boolean).join(" and ")}` : ""}): ${(s.text || "").trim() || "(empty)"}`);
-  const vars = (project.variables || []).map((v) => `$${v.name} = ${String(v.value).slice(0, 200)}`);
+  const vars = (project.variables || []).map((v) => `$${v.name} = ${v.value}`);
   return [`Anchor (also called prefix, put in front of every scene prompt): ${(project.anchor || "").trim() || "(empty)"}`, `Postfix (${project.postfix_enabled === false ? "switched off" : "on"}): ${(project.postfix || "").trim() || "(empty)"}`, `Negative prompt: ${(project.negative || "").trim() || "(empty)"}`,
     `Variables: ${vars.length ? "" : "(none)"}`, ...vars, `Default clip length: ${((project.num_frames_per_scene || 97) / fps).toFixed(2)} seconds at ${fps} fps.`, ...lines].join("\n");
 }
@@ -271,7 +271,7 @@ export function askAction(ev, signal) {
   });
 }
 
-const PICK = ["temperature", "top_p", "top_k", "min_p", "repetition_penalty", "context_tokens", "thinking", "thinking_helper", "greedy", "seed", "precision", "prefix_cache", "lookup_tokens", "compile_decode", "compact", "thinking_budget"];
+const PICK = ["temperature", "top_p", "top_k", "min_p", "repetition_penalty", "context_tokens", "thinking", "thinking_helper", "greedy", "seed", "precision", "prefix_cache", "lookup_tokens", "compile_decode", "compact", "thinking_budget", "notes_prompt", "helper_prompt", "helper_text_prompt", "helper_compact_prompt"];
 
 /** The Helper window: a message box in the middle of the screen. The model's own settings are the Enhance tab's. -> the window. */
 export function openHelper(app, origin) {

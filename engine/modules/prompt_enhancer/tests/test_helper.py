@@ -1,6 +1,6 @@
 import threading
 
-from engine.modules.prompt_enhancer import helper, rules
+from engine.modules.prompt_enhancer import enhance, helper, rules
 
 
 def run(call, scenes=2, answer=None):
@@ -136,11 +136,12 @@ def test_the_helper_is_given_each_thing_once_and_never_the_chat_conversation(mon
         text = asked[-1]
         assert [text.count(x) for x in ("no rain", "PAPERBOAT", "How many scenes are there?")] == [1, 1, 1]
         assert "dogs" not in text and "warmer" not in text and "HIDDENRULE" not in text
+        assert enhance.CHAT_REPLY_SYSTEM not in text and text.count(enhance.NOTES_RULE) == 1          # the Chat tab's instructions are not the Helper's
         # the names of the macros, not what they stand for; and the project's own text as it is
         assert "[[CONVERSATION]]" in text and "nothing yet" not in text and "[[NOTES]] and [[TOOL_LIST]]" in text
         for tool in helper.tools(True):
             name, does = tool["function"]["name"], tool["function"]["description"]
-            assert text.count(f"\n- {name}") == 1, name                 # each tool stands in one list
+            assert text.count(f"\n- {name}(") == (0 if tools else 1), name       # a model with tool calls gets them beside the text, not in it
             assert text.count(does) == (0 if tools else 1) or len(does) < 60, name
         nodes.CONVOS.pop("h:once", None)
     nodes.CONVOS.clear()
@@ -345,7 +346,8 @@ def test_the_helper_reads_and_changes_the_enhancers_system_prompts_through_the_s
     assert a({"name": "read_prompt", "args": {"field": "chat_prompt"}}) == "Answer briefly."
     out = a({"name": "edit_prompt", "args": {"field": "chat_prompt", "new_text": "Answer briefly for a [[ASPECT_RATIO]] clip.", "reason": "asked"}})
     assert out.startswith("Allowed") and heard[0]["kind"] == "edit_request" and heard[0]["field"] == "chat_prompt"
-    assert "[[ASPECT_RATIO]]" in helper.rules_note({"chat_prompt": "x"}) and "main rewrite instructions" in helper.rules_note({"chat_prompt": "x"})
+    told = helper.system_text("", {"chat_prompt": "x"})
+    assert "[[ASPECT_RATIO]]" in told and "main rewrite instructions" in told and "- chat_prompt:" in told and "- notes_prompt:" not in told
     assert helper.Actions(2, on_event)({"name": "edit_prompt", "args": {}}).startswith("Error")
 
 

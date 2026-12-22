@@ -1,6 +1,7 @@
 """The request holds what the fields hold, each thing once, plus the app's own fixed texts, and nothing else."""
 import itertools
 import json
+from collections import deque
 
 import pytest
 
@@ -58,12 +59,12 @@ def left_over(text, *expected):
 @pytest.mark.parametrize("names,files", [("Harbour\nForest", ""), ("", "a.json"), ("Harbour\nForest", "a.json"), ("Harbour\nharbour\nForest", "a.json\ncopy of a.json\na.json")])
 @pytest.mark.parametrize("labels", [True, False])
 def test_every_entry_goes_out_once_however_often_it_is_picked(names, files, labels):
-    text = ask(Clip(), shortcuts=names, lorebooks=files, name_entries=labels)
-    assert left_over(text, "MYRULES", "PAPERBOAT", "MYINTRO", "WOODENPIER", "TALLPINES", "BIRCHES", *(["Harbour", "Forest"] if labels else [])) == []
+    text = ask(Clip(), text="PAPERBOAT HARB FOR", shortcuts=names, lorebooks=files, name_entries=labels)
+    assert left_over(text, "MYRULES", "PAPERBOAT HARB FOR", "MYINTRO", "WOODENPIER", "TALLPINES", "BIRCHES", *(["Harbour", "Forest"] if labels else [])) == []
 
 
 def test_lore_entries_with_the_same_text_go_out_once_without_their_names():
-    assert left_over(ask(Clip(), lorebooks="book.json", name_entries=False), "MYRULES", "PAPERBOAT", "MYINTRO", "GREENEYES") == []
+    assert left_over(ask(Clip(), text="PAPERBOAT mira", lorebooks="book.json", name_entries=False), "MYRULES", "PAPERBOAT mira", "MYINTRO", "GREENEYES") == []
 
 
 def test_every_mix_of_fields_sends_exactly_those_fields_once():
@@ -72,7 +73,7 @@ def test_every_mix_of_fields_sends_exactly_those_fields_once():
         kw = {"shortcuts": "Harbour", "lorebooks": "a.json"} if picks else {}
         kw.update({"notes": "NORAIN"} if notes else {}, **({"chat": comment} if said else {}), **({"pass_rating": True, "rating_line": "RATEDGOOD"} if rating else {"rating_line": "RATEDGOOD"}))
         kw.update({"scope": "own", "head": "PREFIX", "tail": "POSTFIX", "text": "PREFIX PAPERBOAT POSTFIX"} if own else {})
-        want = ["MYRULES", "PAPERBOAT", *(["MYINTRO", "Harbour", "WOODENPIER", "Forest", "TALLPINES", "BIRCHES"] if picks else []), *(["NORAIN"] if notes else []),
+        want = ["MYRULES", "PAPERBOAT", *(["MYINTRO", "Harbour", "WOODENPIER"] if picks else []), *(["NORAIN"] if notes else []),
                 *(["WARMER"] if said else []), *(["RATEDGOOD"] if rating else []), *(["MYFIXED", "PREFIX", "POSTFIX"] if own else [])]
         assert left_over(ask(Clip(), **kw), *want, *(["MYREVISION"] if said else [])) == [], (picks, notes, said, rating, own)
         # in a conversation: the first request, and one after an answer
@@ -86,20 +87,57 @@ def test_every_mix_of_fields_sends_exactly_those_fields_once():
             assert left_over(text, *want, *more) == [], (picks, notes, said, rating, own, later, picture)
             if rating and later:
                 assert "ANSWER1 sails on calm water\nRATEDGOOD" in text
-            elif rating and picks:
-                assert text.index("RATEDGOOD") < text.index("PAPERBOAT") < text.index("WOODENPIER")
+            for ahead in [x for x, there in (("RATEDGOOD", rating), ("WARMER", said)) if there]:
+                assert text.index(ahead) < text.index("PAPERBOAT") and (not picks or text.index("PAPERBOAT") < text.index("WOODENPIER"))
 
 
 @pytest.mark.parametrize("picture", [False, True])
-def test_a_rating_whose_answer_is_too_far_back_still_goes_out_once(picture):
+@pytest.mark.parametrize("compact", [False, True])
+def test_a_long_conversation_goes_out_whole(picture, compact):
+    long = [f"BEGIN{i} " + "water " * 700 + f"END{i}" for i in range(30)]
+    nodes.CONVOS["c"] = {"summary": "", "seen": set(), "turns": deque({"request": "OLDPROMPT", "reply": x, "scene": f"s{i}", "feedback": [f"SAID{i} " + "more " * 400 + f"DONE{i}"]} for i, x in enumerate(long))}
     clip = Clip()
-    ask(clip, to_chat=True, conversation="c", scene="old", compact=False)
-    for i in range(en.CONVO_TURNS):
-        ask(clip, to_chat=True, conversation="c", scene=f"s{i}", compact=False)
-    text = ask(clip, to_chat=True, conversation="c", scene="old", compact=False, pass_rating=True, rating_line="RATEDGOOD", rating_scene="old",
-               shortcuts="Harbour", image=object() if picture else None)
-    assert text.count("RATEDGOOD") == 1 and text.index("RATEDGOOD") < text.index("PAPERBOAT") < text.index("WOODENPIER")
-    assert "ANSWER1 " not in text
+    text = ask(clip, to_chat=True, conversation="c", scene="s0", compact=compact, context_tokens=1000000, pass_rating=True, rating_line="RATEDGOOD", rating_scene="s0", image=object() if picture else None)
+    assert all(text.count(x) == 1 for x in long) and all(text.count(f"SAID{i} ") == text.count(f"DONE{i}\n") == 1 for i in range(30))
+    assert text.count("END0\nRATEDGOOD") == text.count("RATEDGOOD") == 1 and "OLDPROMPT" not in text
+
+
+def test_notes_and_macros_are_never_cut():
+    notes = [f"NOTE{i} " + "x" * 300 for i in range(20)]
+    nodes.CONVOS["c"] = {"summary": "", "seen": set(), "turns": deque([{"request": "a", "reply": "FIRST " + "y" * 4000 + " LAST"}])}
+    text = ask(Clip(), to_chat=True, conversation="c", notes="\n".join(notes), instructions="MYRULES [[PREVIOUS_MODEL_OUTPUT]] MYEND")
+    assert all(text.count(x) == 1 for x in notes) and "MYRULES FIRST " + "y" * 4000 + " LAST MYEND" in text
+
+
+def test_the_answer_to_a_briefing_question_stands_right_after_the_prompt(monkeypatch):
+    seen = []
+    monkeypatch.setattr(nodes, "_briefed", lambda clip, text, *a, **kw: seen.append(kw["prompts"]["briefing_prompt"]) or "ATDUSK")
+    text = ask(Clip(), briefing=True, briefing_prompt="MYBRIEFING", shortcuts="Harbour")
+    assert seen == ["MYBRIEFING"] and "PAPERBOAT\n\nATDUSK\n\nMYINTRO" in text
+
+
+def test_markup_is_plain_text_when_nothing_in_the_run_reads_it():
+    text = ask(Clip(), text="PAPERBOAT (red:1.2) [a|b]", markup=False, marks_prompt="MYMARKS")
+    assert "PAPERBOAT (red:1.2) [a|b]" in text and "MYMARKS" not in text and "{M1}" not in text
+
+
+def test_every_picture_of_the_scene_is_shown_and_a_clip_among_them_is_left_out(tmp_path):
+    from types import SimpleNamespace
+
+    from PIL import Image
+
+    from engine.modules.prompt_enhancer import server
+    media = {}
+    for n in range(1, 10):
+        (tmp_path / str(n)).write_bytes(b"\0\0\0\x18ftypmp42 a clip") if n == 3 else Image.new("RGB", (8 + n, 8)).save(tmp_path / str(n), "PNG")
+        media[f"reference_{n}"] = [{"sha256": str(n)}]
+    run = SimpleNamespace(values={"media": media}, ctx=SimpleNamespace(assets=SimpleNamespace(path=lambda sha: tmp_path / sha), stations=None))
+    assert [p.shape[2] for p in server._pictures(run)] == [9, 10, 12, 13, 14, 15, 16, 17]
+    run.values["media"] = {"reference_1": [{"sha256": "3"}]}
+    assert server._pictures(run) is None
+    assert not server._reads_markup(run)
+    run.ctx.stations = SimpleNamespace(steps=[("prepare", "prompt_markup", None, {})])
+    assert server._reads_markup(run)
 
 
 def test_a_rating_whose_answer_was_summarised_still_goes_out_once(monkeypatch):
@@ -112,8 +150,8 @@ def test_a_rating_whose_answer_was_summarised_still_goes_out_once(monkeypatch):
 
 def test_the_same_rating_words_on_an_older_answer_do_not_hide_a_new_rating():
     turns = [{"request": "a", "reply": "A1", "scene": "a"}, {"request": "b", "reply": "B1", "scene": "b", "rating": "RATEDGOOD", "rated_scene": "a"}]
-    assert en.rating_shown(turns, 8, "b") and not en.rating_shown(turns, 8, "gone")
-    assert not en.rating_shown([], 8, "a")
+    assert en.rating_shown(turns, "b") and not en.rating_shown(turns, "gone")
+    assert not en.rating_shown([], "a")
 
 
 def test_a_macro_is_filled_in_every_prompt_field_and_nowhere_else(monkeypatch):

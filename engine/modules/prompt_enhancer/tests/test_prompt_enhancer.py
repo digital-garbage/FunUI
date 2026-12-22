@@ -95,16 +95,18 @@ def test_an_echoed_conversation_is_cut():
 
 # --- reference --------------------------------------------------------------
 
-def test_reference_uses_what_the_prompt_mentions_else_the_whole_group():
+def test_shortcuts_picked_by_name_are_all_sent_and_a_file_gives_what_the_prompt_mentions():
     e = en()
     shortcuts.save({"name": "Rain city", "triggers": ["rc"], "replacements": ["heavy neon rain on asphalt"]})
     shortcuts.save({"name": "Fox", "triggers": ["fx"], "replacements": ["a red fox"]})
     groups = e.sources(["Rain city", "Fox", "Missing"], [], say=lambda m: None)
     assert len(groups) == 1 and len(groups[0]) == 2
-    only_rain = e.reference("a walk in the neon street", groups)
+    for prompt in ("a walk in the neon street", "nothing related"):
+        assert "[Shortcut] Rain city" in e.reference(prompt, groups) and "[Shortcut] Fox" in e.reference(prompt, groups)
+    files = e.sources([], ["book"], loaded={"book": [s.to_dict() for s in shortcuts.listing()]})
+    only_rain = e.reference("a walk in the neon street", files)
     assert "[Shortcut] Rain city" in only_rain and "[Shortcut] Fox" not in only_rain      # a word from its content
-    both = e.reference("nothing related", groups)
-    assert "Rain city" in both and "Fox" in both                                         # none mentioned: all
+    assert e.reference("nothing related", files) == ""
     assert e.reference("x", []) == ""
 
 
@@ -225,7 +227,7 @@ def test_in_a_conversation_every_comment_goes_in_once_and_stays_in_the_history(n
     assert "Feedback on your earlier rewrite, apply it:\n- warmer" in second and "USER FEEDBACK" not in second
     third = run("bat", [{"id": "a", "comment": "warmer", "original": "something else"}, {"id": "b", "comment": "slower"}])
     assert third.count("- warmer") == 0 and "USER: User commented: warmer\nMODEL: A fox runs." in third      # kept with the answer it was about, not repeated
-    assert third.rstrip().endswith("- slower") and "User: fox" not in third and "User: owl" not in third      # never the person's prompts
+    assert third.rstrip().endswith("- slower\n\nPROMPT TO REWRITE:\nbat") and "User: fox" not in third and "User: owl" not in third      # never the person's prompts
 
 
 def test_a_conversation_near_the_context_window_is_summarised_and_the_summary_replaces_the_turns(node):
@@ -588,7 +590,8 @@ def test_every_run_gets_a_chat_id_that_only_rises(node):
 
 def test_every_system_prompt_can_be_replaced_and_empty_means_the_built_in_one(node, monkeypatch):
     node.CONVOS.clear()
-    assert set(en().PROMPT_FIELDS) == {"chat_prompt", "notes_prompt", "compact_prompt", "revision_prompt", "conversation_prompt", "turns_prompt", "marks_prompt", "fixed_prompt", "edit_prompt", "refine_prompt"}
+    assert set(en().PROMPT_FIELDS) == {"chat_prompt", "notes_prompt", "compact_prompt", "revision_prompt", "conversation_prompt", "turns_prompt", "marks_prompt", "fixed_prompt", "edit_prompt", "refine_prompt",
+                                       "request_prompt", "briefing_prompt", "edit_text_prompt", "helper_prompt", "helper_text_prompt", "helper_compact_prompt"}
     assert all(en().defaults()[k].strip() for k in en().PROMPT_FIELDS) and en().pick({"chat_prompt": "  "}, "chat_prompt") == en().CHAT_REPLY_SYSTEM
     run = lambda clip, text, **kw: _exec(clip, text, enabled=True, seed=3, to_chat=True, conversation="s:0", **kw)
     # conversation rules, as text beside a picture and as turns; the markup rule
@@ -830,7 +833,8 @@ def test_the_request_is_labelled_when_reference_notes_or_fixed_text_surround_it(
     assert "PROMPT TO REWRITE" not in plain
     with_ref = sent(reference_text="\n\nDictionary: entry")
     assert "USER:\nPROMPT TO REWRITE:\na fox in snow" in with_ref and "The text under PROMPT TO REWRITE is the request" in with_ref
-    assert "USER:\nPROMPT TO REWRITE:\na fox in snow" in sent(note="Rating: 4")
+    assert "USER:\nRating: 4\n\nWarmer\n\nPROMPT TO REWRITE:\na fox in snow\n\nAt dusk\n\nDictionary" in sent(rating="Rating: 4", feedback="Warmer", answer="At dusk", reference_text="\n\nDictionary: entry")
+    assert "MYREQUEST" in sent(rating="Rating: 4", prompts={"request_prompt": "MYREQUEST"})
     assert "USER:\nPROMPT TO REWRITE:\na fox in snow" in sent(macros={"PROMPT_PREFIX": "Cinematic.", "PROMPT_POSTFIX": "(none)"})
     assert "PROMPT TO REWRITE" not in sent(macros={"PROMPT_PREFIX": "(none)", "PROMPT_POSTFIX": "(none)"})
 
@@ -1004,11 +1008,11 @@ def test_a_rating_without_a_scene_still_follows_the_answer_before_it():
     assert [r for _, r in en.shown_turns(turns, pending="P")] == ["A1\nR", "B1\nP"]
 
 
-def test_an_answer_over_the_limit_says_it_was_cut_and_keeps_its_rating():
+def test_a_long_answer_goes_whole_with_its_rating_after_it():
     from engine.modules.prompt_enhancer import enhance as en
     turns = [{"request": "a", "reply": "x" * 3000, "scene": "a"}, {"request": "b", "reply": "y", "scene": "b", "rating": "R", "rated_scene": "a"}]
     (_, answer) = en.shown_turns(turns)[0]
-    assert answer.endswith("[...]\nR")
+    assert answer == "x" * 3000 + "\nR"
 
 
 def test_an_unrated_turn_in_between_does_not_hide_a_later_rating():

@@ -12,6 +12,7 @@ import threading
 
 FIELDS = {
     "instructions": "What you do with each prompt you are given to rewrite.",
+    "request_prompt": "Which part of a request is the prompt to rewrite, and which part is only reference.",
     "marks_prompt": "How you keep (word:1.5) and [a|b] markup in a rewrite.",
     "fixed_prompt": "How you treat the fixed text before and after the part you rewrite.",
     "reference_intro": "How you read the shortcut and lorebook entries sent along with a prompt.",
@@ -22,9 +23,14 @@ FIELDS = {
     "chat_prompt": "How you answer the user in the Chat tab.",
     "notes_prompt": "How you add and drop the user's standing Notes.",
     "compact_prompt": "How a long conversation is shortened into notes.",
+    "briefing_prompt": "How you decide on the one question you may ask the user before a rewrite.",
     "edit_prompt": "These rules about reading and changing your own rules.",
+    "edit_text_prompt": "The same, for a model without tool calls.",
+    "helper_prompt": "How you work as the Helper: how a project works and how to use the tools.",
+    "helper_text_prompt": "How the Helper writes a tool call when the model has none built in.",
+    "helper_compact_prompt": "How a long conversation with the Helper is shortened into notes.",
 }
-MAX_TEXT = 8000
+MAX_TEXT = 20000
 WAIT = 600                      # seconds a proposal waits for an answer before it counts as not allowed
 _DECISIONS = {}                 # proposal id -> {"event": Event, "allow": bool}
 _IDS = itertools.count(1)

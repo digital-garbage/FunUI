@@ -90,17 +90,23 @@ export function enhance(app, own) {
   // Everything the model is told, in the order a request meets it. `dflt`: what an empty field means.
   const PROMPTS = [
     ["instructions", "Rewrite instructions", "What the model does with each prompt. The Style above decides the built-in text.", 6, () => (defaults ? (defaults.styles || {})[styleNow()] || defaults.instructions : "")],
+    ["request_prompt", "Which part is the prompt", "Tells the model which part of the request is the prompt to rewrite. Sent when a dictionary, a comment, a rating or an answer stands beside the prompt.", 3],
     ["fixed_prompt", "Fixed text around it", "Tells the model what the global prefix and postfix say, so it writes for the whole prompt.", 4, null, "own"],
     ["reference_intro", "Reference intro", "Opens the lorebook and shortcut entries sent along with a prompt.", 3, () => (defaults ? defaults.reference_intro : "")],
+    ["briefing_prompt", "Briefing question", "How the model decides on the one question it may ask you before a rewrite.", 4, null, "brief"],
     ["conversation_prompt", "Conversation, plain encoders", "Sent with the earlier turns to an encoder that takes no chat turns.", 5, null, "chat"],
     ["turns_prompt", "Conversation, Gemma 4", "Sent to a model that takes real chat turns.", 5, null, "chat"],
     ["revision_prompt", "Comments", "How comments are applied when there is no conversation.", 5, null, "nochat"],
     ["rating_prefix", "Rating line opening", "The words in front of the rating when Pass the rating is on.", 2, () => RATING_PREFIX, "rate"],
     ["chat_prompt", "Chat answers", "Send in the Chat tab: how the model answers you.", 5, null, "talk"],
     ["edit_prompt", "Editing its own rules", "Tells the chat model it can read and propose changes to its own rules; [[RULES_SHEET]] is the list.", 5, null, "edit"],
+    ["edit_text_prompt", "Editing its own rules, no tool calls", "Sent instead of the one above to a model that has no tool calls.", 5, null, "edit"],
     ["refine_prompt", "Self-check", "What the model is told in each self-check pass over its own rewrite.", 5, null, "refine"],
-    ["notes_prompt", "Notes rule", "How the model adds and drops Notes in a chat answer.", 5, null, "talk"],
-    ["compact_prompt", "Conversation notes", "The model that shortens a long conversation.", 6, null, "sum"]];
+    ["notes_prompt", "Notes rule", "How the model adds and drops Notes in a chat answer. The Helper gets it too.", 5, null, "helper"],
+    ["compact_prompt", "Conversation notes", "What the model that shortens a long conversation is told.", 6, null, "sum"],
+    ["helper_prompt", "Helper", "What the Helper is told about its work. [[PROJECT_SHEET]] is your project as it stands, [[RULES_SHEET]] the prompts it may change, [[MACRO_LIST]] the macros below.", 8, null, "helper"],
+    ["helper_text_prompt", "Helper, no tool calls", "Added for a model that has no tool calls. [[TOOL_LIST]] is every tool with its arguments.", 5, null, "helper"],
+    ["helper_compact_prompt", "Helper conversation notes", "What the model that shortens a long conversation with the Helper is told.", 6, null, "sum"]];
   const styleNow = () => { const x = (slot() && slot().inputs) || {}; return x.style || "default"; };
   function draw() {
     if (!alive) return;
@@ -121,8 +127,8 @@ export function enhance(app, own) {
     const styles = defaults && defaults.styles ? Object.keys(defaults.styles) : ["default", "dynamic"], style = styles.includes(val("style", "default")) ? val("style", "default") : "default";
     // A setting that hangs on another is greyed out, not hidden, while that one is off: `dep` names what it hangs on.
     const engineSet = Boolean(String(val("engine_model", "")).trim() || val("encoder_file", "")), chat = val("to_chat", false), sum = val("compact", true), rate = val("pass_rating", false), encoder = Boolean(val("encoder_file", "")), pic = val("use_image", true), cont = continuityOn();
-    const live = { own: val("scope", "whole") === "own", chat, nochat: !chat, rate: chat && rate, talk: chat && engineSet, edit: chat && engineSet && val("self_edit", false), refine: val("refine_passes", 0) > 0, sum };
-    const CHAT = ["talk", "edit", "sum"];      // prompts the Chat tab and the Helper use: not tied to the enhancer's own switch
+    const live = { own: val("scope", "whole") === "own", chat, nochat: !chat, rate: chat && rate, talk: chat && engineSet, edit: chat && engineSet && val("self_edit", false), refine: val("refine_passes", 0) > 0, brief: val("briefing", false), helper: true, sum };
+    const CHAT = ["talk", "edit", "helper", "sum"];      // prompts the Chat tab and the Helper use: not tied to the enhancer's own switch
     const off = (...needs) => !on || needs.some((n) => !n);
     const free = (...needs) => needs.some((n) => !n);            // the model itself (pick, download, load), and what the Chat tab and the Helper write with, work with the enhancer off
     const toggle = (label, hint, name, dflt, disabled, under) => c.toggle.default({ label, hint, checked: val(name, dflt), disabled, under, onChange: (x) => set(name, x) });
@@ -177,7 +183,7 @@ export function enhance(app, own) {
         num("Helper temperature", val("helper_temperature", 0.3), 0, 2, 0.05, "helper_temperature", "The temperature the Helper writes with, apart from the one above. Low (0.3) keeps its tool calls steady; higher makes it wander.", free(engineSet)),
       ] }) }),
       c.collapsible.default({ label: "Conversation", open: folds.conv, onToggle: (o) => { folds.conv = o; }, body: c.region.stack({ gap: "xs", children: [
-        toggle("Send everything into chat", "Keeps one running conversation with the model: each request is sent together with the earlier requests and its answers, instead of as a one-time request. Reset in the Chat tab starts it over.", "to_chat", false, free()),
+        toggle("Send everything into chat", "Keeps one running conversation with the model: each request goes out with its earlier answers, your ratings and comments on them. Your earlier prompts are not sent again. Reset in the Chat tab starts it over.", "to_chat", false, free()),
         toggle("Pass the rating", "Part of the conversation: adds the rating of this scene, or of the scene just before it, next to the rewrite it is about.", "pass_rating", false, off(chat), true),
         toggle("Let the model edit its own rules", "The model can read its system prompts and propose changes to them in the Chat tab. Each change is shown before/after and applies only if you allow it. Needs a model with tool calls (Gemma 4, Qwen 3 and most newer chat models).", "self_edit", false, free(chat, engineSet), true),
         toggle("Summarise long conversations", "When a request would nearly fill the model's context window, the conversation so far is summarised and the summary is sent instead of every turn.", "compact", true, free(engineSet)),
@@ -185,7 +191,7 @@ export function enhance(app, own) {
         toggle("Comment button", "Shows a Comment button next to a scene's rating. A comment goes to the model with the next Generate, the same as in the Chat tab.", "comment_button", false, off()),
       ] }) }),
       c.collapsible.default({ label: "Picture", open: folds.pic, onToggle: (o) => { folds.pic = o; }, body: c.region.stack({ gap: "xs", children: [
-        toggle("Use the picture", "Sends the scene's picture to the model along with the prompt.", "use_image", true, off()),
+        toggle("Use the picture", "Sends the scene's pictures (the aspect ratio source and every reference picture) to the model along with the prompt.", "use_image", true, off()),
         toggle("Pass the last frame of previous scene as enhancer input", "Shows the model the previous scene's last frame instead of the first reference. The first scene uses the first reference. Needs Continuity on.", "last_frame", false, off(pic, cont), true),
       ] }) }),
       c.collapsible.default({ label: "Speed", open: folds.spd, onToggle: (o) => { folds.spd = o; }, body: c.region.stack({ gap: "xs", children: [
@@ -202,8 +208,8 @@ export function enhance(app, own) {
           ...Object.entries((defaults && defaults.macros) || {}).map(([n, d]) => c.hint.default({ text: `[[${n}]]: ${d}` })),
           c.hint.default({ text: "Nothing to show yet gives \"(nothing yet: none was given so far)\". A name that is not in this list stays as written. Turns that were shortened are only in [[CONVERSATION_SUMMARY]]." })] }) })] }) }),
       c.collapsible.default({ label: "Reference", open: folds.ref, onToggle: (o) => { folds.ref = o; }, body: c.region.stack({ gap: "xs", children: [
-        field("Shortcuts to show the model", c.textarea.md({ label: "Shortcuts to show the model", rows: 2, disabled: off(), value: val("shortcuts", ""), placeholder: "one shortcut name per line", onCommit: (x) => set("shortcuts", x) }), "Names from your shortcut library. The ones a prompt mentions are sent with it, or all of them when it mentions none. An entry that is also in a file below is sent once."),
-        field("Lorebook / shortcut files", c.textarea.md({ label: "Lorebook files", rows: 2, disabled: off(), value: val("lorebooks", ""), placeholder: "one path per line", onCommit: (x) => set("lorebooks", x) }), "SillyTavern lorebooks or FunUI shortcut files, on the machine running the backend."),
+        field("Shortcuts to show the model", c.textarea.md({ label: "Shortcuts to show the model", rows: 2, disabled: off(), value: val("shortcuts", ""), placeholder: "one shortcut name per line", onCommit: (x) => set("shortcuts", x) }), "Names from your shortcut library. All of them are sent with every prompt. An entry that is also in a file below is sent once."),
+        field("Lorebook / shortcut files", c.textarea.md({ label: "Lorebook files", rows: 2, disabled: off(), value: val("lorebooks", ""), placeholder: "one path per line", onCommit: (x) => set("lorebooks", x) }), "SillyTavern lorebooks or FunUI shortcut files on this computer. Only the entries a prompt mentions are sent; a prompt that mentions none sends none."),
         toggle("Name shortcuts to the model", "Off: the model gets only the text of each shortcut or lore entry, never its name, so it cannot write one into the prompt.", "name_entries", true, off()),
       ] }) }),
       ...readout(on),

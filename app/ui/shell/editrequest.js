@@ -5,7 +5,8 @@ import { lineDiff } from "./diff.js";
 /** The names the person knows each rule by (the Enhance tab's labels). */
 export const RULE_LABELS = { instructions: "Rewrite instructions", marks_prompt: "Markup rule", fixed_prompt: "Fixed text around it", reference_intro: "Reference intro",
   conversation_prompt: "Conversation, plain encoders", turns_prompt: "Conversation, Gemma 4", revision_prompt: "Comments", rating_prefix: "Rating line opening",
-  chat_prompt: "Chat answers", notes_prompt: "Notes rule", compact_prompt: "Conversation notes", edit_prompt: "Editing its own rules" };
+  chat_prompt: "Chat answers", notes_prompt: "Notes rule", compact_prompt: "Conversation notes", edit_prompt: "Editing its own rules",
+  request_prompt: "Which part is the prompt", briefing_prompt: "Briefing question", edit_text_prompt: "Editing its own rules, no tool calls", helper_prompt: "Helper", helper_text_prompt: "Helper, no tool calls", helper_compact_prompt: "Helper conversation notes" };
 
 /** Ask whether a change to a system prompt is allowed. `request`: { field, old, new, reason }. -> Promise<boolean>; closing the window means no; `signal` (an AbortSignal) closes it as a no. */
 export function askEdit(request, signal) {

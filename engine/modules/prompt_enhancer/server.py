@@ -45,7 +45,7 @@ def prepare(run) -> None:
     run.values["_pictures"] = None
     settings = {k: v for k, v in settings.items() if k not in ("use_comfy", "encoder_family")}       # older projects saved these two switches; they no longer exist
     try:
-        out, status = enhance_prompt(text, **settings, **_pictures(run))
+        out, status = enhance_prompt(text, **settings, image=_pictures(run) if settings.get("enabled") and settings.get("use_image", True) else None, markup=_reads_markup(run))
     except Exception as exc:                                      # noqa: BLE001 -- the prompt must still go through
         from backend.jobs import Cancelled
         if isinstance(exc, Cancelled):
@@ -80,12 +80,21 @@ def aspect_text(values: dict) -> str:
     return f"{a}:{b} {'landscape' if w > h else 'portrait' if h > w else 'square'}"
 
 
-def _pictures(run) -> dict:
-    """The pictures the job carries, for a model that sees them (the first four)."""
+def _reads_markup(run) -> bool:
+    """Whether a module of this run reads (word:1.5) and [a|b]; without one they are plain text."""
+    return any(module == "prompt_markup" for _station, module, *_rest in getattr(getattr(run.ctx, "stations", None), "steps", ()))
+
+
+def _pictures(run) -> list:
+    """Every picture the job carries, for a model that sees them; clips and sounds are left out. None when there is no picture."""
+    from PIL import UnidentifiedImageError
+
+    from backend import pictures
     media = run.values.get("media") or {}
-    out = {}
-    names = ("image", "image_2", "image_3", "image_4")
-    for name, item in zip(names, [m for role in ("source_image", *[f"reference_{n}" for n in range(1, 10)]) for m in (media.get(role) or [])[:1]]):
-        from backend import pictures
-        out[name] = pictures.load(run.ctx.assets.path(item["sha256"]))
-    return out
+    out = []
+    for item in [m for role in ("source_image", *[f"reference_{n}" for n in range(1, 10)]) for m in (media.get(role) or [])[:1]]:
+        try:
+            out.append(pictures.load(run.ctx.assets.path(item["sha256"])))
+        except UnidentifiedImageError:                        # a clip or a sound
+            continue
+    return out or None

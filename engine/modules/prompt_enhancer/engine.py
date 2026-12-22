@@ -19,7 +19,6 @@ from core import log, log_policy
 
 THINK_BUDGET = 3000      # tokens a thinking model may reason in, on top of the length setting for its answer
 REPO_FILES = ["*.json", "*.safetensors", "*.jinja", "*.model", "*.txt", "*.tiktoken"]      # no GGUF or other copies of the same weights
-MAX_PICTURES = 4          # pictures sent to the model in one request
 
 SHARD = re.compile(r"(.+)-(\d{5})-of-(\d{5})(\.[A-Za-z0-9]+)")
 
@@ -1106,7 +1105,7 @@ class Engine:
     def _stream_gguf(self, messages, *, thinking, tools, max_new_tokens, temperature, top_p, top_k, min_p, repetition_penalty, presence_penalty, seed, greedy, image=None, interruptible=False, lookup=0):
         """The same events as `_stream`, from a GGUF model run by llama.cpp (which reuses the unchanged start of the prompt by itself)."""
         model = self.model
-        picture = model.pngs(image)[:MAX_PICTURES] if image is not None and model.projector else None
+        picture = model.pngs(image) if image is not None and model.projector else None
         text = model.render(messages, tools=tools, thinking=thinking, picture=len(picture) if picture else False)
         dialect = dialect_for({}, model.chat_template)
         text = close_thinking(text, dialect, thinking)
