@@ -32,7 +32,9 @@ TO_CAMERA = re.compile(r"\b(?:to|into|at|towards?|from) the camera\b", re.I)
 LINK = "in on at of to from with without into onto over under above below behind beside near next between through across along around against inside outside toward towards by for off up down out about during past upon one some another".split()
 LEADING = re.compile(r"^(?:(?:the|a|an|this|that|another|both|his|her|their)\s+(?:\w+\s+){0,2}?(?:man|woman|person|boy|girl|dog|cat|child|people|friends|subject|character)s?|he|she|they|it|we|i|you|both|everyone|someone)\b\s*", re.I)
 ACTOR = re.compile(r"^(?:an?)\s+((?:(?!(?:of|" + "|".join(LINK) + r")\b)[a-z'-]+\s+){1,3}?)(?=[a-z]+[^su\W]s\b)", re.I)          # "a wizard | opens a book"
-PERSON = re.compile(r"(?:man|woman|person|girl|boy|guy|lady|crowd|couple|group|friend|king|queen|chef|knight|soldier|er|or|ist|ian|naut)$", re.I)
+PERSON = re.compile(r"(?<![a-z'-])(?!(?:water|river|flower|tower|shower|paper|newspaper|wallpaper|letter|pier|corner|border|computer|printer|counter|center|theater|power|fire|"
+                    r"summer|winter|weather|feather|leather|silver|copper|ladder|door|floor|mirror|color|motor|tractor|elevator|escalator|refrigerator|monitor|projector|radiator|chandelier|helicopter|"
+                    r"container|drawer|blender|toaster|trailer|scooter|cooler|heater|lighter|butter|pepper|burger|spider|tiger|finger|shoulder|hammer|poster|banner|folder|sweater|harbor|meteor|crater|glacier|number|layer|anchor|vapor|armor|decor|interior|exterior)$)[a-z'-]*(?:man|woman|person|girl|boy|guy|lady|crowd|couple|group|friend|king|queen|chef|knight|soldier|er|or|ist|ian|naut)$", re.I)
 STATE = re.compile(r"^(?:is|are|was|were|has|have|had|be|been|being|can|will|would|does|do|not|there|seems?|appears?|looks? like|wears?|wearing)\b", re.I)
 VERB = re.compile(r"^(?:(?:\w+ly|then|now|just|still|even|also) ){0,2}(?:(?:is|are|starts|begins|stops|keeps|continues|goes|comes)|[a-z]+s\b(?!\s+[a-z]+ing\b))\b")
 LOOSE = {"in", "out", "up", "down", "off", "around", "away"}            # may end an act or a camera move: "looks up", "moves in"

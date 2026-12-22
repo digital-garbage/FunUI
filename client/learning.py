@@ -35,6 +35,8 @@ class PrepareRun:
     prompt: str = ""
     size: Dict[str, Any] = field(default_factory=dict)          # the run's width, height and length
 
+    rewritten: bool = False                                     # the Prompt enhancer is on: the video model will read another text than `prompt`
+
     def note(self, text: str) -> None:
         self.notes.append(text)
 
@@ -126,6 +128,7 @@ def prepare(manifest: dict, titles: Optional[Dict[str, str]] = None) -> tuple:
             taste.set_frozen(key, bool(chosen.get("freeze")))
         pending["key"] = key
     learned = {}
+    rewritten = any(s.get("module") == "prompt_enhancer" for s in out.get("plan") or []) and bool(((out.get("settings") or {}).get("prompt_enhancer") or {}).get("enabled"))
     for step in list(out.get("plan") or []):
         module_id = step.get("module")
         part = client_part(module_id)
@@ -139,7 +142,7 @@ def prepare(manifest: dict, titles: Optional[Dict[str, str]] = None) -> tuple:
         if automatic and bool(chosen.get("freeze")) != local.frozen:
             taste.set_frozen(local.key, bool(chosen.get("freeze")))
         run = PrepareRun(module_id, dict((out.get("settings") or {}).get(module_id) or {}), local,
-                         known_cond(pending["prompt"]), prompt=pending["prompt"], size=dict(out.get("size") or {}))
+                         known_cond(pending["prompt"]), prompt=pending["prompt"], size=dict(out.get("size") or {}), rewritten=rewritten)
         try:
             got, capture = part.prepare(run)
         except LookupError as exc:                          # needs something the run lacks: off for this run

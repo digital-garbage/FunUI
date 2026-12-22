@@ -150,12 +150,14 @@ def prepare(run):
     correction = corrections(local)
     counts = len(rows), len(local)
     ideas = idea_votes.collect(rows, local)
-    others, said = own_ideas.learn(run.taste, run.prompt)
+    # A prompt about to be rewritten gives no ideas: the text that replaces it does, and comes back with the clip.
+    rewritten = getattr(run, "rewritten", False)
+    others, said = own_ideas.learn(run.taste, "" if rewritten else run.prompt)
     offered = others + [list(x) for x in said]
-    if offered:
+    if offered or rewritten:
         ideas["own"] = offered
-        ideas["typed"] = own_ideas.digest(run.prompt)
-    lacking = own_ideas.missing(local, correction.get("words", []), run.prompt, said)
+        ideas["typed"] = "" if rewritten else own_ideas.digest(run.prompt)
+    lacking = own_ideas.missing(local, correction.get("words", []), run.prompt, own_ideas.cut(run.prompt))
     if lacking:
         ideas["missing"] = lacking
 

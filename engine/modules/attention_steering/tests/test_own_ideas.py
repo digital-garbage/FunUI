@@ -140,3 +140,20 @@ def test_a_rewritten_prompt_fills_the_list_and_leaves_no_text(tmp_path, monkeypa
     taste.rate("job", "liked")
     row = taste.load("k", ID)["rows"][0]["rows"]
     assert "prompt_text" not in row and phrases.key("a paper boat") in row["said_v1"]
+
+
+def test_with_the_enhancer_on_only_its_text_is_read(tmp_path, monkeypatch):
+    from client import learning, taste
+    from engine.modules.attention_steering import ID
+    monkeypatch.setattr(taste, "ROOT", tmp_path)
+    def send(on):
+        manifest = {"plan": [{"module": "prompt_enhancer"}, {"module": ID}], "inputs": {"prompt": "A paper boat waits."}, "taste": {"key": "k"},
+                    "settings": {"prompt_enhancer": {"enabled": on}, ID: {}}}
+        return learning.prepare(manifest)
+    out, pending, _ = send(True)
+    plan = out["learned"][ID]["ideas"]
+    assert plan["own"] == [] and plan["typed"] == "" and own_ideas.read(taste.Handle("k")) == []
+    text = "A rusty pier glows."
+    learning.finish("job", pending, {"captures": {ID: {"focus": learning.pack_array(np.zeros(2, np.float32)), "prompt_text": learning.pack_array(np.frombuffer(text.encode(), np.uint8))}}})
+    assert ["scene", "a rusty pier"] in own_ideas.read(taste.Handle("k"))
+    assert ["scene", "a paper boat"] in send(False)[0]["learned"][ID]["ideas"]["own"]
