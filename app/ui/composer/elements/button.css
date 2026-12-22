@@ -103,9 +103,6 @@
   border-top-color: currentColor;
   animation: cx-spin 800ms linear infinite;
 }
-.cx-btn:has(> .cx-btn-spin-over) { position: relative; }
-.cx-btn-spin-over { position: absolute; inset: 0; margin: auto; }
-.cx-btn:has(> .cx-btn-spin-over) > .cx-btn-label { opacity: 0.35; }
 .cx-btn.cx-turning { opacity: 1; color: var(--accent-text); }
 .cx-turning .cx-btn-icon { animation: cx-spin 1400ms linear infinite; }
 @keyframes cx-spin { to { transform: rotate(360deg); } }

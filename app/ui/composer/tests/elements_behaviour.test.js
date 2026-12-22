@@ -795,11 +795,11 @@ test("an icon button keeps its glyph when told the same icon again, so a click i
   assert.notEqual(b.node.firstChild, first);
 });
 
-test("a busy button keeps its parts in place: the ring stands where the icon was, or over the words", () => {
+test("a busy button keeps its parts in place: the ring stands where the icon was, or after the words", () => {
   const icon = composer.button.sm({ icon: "clapper", label: "Render" }), words = composer.button.sm({ label: "Check" });
   icon.setBusy(true); words.setBusy(true);
   assert.deepEqual([...icon.node.children].map((n) => n.classList[0]), ["cx-btn-spin", "cx-btn-label"]);
-  assert.ok(words.node.querySelector(".cx-btn-spin-over"));
+  assert.deepEqual([...words.node.children].map((n) => n.classList[0]), ["cx-btn-label", "cx-btn-spin"]);
   icon.setBusy(false); words.setBusy(false);
   assert.deepEqual([...icon.node.children].map((n) => n.classList[0]), ["cx-btn-icon", "cx-btn-label"]);
   assert.equal(words.node.querySelector(".cx-btn-spin"), null);
