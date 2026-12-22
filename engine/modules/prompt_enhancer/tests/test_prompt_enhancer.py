@@ -21,23 +21,24 @@ def en():
 
 
 class FakeClip:
-    """ComfyUI's generate/decode pair, recording what it was asked."""
+    """The engine's stand-in, recording what it was asked: "text" is the whole request in order (system, earlier turns, the new message)."""
 
     def __init__(self, answer="A fox walks.", fail=None):
         self.answer, self.fail, self.seen = answer, fail, {}
 
-    def tokenize(self, text, **kw):
-        self.seen = {"text": text, **kw}
-        return "tok"
-
-    def generate(self, tokens, **kw):
+    def run(self, system, user, *, rounds=(), image=None, **kw):
+        turns = "".join((f"USER: {q}\n" if q else "") + f"MODEL: {a}\n\n" for q, a in rounds)
+        self.seen = {"text": f"{system}\n\n{turns}{user}", "image": image, "rounds": list(rounds), "gen": kw}
         if self.fail:
-            raise self.fail
-        self.seen["gen"] = kw
-        return "ids"
+            return "", f"generation failed: {self.fail}"
+        return self.answer, "generated"
 
-    def decode(self, ids, skip_special_tokens=True):
-        return self.answer
+
+def pick_engine(monkeypatch, node, clip):
+    """The engine model the person picked answers as `clip`."""
+    monkeypatch.setattr(node.ENGINE, "serve", lambda *a, **k: None)
+    monkeypatch.setattr(node, "EngineClip", lambda *a, **k: clip)
+    clip.tools = None
 
 
 # --- cleaning ---------------------------------------------------------------
@@ -133,11 +134,9 @@ def test_the_model_gets_instructions_then_the_prompt_and_the_answer_is_returned(
     assert out == "A red fox walks through snow." and info["ok"]
     assert clip.seen["text"].startswith(en().SYSTEM_PROMPT) and clip.seen["text"].endswith("a fox")
     assert clip.seen["gen"]["seed"] == 5 and clip.seen["gen"]["do_sample"] is False
-    assert clip.seen["skip_template"] is False and clip.seen["min_length"] == 1
 
 
-@pytest.mark.parametrize("clip", [FakeClip(fail=RuntimeError("boom")), FakeClip(""), FakeClip("<think>x</think>"),
-                                  None, object()])
+@pytest.mark.parametrize("clip", [FakeClip(fail=RuntimeError("boom")), FakeClip(""), FakeClip("<think>x</think>"), None])
 def test_every_failure_returns_the_original_prompt(clip):
     out, status, info = en().enhance(clip, "a fox")
     assert out == "a fox" and not info["ok"] and status
@@ -154,42 +153,6 @@ def test_an_empty_prompt_is_skipped_not_sent():
     clip = FakeClip()
     out, status, _ = en().enhance(clip, "   ")
     assert out == "   " and "empty" in status and clip.seen == {}
-
-
-class _Tok:
-    """ComfyUI's H3 tokenizer shape: takes `images`, swallows everything else."""
-    def tokenize_with_weights(self, text, return_word_ids=False, images=[], **kwargs):
-        return []
-
-
-class RealShapeClip(FakeClip):
-    """sd.CLIP.generate's real signature: no no_repeat_ngram_size, seed=None default."""
-    tokenizer = _Tok()
-
-    def generate(self, tokens, do_sample=True, max_length=256, temperature=1.0, top_k=50, top_p=0.95,
-                 min_p=0.0, repetition_penalty=1.0, seed=None, presence_penalty=0.0):
-        assert seed is not None or not do_sample, "torch.Generator.manual_seed(None) raises"
-        self.seen["gen"] = dict(do_sample=do_sample, seed=seed, temperature=temperature)
-        return "ids"
-
-
-def test_the_real_generate_signature_gets_a_seed_and_no_unknown_arguments():
-    clip = RealShapeClip("A fox runs.")
-    out, status, info = en().enhance(clip, "fox", seed=0)
-    assert out == "A fox runs." and info["ok"] and clip.seen["gen"]["seed"]
-    assert en().enhance(RealShapeClip("A fox runs."), "fox", seed=7)[2]["ok"]
-
-
-def test_temperature_zero_is_greedy_not_a_crash():
-    clip = RealShapeClip("A fox runs.")
-    assert en().enhance(clip, "fox", temperature=0.0)[2]["ok"] and clip.seen["gen"]["do_sample"] is False
-
-
-def test_a_tokenizer_without_picture_or_template_input_says_so():
-    clip = RealShapeClip("A fox runs.")
-    _, status, _ = en().enhance(clip, "fox", image=object())
-    assert "takes no picture" in status and "no chat template" in status
-    assert "image" not in clip.seen and "skip_template" not in clip.seen
 
 
 def test_chat_revision_goes_in_the_system_turn_and_an_echo_is_cut():
@@ -242,11 +205,11 @@ def test_send_everything_into_chat_keeps_earlier_turns_per_conversation(node):
     node.CONVOS.clear()
     run = lambda text, conv, on=True: (lambda c: (_exec(c, text, enabled=True, seed=3, to_chat=on, conversation=conv), c.seen["text"])[1])(FakeClip("Answer for " + text + "."))   # noqa: E731
     first = run("fox", "p:0")
-    assert "EARLIER IN THIS CONVERSATION" not in first
+    assert "MODEL: " not in first
     second = run("owl", "p:0")
-    assert "You: Answer for fox." in second and "User: fox" not in second and "NEW REQUEST:" in second and en().CONVO_SYSTEM in second
-    assert "EARLIER IN THIS CONVERSATION" not in run("bat", "p:1")           # Reset: a new conversation
-    assert "EARLIER IN THIS CONVERSATION" not in run("cat", "p:0", on=False)  # off: a one-time request
+    assert "MODEL: Answer for fox." in second and "User: fox" not in second and "NEW REQUEST:" in second and en().CONVO_NATIVE_SYSTEM in second
+    assert "MODEL: " not in run("bat", "p:1")           # Reset: a new conversation
+    assert "MODEL: " not in run("cat", "p:0", on=False)  # off: a one-time request
     assert [t["request"] for t in node.CONVOS["p:0"]["turns"]] == ["fox", "owl"]
 
 
@@ -261,7 +224,7 @@ def test_in_a_conversation_every_comment_goes_in_once_and_stays_in_the_history(n
     second = run("owl", [{"id": "a", "comment": "warmer", "original": "something else"}])
     assert "Feedback on your earlier rewrite, apply it:\n- warmer" in second and "USER FEEDBACK" not in second
     third = run("bat", [{"id": "a", "comment": "warmer", "original": "something else"}, {"id": "b", "comment": "slower"}])
-    assert third.count("- warmer") == 0 and "User commented: warmer\nYou: A fox runs." in third      # kept with the answer it was about, not repeated
+    assert third.count("- warmer") == 0 and "USER: User commented: warmer\nMODEL: A fox runs." in third      # kept with the answer it was about, not repeated
     assert third.rstrip().endswith("- slower") and "User: fox" not in third and "User: owl" not in third      # never the person's prompts
 
 
@@ -279,7 +242,7 @@ def test_a_conversation_near_the_context_window_is_summarised_and_the_summary_re
     assert state["summary"] == "A fox runs." and [t["request"] for t in state["turns"]] == ["cat"]
     assert "SUMMARY OF THE CONVERSATION SO FAR:\nA fox runs." in sent and "User: fox" not in sent
     off = run("dog", context_tokens=80, compact=False)                                      # compacting off: the last turns, no summary
-    assert "You: A fox runs." in off and "User: cat" not in off
+    assert "MODEL: A fox runs." in off and "User: cat" not in off
     ctx = node.RUNS[-1]["context"]
     assert ctx["window"] == 80 and ctx["used"] > 0 and ctx["compact"] is False       # shown in the Chat tab: how full the context window is
 
@@ -293,52 +256,11 @@ def test_a_run_reports_the_model_s_own_words_apart_from_the_global_prefix_and_po
     assert list(node.CONVOS["x:0"]["turns"]) == [{"request": "a fox\nRated: Liked", "reply": "A fox runs.", "prompt": "a fox", "feedback": [], "rating": "Rated: Liked"}]
 
 
-class Gemma4_Tokenizer:      # the name ComfyUI's Gemma 4 tokenizers derive from
-    prime_empty_thought = True
-
-    def tokenize_with_weights(self, text, return_word_ids=False, image=None, skip_template=True, thinking=False, **kw):
-        return text
-
-
-def test_gemma4_gets_the_conversation_as_real_turns_and_other_encoders_a_flat_block(node):
-    node.CONVOS.clear()
-    def run(clip, text):
-        _exec(clip, text, enabled=True, seed=3, to_chat=True, conversation="g:0")
-        return clip.seen["text"]
-    gemma = FakeClip("A fox runs."); gemma.tokenizer = type("Gemma4SDTokenizer", (Gemma4_Tokenizer,), {})()
-    first = run(gemma, "fox")
-    assert first.startswith("<|turn>system\n") and first.endswith("<|turn>user\nfox<turn|>\n<|turn>model\n<|channel>thought\n<channel|>") and gemma.seen["skip_template"] is True      # roles from the first request on
-    second = run(gemma, "owl")
-    assert second.startswith("<|turn>system\n") and second.endswith("<|turn>user\nNEW REQUEST:\nowl<turn|>\n<|turn>model\n<|channel>thought\n<channel|>")
-    assert "(no comment)" not in second and "<|turn>model\nA fox runs.<turn|>\n<|turn>user\nNEW REQUEST:\nowl<turn|>" in second and "<|turn>user\nfox<turn|>" not in second and "EARLIER IN THIS CONVERSATION" not in second
-    assert gemma.seen["skip_template"] is True
-    plain = FakeClip("A fox runs.")
-    flat = run(plain, "bat")
-    assert "EARLIER IN THIS CONVERSATION" in flat and "<|turn>" not in flat           # no turn format known: the flat block
-
-
-def test_qwen_and_gemma3_encoders_get_real_role_turns_too(node):
-    node.CONVOS.clear()
-    def run(clip, text, conv):
-        _exec(clip, text, enabled=True, seed=3, to_chat=True, conversation=conv)
-        return clip.seen["text"]
-    qwen = FakeClip("A fox runs."); qwen.tokenizer = type("Qwen3VLSDTokenizer", (), {})()
-    run(qwen, "fox", "q:0")
-    second = run(qwen, "owl", "q:0")
-    assert second.startswith("<|im_start|>system\n") and second.endswith("<|im_start|>user\nNEW REQUEST:\nowl<|im_end|>\n<|im_start|>assistant\n")
-    assert "<|im_start|>assistant\nA fox runs.<|im_end|>" in second and qwen.seen["skip_template"] is True
-    g3 = FakeClip("A fox runs."); g3.tokenizer = type("Gemma3_Tokenizer", (), {})()
-    run(g3, "fox", "g3:0")
-    second = run(g3, "owl", "g3:0")
-    assert second.startswith("<start_of_turn>system\n") and second.endswith("<start_of_turn>user\nNEW REQUEST:\nowl<end_of_turn>\n<start_of_turn>model\n")
-    assert "<start_of_turn>model\nA fox runs.<end_of_turn>" in second
-
-
 def test_a_live_chat_reply_uses_its_own_prompt_joins_the_conversation_and_is_shown_as_a_chat_entry(node, monkeypatch):
     node.CONVOS.clear()
     node.RUNS.clear()
     clip = FakeClip("Sure, warmer light it is.")
-    monkeypatch.setattr(node, "_own_encoder", lambda f: clip)
+    pick_engine(monkeypatch, node, clip)
     out = node.chat_reply("c:0", "make it warmer?", encoder_file="g.safetensors")
     assert out == {"ok": True, "reply": "Sure, warmer light it is.", "status": out["status"], "remember": [], "forget": [], "compacted": False}
     assert en().CHAT_REPLY_SYSTEM in clip.seen["text"] and en().SYSTEM_PROMPT not in clip.seen["text"] and clip.seen["text"].endswith("make it warmer?")
@@ -347,7 +269,7 @@ def test_a_live_chat_reply_uses_its_own_prompt_joins_the_conversation_and_is_sho
     # the next rewrite in that conversation carries the exchange
     rewrite = FakeClip("A fox runs.")
     _exec(rewrite, "a fox", enabled=True, seed=3, to_chat=True, conversation="c:0")
-    assert "User responded with: make it warmer?\nYou: Sure, warmer light it is." in rewrite.seen["text"]
+    assert "USER: User responded with: make it warmer?\nMODEL: Sure, warmer light it is." in rewrite.seen["text"]
     # no encoder picked / no conversation: said, nothing runs
     assert not node.chat_reply("c:0", "hi", encoder_file="")["ok"] and not node.chat_reply("", "hi", encoder_file="g")["ok"]
 
@@ -355,7 +277,7 @@ def test_a_live_chat_reply_uses_its_own_prompt_joins_the_conversation_and_is_sho
 def test_the_model_edits_the_standing_notes_from_the_chat_and_every_rewrite_carries_them(node, monkeypatch):
     node.CONVOS.clear()
     clip = FakeClip("Done, warmer from now on.\nREMEMBER: warm light\nFORGET: 1")
-    monkeypatch.setattr(node, "_own_encoder", lambda f: clip)
+    pick_engine(monkeypatch, node, clip)
     out = node.chat_reply("n:0", "always use warm light", encoder_file="g.safetensors", notes="no rain\n\nwide shots")
     assert out["reply"] == "Done, warmer from now on." and out["remember"] == ["warm light"] and out["forget"] == ["1"]
     assert "1. no rain\n2. wide shots" in clip.seen["text"] and "REMEMBER:" in clip.seen["text"]      # numbered, so a note can be dropped by number
@@ -371,41 +293,28 @@ def test_the_summary_is_a_call_of_its_own_that_finishes_before_the_rewrite_is_as
     node.CONVOS.clear()
     calls = []
     class Logging(FakeClip):
-        def tokenize(self, text, **kw):
-            calls.append(("start", text)); return super().tokenize(text, **kw)
-        def decode(self, ids, skip_special_tokens=True):
-            calls.append(("end", self.seen["text"])); return super().decode(ids, skip_special_tokens)
+        def run(self, *args, **kw):
+            answer = super().run(*args, **kw)
+            calls.append(self.seen["text"])
+            return answer
     run = lambda text, **kw: _exec(Logging("A fox runs."), text, enabled=True, seed=3, to_chat=True, conversation="c:9", **kw)
     run("fox", context_tokens=4000); run("owl", context_tokens=4000)
     calls.clear()
     run("cat", context_tokens=80)
-    kinds = [(k, "summary" if "Write the summary of the conversation above." in t else "rewrite") for k, t in calls]
-    assert kinds == [("start", "summary"), ("end", "summary"), ("start", "rewrite"), ("end", "rewrite")]      # one finishes before the other begins
-    summary_call, rewrite_call = calls[0][1], calls[2][1]
+    summary_call, rewrite_call = calls                                              # the summary is asked for, and answered, before the rewrite
+    assert "Write the summary of the conversation above." in summary_call
     assert "NEW REQUEST" not in summary_call and "cat" not in summary_call           # the summary never sees the new prompt
     assert "Write the summary" not in rewrite_call and "SUMMARY OF THE CONVERSATION SO FAR:\nA fox runs." in rewrite_call
 
 
-def test_summarising_works_to_a_practical_window_even_when_the_model_reports_a_huge_one(node):
-    class Cfg: max_position_embeddings = 131072
-    class Stage: config = Cfg()
-    class Big(FakeClip):
-        cond_stage_model = Stage()
+def test_summarising_works_to_a_practical_window(node):
     node.CONVOS.clear()
     node.RUNS.clear()
-    clip = Big("A fox runs.")
+    clip = FakeClip("A fox runs.")
     _exec(clip, "fox", enabled=True, seed=3, to_chat=True, conversation="w:0")
-    assert node.RUNS[-1]["context"]["window"] == 32768 and node.RUNS[-1]["compacted"] is False       # the model's 131072 is a ceiling, not the budget
+    assert node.RUNS[-1]["context"]["window"] == 32768 and node.RUNS[-1]["compacted"] is False
     _exec(clip, "owl", enabled=True, seed=3, to_chat=True, conversation="w:0", context_tokens=120)
     assert node.RUNS[-1]["compacted"] is True and "summarised" in node.RUNS[-1]["status"] and node.RUNS[-1]["summary"] == "A fox runs."      # the summary itself is shown in the Chat tab             # said in the status and flagged for the app
-
-
-def test_the_model_s_own_context_size_is_read_when_it_reports_one():
-    class Cfg: max_position_embeddings = 32768
-    class Inner: config = Cfg()
-    class Stage: transformer = Inner()
-    class Clip: cond_stage_model = Stage()
-    assert en().context_window(Clip()) == 32768 and en().context_window(object()) == 0
 
 
 def test_the_node_has_a_style_input_last_and_passes_it_on(node):
@@ -491,25 +400,13 @@ def test_the_readout_routes_are_provided_and_answer():
     assert set(table) == {"/m/defaults", "/m/runs", "/m/chat", "/m/chat_stream", "/m/engine", "/m/engine/load", "/m/engine/download", "/m/engine/allow_install", "/m/engine/unload", "/m/engine/files", "/m/engine/live", "/m/engine/models", "/m/engine/delete", "/m/encoders", "/m/edit_decision", "/m/briefing_answer", "/m/chat_stop", "/m/chat_attach", "/m/chat_clear"}
 
 
-def test_a_tokenizer_that_reads_the_picture_out_of_kwargs_gets_it():
-    class Qwen:                      # Qwen3-VL's shape: names only `images`, reads kwargs.get("image")
-        def tokenize_with_weights(self, text, return_word_ids=False, images=[], **kwargs):
-            return kwargs.get("image")
-
-    class Clip(RealShapeClip):
-        tokenizer = Qwen()
-    clip = Clip("A fox runs.")
-    _, status, _ = en().enhance(clip, "fox", image=object())
-    assert "takes no picture" not in status and "image" in clip.seen
-
-
 def test_a_picked_encoder_that_will_not_load_keeps_the_prompt_and_says_why(monkeypatch):
     from engine.modules.prompt_enhancer import nodes
-    def boom(file):
+    def boom(*a, **k):
         raise RuntimeError("no such family")
-    monkeypatch.setattr(nodes, "_own_encoder", boom)
+    monkeypatch.setattr(nodes.ENGINE, "serve", boom)
     out = _exec(clip=object(), text="a fox", enabled=True, encoder_file="x.gguf")
-    assert out.args[0] == "a fox" and out.args[1] == "encoder failed"
+    assert out.args[0] == "a fox" and out.args[1] == "engine failed"
     assert "x.gguf" in nodes.RUNS[-1]["status"] and not nodes.RUNS[-1]["ok"]
 
 
@@ -630,7 +527,7 @@ def test_notes_lines_survive_the_markdown_a_small_model_adds():
 def test_a_chat_reply_keeps_the_models_thinking_for_the_chat_tab(node, monkeypatch):
     node.CONVOS.clear()
     node.RUNS.clear()
-    monkeypatch.setattr(node, "_own_encoder", lambda f: FakeClip("<think>warm means orange</think>Sure, warmer."))
+    pick_engine(monkeypatch, node, FakeClip("<think>warm means orange</think>Sure, warmer."))
     out = node.chat_reply("c:1", "warmer?", encoder_file="g.safetensors")
     assert out["reply"] == "Sure, warmer." and node.RUNS[-1]["thinking"] == "warm means orange"
 
@@ -643,7 +540,7 @@ def test_running_the_same_scene_again_is_a_new_turn_and_nothing_is_removed(node)
     again = FakeClip("An owl glides.")
     run(again, "an owl", "s1")
     seen = again.seen["text"]
-    assert "You: A red fox runs." in seen and "You: A dog sleeps." in seen
+    assert "MODEL: A red fox runs." in seen and "MODEL: A dog sleeps." in seen
     assert [t["request"] for t in node.CONVOS["p:0"]["turns"]] == ["a fox", "a dog", "an owl"]
 
 
@@ -663,7 +560,7 @@ def test_the_note_taker_sees_comments_ratings_and_answers_labelled_and_is_not_pe
         assert en().compact(notes, "", list(node.CONVOS["c:2"]["turns"])) == "SCENES: a red fox."
     assert "Person's request" not in seen["user"] and "User's rating of the earlier output: The previous scene was rated: Liked" in seen["user"] and "Model's output (rewritten prompt): A red fox runs." in seen["user"]
     assert seen["user"].endswith(en().COMPACT_ASK) and "User's notes, messages and commentary" in seen["system"]
-    assert seen["kw"]["repetition_penalty"] == 1.0 and seen["kw"]["do_sample"] is False
+    assert seen["kw"]["repetition_penalty"] == 1.0 and seen["kw"]["thinking"] is True and seen["kw"]["max_length"] == en().COMPACT_TOKENS
 
 
 def test_the_helper_summary_is_about_project_control_not_prompt_writing():
@@ -681,18 +578,6 @@ def test_the_helper_summary_is_about_project_control_not_prompt_writing():
         assert "enhances user prompts" in seen["system"] and "Model's reply:" in seen["user"]
 
 
-def test_gemma4_writes_the_notes_thinking_with_its_own_sampling_and_other_encoders_plainly():
-    gemma = FakeClip("<think>x</think>SCENES: a fox."); gemma.tokenizer = type("Gemma4SDTokenizer", (Gemma4_Tokenizer,), {})()
-    turn = {"request": "a fox", "reply": "A red fox."}
-    assert en().compact(gemma, "", [turn]) == "SCENES: a fox."
-    assert gemma.seen["thinking"] is True
-    assert {k: gemma.seen["gen"][k] for k in ("do_sample", "temperature", "top_p", "top_k", "min_p", "repetition_penalty", "presence_penalty", "max_length")} == {
-        "do_sample": True, "temperature": 1.0, "top_p": 0.95, "top_k": 64, "min_p": 0.05, "repetition_penalty": 1.0, "presence_penalty": 0.0, "max_length": en().COMPACT_THINK_TOKENS}
-    plain = FakeClip("SCENES: a fox.")
-    en().compact(plain, "", [turn])
-    assert plain.seen["gen"]["do_sample"] is False and plain.seen["gen"]["repetition_penalty"] == 1.0 and plain.seen["gen"]["max_length"] == en().COMPACT_TOKENS
-
-
 def test_every_run_gets_a_chat_id_that_only_rises(node):
     node.RUNS.clear()
     for _ in range(3):
@@ -706,22 +591,22 @@ def test_every_system_prompt_can_be_replaced_and_empty_means_the_built_in_one(no
     assert set(en().PROMPT_FIELDS) == {"chat_prompt", "notes_prompt", "compact_prompt", "revision_prompt", "conversation_prompt", "turns_prompt", "marks_prompt", "fixed_prompt", "edit_prompt", "refine_prompt"}
     assert all(en().defaults()[k].strip() for k in en().PROMPT_FIELDS) and en().pick({"chat_prompt": "  "}, "chat_prompt") == en().CHAT_REPLY_SYSTEM
     run = lambda clip, text, **kw: _exec(clip, text, enabled=True, seed=3, to_chat=True, conversation="s:0", **kw)
-    # conversation rules, flat and as turns; the markup rule
+    # conversation rules, as text beside a picture and as turns; the markup rule
     run(FakeClip("A fox."), "a fox")
     flat = FakeClip("An owl.")
-    run(flat, "an (owl:1.5)", conversation_prompt="MY FLAT RULES", marks_prompt="MY MARKS")
+    run(flat, "an (owl:1.5)", image=object(), conversation_prompt="MY FLAT RULES", marks_prompt="MY MARKS")
     assert "MY FLAT RULES" in flat.seen["text"] and en().CONVO_SYSTEM not in flat.seen["text"]
     assert "MY MARKS" in flat.seen["text"] and en().MARKS_RULE not in flat.seen["text"]
-    gemma = FakeClip("A bat."); gemma.tokenizer = type("Gemma4SDTokenizer", (Gemma4_Tokenizer,), {})()
-    run(gemma, "a bat", turns_prompt="MY TURN RULES")
-    assert "MY TURN RULES" in gemma.seen["text"] and en().CONVO_NATIVE_SYSTEM not in gemma.seen["text"]
+    turns = FakeClip("A bat.")
+    run(turns, "a bat", turns_prompt="MY TURN RULES")
+    assert "MY TURN RULES" in turns.seen["text"] and en().CONVO_NATIVE_SYSTEM not in turns.seen["text"]
     # the revision rules for comments outside a conversation
     rev = FakeClip("A fox.")
     _exec(rev, "a fox", enabled=True, seed=3, chat=json.dumps([{"comment": "warmer", "rewrites": {"whole": "A fox."}}]), revision_prompt="MY REVISION")
     assert "MY REVISION" in rev.seen["text"] and en().CHAT_SYSTEM not in rev.seen["text"]
     # the chat answer and the notes rule, and the note-taker
     chat = FakeClip("Sure.")
-    monkeypatch.setattr(node, "_own_encoder", lambda f: chat)
+    pick_engine(monkeypatch, node, chat)
     node.chat_reply("s:1", "hi", encoder_file="g", prompts={"chat_prompt": "MY CHAT", "notes_prompt": "MY NOTES"})
     assert "MY CHAT" in chat.seen["text"] and "MY NOTES" in chat.seen["text"] and en().CHAT_REPLY_SYSTEM not in chat.seen["text"]
     keep = FakeClip("SCENES: x.")
@@ -743,7 +628,7 @@ def test_macros_in_a_system_prompt_become_what_the_conversation_holds(node, monk
     assert "PREV=A grey owl. HIST=- A red fox. NOW=a bat LASTC=no rain ALLC=- warmer PP=an owl N=1. warm light" in text
     # a chat answer sees the message it answers as the last one, and the comments the app sends
     chat = FakeClip("Sure.")
-    monkeypatch.setattr(node, "_own_encoder", lambda f: chat)
+    pick_engine(monkeypatch, node, chat)
     node.chat_reply("m:0", "first?", encoder_file="g", comments=["warmer"], prompts={"chat_prompt": "LAST=[[LAST_CHAT_MESSAGE]] OUT=[[PREVIOUS_MODEL_OUTPUT]] C=[[LAST_USER_COMMENT]]"})
     node.chat_reply("m:0", "second?", encoder_file="g", prompts={"chat_prompt": "LAST=[[LAST_CHAT_MESSAGE]] HIST=[[CHAT_MESSAGE_HISTORY]] R=[[LAST_CHAT_REPLY]]"})
     assert "LAST=second? HIST=- first? R=Sure." in chat.seen["text"]
@@ -761,7 +646,6 @@ def test_every_switch_that_is_on_reaches_the_model(comfyui, monkeypatch):
     from engine.modules.prompt_enhancer import nodes
 
     class Engineish:
-        is_engine = native_turns = True
         asked = []
 
         def __init__(self, *a, **k):
@@ -793,8 +677,6 @@ def test_in_own_text_mode_the_model_is_told_what_the_fixed_prefix_and_postfix_sa
     seen = []
 
     class Engineish:
-        is_engine = native_turns = True
-
         def __init__(self, *a, **k):
             pass
 
@@ -826,12 +708,10 @@ class ScriptedClip(FakeClip):
         super().__init__()
         self.answers, self.asked = list(answers), []
 
-    def generate(self, tokens, **kw):
-        self.asked.append(self.seen.get("text", ""))
-        return [1]
-
-    def decode(self, ids, **kw):
-        return self.answers.pop(0) if self.answers else ""
+    def run(self, *args, **kw):
+        super().run(*args, **kw)
+        self.asked.append(self.seen["text"])
+        return (self.answers.pop(0) if self.answers else ""), "generated"
 
 
 def test_refine_passes_let_the_model_check_and_improve_its_own_rewrite():
@@ -841,6 +721,10 @@ def test_refine_passes_let_the_model_check_and_improve_its_own_rewrite():
     assert "YOUR REWRITE:\nA fox runs." in clip.asked[-1] and "WHAT YOU WERE GIVEN:\na fox in snow" in clip.asked[-1]
     none = ScriptedClip(["A fox runs.", ""])                              # a pass that gives nothing leaves the draft as it was
     assert en().enhance(none, "a fox in snow", refine=2, seed=1)[0] == "A fox runs."
+    talk = ScriptedClip(["A fox runs.", "The rewrite is missing any sound and the snow got lost."])      # the check without the rewrite it was to end with
+    assert en().enhance(talk, "a fox in snow", refine=1, seed=1)[0] == "A fox runs."
+    bold = ScriptedClip(["A fox runs.", "Too short.\n**Final:** A red fox runs through snow."])
+    assert en().enhance(bold, "a fox in snow", refine=1, seed=1)[0] == "A red fox runs through snow."
     off = ScriptedClip(["A fox runs."])
     assert en().enhance(off, "a fox in snow", seed=1)[0] == "A fox runs." and len(off.asked) == 1       # no passes by default: one call
 
@@ -1037,11 +921,11 @@ def test_a_rating_is_shown_with_the_models_answer_it_is_about_not_beside_the_nex
         _exec(clip, text, enabled=True, seed=3, to_chat=True, conversation="rate:0", scene=f"s{i}", pass_rating=True, rating_line=line if i else "")
         seen.append(clip.seen["text"])
     assert line not in seen[0]
-    second = seen[1].split("EARLIER IN THIS CONVERSATION (oldest first):")[1]
-    assert "You: A red fox runs.\n" + line in second.split("NEW REQUEST:")[0]                 # with the answer that was rated
+    second = seen[1][seen[1].index("MODEL:"):]
+    assert "MODEL: A red fox runs.\n" + line in second.split("NEW REQUEST:")[0]                 # with the answer that was rated
     assert second.split("NEW REQUEST:")[1].count(line) == 0                                   # not repeated beside the new request
-    third = seen[2].split("EARLIER IN THIS CONVERSATION (oldest first):")[1]
-    assert "You: A white fox walks.\n" + line in third and "You: A red fox runs.\n" + line in third
+    third = seen[2][seen[2].index("MODEL:"):]
+    assert "MODEL: A white fox walks.\n" + line in third and "MODEL: A red fox runs.\n" + line in third
     assert "a fox in snow" not in third.split("NEW REQUEST:")[0] and "a fox in a field" not in third      # the person's earlier prompts are never in the history
 
 
@@ -1093,15 +977,12 @@ def test_live_chat_on_native_turns_never_sends_the_persons_rewrite_prompts():
     from engine.modules.prompt_enhancer import enhance as en
     seen = {}
 
-    class Clip:
-        def __init__(self): self.is_engine = True
-    orig_generate, orig_native = en.generate, en.native_turns
-    en.native_turns = lambda clip: True
+    orig_generate = en.generate
     en.generate = lambda clip, system, user, rounds=(), **kw: (seen.update(rounds=rounds, user=user) or ("fine", "ok"))
     try:
-        en.converse(Clip(), "warmer?", convo={"turns": [{"request": "SECRET PROMPT", "reply": "a red fox runs"}], "summary": ""})
+        en.converse(object(), "warmer?", convo={"turns": [{"request": "SECRET PROMPT", "reply": "a red fox runs"}], "summary": ""})
     finally:
-        en.generate, en.native_turns = orig_generate, orig_native
+        en.generate = orig_generate
     assert "SECRET PROMPT" not in str(seen["rounds"]) and "a red fox runs" in str(seen["rounds"])
 
 

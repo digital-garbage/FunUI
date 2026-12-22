@@ -139,7 +139,7 @@ def test_the_rewrite_can_come_from_the_engine_and_a_missing_model_hands_the_prom
     assert "could not load" not in str(nodes.RUNS[-1].get("status"))                      # a loaded model serves; a different pick waits for the Load button
     tiny.model = None                                                                    # with nothing loaded, the pick is loaded for the request
     missing = _exec(None, "a fox", enabled=True, engine_model="not/a model", max_length=10)
-    assert missing.args[0] == "a fox" and "could not load the engine model" in nodes.RUNS[-1]["status"]
+    assert missing.args[0] == "a fox" and "could not load the model" in nodes.RUNS[-1]["status"]
 
 
 # --- a single-file fp8 checkpoint ----------------------------------------------

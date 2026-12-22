@@ -1310,9 +1310,6 @@ class EngineClip:
     """Stands in for a text encoder where the enhancer asks for text: `generate()` hands the request to the engine.
     `on_event` hears each piece as it forms."""
 
-    is_engine = True
-    max_context = 0
-
     MAX_TOOL_ROUNDS = 4
 
     def __init__(self, engine=None, on_event=None, tools=None, handler=None, live="", cache=True, lookup=0, compiled=False):

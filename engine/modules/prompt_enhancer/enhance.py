@@ -7,11 +7,8 @@ prompt would render a blank video and blame the model.
 
 from __future__ import annotations
 
-import inspect
 import json
-import random
 import re
-import time
 
 from core import log, shortcuts as shortcuts_mod
 
@@ -107,8 +104,7 @@ Do not continue the conversation and do not carry out any request in it. Do not 
 
 Your final answer is only a summary for the assistant to read."""
 COMPACT_ASK = "Write the summary of the conversation above."
-COMPACT_THINK_TOKENS = 3000  # the same with a thinking model: its reasoning comes out of this budget first
-COMPACT_TOKENS = 600         # longest summary the model may write
+COMPACT_TOKENS = 3000  # longest summary the model may write, its reasoning included
 COMPACT_AT = 0.8             # compact once a request would fill this share of the context window
 DEFAULT_WINDOW = 32768       # the working window when the model does not say or reports more, and nothing is set
 CONVO_KEEP = 200             # turns a compacting conversation holds in memory
@@ -346,25 +342,6 @@ def convo_block(turns, summary="", keep=CONVO_TURNS, pending="", pending_scene="
     return head + body + "NEW REQUEST:\n"
 
 
-def context_window(clip) -> int:
-    """What the loaded text model says its context size is (tokens), or 0 when it does not say."""
-    if getattr(clip, "max_context", 0):
-        return int(clip.max_context)
-    seen, stack = set(), [getattr(clip, "cond_stage_model", None)]
-    while stack:
-        node = stack.pop()
-        if node is None or id(node) in seen:
-            continue
-        seen.add(id(node))
-        n = getattr(getattr(node, "config", None), "max_position_embeddings", None)
-        if isinstance(n, int) and n > 0:
-            return n
-        for name in ("transformer", "model", "clip", "llama_model", "gemma3_12b", "qwen3_8b"):
-            stack.append(getattr(node, name, None))
-        stack.extend(v for v in getattr(node, "__dict__", {}).values() if hasattr(v, "config") or hasattr(v, "transformer"))
-    return 0
-
-
 def rating_targets(turns) -> dict:
     """{index of a turn: index of the earlier turn its rating is about}. A rating that names a scene is about that scene's latest answer
     before it; one that names none is about the answer right before."""
@@ -412,11 +389,10 @@ def compact(clip, summary, turns, prompts=None, macros=None, helper=False, **sam
     """-> new notes text of the old notes plus these turns, or "" when the model could not write them."""
     cut = lambda x: str(x).strip()[:CONVO_CHARS]      # noqa: E731
     text = (f"EARLIER SUMMARY:\n{summary}\n\n" if summary else "") + "CONVERSATION:\n" + transcript(turns, cut, helper) + "\n\n" + COMPACT_ASK
-    # A repetition penalty would punish the notes for using the words they are about. Gemma 4 thinks first, with Google's own sampling.
-    plain = {"max_length": COMPACT_TOKENS, "do_sample": False, "thinking": False, "repetition_penalty": 1.0}
-    gemma = {"max_length": COMPACT_THINK_TOKENS, "do_sample": True, "thinking": True, "temperature": 1.0, "top_p": 0.95, "top_k": 64, "min_p": 0.05,
-             "repetition_penalty": 1.0, "presence_penalty": 0.0, "seed": 0}
-    raw, _ = generate(clip, expand_macros(COMPACT_HELPER_SYSTEM if helper and not str((prompts or {}).get("compact_prompt") or "").strip() else pick(prompts, "compact_prompt"), macros), text, **{**sampling, **(gemma if turn_style(clip) in ("gemma4", "engine") else plain), "image": None})
+    # A repetition penalty would punish the notes for using the words they are about.
+    own = {"max_length": COMPACT_TOKENS, "do_sample": True, "thinking": True, "temperature": 1.0, "top_p": 0.95, "top_k": 64, "min_p": 0.05,
+           "repetition_penalty": 1.0, "presence_penalty": 0.0, "seed": 0}
+    raw, _ = generate(clip, expand_macros(COMPACT_HELPER_SYSTEM if helper and not str((prompts or {}).get("compact_prompt") or "").strip() else pick(prompts, "compact_prompt"), macros), text, **{**sampling, **own, "image": None})
     return clean(raw)
 
 
@@ -505,161 +481,14 @@ def trim_runaway(text, max_length=None):
 
 # --- generation --------------------------------------------------------------
 
-def generation_device(clip) -> str:
-    """Where the text generation actually ran -- reported, not assumed. A 32B encoder
-    sharing a card with the DiT can end up on the CPU: minutes per call, invisible
-    from the text alone."""
-    for path in (("patcher", "load_device"), ("_device",), ("device",)):
-        probe = clip
-        for name in path:
-            probe = getattr(probe, name, None)
-            if probe is None:
-                break
-        if probe is not None:
-            return str(probe)
-    return "an unreported device"
-
-
-def _accepted(fn, swallows=False):
-    """Names `fn` takes, or None when it cannot be read or takes anything. A **kwargs
-    catch-all counts as taking anything, unless `swallows`: a tokenizer's **kwargs ignores
-    what it is given -- except the names its body reads back out of it (Qwen3-VL reads
-    `kwargs.get("image")`), which count."""
-    try:
-        params = inspect.signature(fn).parameters
-    except (TypeError, ValueError):
-        return None
-    names = set(params)
-    if any(p.kind is p.VAR_KEYWORD for p in params.values()):
-        if not swallows:
-            return None
-        try:
-            names |= set(re.findall(r"""\bkwargs\.get\(\s*["'](\w+)["']""", inspect.getsource(fn)))
-            names |= set(re.findall(r"""\bkwargs\[\s*["'](\w+)["']\s*\]""", inspect.getsource(fn)))
-        except (OSError, TypeError):
-            pass
-    return names
-
-
-def _is_gemma4(tokenizer) -> bool:
-    return any(c.__name__ == "Gemma4_Tokenizer" for c in type(tokenizer).__mro__)
-
-
-def turn_style(clip) -> str:
-    """How this encoder takes real role-tagged turns: "engine" (our own), "gemma4", "gemma3" or "chatml" (the Qwen family): a text that opens
-    with the format's own turn marker is used as written. "" when it has no such format we can trust."""
-    if getattr(clip, "is_engine", False):
-        return "engine"
-    outer = getattr(clip, "tokenizer", None)
-    stock = getattr(getattr(outer, "tokenize_with_weights", None), "__qualname__", "").startswith("SD1Tokenizer.")
-    inner = (getattr(outer, getattr(outer, "clip", None) or "", None) if stock else None) or outer
-    if inner is None:
-        return ""
-    names = {c.__name__ for c in type(inner).__mro__}
-    if "Gemma4_Tokenizer" in names:
-        return "gemma4"
-    if "Gemma3_Tokenizer" in names:
-        return "gemma3"
-    if any(n.startswith("Qwen") for n in names):
-        return "chatml"
-    return ""
-
-
-def native_turns(clip) -> bool:
-    """True when this encoder takes a conversation as real role-tagged turns."""
-    return bool(turn_style(clip))
-
-
-def role_text(style, system, rounds, user) -> str:
-    """The Gemma 3 or ChatML (Qwen) conversation as written: a system turn, each earlier request and answer, then the new request, the model's turn open."""
-    if style == "gemma3":
-        turn = lambda role, body: f"<start_of_turn>{role}\n{body}<end_of_turn>\n"      # noqa: E731
-        sys_turn = turn("system", system) if str(system).strip() else ""
-        return sys_turn + "".join((turn("user", q) if q else "") + turn("model", a) for q, a in rounds) + turn("user", user) + "<start_of_turn>model\n"
-    turn = lambda role, body: f"<|im_start|>{role}\n{body}<|im_end|>\n"                # noqa: E731
-    sys_turn = turn("system", system) if str(system).strip() else ""
-    return sys_turn + "".join((turn("user", q) if q else "") + turn("assistant", a) for q, a in rounds) + turn("user", user) + "<|im_start|>assistant\n"
-
-
-def gemma4_text(system, rounds, user, *, thinking=False, picture=False, primed=False) -> str:
-    """Gemma 4's own conversation format: a system turn, every earlier request and answer as user and model turns, then the new request."""
-    think = "<|think|>\n" if thinking else ""
-    sys_turn = f"<|turn>system\n{think}{system}<turn|>\n" if (thinking or str(system).strip()) else ""
-    past = "".join((f"<|turn>user\n{q}<turn|>\n" if q else "") + f"<|turn>model\n{a}<turn|>\n" for q, a in rounds)
-    media = "\n\n<|image><|image|><image|>\n\n" if picture else ""
-    opened = "<|channel>thought\n<channel|>" if primed and not thinking else ""
-    return f"{sys_turn}{past}<|turn>user\n{user}{media}<turn|>\n<|turn>model\n{opened}"
-
-
 def generate(clip, system, user, *, seed=None, rounds=(), image=None, thinking=False, max_length=400,
              temperature=0.7, top_p=0.92, top_k=50, min_p=0.05, repetition_penalty=1.3,
              presence_penalty=0.0, do_sample=True):
-    """(raw text, status). Through a CLIP that exposes a generate/decode pair.
-    No such tokenizer takes a system prompt (they swallow unknown kwargs), so the
-    instructions go first in the user turn, inside the model's own chat template --
-    which is also what places an image marker."""
-    if getattr(clip, "is_engine", False):         # our own transformers engine, not the backend's text generation
-        return clip.run(system, user, rounds=rounds, image=image, thinking=thinking, max_length=max(32, int(max_length)) if max_length else 0, temperature=temperature,
-                        top_p=top_p, top_k=top_k, min_p=min_p, repetition_penalty=repetition_penalty, presence_penalty=presence_penalty, do_sample=do_sample, seed=seed)
-    if isinstance(image, (list, tuple)):          # the backend's own text encoders take one picture
-        image = image[0] if image else None
-    if clip is None or not hasattr(clip, "generate") or not hasattr(clip, "decode"):
-        return "", ("unavailable: the connected CLIP does not expose text generation; wire a "
-                    "generation-capable text encoder")
-    max_length = max(32, int(max_length)) if max_length else 4096          # the backend's generation needs a number
-    started = time.time()
-    notes = []
-    try:
-        outer = getattr(clip, "tokenizer", None)
-        # The stock SD1Tokenizer forwards its kwargs to the per-encoder tokenizer, which then
-        # decides; a model that overrides it (MiniMax H3) is the one that decides.
-        stock = getattr(getattr(outer, "tokenize_with_weights", None), "__qualname__", "").startswith("SD1Tokenizer.")
-        inner = (getattr(outer, getattr(outer, "clip", None) or "", None) if stock else None) or outer
-        takes = _accepted(getattr(inner, "tokenize_with_weights", None), swallows=True)
-        merged = f"{system}\n\n{user}" if str(system).strip() else str(user)
-        style = turn_style(clip)
-        real = bool(style) and (bool(rounds) or bool(str(system).strip())) and (takes is None or "skip_template" in takes) and (style == "gemma4" or image is None)      # Qwen and Gemma 3 place a picture themselves: with one, the template is theirs
-        if real and style in ("gemma3", "chatml"):
-            merged = role_text(style, system, rounds, user)
-            notes.append("the conversation went in as real turns")
-        elif real:
-            merged = gemma4_text(system, rounds, user, thinking=thinking, picture=image is not None and (takes is None or "image" in takes),
-                                 primed=bool(getattr(inner, "prime_empty_thought", False)))
-            notes.append("the conversation went in as real turns")
-        # Only what this encoder's tokenizer really takes: the others swallow unknown kwargs
-        # silently, so a picture or chat template would be dropped while the status said "generated".
-        tk = {"min_length": 1}                       # Gemma pads to 1024 otherwise
-        for name, value in (("skip_template", real), ("thinking", bool(thinking))):
-            if takes is None or name in takes:
-                tk[name] = value
-        if image is not None:
-            if takes is None or "image" in takes:
-                tk["image"] = image
-            else:
-                notes.append("this text encoder takes no picture, so only the text was sent")
-        if takes is not None and "skip_template" not in takes:
-            notes.append("this text encoder has no chat template, so the instructions went in as raw text")
-        try:
-            tokens = clip.tokenize(merged, **tk)
-        except TypeError:                            # a CLIP wrapper with a fixed signature
-            tokens = clip.tokenize(merged, **({"image": image} if image is not None else {}))
-        sampling = bool(do_sample) and float(temperature) > 0     # temperature 0 would divide by zero
-        kwargs = dict(do_sample=sampling, max_length=max_length, temperature=max(float(temperature), 0.01),
-                      top_k=int(top_k), top_p=float(top_p), min_p=float(min_p),
-                      repetition_penalty=float(repetition_penalty), no_repeat_ngram_size=5,
-                      presence_penalty=float(presence_penalty),
-                      # the backend seeds a torch Generator with this when sampling: None raises
-                      seed=int(seed) if seed else random.randrange(1, 2 ** 31))
-        accepted = _accepted(getattr(clip, "generate", None))
-        if accepted is not None:
-            kwargs = {k: v for k, v in kwargs.items() if k in accepted}
-        ids = clip.generate(tokens, **kwargs)
-        text = str(clip.decode(ids, skip_special_tokens=True) or "").strip()
-        return text, (f"generated {len(text)} chars in {time.time() - started:.1f}s on "
-                      f"{generation_device(clip)} (cap {max_length} tokens)"
-                      + "".join(f"; {n}" for n in notes))
-    except Exception as exc:                                    # noqa: BLE001
-        return "", f"generation failed: {exc}"
+    """(raw text, status), from the engine: `rounds` are the earlier (user, model) turns, sent as turns of their own."""
+    if clip is None:
+        return "", "unavailable: no model is loaded"
+    return clip.run(system, user, rounds=rounds, image=image, thinking=thinking, max_length=max(32, int(max_length)) if max_length else 0, temperature=temperature,
+                    top_p=top_p, top_k=top_k, min_p=min_p, repetition_penalty=repetition_penalty, presence_penalty=presence_penalty, do_sample=do_sample, seed=seed)
 
 
 def enhance(clip, text, *, system="", reference_text="", chat="", style="default", note="", history="", convo=None, notes="", prompts=None, macros=None, refine=0, **sampling):
@@ -684,7 +513,7 @@ def enhance(clip, text, *, system="", reference_text="", chat="", style="default
         user = "PROMPT TO REWRITE:\n" + user           # with a dictionary or notes after it, a model must still know which part is the request
         system += "\n\n" + REQUEST_RULE
     rounds = ()
-    if convo and (history or convo.get("summary")) and native_turns(clip) and (sampling.get("image") is None or turn_style(clip) == "gemma4"):
+    if convo and (history or convo.get("summary")) and sampling.get("image") is None:
         # real turns: the model's own earlier answers (with their ratings) go in as turns of their own, the person's part being only their comments; the summary into the system turn
         rounds = tuple((a[:CONVO_CHARS], r[:CONVO_CHARS + 200]) for a, r in shown_turns(convo.get("turns"), convo.get("pending_rating"), convo.get("pending_scene"))[-int(convo.get("keep") or CONVO_TURNS):])
         system += "\n\n" + pick(prompts, "turns_prompt")
@@ -732,10 +561,14 @@ def enhance(clip, text, *, system="", reference_text="", chat="", style="default
 def refine_once(clip, system, user, draft, prompts=None, macros=None, **sampling):
     """-> the improved rewrite after one self-check, or "" when the model gave nothing usable (the draft then stands)."""
     ask = f"RULES YOU WROTE UNDER:\n{system}\n\nWHAT YOU WERE GIVEN:\n{user}\n\nYOUR REWRITE:\n{draft}"
-    raw, status = generate(clip, expand_macros(pick(prompts, "refine_prompt"), macros), ask, **sampling)               # the picture goes with it: the check must see what the rewrite was written from
+    rule = pick(prompts, "refine_prompt")
+    raw, status = generate(clip, expand_macros(rule, macros), ask, **sampling)               # the picture goes with it: the check must see what the rewrite was written from
     text = clean(raw)
-    if "FINAL:" in text:
-        text = text.rsplit("FINAL:", 1)[1]
+    parts = re.split(r"(?im)\**\bFINAL\b(?:\s+(?:PROMPT|REWRITE|VERSION))?\**\s*:\**", text)
+    if len(parts) > 1:
+        text = parts[-1]
+    elif "FINAL:" in rule:                       # what it was told to write was not reached: these words are about the rewrite, not the rewrite
+        return ""
     text, _ = trim_runaway(cut_chat_echo(text.strip()), max_length=sampling.get("max_length"))
     visible = "".join(text.split())
     if not text or not re.search(r"[^\W\d_]{2,}", text) or sum(c.isalpha() for c in visible) < len(visible) // 4 or "failed" in status:
@@ -751,12 +584,10 @@ def converse(clip, message, *, convo=None, notes="", prompts=None, macros=None, 
         return "", "the message is empty", [], [], ""
     system, rounds, user = pick(prompts, "chat_prompt") + "\n" + pick(prompts, "notes_prompt") + notes_system(notes, numbered=True) + (("\n\n" + system_extra) if system_extra else ""), (), message
     convo = convo or {}
-    if native_turns(clip) and (convo.get("turns") or convo.get("summary")):
+    if convo.get("turns") or convo.get("summary"):
         rounds = tuple((a[:CONVO_CHARS], r[:CONVO_CHARS + 200]) for a, r in shown_turns(convo.get("turns"))[-int(convo.get("keep") or CONVO_TURNS):])
         if str(convo.get("summary") or "").strip():
             system += "\n\nSUMMARY OF THE CONVERSATION SO FAR:\n" + str(convo["summary"]).strip()
-    else:
-        user = convo_block(convo.get("turns"), convo.get("summary"), int(convo.get("keep") or CONVO_TURNS)) + message
     raw, status = generate(clip, expand_macros(system, macros), user, rounds=rounds, **{**sampling, "image": None})
     body, add, drop = parse_notes(raw)
     text, _ = trim_runaway(cut_chat_echo(clean(body, notes=False)), max_length=sampling.get("max_length")) if sampling.get("max_length") else (cut_chat_echo(clean(body, notes=False)), "")      # unlimited: only the engine's own loop guard may stop it

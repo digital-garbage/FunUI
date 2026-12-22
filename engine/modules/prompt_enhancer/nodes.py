@@ -50,12 +50,6 @@ SEND = None
 JOB = lambda: ""                 # noqa: E731
 
 
-def _own_encoder(file):
-    """A separate encoder file loaded as a clip. The backend runs encoder files on the engine instead (the `comfy:` source), so this
-    has nothing to load; it stays the one place a test hands in a stand-in."""
-    raise RuntimeError("encoder files run on the engine here: pick the model in the Enhance panel")
-
-
 def _stop_if_interrupted():
     """Hand the job's Stop on: it raises its own cancel, which ends the job cleanly instead of going on to the sampler."""
     CANCEL()
@@ -75,9 +69,8 @@ def loaded_window(clip) -> int:
 def fit(clip, state, fixed_chars, max_length, compact, context_tokens, prompts=None, macros=None, helper=False):
     """-> (about how many tokens the next request fills, the context window, a status note, whether it was summarised now).
     The conversation is summarised first when the request would fill COMPACT_AT of the window (4 characters a token, the answer's room included)."""
-    # A small local model slows down and loses focus on a very long context, so what it reports is only a ceiling: summarising
-    # works to DEFAULT_WINDOW unless the person sets a size.
-    window = int(context_tokens or 0) or min(en.context_window(clip) or en.DEFAULT_WINDOW, en.DEFAULT_WINDOW)
+    # A small local model slows down and loses focus on a very long context: summarising works to DEFAULT_WINDOW unless the person sets a size.
+    window = int(context_tokens or 0) or en.DEFAULT_WINDOW
     real = loaded_window(clip)
     if real and window > real:                                      # a llama.cpp model has the window it was loaded with: summarising has to start before that one fills
         window = real
@@ -105,7 +98,6 @@ def _chat_reply(conversation, message, *, stop, notes="", prompts=None, comments
     """One live answer in a conversation, from the encoder the person picked. -> {"ok", "reply", "status"}. The exchange joins the conversation."""
     key = str(conversation or "").strip()
     editing, editor, text_mode, actions = False, None, False, None
-    engine_failed, engine_model_was = None, ""
     if not key:
         return {"ok": False, "reply": "", "status": "no conversation"}
     engine_model = str(engine_model or "").strip() or (f"comfy:{encoder_file}" if encoder_file else "")
@@ -114,9 +106,7 @@ def _chat_reply(conversation, message, *, stop, notes="", prompts=None, comments
         try:
             ENGINE.serve(engine_model, speed.get("precision", "auto"))
         except Exception as e:                                      # noqa: BLE001
-            if not encoder_file:
-                return {"ok": False, "reply": "", "status": f"could not load the engine model {engine_model}: {e}"}
-            engine_failed, engine_model = e, ""                     # an older project's encoder file: a stand-in may still read it; if not, the engine's own reason is said
+            return {"ok": False, "reply": "", "status": f"could not load the model {encoder_file or engine_model}: {e}"}
         else:
             clip = EngineClip(ENGINE, on_event, live="chat", cache=speed.get("prefix_cache", True), lookup=speed.get("lookup_tokens", 0), compiled=speed.get("compile_decode", False))
             if helper and on_event:                                  # the helper acts on the project: each call is asked of the person
@@ -136,14 +126,8 @@ def _chat_reply(conversation, message, *, stop, notes="", prompts=None, comments
                     clip.tools, clip.handler = rl.tools(), editor
                 else:
                     on_event({"kind": "status", "text": "this model has no tool calls: it proposes a rule change in its answer instead"})
-    if not engine_model:
-        if not encoder_file:
-            return {"ok": False, "reply": "", "status": "pick a model in Composer > Enhance: the pipeline's own encoder cannot chat"}
-        try:
-            clip = _own_encoder(encoder_file)
-        except Exception as e:                                      # noqa: BLE001
-            why = engine_failed if engine_failed is not None else e
-            return {"ok": False, "reply": "", "status": f"could not load the model {encoder_file}: {why}"}
+    else:
+        return {"ok": False, "reply": "", "status": "pick a model in Composer > Enhance: the pipeline's own encoder cannot chat"}
     state = CONVOS.setdefault(key, {"summary": "", "turns": collections.deque(maxlen=en.CONVO_KEEP), "seen": set()})
     CONVOS.move_to_end(key)
     sheet = __import__(__package__ + ".rules", fromlist=["sheet"]).sheet(rules) if editing else ""
@@ -444,27 +428,16 @@ def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_le
             return (text, "prefix/postfix not found")
         body = text[len(pre):len(text) - len(post)].strip()
     engine_model = str(engine_model or "").strip() or (f"comfy:{encoder_file}" if encoder_file else "")          # a file picked from the backend's list runs on the engine
-    engine_failed = None
     if engine_model:
         try:
             ENGINE.serve(engine_model, precision)
             clip = EngineClip(ENGINE, live="rewrite", cache=prefix_cache, lookup=lookup_tokens, compiled=compile_decode)
         except Exception as e:                                  # noqa: BLE001 -- the prompt must still go through
-            if not encoder_file:
-                log.warning("FunUI Prompt enhancer", f"could not load the engine model {engine_model}: {e}; the original prompt is used")
-                _log({"prompt_id": _prompt_id(), "status": f"could not load the engine model {engine_model}: {e}", "before": text,
-                      "after": text, "thinking": "", "sent": "", "ok": False})
-                return (text, "engine failed")
-            engine_failed, engine_model = e, ""                 # the encoder file is read by _own_encoder below; if that cannot, the engine's own reason is said
-    if not engine_model and encoder_file:
-        try:
-            clip = _own_encoder(encoder_file)
-        except Exception as e:                                  # noqa: BLE001 -- the prompt must still go through
-            why = engine_failed if engine_failed is not None else e
-            log.warning("FunUI Prompt enhancer", f"could not load {encoder_file}: {why}; the original prompt is used")
-            _log({"prompt_id": _prompt_id(), "status": f"could not load the model {encoder_file}: {why}", "before": text,
+            picked = encoder_file or engine_model
+            log.warning("FunUI Prompt enhancer", f"could not load the model {picked}: {e}; the original prompt is used")
+            _log({"prompt_id": _prompt_id(), "status": f"could not load the model {picked}: {e}", "before": text,
                   "after": text, "thinking": "", "sent": "", "ok": False})
-            return (text, "encoder failed")
+            return (text, "engine failed")
     if clip is None:
         _log({"prompt_id": _prompt_id(), "status": "no model is picked", "before": text, "after": text, "thinking": "", "sent": "", "ok": False})
         return (text, "no model")
