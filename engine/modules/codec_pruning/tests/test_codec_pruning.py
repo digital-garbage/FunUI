@@ -120,3 +120,27 @@ def test_the_run_note_says_what_was_kept():
     note = server._pruned_note(refs)
     assert note.startswith("kept 1 of 4 reference tokens (25%): picture 1: 1 of 4")
     assert server._pruned_note([refs[1]]).startswith("there is no reference")
+
+
+def test_a_reference_the_codec_cannot_read_is_used_whole(monkeypatch):
+    from engine.models.h3 import references
+    from engine.modules.codec_pruning import server
+    said = []
+
+    def broken(rgb, clip, share):
+        raise RuntimeError("no x264 today")
+    monkeypatch.setattr(server.prune, "keep_mask", broken)
+    blocks = [{"kind": "image", "frames": torch.rand(1, 64, 64, 3), "latent_h": 4, "latent_w": 4}]
+    server.start(blocks, 0.7, True, said.append)
+    made = references.encode_blocks(blocks, lambda f: torch.zeros(1, 24, 1, 4, 4), None)
+    assert "keep" not in made[0] and len(said) == 1 and "used whole" in said[0] and "no x264 today" in said[0]
+
+
+def test_both_spellings_of_the_vector_flag_are_understood_and_a_library_without_it_is_refused(monkeypatch):
+    from types import SimpleNamespace
+
+    import av.codec.context as context
+    from engine.modules.codec_pruning import prune, server
+    for names, there in ((("export_mvs",), True), (("EXPORT_MVS",), True), ((), False)):
+        monkeypatch.setattr(context, "Flags2", SimpleNamespace(**{n: 1 for n in names}))
+        assert prune.available() is there and (server.unavailable() is None) is there

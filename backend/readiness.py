@@ -26,10 +26,10 @@ def _run(cmd, timeout=20, answer="stderr"):
         return 1, str(exc)
 
 
-def _encode_test(ffmpeg: str, encoder: str):
+def _encode_test(ffmpeg: str, encoder: str, *options: str):
     """Encode eight small frames with `encoder`: (works, why not)."""
     code, said = _run([ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=256x256:r=24", "-frames:v", "8",
-                       "-c:v", encoder, "-pix_fmt", "yuv420p", "-f", "null", "-"])
+                       "-c:v", encoder, "-pix_fmt", "yuv420p", *options, "-f", "null", "-"])
     return code == 0, " | ".join(l.strip() for l in said.splitlines() if l.strip())[-500:]
 
 
@@ -180,6 +180,10 @@ def collect(speed: bool = False) -> List[dict]:
         rows.append(_row("ok", "ffmpeg: " + (said.splitlines()[0][:60] if said else "found")))
         ok, why = _encode_test(ffmpeg, "libx264")
         rows.append(_row("ok" if ok else "fail", "The CPU video encoder (x264) works." if ok else f"The CPU video encoder (x264) failed: {why}"))
+        for name, encoder, options in (("H.265", "libx265", ()), ("AV1", "libsvtav1", ("-svtav1-params", "tune=0"))):
+            ok, why = _encode_test(ffmpeg, encoder, *options)
+            rows.append(_row("ok", f"The CPU encoder for {name} works.") if ok else
+                        _row("warn", f"This ffmpeg cannot write {name} on the CPU: where the graphics card cannot write it either, such videos are saved as H.264. {why}"))
     try:
         import torch
         cuda = torch.cuda.is_available()

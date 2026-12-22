@@ -343,9 +343,7 @@ class H3:
         scale = ms.audio_scale
         gen = torch.manual_seed(seed)
         noise = [torch.randn(s, generator=gen) for s in shapes]          # as ComfyUI does for a video+audio latent
-        raw = noise
-        if noise_edit is not None:
-            noise = noise_edit(noise)                                    # a module may start the run from another noise (Shot memory)
+        self.denoiser.probes, self.denoiser._probe_sig = None, None      # the first call at each size of this run is timed part by part
         text = self.denoiser.preprocess_text_embeds(cond.embeds.to(device=device, dtype=self.denoiser.dtype or torch.float32))
         pins = [{"resolved_frame_index": k["index"],
                  **({"latent": k["latent"].to(device, dtype=torch.float32)} if k.get("latent") is not None else {}),     # a pin may be sound only (Streaming)
@@ -418,18 +416,25 @@ class H3:
                 if note:
                     note(f"Two stages not used this time: {plan}")
                 plan = None
+        depth, (h1, w1) = (plan.get("first_t", shapes[0][2]), plan["grid"]) if plan else (shapes[0][2], shapes[0][-2:])
+        drawn = {}
+
+        def opening(parts):
+            """The noise the run starts from: a crop at the size of its first step (a resize would smooth it), then what a module makes of it
+            (Shot memory). The edit sees the grid it is for, so a layout is planted whole and not cut."""
+            drawn["full"] = parts
+            if plan:
+                parts = [parts[0][:, :, :depth, :h1, :w1].contiguous(), *parts[1:]]
+            return parts if noise_edit is None else noise_edit(parts)
 
         if seed_search is not None:
             # A module may try other seeds for ONE step each and keep the noise it likes (First-step seed search): `probe` gives
             # the first step's clean picture guess for a candidate noise, as the model call of the stage that starts the run.
-            grid = (plan["grid"] if plan else None)
-            sigma0 = plan["first"][:1] if plan else sigmas[:1]
-            t0 = plan.get("first_t", shapes[0][2]) if plan else shapes[0][2]
-            shp0 = [torch.Size([*shapes[0][:2], t0, *grid]), shapes[1]] if plan else shapes
+            sigma0 = (plan["sigmas"] if plan.get("c2s") else plan["first"])[:1] if plan else sigmas[:1]
+            shp0 = [torch.Size([*shapes[0][:2], depth, h1, w1]), shapes[1]]
 
             def probe(candidate):
-                cand = [c[:, :, :t0, :grid[0], :grid[1]].contiguous() if (plan and i == 0) else c for i, c in enumerate(candidate)]
-                packed, _ = S.pack_latents(cand)
+                packed, _ = S.pack_latents(candidate)
                 xs = ms.noise_scaling(sigma0, packed, torch.zeros_like(packed)).to(device)
                 was = state.probing if state is not None else False
                 if state is not None:
@@ -459,31 +464,32 @@ class H3:
                         state.probing, state.step = was, step_was
                 return S.unpack_latents(out, shp0)[0].detach().cpu()
 
-            noise = seed_search(raw, noise_edit or (lambda n: n), probe)
+            start = seed_search(noise, opening, probe)
+        else:
+            start = opening(noise)
+        noise = drawn["full"]                                            # what the full size takes at a hand-over: the seed's own noise
         if plan is None:
-            noise_p, _ = S.pack_latents(noise)
+            noise_p, _ = S.pack_latents(start)
             x = ms.noise_scaling(sigmas[:1], noise_p, torch.zeros_like(noise_p)).to(device)
             x = run_stage(shapes, x, sigmas, wrap_stepper(stepper), {**(hooks or {}), "stage": (0, len(sigmas) - 1, True)})
             v, a = S.unpack_latents(x.cpu(), shapes)
             return v, S.scale_audio(a, 1.0 / scale)
 
         if plan.get("c2s"):
-            return self._c2s(plan, stages, shapes, noise, seed, pins, refs, refs_first, cond, scale, device, hooks, state, run_hooks, extra,
+            return self._c2s(plan, stages, shapes, start, seed, pins, refs, refs_first, cond, scale, device, hooks, state, run_hooks, extra,
                              run_stage, wrap_stepper, stepper, note, payload, ms)
 
-        first, second, (h1, w1) = plan["first"], plan["second"], plan["grid"]
+        first, second = plan["first"], plan["second"]
         steppe = bool(plan.get("steppe"))                     # the whole schedule runs small and a Steppe network enlarges it: no second stage
 
         def stage_to(n):                                    # a LoRA set for one stage rides only while that stage runs
             if run_hooks is not None:
                 run_hooks.additions.current = n
         n1 = len(first) - 1
-        self.denoiser.probes, self.denoiser._probe_sig = None, None          # the first call at each size of this run is timed part by part
         if state is not None:
             state.steps = n1 + (0 if steppe else len(second) - 1)
         small = [torch.Size([*shapes[0][:3], h1, w1]), shapes[1]]
-        # A crop of the full noise keeps its statistics (a resize would smooth them) and is fixed by the seed.
-        small_noise, _ = S.pack_latents([noise[0][..., :h1, :w1].contiguous(), noise[1]])
+        small_noise, _ = S.pack_latents(start)
         seen = {}
 
         def keep(i, x, d0):
@@ -567,7 +573,7 @@ class H3:
         v, a = S.unpack_latents(x.cpu(), shapes)
         return v, S.scale_audio(a, 1.0 / scale)
 
-    def _c2s(self, plan, stages, shapes, noise, seed, pins, refs, refs_first, cond, scale, device, hooks, state, run_hooks, extra,
+    def _c2s(self, plan, stages, shapes, start, seed, pins, refs, refs_first, cond, scale, device, hooks, state, run_hooks, extra,
              run_stage, wrap_stepper, stepper, note, payload, ms):
         """Coarse-to-Sparse (C2S): every step on its own grid (fewer latent frames and a smaller picture early, from the model's spectrum),
         the noisy state grown by SPEED's spectral hand-over whenever the grid grows, and attention limited to a window that shrinks as the
@@ -630,9 +636,7 @@ class H3:
         def stage_to(n):
             if run_hooks is not None:
                 run_hooks.additions.current = n
-        t, h, w = runs[0][0]
-        x0v = noise[0][:, :, :t, :h, :w].contiguous()            # a crop of the seed's noise keeps its statistics
-        x, _ = S.pack_latents([x0v, noise[1]])
+        x, _ = S.pack_latents(start)
         from engine.models.h3 import dit
         x = ms.noise_scaling(ms_sigmas[:1], x, torch.zeros_like(x)).to(device)
         handed = []
@@ -1081,6 +1085,11 @@ def _run(manifest, ctx) -> dict:
     sigmas = hooks.schedule(base_sigmas)                              # the modules that bend the schedule have registered by now
     hooks.state.steps = len(sigmas) - 1
 
+    if getattr(hooks.state, "dwd", False) and getattr(sample_values["stages"], "steppe", None) is not None:
+        ctx.note("Two stages", "Not used this time: the pi-H3 DWD adapter paints the finished picture itself, so there is nothing for the Steppe upscaler "
+                               "to enlarge. The run is drawn at the full size.")
+        sample_values["stages"] = None
+
     streaming = sample_values.get("streaming")
     if streaming is None and frames_out != length:
         ctx.note("Length", f"H3 makes {frames_out} frames where {length} were asked: its clips are 5, 22, 39 ... frames long (steps of 17)")
@@ -1324,6 +1333,7 @@ def wav_bytes(sound: torch.Tensor, rate: int) -> bytes:
 
 ENCODERS = ("auto", "gpu", "cpu")
 CODECS = ("h264", "h265", "av1")
+NAMES = {"h264": "H.264", "h265": "H.265", "av1": "AV1"}
 QUALITIES = ("standard", "high", "maximum")
 # constant-quality numbers: the GPU encoder needs a lower number than x264/x265 for the same look; 23 smears fine texture on a diffusion picture
 AV1_QUALITY = {"gpu": {"standard": "36", "high": "28", "maximum": "20"}, "cpu": {"standard": "38", "high": "30", "maximum": "22"}}
@@ -1359,26 +1369,32 @@ def _keep_clean(ctx, station, frames) -> None:
 
 def mp4_bytes(pictures: torch.Tensor, wav: bytes, fps: int, job: str, encode=None, note=None) -> bytes:
     """A video with AAC sound through the system's ffmpeg; the job id goes in the comment tag. `encode` ({"encoder", "codec", "quality"},
-    default CPU H.264 at high quality): the GPU encoder when asked for and it works, else the CPU (the video is kept either way, `note` says why).
+    default CPU H.264 at high quality): the GPU encoder when asked for and it works, else the CPU, and H.264 where this ffmpeg cannot write the chosen
+    format (the video is kept either way, `note` says why).
     Frames go to ffmpeg a few at a time, so no second copy of the whole clip is made."""
     encode = {"encoder": "cpu", "codec": "h264", "quality": "high", **(encode or {})}
     if encode["encoder"] not in ENCODERS or encode["codec"] not in CODECS or encode["quality"] not in QUALITIES:
         raise ValueError("The save options are an encoder (auto, gpu, cpu), a codec (h264, h265, av1) and a quality (standard, high, maximum).")
-    attempts = ([True] if encode["encoder"] != "cpu" and encode["codec"] not in _GPU_ENCODER_REFUSED else []) + [False]      # a card that refused a codec once keeps refusing it: later videos in that codec go straight to the CPU
+    codec = encode["codec"]
+    attempts = ([(codec, True)] if encode["encoder"] != "cpu" and codec not in _GPU_ENCODER_REFUSED else []) + [(codec, False)]      # a card that refused a codec once keeps refusing it: later videos in that codec go straight to the CPU
+    if codec != "h264":
+        attempts.append(("h264", False))
     why = None
     if encode["encoder"] != "cpu" and encode["codec"] in _GPU_ENCODER_REFUSED and note:
         note(f"saved on the CPU: the graphics card's encoder refused to start for {encode['codec'].upper()} earlier in this backend session")
-    for gpu in attempts:
+    for form, gpu in attempts:
         try:
-            data = _encode_mp4(pictures, wav, fps, job, video_codec_args(encode["codec"], gpu, encode["quality"]))
+            data = _encode_mp4(pictures, wav, fps, job, video_codec_args(form, gpu, encode["quality"]))
         except ValueError as exc:
-            if not gpu:
+            if (form, gpu) == attempts[-1]:
                 raise
             why = " | ".join(l.strip() for l in str(exc).split(": ", 1)[-1].splitlines() if l.strip())[-700:]            # all of ffmpeg's own lines, so the cause is readable
-            if any(k in why.lower() for k in ("no capable devices", "cannot load", "openencodesession", "unsupported device", "cuda", "nvenc", "nvcuvid")):
+            if gpu and any(k in why.lower() for k in ("no capable devices", "cannot load", "openencodesession", "unsupported device", "cuda", "nvenc", "nvcuvid")):
                 _GPU_ENCODER_REFUSED.add(encode["codec"])         # the card itself said no: later videos in this codec skip it
             continue
-        if why and note:
+        if form != codec and note:
+            note(f"the ffmpeg of this backend could not write {NAMES[codec]} ({why}); saved as H.264 instead")
+        elif why and note:
             note(f"the GPU encoder could not write the video ({why}); saved on the CPU instead")
         return data
     raise ValueError("no encoder could write the video")

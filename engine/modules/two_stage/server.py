@@ -35,8 +35,15 @@ class Stages:
         """How much smaller (per side) the first stage's picture is than the full one: 1.0 when the run is not staged."""
         if self.c2s:
             return self.lowest
+        if self.steppe is not None:
+            return min(1.0, self._half(h)[0] / h) if self.steppe_size else 1.0
         grid = R.small_grid(h, w, self.size)
         return 1.0 if grid == (h, w) else grid[0] / h
+
+    @staticmethod
+    def _half(*sides) -> tuple:
+        """The latent sides Steppe doubles back to (or just past) these, kept even for H3's 2x2 patches."""
+        return tuple(-(-n // 2) + (-(-n // 2)) % 2 for n in sides)
 
     def plan(self, sigmas, h, w, sampling=None, frames=None):
         """-> {first, second, cut, grid} or a sentence saying why the run is not staged. Coarse-to-Sparse: {c2s, grids (latent t, h, w
@@ -129,11 +136,11 @@ class Stages:
         return (frames, rows, cols)
 
     def _steppe_plan(self, sigmas, h, w):
-        """The whole schedule at half the width and height (the grid Steppe doubles back, kept even for H3's 2x2 patches); None when only
+        """The whole schedule at half the width and height (the grid Steppe doubles back); None when only
         the frame rate is doubled: the run keeps its size and is plain."""
         if not self.steppe_size:
             return None
-        grid = (-(-h // 2) + (-(-h // 2)) % 2, -(-w // 2) + (-(-w // 2)) % 2)
+        grid = self._half(h, w)
         if grid[0] >= h and grid[1] >= w:
             return "the picture is too small to draw at half the size"
         return {"first": sigmas, "second": None, "cut": len(sigmas) - 1, "grid": grid, "steppe": True}
@@ -223,8 +230,17 @@ def _stops(exc) -> bool:
 
 def sample(run) -> None:
     s = run.settings
+    steppe = None
+    if s.get("finish_by") == "steppe":
+        try:
+            steppe = _load_steppe(run)
+        except Exception as exc:
+            if _stops(exc):
+                raise
+            run.note(f"the Steppe upscaler was left out: {exc}. The run finishes with a second sampling pass instead.")
+            s = {**s, "finish_by": "sampling"}
     upscaler, use = None, None
-    if s.get("resize") == "upscaler":
+    if s.get("resize") == "upscaler" and s.get("finish_by", "sampling") == "sampling":
         try:
             sha = s.get("upscaler") or ""
             if not sha:
@@ -240,15 +256,6 @@ def sample(run) -> None:
             run.note(f"the latent upscaler was left out: {exc}. The hand-over is enlarged by Bicubic instead.")
             s = {**s, "resize": "bicubic"}
             upscaler, use = None, None
-    steppe = None
-    if s.get("finish_by") == "steppe":
-        try:
-            steppe = _load_steppe(run)
-        except Exception as exc:
-            if _stops(exc):
-                raise
-            run.note(f"the Steppe upscaler was left out: {exc}. The run finishes with a second sampling pass instead.")
-            s = {**s, "finish_by": "sampling"}
     stages = Stages(s, run.note, upscaler, use, steppe)
     stages.values = run.values
     if steppe is not None:

@@ -279,3 +279,62 @@ def test_full_size_choices_execute_for_short_refinements(small, full):
                  "step_after": [lambda i, x, d: seen.append(i)]}
         out = stepper(lambda x, sigma: .1*x + .4, torch.ones(1, 1, 64), tail, hooks)
         assert torch.isfinite(out).all() and seen == list(range(full)), name
+
+
+def _staged(settings, noise_edit=None, search=None, steppe=None, note=lambda text: None, steps=6):
+    """A run of the tiny model -> the video noise its first call got."""
+    from engine.models.h3.tests.test_parallel import tiny_model
+    model = h3.H3.__new__(h3.H3)
+    model.denoiser, model.sampling = tiny_model(), S.ModelSamplingAV()
+    model.denoiser.probes = [{"rows": 1, "layout": 0.0, "embed": 0.0, "blocks": []}]            # what an earlier run left
+    calls, real = [], model.denoiser.forward
+    model.denoiser.forward = lambda v, *a, **k: (calls.append(v.clone()), real(v, *a, **k))[1]
+    cond = types.SimpleNamespace(embeds=torch.randn(1, 4, 24), token_tags=torch.ones(4, dtype=torch.long))
+    shapes = [torch.Size([1, 8, 7, 32, 48]), torch.Size([1, 6, 2, 10])]
+    model.denoise(cond, shapes, 3, torch.linspace(1.0, 0.0, steps + 1), steppers.STEPPERS["euler"], {}, "cpu", note=note, noise_edit=noise_edit, seed_search=search,
+                  stages=None if settings is None else Stages(settings, lambda text: None, steppe=steppe))
+    return calls
+
+
+@pytest.mark.parametrize("settings, steppe, small", [
+    (None, None, (7, 32, 48)),
+    ({"size": 0.7, "steps": 2, "refine_steps": 3}, None, (7, 24, 36)),
+    ({"finish_by": "steppe"}, (None, None), (7, 16, 24)),
+    ({"finish_by": "c2s", "c2s_delta": 0.005}, None, None)])
+def test_a_module_edits_the_noise_at_the_size_the_run_starts_on(settings, steppe, small):
+    seen = []
+
+    def edit(parts):
+        seen.append(tuple(parts[0].shape[2:]))
+        return [torch.full_like(parts[0], 5.0), *parts[1:]]
+    calls = _staged(settings, noise_edit=edit, steppe=steppe)
+    assert len(seen) == 1 and seen[0] == tuple(calls[0].shape[2:]) and (small is None or seen[0] == small)
+    assert torch.allclose(calls[0], torch.full_like(calls[0], 5.0))
+    seen.clear()
+    calls = _staged(settings, noise_edit=edit, steppe=steppe, search=lambda raw, edited, probe: (probe(edited(raw)), edited(raw))[1])
+    assert torch.allclose(calls[1], torch.full_like(calls[1], 5.0)) and set(seen) == {tuple(calls[0].shape[2:])}       # a searched seed starts the same way
+
+
+def test_the_first_call_lines_are_those_of_this_run():
+    said = []
+    calls = _staged({"finish_by": "c2s", "c2s_delta": 0.005}, note=said.append)
+    assert sum(line.startswith("first call at") for line in said) == len({tuple(c.shape) for c in calls})
+
+
+def test_the_pictures_shrink_to_the_size_steppe_draws_at():
+    make = lambda **kw: Stages({"finish_by": "steppe", "size": 0.9, **kw}, lambda text: None, steppe=(None, None))      # noqa: E731
+    sigmas = torch.linspace(1.0, 0.0, 7)
+    for h, w in ((48, 80), (46, 80)):
+        assert make().small_ratio(h, w) == make().plan(sigmas, h, w)["grid"][0] / h
+    assert make(steppe_size=False).small_ratio(48, 80) == 1.0
+
+
+def test_the_latent_upscaler_is_loaded_only_where_it_is_used(monkeypatch):
+    from engine.modules.two_stage import server as T
+    monkeypatch.setattr(T, "_load_steppe", lambda run: (types.SimpleNamespace(info={"name": "s"}), None))
+    asked = []
+    for finish in ("steppe", "c2s"):
+        run = types.SimpleNamespace(settings={"finish_by": finish, "resize": "upscaler", "upscaler": "file"}, note=lambda text: None, values={},
+                              ctx=types.SimpleNamespace(model_file=lambda sha: asked.append(sha) or "x"))
+        T.sample(run)
+    assert asked == [] and run.values["stages"].c2s

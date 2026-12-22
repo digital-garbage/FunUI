@@ -94,8 +94,9 @@ def test_the_seeds_are_judged_with_the_lora_of_the_first_stage():
     hooks.state.steps = 3
 
     def search(raw, edit, probe):
-        probe(raw)
-        return raw
+        start = edit(raw)
+        probe(start)
+        return start
     model.denoise(cond, [torch.Size([1, 8, 3, 8, 8]), torch.Size([1, 6, 2, 5])], 3, torch.linspace(1.0, 0.0, 4), steppers.STEPPERS["euler"], hooks.stepper(),
                   torch.device("cpu"), wrap=hooks.wrap, state=hooks.state, run_hooks=hooks, seed_search=search, stages=Stages({"steps": 2, "refine_steps": 1, "size": 0.5, "resize": "bicubic"}, lambda text: None, None, None, None), note=lambda text: None)
     assert used and used[0] is True and False in used and hooks.additions.current != 1

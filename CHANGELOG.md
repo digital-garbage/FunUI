@@ -25,12 +25,17 @@ What is new in each version, in plain words. Newest first.
 - Models & Pipeline has two small buttons above every page: Refresh, and Undo, which takes back one change at a time and names it first.
 - The LoRA page shows eight groups that open and close, one per LoRA, each with its file, strengths and stage.
 - The Taste key is back in Settings ▸ Models & Pipeline ▸ System. With a key typed, Attention steering and Shot memory learn under that name; without one they learn for each model file. **Freeze learning** stops both.
-- Codec pruning needs no extra download any more and runs on every system: FunUI has its own code for it.
+- Codec pruning needs no extra download any more and runs on every system: FunUI has its own code for it. A reference it cannot read is used whole.
+- A video is saved as H.264 when the backend's ffmpeg cannot write the chosen H.265 or AV1, and Status says so before a run.
+- Shot memory works together with Two stages: the liked layout is placed on the smaller picture the run starts from.
 - A scene starts from the last frame of the clip before it even when it was added a moment before **Generate**.
 - The preview plays without dropping frames in its first seconds: the video is read ahead, and the timeline costs the browser far less while it plays.
 - The takes of a scene fold to one line that keeps the Earlier and Later buttons. Every take can be reached, and generating again with the same seed and settings shows the take it already made instead of listing it twice.
 - The variables in the Composer stand in one list, a line for each.
 - The prompt enhancer sends each shortcut and lorebook entry once, also when it is picked in two places, and keeps a rating next to the rewrite it is about. The shortcuts it shows the model can be edited in Composer ▸ Enhance ▸ Reference.
+- What you write or pick for the enhancer and the Helper is sent whole: long notes, answers, variables and conversations are no longer shortened. Shortcuts picked by name are always sent, and a lorebook gives the entries the prompt mentions.
+- Every instruction the app sends to the language model can be read and changed in Composer ▸ Enhance ▸ System prompts, the Helper's too.
+- The enhancer sees every picture of a scene, and a video or sound among the references no longer stops the rewrite.
 - The Helper is told your Notes and its tools once, and no longer gets copies of the enhancer's conversation.
 - The names of the timeline's tracks stay in view however far you scroll, and Render is easier to read in the light theme.
 - Roll back names the version, branch and commit it goes back to.

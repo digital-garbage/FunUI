@@ -185,6 +185,8 @@ def _mask(block, z):
         return None
     if hasattr(keep, "result"):
         keep = keep.result()
+    if keep is None:
+        return None
     want = (z.shape[2], z.shape[3] // 2, z.shape[4] // 2)
     if tuple(keep.shape) != want:
         raise ValueError(f"the codec pruning mask of a reference is {tuple(keep.shape)} tokens, its latent is {want}")

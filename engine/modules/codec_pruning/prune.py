@@ -49,13 +49,18 @@ def _encoded(rgb: np.ndarray, how: dict) -> io.BytesIO:
     return file
 
 
+def _vectors_flag():
+    """PyAV's flag that asks the decoder for its motion vectors (older versions spell it in capitals), or None."""
+    from av.codec.context import Flags2
+    return getattr(Flags2, "export_mvs", None) or getattr(Flags2, "EXPORT_MVS", None)
+
+
 def _decoded(file):
     """Yields (brightness [H, W] float32, vectors or None) for each frame."""
     import av
-    from av.codec.context import Flags2
     with av.open(file) as box:
         stream = box.streams.video[0]
-        stream.codec_context.flags2 |= Flags2.export_mvs
+        stream.codec_context.flags2 |= _vectors_flag()
         for frame in box.decode(stream):
             plane = frame.planes[0]
             luma = np.frombuffer(plane, np.uint8).reshape(-1, plane.line_size)[:frame.height, :frame.width].astype(np.float32)
@@ -195,9 +200,9 @@ def as_bytes(frames: torch.Tensor) -> np.ndarray:
 
 
 def available() -> bool:
-    """Whether this machine's PyAV can write x264."""
+    """Whether this machine's PyAV can write x264 and give the motion vectors back."""
     try:
         import av
-        return "libx264" in av.codecs_available
+        return "libx264" in av.codecs_available and _vectors_flag() is not None
     except Exception:  # noqa: BLE001
         return False
