@@ -26,7 +26,7 @@ What is new in each version, in plain words. Newest first.
 - The LoRA page shows eight groups that open and close, one per LoRA, each with its file, strengths and stage.
 - The Taste key is back in Settings ▸ Models & Pipeline ▸ System. With a key typed, Attention steering and Shot memory learn under that name; without one they learn for each model file. **Freeze learning** stops both.
 - Codec pruning needs no extra download any more and runs on every system: FunUI has its own code for it. A reference it cannot read is used whole.
-- A video is saved as H.264 when the backend's ffmpeg cannot write the chosen H.265 or AV1, and Status says so before a run.
+- A video is saved as H.264 when the backend's ffmpeg cannot write the chosen H.265 or AV1. **Check this machine** in Settings ▸ Ready to generate? names it before a run.
 - Shot memory works together with Two stages: the liked layout is placed on the smaller picture the run starts from.
 - A scene starts from the last frame of the clip before it even when it was added a moment before **Generate**.
 - The preview plays without dropping frames in its first seconds: the video is read ahead, and the timeline costs the browser far less while it plays.
