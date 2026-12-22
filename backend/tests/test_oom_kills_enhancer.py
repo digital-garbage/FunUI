@@ -53,7 +53,28 @@ def test_oom_retry_reapplies_the_job_plan_once(monkeypatch):
     runner.modules = {"lora": (SimpleNamespace(station="load", title="LoRA"), "funui_test_retry_module")}
     monkeypatch.setattr(runner.memory, "kill", lambda: True)
     job = Job("test", {"model": {"family": "fixture"}, "plan": [{"station": "load", "module": "lora"}]})
-    control = SimpleNamespace(progress=lambda *args: None)
+    control = SimpleNamespace(progress=lambda *args: None, begin_again=lambda: [])
     assert runner._call(job, control) == {"picture": ["ready"]}
     assert calls == [[[4.0] * 4], [[4.0] * 4]]
     assert torch.count_nonzero(model(torch.ones(1, 4))) == 0
+
+
+def test_the_finished_chunks_of_a_failed_run_are_kept_and_those_of_a_stopped_one_are_not():
+    from types import SimpleNamespace
+    import pytest
+    from backend.jobs import Cancelled, Job, JobFailed
+    from backend.runner import Runner
+    dropped = []
+    runner = Runner(None, SimpleNamespace(discard=dropped.append), "cpu")
+    for error, kept in ((RuntimeError("cuda broke"), True), (JobFailed("out of memory", stage="sample"), True), (Cancelled(), False)):
+        dropped.clear()
+
+        def call(job, control, error=error):
+            job.partial = {"parts": ["a", "b"]}
+            raise error
+        runner._call = call
+        with pytest.raises(JobFailed if kept else Cancelled) as got:
+            runner(Job("j", {}), None)
+        assert dropped == ([] if kept else ["a", "b"])
+        if kept:
+            assert got.value.results == {"video_parts": ["a", "b"]} and str(error) in got.value.reason

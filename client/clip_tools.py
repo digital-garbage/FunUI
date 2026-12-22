@@ -42,14 +42,23 @@ def run_tool(backend, tool, media, model, options, interrupted=lambda: None) -> 
     if not src or not os.path.isfile(src):
         raise ToolFailed(f"{media.get('filename')} is not in the {media.get('type') or 'output'} folder (anymore).")
     interrupted()
-    sha = file_sha256(Path(src))
-    try:
-        conn.upload(Path(src), sha, should_stop=lambda: _stopped(interrupted))
-        interrupted()
-        started = conn._json("POST", "/api/tools/run", {"tool": tool, "sha": sha, "name": os.path.basename(src),
-                                                         "model": model or "", "options": options or {}})
-    except ServerError as exc:
-        raise ToolFailed(str(exc)) from None
+    request = {"tool": tool, "name": os.path.basename(src), "model": model or "", "options": options or {}}
+    pieces = video_pipe.parts_of(src) if tool == "upscale" else []           # Interpolate needs both pictures at every seam, so it gets the whole clip
+    started = None
+    if pieces:                                              # a streamed video the backend made: it still holds the pieces, so nothing is sent
+        try:
+            started = conn._json("POST", "/api/tools/run", {**request, "sha": pieces[0], "shas": pieces})
+        except ServerError as exc:
+            if exc.status == 0:
+                raise ToolFailed(str(exc)) from None        # any other answer: this backend does not hold them all, the whole clip goes
+    if started is None:
+        sha = file_sha256(Path(src))
+        try:
+            conn.upload(Path(src), sha, should_stop=lambda: _stopped(interrupted))
+            interrupted()
+            started = conn._json("POST", "/api/tools/run", {**request, "sha": sha})
+        except ServerError as exc:
+            raise ToolFailed(str(exc)) from None
     remote = started["job_id"]
     lost = 0
     while True:
@@ -82,12 +91,20 @@ def run_tool(backend, tool, media, model, options, interrupted=lambda: None) -> 
     folder = Path(video_pipe.comfy_dir("temp") or "") / SUBFOLDERS[tool]
     folder.mkdir(parents=True, exist_ok=True)
     name = video_pipe.free_name(str(folder), media["filename"], "x" if tool == "interpolate" else (model or "up"))
+    made = result.get("shas") or []
+    files = [folder / f".{remote}-{k:05d}.mov" for k in range(len(made))]
     try:
-        conn.download(result["sha"], folder / name, should_stop=lambda: _stopped(interrupted))
+        for one, dest in zip(made or [result["sha"]], files or [folder / name]):
+            conn.download(one, dest, should_stop=lambda: _stopped(interrupted))
+        if made:
+            video_pipe.join_files(files, folder / name, folder)
     except DownloadStopped:
         raise jobs.Stopped() from None
-    except ServerError as exc:
+    except (ServerError, video_pipe.ClipError) as exc:
         raise ToolFailed(f"The result could not be brought to this computer: {exc}") from None
+    finally:
+        for piece in files:
+            piece.unlink(missing_ok=True)
     video_pipe.inherit_raw(media, name)             # the next shot continues from the picture before this step, not after it
     return {"media": {"filename": name, "subfolder": SUBFOLDERS[tool], "type": "temp"}}
 

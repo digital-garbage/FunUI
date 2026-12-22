@@ -167,6 +167,25 @@ test("a run that fails while running says which module and the backend's own rea
   assert.match(document.body.textContent.replace(before, ""), /failed in two_stage: Saving image outside the output folder/);
 });
 
+test("a streamed run that fails late puts the finished part on the scene, and a part that sits out from now on is named", async () => {
+  const { app, doc } = rig("idle", { generate: async () => true, waitForTerminal: () => Object.assign(Promise.resolve("failed"), { cancel() {} }) });
+  app.generate.run.state.error = { module: "two_stage", held: true, message: "KeyError" };
+  app.generate.run.state.images = [{ filename: "part.mp4" }];
+  const before = document.body.textContent;
+  await app.runner.units(["a"]);
+  const said = document.body.textContent.replace(before, "");
+  assert.equal(doc.scene_renders.a.media.filename, "part.mp4");
+  assert.match(said, /finished before the failure is on the scene/);
+  assert.match(said, /two_stage sits out from now on/);
+});
+
+test("a streamed run from before the reload that failed still brings its finished part", async () => {
+  const { handlers, doc } = rig("failed");
+  handlers.adopt({ sceneId: "a", projectId: "P" });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(doc.scene_renders.a.media.filename, "a.mp4");
+});
+
 test("a project that already has a run in the backend's queue (another tab) is not queued again, and the click says why", async () => {
   let queued = 0;
   const { app } = rig("idle", { generate: async () => { queued += 1; return true; } });

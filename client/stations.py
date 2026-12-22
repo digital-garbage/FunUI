@@ -744,8 +744,10 @@ def plan(slots: List[dict], caps: dict, scene_prompt: bool = False) -> dict:
     p = compiler.compile_plan(project, [d for i, d in modules(caps).items() if i not in off], fams, caps)
     if waiting:
         p.refusals[:] = [r for r in p.refusals if not r.endswith("file, and none is picked.")]          # the file is picked, only not read yet
+    p.refusals[:] = [r for r in p.refusals if ": no file is picked for " not in r or not any(r.split(": no file is picked for ")[0] in m for m in missing)]      # a file is picked, and what is wrong with it is said below
     p.refusals.extend(waiting)
     p.refusals.extend(missing)
+    p.notes.extend(_held_back(project["settings"], caps))
     p.refusals.extend(gone)
     p.refusals.extend(_missing_on_backend(p.inactive, caps))
     manifest = p.manifest if p.ok and not (missing or gone) else None
@@ -768,6 +770,19 @@ def plan(slots: List[dict], caps: dict, scene_prompt: bool = False) -> dict:
     skipped = [{"slot": by_module[m], "why": why} for m, why in p.inactive if m in by_module and why != "no file picked"]
     return {"slots": slots, "refused": [], "incomplete": list(p.refusals), "skipped": skipped, "notes": list(p.notes),
             "queueable": manifest is not None, "prompt": manifest}
+
+
+def _held_back(settings: dict, caps: dict) -> List[str]:
+    """Modules that are switched on here but sit out because they broke a run."""
+    from core import control
+    out = []
+    for module_id in control.held():
+        decl = modules(caps).get(module_id)
+        if decl is None or module_id in HIDDEN_MODIFIERS or not decl.switch:
+            continue
+        if (settings.get(module_id) or {}).get(decl.switch, decl.settings[decl.switch].get("default")):
+            out.append(f"{decl.title} is switched on but sits out since it broke a run. Turn it back on in Settings > Models & Pipeline.")
+    return out
 
 
 def _carries(tree: dict, caps: dict) -> bool:
@@ -793,6 +808,8 @@ def hold_failed(error) -> bool:
     if not module or "out of memory" in reason.lower() or "interrupt" in reason.lower() or "is not on this server" in reason:
         return False
     decl = modules({}).get(module)
+    if (error or {}).get("refused"):                                    # it said what to change: switching it off would hide the fix the person makes next
+        return False
     if decl is None or (is_station(decl) and not _switchable(decl)):          # a loader or a station with no switch of its own is the model's structure: a run without it is no run
         return False
     return control.hold(module, reason or "it raised an error")

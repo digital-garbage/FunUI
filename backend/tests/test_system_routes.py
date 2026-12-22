@@ -61,3 +61,49 @@ def test_the_kernel_timing_says_so_when_there_is_no_card():
     rows = readiness.collect(True)
     assert rows and rows[0]["level"] in ("warn", "ok")
     assert any("graphics card" in r["text"] or "Timing on" in r["text"] for r in rows)
+
+
+def _ask(server, method, path, body=None):
+    import asyncio
+    from aiohttp.test_utils import TestClient, TestServer
+
+    async def go():
+        client = TestClient(TestServer(server.app()))
+        await client.start_server()
+        try:
+            got = await client.request(method, path, json=body)
+            return got.status, await got.json()
+        finally:
+            await client.close()
+    return asyncio.run(go())
+
+
+def test_nothing_starts_during_a_torch_switch_and_the_backend_goes_on_when_it_failed(tmp_path, monkeypatch):
+    from backend.tests.test_api import make
+    server = make(tmp_path / "srv")
+    restarts = []
+    server.restart_fn = lambda: restarts.append(1)
+    server.installing.add("x")
+    assert "add-on" in server._begin_swap() and not server.queue.paused
+    server.installing.clear()
+    assert server._begin_swap() == "" and server.restart_scheduled
+    status, got = _ask(server, "POST", "/api/restart", {"mode": "keep"})
+    assert status == 409
+    from backend.jobs import Paused
+    from backend.tests.test_jobs import manifest
+    with pytest.raises(Paused, match="Torch is being switched"):
+        server.queue.submit(manifest())
+    server._finish_swap(False)
+    assert server.queue.submit(manifest()) and not server.restart_scheduled and not restarts
+    assert "running or waiting" in server._begin_swap()                # the job above waits
+
+
+def test_the_restart_after_a_torch_switch_waits_for_an_upscale(tmp_path, monkeypatch):
+    from backend.tests.test_api import make
+    server = make(tmp_path / "srv")
+    order, left = [], [1, 1, 0]
+    server.restart_fn = lambda: order.append("restart")
+    monkeypatch.setattr(server.tools, "busy", lambda: (order.append("asked"), left.pop(0))[1])
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    server._finish_swap(True)
+    assert order == ["asked", "asked", "asked", "restart"]

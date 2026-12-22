@@ -320,6 +320,16 @@ test("a failed run keeps the module the backend named, so the screens can say wh
   await run.start({});
   run.handle(run_("p-1", "failed", { error: { stage: "load", module: "compile_model", message: "no Triton" } }));
   assert.equal(run.state.error.module, "compile_model");
+  assert.deepEqual([run.state.error.held, run.state.images], [false, []]);
+});
+
+test("a failed run that finished a part of its video brings it", async () => {
+  const { run } = runner(ok({ id: "p-1" }));
+  await run.start({});
+  run.handle(run_("p-1", "failed", { error: { message: "out of memory", held: true }, outputs: out([], [], [{ filename: "w.mp4" }]) }));
+  assert.equal(run.state.phase, FAILED);
+  assert.equal(run.state.images[0].filename, "w.mp4");
+  assert.equal(run.state.error.held, true);
 });
 
 test("a run still going stays as it is", async () => {

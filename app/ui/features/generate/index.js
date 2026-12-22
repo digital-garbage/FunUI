@@ -176,6 +176,8 @@ export default {
             const e = g.run.state.error;
             late = { promptId: g.run.state.promptId, keep: (image, id) => record(pid, unit, image, frames, id, root.text || "", expandedText, modelRate(frozen)) };
             tell(brief(e && e.message ? `Generation failed${e.module ? ` in ${modName(e.module)}` : ""}: ${e.message}` : "Generation failed. The log has the backend's message."));
+            if (e && e.held) tell(`${modName(e.module)} sits out from now on. Turn it back on in Settings > Models & Pipeline.`);
+            if (images.length && await record(pid, unit, images[images.length - 1], frames, g.run.state.promptId, root.text || "", expandedText, modelRate(frozen))) tell("The part of the video finished before the failure is on the scene.");
             break;
           }
           if (!images.length) { tell("The backend finished without a result. Try again."); break; }
@@ -246,7 +248,7 @@ export default {
     const put = inPlace(host);
     let drawn = "";
     // While the install card shows the details nothing is written beside the buttons (the tooltip keeps the sentence); a backend that never came back still says so.
-    const cardShows = () => { const ph = app.installs && app.installs.state && app.installs.state.phase; return ph === "installing" || ph === "restart_pending" || ph === "restarting"; };
+    const cardShows = () => Boolean(app.installs && app.installs.state && app.installs.state.phase === "installing");
     function draw() {
       const open = p.project;
       const picked = open ? pickedScenes().length : 0, key = `${busy}|${held}|${blocked()}|${g.state().phase}|${Boolean(open)}|${picked}|${jobsRunning()}|${tools}|${toolKinds.join(",")}`;
@@ -279,7 +281,8 @@ export default {
       const unit = genUnitId(sc);
       const finish = (end) => {
         const im = g.run.state.images;
-        if (end === g.DONE && im.length) record(projectId, unit, im[im.length - 1], undefined, g.run.state.promptId, undefined, undefined, modelRate(app.pipeline.slots()));
+        if ((end === g.DONE || end === g.FAILED) && im.length) record(projectId, unit, im[im.length - 1], undefined, g.run.state.promptId, undefined, undefined, modelRate(app.pipeline.slots()));
+        if (end === g.DONE && im.length) { /* on its clips */ }
         else if (end === g.FAILED) tell((g.run.state.error && g.run.state.error.message) || "A run from before the reload failed.");
         else if (end !== g.CANCELLED) tell("A run from before the reload ended without a result that could be attached. Generate again.");
         busy = false; draw();
@@ -299,10 +302,11 @@ export default {
         const over = () => { offs.forEach((f) => f()); offs = []; };
         const { phase, images, promptId, error } = g.run.state;
         if (p.project.id === a.projectId) { over(); if (!claim(a)) tell("A run from before the reload is on, but its scene was removed. Its result will be in the results folder."); return; }
-        if (phase === g.DONE && images.length) {
+        if ((phase === g.DONE || phase === g.FAILED) && images.length) {
           over();
+          if (phase === g.FAILED) tell((error && error.message) || "A run from before the reload failed.");
           Promise.resolve(record(a.projectId, (pr) => { const s = pr.scenes.find((x) => x.id === a.sceneId); return s ? genUnitId(s) : null; }, images[images.length - 1], undefined, promptId)).then((kept) => {
-            if (kept === true) c.toast.info({ text: "A run from before the reload finished. Its result is in its own project." });
+            if (kept === true) c.toast.info({ text: phase === g.DONE ? "A run from before the reload finished. Its result is in its own project." : "The part of the video finished before the failure is in its own project." });
             else if (kept === false) tell("A run from before the reload finished, but its scene was removed. The result is in the results folder.");
           });
         } else if (phase === g.DONE || phase === g.FAILED) { over(); tell((error && error.message) || "A run from before the reload ended without a result."); }

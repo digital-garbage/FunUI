@@ -575,23 +575,6 @@ def test_a_client_side_module_with_no_server_part_is_left_out_without_a_warning(
     assert not [r for r in caplog.records if "continuity" in r.getMessage()]
 
 
-def test_a_restart_for_an_addon_waits_for_the_running_job_and_then_happens(tmp_path, monkeypatch):
-    import time
-    server = make(tmp_path / "srv")
-    restarts, busy = [], {"running": 1, "waiting": 0}
-    server.restart_fn = lambda: restarts.append(1)
-    monkeypatch.setattr(server, "_busy_now", lambda: dict(busy))
-    server.restart_when_idle("to use the add-on Fake", poll=0.01)
-    time.sleep(0.1)
-    assert restarts == []                                  # a job runs: it is not dropped
-    busy["running"] = 0
-    for _ in range(100):
-        if restarts:
-            break
-        time.sleep(0.02)
-    assert restarts == [1]
-
-
 def test_a_finished_install_waits_for_user_restart_even_when_this_process_cannot_see_the_package_yet(tmp_path, monkeypatch):
     import time
     from core import addons, update

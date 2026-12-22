@@ -203,7 +203,7 @@ class Stations:
                 import logging
                 from .jobs import JobFailed
                 logging.getLogger(__name__).warning("The module %s refused at the %s station: %s", module_id, station, exc, exc_info=True)
-                raise JobFailed(str(exc) or f"{type(exc).__name__} with no message", stage=station, module=module_id) from exc
+                raise JobFailed(str(exc) or f"{type(exc).__name__} with no message", stage=station, module=module_id, refused=True) from exc
             except Exception as exc:  # noqa: BLE001 -- any other crash of a module is named after the module
                 from .jobs import Cancelled, JobFailed, Paused, _Stop
                 if isinstance(exc, (JobFailed, Cancelled, Paused, _Stop, MemoryError)) or type(exc).__name__ in ("OutOfMemoryError", "OutOfMemory"):

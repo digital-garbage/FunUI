@@ -98,9 +98,9 @@ export function createRun({
       const o = r.outputs;
       emit({ images: [...(o.images || []), ...(o.video || [])], audio: o.audio || [], phase: DONE, error: null, progress: null, node: null, live: null });
     } else if (r.state === "failed") {
-      const e = r.error || {};
-      emit({ phase: FAILED, progress: null, node: null, live: null,
-             error: { node: e.stage || null, module: e.module || null, message: e.message || "the run failed", traceback: e.traceback || null } });
+      const e = r.error || {}, o = r.outputs || {};       // a streamed run that failed late still brings the chunks it finished
+      emit({ phase: FAILED, progress: null, node: null, live: null, images: o.video || [], audio: [],
+             error: { node: e.stage || null, module: e.module || null, held: Boolean(e.held), message: e.message || "the run failed", traceback: e.traceback || null } });
     } else if (r.state === "cancelled") {
       emit({ phase: CANCELLED, progress: null, node: null, live: null });
     }

@@ -25,7 +25,7 @@ from shared.contract import read_model, validate_model
 
 from . import attention
 from .hooks import RunHooks
-from .jobs import Cancelled, Job, JobFailed, RunControl
+from .jobs import Cancelled, Job, JobFailed, Paused, RunControl, _Stop
 from .memory import Memory, OutOfMemory, resolve_device
 from .modules import Stations, feature_modules
 
@@ -296,6 +296,17 @@ class Runner:
         try:
             results = self._call(job, control)
             return results
+        except (Cancelled, Paused, _Stop):
+            raise
+        except Exception as exc:
+            parts = list((job.partial or {}).get("parts") or [])      # a streamed video: the chunks already made and watched stay the person's
+            if not parts:
+                raise
+            failure = exc if isinstance(exc, JobFailed) else JobFailed(f"{type(exc).__name__}: {exc}")
+            failure.results = results = {"video_parts": parts}
+            if failure is exc:
+                raise
+            raise failure from exc
         finally:
             held = job.partial or {}
             kept = {sha for shas in (results or {}).values() for sha in shas}        # the parts of a video the app joins itself are the result
@@ -386,6 +397,8 @@ class Runner:
                     ctx = start_attempt(stations)
                     stations.notes.append("The card ran out of memory: " + ("the enhancer was stopped" if freed else "parts that were not working went back to the host")
                                           + " and the run went again.")
+                    for sha in control.begin_again():
+                        self.assets.discard(sha)
                     control.progress(0, 0, "load")
                     results = model_server.run(manifest, ctx)
             skipped = stations.unreached()

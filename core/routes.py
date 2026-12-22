@@ -142,7 +142,6 @@ def register(routes, prefix=None):
         # nothing to do with either fetch's own branch.
         remote = req.query.get("remote", "1") not in ("0", "false", "no")
         payload = await asyncio.to_thread(update_mod.serialised, update_mod.status, remote=remote)
-        payload["restart_pending"] = False
         return web.json_response(payload)
 
 

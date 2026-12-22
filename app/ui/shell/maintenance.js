@@ -25,9 +25,9 @@ export function watchRestarts({ api, flush, reload = () => hardReload(), every =
   const follow = (h) => {
     if (!onBlock) return;
     const m = h && h.maintenance, phase = m && m.phase;
-    if (phase === "installing" || phase === "restart_pending" || phase === "restarting") {
+    if (phase === "installing") {
       mem.active = true; mem.seen = now();
-      mem.text = `${m.message || "The backend is busy installing."}${phase === "installing" && m.detail ? ` (${m.detail})` : ""}`;
+      mem.text = `${m.message || "The backend is busy installing."}${m.detail ? ` (${m.detail})` : ""}`;
       return onBlock({ text: mem.text });
     }
     if (phase === "failed" && m.error && m.error !== mem.failed) { mem.failed = m.error; if (onFailed) onFailed(m.error); }

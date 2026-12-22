@@ -938,7 +938,7 @@ def test_a_download_stops_between_pieces_when_asked_and_keeps_what_arrived(tmp_p
     assert conn.download(sha, tmp_path / "out.bin").read_bytes() == data       # the next try picks up from there
 
 
-def test_download_pieces_spread_over_the_extra_lanes_and_a_retry_takes_the_main_route(tmp_path, monkeypatch):
+def test_a_door_that_drops_a_piece_rests_and_the_main_route_takes_over(tmp_path, monkeypatch):
     import hashlib
     import threading
     from client import connection
@@ -947,23 +947,22 @@ def test_download_pieces_spread_over_the_extra_lanes_and_a_retry_takes_the_main_
     sha = hashlib.sha256(data).hexdigest()
     conn = connection.Connection("http://main")
     conn.chunk = 10_000
-    conn.add_lane("http://lane1")
-    conn.add_lane("http://lane2/")
-    conn.add_lane("http://dead", alive=lambda: False)
+    conn.add_lane("http://dead", alive=lambda: False, key="k")
+    conn.add_lane("http://door/", key="k")
     used, lock, failed = [], threading.Lock(), {"once": True}
 
     def fake(method, path, body=None, headers=None, timeout=0, base=None):
         a, b = (int(x) for x in headers["Range"].split("=")[1].split("-"))
         with lock:
             used.append(base or "http://main")
-            if base == "http://lane2" and failed["once"]:
+            if base == "http://door" and len(used) > 2 and failed["once"]:
                 failed["once"] = False
-                raise connection.ServerError(0, "lane dropped")
+                raise connection.ServerError(0, "the door dropped")
         piece = data[a:b + 1]
         return 206, {"Content-Range": f"bytes {a}-{a + len(piece) - 1}/{len(data)}"}, piece
     monkeypatch.setattr(conn, "_request", fake)
     assert conn.download(sha, tmp_path / "o.bin").read_bytes() == data
-    assert {"http://lane1", "http://lane2", "http://main"} <= set(used) and "http://dead" not in used
+    assert {"http://door", "http://main"} == set(used)
 
 
 def test_a_direct_door_takes_every_piece_and_sends_its_own_key(tmp_path, monkeypatch):
@@ -1358,3 +1357,97 @@ def test_a_run_is_asked_to_keep_its_untouched_frames_only_when_a_look_and_contin
         return stations.plan(slots, caps)["prompt"].get("keep_clean", False)
     assert asked({"output_save": {"saturation": 0.5}}) is True
     assert asked({"output_save": {"saturation": 0.5}, "continuity": {"carry": False}}) is False
+
+
+def _streamed_failure(tmp_path, monkeypatch, download):
+    from core import video_pipe
+    joined = []
+    monkeypatch.setattr(video_pipe, "join_files", lambda files, dest, folder: (joined.append([f.read_bytes() for f in files]), Path(dest).write_bytes(b"whole")))
+    r = runs_mod.Runs(tmp_path / "cache", lambda: types.SimpleNamespace(conn=types.SimpleNamespace(download=download)), lambda e: None)
+    r.jobs["j"] = {"seen": {"state": "running"}, "outputs": None, "extra": {}, "client": "", "learning": {"kinds": {}}, "live": {"filename": "x"}}
+    job = {"state": "failed", "error": {"stage": "sample", "module": "", "reason": "out of memory"}, "results": {"video_parts": ["a" * 64, "b" * 64]}, "captures": {"m": {}}}
+    return r, job, joined
+
+
+def test_a_streamed_run_that_fails_late_brings_the_chunks_it_finished(tmp_path, monkeypatch):
+    r, job, joined = _streamed_failure(tmp_path, monkeypatch, lambda sha, dest: dest.write_bytes(sha[:1].encode()))
+    try:
+        seen = []
+        r.on_event = lambda e: seen.append(e["data"])
+        with r.lock:
+            r.jobs["j"]["seen"] = dict(job)
+        assert r.get("j")["state"] == "done" and r.get("j")["outputs"] is None, "until the clip is here the page shows the transfer, not the failure"
+        r.jobs["j"]["seen"] = {"state": "running"}
+        r._update("j", job)
+        got = r.get("j")
+        assert got["state"] == "failed" and got["error"]["message"] == "out of memory" and joined == [[b"a", b"b"]]
+        assert [v["filename"] for v in got["outputs"]["video"]] == ["j-whole.mp4"] and seen[-1]["outputs"]["video"]
+        assert "captures" not in r.jobs["j"]["seen"]
+    finally:
+        r.close()
+
+
+def test_a_failed_runs_own_reason_is_kept_when_its_finished_part_cannot_be_brought(tmp_path, monkeypatch):
+    def gone(sha, dest):
+        raise ServerError(404, "no such file")
+    from client.connection import ServerError
+    r, job, _joined = _streamed_failure(tmp_path, monkeypatch, gone)
+    try:
+        r._update("j", job)
+        got = r.get("j")
+        assert got["state"] == "failed" and got["error"]["message"].startswith("out of memory") and "could not be brought" in got["error"]["message"]
+    finally:
+        r.close()
+
+
+def test_a_module_that_says_what_to_change_stays_on_and_one_that_broke_sits_out_with_a_note(tmp_path, monkeypatch):
+    from core import control
+    held = {}
+    monkeypatch.setattr(control, "held", lambda: dict(held))
+    monkeypatch.setattr(control, "hold", lambda m, why: held.setdefault(m, {"reason": why}) is not None)
+    assert stations.hold_failed({"module": "two_stage", "reason": "pick another file", "refused": True}) is False and not held
+    assert stations.hold_failed({"module": "two_stage", "reason": "KeyError: 1"}) is True and "two_stage" in held
+    caps = {**CAPS, "models": CAPS["models"] + [{"name": n, "kind": k, "sha256": c * 64} for n, k, c in
+                                                (("dit", "denoiser", "b"), ("te", "text_encoder", "c"), ("vv", "vae", "d"), ("av", "vae", "e"))]}
+    slots, _ = stations.apply_inputs(stations.slots_for("h3", caps), {"prompt": {"text": "a lamp"}})
+    tree = next(s for s in slots if s["node"] == stations.SETTINGS)["inputs"]
+    tree["settings"] = json.dumps({"two_stage": {"enabled": True}})
+    assert any("sits out" in n and "Turn it back on" in n for n in stations.plan(slots, caps)["notes"])
+    tree["settings"] = json.dumps({"two_stage": {"enabled": False}})
+    assert not any("sits out" in n for n in stations.plan(slots, caps)["notes"])
+
+
+def test_upscale_of_a_streamed_video_uses_the_pieces_the_backend_holds(tmp_path, monkeypatch):
+    from client import clip_tools
+    from client.connection import ServerError
+    from core import video_pipe
+    monkeypatch.setattr(video_pipe, "comfy_dir", lambda kind: str(tmp_path))
+    monkeypatch.setattr(clip_tools.time, "sleep", lambda s: None)
+    monkeypatch.setattr(video_pipe, "join_files", lambda files, dest, folder: Path(dest).write_bytes(b"".join(f.read_bytes() for f in files)))
+    (tmp_path / "v.mp4").write_bytes(b"clip")
+    video_pipe.note_parts("v.mp4", ["a" * 64, "b" * 64])
+    asked, uploaded, holds = [], [], {"pieces": True}
+
+    class Conn:
+        def _json(self, method, path, body=None):
+            if path == "/api/tools/run":
+                asked.append(body)
+                if body.get("shas") and not holds["pieces"]:
+                    raise ServerError(400, "The server no longer holds all the pieces")
+                return {"job_id": "r"}
+            made = asked[-1].get("shas")
+            return {"state": "done", "result": {"sha": "c", **({"shas": ["x", "y"]} if made else {})}}
+
+        def upload(self, path, sha, should_stop=None):
+            uploaded.append(sha)
+
+        def download(self, sha, dest, should_stop=None):
+            Path(dest).write_bytes(sha.encode())
+    backend = types.SimpleNamespace(session=types.SimpleNamespace(conn=Conn()))
+    media = {"filename": "v.mp4", "subfolder": "", "type": "temp"}
+    read = lambda got: (tmp_path / got["media"]["subfolder"] / got["media"]["filename"]).read_bytes()        # noqa: E731
+    assert read(clip_tools.run_tool(backend, "upscale", media, "m", {})) == b"xy" and not uploaded
+    assert not list((tmp_path / "funui_upscaled").glob(".*"))
+    assert read(clip_tools.run_tool(backend, "interpolate", media, "", {})) == b"c" and len(uploaded) == 1 and "shas" not in asked[-1]      # needs both pictures at a seam
+    holds["pieces"] = False
+    assert read(clip_tools.run_tool(backend, "upscale", media, "m", {})) == b"c" and len(uploaded) == 2

@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from backend.jobs import JobFailed, Queue  # noqa: E402
+from backend.jobs import JobFailed, Queue, RunControl  # noqa: E402
 from shared.manifest import ManifestError  # noqa: E402
 
 SHA = "a" * 64
@@ -353,3 +353,48 @@ def test_a_crashed_run_says_why_the_server_left(tmp_path, monkeypatch):
     q._save(job)
     monkeypatch.setenv("FUNUI_LAST_EXIT", "it crashed inside native code")
     assert Queue(tmp_path, lambda job, c: {}, "t").get(job.id).error["reason"].endswith("was running: it crashed inside native code.")
+
+
+def test_what_was_finished_before_a_failure_stays_and_a_refusal_is_marked(tmp_path):
+    def runner(job, control):
+        exc = JobFailed("pick another file", stage="load", module="m", refused=job.manifest["seed"] == 1)
+        exc.results = {"video_parts": ["p"]} if job.manifest["seed"] == 2 else {}
+        raise exc
+    q = Queue(tmp_path, runner, "t")
+    q.start()
+    try:
+        a, b = q.submit(manifest(1)), q.submit(manifest(2))
+        assert wait(lambda: q.get(b.id).state == "failed")
+        assert q.get(a.id).error["refused"] is True and q.get(a.id).results == {}
+        assert "refused" not in q.get(b.id).error and q.get(b.id).results == {"video_parts": ["p"]}
+    finally:
+        q.stop()
+
+
+def test_a_second_attempt_starts_its_growing_result_afresh_and_its_versions_go_on_rising(tmp_path):
+    q = Queue(tmp_path, lambda j, c: {}, "t")
+    job = q.submit(manifest())
+    control = RunControl(q, job)
+    control.partial("video", "a", 10, 30, part=True)
+    control.partial("video", "b", 20, 30, part=True)
+    assert control.begin_again() == ["a", "b"] and job.partial is None
+    control.partial("video", "c", 10, 30, part=True)
+    assert job.partial["parts"] == ["c"] and job.partial["n"] == 3
+
+
+def test_only_the_newest_jobs_hold_what_their_modules_captured(tmp_path, monkeypatch):
+    from backend import jobs as jobs_mod
+    monkeypatch.setattr(jobs_mod, "KEEP_CAPTURES", 2)
+
+    def runner(job, control):
+        job.captures = {"m": {"x": {"data": "big"}}}
+        return {"video": ["v"]}
+    q = Queue(tmp_path, runner, "t")
+    q.start()
+    try:
+        ids = [q.submit(manifest(i)).id for i in range(4)]
+        assert wait(lambda: q.get(ids[-1]).state == "done" and not q.busy())
+        assert [bool(q.get(i).captures) for i in ids] == [False, False, True, True]
+        assert "big" not in (q.dir / f"{ids[0]}.json").read_text()
+    finally:
+        q.stop()

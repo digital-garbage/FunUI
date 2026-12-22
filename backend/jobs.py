@@ -28,6 +28,7 @@ log = logging.getLogger(__name__)
 STATES = ("queued", "running", "done", "failed", "cancelled")
 FINAL = ("done", "failed", "cancelled")
 KEEP_FINISHED = 200
+KEEP_CAPTURES = 8                    # the newest finished jobs that still hold what their modules captured (megabytes each): the app takes it when the run ends
 
 
 class _Stop(Exception):
@@ -43,11 +44,13 @@ class Paused(RuntimeError):
 
 
 class JobFailed(Exception):
-    """A failure a run reports with its own stage and reason."""
+    """A failure a run reports with its own stage and reason. `refused`: a module said what to change (it did not break).
+    `results`: what was finished before the failure and is worth keeping."""
 
-    def __init__(self, reason: str, stage: str = "", module: str = ""):
+    def __init__(self, reason: str, stage: str = "", module: str = "", refused: bool = False):
         super().__init__(reason)
-        self.reason, self.stage, self.module = reason, stage, module
+        self.reason, self.stage, self.module, self.refused = reason, stage, module, refused
+        self.results: Dict[str, List[str]] = {}
 
 
 def _describe(manifest) -> str:
@@ -133,6 +136,7 @@ class RunControl:
         self._queue, self._job = queue, job
         self.cancel = threading.Event()
         self.soft = threading.Event()        # Stop, softly: a run that can (a streamed one) ends now and keeps what is finished
+        self._versions = 0                   # how many times the growing result was announced: rises over a second attempt too
         self.soft_ok = False                 # set by a run that understands `soft`; for any other run a soft stop is a hard one
 
     def check_cancel(self) -> None:
@@ -170,7 +174,7 @@ class RunControl:
         (`parts` lists them in order; the app joins them) and nothing is replaced."""
         held = self._job.partial or {}
         before = held.get("sha")
-        n = int(held.get("n", 0)) + 1
+        self._versions = n = self._versions + 1
         if part:
             self._job.partial = {"kind": kind, "parts": [*(held.get("parts") or []), sha], "frames": int(frames), "total": int(total), "n": n}
             self._queue._emit({"type": "partial", "job": self._job.id, **self._job.partial})
@@ -178,6 +182,11 @@ class RunControl:
         self._job.partial = {"kind": kind, "sha": sha, "frames": int(frames), "total": int(total), "n": n}
         self._queue._emit({"type": "partial", "job": self._job.id, **self._job.partial})
         return before if before != sha else None
+
+    def begin_again(self) -> List[str]:
+        """The run starts over: what it had announced so far is not part of the new attempt. -> the shas nobody needs now."""
+        held, self._job.partial = self._job.partial or {}, None
+        return [sha for sha in (held.get("sha"), *(held.get("parts") or [])) if sha]
 
     def progress(self, done: int, total: int, stage: str = "sample") -> None:
         self._job.progress = {"done": int(done), "total": int(total), "stage": stage}
@@ -377,6 +386,13 @@ class Queue:
             time.sleep(0.05)
         return False
 
+    def _drop_captures(self) -> None:
+        """What older jobs captured was taken by the app when they ended: it goes from memory and from their files."""
+        holding = sorted((j for j in self.jobs.values() if j.state in FINAL and j.captures), key=lambda j: j.finished or 0)
+        for job in holding[:-KEEP_CAPTURES]:
+            job.captures = {}
+            self._save(job)
+
     def _prune(self) -> None:
         done = sorted((j for j in self.jobs.values() if j.state in FINAL), key=lambda j: j.finished or 0)
         for job in done[:-KEEP_FINISHED] if len(done) > KEEP_FINISHED else []:
@@ -500,8 +516,8 @@ class Queue:
             except Cancelled:
                 results, state, error = {}, "cancelled", None
             except JobFailed as exc:
-                results, state = {}, "failed"
-                error = {"stage": exc.stage, "module": exc.module, "reason": exc.reason}
+                results, state = exc.results, "failed"
+                error = {"stage": exc.stage, "module": exc.module, "reason": exc.reason, **({"refused": True} if exc.refused else {})}
             except Exception as exc:               # a bug or an unexpected failure: the job fails, the server lives
                 results, state = {}, "failed"
                 error = {"stage": "", "module": "", "reason": f"{type(exc).__name__}: {exc}",
@@ -513,6 +529,7 @@ class Queue:
                 self._running = None
                 self._cancel_at = None                  # that Stop was answered: it must not count against the next run
                 self._changed(job)
+                self._drop_captures()
             took = job.finished - (job.started or job.finished)
             if state == "done":
                 log.info("job %s done in %.0fs: %s", job.id[:8], took, ", ".join(f"{k} x{len(v)}" for k, v in (job.results or {}).items()) or "no results")

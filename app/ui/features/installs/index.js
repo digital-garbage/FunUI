@@ -12,7 +12,7 @@ export function describe(m) {
   if (!m || m.phase === "idle" || m.phase === "failed" || !(m.what || []).length) return null;
   const finished = new Set(m.finished || []), p = m.progress || {};
   const rows = m.what.map((name) => ({ name, state: finished.has(name) ? "done" : name === m.current ? "now" : "waiting" }));
-  const stage = m.phase === "restarting" ? "Restarting the backend" : m.phase === "restart_pending" ? "Waiting for the running job, then the backend restarts" : p.stage || "Starting";
+  const stage = p.stage || "Starting";
   const pct = p.total ? Math.min(100, Math.round((100 * p.done) / p.total)) : null;
   const facts = p.total ? [`${size(p.done)} of ${size(p.total)}`, p.speed ? `${size(p.speed)}/s` : ""].filter(Boolean).join(" · ") : "";
   return { rows, stage, file: m.phase === "installing" ? p.file || "" : "", pct, facts, done: finished.size, total: m.what.length };

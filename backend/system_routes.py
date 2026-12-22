@@ -132,8 +132,9 @@ def _build_facts() -> dict:
     return {"torch": torch.__version__, "cuda": getattr(torch.version, "cuda", None)}
 
 
-def routes(busy=None, restart=None):
-    """`busy()` -> {"running", "waiting"} counts of the job queue; `restart()` starts the server again (both from the server, None in a test)."""
+def routes(begin=None, finish=None):
+    """`begin()` holds the server still for a torch switch, or says why it cannot be done now; `finish(restart)` lets it go on, or starts it
+    again when the new build is in (both from the server, None in a test)."""
     async def torch_build(_req):
         import asyncio
         warning = await asyncio.to_thread(slow_int8_build)
@@ -148,9 +149,6 @@ def routes(busy=None, restart=None):
     async def torch_swap_start(req):
         import asyncio
         from core import torch_swap
-        counts = busy() if busy else {"running": 0, "waiting": 0}
-        if counts.get("running") or counts.get("waiting"):
-            return web.json_response({"detail": "A generation is running or waiting. Switch torch when it has finished."}, status=409)
         try:
             body = await req.json()
         except ValueError:
@@ -158,6 +156,9 @@ def routes(busy=None, restart=None):
         tag = str(body.get("tag") or "") if isinstance(body, dict) else ""
         if _swap["running"]:
             return web.json_response({"detail": "A torch switch is already running."}, status=409)
+        why = begin() if begin else ""
+        if why:
+            return web.json_response({"detail": why}, status=409)
         _swap.update(running=True, result=None)
 
         def work():
@@ -165,11 +166,11 @@ def routes(busy=None, restart=None):
                 result = torch_swap.swap(tag=tag or None)
             except Exception as exc:  # noqa: BLE001 -- said to the page
                 result = {"installed": False, "message": f"{type(exc).__name__}: {exc}"}
-            if result.get("installed") and restart is not None:
+            if result.get("installed") and finish is not None:
                 result = {"restarting": True, **result}
             _swap.update(running=False, result=result)                 # written before the restart, so a poll can read it while the server is up
-            if result.get("restarting"):
-                threading.Timer(2.0, restart).start()
+            if finish is not None:
+                threading.Timer(2.0 if result.get("restarting") else 0.0, finish, args=(bool(result.get("restarting")),)).start()
         threading.Thread(target=work, name="funui-torch-swap", daemon=True).start()
         return web.json_response({"started": True})
 

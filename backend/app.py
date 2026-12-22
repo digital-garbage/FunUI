@@ -300,7 +300,7 @@ class Server:
         return todo
 
     def _maintenance(self, phase: str, detail: str = "", error: str = "") -> None:
-        """What the pages show: idle, installing, restart_pending, restarting or failed. While an install or restart is under way the queue
+        """What the pages show: idle, installing or failed. While an install is under way the queue
         refuses new jobs with the same words; after installs settle, generation resumes until the person chooses to restart."""
         import time
         from core import addons
@@ -309,13 +309,11 @@ class Server:
         if phase != self.maint["phase"]:
             self.maint["since"] = time.time()
         self.maint.update(phase=phase, detail=detail, error=error, what=what if phase != "idle" else [])
-        if phase not in ("installing", "restart_pending", "restarting"):
+        if phase != "installing":
             self.maint.update(current="", finished=[], progress={})
         names = ", ".join(what)
-        if phase in ("installing", "restart_pending", "restarting"):
-            text = (f"Installing {names}. FunUI will ask before restarting when the install is finished." if phase == "installing"
-                    else f"{names} is installed. The backend restarts when the running job ends; Generate is back when it is ready." if phase == "restart_pending"
-                    else f"The backend is restarting for {names}. Generate is back when it is ready.")
+        if phase == "installing":
+            text = f"Installing {names}. FunUI will ask before restarting when the install is finished."
             self._maint_msg = self.queue.paused = text
             self.maint["message"] = text
         else:
@@ -437,43 +435,28 @@ class Server:
                 self.installing.discard(aid)
         threading.Thread(target=work, daemon=True, name=f"funui-addon-{aid}").start()
 
-    def restart_when_idle(self, why: str, poll: float = 3.0, limit: float = 6 * 3600.0) -> None:
-        """Restart now when nothing runs or waits, else as soon as that is so (a running job is never dropped for this). The restart is logged,
-        and a restart that could not be done is logged too."""
-        import logging
-        import threading
-        import time
-        log = logging.getLogger(__name__)
-        if self.restart_fn is None:
-            log.warning("The server needs a restart %s, but it was not started in a way that can restart itself: restart it by hand.", why)
-            if self.maint["phase"] in ("installing", "restart_pending"):
-                self._maintenance("failed", error="The add-on is installed, but this server cannot restart itself: restart the backend by hand.")
-            return
-        if getattr(self, "_restart_pending", False):
-            return
-        self._restart_pending = True
+    def _begin_swap(self) -> str:
+        """Nothing starts while torch is being switched: the restart after it would end it. -> why the switch cannot be done now, or ""."""
+        busy = self._busy_now()
+        if busy["running"] or busy["waiting"]:
+            return "A generation is running or waiting. Switch torch when it has finished."
+        if self.installing:
+            return "An add-on is still installing. Switch torch when it has finished."
+        if self.restart_scheduled:
+            return "The backend is already updating or restarting."
+        self.restart_scheduled = True
+        self.queue.paused = "Torch is being switched on the backend, which restarts afterwards. Generate when it is back."
+        return ""
 
-        def work():
-            try:
-                end = time.monotonic() + limit
-                told = False
-                while time.monotonic() < end:
-                    busy = self._busy_now()
-                    if not (busy["running"] or busy["waiting"]):
-                        log.info("Restarting the server %s.", why)
-                        if self.maint["phase"] in ("installing", "restart_pending"):
-                            self._maintenance("restarting")
-                        else:
-                            self.queue.paused = f"The server is restarting {why}. Send the job again in a moment."
-                        self._do_restart()
-                        return
-                    if not told:
-                        log.info("The server restarts %s as soon as the running job ends.", why)
-                        told = True
-                    time.sleep(poll)
-            finally:
-                self._restart_pending = False
-        threading.Thread(target=work, daemon=True, name="funui-restart-when-idle").start()
+    def _finish_swap(self, restart: bool) -> None:
+        import time
+        if not restart:
+            self.restart_scheduled = False
+            self.queue.paused = ""
+            return
+        while self.tools.busy():                          # an upscale or interpolation started meanwhile is let finish first
+            time.sleep(1.0)
+        self._do_restart()
 
     async def log(self, request):
         """The end of this backend's own log (`?previous=1`: the run before)."""
@@ -743,8 +726,6 @@ class Server:
             self.queue.paused = ""
             self.queue.start()
             __import__("logging").getLogger(__name__).error("The restart failed: %s: %s", type(exc).__name__, exc)
-            if self.maint["phase"] in ("restarting", "restart_pending"):
-                self._maintenance("failed", error=f"The restart failed ({type(exc).__name__}: {exc}). Restart the backend by hand.")
             loop = getattr(self, "loop", None)
             event = {"type": "restart_failed", "reason": f"{type(exc).__name__}: {exc}"}
             if loop is not None:
@@ -770,7 +751,7 @@ class Server:
         from .clip_tools import routes as tool_routes
         from .system_routes import routes as system_routes
         from .training.routes import routes as train_routes
-        for method, path, handler in tool_routes(self.tools) + system_routes(self._busy_now, lambda: self._do_restart()) + train_routes(self.trainer):
+        for method, path, handler in tool_routes(self.tools) + system_routes(self._begin_swap, self._finish_swap) + train_routes(self.trainer):
             r.add_route(method, path, handler)
         r.add_get("/api/addons", self.addons_get)
         r.add_post("/api/addons", self.addons_set)
@@ -810,4 +791,4 @@ Open that link once on this browser, and after that this address just works.</p>
 
 PAGE = """<!doctype html><meta charset="utf-8"><title>FunUI</title>
 <body style="font-family:sans-serif;max-width:32em;margin:4em auto;line-height:1.5">
-<h1>FunUI server</h1><p>The server is running. The studio page arrives with the v6 client.</p></body>"""
+<h1>FunUI server</h1><p>The server is running. This is only the backend: open FunUI on your own computer and connect to it in Settings &gt; Backend.</p></body>"""

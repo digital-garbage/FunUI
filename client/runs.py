@@ -163,7 +163,8 @@ class Runs:
             error = seen.get("error")
             if isinstance(error, dict) and "message" not in error:       # the backend says `reason`; the app reads `message`
                 error = dict(error, message=error.get("reason") or "the run failed")
-            return {"id": job_id, "state": seen.get("state"), "started": seen.get("started"), "progress": seen.get("progress") or {},
+            state = "done" if _brings(seen) and j["outputs"] is None else seen.get("state")          # a failed run's finished part is still on its way: the page shows the transfer
+            return {"id": job_id, "state": state, "started": seen.get("started"), "progress": seen.get("progress") or {},
                     "error": error, "client": j["client"], "extra": dict(j["extra"]),
                     "outputs": j["outputs"], "notes": list(seen.get("notes") or []),
                     "briefing": seen.get("briefing"), "live": j.get("live")}
@@ -195,25 +196,29 @@ class Runs:
             if job.get("state") == "failed":
                 try:
                     from . import stations
-                    stations.hold_failed(job.get("error"))
+                    if stations.hold_failed(job.get("error")):
+                        job["error"] = dict(job["error"], held=True)        # said with the failure: the next run goes without this module
                 except Exception:  # noqa: BLE001 -- keeping a note of the fault must not stop the follower
                     pass
         if job.get("state") in LIVE and job.get("partial"):
             self._fetch_live_later(job_id, job["partial"])         # in the background: the progress shown never waits for a download
-        if job.get("state") not in LIVE and self.jobs[job_id].get("live") and job.get("state") != "done":
+        if job.get("state") not in LIVE and self.jobs[job_id].get("live") and not _brings(job):
             self._drop_live(job_id)
             changed = True
-        if job.get("state") == "done" and self.jobs[job_id]["outputs"] is None:
+        if _brings(job) and self.jobs[job_id]["outputs"] is None:
             self._fetch(job_id, job)
             changed = True
             if self.jobs[job_id].get("live"):            # the preview stays playable until the finished video is here
                 self._drop_live(job_id, keep_parts=True)
             try:
                 from . import learning
-                learning.finish(job_id, self.jobs[job_id].pop("learning", None), job)
+                if job.get("state") == "done":
+                    learning.finish(job_id, self.jobs[job_id].pop("learning", None), job)
             except Exception as exc:  # noqa: BLE001  a rating record must never fail a finished run
                 import logging
                 logging.getLogger(__name__).warning("could not keep run %s for ratings: %s", job_id, exc)
+        if job.get("state") not in LIVE:
+            job.pop("captures", None)                     # taken above: megabytes that nothing reads again
         if changed:
             self._say(job_id)
 
@@ -379,7 +384,7 @@ class Runs:
                 for piece in self.cache.glob(f"{job_id}-part*.mov*"):
                     piece.unlink(missing_ok=True)
                 from core import video_pipe
-                video_pipe.note_parts(name, list(shas))              # Upscale and Interpolate work on these pieces where the backend holds them
+                video_pipe.note_parts(name, list(shas))              # Upscale works on these pieces where the backend holds them
                 outputs["video"].append({"filename": name, "subfolder": "", "type": "temp", "kind": "video"})
                 continue
             for sha in shas:
@@ -419,7 +424,8 @@ class Runs:
                 failed += ". Free some room on this computer: the result is then fetched by itself."
                 self.jobs[job_id].update(outputs=None, fetch_again=time.monotonic() + self.FULL_WAIT)
             if failed:
-                self.jobs[job_id]["seen"] = dict(job, state="failed", error={"message": failed})
+                own = (job.get("error") or {}).get("reason") if job.get("state") == "failed" else ""       # the run's own failure comes first
+                self.jobs[job_id]["seen"] = dict(job, state="failed", error={**(job.get("error") or {}), "message": f"{own} {failed}".strip()})
 
     def _keep_clean(self, session, shas, video: dict) -> None:
         """The same clip before its look and watermark, when the run kept one: Continuity takes the next scene's start from it."""
@@ -469,7 +475,7 @@ class Runs:
     def _beat(self) -> None:
         with self.lock:
             live = [jid for jid, j in self.jobs.items() if j["seen"].get("state") in LIVE
-                    or (j["seen"].get("state") == "done" and j["outputs"] is None)]
+                    or (_brings(j["seen"]) and j["outputs"] is None and "fetch_again" not in j)]
             live += [jid for jid, j in self.jobs.items() if jid not in live and j.get("fetch_again", float("inf")) <= time.monotonic()]
             elsewhere = [(jid, j["lost_on"]) for jid, j in self.jobs.items() if j.get("lost_on") is not None]
         if not (live or elsewhere):
@@ -520,6 +526,11 @@ class Runs:
                 return got
             time.sleep(0.1)
         raise TimeoutError(job_id)
+
+
+def _brings(job: dict) -> bool:
+    """Whether an ended run has something for this computer: a finished one, or a streamed one that failed after some of its chunks were made."""
+    return job.get("state") == "done" or (job.get("state") == "failed" and bool((job.get("results") or {}).get("video_parts")))
 
 
 def _log_notes(notes) -> None:
