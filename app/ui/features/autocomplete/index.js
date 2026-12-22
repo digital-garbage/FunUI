@@ -3,7 +3,7 @@
 import { composer as c } from "../../composer/composer.js";
 import { accept, suggestionsAt } from "./match.js";
 
-const BOXES = new Set(["Global prompt", "Prompt", "Anchor", "Postfix"]);          // aria-labels of the prompt fields
+export const BOXES = new Set(["Global prompt", "Prompt", "Prefix", "Prefix of this scene", "Postfix"]);          // aria-labels of the prompt fields
 
 export default {
   id: "autocomplete",

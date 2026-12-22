@@ -210,3 +210,61 @@ test("a cut shows and changes the pictures of the whole uncut scene, which is wh
   host.querySelector('button[aria-label="Clear first frame"]').click();
   assert.deepEqual([root.first_frame, cut.first_frame, set], [null, "stale", ["a"]]);
 });
+
+function panel(doc, extra = {}) {
+  let fire;
+  const p = { project: doc, video: {}, anchor: "", postfix: "", get scenes() { return doc.scenes; }, get selected() { return doc.scenes[0]; }, selectedId: "a",
+    setText: () => {}, setScene: (id, k, v) => { doc.scenes[0][k] = v; fire("change"); }, setField: () => {}, setVideo: (k, v) => { doc.video = { ...doc.video, [k]: v }; p.video = doc.video; fire("change"); }, edit: (fn) => fn(doc) };
+  const host = document.createElement("div");
+  document.body.append(host);
+  const app = { dom: createDom(), project: p, on: (fn) => { fire = fn; return () => {}; }, api: { media: async () => ({ media: [] }) }, say: () => {}, sceneSections: [], ...extra };
+  return { host, app, start: () => hub.setup({ host, app }) };
+}
+
+test("a scene with several takes shows them in the panel", async () => {
+  const take = (n) => ({ media: { filename: `${n}.mp4` }, promptId: `p${n}`, rating: "" });
+  const { host, app, start } = panel({ id: "P", frame_rate: 25, num_frames_per_scene: 49, scenes: [{ id: "a", text: "x" }], scene_renders: { a: take(2) }, scene_variants: { a: [take(1), take(2)] } });
+  const off = (await import("../takes/index.js")).default.setup({ host: document.createElement("div"), app: { ...app, selection: { ids: [] }, runner: {} } });
+  start();
+  assert.match(host.textContent, /Take 2 of 2/);
+  off(); host.remove();
+});
+
+test("every picture of a scene can be taken off again where it was picked", () => {
+  const doc = { id: "P", frame_rate: 25, num_frames_per_scene: 49, scenes: [{ id: "a", text: "x", source_image: "m1", references: ["m1", "m2"] }], scene_renders: {} };
+  const { host, start } = panel(doc);
+  start();
+  const press = (label) => host.querySelector(`button[aria-label="${label}"]`).click();
+  press("Clear aspect ratio source");
+  press("Clear references");
+  assert.deepEqual([doc.scenes[0].source_image, doc.scenes[0].references], [null, []]);
+  assert.equal(host.querySelector('button[aria-label^="Clear"]'), null);
+  host.remove();
+});
+
+test("Width lands on a size the model takes; with Full control it is left as typed", () => {
+  const slots = [{ id: "size", inputs: { width: 1280, height: 768 }, roles: ["width", "height"].map((input) => ({ at: "project.video", input, label: input, sides: [32, 64, 2048] })) }];
+  for (const [free, typed, kept] of [[false, "650", 640], [false, "9000", 2048], [true, "650", 650]]) {
+    const doc = { id: "P", frame_rate: 25, num_frames_per_scene: 49, video: {}, scenes: [{ id: "a", text: "x" }], scene_renders: {} };
+    const { host, start } = panel(doc, { pipeline: { slots: () => slots, subscribe: () => () => {}, currentValues: () => ({ full_control: { enabled: free } }), activeModules: () => [] } });
+    start();
+    [...host.querySelectorAll("button, input")].find((b) => b.textContent === "Project" || b.value === "project").click();
+    const box = host.querySelector('input[aria-label="width"]');
+    box.value = typed; box.dispatchEvent(new window.Event("change", { bubbles: true }));
+    assert.equal(doc.video.width, kept);
+    host.remove();
+  }
+});
+
+test("every text box for prompts gets shortcut completion", async () => {
+  const { BOXES } = await import("../autocomplete/index.js");
+  const { host, start } = panel({ id: "P", frame_rate: 25, num_frames_per_scene: 49, scenes: [{ id: "a", text: "x", anchor: "own" }], scene_renders: {} });
+  start();
+  const names = () => [...host.querySelectorAll("textarea")].map((b) => b.getAttribute("aria-label"));
+  const seen = names();
+  [...host.querySelectorAll("button, input")].find((b) => b.textContent === "Project" || b.value === "project").click();
+  seen.push(...names());
+  assert.ok(seen.length >= 3, seen.join());
+  assert.deepEqual(seen.filter((name) => !BOXES.has(name) && !/variable|note/i.test(name)), []);
+  host.remove();
+});

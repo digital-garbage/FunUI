@@ -607,6 +607,14 @@ def test_a_new_project_starts_at_a_length_and_rate_the_model_makes():
     assert p.num_frames_per_scene % step == base
 
 
+def test_each_model_starts_at_a_size_it_says_it_takes():
+    from engine.models import h3, h3_image, sd15
+    for model in (h3, h3_image, sd15):
+        d = model.BASELINE["defaults"]
+        step, smallest, largest = d["size_grid"]
+        assert all(side % step == 0 and smallest <= side <= largest for side in (d["width"], d["height"], smallest, largest)), model.FAMILY
+
+
 def test_a_project_fixed_references_survive_a_round_trip_and_bad_ones_are_dropped():
     p = projects.Project.from_dict({"fixed_references": {"111111111111": 2, "222222222222": 0, "bad": 3}})
     assert p.fixed_references == {"111111111111": 2}

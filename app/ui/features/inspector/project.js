@@ -23,15 +23,15 @@ const pictureFit = (p, slots) => (slots || []).some((s) => (s.roles || []).some(
 
 // What the pipeline lets the project decide (width, length, rate...): one whole-number control per slot input
 // that declares the role. A role that `drives` length or rate edits the number the timeline draws.
-const videoControls = (p, slots) => (slots || []).flatMap((slot) => (slot.roles || []).filter((r) => r.at === "project.video" && r.input).map((role) => {
+const videoControls = (p, slots, free) => (slots || []).flatMap((slot) => (slot.roles || []).filter((r) => r.at === "project.video" && r.input).map((role) => {
   const field = DRIVEN[role.drives];
   const now = field ? p.project[field] : p.video[role.input] ?? p.video[role.was] ?? (slot.inputs || {})[role.input];
   if (!Number.isInteger(now)) return null;                  // the project file keeps whole numbers only
-  const label = role.label || role.input, grid = role.drives === "frames" ? gridOf(slots) : null;
+  const label = role.label || role.input, grid = role.drives === "frames" ? gridOf(slots) : null, sides = !free && Array.isArray(role.sides) ? role.sides : null;
   // On a model with a frame grid the arrows walk it (H3: 22, 39, 56 …) and a typed number lands on it: what runs is what shows.
-  return { key: field || role.input, label, now, field: c.field.default({ label, hint: grid ? `This model makes ${grid.step}k+${grid.base} frames; other numbers snap to the nearest.` : undefined,
-    control: c.number.md({ label, min: grid ? grid.step + grid.base : 1, max: role.drives === "fps" ? 1000 : 16384, step: grid ? grid.step : 1, precision: 0, value: now,
-      snap: grid ? (v) => snapFrames(v, "round", grid) : undefined, onChange: (v) => (field ? p.setField(field, v) : p.setVideo(role.input, v)) }) }) };
+  return { key: field || role.input, label, now, field: c.field.default({ label, hint: grid ? `This model makes ${grid.step}k+${grid.base} frames; other numbers snap to the nearest.` : sides ? `This model takes multiples of ${sides[0]} from ${sides[1]} to ${sides[2]}; other numbers snap to the nearest.` : undefined,
+    control: c.number.md({ label, min: grid ? grid.step + grid.base : sides ? sides[1] : 1, max: sides ? sides[2] : role.drives === "fps" ? 1000 : 16384, step: grid ? grid.step : sides ? sides[0] : 1, precision: 0, value: now,
+      snap: grid ? (v) => snapFrames(v, "round", grid) : sides ? (v) => Math.round(v / sides[0]) * sides[0] : undefined, onChange: (v) => (field ? p.setField(field, v) : p.setVideo(role.input, v)) }) }) };
 }).filter(Boolean)).filter((r, i, all) => all.findIndex((x) => x.key === r.key) === i);
 
 const num = (p, label, key, fallback) => ({ key, label, field: c.field.default({ label, control: c.number.md({ label, min: 1, max: key === "frame_rate" ? 1000 : 16384, step: 1, precision: 0,
@@ -114,7 +114,8 @@ function frameCarry(app, slots) {
 export function projectRows(p, slots, api, app = {}) {
   const open = p.project;
   if (!open) return [c.emptyState.default({ icon: "folder", title: "No project", hint: "Open or create one." })];
-  const controls = videoControls(p, slots);
+  const free = Boolean(((app.pipeline?.currentValues?.() || {}).full_control || {}).enabled);       // Full control: nothing is put right for the person
+  const controls = videoControls(p, slots, free);
   const pick = (...keys) => keys.map((k) => controls.find((x) => x.key === k)).filter(Boolean);
   const frames = pick("num_frames_per_scene")[0] || num(p, "Frames / scene", "num_frames_per_scene", 97);
   const fps = pick("frame_rate")[0] || num(p, "FPS", "frame_rate", 25);
@@ -135,8 +136,8 @@ export function projectRows(p, slots, api, app = {}) {
     fold("project-prompt", "Prompt", [c.field.default({ label: "Prefix", hint: "Put in front of every scene's prompt.", control: c.textarea.md({ label: "Prefix", value: p.anchor, rows: 2, onInput: (v) => p.setAnchor(v) }) }),
       negative ? c.field.default({ label: "Negative prompt", hint: "What to steer away from.", control: c.textarea.md({ label: "Negative prompt", value: p.negative, rows: 2, onInput: (v) => p.setNegative(v) }) }) : null,
       c.toggle.default({ label: "Postfix", hint: "Appended to every scene (a style or quality tag, say).", checked: open.postfix_enabled !== false, onChange: (v) => p.setField("postfix_enabled", v) }),
-      c.toggle.default({ label: "Number shots", hint: "Write sh on its own between shots, such as \"MPOV sh WALKIN sh GREET\": each sh becomes the next [Shot 1], [Shot 2] and so on when the prompt is sent.", checked: (((p.project || {}).editor_settings || {}).shot_numbers === true), onChange: (v) => p.setPref && p.setPref("shot_numbers", v) }),
-      c.textarea.md({ label: "Postfix", value: p.postfix, rows: 2, disabled: open.postfix_enabled === false, onInput: (v) => p.setPostfix(v) })], [p.anchor, negative && p.negative, p.postfix].filter(Boolean).length ? "set" : "empty", true),
+      c.textarea.md({ label: "Postfix", value: p.postfix, rows: 2, disabled: open.postfix_enabled === false, onInput: (v) => p.setPostfix(v) }),
+      c.toggle.default({ label: "Number shots", hint: "Write sh on its own between shots, such as \"MPOV sh WALKIN sh GREET\": each sh becomes the next [Shot 1], [Shot 2] and so on when the prompt is sent.", checked: (((p.project || {}).editor_settings || {}).shot_numbers === true), onChange: (v) => p.setPref && p.setPref("shot_numbers", v) })], [p.anchor, negative && p.negative, p.postfix].filter(Boolean).length ? "set" : "empty", true),
     fold("project-export", "Final render size", [c.field.default({ label: "Final render size", hint: "The size of the exported video: the first clip's, the project's, or any rendered clip's own.", control: c.select.md({ label: "Final render size", options: sizes(open), value: open.export_size_from || "",
       onChange: (v) => p.setField("export_size_from", v) }) })]),
     ...projectVideoInput(p),

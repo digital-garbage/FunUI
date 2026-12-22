@@ -281,8 +281,9 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
     if "text_encoder" in model.components:
         sampling["text_precision"] = "fp32"
 
-    size_roles = [{"at": "project.video", "input": "width", "label": "Width"},
-                  {"at": "project.video", "input": "height", "label": "Height"}]
+    sides = {"sides": d["size_grid"]} if d.get("size_grid") else {}           # [step, smallest, largest] side the model takes
+    size_roles = [{"at": "project.video", "input": "width", "label": "Width", **sides},
+                  {"at": "project.video", "input": "height", "label": "Height", **sides}]
     size = {"width": d.get("width", 512), "height": d.get("height", 512), "resolution_basis": "area"}
     size_roles.append({"at": "project.resolution_basis", "input": "resolution_basis", "label": "Resolution is the"})
     if d.get("length", 1) > 1:

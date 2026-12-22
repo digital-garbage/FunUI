@@ -13,7 +13,7 @@ COMPONENTS = ("denoiser",)
 OUTPUTS = ("picture",)
 BASELINE = {
     "needs": ["prompt", "size"],
-    "defaults": {"width": 512, "height": 512, "length": 1, "fps": 1,
+    "defaults": {"width": 512, "height": 512, "size_grid": [8, 64, 2048], "length": 1, "fps": 1,
                  "steps": 20, "cfg": 7.0, "sampler": "euler", "schedule": "normal"},
 }
 MODES = {}
