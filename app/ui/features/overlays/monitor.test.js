@@ -45,3 +45,20 @@ test("a clip from the media bin gives the shape the bin knows", async () => {
   const open = project({ scenes: [{ id: "a", source: { type: "video", media_ref: "m1" }, source_dur: 4 }], scene_renders: {} });
   assert.deepEqual((await boxOf(open, null)).box, [400, 400]);
 });
+
+test("a render sized by the project has the shape the project generates at", async () => {
+  const { frameOf } = await import("./monitor.js");
+  const slots = [{ inputs: {}, roles: [{ at: "project.video", input: "width" }, { at: "project.video", input: "height" }] }];
+  assert.deepEqual(frameOf(project({ export_size_from: "project", video: { width: 512, height: 1024 } }), null, null, slots), [768, 1536]);
+});
+
+test("a switch in the overlay window makes what it controls live or greyed at once", async () => {
+  const { openDialog } = await import("./dialog.js");
+  const win = openDialog({ kind: "text", onSave() {} });
+  const field = (name) => document.querySelector(`[aria-label="${name}"]`);
+  assert.deepEqual(["Shadow colour hex value", "Box colour hex value", "Box opacity", "Outline colour hex value"].map((n) => field(n).disabled), [true, true, true, true]);
+  const shadow = [...document.querySelectorAll(".cx-toggle-row")].find((r) => r.textContent.startsWith("Shadow")).querySelector("input");
+  shadow.checked = true; shadow.dispatchEvent(new window.Event("change", { bubbles: true }));
+  assert.deepEqual(["Shadow colour hex value", "Box colour hex value"].map((n) => field(n).disabled), [false, true]);
+  win.close("cancel");
+});

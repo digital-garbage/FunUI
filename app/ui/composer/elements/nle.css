@@ -38,6 +38,11 @@
 .cx-nle-clip[data-rating="liked"] { border-color: var(--good); }
 .cx-nle-clip[data-rating="disliked"] { border-color: var(--danger); }
 .cx-nle-clip-audio, .cx-nle-clip-overlay { padding-block: 0; justify-content: center; border-color: color-mix(in srgb, var(--teal) 40%, var(--line)); }
+/* a low lane: the name stands in one line with the marks and the buttons */
+.cx-nle-clip-overlay { flex-direction: row; align-items: center; justify-content: flex-start; gap: var(--sp-2); }
+.cx-nle-clip-overlay .cx-nle-clip-head { display: contents; }
+.cx-nle-clip-overlay .cx-nle-clip-title { order: 1; min-inline-size: 0; flex: 1 1 auto; color: var(--text); }
+.cx-nle-clip-overlay .cx-nle-clip-actions { order: 2; flex: none; }
 .cx-nle-clip-head { display: flex; align-items: center; gap: var(--sp-2); min-inline-size: 0; font-size: var(--fs-7); color: var(--muted); }
 .cx-nle-clip-tag { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .cx-nle-clip-actions { margin-inline-start: auto; display: flex; gap: var(--sp-1); }

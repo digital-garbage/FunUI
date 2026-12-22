@@ -27,8 +27,11 @@ export function removeLane(p, laneId) {
 }
 
 function put(p, ov, at, laneId) {
-  const lane = lanesOf(p).some((l) => l.id === laneId) ? laneId : (lanesOf(p).length ? lanesOf(p)[lanesOf(p).length - 1].id : addLane(p).id);
-  const made = { id: newId(), lane_id: lane, start_sec: Math.max(0, at || 0), duration_sec: 3, x: 0.5, y: 0.5, flip_h: false, flip_v: false, opacity: 1, ...ov };
+  const start = Math.max(0, at || 0), end = start + 3;
+  const free = (l) => !overlaysOf(p).some((o) => o.lane_id === l.id && (o.start_sec || 0) < end && (o.start_sec || 0) + (o.duration_sec || 0) > start);
+  const top = lanesOf(p)[lanesOf(p).length - 1];
+  const lane = lanesOf(p).some((l) => l.id === laneId) ? laneId : (top && free(top) ? top : addLane(p)).id;       // a taken spot would hide the one that is there: the new one gets a lane above
+  const made = { id: newId(), lane_id: lane, start_sec: start, duration_sec: 3, x: 0.5, y: 0.5, flip_h: false, flip_v: false, opacity: 1, ...ov };
   p.overlay_tracks = [...overlaysOf(p), made];
   return made;
 }

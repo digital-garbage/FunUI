@@ -2,13 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as ov from "../overlays.js";
 
-test("the first overlay makes its lane; later ones go on the top lane", () => {
+test("the first overlay makes its lane; later ones go on the top lane, or on a new one where its place is taken", () => {
   const p = { width: 1000 };
-  const a = ov.addText(p, 2, { text: " Hi " }), b = ov.addImage(p, "m1", "pic", 1);
+  const a = ov.addText(p, 2, { text: " Hi " }), b = ov.addImage(p, "m1", "pic", 5);
   assert.equal(p.overlay_lanes.length, 1);
   assert.deepEqual([a.text, a.start_sec, a.lane_id === b.lane_id, b.width_px], ["Hi", 2, true, 350]);
   const lane = ov.addLane(p);
   assert.equal(ov.addText(p, 0).lane_id, lane.id);
+  const over = ov.addText(p, 2.5);          // the text at 0 lasts to 3
+  assert.deepEqual([p.overlay_lanes.length, over.lane_id === p.overlay_lanes[2].id], [3, true], "one overlay never hides another");
+  assert.equal(ov.addText(p, 0, {}, lane.id).lane_id, lane.id, "a lane that was asked for is kept");
 });
 
 test("trim in keeps the end, never before 0 nor past the end; out sets the length", () => {
@@ -35,7 +38,7 @@ test("move clamps at 0; restack walks lanes and stops at the edge; removing a la
 });
 
 test("stack order: lower lane first, then earlier start; a lane-less overlay sits at the bottom", () => {
-  const p = {}, a = ov.addText(p, 5), l2 = ov.addLane(p), b = ov.addText(p, 1), c = ov.addText(p, 0);
+  const p = {}, a = ov.addText(p, 5), l2 = ov.addLane(p), b = ov.addText(p, 4), c = ov.addText(p, 0);
   p.overlay_tracks.push({ id: "orphan", lane_id: "gone", start_sec: 9 });
   assert.deepEqual(ov.inStackOrder(p).map((o) => o.id), [a.id, "orphan", c.id, b.id]);
   assert.equal(l2.id, b.lane_id);
