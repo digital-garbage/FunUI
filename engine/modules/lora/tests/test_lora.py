@@ -212,3 +212,37 @@ def test_a_codec_opsd_file_acts_on_the_reference_rows_only(tmp_path):
     expect = plain[:, 2:5] + 0.5 * torch.nn.functional.linear(torch.nn.functional.linear(x[:, 2:5], down), up)   # alpha 2 over rank 4
     assert torch.allclose(got[:, 2:5], expect, atol=1e-5)
     hooks.close()
+
+
+@pytest.mark.parametrize("side", [1, 3])
+@pytest.mark.parametrize("kind", ["lokr", "loha", "oft"])
+def test_the_other_adapter_kinds_work_on_a_convolution_as_on_a_changed_weight(kind, side):
+    from backend import adapters
+    layer = torch.nn.Conv2d(8, 16, side, stride=2, padding=side // 2)
+    g = torch.Generator().manual_seed(3)
+    t = lambda *s: torch.randn(*s, generator=g) * 0.1  # noqa: E731
+    k = side * side
+    if kind == "lokr":
+        lora = {"a.lokr_w1": t(4, 2), "a.lokr_w2": t(4, 4, side, side)}
+        change = torch.kron(lora["a.lokr_w1"][..., None, None], lora["a.lokr_w2"])
+    elif kind == "loha":
+        lora = {"a.hada_w1_a": t(16, 2), "a.hada_w1_b": t(2, 8 * k), "a.hada_w2_a": t(16, 2), "a.hada_w2_b": t(2, 8 * k)}
+        change = ((lora["a.hada_w1_a"] @ lora["a.hada_w1_b"]) * (lora["a.hada_w2_a"] @ lora["a.hada_w2_b"])).reshape(16, 8, side, side)
+    else:
+        lora = {"a.oft_blocks": t(4, 4, 4)}
+        turn = torch.block_diag(*adapters.oft_matrix(lora["a.oft_blocks"]))
+        change = torch.einsum("oc,oihw->cihw", turn, layer.weight) - layer.weight
+    spec = keys.specs_of(lora)["a"]
+    assert spec.fits(layer)
+    x = torch.randn(1, 8, 9, 7, generator=g)
+    want = torch.nn.functional.conv2d(x, layer.weight + change, layer.bias, stride=2, padding=side // 2)
+    hooks = RunHooks()
+    hooks.additions.add(layer, spec.addition(1.0, layer))
+    assert torch.allclose(layer(x), want, atol=1e-5)
+    hooks.close()
+
+
+def test_a_peft_dora_is_counted_not_applied_as_a_plain_pair():
+    up, down = pair(8, 8)
+    pairs, other = keys.split({"a.lora_B.weight": up, "a.lora_A.weight": down, "a.lora_magnitude_vector": torch.ones(8)})
+    assert not pairs and other == 1

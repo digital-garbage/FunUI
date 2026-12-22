@@ -433,6 +433,9 @@ class H3:
                 if state is not None:
                     state.probing = True
                     step_was, state.step = state.step, 0
+                stage_was = run_hooks.additions.current if run_hooks is not None else None
+                if plan and run_hooks is not None:
+                    run_hooks.additions.current = 1              # judged with the LoRAs of the stage that will use the noise
                 try:
                     with torch.no_grad():
                         xv, xa = S.unpack_latents(xs, shp0)
@@ -448,6 +451,8 @@ class H3:
                                                                    lambda v: S.pack_latents([v, *S.unpack_latents(packed_x, shp0)[1:]])[0])
                         out = call(xs, sigma0.to(device))
                 finally:
+                    if run_hooks is not None:
+                        run_hooks.additions.current = stage_was
                     if state is not None:
                         state.probing, state.step = was, step_was
                 return S.unpack_latents(out, shp0)[0].detach().cpu()

@@ -68,7 +68,7 @@ def load(run) -> None:
             if strength == 0:
                 continue
             if isinstance(pair, Spec):
-                made = pair.addition(strength)
+                made = pair.addition(strength, layers[component][layer_name])
                 made.stage = stage
                 run.hooks.additions.add(layers[component][layer_name], made)
                 applied[component] += 1

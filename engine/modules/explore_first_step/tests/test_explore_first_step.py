@@ -76,3 +76,27 @@ def test_every_candidate_gets_the_noise_edit_and_the_kept_noise_is_edited_last()
     edit = lambda n: (seen.append(n[0].clone()), [n[0] + 100.0, n[1]])[1]
     kept = values["seed_search"](raw, edit, lambda cand: torch.randn(1, 4, 2, 3, 3))
     assert len(seen) == 4 and float(kept[0].min()) > 50 and torch.allclose(seen[-1], kept[0] - 100.0, atol=1e-4)      # 3 probes + the kept one, edited last
+
+
+def test_the_seeds_are_judged_with_the_lora_of_the_first_stage():
+    from backend.hooks import Addition
+    from engine.modules.two_stage.server import Stages
+    model, hooks, used = tiny_h3(blocks=2), RunHooks(), []
+    layer = model.denoiser.blocks[0].attn.out_proj
+
+    class Watched(Addition):
+        def tensors(self, like):
+            used.append(hooks.state.probing)
+            return super().tensors(like)
+    out, width = layer.weight.shape
+    hooks.additions.add(layer, Watched(torch.zeros(2, width), torch.zeros(out, 2), 1.0, stage=1))
+    cond = H3Conditioning(torch.randn(1, 4, 48), torch.tensor([1, 1, 1, 1]))
+    hooks.state.steps = 3
+
+    def search(raw, edit, probe):
+        probe(raw)
+        return raw
+    model.denoise(cond, [torch.Size([1, 8, 3, 8, 8]), torch.Size([1, 6, 2, 5])], 3, torch.linspace(1.0, 0.0, 4), steppers.STEPPERS["euler"], hooks.stepper(),
+                  torch.device("cpu"), wrap=hooks.wrap, state=hooks.state, run_hooks=hooks, seed_search=search, stages=Stages({"steps": 2, "refine_steps": 1, "size": 0.5, "resize": "bicubic"}, lambda text: None, None, None, None), note=lambda text: None)
+    assert used and used[0] is True and False in used and hooks.additions.current != 1
+    hooks.close()

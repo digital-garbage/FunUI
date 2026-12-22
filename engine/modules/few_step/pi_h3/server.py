@@ -70,7 +70,7 @@ def install(run, adapter, denoiser, strength, sound):
         r.tensors[leaf] = tensor
     for key, (a, b) in adapter.lora.items():
         layer, _ = layer_of(denoiser, key)
-        run.hooks.additions.add(layer, Addition(down=a, up=b, scale=strength))
+        run.hooks.additions.add(layer, Addition(down=a, up=b, scale=min(strength, sound) if "audio_out" in key else strength))
     return len(replaced), len(adapter.lora)
 
 

@@ -28,7 +28,7 @@ PAIRS = (
 )
 # Other adapter kinds. Named so a file of them is told plainly that this FunUI does not apply them yet.
 OTHER = (".hada_w1_a", ".hada_t1", ".lokr_w1", ".lokr_w1_a", ".lokr_w2", ".lokr_t2", ".diff", ".diff_b", ".w_norm", ".set_weight",
-         ".oft_blocks", ".a1.weight", ".lora_mid.weight", ".dora_scale")
+         ".oft_blocks", ".a1.weight", ".lora_mid.weight", ".dora_scale", ".lora_magnitude_vector")
 
 def _marked(key: str, mark: str) -> bool:
     """The mark is a whole tail piece of the key: ".diff" is that, ".diffusion_model" is not."""
@@ -84,19 +84,20 @@ class Spec:
         t = self.tensors
         w1 = t["lokr_w1"] if "lokr_w1" in t else (t["lokr_w1_a"] @ t["lokr_w1_b"]) * (self.alpha / t["lokr_w1_b"].shape[0] if self.alpha else 1.0)
         w2 = t["lokr_w2"] if "lokr_w2" in t else (t["lokr_w2_a"] @ t["lokr_w2_b"]) * (self.alpha / t["lokr_w2_b"].shape[0] if self.alpha else 1.0)
-        return w1, w2
+        return w1, w2.flatten(1)                 # a convolution's kernel sides ride with its inputs
 
-    def addition(self, strength: float):
+    def addition(self, strength: float, layer=None):
         """What rides beside the layer for this run."""
         from backend import adapters
+        conv = layer if isinstance(layer, torch.nn.modules.conv._ConvNd) else None
         t = {k: v.float() for k, v in self.tensors.items()}
         if self.kind == "loha":
             scale = strength * (self.alpha / t["hada_w1_b"].shape[0] if self.alpha else 1.0)
-            return adapters.Weighted(lambda: adapters.loha_weight(t["hada_w1_a"], t["hada_w1_b"], t["hada_w2_a"], t["hada_w2_b"]), scale)
+            return adapters.Weighted(lambda: adapters.loha_weight(t["hada_w1_a"], t["hada_w1_b"], t["hada_w2_a"], t["hada_w2_b"]), scale, conv)
         if self.kind == "lokr":
             w1, w2 = Spec(self.kind, t, self.alpha).lokr_parts()
-            return adapters.Weighted(lambda: adapters.lokr_weight(w1, w2), strength)
-        return adapters.Rotation(t["oft_blocks"], float(self.alpha or 0.0), strength)
+            return adapters.Weighted(lambda: adapters.lokr_weight(w1, w2), strength, conv)
+        return adapters.Rotation(t["oft_blocks"], float(self.alpha or 0.0), strength, conv)
 
 
 SPEC_KEYS = {"loha": ("hada_w1_a", "hada_w1_b", "hada_w2_a", "hada_w2_b"), "lokr": ("lokr_w1", "lokr_w1_a", "lokr_w1_b", "lokr_w2", "lokr_w2_a", "lokr_w2_b"),
@@ -145,7 +146,7 @@ def split(lora: Dict[str, torch.Tensor]) -> Tuple[Dict[str, Pair], int]:
                 base = key.split(mark)[0]
                 if base in specs:
                     break
-                if mark in (".lora_mid.weight", ".dora_scale") and base in pairs:
+                if mark in (".lora_mid.weight", ".dora_scale", ".lora_magnitude_vector") and base in pairs:
                     pairs.pop(base)                         # LoCon mid or DoRA: not a plain pair, so not applied half-way
                 other.add(base)
                 break

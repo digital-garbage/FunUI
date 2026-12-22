@@ -82,6 +82,8 @@ def install_adapter(run, path, strength, move="static", amount=1.0, fps=24.0, ch
         camera = cam_mod.Camera(cam_mod.preset_poses(move, float(amount), 17 * 40, float(fps)))
         run.note(f"camera move {move}, amount {float(amount):g} (experimental, constants are guesses)")
 
+    if run.values.get("few_step"):
+        raise ValueError("Few-step sampling and SparkStreamer each bring their own weights and steps. Turn one of them off.")
     run.hooks.add("attention", attention_with(run, rola, camera))
     grid_ = grid()
     run.hooks.add("schedule", lambda sigmas: grid_.to(device=sigmas.device, dtype=sigmas.dtype))

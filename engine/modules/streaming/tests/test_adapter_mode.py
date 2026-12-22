@@ -191,3 +191,11 @@ def test_weighted_words_count_in_the_block_sparse_part(rows):
     want = torch.nn.functional.scaled_dot_product_attention(
         q[:, 64:], torch.cat([fixed_k, k], dim=1), torch.cat([fixed_v, v], dim=1), attn_mask=torch.nn.functional.pad(bias, (0, rows))[None])
     assert torch.allclose(got, want, atol=1e-5)
+
+
+def test_the_adapter_refuses_to_run_with_few_step_sampling(tmp_path):
+    model = tiny_h3(blocks=2)
+    path = tiny_adapter(model, tmp_path / "adapter.pt")
+    run = ModuleRun("streaming", {"enabled": True, "mode": "spark", "adapter": "x"}, RunHooks(), ctx_for(path), model=model, values={"few_step": True})
+    with pytest.raises(ValueError, match="Turn one of them off"):
+        server.sample(run)
