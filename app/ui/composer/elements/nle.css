@@ -1,6 +1,6 @@
 /* The cutting-room timeline. One sticky gutter, one time origin shared by the ruler and every lane. */
 .cx-nle { block-size: 100%; min-block-size: 0; overflow: auto; background: var(--elev-1); }
-.cx-nle-stage { display: flex; min-inline-size: 100%; position: relative; }
+.cx-nle-stage { display: flex; inline-size: max-content; min-inline-size: 100%; position: relative; }          /* as wide as the lanes, or the sticky gutter would leave with a far scroll */
 .cx-nle-gutter {
   position: sticky; inset-inline-start: 0; z-index: 3; flex: none; inline-size: var(--lane-gutter-w);
   background: var(--elev-1); border-inline-end: var(--bw) solid var(--line);
