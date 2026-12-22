@@ -105,3 +105,29 @@ def test_a_key_that_does_not_match_its_certificate_is_made_again_and_a_locked_fo
     blocker.write_text("x")
     ok, why = asyncio.run(go(blocker))                                # state/ cannot be made under a file
     assert not ok and "could not start" in why
+
+
+def test_remote_without_the_package_for_https_says_what_to_install(tmp_path):
+    import os
+    import signal
+    import socket
+    import subprocess
+    import sys
+    from pathlib import Path
+    (tmp_path / "no" / "cryptography").mkdir(parents=True)
+    (tmp_path / "no" / "cryptography" / "__init__.py").write_text("raise ImportError('missing')")
+    repo = Path(__file__).resolve().parents[2]
+    with socket.socket() as a, socket.socket() as b:
+        a.bind(("127.0.0.1", 0)), b.bind(("127.0.0.1", 0))
+        port, door = a.getsockname()[1], b.getsockname()[1]
+    run = subprocess.Popen([sys.executable, "-m", "backend", "--root", str(tmp_path / "root"), "--port", str(port), "--device", "cpu", "--remote", str(door)],
+                           cwd=repo, env={**os.environ, "PYTHONPATH": f"{tmp_path / 'no'}{os.pathsep}{repo}"}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        said = next((line for line in run.stdout if "Other machines cannot open this server" in line), "")
+        assert "pip install -U cryptography" in said
+    finally:
+        run.send_signal(signal.SIGTERM)
+        try:
+            run.wait(20)
+        except subprocess.TimeoutExpired:
+            run.kill()

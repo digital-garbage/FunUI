@@ -391,7 +391,7 @@ class Supervisor:
             await site.start()
         except (ImportError, AttributeError):
             await runner.cleanup()
-            self.direct_why = "the direct door needs a newer cryptography package than the one installed here"
+            self.direct_why = "the Python package cryptography is missing or too old. Run the installer again, or: pip install -U cryptography"
             return False
         except OSError as exc:
             await runner.cleanup()
@@ -440,12 +440,12 @@ class Supervisor:
                         self.tell_links(reached)
                     break
             else:
-                self.direct_why = ("the direct door is off: start the server with --direct to turn it on" if not self.direct_on
-                                   else self.direct_why or ("every forwarded port is in use on the server" if self.doors else "the server forwards no port FunUI can see"))
+                self.direct_why = self.direct_why or ("the direct door is off: start the server with --direct to turn it on" if not self.direct_on and self.remote is None
+                                   else ("every forwarded port is in use on the server" if self.doors else "the server forwards no port FunUI can see"))
                 self.route = f"File transfers go over SSH: {self.direct_why}."
                 log_policy.detail(log, self.route)
                 if self.remote is not None:
-                    log.warning("Other machines cannot open this server: %s.", self.direct_why)
+                    print(f"\nOther machines cannot open this server: {self.direct_why}\n", flush=True)
             self.runner = asyncio.ensure_future(self.keep_worker())          # after the door: each worker's log names the way files go
 
         async def stop(app):

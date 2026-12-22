@@ -228,6 +228,13 @@ def _hold_port(host: str, port: int) -> None:
         time.sleep(0.5)
 
 
+def _launcher() -> str:
+    """The command that starts this server, as this terminal finds it: a new install is not on PATH until the next terminal."""
+    import shutil
+    full = Path.home() / ".local" / "bin" / "funui-backend"
+    return "funui-backend" if shutil.which("funui-backend") or not full.exists() else str(full)
+
+
 def main(argv=None):
     from core.update import default_requirements
     default_requirements("backend")                  # Update installs this process's own list, never the other's
@@ -304,8 +311,8 @@ examples:
         print(f"To use it from another computer, open FunUI there and connect in Settings > Backend with this link: https://{a.address}/fun/?key={key}", flush=True)
     else:
         print("FunUI on this computer finds it by itself.", flush=True)
-        print("To use it from another computer, open FunUI there and connect in Settings > Backend with this machine's SSH address, "
-              "or start this server with --remote to get a link that works without SSH.", flush=True)
+        print("To use it from another computer, open FunUI there and connect in Settings > Backend with this machine's SSH address.", flush=True)
+        print(f"\nFor a link that works without SSH, stop this server (Ctrl+C) and start it with:\n\n    {_launcher()} --remote\n", flush=True)
     try:
         _serve(server.app, a.host, a.port)
     finally:
