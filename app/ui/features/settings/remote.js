@@ -58,7 +58,7 @@ export const remote = (app) => function mount() {
     const link = field("Or a link", { value: form ? form.link.input.value : "", placeholder: "https://…/fun/?key=…" }, "The link a backend prints when it starts.");
     form = { address, key, link };
     const trust = pending ? [
-      c.hint.default({ text: `FunUI has not connected to this machine before. Compare these fingerprints with what your provider shows: ${pending.fingerprints.map((f) => `${f.kind} ${f.fingerprint}`).join("; ")}` }),
+      c.hint.default({ text: `Its fingerprints: ${pending.fingerprints.map((f) => `${f.kind} ${f.fingerprint}`).join("; ")}` }),
       c.button.sm({ label: "They match: connect", tone: "danger", onClick: () => connect(pending.fingerprints.map((f) => f.fingerprint)) }),
     ] : [];
     body.set([

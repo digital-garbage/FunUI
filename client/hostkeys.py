@@ -42,6 +42,11 @@ def _host_field(host: str, port: int) -> str:
     return host if port == 22 else f"[{host}]:{port}"
 
 
+def host_name(target: Target) -> str:
+    """The host as a known_hosts file names it."""
+    return _host_field(*resolve(target))
+
+
 def scan(target: Target, keyscan: str = "ssh-keyscan", keygen: str = "ssh-keygen", timeout: int = 10) -> List[HostKey]:
     host, port = resolve(target)
     out = subprocess.run([keyscan, "-p", str(port), "-T", str(timeout), "--", host],
@@ -73,7 +78,7 @@ def forget(known_hosts: Path, target: Target) -> int:
     """Remove a host's accepted keys (for example a new rental at the same address). Returns how many."""
     if not known_hosts.exists():
         return 0
-    host = _host_field(*resolve(target))
+    host = host_name(target)
     lines = known_hosts.read_text().splitlines()
     keep = [l for l in lines if not l.split() or host not in l.split()[0].split(",")]
     tmp = known_hosts.with_name(known_hosts.name + ".tmp")

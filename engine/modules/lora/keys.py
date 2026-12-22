@@ -305,6 +305,7 @@ class Match:
     dropped: int                               # matched by name, wrong shape
     unplaced: int                              # no layer of this model has the name
     other: int                                 # adapter kinds not applied here
+    removed: int = 0                           # modules of blocks this shorter model was made without
 
 
 def _shape(layer) -> Tuple[int, int]:
@@ -332,10 +333,34 @@ def _fits(layer, p) -> bool:
     return up_rows == out
 
 
+_BLOCK_NUMBER = re.compile(r"(token_refiner[._])?((?:transformer_)?blocks[._])(\d+)(?=[._])")
+
+
+def renumbered(lora: Dict[str, torch.Tensor], den) -> Tuple[Dict[str, torch.Tensor], int]:
+    """A file made for the full model, for a shorter one that was made by taking blocks out of it (`dropped_blocks`): every block number becomes
+    the one that block has now, and what was made for a block that is gone is left out. -> (the file's tensors, how many modules were left out).
+    A file with no block number beyond the shorter model's last one was made for the shorter model, and stays as it is."""
+    dropped, count = sorted(getattr(den, "dropped_blocks", ())), len(getattr(den, "blocks", ()))
+    if not dropped:
+        return lora, 0
+    numbers = {key: (int(m[3]) if m and not m[1] else None) for key, m in ((k, _BLOCK_NUMBER.search(k)) for k in lora)}
+    if max((n for n in numbers.values() if n is not None), default=0) < count:
+        return lora, 0
+    out, gone = {}, set()
+    for key, tensor in lora.items():
+        n = numbers[key]
+        if n in dropped:
+            gone.add(re.split(r"\.(?:lora|hada|lokr|oft|alpha|dora|diff)", key)[0])
+            continue
+        out[key if n is None else _BLOCK_NUMBER.sub(lambda m: f"{m[2]}{n - sum(d < n for d in dropped)}", key, count=1)] = tensor
+    return out, len(gone)
+
+
 def match(lora: Dict[str, torch.Tensor], components: Dict[str, torch.nn.Module], family: str) -> Match:
+    den = components.get("denoiser")
+    lora, removed = renumbered(lora, den)
     pairs, other = split(lora)
     lost = 0
-    den = components.get("denoiser")
     if family == "h3" and den is not None:
         found = layers(den)
         pairs, lost = h3_from_diffusers(pairs, lambda base: _shape(found[base])[0] if base in found else None)
@@ -361,4 +386,4 @@ def match(lora: Dict[str, torch.Tensor], components: Dict[str, torch.nn.Module],
         if len(got) > len(best):
             best, how = got, f"{prefix} -> {repl or '(none)'}"
     good = [(c, n, p) for c, n, p in best if _fits(all_layers[c][n], p)]
-    return Match(good, how, len(best) - len(good), len(pairs) - len(best) + lost, other)
+    return Match(good, how, len(best) - len(good), len(pairs) - len(best) + lost, other, removed)

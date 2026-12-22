@@ -143,11 +143,6 @@ def switch(conn, local_branch: str, local_commit: str, wait: float = 240.0, poll
             "restarting": True, "blocked": False, "confirmed": False}
 
 
-def align(conn, local_branch: str, local_commit: str, wait: float = 240.0, poll=1.5) -> str:
-    """`switch`, as the sentence alone."""
-    return switch(conn, local_branch, local_commit, wait, poll)["say"]
-
-
 def register(table, base: str, backend, runs) -> None:
     from core import update as u
     lock = asyncio.Lock()

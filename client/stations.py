@@ -799,7 +799,7 @@ def plan(slots: List[dict], caps: dict, scene_prompt: bool = False) -> dict:
     chosen = taste_of(slots)
     if manifest is not None and chosen is not None:
         from . import taste
-        if not taste.valid(chosen["key"]):
+        if chosen["key"] and not taste.valid(chosen["key"]):
             p.refusals.append(f"Taste key: {chosen['key']!r} can't be a key name: letters, digits, space, _ . - only.")
             manifest = None
         else:

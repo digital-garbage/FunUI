@@ -196,12 +196,13 @@ class RunControl:
 
 class Queue:
     def __init__(self, state: Path, runner: Runner, backend_version: str,
-                 ready: Optional[Callable[[Job], bool]] = None, code: str = ""):
+                 ready: Optional[Callable[[Job], bool]] = None, code: str = "", holds: Optional[Callable[[str], bool]] = None):
         self.dir = Path(state) / "jobs"
         self.dir.mkdir(parents=True, exist_ok=True)
         self.order_file = Path(state) / "queue.json"
         self.runner = runner
         self.ready = ready or (lambda job: True)       # a job waits, without holding up the others, until it is ready
+        self.holds = holds or (lambda sha: True)       # whether the file of a result is still in the store
         self.save_error = ""
         self.backend_version = backend_version
         self.code = code                               # the commit this server runs
@@ -311,7 +312,7 @@ class Queue:
             if self.paused:
                 raise Paused(self.paused)
             job = self.jobs.get(job_id)
-            if job is not None and (job.state in ("queued", "running") or job.state == "done" and job.code == self.code):
+            if job is not None and (job.state in ("queued", "running") or job.state == "done" and job.code == self.code and self._still_there(job)):
                 return job
             job = Job(id=job_id, manifest=manifest_mod.thaw(_frozen))
             self.jobs[job_id] = job
@@ -321,6 +322,10 @@ class Queue:
             self._prune()
             self._wake.notify_all()
             return job
+
+    def _still_there(self, job: Job) -> bool:
+        """Whether a finished job's files are all in the store: the person may have cleaned it, and then the job runs again."""
+        return all(self.holds(sha) for shas in (job.results or {}).values() for sha in (shas if isinstance(shas, list) else []) if isinstance(sha, str))
 
     def get(self, job_id: str) -> Optional[Job]:
         with self._lock:

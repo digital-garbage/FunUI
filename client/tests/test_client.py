@@ -101,43 +101,34 @@ def test_upload_resume_download_and_jobs(served, tmp_path):
     assert err.value.status == 422
 
 
-def test_media_sync_job_files_jump_the_line(served, tmp_path):
+def sent(sync, *shas, seconds=10):
+    end = time.time() + seconds
+    while time.time() < end and not all(sync.entries[x].where == BOTH for x in shas):
+        time.sleep(0.02)
+    return all(sync.entries[x].where == BOTH for x in shas)
+
+
+def test_the_media_line_sends_the_files_and_remembers_what_only_the_server_has(served, tmp_path):
     server, url = served
     folder = tmp_path / "media"
     folder.mkdir()
-    big = os.urandom(400_000)
+    big, small = os.urandom(400_000), os.urandom(1000)
     (folder / "big.mov").write_bytes(big)
-    small = os.urandom(1000)
     (folder / "ref.png").write_bytes(small)
     seen = []
-    ref = hashlib.sha256(small).hexdigest()
-    big_sha = hashlib.sha256(big).hexdigest()
-    asked = {}
-
-    def changed(e):
-        seen.append((e.path.name if e.path else "", e.where))
-        if e.sha256 == big_sha and e.sent and not asked:
-            asked["at"] = e.sent
-            sync.first([ref])               # Generate asks for its file while the big one is going up
-
-    sync = MediaSync(folder, tmp_path / "state", Connection(url, chunk=20_000), on_change=changed)
+    sync = MediaSync(folder, tmp_path / "state", Connection(url, chunk=20_000), on_change=lambda e: seen.append((e.path.name if e.path else "", e.where, e.sent)))
     sync.scan()
     sync.check_server()
     assert {e["name"]: e["where"] for e in sync.listing()} == {"big.mov": LOCAL, "ref.png": LOCAL}
-    sync.line = [big_sha, ref]
     sync.start()
     try:
-        assert sync.wait_for([ref, big_sha], 10)
-        names = [n for n, w in seen if w == BOTH]
-        assert names.index("ref.png") < names.index("big.mov")      # the job's file overtook the big one
-        assert asked["at"] < len(big)
+        assert sent(sync, hashlib.sha256(big).hexdigest(), hashlib.sha256(small).hexdigest())
+        assert any(name == "big.mov" and where == LOCAL and 0 < done < len(big) for name, where, done in seen), "its progress is told on the way"
     finally:
         sync.stop()
     (folder / "big.mov").unlink()
     sync.scan()
     assert {e["name"] or "gone": e["where"] for e in sync.listing()} == {"ref.png": BOTH, "gone": SERVER}
-    with pytest.raises(KeyError):
-        sync.first(["0" * 64])
 
 
 def test_tunnel_command_and_failures(tmp_path):
@@ -235,15 +226,6 @@ while True:
         t.close()
 
 
-def test_job_can_use_a_file_only_on_the_server(served, tmp_path):
-    from client.sync import Entry
-    server, url = served
-    sync = MediaSync(tmp_path / "m", tmp_path / "s", Connection(url))
-    (tmp_path / "m").mkdir()
-    sync.entries["a" * 64] = Entry(None, "a" * 64, 5, SERVER)
-    assert sync.first(["a" * 64]) == []
-
-
 def test_one_bad_file_does_not_block_the_others(served, tmp_path):
     server, url = served
     folder = tmp_path / "m"
@@ -255,7 +237,7 @@ def test_one_bad_file_does_not_block_the_others(served, tmp_path):
     (folder / "a.bin").unlink()
     sync.start()
     try:
-        assert sync.wait_for([hashlib.sha256(b"b" * 1000).hexdigest()], 10)
+        assert sent(sync, hashlib.sha256(b"b" * 1000).hexdigest())
     finally:
         sync.stop()
 
@@ -395,10 +377,10 @@ def test_a_backend_on_another_branch_is_moved_to_the_apps_branch_when_the_person
             calls.append((method, path, body))
             state["code"] = {"branch": body["branch"], "commit": body["commit"], "running": body["commit"], "dirty": False}
             return {"restarting": True}
-    say = code_sync.align(Conn(), "milestone", "bbb", wait=5, poll=0.01)
+    say = code_sync.switch(Conn(), "milestone", "bbb", wait=5, poll=0.01)["say"]
     assert calls == [("POST", "/api/update", {"branch": "milestone", "commit": "bbb", "drop_queue": False})]
     assert "moved from stable to milestone" in say
-    assert code_sync.align(Conn(), "milestone", "bbb", wait=1, poll=0.01) == ""          # already the same: nothing sent
+    assert code_sync.switch(Conn(), "milestone", "bbb", wait=1, poll=0.01)["say"] == ""          # already the same: nothing sent
     assert len(calls) == 1
     state["code"] = {"branch": "stable", "commit": "aaa", "running": "aaa", "dirty": False}
     got = code_sync.switch(Conn(), "milestone", "bbb", wait=5, poll=0.01)
@@ -432,7 +414,7 @@ def test_a_backend_with_local_changes_or_a_refusal_is_left_alone_and_says_so():
     class Dirty:
         def health(self):
             return {"code": {"branch": "stable", "commit": "a", "running": "a", "dirty": True}}
-    assert "left on its own code" in code_sync.align(Dirty(), "milestone", "b", wait=1, poll=0.01)
+    assert "left on its own code" in code_sync.switch(Dirty(), "milestone", "b", wait=1, poll=0.01)["say"]
 
     class Busy(Dirty):
         def health(self):
@@ -440,7 +422,7 @@ def test_a_backend_with_local_changes_or_a_refusal_is_left_alone_and_says_so():
 
         def _json(self, *a, **k):
             raise ServerError(409, "Jobs are running or waiting on the server.")
-    assert "was not moved" in code_sync.align(Busy(), "milestone", "b", wait=1, poll=0.01)
+    assert "was not moved" in code_sync.switch(Busy(), "milestone", "b", wait=1, poll=0.01)["say"]
     assert code_sync.switch(Busy(), "milestone", "b", wait=1, poll=0.01)["blocked"] is True
 
 
@@ -595,7 +577,7 @@ def test_the_connected_line_never_shows_the_key_in_the_link():
     assert find.describe({"kind": "url", "address": "https://box.example/fun/?key=SECRET"}) == "https://box.example/fun/"
 
 
-def test_a_quiet_file_stays_here_until_a_job_asks_for_it(served, tmp_path):
+def test_a_quiet_file_does_not_go_up_by_itself(served, tmp_path):
     server, url = served
     folder = tmp_path / "m"
     folder.mkdir()
@@ -609,10 +591,8 @@ def test_a_quiet_file_stays_here_until_a_job_asks_for_it(served, tmp_path):
     assert {e["name"]: e["quiet"] for e in sync.listing()} == {"render.mp4": True, "ref.png": False}
     sync.start()
     try:
-        assert sync.wait_for([ref], 10)
+        assert sent(sync, ref)
         assert sync.entries[render].where == LOCAL and sync.progress()["files"] == 0
-        assert sync.first([render]) == [render]
-        assert sync.wait_for([render], 10)
     finally:
         sync.stop()
     (folder / "copy.mp4").write_bytes(b"r" * 1000)            # the same file brought in by the person as well

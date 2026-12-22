@@ -108,19 +108,24 @@ def local(root: Path, port: int = 0, extra: List[str] = (), python: str = sys.ex
 
 
 def ssh(target: Target, known_hosts: Path, confirm=None, wait: float = 30.0) -> Session:
-    """Open the tunnel. A host seen for the first time is shown to `confirm(keys)` (fingerprints);
-    its keys are kept only when that returns True. Without `confirm`, an unknown host is refused."""
-    from .hostkeys import accept, scan
+    """Open the tunnel. A host seen for the first time, or one that shows another key than the one kept, is shown to
+    `confirm(keys, changed)` (fingerprints); its keys are kept, in place of the old ones, only when that returns True.
+    Without `confirm`, such a host is refused."""
+    from .hostkeys import accept, forget, host_name, scan
     from .tunnel import TunnelError
     tunnel = Tunnel(target, known_hosts=str(known_hosts))
     try:
         url = tunnel.open()
     except TunnelError as exc:
-        if exc.reason != "unknown_host" or confirm is None:
+        changed = exc.reason == "host_key_changed"
+        if not (changed or exc.reason == "unknown_host") or confirm is None:
             raise
         keys = scan(target)
-        if not confirm(keys):
+        if not confirm(keys, changed):
             raise TunnelError(f"Not connected: the host key of {target.host} was not accepted.", "declined") from None
+        if changed and not forget(Path(known_hosts), target):
+            raise TunnelError(f"The old key of {target.host} is in this computer's own SSH list (~/.ssh/known_hosts), which FunUI does not "
+                              f"change. Remove it there with: ssh-keygen -R \"{host_name(target)}\"", "host_key_changed") from None
         accept(Path(known_hosts), keys)
         tunnel = Tunnel(target, known_hosts=str(known_hosts))
         url = tunnel.open()

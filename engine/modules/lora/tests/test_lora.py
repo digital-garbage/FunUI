@@ -246,3 +246,27 @@ def test_a_peft_dora_is_counted_not_applied_as_a_plain_pair():
     up, down = pair(8, 8)
     pairs, other = keys.split({"a.lora_B.weight": up, "a.lora_A.weight": down, "a.lora_magnitude_vector": torch.ones(8)})
     assert not pairs and other == 1
+
+
+def test_a_file_for_the_full_model_finds_the_same_blocks_in_a_shorter_one():
+    dit = TinyDit()                                            # 2 blocks, made from a model of 4 without its blocks 1 and 2
+    dit.dropped_blocks = [1, 2]
+    full = {}
+    for n in range(4):
+        up, down = pair(8, 8, seed=n)
+        full.update({f"diffusion_model.blocks.{n}.attn.out_proj.lora_B.weight": up, f"diffusion_model.blocks.{n}.attn.out_proj.lora_A.weight": down})
+    m = keys.match(full, {"denoiser": dit}, "h3")
+    assert m.removed == 2 and not m.unplaced
+    placed = {n: p.up for _c, n, p in m.found}
+    assert torch.equal(placed["blocks.0.attn.out_proj"], pair(8, 8, seed=0)[0]) and torch.equal(placed["blocks.1.attn.out_proj"], pair(8, 8, seed=3)[0])
+    own = {k: v for k, v in full.items() if ".0." in k or ".1." in k}          # trained on the shorter model itself: its numbers are right
+    m = keys.match(own, {"denoiser": dit}, "h3")
+    assert m.removed == 0 and torch.equal({n: p.up for _c, n, p in m.found}["blocks.1.attn.out_proj"], pair(8, 8, seed=1)[0])
+    refiner = {**full, "token_refiner.blocks.1.attn.out_proj.lora_B.weight": up, "token_refiner.blocks.1.attn.out_proj.lora_A.weight": down}
+    assert "token_refiner.blocks.1.attn.out_proj.lora_B.weight" in keys.renumbered(refiner, dit)[0]
+
+
+def test_a_shorter_model_says_which_blocks_it_was_made_without():
+    from engine.models.h3 import dit
+    assert dit.dropped_blocks({"h3tiny": '{"dropped_blocks": [6, 7, 15], "blocks": 42}'}) == [6, 7, 15]
+    assert dit.dropped_blocks({}) == dit.dropped_blocks(None) == dit.dropped_blocks({"h3tiny": "x"}) == []

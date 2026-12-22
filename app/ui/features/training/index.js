@@ -157,6 +157,8 @@ export default {
       try {
         const plan = await api.trainPlan(session.name, app.pipeline.slots(), settings);
         if (plan.problems && plan.problems.length) throw new Error(plan.problems.join("; "));
+        const left = plan.request.left_out || [];
+        if (left.length) c.toast.warn({ text: `Left out of the training: ${left.slice(0, 3).join("; ")}${left.length > 3 ? `; and ${left.length - 3} more` : ""}` });
         setRun({ message: resumeId ? "Sent to the backend. It loads the models again, which can take a while." : "Sent to the backend. It loads the models first, which can take a while." });
         draw();
         await api.trainStart(plan.request);

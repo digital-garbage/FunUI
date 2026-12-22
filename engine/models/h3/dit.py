@@ -1034,6 +1034,15 @@ def _count_blocks(keys, prefix):
     return count
 
 
+def dropped_blocks(metadata) -> list:
+    """Which blocks of the full model a shorter one was made without, as its file says (H3-Tiny); [] for a full model."""
+    try:
+        said = json.loads((metadata or {}).get("h3tiny") or "{}").get("dropped_blocks")
+        return sorted({int(n) for n in said or []})
+    except (ValueError, TypeError, AttributeError):
+        return []
+
+
 def config_from_state_dict(state_dict, metadata=None, key_prefix=""):
     """Constructor kwargs from a state dict (tensors or plain shape tuples) and the safetensors metadata.
 

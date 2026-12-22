@@ -398,3 +398,19 @@ def test_only_the_newest_jobs_hold_what_their_modules_captured(tmp_path, monkeyp
         assert "big" not in (q.dir / f"{ids[0]}.json").read_text()
     finally:
         q.stop()
+
+
+def test_a_finished_job_whose_files_were_cleaned_runs_again(tmp_path):
+    kept, runs = {"r"}, []
+    q = Queue(tmp_path, lambda job, c: runs.append(1) or {"picture": ["r"]}, "t", holds=lambda sha: sha in kept)
+    q.start()
+    try:
+        a = q.submit(manifest())
+        assert wait(lambda: q.get(a.id).state == "done")
+        q.submit(manifest())
+        assert len(runs) == 1
+        kept.clear()
+        assert q.submit(manifest()).state == "queued"
+        assert wait(lambda: len(runs) == 2 and q.get(a.id).state == "done")
+    finally:
+        q.stop()

@@ -1485,3 +1485,27 @@ def test_upscale_of_a_streamed_video_uses_the_pieces_the_backend_holds(tmp_path,
     assert read(clip_tools.run_tool(backend, "interpolate", media, "", {})) == b"c" and len(uploaded) == 1 and "shas" not in asked[-1]      # needs both pictures at a seam
     holds["pieces"] = False
     assert read(clip_tools.run_tool(backend, "upscale", media, "m", {})) == b"c" and len(uploaded) == 2
+
+
+def test_freeze_without_a_taste_key_does_not_stop_a_run():
+    slots, _ = stations.apply_inputs(stations.slots_for("sd15", CAPS), {"prompt": {"text": "a cat"}, "settings": {"settings": json.dumps({"taste": {"freeze": True}})}})
+    answer = stations.plan(slots, CAPS)
+    assert not any("Taste key" in str(why) for why in answer["incomplete"])
+    assert answer["prompt"]["taste"] == {"key": "", "freeze": True}
+
+
+def test_a_streamed_run_whose_backend_died_keeps_the_chunks_that_are_here(tmp_path, monkeypatch):
+    from core import video_pipe
+    monkeypatch.setattr(video_pipe, "join_files", lambda have, out, cache: out.write_bytes(b"".join(p.read_bytes() for p in have)))
+    r = runs_mod.Runs(tmp_path, FakeSession, lambda e: None)
+    r.close()
+    parts = ["a" * 64, "b" * 64, "c" * 64]
+    r.jobs["j1"] = {"extra": {}, "client": "", "outputs": None, "seen": {"state": "running", "partial": {"kind": "video", "parts": parts, "n": 3}}}
+    for sha in parts[:2]:                                      # the third was still on the backend
+        r._piece("j1", sha).write_bytes(sha[:1].encode())
+    r._update("j1", {"state": "failed", "error": {"reason": "The server stopped while this job was running."}})
+    got = r.get("j1")
+    assert got["state"] == "failed" and "server stopped" in got["error"]["message"]
+    assert r.file(got["outputs"]["video"][0]["filename"]).read_bytes() == b"ab"
+    r._update("j1", {"state": "done", "results": {"video": ["d" * 64]}})          # it was only on another backend: the whole of it replaces the part
+    assert r.get("j1")["outputs"]["video"][0]["filename"].startswith("d" * 64)

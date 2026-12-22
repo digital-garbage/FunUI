@@ -9,6 +9,7 @@ once and then served from this computer, so viewing never waits on the network.
 from core import log_policy
 
 import errno
+import itertools
 import os
 import socket
 import threading
@@ -191,6 +192,13 @@ class Runs:
             if entry is None:
                 return
             before = (entry["seen"].get("state"), entry["seen"].get("progress"), entry["seen"].get("briefing"))
+            if job.get("state") == "failed" and not job.get("results"):
+                # The backend went away in the middle of a streamed video: the parts that are here already are the result.
+                here = list(itertools.takewhile(lambda sha: self._piece(job_id, sha).is_file(), (entry["seen"].get("partial") or {}).get("parts") or []))
+                if here:
+                    job, entry["cut_off"] = {**job, "results": {"video_parts": here}}, True
+            elif _brings(job) and entry.pop("cut_off", False):
+                entry["outputs"] = None                      # another backend has all of it after all
             entry["seen"] = job
             changed = before != (job.get("state"), job.get("progress"), job.get("briefing"))
             ended = changed and before[0] in LIVE and job.get("state") not in LIVE
@@ -305,13 +313,17 @@ class Runs:
                 stale.unlink(missing_ok=True)
         return True
 
+    def _piece(self, job_id: str, sha: str) -> Path:
+        """Where a part of a streamed video is kept, named by what is in it: a part of an earlier run is never taken for this one's."""
+        return self.cache / f"{job_id}-part-{sha[:20]}.mov"
+
     def _join_parts(self, session, job_id: str, shas: list, path: Path, tmp: Path) -> None:
         """The growing video is joined here, on this computer: each part the backend made is fetched once, and all of them are put end to end
         as they are (no re-encoding)."""
         from core import video_pipe
         have = []
         for k, sha in enumerate(shas):
-            piece = self.cache / f"{job_id}-part-{sha[:20]}.mov"          # named by what is in it: a part of an earlier run is never taken for this one's
+            piece = self._piece(job_id, sha)
             if not piece.is_file():
                 got = piece.with_suffix(".mov.part")
                 session.conn.download(sha, got)

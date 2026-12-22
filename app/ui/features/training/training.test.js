@@ -171,6 +171,21 @@ test("Tags step: the prefix and postfix are the set's own, saved with it and sen
   off();
 });
 
+test("items left out of a run are named", async () => {
+  const f = fake();
+  f.api.trainPlan = async () => ({ request: { set: "x", left_out: ["a.png is no longer there", "b.png is no longer there", "c.png is no longer there", "d.png is no longer there"] }, problems: [] });
+  const { button, off } = await open(f);
+  button.click();
+  await wait(60);
+  click("Skip to training").click();
+  await wait(20);
+  click("Start training").click();
+  await wait(40);
+  assert.ok(document.body.textContent.includes("Left out of the training: a.png is no longer there"));
+  assert.ok(document.body.textContent.includes("and 1 more"));
+  off();
+});
+
 test("a refused plan shows the reason and starts nothing", async () => {
   const f = fake();
   f.api.trainPlan = async () => ({ request: {}, problems: ["the pipeline has no clip loader"] });

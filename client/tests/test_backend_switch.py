@@ -21,7 +21,7 @@ class Session:
     def __init__(self, base, child=None, busy=0, jobs=None):
         self.closed, self.mode, self.child = False, "local" if child else "ssh", child
         self.jobs = jobs or {}
-        self.conn = types.SimpleNamespace(base=base, job=self.job, _json=lambda *a, **k: {"busy": {"running": busy, "waiting": 0}})
+        self.conn = types.SimpleNamespace(base=base, job=self.job, _json=lambda *a, **k: {"busy": bool(busy)})          # as the backend's /api/health answers
 
     def job(self, jid):
         if jid not in self.jobs:

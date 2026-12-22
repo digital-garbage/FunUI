@@ -131,10 +131,11 @@ class Trainer:
     def __init__(self, runner, assets, library, state: Path):
         self.runner, self.assets, self.library = runner, assets, library
         self.root = Path(state) / "train"
-        self.book = RunBook(self.root / "runs")
         self.checkpoints = self.root / "checkpoints"
+        self.book = RunBook(self.root / "runs", resumable=lambda run: L.has_checkpoint(self.checkpoints, run))
         self.cache = self.root / "cache"
         self.lock = threading.Lock()
+        self.closed = lambda: ""                  # why nothing may start now (the server is restarting), set by the server
         self.thread = None
         self.loras = Path(library.own) / "loras"
 
@@ -197,6 +198,9 @@ class Trainer:
     def start(self, request) -> str:
         """Check the request and begin. Returns the run's id. Raises TrainError."""
         module, cfg, items = self.check(request)
+        closed = self.closed()
+        if closed:
+            raise TrainError(closed)
         with self.lock:
             if self.thread is not None and self.thread.is_alive() and self.book.state() in ("paused", "done", "stopped", "error"):
                 self.thread.join(15)                       # the record says it is over; the thread is only letting go of the card
@@ -218,6 +222,19 @@ class Trainer:
             self.thread = threading.Thread(target=self._work, args=(module, request, cfg, items, run, resume), daemon=True, name="funui-train")
             self.thread.start()
         return run
+
+    def busy(self) -> bool:
+        """Whether a run is going on (a paused one holds nothing: its state is on disk)."""
+        return self.book.state() == "training"
+
+    def set_aside(self, wait: float = 30.0) -> bool:
+        """Pause a run that is going on, so it can be carried on after a restart; one that has not learned a step yet simply ends.
+        False when it did neither in time and has no earlier pause to go back to."""
+        self.pause() if self.book.losses() else self.stop()
+        end = time.monotonic() + wait
+        while self.busy() and time.monotonic() < end:
+            time.sleep(0.1)
+        return not self.busy() or self.book.waiting.is_file()
 
     def pause(self) -> bool:
         return self.book.request_pause()

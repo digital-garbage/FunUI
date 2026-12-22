@@ -107,6 +107,7 @@ class Server:
         self.tools = Tools(assets, library, assets.temp / "tools", runner.device, runner)
         from .training.trainer import Trainer
         self.trainer = Trainer(runner, assets, library, state)
+        self.trainer.closed = lambda: self.queue.paused
 
     # --- access ---------------------------------------------------------------------------------
 
@@ -187,7 +188,7 @@ class Server:
         import torch
         return web.json_response({"boot": self.boot, "backend_version": self.backend_version, "platform": platform.platform(),
                                   "python": platform.python_version(), "torch": torch.__version__,
-                                  "device": str(self.runner.device), "busy": self.queue.busy(),
+                                  "device": str(self.runner.device), "busy": self._at_work(),
                                   "maintenance": dict(self.maint),
                                   "addon_restart": self.addon_restart,
                                   "code": code_state()})
@@ -440,7 +441,7 @@ class Server:
         """Nothing starts while torch is being switched: the restart after it would end it. -> why the switch cannot be done now, or ""."""
         busy = self._busy_now()
         if busy["running"] or busy["waiting"]:
-            return "A generation is running or waiting. Switch torch when it has finished."
+            return f"{self._what_runs(busy)}. Switch torch when that has finished."
         if self.installing:
             return "An add-on is still installing. Switch torch when it has finished."
         if self.restart_scheduled:
@@ -583,10 +584,23 @@ class Server:
             counts = self.queue.counts()
             if not isinstance(counts.get("running"), int) or not isinstance(counts.get("waiting"), int):
                 raise ValueError(counts)
-            tools = self.tools.busy()                    # an upscale or interpolation job is not in the queue but is just as much a running job
-            return {**counts, "running": counts["running"] + tools} if tools else counts
+            tools, training = self.tools.busy(), int(self.trainer.busy())          # not in the queue, but just as much running jobs
+            return {**counts, "running": counts["running"] + tools + training, **({"training": True} if training else {})}
         except Exception:
             return {"running": 1, "waiting": 1, "unknown": True}
+
+    def _at_work(self) -> bool:
+        busy = self._busy_now()
+        return bool(busy["running"] or busy["waiting"])
+
+    @staticmethod
+    def _what_runs(busy: dict) -> str:
+        return "A LoRA training is going on" if busy.get("training") else "Jobs are running or waiting"
+
+    async def _drop_work(self) -> bool:
+        """Every job is cancelled. A training is paused, not lost: its state is kept, and it can be carried on after the restart."""
+        dropped = await asyncio.to_thread(self.queue.drop_all)
+        return await asyncio.to_thread(self.trainer.set_aside) and dropped
 
     async def storage(self, request):
         """The room the kept results and uploads take."""
@@ -625,14 +639,14 @@ class Server:
         drop = body.get("drop_queue") is True
         busy = self._busy_now()
         if (busy["running"] or busy["waiting"]) and not drop:
-            return web.json_response({"error": "Jobs are running or waiting. Let them finish, or choose to drop them.",
+            return web.json_response({"error": f"{self._what_runs(busy)}. Wait until that has finished, or choose to stop it.",
                                       **busy}, status=409)
         self.restart_scheduled = True
         self.queue.paused = "The server is restarting. Send the job again in a moment."
         going = False
         try:
             if drop:
-                stopped = await asyncio.to_thread(self.queue.drop_all)
+                stopped = await self._drop_work()
                 if not stopped:                                       # a stuck run ignores Stop: leaving the process ends it
                     __import__("logging").getLogger(__name__).warning("A running job did not stop when asked: the server restarts anyway.")
             busy = self._busy_now()                                   # again, right before the restart
@@ -681,13 +695,13 @@ class Server:
         drop = isinstance(body, dict) and body.get("drop_queue") is True      # an update restarts like ComfyUI's: a running job is lost
         busy = self._busy_now()
         if (busy["running"] or busy["waiting"]) and not drop:
-            return web.json_response({"error": "Jobs are running or waiting on the server. Update it when they finish.",
+            return web.json_response({"error": f"{self._what_runs(busy)} on the server. Update it when that has finished.",
                                       **busy}, status=409)
         self.restart_scheduled = True
         self.queue.paused = "The server is updating. Send the job again in a moment."
         going = False
         try:
-            if drop and not await asyncio.to_thread(self.queue.drop_all):
+            if drop and not await self._drop_work():
                 __import__("logging").getLogger(__name__).warning("A running job did not stop when asked: the server updates and restarts anyway.")
             result = await asyncio.to_thread(move_code, branch, commit)
             if not result.get("moved"):
@@ -719,10 +733,10 @@ class Server:
                                       "installing": sorted(self.installing)}, status=409)
         busy = self._busy_now()
         if (busy["running"] or busy["waiting"]) and not drop:
-            return web.json_response({"error": "Jobs are running or waiting. Let them finish, or choose to drop them.",
+            return web.json_response({"error": f"{self._what_runs(busy)}. Wait until that has finished, or choose to stop it.",
                                       **busy}, status=409)
         self.queue.paused = "The backend is stopping."
-        if drop and not await asyncio.to_thread(self.queue.drop_all):
+        if drop and not await self._drop_work():
             self.queue.paused = ""
             return web.json_response({"error": "A running job did not stop, so the backend did not stop."}, status=409)
         self._broadcast({"type": "stopping"})

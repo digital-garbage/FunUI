@@ -71,6 +71,7 @@ def load_denoiser(path, dtype=torch.float32):
         raise ValueError(f"{Path(path).name} is not a MiniMax H3 video and sound denoiser.")
     with torch.device("meta"):
         model = dit.MiniMaxH3Model(**cfg, dtype=dtype)
+    model.dropped_blocks = dit.dropped_blocks(meta)
     # the few bf16 layers (text refiner, norms, modulation) stay bf16 and are cast at use
     return _cast_and_load(model, install_quantized(model, sd, device="meta"), keep_stored=(torch.bfloat16, torch.float16))
 

@@ -44,10 +44,9 @@ def _started_and_busy(session) -> bool:
     if child is None or child.poll() is not None:
         return False
     try:
-        busy = session.conn._json("GET", "/api/health", timeout=3).get("busy") or {}
+        return bool(session.conn._json("GET", "/api/health", timeout=3).get("busy"))
     except Exception:  # noqa: BLE001 -- alive but not answering: it may be deep in a step
         return True
-    return bool(busy.get("running") or busy.get("waiting"))
 
 
 class Backend:
@@ -683,7 +682,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
         try:
             await off(lambda: session.conn._json("POST", "/api/restart", {"mode": mode, "drop_queue": drop}, ok=(200, 202)))
         except Exception as exc:  # noqa: BLE001  the backend's own sentence is the answer
-            busy = "Jobs are running or waiting" in str(exc) or "did not answer" in str(exc)          # a worker that does not answer can be forced too
+            busy = any(said in str(exc) for said in ("running or waiting", "training is going on", "did not answer"))          # a worker that does not answer can be forced too
             return web.json_response({"detail": str(exc), "busy": busy}, status=409)
         return web.json_response({"restarting": True, "restarted": True})
 

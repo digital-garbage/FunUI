@@ -125,7 +125,7 @@ class Tunnel:
                 if "IDENTIFICATION HAS CHANGED" in err:
                     raise TunnelError(f"The host key of {self.target.host} has changed since you accepted it. FunUI "
                                       "will not connect: it may be a different machine. If you know why (a new "
-                                      "computer at the same address), remove the old key and accept the new one.",
+                                      "computer at the same address), connect to it again by hand and accept the new key.",
                                       "host_key_changed")
                 if "Host key verification failed" in err or "No ED25519 host key is known" in err or "host key is known" in err:
                     raise TunnelError(f"FunUI has not seen {self.target.host} before. Check its fingerprint and accept it "

@@ -78,8 +78,9 @@ to test a connection without the app (each has its own -h):
     elif a.mode == "ssh":
         user, _, host = a.destination.rpartition("@")
 
-        def confirm(keys):
-            print(f"FunUI has not connected to {host} before. Its host key fingerprints:")
+        def confirm(keys, changed):
+            print(f"{host} shows another key than last time. That is normal for a new rental at the same address; otherwise do not connect. Its fingerprints:"
+                  if changed else f"FunUI has not connected to {host} before. Its host key fingerprints:")
             for k in keys:
                 print(f"  {k.kind}  {k.fingerprint}")
             print("Compare them with what your provider shows for this machine.")

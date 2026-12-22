@@ -58,9 +58,9 @@ def test_mode2_tunnel_with_host_key_checks(tmp_path):
         assert keys and keys[0].fingerprint.startswith("SHA256:")
         shown = []
         with pytest.raises(TunnelError, match="not accepted"):
-            launch.ssh(target, known, confirm=lambda k: shown.append(k) or False)   # the person said no
-        assert shown and not known.exists()
-        session = launch.ssh(target, known, confirm=lambda k: True)               # the person said yes
+            launch.ssh(target, known, confirm=lambda k, changed: shown.append((k, changed)) or False)   # the person said no
+        assert shown[0][1] is False and not known.exists()
+        session = launch.ssh(target, known, confirm=lambda k, changed: True)               # the person said yes
         try:
             assert session.conn.health()["backend_version"].startswith("6.")
             import hashlib
@@ -87,6 +87,14 @@ def test_mode2_tunnel_with_host_key_checks(tmp_path):
         with pytest.raises(TunnelError) as err:
             Tunnel(target, known_hosts=str(known)).open(wait=10)
         assert err.value.reason == "host_key_changed"
+        from client import find
+        remote = {"kind": "ssh", "host": "127.0.0.1", "user": "root", "port": port, "server_port": target.server_port, "identity": str(userkey)}
+        with pytest.raises(find.NewHost, match="another key than last time") as new:          # shown to the person, with a warning
+            find.reach(remote, known)
+        assert new.value.changed
+        session = find.reach(remote, known, trust=[k.fingerprint for k in new.value.keys])      # accepted: the new key takes the old one's place
+        session.close()
+        Tunnel(target, known_hosts=str(known)).open(wait=15)
         assert forget(known, target) >= 1
     finally:
         server.close()

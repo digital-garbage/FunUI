@@ -56,7 +56,7 @@ def build(root: Path, comfy=(), guess_comfy=True, device="auto", always_key=Fals
         runner.memory.add_yielder(_enh.ENGINE.yield_card)       # the enhancer's model gives the card back when a model needs room
     except ImportError:
         pass
-    queue = Queue(state, runner, BACKEND_VERSION, ready=lambda job: not runner.missing_assets(job.manifest), code=STARTED_COMMIT)
+    queue = Queue(state, runner, BACKEND_VERSION, ready=lambda job: not runner.missing_assets(job.manifest), code=STARTED_COMMIT, holds=assets.has)
     return Server(queue, runner, assets, library, state, BACKEND_VERSION, always_key=always_key)
 
 

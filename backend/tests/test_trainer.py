@@ -231,3 +231,57 @@ def test_the_calls(rig, monkeypatch):
             assert (await (await c.delete(f"/api/m/training_lora/runs/{run}")).json()) == {"deleted": True}
             assert (await c.get(f"/api/m/training_lora/runs/{run}")).status == 404
     asyncio.run(go())
+
+
+def test_a_paused_run_is_carried_on_after_a_restart(rig, tmp_path, monkeypatch):
+    run = rig.start(request(rig, steps=9, preview_every=3))
+    snap = wait_for(rig, ("paused",))
+    again = T.Trainer(rig.runner, rig.assets, rig.library, tmp_path / "state")
+    monkeypatch.setattr(again, "families", rig.families)
+    now = again.book.snapshot()
+    assert now["state"] == "paused" and now["run"] == run and now["loss"] == snap["loss"] and now["paused"] == snap["paused"]
+    assert not again.busy()
+    again.start(request(rig, steps=9, resume=run))
+    assert wait_for(again, ("done", "error"))["state"] == "done" and len(again.book.losses()) == 9
+    assert T.Trainer(rig.runner, rig.assets, rig.library, tmp_path / "state").book.state() == "idle", "a finished run is not waiting"
+
+
+def test_a_pause_whose_saved_state_is_gone_is_not_offered(rig, tmp_path):
+    run = rig.start(request(rig, steps=9, preview_every=3))
+    wait_for(rig, ("paused",))
+    L.forget_checkpoint(rig.checkpoints, run)
+    assert T.Trainer(rig.runner, rig.assets, rig.library, tmp_path / "state").book.state() == "idle"
+
+
+def test_a_training_counts_as_work_and_is_paused_when_the_person_stops_the_backend_anyway(rig, tmp_path, monkeypatch):
+    import asyncio
+    from aiohttp.test_utils import TestClient, TestServer
+    from backend.app import Server
+    from backend.jobs import Queue
+    rig.runner.modules, rig.runner.missing_assets = {}, lambda m: []
+    families = rig.families
+    rig.runner.families = {}
+    server = Server(Queue(tmp_path / "q", rig.runner, "t"), rig.runner, rig.assets, rig.library, tmp_path / "q", "t", restart_fn=lambda: None)
+    rig.closed, server.trainer = server.trainer.closed, rig
+    monkeypatch.setattr(rig, "families", families)
+    stopped, step = [], Training.loss
+    monkeypatch.setattr(server, "_do_stop", lambda: stopped.append(1))
+    monkeypatch.setattr(Training, "loss", lambda self, *a, **k: time.sleep(0.02) or step(self, *a, **k))
+
+    async def go():
+        async with TestClient(TestServer(server.app())) as c:
+            assert (await (await c.get("/api/health")).json())["busy"] is False
+            rig.start(request(rig, steps=2000))
+            while len(rig.book.losses()) < 2:
+                await asyncio.sleep(0.02)
+            assert (await (await c.get("/api/health")).json())["busy"] is True
+            for call, body in (("/api/storage/clean", {}), ("/api/stop", {}), ("/api/restart", {"mode": "keep"})):
+                r = await c.post(call, json=body)
+                assert r.status == 409, call
+            assert "A LoRA training is going on" in (await r.json())["error"]
+            assert rig.assets.has(rig.assets_made[0]) and not stopped and rig.book.state() == "training"
+            r = await c.post("/api/stop", json={"drop_queue": True})
+            assert r.status == 202 and rig.book.state() == "paused", "its state is kept: it can be carried on"
+            with pytest.raises(T.TrainError, match="stopping"):
+                rig.start(request(rig))
+    asyncio.run(go())

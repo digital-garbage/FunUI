@@ -92,6 +92,8 @@ def load(run) -> None:
             parts.append(f"keys {found.how}")
         if found.dropped:
             parts.append(f"{found.dropped} left out: they do not fit this model's shapes (trained on another variant of it)")
+        if found.removed:
+            parts.append(f"made for the full model: its blocks are matched to this shorter one, and {found.removed} weights for blocks this model was made without are left out")
         if found.unplaced:
             parts.append(f"{found.unplaced} without a place in this model, so it is only partly applied")
         if found.other:

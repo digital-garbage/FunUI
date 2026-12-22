@@ -27,6 +27,10 @@ What is new in each version, in plain words. Newest first.
 - The LoRA page shows eight groups that open and close, one per LoRA, each with its file, strengths and stage.
 - The Taste key is back in Settings ▸ Models & Pipeline ▸ System. With a key typed, Attention steering and Shot memory learn under that name; without one they learn for each model file. **Freeze learning** stops both.
 - Codec pruning needs no extra download any more and runs on every system: FunUI has its own code for it. A reference it cannot read is used whole.
+- A paused LoRA training can be carried on after the backend restarted. A training that is going on counts as work: stopping, restarting or cleaning the backend asks first, and pauses it with its state kept.
+- When the backend dies in the middle of a streamed video, the chunks that already arrived are kept as a video.
+- A LoRA made for the full MiniMax H3 is placed on the right blocks of an H3-Tiny file that was made without some of them.
+- When a server's SSH key has changed, FunUI says so and lets you accept the new one instead of only refusing.
 - A video is saved as H.264 when the backend's ffmpeg cannot write the chosen H.265 or AV1. **Check this machine** in Settings ▸ Ready to generate? names it before a run.
 - Shot memory works together with Two stages: the liked layout is placed on the smaller picture the run starts from.
 - A scene starts from the last frame of the clip before it even when it was added a moment before **Generate**.

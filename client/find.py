@@ -178,12 +178,13 @@ def describe(remote: dict) -> str:
 
 
 class NewHost(RuntimeError):
-    """An SSH machine never seen before: its fingerprints go to the person, who accepts them or not."""
+    """An SSH machine never seen before, or one with another key than last time: its fingerprints go to the person, who accepts them or not."""
 
-    def __init__(self, host: str, keys):
-        super().__init__(f"FunUI has not connected to {host} before. Compare its fingerprints with what "
-                         f"your provider shows, then accept them to connect.")
-        self.keys = keys
+    def __init__(self, host: str, keys, changed: bool = False):
+        super().__init__((f"{host} shows another key than last time. That is normal for a new rental at the same address. If it is still the same "
+                          f"machine, do not connect: someone may be in between. " if changed else f"FunUI has not connected to {host} before. ")
+                         + "Compare its fingerprints with what your provider shows, then accept them to connect.")
+        self.keys, self.changed = keys, changed
 
 
 def reach(remote: dict, known_hosts: Optional[Path], trust: Optional[List[str]] = None) -> "launch.Session":
@@ -198,8 +199,8 @@ def reach(remote: dict, known_hosts: Optional[Path], trust: Optional[List[str]] 
                         server_port=remote.get("server_port", DEFAULT_PORT), identity=remote.get("identity", ""))
         seen = []
 
-        def confirm(keys):
-            seen[:] = keys
+        def confirm(keys, changed):
+            seen[:] = [keys, changed]
             return trust is not None and sorted(k.fingerprint for k in keys) == sorted(trust)
 
         from .tunnel import TunnelError
@@ -207,7 +208,7 @@ def reach(remote: dict, known_hosts: Optional[Path], trust: Optional[List[str]] 
             return launch.ssh(target, known_hosts, confirm=confirm, wait=10.0)
         except TunnelError as exc:
             if exc.reason == "declined" and seen:
-                raise NewHost(target.host, seen) from None
+                raise NewHost(target.host, *seen) from None
             raise
     if remote.get("kind") == "url":
         return launch.url(remote["address"], remote.get("key", ""), wait=10.0)

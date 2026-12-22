@@ -1,7 +1,8 @@
 """The training run in progress, and the record of finished ones.
 
 One run at a time. The trainer reports each step here; the page polls `snapshot(since)` for the loss curve. A finished run is written to
-`<folder>/<id>.json` so its curve can be looked at, and compared, later.
+`<folder>/<id>.json` so its curve can be looked at, and compared, later. A paused one is kept in `<folder>/paused.json`, so it can be carried on
+after the server restarted; a run that was carried on and then cut off goes back to that pause.
 """
 
 from __future__ import annotations
@@ -37,7 +38,8 @@ def _average(values):
 
 
 class RunBook:
-    def __init__(self, folder: Path):
+    def __init__(self, folder: Path, resumable=lambda run: True):
+        """`resumable(run)`: whether that run's saved state is still there."""
         self.folder = Path(folder)
         self.folder.mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()
@@ -48,6 +50,20 @@ class RunBook:
         self.cold = True
         self.stop = False
         self.pause = False
+        self.waiting = self.folder / "paused.json"
+        self._take_back(resumable)
+
+    def _take_back(self, resumable) -> None:
+        try:
+            kept = json.loads(self.waiting.read_text(encoding="utf-8"))
+            now = {k: kept["now"][k] for k in IDLE}
+            if now["state"] != "paused" or not resumable(now["run"]):
+                raise ValueError("nothing to carry on")
+            self.now, self.loss, self.secs, self.before = now, list(kept["loss"]), list(kept["times"]), float(now["banked"] or 0)
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, KeyError, TypeError):
+            self.waiting.unlink(missing_ok=True)
 
     # --- a run
     def begin(self, set_name: str, name: str, total: int, settings: dict, resume: dict | None = None) -> str:
@@ -108,6 +124,12 @@ class RunBook:
                 return
             self.now.update(banked=self._spent(), state="paused", message="",
                             paused={"reason": reason, "step": int(step), "preview": preview, "checkpoint": bool(checkpoint)})
+            tmp = self.waiting.with_suffix(".tmp")
+            try:
+                tmp.write_text(json.dumps({"now": self.now, "loss": self.loss, "times": self.secs}), encoding="utf-8")
+                tmp.replace(self.waiting)
+            except OSError as exc:
+                log.warning("the paused training could not be noted, so it cannot be carried on after a restart: %s", exc)
 
     def request_pause(self) -> bool:
         with self.lock:
@@ -128,6 +150,7 @@ class RunBook:
             spent = self._spent()
             self.now.update(state=state, lora=lora, error=error, message="", paused=None, banked=spent)
             record = {k: self.now.get(k) for k in ("run", "set", "name", "total", "started", "settings", "lora", "samples", "error")}
+            self.waiting.unlink(missing_ok=True)
             record.update(state=state, steps=len(self.loss), seconds=round(spent, 1), step_seconds=_average(self.secs),
                           final_loss=self.loss[-1] if self.loss else None, loss=thin(self.loss), times=thin(self.secs))
         try:
