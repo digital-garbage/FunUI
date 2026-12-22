@@ -1,4 +1,6 @@
 """Changing the connection while a run is on: what this app started stays, and a run is found again where it is."""
+import threading
+import time
 import types
 
 import pytest
@@ -84,3 +86,45 @@ def test_a_connection_that_can_not_be_remembered_still_works(tmp_path, monkeypat
         raise OSError(28, "No space left on device")
     monkeypatch.setattr(find, "_write", full)
     find.Memory(tmp_path).remember_remote({"kind": "url", "address": "https://x"})
+
+
+def test_two_searches_at_once_start_one_backend(tmp_path, monkeypatch):
+    b, started = backend_of(tmp_path, monkeypatch), []
+
+    def finder(*_a, **_k):
+        time.sleep(0.2)
+        started.append(Session("http://127.0.0.1:9001", Child()))
+        return types.SimpleNamespace(session=started[-1], how="started", tried=[])
+    b.finder = finder
+    looks = [threading.Thread(target=b.search) for _ in range(2)]
+    for t in looks:
+        t.start()
+    for t in looks:
+        t.join(5)
+    assert len(started) == 1 and b.session is started[0] and not started[0].closed
+
+
+def test_a_started_backend_that_hangs_is_replaced_after_a_few_looks(tmp_path, monkeypatch):
+    fresh, own = Session("http://127.0.0.1:9002", Child()), Session("http://127.0.0.1:9001", Child())
+
+    def silent(*_a, **_k):
+        raise ServerError(0, "no answer")
+
+    def close():
+        own.closed, own.child.code = True, 0
+    own.conn._json, own.close = silent, close
+    b = backend_of(tmp_path, monkeypatch, found=fresh)
+    b._set(own, "started", [])
+    b.search()
+    assert b.session is own and not own.closed                   # one miss is not a hang
+    b.search()
+    b.search()
+    assert own.closed and b.session is fresh
+
+
+def test_a_backend_stopped_from_the_app_is_not_kept_as_working(tmp_path, monkeypatch):
+    own = Session("http://127.0.0.1:9001", Child(), busy=1)
+    b = backend_of(tmp_path, monkeypatch)
+    b._set(own, "started", [])
+    b._set(None, "", ["Stopped."], leave_busy=False)
+    assert own.closed and not b.kept and b.tried == ["Stopped."]

@@ -162,7 +162,7 @@ def _routes(table, base, web):
                 if isinstance(gone, ConnectionResetError):
                     return resp                                      # not an error: the page left
                 raise
-            eng.ENGINE.cancel.set()                                  # the page went away: stop writing
+            nodes.stop_chat(body.get("conversation"))                # the page went away: stop this conversation and no other
             raise
         await resp.write_eof()
         return resp

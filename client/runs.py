@@ -95,7 +95,7 @@ class Runs:
                 have, _size = conn.has(sha)
                 path = stations.MEDIA_FILES.get(sha)
                 if not have:
-                    if not path:
+                    if not path or not Path(path).is_file():
                         raise ValueError("A picture of this run is no longer on this computer.")
                     conn.upload(Path(path), sha)
 

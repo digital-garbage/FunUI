@@ -50,6 +50,33 @@ def served(tmp_path):
     t.join(5)
 
 
+def test_an_upload_goes_on_after_a_cut_line(served, tmp_path, monkeypatch):
+    conn = Connection(served[1], chunk=50_000)
+    monkeypatch.setattr("client.connection.time.sleep", lambda _s: None)
+    data, real, cuts = os.urandom(120_000), conn._request, []
+    src = tmp_path / "ref.png"
+    src.write_bytes(data)
+
+    def cut(method, path, *a, **k):
+        answer = real(method, path, *a, **k)
+        if method == "PUT" and "offset=50000" in path and len(cuts) < 2:       # the block arrived, its answer did not
+            cuts.append(1)
+            raise ServerError(0, "cut")
+        return answer
+    monkeypatch.setattr(conn, "_request", cut)
+    sha = conn.upload(src)
+    assert conn.has(sha) == (True, 0) and cuts
+
+    def dead(method, *a, **k):
+        if method == "PUT":
+            raise ServerError(0, "cut")
+        return real(method, *a, **k)
+    monkeypatch.setattr(conn, "_request", dead)
+    src.write_bytes(data[::-1])
+    with pytest.raises(ServerError):
+        conn.upload(src)
+
+
 def test_upload_resume_download_and_jobs(served, tmp_path):
     server, url = served
     conn = Connection(url, chunk=50_000)

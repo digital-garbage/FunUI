@@ -323,6 +323,9 @@ def test_a_reference_goes_into_the_request_and_up_to_the_backend_but_the_aspect_
             sent.append((str(path), s))
     runs_mod.Runs._send_media(Conn(), answer["prompt"])
     assert sent == [(str(pic), sha)]
+    monkeypatch.setitem(stations.MEDIA_FILES, sha, tmp_path / "deleted.png")
+    with pytest.raises(ValueError, match="no longer on this computer"):
+        runs_mod.Runs._send_media(Conn(), answer["prompt"])
 
 
 def test_the_video_and_the_audio_vae_get_their_own_files_by_default():

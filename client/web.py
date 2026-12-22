@@ -28,6 +28,14 @@ def _base(session) -> str:
     return getattr(getattr(session, "conn", None), "base", "") or ""
 
 
+def _answers(session) -> bool:
+    try:
+        session.conn._json("GET", "/api/health", timeout=5)
+        return True
+    except Exception:  # noqa: BLE001 -- whatever went wrong, it did not answer
+        return False
+
+
 def _started_and_busy(session) -> bool:
     """Whether this is a backend the app started itself, with a run going or waiting: closing it would lose the run."""
     child = getattr(session, "child", None)
@@ -46,6 +54,7 @@ class Backend:
     def __init__(self, state: Path, install_file: Path, finder=find.find):
         self.state, self.install_file, self.finder = Path(state).expanduser(), Path(install_file).expanduser(), finder
         self.lock = threading.Lock()
+        self.looking = threading.Lock()     # one search at a time: two at once would each start a backend on this computer
         self.session: Optional[launch.Session] = None
         self.phase = "searching"            # searching, connected, none
         self.how = ""
@@ -61,7 +70,24 @@ class Backend:
 
     def search(self) -> None:
         self.stopped = False
+        with self.looking:
+            self._search()
+
+    def _give_up_on_silent(self) -> None:
+        """A backend this app started that stays silent for SILENT_LOOKS looks in a row hangs: it is closed, so a new one can take its place."""
+        for held in [self.session, *self.kept]:
+            child = getattr(held, "child", None)
+            if child is None or child.poll() is not None:
+                continue
+            held.silent = 0 if _answers(held) else getattr(held, "silent", 0) + 1
+            if held.silent >= SILENT_LOOKS:
+                held.close()
+
+    def _search(self) -> None:
+        self._give_up_on_silent()
         with self.lock:
+            if self.stopped:
+                return
             for held in [self.session, *self.kept]:
                 child = getattr(held, "child", None)
                 if child is not None and child.poll() is None:        # started by this app and still there, however busy: never a second one beside it
@@ -84,13 +110,14 @@ class Backend:
                 return held
         return session
 
-    def _set(self, session, how, tried) -> None:
+    def _set(self, session, how, tried, leave_busy=True) -> None:
+        """`leave_busy`: a backend this app started that still works on a run is left to finish instead of closed."""
         if session is not None:
             session = self._own(session)
         old, self.session = self.session, session
         self.kept = [s for s in self.kept if s is not session]
         if old is not None and old is not session:
-            if _started_and_busy(old):
+            if leave_busy and _started_and_busy(old):
                 self.kept.append(old)
                 tried = [*tried, "The backend on this computer is still working on a run, so it was left to finish. Look again on this computer to go back to it."]
             else:
@@ -286,6 +313,7 @@ def _remote_from(body: dict) -> dict:
     raise ValueError("Pick SSH or a link.")
 
 
+SILENT_LOOKS = 3                            # searches in a row a backend this app started may stay silent before it is closed
 MISSES = 3                                  # missed checks in a row before the link is given up
 BUSY_MISSES = 40                            # while a run is on (or its result is on the way back) the backend is busy, not gone: far more patience
 BUSY_WAIT = 30                              # seconds a check may take then
@@ -565,9 +593,11 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
             await off(lambda: session.conn._json("POST", "/api/stop", {"drop_queue": drop}, ok=(200, 202)))
         except Exception as exc:  # noqa: BLE001  the backend's own sentence is the answer
             return web.json_response({"error": str(exc), "busy": getattr(exc, "status", 0) == 409}, status=409)
-        with backend.lock:
-            backend.stopped = True
-            backend._set(None, "", ["The backend was stopped from the app. Start it again with funui-backend, or Look again."])
+        def stopped():
+            with backend.lock:
+                backend.stopped = True
+                backend._set(None, "", ["The backend was stopped from the app. Start it again with funui-backend, or Look again."], leave_busy=False)
+        await off(stopped)                       # closing waits for the process: never on the event loop
         return web.json_response(backend.public())
 
     @table.post(P + "/api/quit")
@@ -794,8 +824,12 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
                 backend.misses += 1                      # a busy backend or a slow line misses a check now and then
                 if backend.session is session and backend.misses >= (BUSY_MISSES if busy else MISSES):
                     backend.misses = 0
-                    with backend.lock:
-                        backend._set(None, "", ["The backend stopped answering. Looking again."])
+
+                    def gone():
+                        with backend.lock:
+                            if backend.session is session:
+                                backend._set(None, "", ["The backend stopped answering. Looking again."])
+                    await off(gone)
                     asyncio.get_running_loop().run_in_executor(None, backend.search)
         return web.json_response(backend.public())
 

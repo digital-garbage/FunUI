@@ -21,6 +21,7 @@ from typing import Callable, Optional, Tuple
 
 CHUNK = 32 * 1024 * 1024
 TIMEOUT = 60
+UPLOAD_RETRIES = 4                          # times a block of an upload is sent again after a cut line
 FIRST = 1024 * 1024     # the first piece, which tells the size
 STREAMS = 4             # requests at once for one download
 DIRECT_STREAMS = 12     # over the direct port: a plain connection is cheap, and on a long route each one is held to a few Mbit/s
@@ -205,21 +206,30 @@ class Connection:
         size = path.stat().st_size
         if done:
             return sha
+        failed = 0                                       # tries in a row that got no answer
         with open(path, "rb") as f:
             while True:
                 if should_stop():
                     return sha
                 f.seek(offset)
                 block = f.read(self.chunk)
+                put = lambda **over: self._request("PUT", f"/api/assets/{sha}?offset={offset}&size={size}", block,       # noqa: E731, B023
+                                                   {"Content-Type": "application/octet-stream"}, timeout=300, **over)
                 door = self._door()
                 try:
-                    status, _h, data = self._request("PUT", f"/api/assets/{sha}?offset={offset}&size={size}", block,
-                                                     {"Content-Type": "application/octet-stream"}, timeout=300, **({"base": door} if door else {}))
+                    try:
+                        status, _h, data = put(**({"base": door} if door else {}))
+                    except ServerError as exc:
+                        if not door or exc.status != 0:
+                            raise
+                        status, _h, data = put()         # the door did not answer: SSH
                 except ServerError as exc:
-                    if not door or exc.status != 0:
+                    failed += 1
+                    if exc.status != 0 or failed > UPLOAD_RETRIES:
                         raise
-                    status, _h, data = self._request("PUT", f"/api/assets/{sha}?offset={offset}&size={size}", block,
-                                                     {"Content-Type": "application/octet-stream"}, timeout=300)     # the door did not answer: SSH
+                    time.sleep(0.5 * 2 ** (failed - 1))  # a cut line: the same block again, and the server says how much it really holds
+                    continue
+                failed = 0
                 try:
                     answer = json.loads(data or b"{}")
                     if not isinstance(answer, dict):
