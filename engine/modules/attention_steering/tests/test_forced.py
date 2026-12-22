@@ -27,16 +27,16 @@ def test_off_by_default_and_off_uses_the_learned_amounts():
     assert forced.amounts({"enabled": True, "force_prompt": 2.}) is None
     assert forced.amounts(None) is None
     assert forced.amounts(push(2., -1.)) == (2., -1.)
-    for bad in (2.1, float("nan")):
+    for bad in (8.1, float("nan")):
         with pytest.raises(ValueError):
             forced.amounts(push(bad, 0.))
 
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
-@pytest.mark.parametrize("pair", [(2., 0.), (-2., 0.), (0., 2.), (0., -2.), (1., -2.)])
+@pytest.mark.parametrize("pair", [(2., 0.), (-2., 0.), (0., 2.), (0., -2.), (1., -2.), (8., 0.), (0., -8.), (-8., 8.)])
 def test_the_whole_strength_reaches_the_video_rows(pair, dtype):
     q, k = torch.randn(2, 1, 3, 18, 32, generator=torch.Generator().manual_seed(5)).to(dtype)
-    weak = tuple(x * .12 for x in pair)          # the most a learned amount may be
+    weak = tuple(x * .24 / max(map(abs, pair)) for x in pair)          # the most a learned amount may be
     counts = []
     for amounts, limit in ((weak, None), (pair, forced.logit_limit(*pair))):
         stats = {"rows": [], "skips": {}}
@@ -72,6 +72,7 @@ def test_a_forced_clip_runs_the_push_and_teaches_nothing(tmp_path, monkeypatch):
 
     plain = generate({"enabled": True})
     weak, strong, zero = generate(push(.1, 0.)), generate(push(2., 0.)), generate(push(0., 0.))
+    assert torch.isfinite(generate(push(8., 8.))[0]).all()
     assert plain[1]["learned"][ID] and not strong[1]["learned"][ID]
     assert any("nothing is learned" in n for n in strong[3])
     report, = [n for n in strong[4].notes if "Steering" in n]

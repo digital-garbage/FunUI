@@ -8,7 +8,7 @@ import torch
 
 from . import BASE_RANGE
 
-LIMIT = 2.
+LIMIT = 8.
 FIRST, LAST = 10, 45
 
 
