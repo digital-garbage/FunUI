@@ -79,7 +79,7 @@ FunUI opens in your browser at `127.0.0.1:8189/fun/`. It finds its backend on it
 
 ## A look around
 
-Every picture below is the real app, shown with an abstract demo project (clips made with ffmpeg, no model output).
+Every picture below is the real app, shown with a small demo project (clips drawn by a script, no model output).
 
 ### Write the story once
 
@@ -94,15 +94,17 @@ The Project Setup Wizard picks your look, names the project and offers a short t
 
 <p align="center"><img src="docs/images/wizard.jpg" alt="Project Setup Wizard" width="900"></p>
 
-### Pipeline as cards, not a graph
+### A pipeline without a graph
 
-Each model comes as a few fixed stations: model, prompt, size, sampling. Pick a file in each card and add features on top. FunUI says when everything is filled and names the first thing missing when it is not.
+Settings ▸ Models & Pipeline lists what a run is made of: the model and its files, steps and sampler, then the features by kind. Pick the files and add features on top. FunUI says when everything is filled, and names the first thing missing when it is not.
 
+<p align="center"><img src="docs/images/pipeline.jpg" alt="Models & Pipeline: the model, then the features by kind" width="900"></p>
 
-### Every module, one place
+### Every module, one page
 
-Modules announce their own settings, so Models & Pipeline is always complete. Turn any module on or off in Settings ▸ Models & Pipeline.
+Each feature has one switch, with all its settings below it, from the main choice to the details. Refresh and Undo stay at the top of every page.
 
+<p align="center"><img src="docs/images/module.jpg" alt="The page of one module, Streaming" width="900"></p>
 
 ### Quick sampler settings
 
