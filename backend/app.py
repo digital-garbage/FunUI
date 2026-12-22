@@ -31,7 +31,7 @@ from .jobs import Paused, Queue
 from .modules import UNAVAILABLE
 from .pipnote import PipNote
 
-from .access import COOKIE, LOCAL_NAMES, PROXY_HEADERS, _loopback, is_local, load_key  # noqa: F401
+from shared.access import COOKIE, LOCAL_NAMES, PROXY_HEADERS, _loopback, is_local, load_key  # noqa: F401
 
 
 def _started_commit() -> str:
@@ -811,4 +811,4 @@ Open that link once on this browser, and after that this address just works.</p>
 
 PAGE = """<!doctype html><meta charset="utf-8"><title>FunUI</title>
 <body style="font-family:sans-serif;max-width:32em;margin:4em auto;line-height:1.5">
-<h1>FunUI server</h1><p>The server is running. This is only the backend: open FunUI on your own computer and connect to it in Settings &gt; Backend.</p></body>"""
+<h1>FunUI server</h1><p>The server is running. This is only the backend: open FunUI on your own computer and paste the link the server printed in Settings &gt; Backend.</p></body>"""

@@ -17,6 +17,7 @@ from typing import Dict, Optional
 
 from aiohttp import web
 
+from shared import access
 from . import find, launch, stations
 from . import v5 as v5_import
 from .runs import Runs
@@ -453,21 +454,40 @@ async def _stream_through(req, conn, path, body, head):
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]", "::1"}
 
 
-@web.middleware
-async def same_site_only(req, handler):
-    """Only the person's own browser on this computer may drive this app. This app listens on this computer only, so a request
-    must name this computer (a name that points here from the internet is how a page reaches in), and a page that names
-    another site, or "null" (a sandboxed page), is refused."""
-    host = req.headers.get("Host", "").lower()
-    name = host.split("]")[0] + "]" if host.startswith("[") else host.rsplit(":", 1)[0]
-    if name not in LOCAL_HOSTS:
-        return web.json_response({"error": "This app answers only on this computer."}, status=403)
-    origin = req.headers.get("Origin")
-    if origin is not None:                 # a browser sends none for its own page's plain reads
-        from urllib.parse import urlsplit
-        if urlsplit(origin).netloc.lower() != host:
-            return web.json_response({"error": "This request came from another site, so it was refused."}, status=403)
-    return await handler(req)
+APP_COOKIE = "funui_app_key"            # not the backend's: cookies do not know ports, and both may run on one machine
+NEED_LINK = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>FunUI</title>
+<body style="font-family:sans-serif;max-width:32em;margin:4em auto;padding:0 1em;line-height:1.5">
+<h1>FunUI needs its link</h1><p>From another machine FunUI opens only with the link it printed when it started.
+Open that link once in this browser, and after that this address just works.</p></body>"""
+
+
+def who_may(key: str = ""):
+    """The rule for every request. Without a `key` this app is for the browser on this computer only. With one (--remote, --address) other
+    machines may use it too, once their browser has opened the link that holds the key."""
+    @web.middleware
+    async def rule(req, handler):
+        host = req.headers.get("Host", "").lower()
+        name = host.split("]")[0] + "]" if host.startswith("[") else host.rsplit(":", 1)[0]
+        if key and not access.is_local(req):
+            given = req.query.get("key") if req.path in (P, P + "/") else None
+            if given is not None and access.same(given, key):
+                answer = web.HTTPFound(P + "/")
+                answer.set_cookie(APP_COOKIE, key, max_age=400 * 24 * 3600, httponly=True, samesite="Strict",
+                                  secure=req.secure or req.headers.get("X-Forwarded-Proto") == "https")
+                raise answer
+            if not access.same(req.cookies.get(APP_COOKIE) or "", key):
+                if req.path in ("/", P, P + "/"):
+                    return web.Response(text=NEED_LINK, content_type="text/html", status=403)
+                return web.json_response({"error": "FunUI needs its link: open the one it printed when it started."}, status=401)
+        elif name not in LOCAL_HOSTS:           # a name that points here from the internet is how a page of another site reaches in
+            return web.json_response({"error": "This app answers only on this computer."}, status=403)
+        origin = req.headers.get("Origin")
+        if origin is not None:                 # a browser sends none for its own page's plain reads; "null" is a sandboxed page
+            from urllib.parse import urlsplit
+            if urlsplit(origin).netloc.lower() != host:
+                return web.json_response({"error": "This request came from another site, so it was refused."}, status=403)
+        return await handler(req)
+    return rule
 
 
 _HELD: Dict[str, object] = {}          # the state folders this process holds, with the open lock file of each
@@ -497,9 +517,9 @@ def _alone(state: Path) -> bool:
     return True
 
 
-def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application:
+def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> web.Application:
     from core import routes as core_routes
-    app = web.Application(client_max_size=1 << 30, middlewares=[same_site_only])
+    app = web.Application(client_max_size=1 << 30, middlewares=[who_may(key)])
     table = web.RouteTableDef()
     sockets = set()
     loop_box = {}
@@ -1037,7 +1057,43 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
     return app
 
 
-def serve(port: int, state: Path, install_file: Path, open_browser: bool = True) -> None:
+async def _open_door(runner: web.AppRunner, state: Path, port: int, name: str) -> None:
+    """The https way in for other machines, on the first of its ports that is free, and the links for it."""
+    from shared import door
+    try:
+        tls, _pem, _print = await asyncio.to_thread(door.tls, state)
+    except ImportError:
+        print("Other machines cannot open FunUI: the Python package cryptography is missing. Run the installer again, or: pip install cryptography", flush=True)
+        return
+    ways = await asyncio.to_thread(door.ways_in, port, name)
+    for here, reached in ways:
+        try:
+            await web.TCPSite(runner, "0.0.0.0", here, ssl_context=tls).start()
+        except OSError:
+            continue
+        key = door.shown(access.load_key(state), state)
+        door.tell([(f"https://{public}{P}/?key={key}", note) for public, note in reached],
+                  "The browser warns about the certificate the first time, because FunUI made it itself: choose to go on. "
+                  "Anyone who has the link can use this FunUI, so keep it to yourself.")
+        return
+    print(f"Other machines cannot open FunUI: port {', '.join(str(here) for here, _ in ways)} is in use. Name another one: --remote PORT", flush=True)
+
+
+async def _run(app: web.Application, port: int, state: Path, remote: Optional[int], name: str) -> None:
+    runner = web.AppRunner(app, handle_signals=True, shutdown_timeout=1.0)      # a page still open (its event stream) must not hold the quit
+    await runner.setup()
+    try:
+        await web.TCPSite(runner, "127.0.0.1", port).start()
+        if remote is not None:
+            await _open_door(runner, state, remote, name)
+        await asyncio.Event().wait()
+    finally:
+        await runner.cleanup()
+
+
+def serve(port: int, state: Path, install_file: Path, open_browser: bool = True, remote: Optional[int] = None, name: str = "") -> None:
+    """`remote`: a port (0: pick one) when other machines may open the app over https. `name`: the public address for the link; without
+    `remote` it is a tunnel or gateway that brings https itself and passes on to this port."""
     import socket
     with socket.socket() as probe:
         if os.name != "nt":
@@ -1047,7 +1103,8 @@ def serve(port: int, state: Path, install_file: Path, open_browser: bool = True)
         except OSError:
             raise SystemExit(f"Port {port} is in use. FunUI may be open already: http://127.0.0.1:{port}{P}/ . Close it first, or start this one on another port (--port).") from None
     backend = Backend(state, install_file)
-    app = build_app(backend)
+    key = access.load_key(state) if remote is not None or name else ""
+    app = build_app(backend, key=key)
     if open_browser:
         import webbrowser
 
@@ -1055,4 +1112,20 @@ def serve(port: int, state: Path, install_file: Path, open_browser: bool = True)
             asyncio.get_running_loop().call_later(0.5, webbrowser.open, f"http://127.0.0.1:{port}{P}/")
         app.on_startup.append(_open)
     print(f"FunUI is open at http://127.0.0.1:{port}{P}/", flush=True)
-    web.run_app(app, host="127.0.0.1", port=port, print=None, shutdown_timeout=1.0)      # a page still open (its event stream) must not hold the quit
+    if name and remote is None:
+        from shared import door
+        door.tell([(f"https://{name}{P}/?key={door.shown(key, state)}", "")], "Anyone who has the link can use this FunUI, so keep it to yourself.")
+    # Not asyncio.run: it would hold the quit until every call to a slow backend has ended.
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    main = loop.create_task(_run(app, port, state, remote, name))
+    try:
+        loop.run_until_complete(main)
+    except (KeyboardInterrupt, web.GracefulExit):
+        pass
+    finally:
+        for left in ([main], asyncio.all_tasks(loop)):              # first the app closes in order, then what it left behind
+            for task in left:
+                task.cancel()
+            loop.run_until_complete(asyncio.gather(*left, return_exceptions=True))
+        loop.close()

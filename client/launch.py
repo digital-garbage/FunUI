@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 import time
+import urllib.parse
 from pathlib import Path
 from typing import List, Optional
 
@@ -184,18 +185,20 @@ def open_direct(session: Session) -> None:
 
 def url(address: str, key: str = "", wait: float = 30.0, allow_plain_http: bool = False) -> Session:
     from .connection import is_loopback_url
-    if "?key=" in address:                      # the link the server printed works as it is
-        address, key = address.split("?key=", 1)
+    address, _, query = address.partition("?")      # the link the server printed works as it is
+    given = urllib.parse.parse_qs(query)
+    key, fingerprint = given.get("key", [key])[0], given.get("cert", [""])[0]
     address = address.rstrip("/")
     if address.endswith("/fun"):
         address = address[: -len("/fun")]
     if key and address.startswith("http://") and not is_loopback_url(address) and not allow_plain_http:
         raise RuntimeError("This address is plain http, so the key would travel readable by anyone on the way. "
                            "Use the https address of the tunnel.")
-    conn = Connection(address, key or None)
+    conn = None
     end = time.monotonic() + wait
     while True:
         try:
+            conn = conn or Connection(address, key or None, fingerprint=fingerprint)
             conn.health()
             break
         except ServerError as exc:

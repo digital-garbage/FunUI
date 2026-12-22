@@ -1,6 +1,7 @@
 """FunUI client.
 
     python -m client [ui] [--port 8189]          the app; finds a backend on its own
+    python -m client --remote [PORT]             the same, and other machines may open it with the link it prints
     python -m client local [--root <FunUI folder>]
     python -m client ssh root@box [-p 2222] [--server-port 8190]
     python -m client url "https://name.trycloudflare.com/fun/?key=..."
@@ -29,6 +30,9 @@ def main(argv=None):
     ui.add_argument("--state", default="~/.funui-client")
     ui.add_argument("--install-file", default="~/.funui/install.json")
     ui.add_argument("--no-browser", action="store_true")
+    ui.add_argument("--remote", nargs="?", type=int, const=0, default=None, metavar="PORT",
+                    help="let other machines open the app over https, and print the link for them (PORT: where to listen, else a port the rental forwards, or 8191)")
+    ui.add_argument("--address", default="", help="the public address to print in that link, for example a tunnel name")
     lo = sub.add_parser("local")
     lo.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
     lo.add_argument("--port", type=int, default=0)
@@ -50,7 +54,7 @@ def main(argv=None):
     log_policy.xverbose = a.xverbose
     if a.mode == "ui":
         from . import web
-        web.serve(a.port, Path(a.state).expanduser(), Path(a.install_file).expanduser(), not a.no_browser)
+        web.serve(a.port, Path(a.state).expanduser(), Path(a.install_file).expanduser(), not a.no_browser, a.remote, a.address)
         return 0
     if a.mode == "local":
         root = Path(a.root).expanduser()

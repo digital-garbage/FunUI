@@ -1,4 +1,4 @@
-"""Who may talk to the server: the key, and what counts as "this machine". Light on purpose (no torch), so the control process can use it."""
+"""Who may talk to the app and to the backend: the key, and what counts as "this machine". Light on purpose (no torch)."""
 
 import hmac
 import ipaddress
@@ -44,7 +44,9 @@ def _loopback(addr: Optional[str]) -> bool:
 
 
 def is_local(request: web.Request) -> bool:
-    """Came from this machine, straight, not through a proxy."""
+    """Came from this machine, straight, not through a proxy. The https door is for other machines: what comes through it never counts."""
+    if request.secure:
+        return False
     if not _loopback(request.remote):
         return False
     if any(h in request.headers for h in PROXY_HEADERS):
@@ -53,12 +55,16 @@ def is_local(request: web.Request) -> bool:
     return host.lower() in LOCAL_NAMES
 
 
+def same(given: str, key: str) -> bool:
+    return bool(given) and hmac.compare_digest(given.encode(), key.encode())
+
+
 def key_ok(request: web.Request, key: str) -> bool:
     given = request.cookies.get(COOKIE) or ""
     auth = request.headers.get("Authorization", "")
     if auth.startswith("Bearer "):
         given = auth[7:].strip()
-    return bool(given) and hmac.compare_digest(given.encode(), key.encode())
+    return same(given, key)
 
 
 def allowed(request: web.Request, key: str, always_key: bool = False) -> bool:

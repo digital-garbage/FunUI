@@ -116,17 +116,6 @@ def _serve(make_app, host: str, port: int) -> None:
             time.sleep(0.5)
 
 
-def _own_address() -> str:
-    """This computer's address on its network, for a link to open from another computer (nothing is sent: a UDP socket only picks the route)."""
-    import socket
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("192.0.2.1", 9))
-            return s.getsockname()[0]
-    except OSError:
-        return "<this computer's address>"
-
-
 def control(a, argv) -> int:
     """The front door: listens where the server is meant to be reached, and runs the server (the worker) behind it."""
     from .supervisor import Supervisor, free_port
@@ -142,11 +131,13 @@ def control(a, argv) -> int:
         args.append("--no-comfy-search")
     if a.always_key:
         args.append("--always-key")
+    if a.remote is not None:
+        args += ["--remote"]                       # the worker opens nothing: it only words its greeting by it
     if a.address:
         args += ["--address", a.address]
     if a.direct:
         os.environ["FUNUI_DIRECT"] = "1"
-    sup = Supervisor(root, a.host, a.port, args, a.parent_pid, worker_port=port, always_key=a.always_key)
+    sup = Supervisor(root, a.host, a.port, args, a.parent_pid, worker_port=port, always_key=a.always_key, remote=a.remote, address=a.address)
     sup.worker_args = args
     if a.parent_pid:
         import threading
@@ -249,6 +240,8 @@ def main(argv=None):
     p.add_argument("--device", default="auto")
     p.add_argument("--always-key", action="store_true", help="ask for the key even on this machine")
     p.add_argument("--direct", action="store_true", help="open the encrypted direct door for file transfers on a server that forwards a port; it listens on every network interface (off unless asked)")
+    p.add_argument("--remote", nargs="?", type=int, const=0, default=None, metavar="PORT",
+                   help="let other machines use this backend over https with the key, and print the link for them (PORT: where to listen, else a port the rental forwards, or 8191)")
     p.add_argument("--address", default="", help="the public address to print in the link, for example a tunnel name")
     p.add_argument("--parent-pid", type=int, default=0, help="stop when this process is gone (set by the client)")
     p.add_argument("--worker", action="store_true", help="run the server itself (the control process starts it this way)")
@@ -290,21 +283,20 @@ def main(argv=None):
     server.queue.start()
     for aid in server.install_wanted_addons():
         print(f"Installing the add-on {aid} in the background; the server restarts once when it is in.", flush=True)
-    shown_host = a.public_host or a.host
-    if shown_host in ("0.0.0.0", "::"):                   # "every interface" is not an address anyone can open
-        shown_host = _own_address()
-    where = a.address or f"{'[' + shown_host + ']' if ':' in shown_host else shown_host}:{a.public_port or a.port}"
-    scheme = "https" if a.address else "http"
-    print(f"FunUI server {BACKEND_VERSION} on {shown_host}:{a.public_port or a.port}, device {server.runner.device}.", flush=True)
+    from shared import door
+    host, port = a.public_host or a.host, a.public_port or a.port
+    print(f"FunUI server {BACKEND_VERSION} on {host}:{port}, device {server.runner.device}.", flush=True)
     for install in server.library.comfy:
         print(f"Using models from the ComfyUI folder {install} (read only).", flush=True)
-    shown_key = server.key if sys.__stdout__ is not None and sys.__stdout__.isatty() else "<the key is in the file named key in the state folder>"      # a file or a launcher's log must not keep the password
-    link = f"{scheme}://{where}/fun/?key={shown_key}"
-    if a.address or shown_host not in ("127.0.0.1", "localhost", "::1"):
-        print(f"To use it from another computer, open FunUI there and connect in Settings > Backend with this link: {link}", flush=True)
+    key = door.shown(server.key, Path(a.root).expanduser() / "state")
+    if a.remote is not None:
+        print("FunUI on this computer finds it by itself.", flush=True)               # the control process printed the link for other machines
+    elif a.address:
+        print(f"To use it from another computer, open FunUI there and connect in Settings > Backend with this link: https://{a.address}/fun/?key={key}", flush=True)
     else:
-        print(f"FunUI on this computer finds it by itself. Its link: {link}", flush=True)
-        print("To use it from another computer, open FunUI there and connect in Settings > Backend with this machine's SSH address.", flush=True)
+        print("FunUI on this computer finds it by itself.", flush=True)
+        print("To use it from another computer, open FunUI there and connect in Settings > Backend with this machine's SSH address, "
+              "or start this server with --remote to get a link that works without SSH.", flush=True)
     try:
         _serve(server.app, a.host, a.port)
     finally:

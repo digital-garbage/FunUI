@@ -215,7 +215,8 @@ echo
 case "$ROLE" in
   bundle)
     say "FunUI is installed. To start it, type in a terminal: funui   (or run $BIN/funui)"
-    echo "It opens in your browser and starts its backend on its own. Models go in $DATA/models." ;;
+    echo "It opens in your browser and starts its backend on its own. Models go in $DATA/models."
+    echo "To open it from another machine, start it with: funui --remote   (it prints the link)" ;;
   ui)
     say "FunUI is installed. To start it, type in a terminal: funui   (or run $BIN/funui)"
     echo "It opens in your browser and finds a backend on its own; for one on another machine, use Settings > Backend." ;;
@@ -223,6 +224,7 @@ case "$ROLE" in
     say "The FunUI backend is installed. Models go in $DATA/models."
     echo "To start it, type in a terminal: funui-backend   (or run $BIN/funui-backend)"
     echo "From your computer, open FunUI and connect in Settings > Backend with this machine's ssh address."
+    echo "Without ssh: start it with funui-backend --remote and paste the link it prints there instead."
     if [ "$RUN_AFTER_INSTALL" = 1 ]; then
       if curl -fsS -o /dev/null "http://127.0.0.1:8190/api/health" 2>/dev/null; then
         echo "A backend is already running on port 8190; restart it from the app (Settings > Updates) to use this version."

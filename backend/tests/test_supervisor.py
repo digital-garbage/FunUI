@@ -135,12 +135,15 @@ def test_down_worker_gives_503_and_peers_are_named():
     sup = Supervisor(Path("."), "127.0.0.1", 0, [], worker_cmd=[sys.executable, "-c", "pass"])
 
     class Req:
+        secure = False
         remote = "203.0.113.5"
         headers = {"Host": "x.example", "Origin": "https://x.example", "Cookie": "a=b"}
     out = sup.forward_headers(Req())
     assert out["X-Forwarded-For"] == "203.0.113.5" and out["Host"] == "x.example" and out["Origin"] == "https://x.example"
     Req.remote = "127.0.0.1"
     assert "X-Forwarded-For" not in sup.forward_headers(Req())
+    Req.secure = True                                   # through the https door, from a gateway on this machine: still another machine
+    assert sup.forward_headers(Req())["X-Forwarded-For"] == "127.0.0.1"
 
 
 def test_a_slow_update_is_waited_for_not_cut_off_like_a_hung_worker(front, monkeypatch):

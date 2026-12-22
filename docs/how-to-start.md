@@ -8,7 +8,7 @@ Pick one line from the [README](../README.md#installation): the full bundle (app
 
 ## 2. Open FunUI
 
-Start it with `funui`. It opens in your browser at `http://127.0.0.1:8189/fun/` and finds a backend on its own: one already running on this computer, the one installed here, or the last remote one you used. The **Status** button at the top right says which. For a backend on another machine, open **Settings ▸ Backend** and give its ssh address (the whole ssh line from a rental site works) or the link it printed. The first time, FunUI shows the machine's fingerprints so you can compare them with what your provider shows.
+Start it with `funui`. It opens in your browser at `http://127.0.0.1:8189/fun/` and finds a backend on its own: one already running on this computer, the one installed here, or the last remote one you used. The **Status** button at the top right says which. For a backend on another machine, open **Settings ▸ Backend** and give its ssh address (the whole ssh line from a rental site works) or the link it prints when started with `funui-backend --remote`. To use an app that runs on another machine, start it there with `funui --remote` and open the link it prints. The first time, FunUI shows the machine's fingerprints so you can compare them with what your provider shows.
 
 ## 3. Make a project
 

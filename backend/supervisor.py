@@ -26,85 +26,19 @@ from typing import List, Optional
 from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 from aiohttp import client_exceptions
 
-from . import access
+from shared import access, door
+from shared.door import DIRECT_PORT
 from .jobs import drop_saved, left_running
 
 log = logging.getLogger("funui.control")
 
 RESTART_CODE = 75
-DIRECT_PORT = 8191                   # the direct door for result downloads, when the rental forwards it (see `direct_address`)
-
-
-def direct_doors(env=None) -> list:
-    """Every (port here, public "ip:port") the rental forwards, from the provider's own variables, port 8191 first: Vast.ai
-    (PUBLIC_IPADDR, VAST_TCP_PORT_<n>) and RunPod (RUNPOD_PUBLIC_IP, RUNPOD_TCP_PORT_<n>). SSH's port is left out. The first one free
-    here becomes the direct door, so a forward the person opened for something else serves when nothing listens on it."""
-    env = os.environ if env is None else env
-    found = []
-    for ip_name, prefix in (("PUBLIC_IPADDR", "VAST_TCP_PORT_"), ("RUNPOD_PUBLIC_IP", "RUNPOD_TCP_PORT_")):
-        ip = (env.get(ip_name) or "").strip()
-        if not ip:
-            continue
-        for name, value in env.items():
-            if name.startswith(prefix) and name[len(prefix):].isdigit() and str(value).strip().isdigit():
-                here = int(name[len(prefix):])
-                if here != 22:
-                    found.append((here, f"{ip}:{str(value).strip()}"))
-    found.sort(key=lambda d: (d[0] != DIRECT_PORT, d[0]))
-    given = (env.get("FUNUI_DIRECT_ADDRESS") or "").strip()
-    return [(DIRECT_PORT, given)] if given else found
 
 
 def direct_wanted(env=None) -> bool:
     """The direct door is opt-in: FunUI starts it only when the person asked (the --direct flag, or FUNUI_DIRECT=1)."""
     env = os.environ if env is None else env
     return (env.get("FUNUI_DIRECT") or "").strip().lower() in ("1", "true", "yes", "on")
-
-
-def _pair(cert, key_file) -> bool:
-    """Whether the key file holds the key this certificate was made for (a crash between the two writes leaves them apart)."""
-    from cryptography.hazmat.primitives import serialization
-    try:
-        key = serialization.load_pem_private_key(Path(key_file).read_bytes(), None)
-        same = serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
-        return key.public_key().public_bytes(*same) == cert.public_key().public_bytes(*same)
-    except (OSError, ValueError, TypeError):
-        return False
-
-
-def direct_certificate(state: Path):
-    """The door's own certificate and key (made once, kept in state/), as (cert file, key file, cert PEM, sha256 of the certificate).
-    Traffic on the door is encrypted; the client trusts exactly this certificate, which it is given over the SSH connection."""
-    import datetime
-    import hashlib
-    from cryptography import x509
-    from cryptography.hazmat.primitives import hashes, serialization
-    from cryptography.hazmat.primitives.asymmetric import ec
-    from cryptography.x509.oid import NameOID
-    state = Path(state)
-    state.mkdir(parents=True, exist_ok=True)
-    cert_file, key_file = state / "direct.crt", state / "direct.key"
-    try:
-        pem = cert_file.read_bytes()
-        cert = x509.load_pem_x509_certificate(pem)
-        ends = getattr(cert, "not_valid_after_utc", None) or cert.not_valid_after.replace(tzinfo=datetime.timezone.utc)      # older cryptography has only the naive one
-        if key_file.is_file() and ends > datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=30) and _pair(cert, key_file):
-            return cert_file, key_file, pem.decode(), hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).hexdigest()
-    except (OSError, ValueError):
-        pass
-    key = ec.generate_private_key(ec.SECP256R1())
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "FunUI direct door")])
-    now = datetime.datetime.now(datetime.timezone.utc)
-    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key()).serial_number(x509.random_serial_number())
-            .not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(now + datetime.timedelta(days=3650)).sign(key, hashes.SHA256()))
-    pem = cert.public_bytes(serialization.Encoding.PEM)
-    secret = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
-    key_file.unlink(missing_ok=True)
-    fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)       # never readable by others, not even briefly
-    with os.fdopen(fd, "wb") as f:
-        f.write(secret)
-    cert_file.write_bytes(pem)
-    return cert_file, key_file, pem.decode(), hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).hexdigest()
 
 
 UPDATE_SECONDS = 900.0               # an update is git and pip: it gets this long while the worker still answers health
@@ -117,7 +51,8 @@ WS_SKIP = HOP | {"sec-websocket-key", "sec-websocket-version", "sec-websocket-ex
 
 class Supervisor:
     def __init__(self, root: Path, public_host: str, public_port: int, worker_args: List[str], parent_pid: int = 0,
-                 worker_port: int = 0, python: str = sys.executable, always_key: bool = False, worker_cmd: Optional[List[str]] = None):
+                 worker_port: int = 0, python: str = sys.executable, always_key: bool = False, worker_cmd: Optional[List[str]] = None,
+                 remote: Optional[int] = None, address: str = ""):
         self.root = Path(root).expanduser()
         self.public_host, self.public_port = public_host, public_port
         self.worker_port = worker_port or free_port()
@@ -135,8 +70,11 @@ class Supervisor:
         self.runner: Optional[asyncio.Task] = None
         self.lock = None
         self.direct_on = direct_wanted()      # the door is opt-in
-        self.doors = direct_doors() if self.direct_on else []          # forwarded ports the direct download door may take
+        self.remote = remote                  # a port (0: pick one) when other machines may use the whole backend through the door, else None
+        # The ports the door may take, each with the addresses it is reached at.
+        self.doors = door.ways_in(remote, address) if remote is not None else [(here, [(public, "")]) for here, public in door.forwarded()] if self.direct_on else []
         self.direct_cert = ""                 # the door's certificate (PEM), given to the client over the SSH connection
+        self.direct_print = ""                # its sha256, which the printed link carries
         self.direct = ""                      # "ip:port" of the direct download door once it is open
         self.direct_site = None
         self.route = ""                       # the line that says how files travel, said again in each new worker's log
@@ -241,7 +179,9 @@ class Supervisor:
         out = {k: v for k, v in request.headers.items() if k.lower() not in skip}
         out["Host"] = request.headers.get("Host", "")
         peer = request.remote
-        if not access._loopback(peer):
+        if request.secure:
+            out["X-Forwarded-Proto"] = "https"
+        if request.secure or not access._loopback(peer):
             old = request.headers.get("X-Forwarded-For")
             out["X-Forwarded-For"] = f"{old}, {peer}" if old else str(peer)
         return out
@@ -422,10 +362,11 @@ class Supervisor:
     # --- the direct door for downloads ----------------------------------------------------------
 
     async def open_direct(self, host: str = "0.0.0.0", port: int = DIRECT_PORT, public: str = "") -> bool:
-        """A second door for files only (results down, pictures and clips up), to callers with the key. A client connected through SSH
+        """A second door, https, for callers with the key. With --remote it serves everything, for machines that do not come over SSH.
+        Else files only (results down, pictures and clips up): a client connected through SSH
         moves its files here, straight over the internet, instead of through the one SSH connection, which a long route holds to a few
         Mbit/s; SSH carries the rest, and the files too when this door does not answer."""
-        app = web.Application()
+        app = web.Application(client_max_size=0)
 
         async def asset(request):
             if not access.key_ok(request, self.key):
@@ -439,14 +380,13 @@ class Supervisor:
         app.router.add_get("/api/assets/{sha}", asset)
         app.router.add_put("/api/assets/{sha}", asset)
         app.router.add_get("/api/direct/ping", ping)
+        if self.remote is not None:
+            self.add_routes(app.router)
         runner = web.AppRunner(app, access_log=None)
         await runner.setup()
         import ssl
         try:
-            cert_file, key_file, self.direct_cert, _fp = direct_certificate(self.root / "state")
-            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            tls.minimum_version = ssl.TLSVersion.TLSv1_2
-            tls.load_cert_chain(str(cert_file), str(key_file))
+            tls, self.direct_cert, self.direct_print = door.tls(self.root / "state")
             site = web.TCPSite(runner, host, port, ssl_context=tls)
             await site.start()
         except (ImportError, AttributeError):
@@ -474,9 +414,12 @@ class Supervisor:
 
     # --- running --------------------------------------------------------------------------------
 
-    def app(self) -> web.Application:
-        app = web.Application(client_max_size=0)
-        r = app.router
+    def tell_links(self, reached) -> None:
+        shown = door.shown(self.key, self.root / "state")
+        door.tell([(f"https://{public}/fun/?key={shown}&cert={self.direct_print}", note) for public, note in reached],
+                  "Paste the link in Settings > Backend of FunUI on that machine. Anyone who has it can use this backend, so keep it to yourself.")
+
+    def add_routes(self, r) -> None:
         r.add_get("/api/health", self.health)
         r.add_get("/api/log", self.log_page)
         r.add_get("/api/direct", self.direct_info)
@@ -485,16 +428,24 @@ class Supervisor:
             r.add_post(f"/api/{action}", self.control)
         r.add_route("*", "/{tail:.*}", self.proxy)
 
+    def app(self) -> web.Application:
+        app = web.Application(client_max_size=0)
+        self.add_routes(app.router)
+
         async def start(app):
             self.session = ClientSession(auto_decompress=False, timeout=ClientTimeout(total=None, sock_connect=3))
-            for here, public in self.doors:
-                if await self.open_direct(port=here, public=public):
+            for here, reached in self.doors:
+                if await self.open_direct(port=here, public=reached[0][0]):
+                    if self.remote is not None:
+                        self.tell_links(reached)
                     break
             else:
                 self.direct_why = ("the direct door is off: start the server with --direct to turn it on" if not self.direct_on
                                    else self.direct_why or ("every forwarded port is in use on the server" if self.doors else "the server forwards no port FunUI can see"))
                 self.route = f"File transfers go over SSH: {self.direct_why}."
                 log_policy.detail(log, self.route)
+                if self.remote is not None:
+                    log.warning("Other machines cannot open this server: %s.", self.direct_why)
             self.runner = asyncio.ensure_future(self.keep_worker())          # after the door: each worker's log names the way files go
 
         async def stop(app):

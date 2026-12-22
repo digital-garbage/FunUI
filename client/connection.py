@@ -72,13 +72,34 @@ def is_loopback_url(url: str) -> bool:
         return False
 
 
+def _trusting(certificate: str) -> urllib.request.HTTPSHandler:
+    """https that trusts this one certificate (PEM) and nothing else."""
+    import ssl
+    ctx = ssl.create_default_context(cadata=certificate)
+    ctx.check_hostname = False                            # the certificate is pinned: the address (an IP) need not be on it
+    return urllib.request.HTTPSHandler(context=ctx)
+
+
+def _certificate_of(base: str, fingerprint: str) -> str:
+    """The certificate the server shows (PEM), if it is the one the link names. The key is sent only after this."""
+    import ssl
+    at = urllib.parse.urlsplit(base)
+    pem = ssl.get_server_certificate((at.hostname, at.port or 443), timeout=10)
+    if hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest() != fingerprint.lower():
+        raise RuntimeError("The machine at this address is not the one the link was made by: its certificate is another one. If the backend was installed again, use the link it prints now.")
+    return pem
+
+
 class Connection:
-    def __init__(self, base_url: str, key: Optional[str] = None, chunk: int = CHUNK):
+    def __init__(self, base_url: str, key: Optional[str] = None, chunk: int = CHUNK, fingerprint: str = ""):
+        """`fingerprint`: the sha256 of the one certificate this server is trusted by (its link carries it). Without one, the usual authorities decide."""
         self.base = base_url.rstrip("/")
         self.key = key
         self.chunk = chunk
         self._download_turn = threading.Lock()
         handlers = [_NoRedirect()]
+        if fingerprint:
+            handlers.append(_trusting(_certificate_of(self.base, fingerprint)))
         if is_loopback_url(self.base):
             handlers.append(urllib.request.ProxyHandler({}))     # this machine is never reached through a proxy
         self.opener = urllib.request.build_opener(*handlers)
@@ -95,10 +116,7 @@ class Connection:
         if key:
             self.lane_keys[base] = key
         if certificate:
-            import ssl
-            ctx = ssl.create_default_context(cadata=certificate)
-            ctx.check_hostname = False                    # the certificate is pinned: the address (an IP) need not be on it
-            self.lane_openers[base] = urllib.request.build_opener(_NoRedirect(), urllib.request.HTTPSHandler(context=ctx))
+            self.lane_openers[base] = urllib.request.build_opener(_NoRedirect(), _trusting(certificate))
 
     LANE_REST = 60.0                                   # seconds a lane that just failed a piece is left alone
 
