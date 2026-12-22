@@ -175,7 +175,7 @@ for (const size of ["md", "sm"]) {
         cls: ["cx-segment", "cx-focusable"],
         text: option.icon ? undefined : option.label,
         children: option.icon ? glyphNode(option.icon, "cx-seg-icon") : undefined,
-        attrs: { type: "button", role: "radio", "aria-checked": String(option.value === current), title: option.title, "aria-label": option.title },
+        attrs: { type: "button", role: "radio", "aria-checked": String(option.value === current), title: option.title, "aria-label": option.icon ? option.title : undefined },
       });
       b.classList.toggle("cx-on", option.value === current);
       b.addEventListener("click", () => { current = option.value; sync(); if (onChange) onChange(current); });

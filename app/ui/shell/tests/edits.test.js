@@ -134,3 +134,26 @@ test("media gone from the bin leaves every place the model would be given it fro
   assert.equal(p.scenes[1].last_frame, null);
   assert.equal(dropMedia(p, (id) => id === "x"), false, "nothing left to drop");
 });
+
+test("what is set for all scenes is what a new scene starts with, wherever it is made", async () => {
+  const { useForAll, referenceForAll, clearReferences } = await import("../edits.js");
+  const { applyStory } = await import("../story.js");
+  const p = mk();
+  assert.deepEqual(useForAll(p, "first_frame", "x"), { on: true, n: 2 });
+  useForAll(p, "source_image", "y");
+  referenceForAll(p, "r", { has: () => false, room: () => true });
+  const sc = addScene(p);
+  assert.deepEqual([sc.first_frame, sc.source_image, sc.references, sc.last_frame], ["x", "y", ["r"], undefined]);
+  sc.references.push("z");
+  assert.deepEqual(p.every_references, ["r"], "a scene's own list is its own");
+  applyStory(p, ["A", "B", "", "new one"], undefined, []);
+  const made = p.scenes.find((s) => s.text === "new one");
+  assert.deepEqual([made.first_frame, made.source_image, made.references], ["x", "y", ["r"]]);
+  dropMedia(p, (id) => id === "x" || id === "r");
+  assert.deepEqual([p.fixed_first_frame, p.every_references, p.scenes[0].first_frame], [null, [], null]);
+  referenceForAll(p, "q", { has: () => false, room: () => true });
+  clearReferences(p);
+  assert.deepEqual(addScene(p).references, undefined, "cleared: new scenes start with none");
+  useForAll(p, "source_image", "y");
+  assert.deepEqual([p.fixed_source_image, p.scenes[0].source_image], [null, ""]);
+});

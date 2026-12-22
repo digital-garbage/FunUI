@@ -43,14 +43,14 @@ test("Separate audio saves the sound of the selected Video clip", async () => {
   }
 });
 
-test("Save to media bin keeps the picked sound, not the clips", async () => {
+test("the archive button keeps the picked sound, not the clips", async () => {
   const dom = setupDom();
   try {
     const { default: selected } = await import("../render/selected.js");
     const kept = [], said = [], pr = { name: "Trip", scenes: [], audio_tracks: [{ id: "t1", kind: "detached", label: "S1 audio", pinned_bin_ref: "s1" }, { id: "t2", kind: "detached", pinned_media: { filename: "x.mp4" } }] };
     const app = { project: { project: pr }, selection: { ids: [] }, timelineSelection: { audio: "t:t1" }, dom: {}, on: () => () => {}, say: (w) => said.push(w),
       api: { soundToBin: async (id, name) => { kept.push(id, name); return { media: { id, name } }; } } };
-    const host = dom.window.document.body, button = () => host.querySelector('[aria-label="Save selected audio to media bin"]');
+    const host = dom.window.document.body, button = () => host.querySelector('[aria-label="Keep the selected audio in the media bin, under Exports"]');
     const off = selected.setup({ host, app });
     button().click();
     await new Promise((r) => setTimeout(r, 0));

@@ -41,7 +41,7 @@ async function json(method, path, body, keepalive) {
   return res.status === 204 ? null : res.json();
 }
 
-import { dropMedia } from "./edits.js";
+import { dropMedia, startsWith } from "./edits.js";
 import { ownerOf, UNIT_FIELDS } from "./scenes.js";
 
 export const list = () => json("GET", BASE).then((d) => d.projects || []);
@@ -462,7 +462,7 @@ export function createProject({ onChange, onError, onOpen, onSaved, keepConsiste
         // scene.references unconditionally (a list to map over, never a
         // maybe-undefined field), and a scene born here has to look the same
         // as one that came back from the server.
-        source_image: project.fixed_source_image || null, references: [],
+        source_image: null, references: [], ...startsWith(project),
       };
       project.scenes.splice(at < 0 ? project.scenes.length : at + 1, 0, scene);
       selected = scene.id;                // you add a scene in order to fill it

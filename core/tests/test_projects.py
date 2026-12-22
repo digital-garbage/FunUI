@@ -759,3 +759,12 @@ def test_a_project_file_answers_to_its_own_name_whatever_id_is_inside(store):
     path = projects._path(made.id)
     path.write_text(json.dumps({**json.loads(path.read_text()), "id": "NOT-AN-ID"}))
     assert projects.get(made.id).id == made.id
+
+
+def test_what_every_scene_starts_with_survives_a_round_trip_and_bad_ids_are_dropped():
+    good, other = "111111111111", "222222222222"
+    p = projects.Project.from_dict({"fixed_first_frame": good, "fixed_last_frame": other, "every_references": [good, "bad", 3, good, other]})
+    again = projects.Project.from_dict(p.to_dict())
+    assert (again.fixed_first_frame, again.fixed_last_frame, again.every_references) == (good, other, [good, other])
+    p = projects.Project.from_dict({"fixed_first_frame": "bad", "fixed_last_frame": 4, "every_references": "no list"})
+    assert (p.fixed_first_frame, p.fixed_last_frame, p.every_references) == (None, None, [])

@@ -1,6 +1,7 @@
 /* Sized from the CONTAINER, not the viewport: a 280px panel lays out like a
  * 280px panel however wide the window is. */
-.cx-gallery-wrap { container-type: inline-size; width: 100%; }
+.cx-gallery-wrap { container-type: inline-size; width: 100%; position: relative; }
+.cx-sweep { position: absolute; pointer-events: none; border: var(--bw) solid var(--accent); background: var(--accent-soft); border-radius: var(--r-1); }
 .cx-gallery {
   display: grid; gap: clamp(var(--sp-3), 2.5cqw, var(--sp-6));
   grid-template-columns: repeat(auto-fill, minmax(var(--cell, var(--cell-thumb)), 1fr));

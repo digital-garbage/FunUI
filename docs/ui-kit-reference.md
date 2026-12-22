@@ -65,7 +65,7 @@ Variants are listed after the group. Props shown are the ones every use needs; t
 
 | Element | Variants | Main props |
 |---|---|---|
-| `button` | `xl`, `lg`, `md`, `sm`, `menu` | `label`, `onClick`, `tone` (`neutral`, `primary`, `danger`, `ghost`, `render`), `icon`, `disabled`, `busy`, `type`, `title`, `pressed`, `minChars` (keeps the width while the label changes). Methods `setBusy`, `setDisabled`, `setPressed`, `setLabel`. |
+| `button` | `xl`, `lg`, `md`, `sm`, `menu` | `label`, `onClick`, `tone` (`neutral`, `primary`, `danger`, `ghost`, `render`), `icon`, `disabled`, `busy`, `type`, `title`, `pressed`, `minChars` (keeps the width while the label changes), `menu` (`{title, items, onPick}`: a triangle on the button, and a right-click, open it). Methods `setBusy`, `setDisabled`, `setPressed`, `setLabel`. |
 | `iconButton` | `md`, `sm`, `micro` | `icon`, `label` (required), `onClick`, `tone`, `disabled`, `pressed` |
 | `buttonGroup` | `md` | `label`, `value`, `items` |
 | `splitButton` | `md` | `label`, `items`, `onClick` |
@@ -159,7 +159,7 @@ All overlays use the portal, the z-ladder and the dismiss stack.
 
 | Element | Variants | Main props |
 |---|---|---|
-| `gallery` | `adaptive`, `icons`, `list`, `rows`, `cards`, `strip` | `id`, `cols`, `items`. Density through `internals/density.js`. |
+| `gallery` | `adaptive`, `icons`, `list`, `rows`, `cards`, `strip` | `id`, `cols`, `items`. Density through `internals/density.js`. `adaptive`, `icons` and `list` have `setSweep({onStart, onSweep(ids)})`: tiles are picked by pulling a rectangle over them, `null` turns it off. |
 | `viewer` | `media`, `cover` | `media`: `src`, `empty`; `.setLook({ transform, filter, fit, opacity })` changes how the picture is drawn (kept across sources). `cover` is a layer over its parent that shows a picture, clip or sound with a close button: `.show({ src, kind })`, `.close()`, `onClose`. |
 | `stage` | `overlay` | A transparent layer over a picture holding text and pictures that can be dragged and resized. Gives data (`items`: position as 0..1, size in picture pixels, colours, text); `onMove(id, {x, y})` and `onResize(id, factor)` report numbers, never styles. `.fit(w, h)` sizes it to the picture inside its parent, `.setItems(items)` draws, `.busy` is true during a gesture. |
 | `ruler` | `default` | `label`, `total`, `marks` |

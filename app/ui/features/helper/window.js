@@ -151,7 +151,7 @@ export function applyAction(project, ev, ps, api, app) {
       sc.text = String(a.text || "").trim();
       const first = pr.scenes[0];
       if (first && first !== sc) {                       // a new scene starts with the first scene's references and aspect source, as the person would give it
-        if ((first.references || []).length) sc.references = [...first.references];
+        if ((first.references || []).length) sc.references = [...new Set([...first.references, ...(sc.references || [])])];
         if (first.source_image && !sc.source_image) sc.source_image = first.source_image;
       }
       const after = Number.isInteger(a.after) ? a.after : pr.scenes.length - 1;

@@ -30,10 +30,17 @@ export default {
       busy = true; draw();
       try { await work(); } catch (err) { tell(err.message); } finally { busy = false; draw(); }
     };
+    /** The joined file stays in the bin, under Exports. */
+    const keep = async (media, says = "Kept") => {
+      const { media: entry } = await call("POST", `${RENDER}/import-clip`, { clip: media });
+      app.say("media");
+      c.toast.good({ text: `${says} in the media bin under Exports as ${entry.name}.` });
+    };
     const exportIt = run(async () => {
       const media = await join();
       if (!media) return;
       app.dom.download(viewUrl(media), media.filename);          // the server's hash name, never the project's
+      await keep(media, "Downloading, and kept");
     });
     // the sound picked on an audio lane, or null: a clip and a sound are never picked together
     const sound = () => {
@@ -45,19 +52,16 @@ export default {
       if (lane) {
         const { media: kept } = await app.api.soundToBin(lane.pinned_bin_ref, `${p.project.name || "Project"} ${lane.label || "audio"}.m4a`);
         app.say("media");
-        c.toast.good({ text: `Saved to the media bin as ${kept.name}.` });
+        c.toast.good({ text: `Kept in the media bin under Exports as ${kept.name}.` });
         return;
       }
       const media = await join();
-      if (!media) return;
-      const { media: entry } = await call("POST", `${RENDER}/import-clip`, { clip: media });
-      app.say("media");
-      c.toast.good({ text: `Saved to the media bin as ${entry.name}.` });
+      if (media) await keep(media);
     });
     function draw() {
       const off = busy || !p.project || !sel.ids.length, lane = sound();
       put(c.button.sm({ label: "⤓ Export", tone: "ghost", disabled: off, onClick: exportIt, title: "Join the picked clips and download them (as they are: no effects, transitions or overlays, and a clip whose sound was separated is silent. Render makes the full cut)" }).node,
-        c.iconButton.toolbar({ icon: "archive", label: lane ? "Save selected audio to media bin" : "Save selected clips to media bin", disabled: lane ? busy || !lane.pinned_bin_ref : off, onClick: toBin }).node,
+        c.iconButton.toolbar({ icon: "archive", label: lane ? "Keep the selected audio in the media bin, under Exports" : "Keep the selected clips in the media bin, under Exports", disabled: lane ? busy || !lane.pinned_bin_ref : off, onClick: toBin }).node,
         c.iconButton.toolbar({ icon: "camera", label: "Save the current frame to media bin", disabled: !app.monitor?.canSaveFrame?.(), onClick: () => app.monitor?.saveFrame?.() }).node);
     }
     draw();

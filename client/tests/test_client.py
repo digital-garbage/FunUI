@@ -593,3 +593,28 @@ def test_a_corrupt_download_is_not_waited_out_like_a_dead_line():
 def test_the_connected_line_never_shows_the_key_in_the_link():
     from client import find
     assert find.describe({"kind": "url", "address": "https://box.example/fun/?key=SECRET"}) == "https://box.example/fun/"
+
+
+def test_a_quiet_file_stays_here_until_a_job_asks_for_it(served, tmp_path):
+    server, url = served
+    folder = tmp_path / "m"
+    folder.mkdir()
+    (folder / "render.mp4").write_bytes(b"r" * 1000)
+    (folder / "ref.png").write_bytes(b"p" * 1000)
+    render, ref = (hashlib.sha256(c * 1000).hexdigest() for c in (b"r", b"p"))
+    sync = MediaSync(folder, tmp_path / "s", Connection(url), quiet=lambda: {"render.mp4"})
+    sync.scan()
+    sync.check_server()
+    assert sync.line == [ref] and sync.progress()["files"] == 1, "it does not go up by itself and is not counted as on its way"
+    assert {e["name"]: e["quiet"] for e in sync.listing()} == {"render.mp4": True, "ref.png": False}
+    sync.start()
+    try:
+        assert sync.wait_for([ref], 10)
+        assert sync.entries[render].where == LOCAL and sync.progress()["files"] == 0
+        assert sync.first([render]) == [render]
+        assert sync.wait_for([render], 10)
+    finally:
+        sync.stop()
+    (folder / "copy.mp4").write_bytes(b"r" * 1000)            # the same file brought in by the person as well
+    sync.scan()
+    assert sync.entries[render].quiet is False

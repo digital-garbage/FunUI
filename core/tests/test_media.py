@@ -582,3 +582,39 @@ def test_an_upload_the_list_could_not_take_leaves_no_file(store, monkeypatch):
     with pytest.raises(OSError):
         media.save_upload("second.wav", b"y")
     assert len(list(config.MEDIA_DIR.glob("*.wav"))) == 1
+
+
+def test_finished_work_is_listed_apart_and_earlier_exports_are_known_by_their_code(store):
+    mine = media.save_upload("holiday.mp4", b"x")["id"]
+    media.save_upload("render.mp4", b"x", export=True)
+    old = {name: media.save_upload(name, b"x")["id"] for name in ("0123456789ab.mp4", "ba9876543210.m4a", "0123456789ab.png", "0123456789.mp4")}
+    lost = media.save_upload("lost.mp4", b"x")["id"]
+    index = store / "index.json"
+    rows = json.loads(index.read_text())
+    for row in rows:
+        if row["name"] != "render.mp4":
+            row.pop("export")                           # as an earlier version kept them
+        if row["id"] == lost:
+            row["name"] = f"{lost}.mp4"                 # a list made again from the files: the name is the file's own
+    index.write_text(json.dumps(rows))
+    known = {m["name"]: m["export"] for m in media.listing()}
+    assert known == {"holiday.mp4": False, "render.mp4": True, "0123456789ab.mp4": True, "ba9876543210.m4a": True, "0123456789ab.png": False,
+                     "0123456789.mp4": False, f"{lost}.mp4": False}
+    assert media.get(mine)["export"] is False and media.get(old["0123456789ab.mp4"])["export"] is True, "decided once and kept"
+    assert media.exports() == {media.get(m["id"])["filename"] for m in media.listing() if m["export"]}
+    media.rename(old["0123456789ab.mp4"], "best one")
+    assert media.get(old["0123456789ab.mp4"])["export"] is True, "a new name does not move it"
+
+
+def test_a_separated_sound_put_in_the_bin_is_finished_work(store):
+    mid = media.save_upload("a.m4a", b"x", apart=True)["id"]
+    assert media.to_bin(mid, "Trip")["export"] is True
+
+
+def test_tags_are_kept_clean_and_over_http(server):
+    mid = _upload(server, "p.png", b"x")[1]["media"][0]["id"]
+    status, body = _request(server, "PATCH", f"/fun/api/media/{mid}", {"tags": ["  city   night ", "City Night", "", 5, "dusk", "x" * 90]})
+    assert status == 200 and body["media"]["tags"] == ["city night", "dusk", "x" * media.MAX_TAG]
+    assert body["media"]["name"] == "p.png"
+    assert len(media.set_tags(mid, [str(n) for n in range(99)])["tags"]) == media.MAX_TAGS
+    assert media.set_tags(mid, "no list")["tags"] == [] and media.set_tags("aaaaaaaaaaaa", ["a"]) is None

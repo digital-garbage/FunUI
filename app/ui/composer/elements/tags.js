@@ -102,6 +102,9 @@ define("tags", "editor", ({ value = [], suggestions = [], placeholder = "Add a t
     node,
     get: () => [...tags],
     setValue(next) { tags = listOf(next, maxTags); draw(); },
+    add,
+    /** The tags, with what is still being typed counted in: for a button that takes them as they are. */
+    flush() { if (add(input.value)) input.value = ""; return [...tags]; },
     focus: () => input.focus(),
     destroy() { if (picker) picker.destroy(); node.remove(); },
   };

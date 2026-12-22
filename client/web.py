@@ -146,7 +146,7 @@ class Backend:
             from core import config, media
             from .sync import MediaSync
             sync = MediaSync(config.MEDIA_DIR, self.state, session.conn,
-                             keep=lambda p: p.parent == config.MEDIA_DIR and media.is_id(p.stem))
+                             keep=lambda p: p.parent == config.MEDIA_DIR and media.is_id(p.stem), quiet=media.exports)
             sync.start()
             self.sync = sync
             threading.Thread(target=self._resume_sync, args=(sync,), daemon=True).start()
@@ -178,7 +178,7 @@ class Backend:
         if scan is None:
             from core import config, media
             from .sync import MediaSync
-            scan = self._local_scan = MediaSync(config.MEDIA_DIR, self.state, None, keep=lambda p: p.parent == config.MEDIA_DIR and media.is_id(p.stem))
+            scan = self._local_scan = MediaSync(config.MEDIA_DIR, self.state, None, keep=lambda p: p.parent == config.MEDIA_DIR and media.is_id(p.stem), quiet=media.exports)
         return scan
 
     def media_where(self) -> dict:
@@ -188,10 +188,10 @@ class Backend:
         if sync is None:
             scan = self._bin_scan()
             scan.scan()
-            return {"connected": False, "files": {e["name"]: {"where": "local", "sent": 0, "size": e["size"], "error": ""} for e in scan.listing() if e["name"]}}
+            return {"connected": False, "files": {e["name"]: {"where": "local", "sent": 0, "size": e["size"], "error": "", "quiet": e["quiet"]} for e in scan.listing() if e["name"]}}
         sync.scan()
         self._ask_again(sync)
-        return {"connected": True, "progress": sync.progress(), "files": {e["name"]: {"where": e["where"], "sent": e["sent"], "size": e["size"], "error": e["error"]}
+        return {"connected": True, "progress": sync.progress(), "files": {e["name"]: {"where": e["where"], "sent": e["sent"], "size": e["size"], "error": e["error"], "quiet": e["quiet"]}
                                               for e in sync.listing() if e["name"]}}
 
     def _ask_again(self, sync) -> None:

@@ -60,6 +60,9 @@ _LOCK = _IndexLock()
 
 _ID = re.compile(r"\A[0-9a-f]{12}\Z")
 
+#: What a finished render was called before the bin kept exports apart: a code, never a name a person gave.
+_EXPORT_NAME = re.compile(r"\A([0-9a-f]{12})\.(mp4|m4a)\Z")
+
 #: What a name is allowed to become on disk. Not a sanitiser: a name that
 #: merely survives cleaning can still be "..", so path safety comes from the
 #: generated id, never from this.
@@ -219,6 +222,10 @@ def listing() -> list[dict]:
     fresh = False
     for it in items:
         path = config.MEDIA_DIR / it.get("filename", "")
+        if "export" not in it:             # kept before exports had a place of their own
+            code = _EXPORT_NAME.match(str(it.get("name") or ""))
+            it["export"] = bool(code) and code[1] != it.get("id")
+            fresh = True
         if it.get("kind") == "video" and "sound" not in it and path.is_file():
             it["sound"] = _has_sound(path)
             fresh = True
@@ -234,7 +241,7 @@ def listing() -> list[dict]:
             for it in items:
                 cur = now.get(it.get("filename"))
                 if cur is not None:
-                    for k in ("sound", "width", "height", "upright"):
+                    for k in ("sound", "width", "height", "upright", "export"):
                         if k in it:
                             cur[k] = it[k]
             if now:                                                        # nothing stored any more: nothing to fill in, and a deleted row must not come back
@@ -245,14 +252,19 @@ def listing() -> list[dict]:
     return out
 
 
+def exports() -> set[str]:
+    """The file names of the finished work kept in the bin (renders, sounds, clips saved from the timeline)."""
+    return {it.get("filename", "") for it in _load_index() if it.get("export")}
+
+
 def get(mid: str) -> dict | None:
     if not is_id(mid):
         return None
     return next((it for it in _load_index() if it.get("id") == mid), None)
 
 
-def save_upload(orig_name: str, data: bytes, limit=..., mid: str | None = None, apart: bool = False) -> dict:
-    """Write one uploaded file and record it. Raises ValueError for anything
+def save_upload(orig_name: str, data: bytes, limit=..., mid: str | None = None, apart: bool = False, export: bool = False) -> dict:
+    """Write one uploaded file and record it; `export`: finished work, listed apart from what was brought in. Raises ValueError for anything
     this store refuses -- an empty upload, an extension not on the allowlist,
     or a file over MAX_BYTES -- so the route can turn that into a 400 naming
     why, rather than a file silently written and then never explained."""
@@ -283,6 +295,7 @@ def save_upload(orig_name: str, data: bytes, limit=..., mid: str | None = None, 
         "kind": _kind(ext),
         "size": len(data),
         "added": time.time(),
+        "export": bool(export),
     }
     if apart:
         entry["apart"] = True
@@ -356,13 +369,13 @@ def _sound_again(mid: str) -> dict | None:
 
 
 def to_bin(mid: str, name="") -> dict | None:
-    """Show a separated sound in the media bin under `name`: from now on it is the user's own file."""
+    """Show a separated sound among the bin's exports under `name`: from now on it is the user's own file."""
     with _LOCK:
         items = _load_index()
         for it in items:
             if it.get("id") == mid:
                 if it.pop("apart", None):
-                    it["added"] = time.time()
+                    it["added"], it["export"] = time.time(), True
                     it["name"] = " ".join(str(name or "").split())[:MAX_NAME] or it["name"]
                     _save_index(items)
                 return it
@@ -501,6 +514,26 @@ def set_subject(mid: str, text) -> dict | None:
                     it["subject"] = text
                 else:
                     it.pop("subject", None)
+                _save_index(items)
+                return it
+    return None
+
+
+MAX_TAG, MAX_TAGS = 40, 32
+
+
+def set_tags(mid: str, tags) -> dict | None:
+    """The person's own words for a file, in the order given. A word that differs only in its capitals counts once."""
+    clean = {}
+    for tag in tags if isinstance(tags, list) else []:
+        tag = " ".join(str(tag).split())[:MAX_TAG].strip() if isinstance(tag, str) else ""
+        if tag:
+            clean.setdefault(tag.casefold(), tag)
+    with _LOCK:
+        items = _load_index()
+        for it in items:
+            if it.get("id") == mid:
+                it["tags"] = list(clean.values())[:MAX_TAGS]
                 _save_index(items)
                 return it
     return None

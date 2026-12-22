@@ -7,6 +7,7 @@
 }
 .cx-input-md { height: var(--ctl-h-lg); padding: 0 var(--ctl-pad-x-md); font-size: var(--fs-4); }
 .cx-input-sm { height: var(--ctl-h-md); padding: 0 var(--ctl-pad-x-sm); font-size: var(--fs-5); }
+.cx-input { text-overflow: ellipsis; }          /* long text is cut at the end until the field is clicked; then it moves with the caret */
 .cx-input:hover:not(:disabled), .cx-textarea:hover:not(:disabled) { border-color: var(--line-hover); }
 .cx-input:disabled, .cx-textarea:disabled, .cx-select:disabled { opacity: var(--disabled-opacity); }
 .cx-input::placeholder, .cx-textarea::placeholder { color: var(--faint); }

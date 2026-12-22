@@ -27,17 +27,20 @@ class Entry:
     where: str = LOCAL
     sent: int = 0
     error: str = ""
+    quiet: bool = False
 
     def to_public(self) -> dict:
         return {"name": self.path.name if self.path else "", "sha256": self.sha256, "size": self.size,
-                "where": self.where, "sent": self.sent, "error": self.error}
+                "where": self.where, "sent": self.sent, "error": self.error, "quiet": self.quiet}
 
 
 class MediaSync:
     def __init__(self, folder: Path, state: Path, conn: Connection,
-                 on_change: Optional[Callable[[Entry], None]] = None, keep: Optional[Callable[[Path], bool]] = None):
+                 on_change: Optional[Callable[[Entry], None]] = None, keep: Optional[Callable[[Path], bool]] = None,
+                 quiet: Optional[Callable[[], set]] = None):
         self.folder = Path(folder)
         self.keep = keep or (lambda path: True)           # which files of the folder are the bin's (not its index or thumbnails)
+        self.quiet = quiet or set                         # -> names of files that go up only when a job asks for them
         self.cache_file = Path(state) / "media-hashes.json"
         self.cache_file.parent.mkdir(parents=True, exist_ok=True)
         self.conn = conn
@@ -77,7 +80,7 @@ class MediaSync:
 
     def scan(self) -> List[Entry]:
         """Look at the folder again. Known files keep their state; new ones join the upload line."""
-        cache, fresh = self._hashes(), {}
+        cache, fresh, quiet = self._hashes(), {}, self.quiet()
         found: Dict[str, Entry] = {}
         for path in self._files():
             try:
@@ -89,6 +92,7 @@ class MediaSync:
                 continue                                   # vanished or unreadable: left out this time
             fresh[str(path)] = {"stamp": stamp, "sha256": sha}
             if sha in found:
+                found[sha].quiet = found[sha].quiet and path.name in quiet          # the same file twice: it goes up when either would
                 continue
             with self._lock:
                 old = self.entries.get(sha)
@@ -99,6 +103,7 @@ class MediaSync:
                 found[sha] = old
             else:
                 found[sha] = Entry(path, sha, st.st_size, LOCAL)
+            found[sha].quiet = path.name in quiet
         try:
             tmp = self.cache_file.with_name(self.cache_file.name + ".tmp")
             tmp.write_text(json.dumps(fresh))
@@ -112,7 +117,7 @@ class MediaSync:
                     found[sha] = e
             self.entries = found
             for e in found.values():
-                if e.where == LOCAL and e.path is not None and e.sha256 not in self.line and not e.error:
+                if e.where == LOCAL and e.path is not None and e.sha256 not in self.line and not e.error and not e.quiet:
                     self.line.append(e.sha256)
             self.line = [x for x in self.line if x in found and found[x].path is not None]
             self._lock.notify_all()
@@ -137,7 +142,7 @@ class MediaSync:
         with self._lock:
             self.line = [s for s in self.line if self.entries.get(s) and self.entries[s].where == LOCAL]
             for e in self.entries.values():
-                if e.where == LOCAL and e.path is not None and e.sha256 not in self.line:
+                if e.where == LOCAL and e.path is not None and e.sha256 not in self.line and not e.quiet:
                     self.line.append(e.sha256)
             self._lock.notify_all()
 
@@ -231,8 +236,10 @@ class MediaSync:
         """The line as a whole: {files, bytes, total, name} for what is still going up (nothing when it is empty). `total` is the size of the
         batch since the line was last empty, so a bar can show a share."""
         with self._lock:
-            todo = [e for e in self.entries.values() if e.where == LOCAL and e.path is not None and not e.error]
-            failed = sum(1 for e in self.entries.values() if e.where == LOCAL and e.error)
+            line = set(self.line)
+            mine = [e for e in self.entries.values() if e.where == LOCAL and (not e.quiet or e.sha256 in line)]
+            todo = [e for e in mine if e.path is not None and not e.error]
+            failed = sum(1 for e in mine if e.error)
             left = sum(max(0, e.size - e.sent) for e in todo)
             if not todo:
                 self._batch = 0

@@ -10,6 +10,7 @@
 // one bin in three views.
 
 import { define, lookup } from "../internals/register.js";
+import { sweep } from "../internals/sweep.js";
 import { el } from "../internals/el.js";
 import { glyphNode } from "../internals/icons.js";
 import { applyDensity, recallCols, rememberCols, normaliseCols } from "../internals/density.js";
@@ -97,6 +98,16 @@ function collection({ items = [], empty = EMPTY, selection = [], onActivate, onC
     get value() { return [...chosen]; },
     setValue(next) { chosen.clear(); for (const v of next || []) chosen.add(v); draw(); },
     setItems(next) { items = next || []; draw(); },
+    cells: () => items.filter((item) => !item.pinned && kept.has(item.id)).map((item) => [item.id, kept.get(item.id).cell]),
+  };
+}
+
+/** Many tiles picked by pulling a rectangle over them: `setSweep({ onStart, onSweep(ids) })` turns it on, `setSweep(null)` off. Tiles cannot be dragged elsewhere meanwhile. */
+function sweeping(node, api) {
+  let off = null;
+  return (how) => {
+    if (Boolean(how) === Boolean(off)) return;
+    if (off) { off(); off = null; } else off = sweep(node, { cells: api.cells, ...how });
   };
 }
 
@@ -119,6 +130,7 @@ define("gallery", "adaptive", (props = {}) => {
     get value() { return api.value; },
     setValue: api.setValue,
     setItems: api.setItems,
+    setSweep: sweeping(node, api),
     setCols(next) {
       const n = normaliseCols(next);
       applyDensity(grid, n);
@@ -154,6 +166,7 @@ define("gallery", "icons", (props = {}) => {
     get value() { return api.value; },
     setValue: api.setValue,
     setItems: api.setItems,
+    setSweep: sweeping(node, api),
     destroy: () => node.remove(),
   };
 });
@@ -180,6 +193,7 @@ define("gallery", "list", (props = {}) => {
     get value() { return api.value; },
     setValue: api.setValue,
     setItems: api.setItems,
+    setSweep: sweeping(node, api),
     destroy: () => node.remove(),
   };
 });

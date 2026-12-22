@@ -111,6 +111,7 @@ def test_a_clip_imports_into_the_media_library_trimmed_and_named(comfy, server):
     assert probe(media.path_for(out["media"]["id"]))[0] == pytest.approx(1.0, abs=0.15)
     status, whole = call(server, "POST", f"{BASE}/import-clip", {"clip": {"filename": "a.mp4"}})
     assert status == 200 and media.path_for(whole["media"]["id"]).read_bytes() == (comfy.output / "a.mp4").read_bytes()
+    assert whole["media"]["export"] is True and [m["export"] for m in media.listing()] == [True, True], "kept with the finished work"
     assert re.fullmatch(r"[0-9a-f]{12}\.mp4", whole["media"]["name"]), "no name given: a hash like every saved render, not the project's name"
     again = call(server, "POST", f"{BASE}/import-clip", {"clip": {"filename": "a.mp4"}})[1]
     assert again["media"]["name"] == whole["media"]["name"]

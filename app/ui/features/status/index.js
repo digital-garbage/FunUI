@@ -48,7 +48,9 @@ export default {
       const now = state.phase === "connected" ? state.where : null;
       if (was && !now) c.toast.warn({ text: "The backend is gone. Projects and media still work; generating waits for a backend (Settings ▸ Backend)." });
       if (now && !was && app.pipeline && app.pipeline.recheck) app.pipeline.recheck().catch(() => {});          // the pipeline's "No backend is connected" is out of date now
+      const moved = now !== was;
       was = now;
+      if (moved && app.say) app.say("backend");           // came, went, or is another one: what depends on it looks again
       draw();
     };
     const readLoad = async () => {         // the load is read only while the card is open

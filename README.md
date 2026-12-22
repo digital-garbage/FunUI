@@ -63,7 +63,7 @@ How does it do it?
 
 - **Own backend:** no complicated node graphs and connections, multiple built-in optimizations and a structure that remains simple while being advanced.
 - **Timeline:** add videos, audio, pictures, effects and text. Crop, split, move and render.
-- **Media bin:** upload media, select and clear aspect ratio sources and references/starting images in one click.
+- **Media bin:** upload media and use a picture as a reference, first frame, last frame or aspect ratio source for one scene or all of them, right from its menu. Tag and search your files. Finished renders have a tab of their own.
 - **Prompt management:** build your shortcuts (keywords that expand into full sentences and act like wildcards), use variables (type $variable_name in the prompt and it's replaced with its value), prepend and append text to each scene's prompt with Prefix and Postfix, and split scenes on timeline automatically with Cut words in your prompt.
 - **Advanced prompt enhancement:** a language model rewrites each prompt, can look at the scene's picture or the last frame of the previous scene, and keeps one running conversation across your scenes, with long ones summarised automatically. Chat with it, leave comments on its rewrites, pass it your ratings, and keep Notes it can edit itself. Every instruction it is given is editable, with macros such as `[[PREVIOUS_MODEL_OUTPUT]]` and `[[LAST_USER_COMMENT]]` that fill in from your conversation. For the Enhancer and the Helper, the recommended models are Ternary-Bonsai (currently by far the best for both) and Gemma 4.
 - **Projects:** switch between different pipelines in one click.

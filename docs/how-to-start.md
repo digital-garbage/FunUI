@@ -36,13 +36,14 @@ Click **Composer** (right end of the timeline header) and write all scenes in on
 - **▶ Generate** (timeline header) makes every scene on the timeline (not left-out scenes or video clips). An earlier render of a scene stays as a take.
 - **Selected** makes only the picked scene. **Takes ×N** makes the same scene several times, differing only by seed.
 - **Sampler** (right end of the same header) holds steps, sampler, scheduler, seed and the common switches. While a run goes, the step count shows to its left.
+- To give a scene a picture, right-click it in the media bin and open **Use as**.
 - No picture needed: on H3, a scene with no source image is generated from text alone.
 
 Watch the Log window if nothing happens: a feature that fails says why there.
 
 ## 7. Cut, render, export
 
-Trim and split clips on the timeline. The **＋ Add** menu in the timeline toolbar adds a scene, a video clip or audio track from the bin, an effect or transition, or a text or picture overlay. **Render** (timeline header) joins the timeline into one file, and the ▾ beside it saves only the sound; **⤓ Export** (toolbar) downloads the picked clip (picture only: a clip whose sound was separated is silent there, Render mixes it).
+Trim and split clips on the timeline. The **＋ Add** menu in the timeline toolbar adds a scene, a video clip or audio track from the bin, an effect or transition, or a text or picture overlay. **Render** (timeline header) joins the timeline into one file, and the ▾ on it saves only the sound. Both stay in the media bin under **Exports**; **⤓ Export** (toolbar) downloads the picked clip (picture only: a clip whose sound was separated is silent there, Render mixes it).
 
 ## 8. Features marked experimental
 

@@ -11,10 +11,47 @@ const clone = (x) => JSON.parse(JSON.stringify(x));
 const newId = () => "c" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 const index = (p, id) => (p.scenes || []).findIndex((s) => s.id === id);
 
+/** What "all scenes" means for each picture a scene has one of: the project field that keeps it for the scenes still to come. */
+export const FOR_ALL = { source_image: "fixed_source_image", first_frame: "fixed_first_frame", last_frame: "fixed_last_frame" };
+
+/** The pictures and references every new scene starts with. */
+export function startsWith(p) {
+  const out = {};
+  for (const [key, fixed] of Object.entries(FOR_ALL)) if (p[fixed]) out[key] = p[fixed];
+  if ((p.every_references || []).length) out.references = [...p.every_references];
+  return out;
+}
+
+/** Give every scene, and each one added later, this picture as its `key`; when they have it already, take it off again. -> { on, n } scenes changed. */
+export function useForAll(p, key, id) {
+  const on = p[FOR_ALL[key]] !== id;
+  let n = 0;
+  p[FOR_ALL[key]] = on ? id : null;
+  for (const s of p.scenes || []) {
+    if (on ? s[key] === id : s[key] !== id) continue;
+    s[key] = on ? id : key === "source_image" ? "" : null;
+    n += 1;
+  }
+  return { on, n };
+}
+
+/** The same for a reference. `room(scene)` says whether the scene can take one more, `has(scene)` whether it has it already (a pinned one counts).
+ *  -> { on, n, have, full } */
+export function referenceForAll(p, id, { has, room }) {
+  const every = p.every_references || [], on = !every.includes(id), out = { on, n: 0, have: 0, full: 0 };
+  p.every_references = on ? [...every, id] : every.filter((x) => x !== id);
+  for (const s of p.scenes || []) {
+    if (!on) { if ((s.references || []).includes(id)) { s.references = s.references.filter((x) => x !== id); out.n += 1; } continue; }
+    if (has(s)) out.have += 1;
+    else if (!room(s)) out.full += 1;
+    else { s.references = [...(s.references || []), id]; out.n += 1; }
+  }
+  return out;
+}
+
 /** A fresh, empty scene on the end of the plan. */
 export function addScene(p, sourceType = "carry") {
-  const sc = { id: newId(), text: "", transition_to_next: "", source: { type: sourceType }, excluded: false, frames_mode: "project", fps_mode: "project" };
-  if (p.fixed_source_image) sc.source_image = p.fixed_source_image;       // a pinned aspect ratio source goes to every scene, new ones too
+  const sc = { id: newId(), text: "", transition_to_next: "", source: { type: sourceType }, excluded: false, frames_mode: "project", fps_mode: "project", ...startsWith(p) };
   p.scenes.push(sc);
   return sc;
 }
@@ -24,10 +61,11 @@ export function allReferences(p) {
   return new Set((p.scenes || []).flatMap((s) => s.references || []));
 }
 
-/** Empty every scene's own reference list; the pins stay. -> how many pictures were in use (0: nothing changed). */
+/** Empty every scene's own reference list; the pins stay, and scenes added later start with none. -> how many pictures were in use (0: nothing changed). */
 export function clearReferences(p) {
   const n = allReferences(p).size;
   for (const s of p.scenes || []) if ((s.references || []).length) s.references = [];
+  if ((p.every_references || []).length) p.every_references = [];
   return n;
 }
 
@@ -35,7 +73,8 @@ export function clearReferences(p) {
 export function dropMedia(p, gone) {
   let hit = false;
   const lost = (id) => Boolean(id) && gone(id);
-  if (lost(p.fixed_source_image)) { p.fixed_source_image = null; hit = true; }
+  for (const fixed of Object.values(FOR_ALL)) if (lost(p[fixed])) { p[fixed] = null; hit = true; }
+  if ((p.every_references || []).some(lost)) { p.every_references = p.every_references.filter((id) => !lost(id)); hit = true; }
   const fixed = Object.entries(p.fixed_references || {}), kept = fixed.filter(([id]) => !lost(id));
   if (kept.length < fixed.length) { p.fixed_references = Object.fromEntries(kept); hit = true; }
   for (const s of p.scenes || []) {
