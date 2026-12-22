@@ -810,3 +810,33 @@ def test_pip_check_names_the_conflict_not_a_warning_beside_it():
     code = "import sys; sys.stderr.write('WARNING: leftover folder'); print('a 1 has requirement b==2'); sys.exit(1)"
     assert readiness._run([sys.executable, "-c", code], 20, "stdout") == (1, "a 1 has requirement b==2")
     assert readiness._run([sys.executable, "-c", code])[1] == "WARNING: leftover folder"
+
+def test_the_kept_files_are_counted_and_emptied_only_when_nothing_runs(tmp_path):
+    import threading as th
+    gate = th.Event()
+
+    class Slow(FakeRunner):
+        def __call__(self, job, control):
+            while not gate.is_set():
+                time.sleep(0.01)
+            return super().__call__(job, control)
+
+    server = make(tmp_path)
+    server.runner = server.queue.runner = Slow(server.assets)
+    kept = server.assets.put(b"a result")
+
+    async def body(c):
+        assert await (await c.get("/api/storage")).json() == {"files": 1, "bytes": 8}
+        job = (await (await c.post("/api/jobs", json=manifest())).json())["job"]
+        await until(c, job["id"], "running")
+        r = await c.post("/api/storage/clean")
+        assert r.status == 409 and server.assets.has(kept)
+        assert not server.queue.paused                          # a refusal does not leave the queue shut
+        gate.set()
+        await until(c, job["id"], "done")
+        r = await (await c.post("/api/storage/clean")).json()
+        assert r["removed"] == 2 and r["files"] == 0 and not server.assets.has(kept)
+        assert (await c.post("/api/jobs", json=manifest(9))).status in (200, 201, 202)      # and it works on
+        assert server.assets.has(server.assets.put(b"later"))
+
+    run(server, body)

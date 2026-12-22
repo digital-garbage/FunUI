@@ -131,6 +131,27 @@ class Assets:
             os.replace(part, target)
             return have
 
+    def usage(self) -> dict:
+        """How many files the store holds and the room they take."""
+        files = total = 0
+        for p in self.files.rglob("*"):
+            try:
+                if p.is_file():
+                    files, total = files + 1, total + p.stat().st_size
+            except OSError:
+                pass                                     # went while it was being counted
+        return {"files": files, "bytes": total}
+
+    def clean_store(self) -> dict:
+        """Empty the store. A file a later run needs is sent again. Returns what went and what is left (a file that could not be deleted)."""
+        before = self.usage()
+        with self._lock:
+            for folder in list(self.files.iterdir()):
+                shutil.rmtree(folder, ignore_errors=True)
+            self.files.mkdir(parents=True, exist_ok=True)
+        left = self.usage()
+        return {"removed": before["files"] - left["files"], "freed": before["bytes"] - left["bytes"], **left}
+
     def clean_temp(self) -> int:
         """Empty the temp folder only. Returns how many files went. The store is never touched."""
         import shutil

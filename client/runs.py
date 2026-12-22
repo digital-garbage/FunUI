@@ -33,12 +33,22 @@ class Runs:
         self.session_of, self.on_event = session_of, on_event
         self.lock = threading.Lock()
         self.jobs: Dict[str, dict] = {}            # id -> {"extra": ..., "client": ..., "seen": public job, "outputs": ...}
+        self.sending = 0                           # runs whose pictures are on their way to the backend, not queued there yet
         self.stop = threading.Event()
         threading.Thread(target=self._follow, daemon=True, name="funui-runs").start()
 
     # --- asked by the app -------------------------------------------------------------------
 
     def submit(self, manifest: dict, client_id: str = "", extra: Optional[dict] = None) -> str:
+        with self.lock:
+            self.sending += 1
+        try:
+            return self._submit(manifest, client_id, extra)
+        finally:
+            with self.lock:
+                self.sending -= 1
+
+    def _submit(self, manifest: dict, client_id: str, extra: Optional[dict]) -> str:
         session = self.session_of()
         if session is None:
             raise RuntimeError("No backend is connected.")
@@ -131,9 +141,9 @@ class Runs:
         return job.get("state") == "cancelled"
 
     def working(self) -> bool:
-        """A run is on the backend, or a finished one's result is still on its way back: the backend is busy then, and slow to answer checks."""
+        """A run is on its way to the backend or on it, or a finished one's result is still on its way back: the backend is busy then, and slow to answer checks."""
         with self.lock:
-            return any(j["seen"].get("state") in LIVE or (j["seen"].get("state") == "done" and j["outputs"] is None) for j in self.jobs.values())
+            return self.sending > 0 or any(j["seen"].get("state") in LIVE or (_brings(j["seen"]) and j["outputs"] is None) for j in self.jobs.values())
 
     def queue(self) -> dict:
         """What is still going, oldest first, with what each belongs to."""

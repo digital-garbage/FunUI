@@ -112,6 +112,7 @@ def test_a_run_is_followed_and_its_result_kept_here(tmp_path, monkeypatch):
     r = runs_mod.Runs(tmp_path, lambda: session, events.append)
     try:
         jid = r.submit({"x": 1}, "c1", {"funui_scene_id": "s"})
+        assert r.working()
         assert r.queue()["pending"][0]["client"] == "c1"
         done = r.wait(jid, 5)
     finally:
@@ -122,6 +123,20 @@ def test_a_run_is_followed_and_its_result_kept_here(tmp_path, monkeypatch):
     assert [e["data"]["state"] for e in events][-1] == "done"
     assert "running" in [e["data"]["state"] for e in events]
     assert r.file("../etc/passwd") is None
+
+
+def test_a_run_whose_pictures_are_being_sent_counts_as_work(tmp_path, monkeypatch):
+    seen = []
+    session = FakeSession()
+    r = runs_mod.Runs(tmp_path, lambda: session, lambda e: None)
+    monkeypatch.setattr(r, "_send_media", lambda conn, manifest: seen.append(r.working()) or (_ for _ in ()).throw(ValueError("gone")))
+    try:
+        import pytest
+        with pytest.raises(ValueError):
+            r.submit({"x": 1}, "c1")
+        assert seen == [True] and not r.working()
+    finally:
+        r.close()
 
 
 def test_no_backend_refuses_a_run(tmp_path):
@@ -518,7 +533,7 @@ def test_a_first_and_a_last_frame_reach_the_model_as_its_start_and_end_pictures(
     assert media_roles["source_image"][0]["name"] == "first.png" and media_roles["last_image"][0]["name"] == "last.png"
     last.unlink()
     answer = stations.plan(slots, caps)
-    assert not answer["queueable"] and any("last frame" in r and "no longer on this computer" in r for r in answer["incomplete"])
+    assert not answer["queueable"] and any("Last frame" in r and "no longer on this computer" in r for r in answer["incomplete"])
     plain = stations.slots_for("sd15", CAPS)                         # a model with no start picture has neither slot
     assert not [s for s in plain if s["id"] in ("first_frame", "last_frame")]
 

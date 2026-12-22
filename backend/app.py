@@ -587,6 +587,24 @@ class Server:
         except Exception:
             return {"running": 1, "waiting": 1, "unknown": True}
 
+    async def storage(self, request):
+        """The room the kept results and uploads take."""
+        return web.json_response(await asyncio.to_thread(self.assets.usage))
+
+    async def storage_clean(self, request):
+        """Empty the store. Refused while anything runs or waits: those runs read from it."""
+        if self.restart_scheduled or self.queue.paused:
+            return web.json_response({"error": self.queue.paused or "The backend is restarting."}, status=409)
+        self.queue.paused = "The backend's kept files are being deleted. Generate again in a moment."
+        try:
+            busy = self._busy_now()
+            if busy["running"] or busy["waiting"]:
+                return web.json_response({"error": "The backend is working. Clean when it has finished.", **busy}, status=409)
+            return web.json_response(await asyncio.to_thread(self.assets.clean_store))
+        finally:
+            if not self.restart_scheduled:
+                self.queue.paused = ""
+
     async def restart(self, request):
         """Restart and clean (empty temp) or Restart and keep. Refused while anything runs or waits,
         unless the person chose to drop the queue. Checked before anything is touched and again just before."""
@@ -756,6 +774,8 @@ class Server:
         r.add_get("/api/addons", self.addons_get)
         r.add_post("/api/addons", self.addons_set)
         r.add_post("/api/models/rescan", self.models_rescan)
+        r.add_get("/api/storage", self.storage)
+        r.add_post("/api/storage/clean", self.storage_clean)
         r.add_route("HEAD", "/api/assets/{sha}", self.asset_head)
         r.add_get("/api/assets/{sha}", self.asset_get, allow_head=False)
         r.add_put("/api/assets/{sha}", self.asset_put)

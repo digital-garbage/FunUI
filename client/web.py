@@ -663,6 +663,30 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
             return web.json_response({"detail": str(exc), "busy": busy}, status=409)
         return web.json_response({"restarting": True, "restarted": True})
 
+    @table.get(P + "/api/backend/storage")
+    async def _storage(_req):
+        """The room the results and uploads kept on the backend take."""
+        session = backend.session
+        if session is None:
+            return web.json_response({"detail": NO_BACKEND}, status=409)
+        try:
+            return web.json_response(await off(lambda: session.conn._json("GET", "/api/storage")))
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"detail": str(exc)}, status=getattr(exc, "status", 0) or 502)
+
+    @table.post(P + "/api/backend/storage/clean")
+    async def _storage_clean(_req):
+        """Delete them. Not while a run or a clip tool still needs what is there, a result on its way to this computer included."""
+        session = backend.session
+        if session is None:
+            return web.json_response({"detail": NO_BACKEND}, status=409)
+        if clip_tools.TOOL_JOBS or await off(runs.working):
+            return web.json_response({"detail": "The backend is working, or a result is still on its way here. Clean when it has finished."}, status=409)
+        try:
+            return web.json_response(await off(lambda: session.conn._json("POST", "/api/storage/clean", {})))
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"detail": str(exc)}, status=getattr(exc, "status", 0) or 502)
+
     @table.get(P + "/api/addons")
     async def _addons_get(_req):
         session = backend.session

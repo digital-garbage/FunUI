@@ -20,6 +20,22 @@ export const remote = (app) => function mount() {
     return { input, row: c.settingsRow.default({ label, hint, control: input }) };
   };
 
+  const room = (n) => (n < 2 ** 30 ? `${Math.round(n / 2 ** 20)} MB` : `${(n / 2 ** 30).toFixed(1)} GB`);
+  /** What the backend keeps of results and uploads, with the button that empties it. A backend that cannot say shows no row. */
+  function kept() {
+    const clean = c.button.sm({ label: "Clean", disabled: true, onClick: async () => {
+      if (!await c.modal.dialogue({ title: "Clean the backend's files?", message: "Deletes every result and every picture and clip kept on the backend. What FunUI has on this computer stays: a picture or clip a later run needs is sent again.", tone: "danger", confirmLabel: "Clean" }).result) return;
+      clean.setDisabled(true);
+      try { const r = await api.cleanBackendStorage(); show(r); c.toast.good({ text: `Freed ${room(r.freed)} on the backend.` }); }
+      catch (err) { clean.setDisabled(false); c.toast.warn({ text: `Not cleaned: ${err.message}` }); }
+    } });
+    const total = c.text.sm({ text: "Counting…" });
+    const row = c.settingsRow.default({ label: "Files on the backend", hint: "The results made there, and the pictures and clips sent to it. They stay until you clean them.", control: c.toolbar.default({ items: [total], trailing: [clean] }) });
+    const show = (r) => { total.setText(r.files ? room(r.bytes) : "Empty"); clean.setDisabled(!r.files); };
+    Promise.resolve().then(() => api.backendStorage()).then(show, () => { row.node.hidden = true; });
+    return row;
+  }
+
   function draw(s, message = "") {
     const head = s.phase === "connected"
       ? c.hint.default({ text: `Connected to ${WHERE[s.how] || "a backend"}${s.where ? ` (${s.where})` : ""}.` })
@@ -30,6 +46,7 @@ export const remote = (app) => function mount() {
       body.set([head, ...tried, ...(message ? [c.hint.default({ text: message })] : []),
         c.inset.group({ rows: [
           ...(app.installs?.openBackendSetup ? [c.inset.link({ label: "Check backend…", onClick: () => app.installs.openBackendSetup() })] : []),
+          kept(),
           c.inset.link({ label: "Disconnect", chevron: false, onClick: async () => { try { const s = await api.backendDisconnect(); forgetSystem(); draw(s); } catch (err) { c.toast.warn({ text: `Could not disconnect: ${err.message}` }); } } }),
         ] })]);
       watch(s);

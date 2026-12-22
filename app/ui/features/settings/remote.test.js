@@ -141,7 +141,7 @@ test("a connected backend hides the address, key and link rows and the Connect b
   await later();
   assert.ok(page.node.textContent.includes("Connected to a remote backend"));
   assert.equal(page.node.querySelectorAll("input").length, 0);
-  assert.deepEqual(buttons(page).map((b) => b.textContent.trim()), ["Disconnect"]);
+  assert.deepEqual(buttons(page).filter((b) => !b.closest("[hidden]")).map((b) => b.textContent.trim()), ["Disconnect"]);
 });
 
 test("after Disconnect the form is back with what was typed before", async () => {
@@ -174,4 +174,27 @@ test("a remembered remote can be forgotten, so nothing keeps calling a dead serv
   await later();
   assert.ok(!buttons(page).some((b) => b.textContent.includes("Forget")));
   assert.ok(page.node.textContent.includes("Forgotten"));
+});
+
+test("the backend's files show their size, and Clean empties them once confirmed", async () => {
+  let cleaned = 0;
+  const page = mount({ backend: async () => ({ phase: "connected", how: "remote" }), backendStorage: async () => ({ files: 3, bytes: 5 * 2 ** 30 }),
+    cleanBackendStorage: async () => { cleaned += 1; return { removed: 3, freed: 5 * 2 ** 30, files: 0, bytes: 0 }; } });
+  await later();
+  assert.match(page.node.textContent, /5\.0 GB/);
+  click(page, "Clean");
+  await later();
+  assert.equal(cleaned, 0, "asked first");
+  [...document.querySelectorAll(".cx-modal button")].find((b) => b.textContent.trim() === "Clean").click();
+  await later();
+  assert.equal(cleaned, 1);
+  assert.match(page.node.textContent, /Empty/);
+  assert.equal(buttons(page).find((b) => b.textContent.trim() === "Clean").disabled, true);
+});
+
+test("a backend that cannot say how much it keeps shows no such row", async () => {
+  const page = mount({ backend: async () => ({ phase: "connected", how: "remote" }), backendStorage: async () => { throw new Error("Not Found"); } });
+  await later();
+  const clean = buttons(page).find((b) => b.textContent.trim() === "Clean");
+  assert.ok(clean.closest("[hidden]"));
 });
