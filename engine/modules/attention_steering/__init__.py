@@ -24,7 +24,7 @@ def logit_limit(prompt, temporal):
 
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Attention steering",
-                "hint": "Uses up to 2,000 ratings per model to adapt block strengths, text conditioning and focus to similar scenes. "
+                "hint": "Changes the direction a video takes to match your preferences, learned from the videos you rated. Uses up to 2,000 ratings per model and gives more weight to similar scenes. "
                         "Variability feedback adjusts how widely it explores. Experimental."},
 }
 

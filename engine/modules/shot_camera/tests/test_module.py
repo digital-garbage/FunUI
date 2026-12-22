@@ -73,7 +73,7 @@ def test_editor_switch_reaches_prepare_and_normal_log(monkeypatch, caplog):
             "families": {"h3": model_families()["h3"][0].to_public()},
             "models": [{"name": n, "kind": k, "sha256": c * 64} for n, k, c in
                        (("dit", "denoiser", "b"), ("te", "text_encoder", "c"), ("vv", "vae", "d"))]}
-    card = next(m for m in stations.ui_manifest(caps)["modules"] if m["title"] == "Shot camera")
+    card = next(m for m in stations.ui_manifest(caps)["modules"] if m["title"] == "Movement infusion")
     slots, _ = stations.apply_inputs(stations.slots_for("h3", caps), {"prompt": {"text": PROMPT}})
     settings = next(s for s in slots if s.get("hidden"))["inputs"]
     tree = {card["id"]: {"enabled": True, "shot_cuts": True}, "shot_camera": {"enabled": False}}
@@ -88,7 +88,7 @@ def test_editor_switch_reaches_prepare_and_normal_log(monkeypatch, caplog):
     assert "00:" in values["prompt"]
     assert "Camera applied," in caplog.text
     runs._log_notes(job.notes)
-    assert len(logged) == 1 and logged[0][0] == "FunUI Shot camera"
+    assert len(logged) == 1 and logged[0][0] == "FunUI Movement infusion"
     assert logged[0][1].startswith("Camera applied,")
     for off in ({"camera": True}, {"modules": [card["id"]]}):
         settings["settings"] = json.dumps({**tree, "_off": off})

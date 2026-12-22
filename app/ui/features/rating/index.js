@@ -90,7 +90,7 @@ export default {
         }
       } catch (err) {
         if (app.pipeline.activeModules?.().some((m) => m.id === "conditioning_shot_camera")) {
-          c.toast.warn({ text: "Shot camera could not update this rating. " + err.message });
+          c.toast.warn({ text: "Movement infusion could not update this rating. " + err.message });
         }
       }
     };

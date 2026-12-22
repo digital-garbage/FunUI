@@ -41,7 +41,7 @@ HIDDEN_MODIFIERS = frozenset({
     "q_steer", "reins", "prompt_alternatives", "prompt_nudge",
     "negative_erase", "shadow_negative", "score_slider",
     "token_merge", "momentum", "velocity_bias", "stas", "dynashift", "run_meter", "alg", "prompt_markup",
-    "turbo_sampler", "noise_merge", "sharpen",
+    "turbo_sampler", "noise_merge", "sharpen", "output_guidance", "explore_first_step",
 })
 
 

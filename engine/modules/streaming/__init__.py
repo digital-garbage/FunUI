@@ -28,7 +28,7 @@ _MIX = {"enabled": True, "mode": "mix"}
 _NOT_SPARK = {"enabled": True, "mode": ["plain", "mix"]}
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Streaming",
-                "hint": "Makes the clip chunk by chunk and shows the video while it grows. The length is made in chunks (17 frames by default)."},
+                "hint": "Generates the video in order, one chunk after another, each continuing the last. The video so far plays in the app while the rest is still being made. A chunk is 17 frames by default."},
     "mode": {"type": "enum", "default": "plain", "ui": "segmented", "label": "Mode", "options": [
         {"value": "plain", "label": "Plain"}, {"value": "spark", "label": "SparkStreamer"}, {"value": "mix", "label": "Mix Forcing"}],
              "hint": "Plain: the model as it is, the finished chunks laid in front of the new one. SparkStreamer: Alibaba's adapter file, "

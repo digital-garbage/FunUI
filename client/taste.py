@@ -737,8 +737,8 @@ class Handle:
 KIND_INFO = {
     "attention_steering": ("Attention steering", "Prompt and previous-frame focus tried on rated clips"),
     "attention_bandit": ("Attention explorer", "Which attention changes per depth group were liked or disliked"),
-    "output_guidance": ("Taste guidance", "What the finished clips of liked and disliked runs looked like"),
-    "trajectory_guidance": ("Early taste guidance", "What each quarter of liked and disliked runs looked like"),
+    "output_guidance": ("Taste guidance, finish only", "What the finished clips of liked and disliked runs looked like"),
+    "trajectory_guidance": ("Taste guidance", "What each quarter of liked and disliked runs looked like"),
     "late_branch": ("Late-branch guidance", "How strong a push was tried, and whether it was liked"),
     "decisiveness": ("Decisiveness", "How committed a run was, and whether it was liked"),
     "stas": ("Massive-activation steering", "How strong a boost was tried, and whether it was liked"),

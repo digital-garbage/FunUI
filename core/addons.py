@@ -60,7 +60,7 @@ ADDONS = (
      "hint": "AI upscaling and frame interpolation for finished images and videos. Installs NVIDIA's nvidia-vfx package under its licence.",
      "requires": ("nvidia-vfx>=0.2",), "modules": ("nvvfx",), "floors": {"nvidia-vfx": "0.2"}, "offered": _nvidia_gpu},
     {"id": "camera", "title": "Automatic camera and focus",
-     "hint": "Lets Shot camera aim camera moves, cuts, transitions and focus at the right things in your prompts, using spaCy.",
+     "hint": "Lets Movement infusion aim camera moves, cuts, transitions and focus at the right things in your prompts, using spaCy.",
      "requires": ("spacy>=3.8,<3.9", PRESHED_PIN, _SPACY_MODEL), "modules": ("spacy", "en_core_web_sm"), "offered": lambda: True},
     {"id": "codec_pruning", "title": "Codec pruning",
      "hint": "Lets references reach the model with their static and flat tokens left out. Installs CodecOPSD's codec reader (research licence) and its x264 build.",

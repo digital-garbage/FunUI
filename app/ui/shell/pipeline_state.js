@@ -415,11 +415,11 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   // choices are kept underneath, so switching it back restores exactly what was on.
   const allOff = (from) => Boolean((currentValues(from)._off || {}).all);
   const setAllOff = (on) => setModuleValue("_off", "all", Boolean(on));
-  // "Disable automatic camera prompt enhancement": Shot camera's rewrites only; every other enhancement stays as set.
+  // "Disable Movement infusion": its own prompt rewrites only; every other enhancement stays as set.
   const cameraOff = (from) => disabledModules(currentValues(from)).has(cameraId);
   const setCameraOff = (on) => {
     // Older projects can carry both the wheel override and a module switch.
-    // Save them together so neither can silently keep Shot camera disabled.
+    // Save them together so neither can silently keep Movement infusion disabled.
     const { modules } = currentValues()._off || {};
     const patch = { camera: Boolean(on) };
     if (Array.isArray(modules)) patch.modules = modules.filter((id) => id !== cameraId && id !== "shot_camera");

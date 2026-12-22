@@ -34,7 +34,7 @@ export default {
     const offerShot = () => {
       if (shot || !app.pipeline.modulesById()["conditioning_shot_camera"]) return;
       shot = true;
-      add("shotmemory", "Shot camera memory", "What the camera has learned from your prompts and ratings.", "film", "neutral", shotMemory(app), "Learning", "shot camera views moves words forget");
+      add("shotmemory", "Movement infusion memory", "What Movement infusion has learned from your prompts and ratings.", "film", "neutral", shotMemory(app), "Learning", "shot camera views moves words forget");
     };
     app.pipeline.ensureLoaded().then(offerShot);
     app.pipeline.subscribe(offerShot);

@@ -1146,16 +1146,34 @@ def test_h3_unavailable_controls_follow_real_compiler_requirements_even_offline(
     for caps in ({}, {"families": families}):
         cards = {m["id"]: m for m in stations.ui_manifest(caps)["modules"]}
         hidden = {i for i, m in cards.items() if "h3" in m.get("unavailable_for", [])}
-        assert hidden == {"block_repeat"}
-        assert {"sharpness", "echoshift"} <= cards.keys()
-        assert "sd15" not in cards["block_repeat"]["unavailable_for"]
+        assert hidden == set(), "every part the editor offers can run on H3"
+        assert {"sharpness", "echoshift", "block_repeat"} <= cards.keys()
         assert cards.keys().isdisjoint(stations.HIDDEN_MODIFIERS)
+
+
+def test_a_part_the_model_cannot_run_is_marked_for_h3(monkeypatch):
+    monkeypatch.setattr(stations, "_usable", lambda decl, model: decl.id != "block_repeat")
+    cards = {m["id"]: m for m in stations.ui_manifest({})["modules"]}
+    assert [i for i, m in cards.items() if m.get("unavailable_for")] == ["block_repeat"]
+
+
+def test_block_repeat_reaches_the_plan_on_h3():
+    caps = dict(CAPS, families=catalog.family_decls(), models=[
+        {"name": n, "kind": k, "sha256": c * 64} for n, k, c in
+        (("dit", "denoiser", "b"), ("te", "text_encoder", "c"), ("vv", "vae", "d"), ("av", "audio_vae", "e"))])
+    slots, _ = stations.apply_inputs(stations.slots_for("h3", caps), {"prompt": {"text": "x"}})
+    held = next(s for s in slots if s.get("hidden"))["inputs"]
+    held["settings"] = json.dumps({"block_repeat": {"enabled": True, "blocks": "31-40"}})
+    answer = stations.plan(slots, caps)
+    assert answer["queueable"], answer["incomplete"]
+    assert any(s["module"] == "block_repeat" for s in answer["prompt"]["plan"])
+    assert answer["prompt"]["settings"]["block_repeat"]["blocks"] == "31-40"
 
 
 def test_only_unproven_modifiers_are_hidden():
     for shown in ():
         assert shown not in stations.HIDDEN_MODIFIERS
-    for hidden in ("prompt_markup", "alg", "attention_temperature", "token_merge", "momentum", "velocity_bias", "stas", "dynashift", "run_meter", "attention_bandit", "turbo_sampler", "noise_merge", "sharpen"):
+    for hidden in ("prompt_markup", "alg", "attention_temperature", "token_merge", "momentum", "velocity_bias", "stas", "dynashift", "run_meter", "attention_bandit", "turbo_sampler", "noise_merge", "sharpen", "output_guidance", "explore_first_step"):
         assert hidden in stations.HIDDEN_MODIFIERS
 
 

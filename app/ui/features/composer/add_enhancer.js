@@ -11,7 +11,7 @@ export function withEnhancer(slots) {
   if (target.length !== 1) return { why: target.length ? "More than one slot takes the prompt, so there is no single place for the enhancer." : "This pipeline has no prompt slot to put an enhancer in front of." };
   const t = target[0], clip = (t.inputs || {}).clip;
   if (!isLink(clip)) return { why: `The prompt slot (${t.id}) has no text encoder wired, so the enhancer could not be given one.` };
-  const hub = all.find((s) => s.node === "FunUIModifierSettings");          // where prompt steps such as Shot camera are switched on
+  const hub = all.find((s) => s.node === "FunUIModifierSettings");          // where prompt steps such as Movement infusion are switched on
   let id = "enhance";
   for (let n = 2; all.some((s) => s.id === id); n++) id = `enhance_${n}`;
   const role = t.roles.find((r) => r.at === "generation.prompt" && r.input === "text");

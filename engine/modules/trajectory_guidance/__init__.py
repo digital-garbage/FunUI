@@ -1,4 +1,4 @@
-"""Early taste guidance: the same nudge as Taste guidance, reaching the FIRST half too.
+"""Taste guidance: every step's predicted picture is nudged toward what was rated up, through the whole run.
 
 Ported from v5. Motion and layout are settled in the first half of the steps, which the late-half gate the other
 learning features share never reaches. This keeps one judge per quarter of the schedule, each trained on what the
@@ -9,7 +9,7 @@ was significant. A quarter with too few ratings just does not act; the run says 
 
 CONTRACT = 2
 ID = "trajectory_guidance"
-TITLE = "Early taste guidance"
+TITLE = "Taste guidance"
 SIDE = "both"
 STATION = "sample"
 MOUNT = "generation.sampling"
@@ -21,8 +21,8 @@ HOOKS = ["model_call"]
 SWITCH = "enabled"
 
 SETTINGS = {
-    "enabled": {"type": "bool", "default": False, "label": "Early taste guidance",
-                "hint": "Acts from the first step on, when motion and layout are decided, and through the rest of the run. Nudges each clip toward what you rated up, after 10+ rated clips (some liked, some disliked). Taste guidance acts only in the second half."},
+    "enabled": {"type": "bool", "default": False, "label": "Taste guidance",
+                "hint": "Acts through the whole run: motion and layout in the first steps, look and finish in the last ones. Nudges each clip toward what you rated up, after 10+ rated clips (some liked, some disliked)."},
     "strength": {"type": "float", "default": 0.02, "min": 0.0, "max": 0.2, "step": 0.005, "label": "Strength", "ui": "slider",
-                 "hint": "0 = only learn. Bites harder than Taste guidance at the same number; start at 0.02.", "when": {"enabled": True}},
+                 "hint": "0 = only learn. 0.02 is a gentle start.", "when": {"enabled": True}},
 }

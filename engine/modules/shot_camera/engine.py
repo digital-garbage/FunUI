@@ -125,7 +125,7 @@ def _fallback_reason():
 
 def _say(what, error, effect):
     """One log line, once, when something falls back."""
-    _once(what, f"shot camera, {what}: {type(error).__name__}: {error} -- {effect}")
+    _once(what, f"Movement infusion, {what}: {type(error).__name__}: {error} -- {effect}")
 
 
 def _spacy():

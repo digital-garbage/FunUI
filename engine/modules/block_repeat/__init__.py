@@ -16,13 +16,13 @@ MOUNT = "generation.sampling"
 CATEGORY = "sampling"
 FAMILY = "Block"
 STATUS = "experimental"
-REQUIRES = ["block_rows"]
+REQUIRES = ["video_stream"]
 HOOKS = ["block"]
 SWITCH = "enabled"
 
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Block repeat",
-                "hint": "Re-rolls part of the model's thinking for a different take on the same prompt."},
+                "hint": "Runs the blocks you pick below more than once inside each step. The same prompt and seed then give a different take. Each extra pass makes a step a little slower."},
     "blocks": {"type": "text", "model_blocks": True, "default": "31-40", "label": "Blocks",
                "hint": "e.g. 31-40, or 20,35. Somewhere in 20-41 works best.", "when": {"enabled": True}},
     "times": {"type": "int", "default": 1, "min": 1, "max": 4, "label": "Extra passes",

@@ -1,4 +1,4 @@
-"""Shot camera on the backend: rewrites the [Shot N] blocks of the prompt before it is encoded."""
+"""Movement infusion on the backend: rewrites the [Shot N] blocks of the prompt before it is encoded."""
 
 import logging
 
@@ -112,7 +112,7 @@ def prepare(run) -> None:
             try:
                 memory.record_run(job, chose)
             except Exception as exc:                             # noqa: BLE001 -- only the learning is lost
-                log.warning("shot camera could not remember this run: %s", exc)
+                log.warning("Movement infusion could not remember this run: %s", exc)
     if journal:
         import json
         import torch

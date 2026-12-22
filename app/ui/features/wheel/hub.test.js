@@ -74,10 +74,10 @@ test("the wheel offers Clear references and the guidance switch, both opt-in, an
     assert.equal(guidance, true);
     assert.equal(find("guidance-off").label, "Enable guidance enhancements");
     assert.equal(find("camera-off").optIn, true);
-    assert.equal(find("camera-off").label, "Disable camera move enhancements");
+    assert.equal(find("camera-off").label, "Disable Movement infusion");
     await find("camera-off").run();
     assert.equal(camera, true);
-    assert.equal(find("camera-off").label, "Enable camera move enhancements");
+    assert.equal(find("camera-off").label, "Enable Movement infusion");
     assert.ok(!find("clear-refs").when(), "nothing to clear without references");
     project.project.scenes.push({ id: "other", references: ["m9"] });
     assert.ok(find("clear-refs").when(), "a reference in any scene counts, not only the selected one");

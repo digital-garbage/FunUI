@@ -1,4 +1,4 @@
-"""Shot camera's screens (`/api/m/conditioning_shot_camera/...`), answered on this computer from the memory kept here."""
+"""Movement infusion's screens (`/api/m/conditioning_shot_camera/...`), answered on this computer from the memory kept here."""
 
 import asyncio
 

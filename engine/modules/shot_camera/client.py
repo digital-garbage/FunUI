@@ -1,4 +1,4 @@
-"""Shot camera on this computer: the shortcut texts the run was built from, and the camera's memory, which belongs here
+"""Movement infusion on this computer: the shortcut texts the run was built from, and the camera's memory, which belongs here
 (a backend, a rental especially, is not the place a person's habits are kept): it travels with each run and what the run
 learned comes back."""
 

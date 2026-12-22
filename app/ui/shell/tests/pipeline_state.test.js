@@ -1005,7 +1005,7 @@ test("H3 hides unsupported controls without erasing a project's saved Detail set
   assert.equal(ps.currentValues().sharpen.enabled, true);
 });
 
-test("Shot camera settings and wheel share the project override and clear old disables together", async () => {
+test("Movement infusion settings and wheel share the project override and clear old disables together", async () => {
   const posts = [], ps = load(posts), id = "conditioning_shot_camera";
   lastApi.modules = async () => ({ modules: [{ id, settings: { enabled: { default: true } } }] });
   await ps.ensureLoaded();

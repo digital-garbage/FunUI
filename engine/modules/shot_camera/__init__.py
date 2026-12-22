@@ -1,4 +1,4 @@
-"""Shot camera: cut times, views and camera moves for the [Shot N] blocks of an H3 prompt, chosen by rules.
+"""Movement infusion: cut times, views and camera moves for the [Shot N] blocks of an H3 prompt, chosen by rules.
 
 Ported from v5. MiniMax H3 reads shots written into the prompt ("[Shot 2] At 00:03.000, the camera cuts to... The camera
 pushes in toward the lamp."). This writes them for you, with no language model: a small spaCy tagger finds what each shot
@@ -8,7 +8,7 @@ same shots; "Variation" re-rolls. `[Shot N]` is H3's own shot, never a timeline 
 
 CONTRACT = 2
 ID = "shot_camera"
-TITLE = "Shot camera"
+TITLE = "Movement infusion"
 SIDE = "both"
 STATION = "prepare"
 MOUNT = "generation.prompt"
@@ -19,8 +19,8 @@ REQUIRES = ["shot_prompts"]
 SWITCH = "enabled"
 
 SETTINGS = {
-    "enabled": {"type": "bool", "default": False, "label": "Shot camera",
-                "hint": "Treats plain prompts as one shot. Use [Shot N] for multiple shots. Enable the camera options you want below."},
+    "enabled": {"type": "bool", "default": False, "label": "Movement infusion",
+                "hint": "Writes camera moves, cut times, views and focus into your prompt before the run, so the camera moves without you describing it. Turn on the parts you want below. A plain prompt is one shot; write [Shot 1], [Shot 2] for several."},
     "camera_moves": {"type": "bool", "default": False, "label": "Camera moves",
                      "hint": "Adds a camera move, aimed at the most specific thing in the shot, to every [Shot N] that has none."},
     "camera_moves_chance": {"type": "float", "default": 0.7, "min": 0.05, "max": 1.0, "step": 0.05, "label": "Chance a shot gets a move",

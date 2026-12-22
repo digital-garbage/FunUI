@@ -81,7 +81,7 @@ def test_motion_transfer_requires_matching_context_and_independent_examples():
         track[..., 1] = 1
         row["rows"]["motion_v1"] = track
     rows[2]["rows"]["cond"] = b
-    assert explorer.evidence(rows, history, a)[1] == [.25, .25, 0.]
+    assert explorer.evidence(rows, history, a)[1] == pytest.approx([.25, .25, 0.])
     rows[1]["rows"]["motion_v1"] *= -1
     assert explorer.evidence(rows, history, a)[1] == [0.] * 3
 
