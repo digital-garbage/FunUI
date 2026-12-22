@@ -60,7 +60,7 @@ def test_ideas_are_added_after_an_untouched_prompt(reader):
     run = run_for(reader, "a boxer sits in the corner")
     chosen = associations.add(run)
     out, x = run.values["steered_prompt"], run.values["prompt"]
-    assert 1 <= len(chosen) <= 4 and out.shape[1] > x.shape[1]
+    assert 1 <= len(chosen) <= idea_votes.ROOM and out.shape[1] > x.shape[1]
     assert torch.equal(out[:, :x.shape[1]], x) and out.dtype == x.dtype
     assert run.values["steered_tags"].tolist() == [1] * out.shape[1]
     kept = run.captures["ideas_v2"]
@@ -154,6 +154,20 @@ def test_a_prompt_about_children_gets_only_its_own_pieces(reader):
         seen |= set(associations.add(run_for(reader, "A child builds a sandcastle.", seed=seed, learned={"ideas": {"own": own}})))
     assert seen == {phrases.key("builds a sandcastle")}
     associations.memory(*reader)._forget()
+
+
+def test_strong_and_liked_ideas_bring_more_of_them(reader):
+    held = associations.memory(*reader)
+    weak = {k: torch.zeros(len(m)) for k, m in held.members.items()}
+    strong = {k: torch.zeros(len(m)) for k, m in held.members.items()}
+    for x in strong.values():
+        x[:12] = 3.
+    liked = {held.keys[i]: (9., 9.) for m in held.members.values() for i in m[:12]}
+    def count(links, votes={}):
+        return [len(associations.draw(links, held, "", votes, s, ALL, rated=99)) for s in range(200)]
+    a, b, c = count(weak), count(strong), count(weak, liked)
+    assert max(a) <= 5 and max(b) > 5 and max(c) > 5 and max(b + c) <= idea_votes.ROOM
+    assert np.mean(b) > 1.5 * np.mean(a) and np.mean(c) > 1.5 * np.mean(a)
 
 
 def test_what_a_clip_just_had_comes_back_later(reader):

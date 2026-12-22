@@ -19,6 +19,7 @@ DEPTHS = (.6, .8, 1.)            # how deep in the reader the states are compare
 TEMPERATURE = .4                 # 0 would take the strongest link every time
 WORDS = 4                        # a phrase is compared with this many of the prompt's nearest words, so one odd word does not decide
 SLOTS = (("scene", 2), ("action", 1), ("camera", 1))
+MORE = .7                        # each idea beyond those is this much less likely than the one before; only strong links and likes get that far
 ENOUGH = 1.5                     # links this strong are added about every second time; the first thing is always added
 RARELY, MOSTLY = .5, .95         # how often at least and at most
 STRONG = 3.                      # links flatten out here, so the middle ones get a chance beside the few a prompt lights up most
@@ -208,17 +209,23 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0):
         wish = REACH * wishes(held.unit[kind], keys, votes)
         rest = REST * torch.tensor([sum(.5 ** age for age, had in enumerate(resting) if k in had) for k in keys])
         rest = rest.masked_fill(wish < 0, 0)                                  # a dislike already makes it rarer
-        for slot in (s for s in slots if s[0] == kind):
-            settled = float(wish.masked_fill(out_of_reach, -1).max()) >= SETTLED * REACH
-            probe = slot == probed or rng.random() < CURIOUS * SETTLES / (SETTLES + rated) and not settled
-            score = ((FAR * link + wish.clamp_max(0) if probe else link + wish) - rest).masked_fill(out_of_reach, -1e4)
+        turn = 0
+        while len(out) < idea_votes.ROOM:
+            slot, further = (kind, turn), turn - dict(SLOTS)[kind] + 1        # further: how many ideas beyond the usual ones
+            turn += 1
             there = [j for j in range(len(m)) if not out_of_reach[j]]
             if not there:
-                continue
+                break
+            settled = float(wish[there].max()) >= SETTLED * REACH
+            probe = slot == probed or further < 1 and rng.random() < CURIOUS * SETTLES / (SETTLES + rated) and not settled
+            score = (FAR * link + wish.clamp_max(0) if probe else link + wish) - rest
             # Whether to add anything comes first. Otherwise many weak candidates together would outweigh adding nothing.
             best = float(score[there].topk(min(3, len(there))).values.mean())
-            often = min(MOSTLY, max(RARELY, 1 / (1 + math.exp(-2 * best - ENOUGH))))
-            if slot != probed and rng.random() >= often:
+            often = 1 / (1 + math.exp(-2 * (best - ENOUGH)))
+            if further > 0:
+                if rng.random() >= often * MORE ** further:
+                    break
+            elif slot != probed and rng.random() >= min(MOSTLY, max(RARELY, often)):
                 continue
             share = torch.softmax(score[there].double() / TEMPERATURE, 0)
             first = int(share.argmax())
