@@ -284,3 +284,20 @@ def test_every_saved_video_says_what_its_colours_mean():
     for codec in server.CODECS:
         for gpu in (True, False):
             assert " ".join(COLOURS) in " ".join(server.video_codec_args(codec, gpu, "high")), (codec, gpu)
+
+
+def test_a_stuck_encoder_is_ended_and_the_next_one_saves_the_video(monkeypatch, tmp_path):
+    real = server.ffmpeg_path()
+    fake = tmp_path / "ffmpeg"
+    fake.write_text(f'#!/bin/sh\ncase "$*" in *nvenc*) exec sleep 60;; esac\nexec {real} "$@"\n')
+    fake.chmod(0o755)
+    monkeypatch.setattr(server, "ffmpeg_path", lambda: str(fake))
+    monkeypatch.setattr(server, "encode_limit", lambda n, w, h: 2)
+    monkeypatch.setattr(server, "_GPU_ENCODER_REFUSED", set())
+    said = []
+    data = server.mp4_bytes(torch.rand(40, 64, 96, 3), server.wav_bytes(torch.zeros(1, 32000), 32000), 24, "j", {"encoder": "gpu"}, said.append)
+    assert data[4:8] == b"ftyp" and "stopped making progress" in said[0]
+
+    from engine.models.h3 import live
+    done = live._run([str(fake), "nvenc"], 1, stderr=-1)
+    assert done.returncode != 0 and b"stopped" in done.stderr

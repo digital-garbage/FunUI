@@ -21,6 +21,14 @@ def _gently():
         pass
 
 
+def _run(cmd, limit, **options):
+    """ffmpeg, ended after `limit` seconds: a stuck encoder counts as one that failed, so the run never waits on it for ever."""
+    try:
+        return subprocess.run(cmd, timeout=limit, **options)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(cmd, -9, stderr=b"it stopped making progress and was ended")
+
+
 class LiveVideo:
     def __init__(self, fps, job="", video_args=None):
         from . import server
@@ -91,11 +99,10 @@ class LiveVideo:
             data = pictures.contiguous().numpy().tobytes()
             while True:
                 args = self.video_args                          # read now: a refusal by the card, seen by an earlier segment, has moved it to the CPU
-                done = subprocess.run(build(args), input=data, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, preexec_fn=_gently)
+                done = _run(build(args), server.encode_limit(n, w, h), input=data, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, preexec_fn=_gently)
                 if done.returncode == 0 and target.is_file():
                     return
                 if self.fallback is not None and args is self.video_args:        # the card's encoder refused: this and every later segment go to the CPU
-                    from . import server
                     server._GPU_ENCODER_REFUSED.add(self.codec)
                     self.video_args, self.fallback = self.fallback, None
                     if self.say:
@@ -125,7 +132,7 @@ class LiveVideo:
         out = root / f"part{self.sent}.{fmt}"
         cmd = [server.ffmpeg_path(), "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy",
                "-f", fmt, str(out)]
-        done = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=root, preexec_fn=_gently)
+        done = _run(cmd, 600, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=root, preexec_fn=_gently)
         if done.returncode != 0 or not out.is_file():
             raise ValueError("ffmpeg could not join a part of the growing video: " + done.stderr.decode(errors="replace")[-400:])
         self.sent = upto
@@ -174,7 +181,7 @@ class LiveVideo:
             sound.write_bytes(wav)
             cmd += ["-i", str(sound), "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "192k", "-t", f"{self.frames / self.fps:.4f}"]
         cmd += ["-c:v", "copy", "-metadata", f"comment=funui_job={self.job}", "-movflags", "+faststart", str(out)]
-        done = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=root, preexec_fn=_gently)
+        done = _run(cmd, 600, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=root, preexec_fn=_gently)
         if done.returncode != 0 or not out.is_file():
             raise ValueError("ffmpeg could not join the growing video: " + done.stderr.decode(errors="replace")[-400:])
         return out.read_bytes()

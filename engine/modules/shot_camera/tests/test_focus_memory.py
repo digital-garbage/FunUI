@@ -217,3 +217,32 @@ def test_detailed_verdict_separates_views_and_movement_and_undo(store):
     assert fm.view_stats()["wide"] == (0, 0)
     assert fm.effective_chance(.5) == .5
     assert fm.arm_stats()["style:travel"] == (0, 0)
+
+
+def test_a_damaged_memory_is_kept_as_a_copy_before_anything_is_learned(monkeypatch, tmp_path):
+    path = tmp_path / "mine.json"
+    monkeypatch.setenv("SHOT_CAMERA_MEMORY", str(path))
+    fm.observe("a", ["chin"])
+    cut = path.read_bytes()[:-3]
+    path.write_bytes(cut)
+    fm.prior(), fm.observe("b", ["lamp"])
+    assert (tmp_path / "mine.json.bad").read_bytes() == cut and fm.observe("b", ["lamp"]) == 1
+    path.write_bytes(b"[1")
+    fm.observe("c", ["door"])
+    assert (tmp_path / "mine.json.bad2").read_bytes() == b"[1" and (tmp_path / "mine.json.bad").read_bytes() == cut
+
+
+def test_a_memory_that_cannot_be_opened_right_now_is_not_written_over(monkeypatch, tmp_path):
+    path = tmp_path / "mine.json"
+    monkeypatch.setenv("SHOT_CAMERA_MEMORY", str(path))
+    fm.observe("a", ["chin"])
+    before, real = path.read_bytes(), open
+
+    def locked(name, mode="r", *a, **k):
+        if str(name) == str(path):
+            raise PermissionError("in use")
+        return real(name, mode, *a, **k)
+    monkeypatch.setattr("builtins.open", locked)
+    fm.observe("b", ["lamp"])
+    monkeypatch.undo()
+    assert path.read_bytes() == before

@@ -271,3 +271,13 @@ def test_a_media_item_without_a_hash_is_refused():
     p = project()
     p["media"] = {"source_image": [{"name": "a.png"}]}
     assert not compile_plan(p, [], MODELS, server()).ok
+
+
+@pytest.mark.parametrize("text,ok", [("", False), ("abc", False), ("31-40", True), ("40", True), ("x,40", True)])
+def test_a_block_list_that_names_no_block_is_refused_before_the_job(text, ok):
+    m = module("x", "sample", mount="generation.sampling", switch="enabled", settings={
+        "enabled": {"type": "bool", "default": False, "label": "On"},
+        "blocks": {"type": "text", "model_blocks": True, "default": "31-40", "label": "Blocks", "when": {"enabled": True}}})
+    plan = compile_plan(project(settings={"x": {"enabled": True, "blocks": text}}), [m], MODELS, server(["x"]))
+    assert plan.ok is ok and (ok or "names no block" in plan.refusals[0])
+    assert compile_plan(project(settings={"x": {"enabled": False, "blocks": text}}), [m], MODELS, server(["x"])).ok

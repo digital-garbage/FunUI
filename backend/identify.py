@@ -30,6 +30,8 @@ def fits(path: Path, kind: str) -> Optional[List[str]]:
             sd15 = ("model.diffusion_model.input_blocks.0.0.weight" in names and "first_stage_model.decoder.conv_in.weight" in names
                     and any(n.startswith("cond_stage_model.") for n in names))
             return ["sd15:denoiser"] if sd15 else []
+        if kind == "corrector":
+            return ["h3:corrector"] if "h3_corrector" in (meta or {}) else []
         if kind == "text_encoder":
             return [f"{f}:text_encoder" for f in H3_FAMILIES] if "model.embed_tokens.weight" in names else []
         if kind == "vae":

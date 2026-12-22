@@ -43,7 +43,7 @@ class ModelFile:
         out = {"name": self.name or self.path.name, "kind": self.kind,
                "source": "comfyui" if self.source.startswith("comfyui") else self.source,
                "size": self.size, "sha256": self.sha256}
-        if self.kind in ("checkpoint", "denoiser", "text_encoder", "vae"):
+        if self.kind in ("checkpoint", "denoiser", "text_encoder", "vae", "corrector"):
             key = (self.size, self.mtime_ns)
             if self._fits_key != key:                 # the header is read once per file version
                 from . import identify

@@ -14,10 +14,13 @@ the SHOT_CAMERA_MEMORY environment variable names another file. Delete the file 
 import contextlib
 import copy
 import json
+import logging
 import math
 import functools
 import os
 import threading
+
+log = logging.getLogger(__name__)
 
 MIN_PROMPTS = 3
 FREQ_W = 0.6            # max bonus: reorders near-equals, never outranks an owned part
@@ -89,17 +92,44 @@ def _locked(fn):
     return run
 
 
+def _keep_copy(path):
+    """A damaged memory is copied aside before anything is saved over it, each different damage once. -> whether it is kept."""
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+        n = 1
+        while os.path.exists(kept := f"{path}.bad{n if n > 1 else ''}"):
+            with open(kept, "rb") as f:
+                if f.read() == raw:
+                    return True
+            n += 1
+        with open(kept, "wb") as f:
+            f.write(raw)
+    except OSError:
+        return False
+    log.warning("the camera memory was damaged and starts over; a copy was kept as %s", os.path.basename(kept))
+    return True
+
+
 def _read():
     store = getattr(_ACTIVE, "store", None)
+    _ACTIVE.unread = False
     try:
         if store is not None:
             data = copy.deepcopy(store)
         else:
             with open(_path(), "r", encoding="utf-8") as f:
                 data = json.load(f)
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return {}
+    except OSError as exc:                  # there, but not to be had right now: nothing is learned rather than written over it
+        _ACTIVE.unread = True
+        log.warning("the camera memory could not be read (%s); nothing new is learned until it can", exc)
+        return {}
+    except ValueError:
+        data = None
     if not isinstance(data, dict):
+        _ACTIVE.unread = store is None and not _keep_copy(_path())
         return {}
     for key in _DICTS:                     # a hand-edited file of the wrong shape reads as "nothing learned there"
         if key in data and not isinstance(data[key], dict):
@@ -437,6 +467,8 @@ def reframe_chance(chance):
 def _save(data):
     if getattr(_ACTIVE, "store", None) is not None:
         _ACTIVE.store = copy.deepcopy(data)
+        return
+    if getattr(_ACTIVE, "unread", False):
         return
     path = _path()
     os.makedirs(os.path.dirname(path), exist_ok=True)

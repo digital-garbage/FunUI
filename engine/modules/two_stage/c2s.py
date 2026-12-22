@@ -21,6 +21,7 @@ Time `t` here is the flow-matching noise level (sigma): x_t = (1 - t) x0 + t noi
 
 import json
 import math
+import os
 import threading
 from typing import Optional, Tuple
 
@@ -138,7 +139,10 @@ def remember(video: torch.Tensor) -> Optional[dict]:
             else:
                 new.update({f"A_{part}": math.exp((math.log(a_old) * n + math.log(a_new)) / (n + 1)),
                             f"beta_{part}": (b_old * n + b_new) / (n + 1), f"runs_{part}": n + 1})
-        _store().write_text(json.dumps(new))
+        path = _store()
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(new))
+        os.replace(tmp, path)                          # whole or not at all: a cut file would start the learning over
     return new
 
 

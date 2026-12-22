@@ -195,7 +195,8 @@ def _offers_negative_prompt(model: ModelDecl) -> bool:
 
 
 def _model_files(kind: str, caps: dict) -> List[dict]:
-    return [f for f in caps.get("models") or [] if f.get("kind") == kind]
+    """The backend's files of a kind, without those whose header says they are something else."""
+    return [f for f in caps.get("models") or [] if f.get("kind") == kind and f.get("fits") != []]
 
 
 def _form_value(spec: dict):

@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from . import manifest as manifest_mod
-from . import vocab
+from . import blocks, vocab
 from .contract import ModelDecl, ModuleDecl
 from .settings import _applies, check_values
 
@@ -145,6 +145,11 @@ def _choose(project: dict, modules: Sequence[ModuleDecl], model: ModelDecl, serv
             continue
         if decl.id not in installed:
             plan.inactive.append((decl.id, "not installed on the server"))
+            continue
+        empty = [spec for key, spec in decl.settings.items() if spec.get("model_blocks") and _applies(spec, values)
+                 and not blocks.parse_blocks(values.get(key), 10_000)[0]]
+        if empty:                                               # said now, not after the model was loaded and the prompt read
+            plan.refusals.extend(f"{decl.title}: {spec['label']} names no block of the model. Write numbers or ranges, such as {spec['default']}, or switch it off." for spec in empty)
             continue
         plan.settings[decl.id] = values
         candidates.append(decl)

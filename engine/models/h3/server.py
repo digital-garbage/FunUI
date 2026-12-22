@@ -14,6 +14,7 @@ import json
 import subprocess
 import re
 import tempfile
+import threading
 import time
 import wave
 from pathlib import Path
@@ -1370,6 +1371,11 @@ def mp4_bytes(pictures: torch.Tensor, wav: bytes, fps: int, job: str, encode=Non
     raise ValueError("no encoder could write the video")
 
 
+def encode_limit(frames: int, width: int, height: int) -> float:
+    """Seconds an encoder may take before it counts as stuck: far more than the slowest one needs on a weak computer."""
+    return 300 + frames * (1 + 10 * width * height / 1e6)
+
+
 def _encode_mp4(pictures, wav, fps, job, video_args) -> bytes:
     ffmpeg = ffmpeg_path()
     n, h, w, _ = pictures.shape
@@ -1384,6 +1390,10 @@ def _encode_mp4(pictures, wav, fps, job, video_args) -> bytes:
         errors = Path(tmp) / "ffmpeg.log"
         with open(errors, "wb") as log:
             proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log)
+            ended = []
+            late = threading.Timer(encode_limit(n, w, h), lambda: (ended.append(True), proc.kill()))         # a stuck encoder takes no more frames, so only another thread can end it
+            late.daemon = True
+            late.start()
             try:
                 for i in range(0, n, 8):
                     chunk = (pictures[i:i + 8].clamp(0, 1) * 255.0).round_().to(torch.uint8).cpu().contiguous()
@@ -1396,6 +1406,9 @@ def _encode_mp4(pictures, wav, fps, job, video_args) -> bytes:
                 except BrokenPipeError:
                     pass
                 proc.wait()
+                late.cancel()
+        if ended:
+            raise ValueError("ffmpeg could not write the video: it stopped making progress and was ended")
         if proc.returncode != 0 or not target.exists():
             raise ValueError("ffmpeg could not write the video: "
                              + errors.read_text("utf-8", "replace").strip()[-900:])
