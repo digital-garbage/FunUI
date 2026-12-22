@@ -15,6 +15,9 @@
 .cx-btn-menu { height: var(--ctl-h-menu); padding: 0 var(--sp-4); font-size: var(--fs-5); }
 .cx-btn-sm { height: var(--ctl-h-sm); padding: 0 var(--ctl-pad-x-sm); font-size: var(--fs-6); }
 
+/* only an icon: a square, the same as every other icon button of its height */
+.cx-btn:not(.cx-btn-has-more):has(> .cx-btn-icon):has(> .cx-btn-label:empty) { aspect-ratio: 1; padding: 0; gap: 0; flex: none; }
+
 .cx-btn:hover:not(:disabled) { border-color: var(--line-hover); background: var(--hover); }
 .cx-btn:active:not(:disabled) { border-color: var(--line-active); }
 .cx-btn:disabled { opacity: var(--disabled-opacity); cursor: default; }

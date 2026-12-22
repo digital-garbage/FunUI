@@ -80,6 +80,7 @@
   flex-wrap: wrap; max-inline-size: 100%;
 }
 .cx-segment {
+  display: inline-flex; align-items: center; justify-content: center;
   border: 0; background: transparent; color: var(--muted); white-space: nowrap;
   cursor: pointer; font-family: var(--font-ui);
   border-left: var(--bw) solid var(--line);

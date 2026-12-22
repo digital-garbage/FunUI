@@ -156,8 +156,8 @@ define("region", "stack", ({ children = [], gap = "md", label, fill = false, sti
 });
 
 /** A bar has a start and an end: what you press, and what it tells you. */
-define("toolbar", "default", ({ items = [], trailing = [], label } = {}) =>
-  ({ node: el("div", { cls: "cx-toolbar", attrs: { role: "toolbar", "aria-label": label },
+define("toolbar", "default", ({ items = [], trailing = [], label, grow = false } = {}) =>
+  ({ node: el("div", { cls: ["cx-toolbar", grow ? "cx-toolbar-grow" : null], attrs: { role: "toolbar", "aria-label": label },
       children: [
         ...items.map((i) => nodeOf(i, "toolbar.default")),
         trailing.length

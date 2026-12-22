@@ -157,7 +157,7 @@ test("pinning the first reference repaints its tile even though no number moves;
 
 // Sort, view and tile size live in a pop-up behind the gear button: open it and hand back what is inside.
 const looks = async (host) => {
-  [...host.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "Sort and view").click();
+  [...host.querySelectorAll("button")].find((b) => b.title === "Sort and view").click();
   await new Promise((r) => setTimeout(r, 0));
   return [...document.querySelectorAll(".cx-popover")].pop();
 };
@@ -284,13 +284,14 @@ test("Delete after picking files ends Select mode, and the bin's controls are pi
   document.body.append(host);
   btn("Select").click();
   host.querySelector(".cx-cell:not(.cx-cell-add)").click();
-  btn("Delete (1)").click();
+  assert.equal(btn("Delete the picked").textContent, "1");
+  btn("Delete the picked").click();
   await new Promise((r) => setTimeout(r, 10));
   [...document.querySelectorAll("button")].filter((b) => b.textContent.trim() === "Delete").pop().click();
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(host.querySelectorAll(".cx-cell:not(.cx-cell-add)").length, 1);
   assert.ok(btn("Select"), "back to Select, not Done");
-  assert.ok(btn("Delete (0)").closest("[hidden]"));
+  assert.ok(btn("Delete the picked").closest("[hidden]"));
   host.remove();
 });
 
@@ -306,7 +307,8 @@ test("deleting a pinned picture from the bin clears its pin, its aspect ratio pi
   const btn = (t) => [...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith(t) || (b.title || "").startsWith(t));
   btn("Select").click();
   [...host.querySelectorAll(".cx-cell:not(.cx-cell-add)")].find((x) => x.textContent.includes("dog.png")).click();
-  btn("Delete (1)").click();
+  assert.equal(btn("Delete the picked").textContent, "1");
+  btn("Delete the picked").click();
   await new Promise((r) => setTimeout(r, 10));
   [...document.querySelectorAll("button")].filter((b) => b.textContent.trim() === "Delete").pop().click();
   await new Promise((r) => setTimeout(r, 30));

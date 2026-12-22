@@ -25,7 +25,7 @@ async function bin(over = {}) {
   const stop = hub.setup({ host, app: { project: { selected: doc.scenes[0], project: doc, setScene() {}, edit: (fn) => fn(doc) }, api, mediaPeek: {}, say: () => {}, on: (cb) => { hear = cb; return () => {}; } } });
   await tick();
   const names = () => [...host.querySelectorAll(".cx-cell:not(.cx-cell-add)")].map((x) => FILES.find((f) => x.textContent.includes(f.name)).id);
-  const button = (t) => [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === t || b.getAttribute("aria-label") === t);
+  const button = (t) => [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === t || b.getAttribute("aria-label") === t || b.title === t);
   const menu = (id) => { document.querySelectorAll(".cx-popover").forEach((n) => n.remove()); [...host.querySelectorAll(".cx-cell:not(.cx-cell-add)")].find((x) => x.textContent.includes(FILES.find((f) => f.id === id).name)).dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true })); };
   const row = (t) => [...document.querySelectorAll(".cx-menu-item")].find((b) => b.textContent === t);
   return { host, names, button, menu, row, saved, say: (w) => hear(w), stop };
@@ -132,7 +132,7 @@ test("Select all picks what is shown, Deselect all nothing, and a pulled rectang
   b.button("Select all").click();
   assert.deepEqual(picks().sort(), ["m1", "m2", "m3"], "finished work on the other tab is left out");
   assert.ok(b.button("Select all").disabled);
-  assert.ok(b.button("Delete (3)"));
+  assert.equal(b.button("Delete the picked files").textContent, "3");
   b.button("Deselect all").click();
   assert.deepEqual(picks(), []);
   // three tiles side by side, 100 wide with a gap of 10
@@ -157,7 +157,7 @@ test("Select all picks what is shown, Deselect all nothing, and a pulled rectang
   await tick();
   tiles[0].click();
   assert.equal(picks().length, 1, "clicks work again");
-  b.button("Done").click();
+  b.button("Done selecting: leave Select mode").click();
   send(tiles[0], "pointerdown", 50, 50);
   send(window, "pointermove", 150, 60);
   assert.equal(wrap.querySelector(".cx-sweep"), null, "off outside Select mode, where a tile is dragged to the timeline");

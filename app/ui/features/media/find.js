@@ -19,7 +19,7 @@ export const allTags = (items) => [...new Set(items.flatMap((m) => m.tags || [])
 /** The search button and its small window: a field, Search and Clear. `find` = { text }, changed only by those two (and Enter). */
 export function searchButton(find, onChange) {
   let pop = null;
-  const button = c.iconButton.md({ icon: "search", label: "Search the media bin", pressed: false, onClick: () => {
+  const button = c.button.md({ icon: "search", label: "", title: "Search the media bin", tone: "ghost", pressed: false, onClick: () => {
     if (pop) return pop.close();
     const field = c.input.md({ label: "Search", placeholder: "Name, format or tag", value: find.text });
     const set = (text) => { find.text = text.trim(); mark(); onChange(); };

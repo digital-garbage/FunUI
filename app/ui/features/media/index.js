@@ -124,11 +124,11 @@ export default {
     const tagRow = tagFilter(find, () => allTags(items), () => draw(true));
     const tileSize = seg("Tile size", DENSITY, "cols"), view = seg("View", VIEWS, "view");       // only the grid has columns
     const sort = c.select.sm({ label: "Sort", options: SORTS, value: show.sort, onChange: (v) => { show[sortKey()] = v; remember(); draw(true); } });
-    const selectBtn = c.button.sm({ icon: "checkSquare", label: "", tone: "ghost", title: SELECT, onClick: () => { selecting = !selecting; chosen.clear(); draw(true); } });
+    const selectBtn = c.button.md({ icon: "checkSquare", label: "", tone: "ghost", title: SELECT, onClick: () => { selecting = !selecting; chosen.clear(); draw(true); } });
     let shownIds = [];                // the files on screen now: what Select all takes
     const all = c.button.sm({ label: "Select all", tone: "ghost", title: "Pick every file shown here. Files hidden by the tab, the type, the search or the tags are left out.", onClick: () => { shownIds.forEach((id) => chosen.add(id)); draw(true); } });
     const none = c.button.sm({ label: "Deselect all", tone: "ghost", title: "Pick nothing, and stay in Select mode", onClick: () => { chosen.clear(); draw(true); } });
-    const bulk = c.button.sm({ label: "Delete (0)", tone: "danger", onClick: async () => {
+    const bulk = c.button.sm({ icon: "trash", label: "0", title: "Delete the picked files", tone: "danger", onClick: async () => {
       const ids = [...chosen];
       if (!ids.length || !(await c.modal.dialogue({ title: "Delete media", message: `Delete ${ids.length} file${ids.length > 1 ? "s" : ""} from the bin for good? Scenes in other projects that use them will lose them too.${onTimeline(ids)}`, tone: "danger", confirmLabel: "Delete" }).result)) return;
       await gone(ids);
@@ -137,18 +137,18 @@ export default {
     const controls = { sort, view: view, cols: tileSize };
     // Sort, view and tile size share one pop-up behind a button, so the bin keeps its height for the files.
     let looksPop = null;
-    const looks = c.iconButton.md({ icon: "sliders", label: "Sort and view", pressed: false, onClick: () => {
+    const looks = c.button.md({ icon: "sliders", label: "", title: "Sort and view", tone: "ghost", pressed: false, onClick: () => {
       if (looksPop) return looksPop.close();
       looksPop = c.popover.anchored({ anchor: looks, side: "bottom", align: "end", onClose: () => { looksPop = null; },
         narrow: true, body: c.inset.group({ rows: [c.settingsRow.default({ label: "Sort", control: sort }), c.settingsRow.default({ label: "View", control: view }), c.settingsRow.default({ label: "Tile size", control: tileSize }), tagRow.row] }) });
       looksPop.reposition();
     } });
     let connected = false;
-    const syncBtn = c.button.sm({ icon: "refresh", label: "", tone: "ghost", title: "Send every file the backend does not have, and look again at what could not be sent", disabled: true,
+    const syncBtn = c.button.md({ icon: "refresh", label: "", tone: "ghost", title: "Send every file the backend does not have, and look again at what could not be sent", disabled: true,
       onClick: async () => { syncBtn.setBusy(true); try { await api.mediaSyncRun(); } catch (err) { tell(err.message); } await where(); draw(true); } });
-    const clearRefs = c.button.sm({ icon: "eraser", label: "", tone: "ghost", title: "Clear references: stop using every reference picture in every scene (pinned ones stay)", onClick: () => p.edit(clearReferences) });
+    const clearRefs = c.button.md({ icon: "eraser", label: "", tone: "ghost", title: "Clear references: stop using every reference picture in every scene (pinned ones stay)", onClick: () => p.edit(clearReferences) });
     const pickBar = c.toolbar.default({ items: [all, none], trailing: [bulk] });       // only in Select mode
-    const bar = c.region.stack({ gap: "sm", sticky: true, children: [c.toolbar.default({ items: [tabs], trailing: [syncBtn, clearRefs, selectBtn] }), pickBar, note, sending, c.toolbar.default({ items: [filter], trailing: [search, looks] })] });
+    const bar = c.region.stack({ gap: "sm", sticky: true, children: [c.toolbar.default({ grow: true, items: [tabs], trailing: [syncBtn, clearRefs, selectBtn] }), pickBar, note, sending, c.toolbar.default({ grow: true, items: [filter], trailing: [search, looks] })] });
     const nothing = c.hint.default({ text: "" });
     nothing.node.hidden = true;
     host.append(bar.node, nothing.node, shelf.node);
@@ -196,19 +196,18 @@ export default {
       shelf.node.hidden = show.tab === "exports" && !shown.length;
       g.setItems([...(show.tab === "exports" ? [] : [{ id: "__add__", label: "Add files", icon: "plus", pinned: true }]), ...shown.map((m) => ({ id: m.id, label: m.name, thumb: m.kind === "audio" ? undefined : `${base(m.id)}/thumb`, icon: m.kind === "audio" ? "audio" : undefined, badge: m.kind, flags: flags(m), strip: strips[m.filename] }))]);
       g.setValue(selecting ? [...chosen] : sc ? [sc.source_image, ...refs].filter(Boolean) : []);
-      selectBtn.setLabel(selecting ? "Done" : "");
-      selectBtn.node.title = selecting ? "Done selecting" : SELECT;
+      selectBtn.setPressed(selecting);
+      selectBtn.node.title = selecting ? "Done selecting: leave Select mode" : SELECT;
       pickBar.node.hidden = !selecting;
       let before = [];               // a pull adds to what was picked before it
       for (const [name, x] of Object.entries(galleries)) x.setSweep(selecting && name === show.view ? { onStart: () => { before = [...chosen]; }, onSweep: (ids) => { chosen.clear(); [...before, ...ids].forEach((id) => chosen.add(id)); draw(true); } } : null);
       shownIds = shown.map((m) => m.id);
       all.setDisabled(!shownIds.length || chosen.size === shownIds.length);
       none.setDisabled(!chosen.size);
-      bulk.setLabel(`Delete (${chosen.size})`);
+      bulk.setLabel(String(chosen.size));
       bulk.setDisabled(!chosen.size);
       const inUse = allReferences(p.project || {}).size;
-      clearRefs.node.hidden = !inUse || selecting;           // while picking files the bar holds only what is done with them
-      syncBtn.node.hidden = selecting;
+      clearRefs.node.hidden = !inUse;
       clearRefs.node.title = `Clear references: stop using every reference picture in every scene (${inUse} in use; pinned ones stay)`;
     }
     let strips = {}, poll = null;                       // file name -> "local" | "both" | "server", as the line to the backend says (nothing when none is connected)

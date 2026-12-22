@@ -65,7 +65,7 @@ Variants are listed after the group. Props shown are the ones every use needs; t
 
 | Element | Variants | Main props |
 |---|---|---|
-| `button` | `xl`, `lg`, `md`, `sm`, `menu` | `label`, `onClick`, `tone` (`neutral`, `primary`, `danger`, `ghost`, `render`), `icon`, `disabled`, `busy`, `type`, `title`, `pressed`, `minChars` (keeps the width while the label changes), `menu` (`{title, items, onPick}`: a triangle on the button, and a right-click, open it). Methods `setBusy`, `setDisabled`, `setPressed`, `setLabel`. |
+| `button` | `xl`, `lg`, `md`, `sm`, `menu` | `label`, `onClick`, `tone` (`neutral`, `primary`, `danger`, `ghost`, `render`), `icon`, `disabled`, `busy`, `type`, `title`, `pressed`, `minChars` (keeps the width while the label changes), `menu` (`{title, items, onPick}`: a triangle on the button, and a right-click, open it). With an icon and an empty label it is a square. Methods `setBusy`, `setDisabled`, `setPressed`, `setLabel`. |
 | `iconButton` | `md`, `sm`, `micro` | `icon`, `label` (required), `onClick`, `tone`, `disabled`, `pressed` |
 | `buttonGroup` | `md` | `label`, `value`, `items` |
 | `splitButton` | `md` | `label`, `items`, `onClick` |
