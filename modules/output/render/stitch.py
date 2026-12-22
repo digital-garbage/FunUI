@@ -73,7 +73,8 @@ def build_filter(clips: list[dict], tracks: list[dict] | None = None, *, keep_or
         # Whole frames counted on the timeline's own clock: a clip of 4.3 s at 25 fps is 107 or 108 frames by where it stands, so the
         # picture never drifts from the sound, however many clips follow.
         frame_at = lambda t: math.floor(t * fps + 0.5 + 1e-6)                                    # noqa: E731
-        frames = lambda start, dur: max(1, frame_at(start + dur) - frame_at(start))             # noqa: E731
+        whole = lambda start, dur: frame_at(start + dur) - frame_at(start)                      # noqa: E731
+        frames = lambda start, dur: max(1, whole(start, dur))                                   # noqa: E731
         starts = _starts(clips)
         for i, c in enumerate(clips):
             dur = _f(c.get("dur"))
@@ -94,9 +95,12 @@ def build_filter(clips: list[dict], tracks: list[dict] | None = None, *, keep_or
             prev, dur_i = clips[i - 1], _f(clips[i].get("dur"))
             gap = _f(prev.get("gap_after"))
             if gap > 0.001:
-                parts.append(f"color=c=black:s={cw}x{ch}:r={fps:g}:d={frames(acc_dur, gap) / fps:.6f},format=yuv420p,setsar=1,settb=AVTB[vgap{i}]")
-                parts.append(f"{acc_v}[vgap{i}]concat=n=2:v=1:a=0[vcgap{i}]")
-                acc_v, acc_dur = f"[vcgap{i}]", acc_dur + gap
+                black = whole(acc_dur, gap)
+                if black > 0:                              # a pause shorter than a frame adds a frame only where the clock comes to one: a frame each time would leave the sound behind
+                    parts.append(f"color=c=black:s={cw}x{ch}:r={fps:g}:d={black / fps:.6f},format=yuv420p,setsar=1,settb=AVTB[vgap{i}]")
+                    parts.append(f"{acc_v}[vgap{i}]concat=n=2:v=1:a=0[vcgap{i}]")
+                    acc_v = f"[vcgap{i}]"
+                acc_dur += gap
                 if keep_original:
                     parts.append(f"anullsrc=r={RATE}:cl=stereo:d={gap:.3f},{STEREO}[agap{i}]")
                     parts.append(f"{acc_a}[agap{i}]concat=n=2:v=0:a=1[acgap{i}]")
@@ -185,12 +189,46 @@ def _starts(clips: list[dict]) -> list[float]:
     return out
 
 
+def _on_the_cut(clips: list[dict], starts: list[float]):
+    """-> a function that takes a stretch of the timeline (start, end) to where it is in this render. The timeline shows clips end to end
+    with the left out ones among them, while in the render a blended seam takes its length back and left out clips take no time: a title
+    or a sound stays with the picture it was put on. Clips that do not say where the timeline has them (`at`) leave times as they are."""
+    if not clips or any(c.get("at") is None for c in clips):
+        return lambda a, b: (a, b)
+    at = [_f(c["at"]) for c in clips]
+
+    def moved(t: float, i: int) -> float:
+        if i < 0:
+            return starts[0]                               # in a left out clip before the first one
+        inside = t - at[i]
+        if i + 1 < len(clips):                             # past this clip and its pause: in a left out clip, so where the next one begins
+            inside = min(inside, _f(clips[i].get("dur")) + max(0.0, _f(clips[i].get("gap_after"))))
+        return starts[i] + max(0.0, inside)
+
+    def stretch(a: float, b: float) -> tuple[float, float]:
+        first = max((i for i, x in enumerate(at) if x <= a + 1e-6), default=-1)
+        last = max((i for i, x in enumerate(at) if x < b - 1e-6), default=-1)
+        return moved(a, first), moved(b, max(first, last))
+    return stretch
+
+
+def _moved_overlays(tracks: list[dict], stretch) -> list[dict]:
+    """The overlays at their place in the render, without those that lie wholly on left out clips."""
+    out = []
+    for ov in tracks:
+        start = max(0.0, _f(ov.get("start_sec")))
+        a, b = stretch(start, start + _f(ov.get("duration_sec")))
+        if b - a > 1e-6 or _f(ov.get("duration_sec")) <= 0:
+            out.append({**ov, "start_sec": a, "duration_sec": max(0.0, b - a)})
+    return out
+
+
 def _clip_starts(clips: list[dict]) -> dict:
     """The same by scene."""
     return {c["scene_id"]: at for c, at in zip(clips, _starts(clips)) if c.get("scene_id")}
 
 
-def _audio_tracks(project, clips_by_scene: dict, resolve, starts: dict | None = None) -> list[dict]:
+def _audio_tracks(project, clips_by_scene: dict, resolve, starts: dict | None = None, stretch=lambda a, b: (a, b)) -> list[dict]:
     """The project's extra audio lanes as {path, start_sec, volume[, source_in, source_dur]}.
 
     A "separated" lane is a clip's own sound pulled onto a lane: it plays the audio pinned at
@@ -200,7 +238,7 @@ def _audio_tracks(project, clips_by_scene: dict, resolve, starts: dict | None = 
     for t in _live_tracks(project, clips_by_scene):
         separated = t.get("kind") == "separated" or (t.get("scene_id") and not t.get("media_ref")
                                                     and t.get("kind") != "overlay")
-        start, vol = _f(t.get("start_sec")), _f(t.get("volume"), 1.0)
+        start, vol = stretch(_f(t.get("start_sec")), _f(t.get("start_sec")))[0], _f(t.get("volume"), 1.0)
         if separated and starts and t.get("scene_id") in starts:       # a separated lane rides its clip: where the clip is in this render, plus how far it was slid
             start = max(0.0, starts[t["scene_id"]] + _f(t.get("offset_sec")))
         if separated or t.get("kind") == "detached":
@@ -336,7 +374,8 @@ def render(project, clips: list[dict], real_fps: bool = False) -> dict:
         raise RenderError(str(exc)) from exc
 
     by_scene = {c["scene_id"]: c for c in clips if c.get("scene_id")}
-    tracks = _audio_tracks(project, by_scene, files.clip_path, _clip_starts(clips)) if clips or project.audio_tracks else []
+    stretch = _on_the_cut(clips, _starts(clips))
+    tracks = _audio_tracks(project, by_scene, files.clip_path, _clip_starts(clips), stretch) if clips or project.audio_tracks else []
     keep = bool(project.keep_original_audio) and not blank
 
     def image_path(ref):
@@ -344,7 +383,8 @@ def render(project, clips: list[dict], real_fps: bool = False) -> dict:
         return str(found) if found else None
 
     # Sizes of overlays are in the project's own pixels, as the monitor shows them: carried to the size this render is made at.
-    drawn, pictures = overlays.prepare(project.overlay_tracks, project.overlay_lanes, tempdir=tempdir, scale=cw / max(1, int(project.width or 768)),
+    shown = _moved_overlays(project.overlay_tracks, stretch)
+    drawn, pictures = overlays.prepare(shown, project.overlay_lanes, tempdir=tempdir, scale=cw / max(1, int(project.width or 768)),
                                        image_path=image_path)
     if blank and not tracks and not drawn:
         raise RenderError("Nothing to render: the timeline's audio or overlay source files are missing or have no usable streams.")
@@ -366,8 +406,8 @@ def render(project, clips: list[dict], real_fps: bool = False) -> dict:
         cmd += ["-i", t["path"]]
 
     warnings = []
-    if len(drawn) < len(project.overlay_tracks):
-        warnings.append(f"{len(project.overlay_tracks) - len(drawn)} overlay(s) left out: their picture is gone from the media library.")
+    if len(drawn) < len(shown):
+        warnings.append(f"{len(shown) - len(drawn)} overlay(s) left out: their picture is gone from the media library.")
     unread = sorted({ch for ov in drawn for ch in ov.get("missing") or ()})
     if unread:
         warnings.append(f"Overlay text: no font on this computer has {' '.join(unread[:10])}, so the video shows empty boxes there. "

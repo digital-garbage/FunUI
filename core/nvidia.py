@@ -31,6 +31,11 @@ def ngx_hint():
 _held = {}
 
 
+def let_go():
+    """Drop the loaded effects: a generation is about to need the card, and does not need them."""
+    _held.clear()
+
+
 def held(kind, key, build):
     """The loaded effect of this `kind` for these settings, kept between jobs: pressing the button again reuses it instead of loading NVIDIA's model again.
     A different setting or size replaces it (only one of each kind is kept, so the card is never holding a pile of them)."""

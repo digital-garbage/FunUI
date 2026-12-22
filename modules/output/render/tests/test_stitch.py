@@ -592,3 +592,44 @@ def test_two_renders_at_once_draw_their_texts_in_files_of_their_own(tmp_path):
     text = [{"id": "t1", "kind": "text", "text": "Hello"}]
     a, b = (overlays.prepare(text, None, tempdir=str(tmp_path), image_path=lambda ref: None)[1] for _ in range(2))
     assert a != b
+
+
+def test_titles_and_sounds_stay_with_their_picture_when_the_cut_is_shorter_than_the_timeline():
+    # a crossfades into b; the timeline has a left out clip of 2 s before c
+    clips = [{"at": 0, "dur": 2, "transition": "crossfade", "tdur": 0.5}, {"at": 2, "dur": 2, "gap_after": 1}, {"at": 7, "dur": 2}]
+    starts = stitch._starts(clips)
+    assert starts == [0, 1.5, 4.5]
+    go = stitch._on_the_cut(clips, starts)
+    assert go(2.5, 4.0) == (2.0, 3.5)                      # over b
+    assert go(1.0, 2.0) == (1.0, 2.0)                      # over a, to its very end
+    assert go(7.5, 8.0) == (5.0, 5.5) and go(9.5, 10) == (7.0, 7.5)
+    assert go(5.2, 6.8) == (4.5, 4.5)                      # wholly over the left out clip
+    assert go(4.5, 7.5) == (4.0, 5.0)
+    assert stitch._on_the_cut([{"at": 3, "dur": 1}], [0.0])(1, 3.5) == (0.0, 0.5)
+    assert stitch._on_the_cut([{"dur": 1}], [0.0])(1, 3.5) == (1, 3.5)
+    kept = stitch._moved_overlays([{"id": 1, "start_sec": 2.5, "duration_sec": 1.5}, {"id": 2, "start_sec": 5.2, "duration_sec": 1}], go)
+    assert kept == [{"id": 1, "start_sec": 2.0, "duration_sec": 1.5}]
+
+
+@needs_ffmpeg
+def test_a_title_at_the_end_of_the_timeline_is_in_a_render_with_a_crossfade(comfy):
+    make_clip(comfy.output / "a.mp4", 2.0)
+    proj = projects.Project(width=160, height=120, frame_rate=25)
+    two = lambda: [clip("a.mp4", at=0, transition="crossfade", tdur=0.64), clip("a.mp4", at=2.0)]         # noqa: E731
+
+    def last(title):
+        proj.overlay_tracks = [{"id": "t", "kind": "text", "text": "END", "font_size": 60, "start_sec": 3.5, "duration_sec": 0.5}] if title else []
+        out = str(comfy.temp / stitch.render(proj, two())["media"]["filename"])
+        import subprocess
+        return subprocess.run(["ffmpeg", "-v", "error", "-ss", "3.2", "-i", out, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True, check=True).stdout
+    assert last(True) != last(False)
+
+
+@needs_ffmpeg
+def test_many_pauses_shorter_than_a_frame_keep_picture_and_sound_together(comfy):
+    import subprocess
+    make_clip(comfy.output / "a.mp4", 1.0)
+    out = stitch.render(projects.Project(width=160, height=120, frame_rate=25), [clip("a.mp4", dur=1.0, gap_after=0.01) for _ in range(10)])
+    said = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=duration", "-of", "csv=p=0", str(comfy.temp / out["media"]["filename"])],
+                          capture_output=True, text=True, check=True).stdout.split()
+    assert abs(float(said[0].strip(",")) - float(said[1].strip(","))) < 0.05

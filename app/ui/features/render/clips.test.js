@@ -11,6 +11,7 @@ test("playing clips come out in order; scenes with nothing to play are counted, 
   assert.deepEqual(clips.map((c) => c.scene_id), ["a", "d", "v"]);
   assert.equal(missing, 1);                              // b has no render
   assert.equal(clips[0].in, 0.5);
+  assert.deepEqual(clips.map((c) => Math.round(c.at * 100) / 100), [0, 11.64, 17.02], "where the timeline has each clip, left out ones counted");
   assert.equal(clips[1].gap_after, 1.5, "a pause after a scene is the clip's gap_after");
   assert.deepEqual([clips[2].bin_media_ref, clips[2].in, clips[2].dur], ["m1", 1, 2]);
 });
