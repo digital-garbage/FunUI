@@ -31,7 +31,7 @@ define("stage", "overlay", ({ onMove, onResize, onCancel, onLayout, label = "Ove
       Object.assign(root.style, { whiteSpace: "pre", fontSize: size(o.fontSize || 42), color: o.color || "#fff", fontFamily: o.family || "arial",
         fontWeight: o.bold ? "700" : "400", fontStyle: o.italic ? "italic" : "normal", textAlign: o.align || "center", lineHeight: String(o.lineSpacing || 1.2),
         textShadow: o.shadow ? `${px * 0.06}px ${px * 0.06}px 0 ${o.shadowColor || "#000"}` : "none",
-        webkitTextStroke: o.strokeWidth ? `${o.strokeWidth * scale}px ${o.strokeColor || "#000"}` : "0" });
+        webkitTextStroke: o.strokeWidth ? `${o.strokeWidth * 2 * scale}px ${o.strokeColor || "#000"}` : "0", paintOrder: "stroke fill" });       // the outline goes around the letters, as in the render, not into them
       if (o.bg) Object.assign(root.style, { background: `color-mix(in srgb, ${o.bg.color || "#000"} ${Math.round((o.bg.opacity ?? 0.5) * 100)}%, transparent)`, padding: `${px * 0.22}px ${px * 0.4}px`, borderRadius: `${px * 0.1}px` });
       resize = (f) => { root.style.fontSize = size(Math.max(8, Math.round((o.fontSize || 42) * f))); };
     } else {

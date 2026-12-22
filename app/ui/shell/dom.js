@@ -55,6 +55,16 @@ export function createDom(doc = document) {
       setTimeout(() => done(null), 8000);
       m.src = src;
     }),
+    /** The width and height of a picture or video, from the browser's own reading of it (null when it cannot say). */
+    shape: (src, picture) => new Promise((resolve) => {
+      const m = doc.createElement(picture ? "img" : "video");
+      const done = (v) => { m.removeAttribute("src"); if (m.load) m.load(); resolve(v); };
+      m.onload = m.onloadedmetadata = () => { const w = m.naturalWidth || m.videoWidth, h = m.naturalHeight || m.videoHeight; done(w && h ? [w, h] : null); };
+      m.onerror = () => done(null);
+      setTimeout(() => done(null), 8000);
+      m.preload = "metadata";
+      m.src = src;
+    }),
     /** A part of the screen by name: "menubar", "main", "zone:0" (Assets, Preview, Properties, Timeline) or "button:<label start>" ("button:=<label>" matches the whole label). */
     landmark(name) {
       if (name === "menubar") return doc.querySelector(".cx-frame-head");

@@ -501,6 +501,17 @@ def test_a_window_shorter_than_a_frame_does_not_fill_the_render(comfy):
     assert _video_seconds(comfy.temp / out["media"]["filename"]) == pytest.approx(1.04, abs=0.05)
 
 
+def test_a_title_is_set_as_the_monitor_sets_it(tmp_path):
+    """The background is the lines' own box (line spacing times size, times lines) plus its padding, and the middle of it is the picture's middle."""
+    from PIL import Image
+    for text, lines in (("CORNER", 1), ("gypsum", 1), ("one\ntwo", 2)):
+        overlays.text_png({"text": text, "font_size": 50, "line_spacing": 1.2, "bg_enabled": True, "bg_color": "#ff0000", "bg_opacity": 1, "color": "#ff0000"}, str(tmp_path / "t.png"))
+        with Image.open(tmp_path / "t.png") as im:
+            x0, y0, x1, y1 = im.getbbox()
+            assert y1 - y0 == 60 * lines + 2 * 11, text
+            assert abs((x0 + x1) - im.width) <= 1 and abs((y0 + y1) - im.height) <= 1
+
+
 def test_text_no_font_can_draw_is_named(tmp_path, monkeypatch):
     ov = {"text": "Hi \U0001f98a", "font_size": 20}
     monkeypatch.setattr(overlays, "_WIDE", [])

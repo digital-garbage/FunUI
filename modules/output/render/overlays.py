@@ -7,6 +7,7 @@ other image, so export does not depend on ffmpeg having the `drawtext` filter
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import unicodedata
@@ -152,11 +153,12 @@ def _font_for(text: str, family, size: int, bold: bool, italic: bool):
 
 
 def text_png(ov: dict, out_path: str) -> tuple[int, int]:
-    """Rasterise a text overlay to a transparent PNG; returns its (width, height). Characters no font here has go to
-    `ov["missing"]`."""
+    """Rasterise a text overlay to a transparent PNG; returns its (width, height). The text is set as the monitor sets it: lines of
+    `line_spacing` times the size, the background around those lines, the middle of that box in the middle of the picture. Characters no
+    font here has go to `ov["missing"]`."""
     from PIL import Image, ImageDraw
 
-    text = re.sub(r"\r\n?", "\n", str(ov.get("text") or "Text")).strip() or "Text"
+    text = re.sub(r"\r\n?", "\n", str(ov.get("text") or "")).strip() or "Title"
     size = max(8, int(_num(ov.get("font_size"), 42)))
     opacity = _num(ov.get("opacity"), 1.0, 0.0, 1.0)
     fill = _rgba(ov.get("color"), opacity)
@@ -165,45 +167,40 @@ def text_png(ov: dict, out_path: str) -> tuple[int, int]:
     ov["font_gone"] = family if family in _FONTS and family != "arial" and not any(map(os.path.isfile, _FONTS[family])) else ""
     font, has_bold, has_italic, ov["missing"] = _font_for(text, ov.get("font_family"), size, bold, italic)
     align = str(ov.get("text_align") or "center").lower()
-    align = align if align in ("left", "center", "right") else "center"
-    spacing = max(0, int(round(size * (_num(ov.get("line_spacing"), 1.2) - 1))))
+    share = {"left": 0.0, "right": 1.0}.get(align, 0.5)
     stroke = max(0, int(round(_num(ov.get("stroke_width"), 0))))
     faux_bold = max(1, int(round(size * 0.045))) if bold and not has_bold else 0
     eff_stroke = stroke + faux_bold
     stroke_fill = _rgba(ov.get("stroke_color") or "#000000", opacity) if stroke > 0 else (fill if faux_bold else None)
-    shadow = bool(ov.get("shadow"))
-    shadow_off = max(1, int(round(size * 0.06)))
-    shadow_fill = _rgba(ov.get("shadow_color") or "#000000", opacity * 0.85) if shadow else None
+    shadow_off = max(1, int(round(size * 0.06))) if ov.get("shadow") else 0
+    shadow_fill = _rgba(ov.get("shadow_color") or "#000000", opacity * 0.85)
 
-    draw = ImageDraw.Draw(Image.new("RGBA", (4, 4)))
-    bx0, by0, bx1, by1 = (int(round(v)) for v in draw.multiline_textbbox(
-        (0, 0), text, font=font, spacing=spacing, align=align, stroke_width=eff_stroke))
-    margin = eff_stroke + (shadow_off if shadow else 0) + max(4, size // 8)
-    layer = Image.new("RGBA", (max(1, bx1 - bx0) + margin * 2 + shadow_off,
-                               max(1, by1 - by0) + margin * 2 + shadow_off), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(layer)
-    ox, oy = margin - bx0, margin - by0
-    if shadow:
-        draw.multiline_text((ox + shadow_off, oy + shadow_off), text, font=font, fill=shadow_fill, spacing=spacing,
-                            align=align, stroke_width=eff_stroke, stroke_fill=shadow_fill)
-    draw.multiline_text((ox, oy), text, font=font, fill=fill, spacing=spacing, align=align,
-                        stroke_width=eff_stroke, stroke_fill=stroke_fill)
-    if italic and not has_italic:                              # no italic face: shear the layer
-        shear = 0.21
-        layer = layer.transform((layer.width + int(shear * layer.height), layer.height), Image.Transform.AFFINE,
-                                (1, shear, -shear * layer.height, 0, 1, 0), resample=Image.Resampling.BICUBIC)
-    crop = layer.getbbox()
-    if crop:
-        layer = layer.crop(crop)
+    lines = text.split("\n")
+    widths = [font.getlength(line) for line in lines]
+    line_h = size * _num(ov.get("line_spacing"), 1.2)
+    box_w, box_h = max(1, math.ceil(max(widths))), max(1, math.ceil(line_h * len(lines)))
+    ascent, descent = font.getmetrics() if hasattr(font, "getmetrics") else (size * 0.8, size * 0.2)
+    pad_x, pad_y = max(2, int(round(size * 0.4))), max(2, int(round(size * 0.22)))
+    margin = size + eff_stroke + shadow_off                       # room for what reaches out of the lines: the same on every side, so the middle stays the middle
+    canvas = (box_w + margin * 2, box_h + margin * 2)
+    layer = Image.new("RGBA", canvas, (0, 0, 0, 0))
     if ov.get("bg_enabled"):
-        px, py = max(2, int(round(size * 0.4))), max(2, int(round(size * 0.22)))
-        bg = Image.new("RGBA", (layer.width + px * 2, layer.height + py * 2), (0, 0, 0, 0))
-        bg_op = _num(ov.get("bg_opacity"), 0.5)
-        ImageDraw.Draw(bg).rounded_rectangle(
-            [0, 0, bg.width - 1, bg.height - 1], radius=max(0, int(round(size * 0.1))),
-            fill=_rgba(ov.get("bg_color") or "#000000", bg_op * opacity))
-        bg.alpha_composite(layer, (px, py))
-        layer = bg
+        ImageDraw.Draw(layer).rounded_rectangle(
+            [margin - pad_x, margin - pad_y, margin + box_w + pad_x - 1, margin + box_h + pad_y - 1], radius=max(0, int(round(size * 0.1))),
+            fill=_rgba(ov.get("bg_color") or "#000000", _num(ov.get("bg_opacity"), 0.5) * opacity))
+
+    def lay(off: int, colour, edge) -> None:
+        for i, (line, wide) in enumerate(zip(lines, widths)):
+            base = margin + line_h * i + (line_h - ascent - descent) / 2 + ascent + off
+            one = Image.new("RGBA", canvas, (0, 0, 0, 0))
+            ImageDraw.Draw(one).text((margin + (box_w - wide) * share + off, base), line, font=font, fill=colour, anchor="ls",
+                                     stroke_width=eff_stroke, stroke_fill=edge)
+            if italic and not has_italic:                          # no italic face: the line leans from where it stands
+                one = one.transform(canvas, Image.Transform.AFFINE, (1, 0.21, -0.21 * base, 0, 1, 0), resample=Image.Resampling.BICUBIC)
+            layer.alpha_composite(one)
+    if shadow_off:
+        lay(shadow_off, shadow_fill, shadow_fill)
+    lay(0, fill, stroke_fill)
     if ov.get("flip_h"):
         layer = layer.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
     if ov.get("flip_v"):

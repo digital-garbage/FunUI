@@ -1,0 +1,46 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { setupDom, teardownDom } from "../../composer/tests/_dom.js";
+
+let hub, sizingClip, sizes;
+test.before(async () => { setupDom(); ({ default: hub, sizingClip } = await import("./monitor.js")); ({ sizes } = await import("../../shell/bin.js")); });
+test.after(() => teardownDom());
+
+const file = (filename) => ({ media: { filename, subfolder: "", type: "temp" } });
+const project = (extra = {}) => ({ id: "P", width: 768, height: 512, frame_rate: 24, num_frames_per_scene: 97, scenes: [{ id: "a" }, { id: "b" }], scene_renders: { a: file("a.mp4"), b: file("b.mp4") },
+  overlay_tracks: [{ id: "t", kind: "text", text: "Hi", x: 0.1, y: 0.1, start_sec: 0, duration_sec: 9, font_size: 40 }], ...extra });
+
+test("the render's size comes from the first clip, the chosen one, or the project", () => {
+  assert.equal(sizingClip(project()).scene_id, "a");
+  assert.equal(sizingClip(project({ export_size_from: "b" })).scene_id, "b");
+  assert.equal(sizingClip(project({ export_size_from: "gone" })).scene_id, "a");
+  assert.equal(sizingClip(project({ export_size_from: "project" })), null);
+  assert.equal(sizingClip(project({ scene_renders: {} })), null);
+});
+
+/** The monitor, 800 x 400 on screen, with the stage's box after the clip's shape is known. */
+async function boxOf(open, shape) {
+  const asked = [], monitor = document.createElement("div"), picture = document.createElement("div");
+  for (const n of [monitor, picture]) n.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 400 });
+  monitor.append(picture); document.body.append(monitor);
+  const stop = hub.setup({ host: monitor, app: { project: { project: open, edit() {} }, playhead: { at: 1, on: () => () => {} }, on: () => () => {}, dom: { shape: async (src) => { asked.push(src); return shape; } } } });
+  await new Promise((r) => setTimeout(r, 5));
+  const { width, height } = monitor.querySelector(".cx-stage").style, font = monitor.querySelector(".cx-stage-item").style.fontSize;
+  stop(); monitor.remove();
+  return { asked, box: [Math.round(parseFloat(width)), Math.round(parseFloat(height))], font: Math.round(parseFloat(font)) };
+}
+
+test("overlays are laid out on the shape of the clip the render is sized by, not the project's", async () => {
+  const tall = await boxOf(project(), [384, 640]);
+  assert.deepEqual(tall.box, [240, 400]);
+  assert.equal(tall.font, Math.round(40 * 240 / 768), "a size is a share of the width, as in the render");
+  assert.equal(tall.asked.length, 1);
+  assert.deepEqual((await boxOf(project({ export_size_from: "project" }), [384, 640])).box, [600, 400]);
+  assert.deepEqual((await boxOf(project(), null)).box, [600, 400], "a clip that cannot be read leaves the project's shape");
+});
+
+test("a clip from the media bin gives the shape the bin knows", async () => {
+  sizes.set("m1", [640, 640]);
+  const open = project({ scenes: [{ id: "a", source: { type: "video", media_ref: "m1" }, source_dur: 4 }], scene_renders: {} });
+  assert.deepEqual((await boxOf(open, null)).box, [400, 400]);
+});
