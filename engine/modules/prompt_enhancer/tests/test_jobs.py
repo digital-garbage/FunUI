@@ -175,7 +175,7 @@ def test_a_new_message_while_the_helper_works_interrupts_it_instead_of_answering
         def post(self, path):
             return lambda fn: self.app.router.add_post(path, fn) and fn
 
-    body = {"conversation": "h:int", "engine_model": "a/b::q.gguf", "helper": {"sheet": "x", "scenes": 1}}
+    body = {"conversation": "h:int", "engine_model": "a/b::q.gguf", "max_length": "abc", "context_tokens": [], "helper": {"sheet": "x", "scenes": "?"}}
 
     async def scenario():
         app = web.Application()

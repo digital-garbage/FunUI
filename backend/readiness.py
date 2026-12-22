@@ -17,10 +17,11 @@ def _row(level: str, text: str) -> dict:
     return {"level": level, "text": text}
 
 
-def _run(cmd, timeout=20):
+def _run(cmd, timeout=20, answer="stderr"):
+    """(exit code, what it said): `answer` names the stream that holds what is asked, the other one is read when it is empty."""
     try:
         done = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-        return done.returncode, (done.stderr or done.stdout or "").strip()
+        return done.returncode, ((done.stdout or done.stderr) if answer == "stdout" else (done.stderr or done.stdout) or "").strip()
     except (OSError, subprocess.SubprocessError) as exc:
         return 1, str(exc)
 
@@ -87,7 +88,7 @@ def kernel_speed() -> List[dict]:
         return [_row("warn", "There is no graphics card to time.")]
     free, _total = torch.cuda.mem_get_info()
     if free < 14 << 30:
-        return [_row("warn", f"Only {free / 2**30:.0f} GB of the card is free: the timing needs about 14 GB. Stop what is using it and try again.")]
+        rows.append(_row("warn", f"{free / 2**30:.0f} GB of the card is free: the longest clip needs about 14 GB, so its rows may be missing."))
     rows.append(_row("ok", f"Timing on {torch.cuda.get_device_name(0)}, torch {torch.__version__} (CUDA {torch.version.cuda})."))
     if importlib.util.find_spec("comfy_kitchen") is not None:
         text = kitchen_backends()
@@ -122,7 +123,7 @@ def kernel_speed() -> List[dict]:
     return rows
 
 
-COMPILED_IMPORTS = ("comfy_kitchen", "triton", "xformers", "flash_attn", "sageattention", "sageattn3", "bitsandbytes", "onnxruntime", "llama_cpp")
+COMPILED_IMPORTS = ("comfy_kitchen", "triton", "xformers", "flash_attn", "sageattention", "sageattn3", "bitsandbytes", "onnxruntime", "llama_cpp", "torchvision", "spandrel")
 
 
 def _import_probe(name: str):
@@ -158,7 +159,7 @@ def compat_rows() -> List[dict]:
         found = __import__("re").search(r"cu(?:da)?-?(1\d)", pkg.lower())
         if found and major and found.group(1) != major:
             rows.append(_row("warn", f"{pkg} is built for CUDA {found.group(1)} but torch uses CUDA {major}: it needs a build for CUDA {major}."))
-    code, said = _run([sys.executable, "-m", "pip", "check"], 60)
+    code, said = _run([sys.executable, "-m", "pip", "check"], 60, "stdout")
     if code != 0 and said:
         for line in said.splitlines()[:12]:
             rows.append(_row("warn", f"pip check: {line.strip()[:200]}"))

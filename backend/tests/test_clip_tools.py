@@ -165,10 +165,12 @@ def test_a_tool_waits_for_the_card_while_a_generation_holds_it_then_runs_and_can
     assert got["state"] == "queued" and "starts after it" in got["waiting"] and not freed      # waiting: nothing touched yet
     assert wait(t, job)["state"] == "done" and freed == [1]                                      # then the card was freed and the tool ran
     other = t.start("interpolate", sha, "in.mp4", {"multiplier": 2})
-    assert t.stop(other) in (True, False)
+    t.stop(other)
+    assert wait(t, other)["state"] in ("stopped", "done")
 
 
 def test_a_tool_that_runs_out_of_memory_ends_its_own_job_only(tmp_path, monkeypatch):
+    monkeypatch.setattr(clip_tools, "rtx_gap", lambda what: "")
     t, assets = tools(tmp_path)
     sha = assets.put(clip(tmp_path / "in.mp4"), "video") if shutil.which("ffmpeg") else None
     if sha is None:
@@ -219,3 +221,33 @@ def test_a_tool_that_waits_for_another_hears_stop(tmp_path, monkeypatch):
         job = t.start("interpolate", assets.put(b"x", "video"), "a.mp4", {}, "")
         assert t.get(job)["state"] == "queued" and t.stop(job)
         assert wait(t, job, 5)["state"] == "stopped"
+
+
+def test_a_tool_that_cannot_run_says_so_without_taking_the_card(tmp_path, monkeypatch):
+    import threading
+    t, assets = tools(tmp_path)
+    freed = []
+    t.runner = types.SimpleNamespace(exclusive=threading.Lock(), memory=types.SimpleNamespace(release_all=lambda: freed.append(1)))
+    sha = assets.put(b"a clip", "video")
+    monkeypatch.setattr(clip_tools, "rtx_gap", lambda what: f"{what} is not here.")
+    with t.runner.exclusive:                                     # a generation holds the card all along
+        for tool, model in (("interpolate", ""), ("upscale", clip_tools.VSR_NAME), ("upscale", "gone.pth")):
+            assert wait(t, t.start(tool, sha, "in.mp4", {}, model=model), 5)["state"] == "error"
+    assert not freed
+
+
+def test_libraries_that_fail_to_load_are_said_and_the_model_list_stays(tmp_path, monkeypatch):
+    class Broken:
+        def find_spec(self, name, path=None, target=None):
+            if name in ("nvvfx", "spandrel"):
+                raise OSError("libnvngx.so: cannot open shared object file")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    for name in ("nvvfx", "spandrel"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    monkeypatch.setattr(sys, "meta_path", [Broken(), *sys.meta_path])
+    t, _ = tools(tmp_path)
+    t.library = types.SimpleNamespace(listing=lambda: [{"name": "a.pth", "kind": "upscaler"}])
+    got = t.info()
+    assert got["upscale"]["models"] == ["a.pth"] and "does not load here" in got["interpolate"]["rtx_why"]
+    with pytest.raises(clip_tools.ToolError, match="does not load"):
+        clip_tools.reader()

@@ -182,7 +182,7 @@ def register(table, base: str, backend) -> None:
     async def _frames(_req):
         got = await asyncio.to_thread(info)
         fg = got.get("interpolate") or {}
-        return web.json_response({"rtx": fg.get("rtx"), "rtx_offered": bool(got) and (fg.get("rtx") is not None or bool(fg.get("rtx_why")))})
+        return web.json_response({"rtx": fg.get("rtx"), "rtx_offered": bool(got) and (fg.get("rtx") is not None or bool(fg.get("rtx_why"))), "why": str(fg.get("rtx_why") or "")})
 
     @table.post(base + "/api/m/interpolate/run")
     async def _run(req):

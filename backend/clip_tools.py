@@ -104,6 +104,8 @@ def rtx_gap(what: str) -> str:
         import nvvfx
     except (ImportError, ValueError):
         return f"{what} needs the NVIDIA RTX add-on: open it in Settings > Models & Pipeline and press Install."
+    except Exception as exc:  # noqa: BLE001 -- its own library may refuse to load in any way; the other tools go on
+        return f"The NVIDIA RTX add-on is installed but does not load here ({type(exc).__name__}: {exc}). Install it again in Settings > Models & Pipeline."
     if what == FG_NAME and not hasattr(getattr(nvvfx, "VideoFrameGeneration", None), "Mode"):
         return "The installed RTX add-on has no frame generation yet (it updates when switched on again)."
     return ""
@@ -186,13 +188,22 @@ def make_rtx(o):
     return run
 
 
+def reader():
+    """The library that reads upscale models."""
+    try:
+        import spandrel
+    except ImportError as exc:
+        raise ToolError("Upscale models need the spandrel library on the server (it is part of the backend install: update or reinstall the backend).") from exc
+    except Exception as exc:                          # noqa: BLE001 -- torchvision made for another torch fails with an error of its own
+        raise ToolError(f"The spandrel library on the server does not load ({exc}): one of its packages does not fit this torch. Update or reinstall the backend.") from exc
+    return spandrel
+
+
 def make_model(path, device, interrupted=lambda: None):
     """-> the upscale function of an upscale model file (any architecture spandrel reads), run tile by tile."""
     import torch
-    try:
-        from spandrel import ImageModelDescriptor, ModelLoader
-    except ImportError as exc:
-        raise ToolError("Upscale models need the spandrel library on the server (it is part of the backend install: update or reinstall the backend).") from exc
+    spandrel = reader()
+    ImageModelDescriptor, ModelLoader = spandrel.ImageModelDescriptor, spandrel.ModelLoader
     try:
         model = ModelLoader().load_from_file(str(path))
     except Exception as exc:                          # noqa: BLE001 -- a file that is not an image model, said plainly
@@ -349,6 +360,19 @@ class Tools:
                     pass
         return held()
 
+    def _possible(self, tool, model):
+        """Refuses what this server cannot run at all; -> the upscale model's file when one is used."""
+        why = rtx_gap(FG_NAME) if tool == "interpolate" else rtx_gap(VSR_NAME) if model == VSR_NAME else ""
+        if why:
+            raise ToolError(why)
+        if tool == "interpolate" or model == VSR_NAME:
+            return None
+        found = next((f for f, shown in self.library.named() if f.kind == "upscaler" and shown["name"] == model), None)
+        if found is None:
+            raise ToolError(f"{model} is not among this server's upscale models.")
+        reader()
+        return found
+
     def _work(self, job, tool, sha, name, options, model, pieces=()):
         stop = self.stops[job]
 
@@ -357,6 +381,7 @@ class Tools:
                 raise Stopped()
         dst = None
         try:
+            found = self._possible(tool, model)                                     # before the wait, and before generation's models leave the card
             with self._my_turn(interrupted), self._card(job, interrupted):          # one tool at a time, and never beside a generation or a training run
                 interrupted()
                 self._set(job, state="running")
@@ -366,9 +391,6 @@ class Tools:
                 elif model == VSR_NAME:
                     fn, tag, factor = make_rtx(options), "rtx_" + options["quality"].lower(), 1
                 else:
-                    found = next((f for f, shown in self.library.named() if f.kind == "upscaler" and shown["name"] == model), None)
-                    if found is None:
-                        raise ToolError(f"{model} is not among this server's upscale models.")
                     fn, tag, factor = make_model(found.path, self.device, interrupted), Path(model).stem, 1
                 out = video_pipe.free_name(str(self.temp), name or "clip.mp4", tag)
                 frames, made = 0, []

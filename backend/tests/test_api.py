@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -819,3 +820,10 @@ def test_a_client_side_module_with_no_server_part_is_not_a_warning(caplog):
     caplog.set_level(logging.WARNING)
     modules.module_routes()
     assert not [r for r in caplog.records if "routes left out" in r.getMessage() and "No module named" in r.getMessage()]
+
+
+def test_pip_check_names_the_conflict_not_a_warning_beside_it():
+    from backend import readiness
+    code = "import sys; sys.stderr.write('WARNING: leftover folder'); print('a 1 has requirement b==2'); sys.exit(1)"
+    assert readiness._run([sys.executable, "-c", code], 20, "stdout") == (1, "a 1 has requirement b==2")
+    assert readiness._run([sys.executable, "-c", code])[1] == "WARNING: leftover folder"
