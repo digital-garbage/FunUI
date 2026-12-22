@@ -107,6 +107,7 @@ def collect(rows, local):
         total[0] += v * weight
         total[1] += weight
 
+    nearby = []
     for age, row in enumerate(reversed(rows)):
         ideas = ideas_of(row)
         if not row["reward"]:
@@ -121,16 +122,27 @@ def collect(rows, local):
             continue
         clips += 1
         here += id(row) in near
+        nearby.append(id(row) in near)
         if clips <= 3:
             resting.append([str(key) for key, _ in ideas])
         weight = (1. if id(row) in near else OTHERS) * 2 ** (-age / MEMORY)
         rated.append(([key for key, _ in ideas], [vote(row, kind) for _, kind in ideas], _there(row, len(ideas)), weight))
-    for key, (v, weight) in _credit(rated).items():
+    shares = []
+    for key, (v, weight) in _credit(rated, shares).items():
         if weight:
             count(key, v / weight, weight)
     if not votes and not clips:
         return {}
-    return {"votes": {k: [round(a, 4), round(b, 4)] for k, (a, b) in votes.items()}, "resting": resting, "clips": clips, "here": here}
+    # Keep the same fractional blame and recency as the global vote. A long
+    # history elsewhere should not make an unfamiliar setting look familiar.
+    local_votes = {}
+    for close, clip, parts in zip(nearby, rated, shares):
+        if close:
+            for key, v in parts:
+                local_votes[str(key)] = local_votes.get(str(key), 0.) + v * clip[-1]
+    return {"local_votes": {k: round(v, 4) for k, v in local_votes.items()},
+            "votes": {k: [round(a, 4), round(b, 4)] for k, (a, b) in votes.items()},
+            "resting": resting, "clips": clips, "here": here}
 
 
 def orders(rows, local, actions, written):

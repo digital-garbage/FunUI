@@ -338,7 +338,7 @@ def beside(prompt, around, offered):
     return {name: max(-1., min(1., (near - alike * total / n) / (alike + 1))) for name, (total, n, near, alike) in seen.items() if alike}
 
 
-def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), kept=(), order=None, before=(), mixes=None, wanted=(), context=None):
+def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), kept=(), order=None, before=(), mixes=None, wanted=(), context=None, local_votes=None):
     """-> [(number of a drawn phrase in the memory, its link, whether it is the probe)]. The same seed, prompt and ratings give the same ideas.
     own: the numbers of the user's phrases. Only these are drawn; the built-in ones are what links are measured with.
     rated: how many clips of this prompt have a rating. must: the numbers of phrases ratings called missing: they are added whatever the draw says.
@@ -391,6 +391,8 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), ke
                 there = [j for j in there if not any(max(order.get((k, keys[j]), 0.), order.get((keys[j], k), 0.)) < MESS for k in had)]
             if not there:
                 break
+            # The reader caches phrases in arrival order, which can differ after a reload.
+            there.sort(key=lambda j: keys[j])
             settled = float(wish[there].max()) >= SETTLED * REACH
             probe = slot == probed or further < 1 and rng.random() < CURIOUS * early and not settled
             suits = 0.
@@ -418,8 +420,16 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), ke
             if not bool((pick < 0).any()):
                 continue
             j = there[int((pick < 0).nonzero()[0])]
+            out_of_reach[j] = True  # a declined offer must not get another try in this clip
+            # Softmax alone cannot downrank a sole candidate. Give even a probe
+            # the option to pass. Unrelated dislikes count less, and a small
+            # chance remains even after repeated complaints in this setting.
+            total = votes.get(keys[j], (0., 0.))[0]
+            close = (local_votes or {}).get(keys[j], 0.)
+            evidence = -close + .1 * max(0., close - total) if close <= 0 else 0.
+            if evidence and rng.random() > .05 + .95 / (1. + evidence):
+                continue
             out.append((m[j], float(links[kind][j]), probe))
-            out_of_reach[j] = True                                            # not twice in one clip
     return out
 
 
@@ -455,6 +465,7 @@ def add(run):
         return []
     plan = (run.learned or {}).get("ideas") or {}
     votes = {int(k): (float(v[0]), float(v[1])) for k, v in (plan.get("votes") or {}).items()}
+    local_votes = {int(k): float(v) for k, v in (plan.get("local_votes") or {}).items()}
     offered = [(k, p) for k, p in plan.get("own") or () if k in phrases.KINDS and isinstance(p, str) and 0 < len(p) <= 120]
     sent, around = plan.get("own") or (), plan.get("around") or ()
     missing = [(k, p) for k, p in plan.get("missing") or () if k in phrases.KINDS and isinstance(p, str) and 0 < len(p) <= 120][:MUST]
@@ -469,11 +480,16 @@ def add(run):
 
     def bring_back(text):
         """A prompt this computer has not cut yet goes back with the clip: one rewritten on the way, or a later one of a streamed clip."""
-        if plan.get("typed") not in (None, own_ideas.digest(text)):
+        if timed_opening or text != prompt or plan.get("typed") not in (None, own_ideas.digest(text)):
             unseen.append(text)
             run.capture("prompt_text", torch.tensor(list("\n".join(unseen).encode("utf-8")), dtype=torch.uint8, device="cpu"))
 
-    bring_back(prompt)
+    timed_opening = values.get("timed_opening", False)
+    if timed_opening:
+        # The client replaces the unused opening with the actual timed text for ratings.
+        run.capture("timed_opening", torch.ones(1, dtype=torch.uint8, device="cpu"))
+    else:
+        bring_back(prompt)
 
     def mine_for(text):
         """The phrases this prompt may get. One about children gets only its own, nothing from other prompts. Cut here again, because a prompt
@@ -505,8 +521,8 @@ def add(run):
             # A streamed clip keeps the looks and the style it began with, also where its prompt changes. The rest follows the new prompt.
             kept = [i for i in held.know(encoder, tokenizer, begun) if not _against(text, held.names[i], held.kinds[i])] if text != prompt and not own_ideas.about_children(text) else []
             before = [phrases.key(p) for k, p in own_ideas.cut(text) if k == "action"]
-            chosen = draw(held.links(encoder, tokenizer, text), held, text, votes, seed, mine | set(kept), resting, rated, sorted(must), sorted(kept), order, before,
-                          mixes, set(plan.get("wanted") or ()) if text == prompt else (), beside(text, around, sent))
+            chosen = draw(held.links(encoder, tokenizer, text), held, text, votes, seed, mine | set(kept), resting, rated, sorted(must, key=held.keys.__getitem__), sorted(kept, key=held.keys.__getitem__), order, before,
+                          mixes, set(plan.get("wanted") or ()) if text == prompt else (), beside(text, around, sent), local_votes)
             chosen, acts = arrange(chosen, held, order)
             rows = {i: held.rows[i] for i, *_ in chosen}
             if len(acts) > 1:
@@ -524,7 +540,7 @@ def add(run):
             run.note(f"Ideas: none added, {why}")
             return None
         held, chosen, must, states, acts = got
-        if text == prompt:
+        if not asked:
             begun.extend((held.kinds[i], held.names[i]) for i, *_ in chosen if held.kinds[i] in ("look", "style"))
         used.update({held.keys[i]: held.kinds[i] for i, *_ in chosen})
         first.append(len(used))
@@ -532,7 +548,7 @@ def add(run):
         run.capture("ideas_v2", idea_votes.record(ideas[:first[0]]))
         if ideas[first[0]:]:
             run.capture("ideas_later_v1", idea_votes.record(ideas[first[0]:], idea_votes.LATER))
-        if text == prompt and len(acts) > 1:
+        if not asked and len(acts) > 1:
             run.capture("order_v1", torch.tensor((acts + [0] * ORDERED)[:ORDERED], dtype=torch.long, device="cpu"))
         what = {"scene": "thing", "action": "action", "camera": "camera move", "look": "look", "sound": "sound", "style": "style"}
         run.note(f"Ideas added, {clips} rated clips with ideas so far: " + ", ".join(
@@ -553,8 +569,10 @@ def add(run):
                 at += len(states[i])
         return torch.cat([states[i] for i, *_ in chosen])
 
-    rows = rows_for(prompt)
-    asked = {prompt: rows}
+    asked = {}
+    rows = None
+    if not timed_opening:
+        rows = asked[prompt] = rows_for(prompt)
 
     def extend(text, embeds, token_tags):
         """The states and tags of another prompt of this clip, with ideas of its own; the same ones when the prompt is the same."""
@@ -562,6 +580,11 @@ def add(run):
             try:
                 bring_back(text)
                 asked[text] = rows_for(text)
+                if asked[text] is not None and len(first) == 1:
+                    # The first chunk may have finished without ideas. A later
+                    # draw still needs a rating record. Preserve real gains.
+                    if not values.get("focus_recorded"):
+                        run.capture("focus", torch.zeros(2, device="cpu"))
             except Exception as exc:                     # noqa: BLE001 -- the clip is worth more than its ideas
                 asked[text] = None
                 run.note(f"Ideas: none added to a later prompt, it stopped with an error ({type(exc).__name__}: {str(exc)[:200]})")

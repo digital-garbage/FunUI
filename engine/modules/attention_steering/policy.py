@@ -68,7 +68,10 @@ def select(rows, pair, gains, feedback, *, approved=None):
         labels.append(label)
         key = d.get("match_v1")
         if getattr(key, "shape", None) == (16,) and key.dtype == np.uint8:
-            groups[key.tobytes()].append((examples[-1], label))
+            # Same noise and prompt can still have different added ideas or action orders.
+            # Include the recorded draw so this works for already rated clips too.
+            ideas = tuple(d[name].tobytes() for name in ("ideas_v1", "ideas_v2", "order_v1") if name in d)
+            groups[key.tobytes(), ideas].append((examples[-1], label))
     if len(labels) < 2:
         return pair, PHASES[0], False, 0
     # A seed gets one contrast even when a single clip has many reruns.

@@ -139,6 +139,19 @@ def choose(rows, cond=None, *, matched=False):
     return max((t for t in candidates if t != last), key=score)
 
 
+HISTORY_LIMIT = 256
+
+
+def shortlist(history, prompt, clips):
+    """Keep recent pieces, then rotate older ones without discarding the local library."""
+    if len(history) <= HISTORY_LIMIT:
+        return history
+    recent = HISTORY_LIMIT // 2
+    older = history[:-recent]
+    start = (int(own_ideas.digest(prompt), 16) + clips * recent) % len(older)
+    return [older[(start + i) % len(older)] for i in range(HISTORY_LIMIT - recent)] + history[-recent:]
+
+
 def prepare(run):
     settings = getattr(run, "settings", None) or {}
     if settings.get("force") and not settings.get("ideas_only"):
@@ -155,7 +168,9 @@ def prepare(run):
     # A prompt about to be rewritten gives no ideas: the text that replaces it does, and comes back with the clip.
     rewritten = getattr(run, "rewritten", False)
     others, said = own_ideas.learn(run.taste, "" if rewritten else run.prompt)
-    offered = others + [list(x) for x in said]
+    if not rewritten and own_ideas.about_children(run.prompt):
+        others = []
+    offered = shortlist(others, run.prompt, ideas.get("clips", 0)) + [list(x) for x in said]
     if offered or rewritten:
         ideas["own"] = offered
         actions = {phrases.key(p) for k, p in offered if k == "action"}
@@ -237,8 +252,13 @@ def finished(store, rows):
     those of the typed ones, and the text itself is not stored."""
     rows = dict(rows)
     text = rows.pop("prompt_text", None)
-    if text is not None:
-        _, said = own_ideas.learn(store, bytes(text.tolist()).decode("utf-8", "ignore"))
+    actual = bytes(text.tolist()).decode("utf-8", "ignore") if text is not None else ""
+    if rows.pop("timed_opening", None) is not None:
+        from client.rating_context import signature
+        rows.pop("said_v1", None)
+        rows["terms_v1"] = signature(actual)
+    if actual:
+        _, said = own_ideas.learn(store, actual)
         typed = rows.get("said_v1")
         if said:
             rows["said_v1"] = own_ideas.numbers(said, () if typed is None else [int(k) for k in typed.ravel() if k])

@@ -101,3 +101,19 @@ def test_full_window_can_explore_and_then_reuse():
             break
     else:
         raise AssertionError("Full history forced continuous exploration")
+
+
+def test_contrasts_require_same_ideas_in_same_order():
+    rows = [{"reward": vote, "rows": {"focus": np.array([p, .03]), "match_v1": key().numpy()}}
+            for vote, p in ((1, .03), (-1, .06))]
+
+    def contrasts():
+        return policy.select(rows, (.06, .03), [1.] * 36, client.feedback)[-1]
+
+    ideas = np.array([[11, 2], [12, 2]])
+    rows[0]["rows"]["ideas_v2"] = ideas
+    assert contrasts() == 0
+    rows[1]["rows"]["ideas_v2"] = ideas[::-1]
+    assert contrasts() == 0
+    rows[1]["rows"]["ideas_v2"] = ideas
+    assert contrasts() == 1

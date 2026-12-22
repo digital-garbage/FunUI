@@ -1111,6 +1111,17 @@ def _run(manifest, ctx) -> dict:
                      "text_tags": getattr(cond, "token_tags", None), "prompt": getattr(cond, "embeds", None)}       # Two stages may hand its plan here; the prompt is read-only
     _say(ctx, "setting up the run's modules (attention, adapters, schedule)", compact="Setting up modules")
     ctx.join("sample", model=model, values=sample_values)
+    # Streaming may have registered after steering. Resolve the opening
+    # prompt only once every sampling module has supplied its settings.
+    prepare_ideas = sample_values.pop("prepare_ideas", None)
+    if prepare_ideas:
+        cfg = sample_values.get("streaming") or {}
+        timed = cfg.get("timed")
+        if timed:
+            from . import stream
+            frames = stream.chunk_frames(max(2, min(128, int(cfg.get("chunk", stream.CHUNK_LATENTS)))))
+            sample_values["timed_opening"] = stream.chunk_prompt(timed, 0, frames, FPS) >= 0
+        prepare_ideas()
     if "steered_prompt" in sample_values:
         cond = cond._replace(embeds=sample_values["steered_prompt"], token_tags=sample_values.get("steered_tags", cond.token_tags))
     # Do not regenerate a grid owned or bent by an adapter or a schedule hook.

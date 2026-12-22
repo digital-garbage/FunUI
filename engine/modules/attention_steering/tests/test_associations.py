@@ -547,3 +547,64 @@ def test_a_long_dictionary_is_read_over_several_runs(reader, monkeypatch):
     assert held.know(*reader, [tuple(own[-1])]) and not held.waiting            # the latest phrases came first
     assert all(len(held.members[k]) == held.unit[k].shape[1] for k in phrases.KINDS)
     held._forget()
+
+
+@torch.no_grad()
+def test_lone_disliked_action_can_rest_even_when_probed(reader):
+    held = associations.memory(*reader)
+    links = {k: torch.zeros(len(m)) for k, m in held.members.items()}
+    target = phrases.ALL.index(("action", "starts running"))
+
+    def frequency(reward, nearby):
+        history = [row(["starts running"], reward) for _ in range(12)]
+        plan = idea_votes.collect(history, history if nearby else [])
+        votes = {int(k): v for k, v in plan["votes"].items()}
+        local = {int(k): v for k, v in plan["local_votes"].items()}
+        return sum(bool(associations.draw(links, held, "A runner waits.", votes, seed, {target},
+                                          rated=plan["here"], local_votes=local)) for seed in range(100))
+
+    disliked, elsewhere, liked = frequency(-1, True), frequency(-1, False), frequency(1, True)
+    assert 0 < disliked < 25 < elsewhere < liked
+
+
+def test_draw_is_independent_of_phrase_cache_order(reader):
+    held = associations.memory(*reader)
+    own = [("action", "raises a blue umbrella"), ("action", "unfolds a yellow map")]
+
+    @torch.no_grad()
+    def draws(warm):
+        held._forget()
+        if warm:
+            held.know(*reader, own[:1])
+        mine = held.know(*reader, own)
+        links = held.links(*reader, "A train stops.")
+        return [[held.names[i] for i, *_ in associations.draw(links, held, "A train stops.", {}, s, mine)]
+                for s in range(12)]
+
+    assert draws(False) == draws(True)
+
+
+@pytest.mark.parametrize("opening", [True, False])
+def test_first_ideas_in_timed_prompt_can_be_rated(reader, opening):
+    from engine.modules.attention_steering import server
+    prompt = "A paper boat waits." if opening else "Still."
+    run = run_for(reader, prompt, learned={"ideas": {"own": [], "typed": own_ideas.digest(prompt)}},
+                  streaming=None)
+    hooks = {}
+    run.settings = {"ideas_only": True}
+    run.hooks = SimpleNamespace(state=SimpleNamespace(steps=8, step=7, probing=False), add=hooks.__setitem__)
+    server.sample(run)
+    run.values["timed_opening"] = opening
+    run.values.pop("prepare_ideas")()
+    assert "ideas_v2" not in run.captures
+    if opening:
+        assert "timed_opening" in run.captures
+    else:
+        hooks["step_after"](7, None, None)
+    x = run.values["prompt"]
+    added, _ = run.values["with_ideas"]("A train stops near a red bridge. A bird flies over the river.", x, run.values["text_tags"])
+    assert added.shape[1] > x.shape[1]
+    hooks["attention"](lambda *args: None, None, None, None, {"block_index": 10})
+    hooks["step_after"](7, None, None)
+    assert not run.captures["focus"].any()
+    assert not any(k == phrases.key("a paper boat") for k, _ in idea_votes.ideas_of({"rows": run.captures}))

@@ -81,6 +81,11 @@ def prompt_at(timed, seconds):
     return at
 
 
+def chunk_prompt(timed, index, frames, fps):
+    """A change takes the nearest chunk start, including the very first one."""
+    return prompt_at(timed, (index + .5) * frames / fps)
+
+
 def chunk_frames(latents: int = CHUNK_LATENTS) -> int:
     """Video frames a chunk of `latents` latent frames decodes to: every block of 5 latent frames is 17 frames (its first latent frame is one
     picture, the others four), and a partial block at the end keeps the same pattern (the VAE's own rule)."""
@@ -206,7 +211,7 @@ def run(env: Env) -> dict:
         return cond
 
     def chunk_cond(i):
-        k = prompt_at(timed, (i + 0.5) * cf / env.fps)          # the prompt ruling at the chunk's middle: a change takes the nearest chunk start
+        k = chunk_prompt(timed, i, cf, env.fps)
         if k >= 0:
             used.add(k)
         key = (k, lead and i > 0)

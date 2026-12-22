@@ -196,7 +196,7 @@ def finish(job_id: str, pending: Optional[dict], job: dict) -> None:
             required = getattr(client_part(module_id), "REQUIRED_CAPTURE", None)
             if required and required not in rows:
                 continue
-            if required and pending.get("prompt"):
+            if required and pending.get("prompt") and "terms_v1" not in rows:
                 from .rating_context import signature
                 rows["terms_v1"] = signature(pending["prompt"])
             if not rows:

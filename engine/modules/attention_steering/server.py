@@ -114,10 +114,18 @@ def sample(run):
     observed_correction = {}
     edits = context.condition(run, learned.get("directions", {}))
     ideas = []
-    try:
-        ideas = associations.add(run)
-    except Exception as exc:                         # noqa: BLE001 -- the clip is worth more than its ideas
-        run.note(f"Ideas: none added, it stopped with an error ({type(exc).__name__}: {str(exc)[:200]})")
+
+    def prepare_ideas():
+        try:
+            ideas.extend(associations.add(run))
+        except Exception as exc:                         # noqa: BLE001 -- the clip is worth more than its ideas
+            run.note(f"Ideas: none added, it stopped with an error ({type(exc).__name__}: {str(exc)[:200]})")
+
+    if "streaming" in values and callable(values.get("reader")):
+        values["prepare_ideas"] = prepare_ideas
+    else:
+        prepare_ideas()
+
     joint = None
     recalled = False
     observed_gains = [-1.] * 36
@@ -268,7 +276,7 @@ def sample(run):
                  f"marked words boosted in {len(raised_rows)} attention calls ({raised} head-token pairs), suppression {suppressed} video rows")
         if active:
             embeds = (getattr(run, "values", None) or {}).get("prompt")
-            if torch.is_tensor(embeds) and embeds.ndim >= 2:
+            if not values.get("timed_opening") and torch.is_tensor(embeds) and embeds.ndim >= 2:
                 pooled = embeds.reshape(-1, embeds.shape[-1]).mean(0, dtype=torch.float32).half().cpu()
                 if torch.isfinite(pooled).all():
                     run.capture("cond", pooled)
@@ -286,6 +294,7 @@ def sample(run):
             run.capture("joint_v1", torch.tensor(joint, dtype=torch.long, device="cpu"))
             # The clip is kept for its marks. Zero amounts tell the learner that only the marked words or region ran.
             run.capture("focus", torch.tensor([prompt, temporal] if changed else [0., 0.], device="cpu"))
+            values["focus_recorded"] = True
 
     run.hooks.add("attention", attention)
     run.hooks.add("step_after", report)

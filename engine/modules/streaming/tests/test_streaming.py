@@ -573,3 +573,18 @@ def test_a_streamed_clip_keeps_its_frames_from_before_the_look_when_asked(monkey
     if touched:
         got = probe([d for k, d in saved if k == "video/mp4"][0], tmp_path)
         assert int(got["video"]["nb_read_frames"]) == 51 and "audio" in got
+
+
+@pytest.mark.parametrize("start, replaced", [(0., True), (.3, True), (.5, False)])
+def test_idea_setup_follows_actual_first_chunk(monkeypatch, start, replaced):
+    ctx, _, _ = setup(monkeypatch)
+    seen = []
+
+    def join(self, station, values=None, **kw):
+        if station == "sample":
+            values["prepare_ideas"] = lambda: seen.append(values["timed_opening"])
+            values["streaming"] = {"timed": [(start, "later")], "chunk": 5}
+
+    monkeypatch.setattr(ctx, "join", join)
+    server.run(manifest(34), ctx())
+    assert seen == [replaced]

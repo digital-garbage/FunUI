@@ -26,7 +26,7 @@ def logit_limit(prompt, temporal):
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Attention steering",
                 "hint": "Adds things, actions, camera moves, looks and sounds that belong with your prompt, and learns from your ratings which kinds to bring back and which to leave out. "
-                        "Ideas come only from pieces of your own prompts, so different prompts bring more. Your prompt stays as it is, and the log names what was added. Uses up to 2,000 ratings of the model file or Taste key and gives more weight to similar scenes. "
+                        "The worker, including a rented GPU server, receives up to 256 readable phrases from earlier prompts under this key or model. The log names the ideas added. Your prompt stays as it is. Uses up to 2,000 ratings of the model file or Taste key and gives more weight to similar scenes. "
                         "Variability feedback adjusts how widely it explores. Experimental."},
     "ideas_only": {"type": "bool", "default": False, "label": "Ideas only",
                    "hint": "Adds the ideas and nothing else: no pull to the prompt or the previous frame, no change to words or marked regions. "

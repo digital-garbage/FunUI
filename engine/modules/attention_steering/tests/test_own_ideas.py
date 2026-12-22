@@ -179,3 +179,33 @@ def test_a_refusal_of_the_enhancer_is_not_learned():
     for text in ("I'm sorry, but I can't help with that request.", "I cannot create a video of a red boat.", "As an AI, I only describe calm harbours."):
         assert own_ideas.cut(text) == []
     assert own_ideas.cut("A sorry looking dog walks along a harbour. She can't stop smiling.")
+
+
+def test_worker_gets_a_rotating_subset_without_trimming_local_history(store):
+    history = [["scene", f"a blue boat {i}"] for i in range(600)]
+    own_ideas._file(store).parent.mkdir(parents=True, exist_ok=True)
+    own_ideas._write(own_ideas._file(store), history)
+    run = SimpleNamespace(taste=store, prompt="Still.", cond=None, note=lambda _: None)
+    first = client.prepare(run)[0]["ideas"]["own"]
+    assert len(first) == client.HISTORY_LIMIT and first[-1] == history[-1]
+    assert first == client.shortlist(history, run.prompt, 0) != client.shortlist(history, run.prompt, 1)
+    assert own_ideas.read(store) == history
+    run.prompt = "A child waits."
+    assert not any(p in history for p in client.prepare(run)[0].get("ideas", {}).get("own", []))
+
+
+def test_unused_opening_gets_no_word_credit_or_prompt_match(store):
+    from client import learning, rating_context
+    from engine.modules.attention_steering import ID
+    original, actual = "A paper boat waits.", "A rusty pier glows."
+    _, pending, _ = learning.prepare({"plan": [{"module": ID}], "inputs": {"prompt": original},
+                                      "taste": {"key": "key"}, "settings": {ID: {"ideas_only": True}}})
+    captures = {"focus": np.zeros(2, np.float32), "timed_opening": np.ones(1, np.uint8),
+                "prompt_text": np.frombuffer(actual.encode(), np.uint8)}
+    learning.finish("timed", pending, {"captures": {ID: {k: learning.pack_array(v) for k, v in captures.items()}}})
+    taste.rate("timed", "liked")
+    rows = taste.load("key", ID)["rows"][0]["rows"]
+    assert phrases.key("a paper boat") not in rows["said_v1"]
+    assert phrases.key("a rusty pier") in rows["said_v1"]
+    assert np.array_equal(rows["terms_v1"], rating_context.signature(actual))
+    assert "timed_opening" not in rows and "prompt_text" not in rows
