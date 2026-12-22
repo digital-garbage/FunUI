@@ -287,6 +287,25 @@ def test_continue_wording_leads_every_chunk_after_the_first(monkeypatch):
     assert [s["cond"] for s in Fake.seen] == ["enc:p", "enc:" + lead + "p", "enc:" + lead + "last", "enc:" + lead + "last", "enc:" + lead + "last"]
 
 
+def test_rows_a_module_added_to_the_prompt_reach_chunks_with_another_wording(monkeypatch):
+    from collections import namedtuple
+    Cond, asked = namedtuple("Cond", "embeds token_tags"), []
+    monkeypatch.setattr(Fake, "encode", lambda self, prompt, *a, **kw: Cond(torch.zeros(1, len(prompt), 4), torch.ones(len(prompt), dtype=torch.long)))
+    Ctx, pushed, saved = setup(monkeypatch)
+
+    def join(self, station, values=None, **kw):
+        if station == "sample":
+            values["streaming"] = {"history": 2, "anchor": True, "every": 1, "continue_wording": True, "timed": [(1.5, "last")]}
+            values["with_ideas"] = lambda text, embeds, tags: asked.append(text) or (torch.cat([embeds, torch.ones(1, 7, 4)], 1), torch.ones(embeds.shape[1] + 7, dtype=torch.long))
+
+    monkeypatch.setattr(Ctx, "join", join)
+    server.run(manifest(85), Ctx())
+    lead = stream.CONTINUES
+    sizes = [1, len(lead + "p") + 7] + [len(lead + "last") + 7] * 3
+    assert [(s["cond"].embeds.shape[1], len(s["cond"].token_tags)) for s in Fake.seen] == [(n, n) for n in sizes]
+    assert asked == ["p", "last"]                    # without the lead, which says nothing about the video
+
+
 def test_the_growing_video_decodes_each_chunks_sound_once_with_the_chunk_before_as_context():
     from engine.models.h3 import stream
     calls = []

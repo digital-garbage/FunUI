@@ -634,6 +634,8 @@ def _sound_rows(data):
         if row.get("mixed") is True:
             continue                                  # a clip bank: rows of different sizes are the point
         for name, v in captured.items():
+            if name == "ideas_v1":                    # nothing reads it any more, and it had no fixed size
+                continue
             if shapes.setdefault(name, tuple(v.shape)) != tuple(v.shape):
                 return False
     return True

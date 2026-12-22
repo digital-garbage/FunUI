@@ -55,10 +55,11 @@ def test_ideas_are_added_after_an_untouched_prompt(reader):
     run = run_for(reader, "a boxer sits in the corner")
     chosen = associations.add(run)
     out, x = run.values["steered_prompt"], run.values["prompt"]
-    assert 2 <= len(chosen) <= 4 and out.shape[1] > x.shape[1]
+    assert 1 <= len(chosen) <= 4 and out.shape[1] > x.shape[1]
     assert torch.equal(out[:, :x.shape[1]], x) and out.dtype == x.dtype
     assert run.values["steered_tags"].tolist() == [1] * out.shape[1]
-    assert run.captures["ideas_v1"].tolist() == [phrases.KEYS[i] for i in chosen]
+    kept = run.captures["ideas_v2"]
+    assert kept.shape == (idea_votes.ROOM, 2) and idea_votes.ideas_of({"rows": {"ideas_v2": kept}}) == [(phrases.KEYS[i], phrases.ALL[i][0]) for i in chosen]
     assert run.notes[0].startswith("Ideas added") and phrases.ALL[chosen[0]][1] in run.notes[0]
     again = run_for(reader, "a boxer sits in the corner")
     assert associations.add(again) == chosen                                   # the same seed gives the same ideas
@@ -85,8 +86,50 @@ def test_a_likely_idea_follows_the_votes(reader):
     target = held.members["scene"][7]
     key = phrases.KEYS[target]
     def share(votes):
-        return np.mean([target in associations.draw(links, held, prompt, votes, s) for s in range(300)])
+        return np.mean([target in [i for i, _ in associations.draw(links, held, prompt, votes, s)] for s in range(300)])
     assert share({key: (6., 6.)}) > .5 > .05 > share({}) >= share({key: (-6., 6.)})
+    links["scene"][7] = 3.
+    assert share({key: (-6., 6.)}) < .05 < .5 < share({})                      # dislikes beat a strong link
+
+
+def test_what_a_clip_just_had_comes_back_later(reader):
+    held = associations.memory(*reader)
+    links = {k: torch.zeros(len(m)) for k, m in held.members.items()}
+    links["scene"][7] = 2.
+    target = held.members["scene"][7]
+    def share(resting):
+        return np.mean([target in [i for i, _ in associations.draw(links, held, "a boxer", {}, s, resting)] for s in range(300)])
+    key = phrases.KEYS[target]
+    assert share([{key}]) < share([set(), set(), {key}]) < share([])
+
+
+def test_a_long_prompt_does_not_raise_every_link(reader):
+    encoder, words = reader
+    held = associations.memory(encoder, words)
+    text = "a boxer sits in the corner while rain falls on the roof"
+    for prompt in (text, " ".join([text] * 9)):
+        with torch.no_grad():
+            links = held.links(encoder, words, prompt)
+        assert all(abs(float(x.median())) < 1e-5 for x in links.values())
+
+
+def test_another_prompt_of_the_clip_gets_ideas_too(reader):
+    run = run_for(reader, "a boxer sits in the corner")
+    chosen = associations.add(run)
+    x, tags = torch.randn(1, 5, WIDTH), torch.ones(5, dtype=torch.long)
+    extend = run.values["with_ideas"]
+    same, same_tags = extend("a boxer sits in the corner", x, tags)
+    added = run.values["steered_prompt"][:, run.values["prompt"].shape[1]:]
+    assert torch.equal(same[:, 5:], added) and len(same_tags) == same.shape[1]
+    other, other_tags = extend("a train leaves", x.to(torch.bfloat16), tags)
+    assert other.dtype == torch.bfloat16 and other.shape[1] > 5 and len(other_tags) == other.shape[1]
+    kept = [k for k, _ in idea_votes.ideas_of({"rows": run.captures})]
+    assert kept[:len(chosen)] == [phrases.KEYS[i] for i in chosen]             # a rating is about all ideas of the clip
+
+
+def test_a_rating_changes_the_ideas_of_the_same_seed(reader):
+    seen = {tuple(associations.add(run_for(reader, "a boxer sits", learned={"ideas": {"clips": n}}))) for n in range(5)}
+    assert len(seen) > 1
 
 
 def test_what_the_prompt_says_is_not_drawn_again():
@@ -103,15 +146,18 @@ def test_no_reader_or_swapped_prompts_add_nothing(reader):
     assert associations.add(run) == [] and "steered_prompt" not in run.values
 
 
+KIND = {phrase: kind for kind, phrase in phrases.ALL}
+
+
 def row(ideas, reward, **faults):
-    return {"rows": {"ideas_v1": np.array([phrases.key(i) for i in ideas])}, "reward": reward, "faults": faults}
+    return {"rows": {"ideas_v2": idea_votes.record([(phrases.key(i), KIND[i]) for i in ideas]).numpy()}, "reward": reward, "faults": faults}
 
 
 def test_votes_go_to_the_kind_a_complaint_is_about():
     ideas = ("a suitcase", "starts running", "the camera tilts up")
     def votes(**faults):
         r = row(ideas, -1., **faults)
-        return [np.sign(idea_votes.collect([r], [r]).get(str(phrases.key(i)), [0])[0]) for i in ideas]
+        return [np.sign(idea_votes.collect([r], [r])["votes"].get(str(phrases.key(i)), [0])[0]) for i in ideas]
     assert votes() == [-1, -1, -1]
     assert votes(composition="camera") == [1, 1, -1]
     assert votes(motion="wrong") == [1, -1, 1]
@@ -121,6 +167,13 @@ def test_votes_go_to_the_kind_a_complaint_is_about():
 
 def test_other_prompts_and_old_votes_count_less():
     new, old = row(["a suitcase"], 1.), row(["a suitcase"], -1.)
-    total, weight = idea_votes.collect([old, new], [new])[str(phrases.key("a suitcase"))]
+    total, weight = idea_votes.collect([old, new], [new])["votes"][str(phrases.key("a suitcase"))]
     assert .6 < total < 1. and 1.2 < weight < 1.35
     assert idea_votes.collect([{"rows": {}, "reward": 1.}], []) == {}
+
+
+def test_clips_are_counted_not_ideas():
+    a, b = row(["a suitcase", "a train"], 1.), row(["a suitcase"], -1.)
+    got = idea_votes.collect([a, {"rows": {}, "reward": 1.}, b], [a, b])
+    assert got["clips"] == 2
+    assert got["resting"] == [[str(phrases.key("a suitcase"))], [str(phrases.key(i)) for i in ("a suitcase", "a train")]]

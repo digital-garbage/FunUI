@@ -1,7 +1,8 @@
 """What the text reader is asked about: everyday things, events and camera moves, each a few words long.
 
 This is a vocabulary, not a menu. Which of these a clip gets is decided by what its prompt lights up in the reader and by ratings.
-People stand in the background, so that they join the ones a prompt asks for instead of replacing them.
+People stand in the background, so that they join the ones a prompt asks for instead of replacing them. All of them are adults: children
+appear only where a prompt asks for them.
 """
 import hashlib
 
@@ -21,9 +22,9 @@ a tall tree, a field of flowers, tall grass, falling leaves, a dense forest, a m
 falling rain, rain on a window, a thunderstorm, a flash of lightning, thick fog, heavy clouds, a rainbow, a sunset, a sunrise, a full moon, a starry sky, strong wind, falling snow, puddles, drifting smoke, steam, a campfire, sparks, floating dust, bubbles, confetti, fireworks
 warm sunlight, cold moonlight, candlelight, deep shadows, a single spotlight, neon light, a bright light behind the subject, light through the blinds, a flickering light, a long shadow, a reflection in the water, a reflection in glass, darkness
 a dog, a cat, a horse, a cow, a flock of birds, a pigeon, an owl, an eagle, a butterfly, a bee, a spider, a frog, a rabbit, a fox, a wolf, a bear, a mouse, a school of fish, a whale, a dolphin, a chicken
-a child in the background, an old man in the background, an old woman in the background, a couple in the background, a crowd in the background, friends in the background, a family in the background, a stranger in the background,
+an old man in the background, an old woman in the background, a couple in the background, a crowd in the background, friends in the background, a stranger in the background,
 a dancer in the background, a musician in the background, a police officer in the background, a doctor in the background, a cook in the background, passengers in the background, spectators in the background, a coach in the background
-a ball, a kite, a swing, a teddy bear, a rope, a bucket, a paper lantern, a tent, a picnic blanket, a merry-go-round, a wedding, a parade, a street festival, a school, a hospital, a library, a museum, a theater stage, a circus, a gym, a boxing ring, a swimming pool, a football field, a workshop, a robot, a sword
+a ball, a kite, a rope, a bucket, a paper lantern, a tent, a picnic blanket, a wedding, a parade, a street festival, a hospital, a library, a museum, a theater stage, a circus, a gym, a boxing ring, a swimming pool, a football field, a workshop, a robot, a sword
 tears, sweat, a scar, wet hair, hair in the wind, trembling hands, a nervous smile, an empty chair, a broken window, a pile of clothes, dirty dishes, a dusty shelf
 """)
 
@@ -45,16 +46,6 @@ the focus shifts from the front to the back, the background is blurred, a wide s
 KINDS = ("scene", "action", "camera")
 LEAD = {"scene": "A photo of", "action": "The subject", "camera": "In this shot"}      # read with the phrase, then left out
 ALL = tuple((kind, phrase) for kind, phrases in zip(KINDS, (SCENE, ACTION, CAMERA)) for phrase in dict.fromkeys(phrases))
-
-# Ordinary prompts. A phrase counts for a clip only as far as its prompt lights it up more than these do.
-USUAL = (
-    "A dog sits on a grassy field.", "A woman walks down a busy street.", "A boat floats on a calm lake.", "An old man reads a newspaper in a cafe.",
-    "A car drives along a mountain road at night.", "Two friends talk in a kitchen.", "A child builds a sandcastle.", "A city skyline in the evening.",
-    "A musician plays on a small stage.", "A cat sleeps on a sofa.", "A soldier stands guard in the snow.", "A close-up of a flower in the rain.",
-    "A scientist works in a laboratory.", "A football player runs across the field.", "An astronaut floats in space.", "A chef prepares a meal.",
-    "A castle on a hill in the fog.", "A girl looks out of a train window.", "A robot repairs a machine.", "A portrait of a man in a dark room.",
-    "Waves hit the rocks.", "A teacher writes on a blackboard.", "A crowd dances in a club.", "A wizard opens an ancient book.")
-
 
 def key(phrase):
     """A stable number for a phrase, kept beside a rated clip instead of the words."""

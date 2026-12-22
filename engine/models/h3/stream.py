@@ -215,6 +215,10 @@ def run(env: Env) -> dict:
                 return env.cond
             text = timed[k][1] if k >= 0 else env.prompt
             conds[key] = env.encode((CONTINUES if key[1] else "") + text)
+            extend = env.sample_values.get("with_ideas")         # what a module added to the job's prompt belongs to every chunk
+            if extend is not None:
+                embeds, tags = extend(text, conds[key].embeds, conds[key].token_tags)
+                conds[key] = conds[key]._replace(embeds=embeds, token_tags=tags)
             if k >= 0:
                 ctx.note("Streaming", f"from {timed[k][0]:g} s the prompt is: {timed[k][1][:80]}")
         return conds[key]

@@ -4,7 +4,24 @@ from . import phrases
 OTHERS = .3                      # what a rating of another prompt counts
 MEMORY = 30                      # ratings after which a vote counts half, so a change of taste gets through
 
-KIND_OF = {key: kind for (kind, _), key in zip(phrases.ALL, phrases.KEYS)}
+ROOM = 16                        # ideas kept beside one clip
+
+
+def record(ideas):
+    """[(phrase number, kind)] -> [ROOM, 2] numbers, always the same size, filled up with zeros."""
+    import torch
+    out = torch.zeros(ROOM, 2, dtype=torch.long, device="cpu")
+    for i, (key, kind) in enumerate(ideas[:ROOM]):
+        out[i, 0], out[i, 1] = key, 1 + phrases.KINDS.index(kind)
+    return out
+
+
+def ideas_of(row):
+    """[(phrase number, kind)] of a rated clip, None when it was given none."""
+    held = row["rows"].get("ideas_v2")
+    if held is None or held.ndim != 2 or held.shape[1] != 2:
+        return None
+    return [(int(key), phrases.KINDS[int(kind) - 1]) for key, kind in held if key and 0 < kind <= len(phrases.KINDS)] or None
 
 
 def vote(row, kind):
@@ -24,18 +41,24 @@ def vote(row, kind):
 
 
 def collect(rows, local):
-    """{phrase number: [sum of votes, weight]} from all rated clips. local: those with a prompt like this one."""
+    """What the server draws with. votes: {phrase number: [sum of votes, weight]} from all rated clips, clips: how many those are,
+    resting: the ideas of the latest ones, newest first. local: the clips with a prompt like this one."""
     near = {id(r) for r in local}
-    out = {}
+    votes, resting, clips = {}, [], 0
     for age, row in enumerate(reversed(rows)):
-        ideas = row["rows"].get("ideas_v1")
+        ideas = ideas_of(row)
         if ideas is None or not row["reward"]:
             continue
+        clips += 1
+        if clips <= 3:
+            resting.append([str(key) for key, _ in ideas])
         weight = (1. if id(row) in near else OTHERS) * 2 ** (-age / MEMORY)
-        for key in map(int, ideas.ravel()):
-            v = vote(row, KIND_OF[key]) if key in KIND_OF else 0
+        for key, kind in ideas:
+            v = vote(row, kind)
             if v:
-                total = out.setdefault(str(key), [0., 0.])
+                total = votes.setdefault(str(key), [0., 0.])
                 total[0] += v * weight
                 total[1] += weight
-    return {k: [round(a, 4), round(b, 4)] for k, (a, b) in out.items()}
+    if not clips:
+        return {}
+    return {"votes": {k: [round(a, 4), round(b, 4)] for k, (a, b) in votes.items()}, "resting": resting, "clips": clips}
