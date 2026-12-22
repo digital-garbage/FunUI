@@ -253,3 +253,29 @@ def test_the_window_kernel_check_catches_a_wrong_answer():
     W._check(q, k, v, right, coords, (3, 4, 4), (1, 2, 2))
     with pytest.raises(RuntimeError):
         W._check(q, k, v, right + 1.0, coords, (3, 4, 4), (1, 2, 2))
+
+
+def test_a_full_card_in_the_window_costs_one_call_not_the_window(monkeypatch):
+    from backend.hooks import RunHooks
+    layout = dit.PackedLayout(4, 9, 16, 16, 9)
+
+    class Attending(FakeDenoiser):
+        def __call__(self, xv, xa, sigma, text, payload, attend=None, **kw):
+            if tuple(xv.shape[2:]) == (9, 16, 16):
+                x = torch.ones(1, 1, layout.seq_len, 8)
+                attend(x, x, x, {"layout": layout})
+            return super().__call__(xv, xa, sigma, text, payload, attend, **kw)
+
+    m, tries, notes = object.__new__(h3.H3), [], []
+    m.denoiser, m.sampling = Attending(), S.ModelSamplingAV()
+
+    def full(q, k, v, layout, win):
+        tries.append(win)
+        raise torch.OutOfMemoryError("full")
+    monkeypatch.setattr(W, "attend", full)
+    hooks = RunHooks()
+    st = Stages({"finish_by": "c2s", "c2s_delta": 0.005, "c2s_size": 0.5, "c2s_window": True}, lambda t: None)
+    cond = types.SimpleNamespace(embeds=torch.zeros(1, 4, 8), token_tags=torch.zeros(1, 4, dtype=torch.long))
+    m.denoise(cond, [torch.Size([1, 24, 9, 16, 16]), torch.Size([1, 32, 2, 9])], 1, torch.tensor([1.0, 0.8, 0.5, 0.3, 0.2, 0.1, 0.0]),
+              steppers.euler, hooks.stepper(), torch.device("cpu"), wrap=hooks.wrap, state=hooks.state, run_hooks=hooks, stages=st, note=notes.append)
+    assert len(tries) > 1 and not any("could not run" in n for n in notes)

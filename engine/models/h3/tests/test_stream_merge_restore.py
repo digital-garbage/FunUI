@@ -65,3 +65,32 @@ def test_the_next_job_without_a_lora_gets_the_plain_weights():
         y2 = model(x).detach().clone()
     hooks2.close()
     assert torch.allclose(y2, ref, atol=1e-5), float((y2 - ref).abs().max())
+
+
+def test_a_part_left_on_the_card_by_a_stopped_run_goes_home_before_its_copies_are_taken_again():
+    import types
+    from backend.hooks import RunHooks
+    sent = []
+    part = types.SimpleNamespace(on_device=True, users=0)
+    memory = types.SimpleNamespace(parts={"dit": part}, release=lambda name: (sent.append(name), setattr(part, "on_device", False)))
+    ctx = types.SimpleNamespace(hooks=RunHooks(), memory=memory, cache=None, device="cpu")
+    _place_lora_weights(ctx, "h3", "dit", {})
+    _place_lora_weights(ctx, "h3", "dit", {})
+    assert sent == ["dit"]
+
+
+def test_a_picture_of_another_shape_is_said_to_be_stretched(tmp_path):
+    import types
+    from PIL import Image
+    from engine.models.h3.server import _pictures
+    Image.new("RGB", (80, 120)).save(tmp_path / "tall.png")
+    Image.new("RGB", (160, 90)).save(tmp_path / "same.png")
+    turned = Image.Exif()
+    turned[0x0112] = 6
+    Image.new("RGB", (90, 160)).save(tmp_path / "turned.jpg", exif=turned)
+    notes = []
+    ctx = types.SimpleNamespace(assets=types.SimpleNamespace(path=lambda sha: tmp_path / sha), note=lambda t, x: notes.append(x))
+    media = lambda first, last: {"inputs": {"media": {"source_image": [{"sha256": first}], "last_image": [{"sha256": last}]}}}
+    assert len(_pictures(media("same.png", "turned.jpg"), ctx, 160, 90)) == 2 and not notes
+    _pictures(media("same.png", "tall.png"), ctx, 160, 90)
+    assert len(notes) == 1 and "last frame is 80x120" in notes[0]

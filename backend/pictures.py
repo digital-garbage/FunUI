@@ -3,6 +3,14 @@
 import torch
 
 
+def size(path) -> tuple:
+    """(width, height) of the picture as it is shown, read from its header."""
+    from PIL import Image
+    with Image.open(path) as im:
+        w, h = im.size
+        return (h, w) if im.getexif().get(0x0112, 1) in (5, 6, 7, 8) else (w, h)
+
+
 def load(path, width: int = 0, height: int = 0, stretch: bool = True):
     """The picture at `path`. With a size: stretched to it, or (stretch=False) cropped to cover it. Without: as it is."""
     import numpy as np

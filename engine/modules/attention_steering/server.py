@@ -188,7 +188,7 @@ def sample(run):
                 q, k, v = edit(q, k, v, info)
             except Exception as exc:                 # noqa: BLE001 -- the clip is worth more than the steering
                 failed = f"{type(exc).__name__}: {str(exc)[:200]}"
-                run.note(f"Steering stopped, the rest of this clip runs without it and it is not learned from ({failed})")
+                run.note(f"Steering skipped, it stopped with an error: the rest of this clip runs without it and it is not learned from ({failed})")
         return call(q, k, v, info)
 
     def report(i, x, denoised):
@@ -222,7 +222,7 @@ def sample(run):
                     observed_gains[block] = gains[block]
                     applied_phases.add(phase)
         active = changed or raised or suppressed
-        status = "applied" if changed else "changed only the marked words or region" if active else "skipped"
+        status = "applied" if changed else "applied, only to the marked words or region" if active else "skipped"
         observed = sum(x is not None for x in samples.values())
         if changed and observed == 3:
             paths = torch.cat([samples[i].cpu() for i in sorted(samples)], dim=1)

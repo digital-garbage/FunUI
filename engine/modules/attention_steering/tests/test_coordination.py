@@ -6,6 +6,7 @@ import torch
 
 from backend.hooks import RunHooks
 from client import taste
+from core import log_policy
 from engine.modules.attention_steering import adherence, client, correction, policy, preferences, server
 
 
@@ -153,14 +154,15 @@ def test_clip_with_only_a_word_boost_teaches_no_amount():
     q, k, v = torch.randn(3, 1, 2, 35, 32, generator=torch.Generator().manual_seed(1))
     q[..., 0] += 3
     k[:, :, 19:] = k[:, :, 3:19]  # a still picture leaves nothing to steer along
-    hooks, saved = RunHooks(), {}
+    hooks, saved, notes = RunHooks(), {}, []
     hooks.state.steps = 1
     values = dict(spoken="Blue kite", text_tags=torch.ones(3), prompt_offsets=lambda: (1, [(0, 4), (4, 9)]))
     key = correction.spans(values, [])[-1][0]
     server.sample(SimpleNamespace(hooks=hooks, learned=dict(prompt=.06, temporal=.06, correction=dict(words=[key])),
-                                  values=values, capture=saved.__setitem__, note=lambda _: None))
+                                  values=values, capture=saved.__setitem__, note=notes.append))
     hooks.wrap("attention", lambda q, k, v, info: k)(q, k, v, dict(block_index=20, layout=layout))
     hooks.stepper()["step_after"][0](0, None, None)
+    assert log_policy.steering_report(notes[-1]) and "only to the marked words" in notes[-1]
     assert saved["focus"].tolist() == [0., 0.]
     assert saved["blocks_v1"].tolist() == [-1.] * 36
     rows = [dict(reward=1, rows=dict(focus=saved["focus"].numpy(), joint_v1=np.array([7, 8])))]*4
@@ -228,3 +230,4 @@ def test_a_failure_in_steering_costs_the_steering_not_the_clip(monkeypatch):
     assert all(attend(q, k, v, dict(block_index=b, layout=layout)) is q for b in (20, 21))
     hooks.stepper()["step_after"][0](0, None, None)
     assert not saved and len(notes) == 1 and "out of room" in notes[0]
+    assert log_policy.steering_report(notes[0]), "the runner does not call it unconfirmed on top"

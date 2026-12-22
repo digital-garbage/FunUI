@@ -495,6 +495,8 @@ class H3:
             got = run_stage(small, x, first, wrap_stepper(stepper), hooks1, small_payload)
         if steppe:
             stage_to(None)
+            if note and run_hooks is not None and any(a.stage == 2 for items in run_hooks.additions.by_layer.values() for a in items):
+                note("a LoRA set to the second stage was not used: Steppe enlarges the clip, so there is no second stage")
             v, a = S.unpack_latents(got.cpu(), small)
             return v, S.scale_audio(a, 1.0 / scale)
         if "x0" not in seen:
@@ -588,6 +590,8 @@ class H3:
             try:
                 return W.attend(q, k, v, layout, win)
             except Exception as exc:                          # noqa: BLE001 -- a kernel this card or build cannot run costs the window, not the run
+                if "OutOfMemory" in type(exc).__name__:
+                    return usual(q, k, v, info)           # a full card is not a broken kernel: the window is tried again next call
                 now["broken"] = f"{type(exc).__name__}: {str(exc)[:200]}"
                 if note:
                     note(f"the attention window could not run ({now['broken']}); the rest of this run uses the usual attention")
@@ -850,6 +854,10 @@ def _report_cards(model, ctx) -> None:
 def _place_lora_weights(ctx, key, name, state):
     hooks = ctx.hooks
     try:
+        part = getattr(ctx.memory, "parts", {}).get(name)
+        if part is not None and part.on_device and not part.users:
+            # A run that was stopped or failed leaves the part on the card. Its home copies are taken again below, and would be the card's.
+            ctx.memory.release(name)
         if not hooks.merges:
             if state.get("layers") and name in ctx.memory.parts and not ctx.memory.parts[name].users:
                 ctx.memory.release(name)             # a part still carrying the last job's merged weights is sent home, so the restored ones are what it keeps
@@ -1214,7 +1222,12 @@ def _pictures(manifest, ctx, width: int, height: int) -> list:
     out = []
     for role, index in (("source_image", 0), ("last_image", -1)):
         for item in (media.get(role) or [])[:1]:
-            out.append({"index": index, "image": pictures.load(ctx.assets.path(item["sha256"]), width, height, stretch=True)})
+            path = ctx.assets.path(item["sha256"])
+            w, h = pictures.size(path)
+            if abs(w * height / (h * width) - 1) > 0.05:
+                ctx.note("Pictures", f"the {'start picture' if index == 0 else 'last frame'} is {w}x{h} and the clip {width}x{height}: it was stretched to "
+                                     "fit. Crop it to the clip's shape to avoid that.")
+            out.append({"index": index, "image": pictures.load(path, width, height, stretch=True)})
     return out
 
 
