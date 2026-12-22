@@ -31,6 +31,8 @@ NEAR = .35                       # two phrases less alike than this teach nothin
 CURIOUS = .4                     # chance that a further idea is a probe too, before any clip of this prompt is rated
 SETTLES = 6                      # rated clips of this prompt after which that chance is half
 SETTLED = .4                     # a wish this clear is a favourite: its kind is not probed further
+YIELD = 4.                       # what built-in phrases lose against the user's own, outside probes; clear likes still bring one back
+PLENTY = 20                      # own phrases of a kind that take the built-in ones' place in full
 BATCH = 256
 
 
@@ -201,10 +203,12 @@ def draw(links, held, prompt, votes, seed, resting=(), own=(), rated=0):
         wish = REACH * wishes(held.unit[kind], keys, votes)
         rest = REST * torch.tensor([sum(.5 ** age for age, had in enumerate(resting) if k in had) for k in keys])
         rest = rest.masked_fill(wish < 0, 0)                                  # a dislike already makes it rarer
+        mine = torch.tensor([i >= held.base for i in m])
+        behind = YIELD * min(1., int((mine & ~out_of_reach).sum()) / PLENTY) * ~mine
         for slot in (s for s in slots if s[0] == kind):
             settled = float(wish.masked_fill(out_of_reach, -1).max()) >= SETTLED * REACH
             probe = slot == probed or rng.random() < CURIOUS * SETTLES / (SETTLES + rated) and not settled
-            score = ((FAR * link + wish.clamp_max(0) if probe else link + wish) - rest).masked_fill(out_of_reach, -1e4)
+            score = ((FAR * link + wish.clamp_max(0) if probe else link + wish - behind) - rest).masked_fill(out_of_reach, -1e4)
             # Whether to add anything comes first. Otherwise many weak candidates together would outweigh adding nothing.
             best = float(score.topk(min(3, len(score))).values.mean())
             often = min(MOSTLY, max(RARELY, 1 / (1 + math.exp(-2 * max(-50., best - ENOUGH)))))

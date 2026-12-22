@@ -128,6 +128,23 @@ def test_phrases_of_other_prompts_join_the_built_in_ones(reader):
     assert all(len(held.members[k]) == held.unit[k].shape[1] == held.usual[1][1][k][1].shape[1] for k in phrases.KINDS)
 
 
+def test_own_phrases_take_the_place_of_the_built_in_ones(reader):
+    encoder, words = reader
+    held = associations.memory(encoder, words)
+    pieces = [("scene", f"a {w} lantern") for w in "red blue green old tall tiny round flat dark pale wet dry cold warm soft hard thin wide long short".split()]
+    with torch.no_grad():
+        mine = held.know(encoder, words, pieces)
+    links = {k: torch.zeros(len(m)) for k, m in held.members.items()}
+    def share(own, votes={}):
+        drawn = [(i, probe) for s in range(300) for i, _, probe in associations.draw(links, held, "a boxer", votes, s, own=own, rated=99) if held.kinds[i] == "scene"]
+        return np.mean([i in own for i, probe in drawn if not probe]), np.mean([i in own for i, probe in drawn if probe]), {i for i, _ in drawn}
+    few, many = share(set(sorted(mine)[:2])), share(mine)
+    assert few[0] < .3 and many[0] > .95 and many[1] < .4                      # probes still come from everywhere
+    liked = held.members["scene"][3]
+    assert liked in share(mine, {held.keys[liked]: (9., 9.)})[2]
+    held._forget()
+
+
 def test_what_a_clip_just_had_comes_back_later(reader):
     held = associations.memory(*reader)
     links = {k: torch.zeros(len(m)) for k, m in held.members.items()}
