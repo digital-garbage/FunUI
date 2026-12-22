@@ -9,6 +9,7 @@ import { MAX_REFERENCES, sceneReferences } from "../../shell/reference_wiring.js
 import { dropEnd, engineOf, rulesOf, scrollParent } from "../../shell/chatkit.js";
 import { askEdit } from "../../shell/editrequest.js";
 import { clampBlocks } from "../../shell/blocks.js";
+import { watched } from "./revert.js";
 
 const NODE = "FunUIEnhancePrompt";
 const PHRASES = ["Pondering", "Mulling it over", "Reading the project", "Weighing the options", "Working it out", "Sketching a plan", "Thinking it through", "Checking the scenes"];
@@ -18,16 +19,20 @@ const DOING = { read_prompt: "Reading prompts", edit_prompt: "Editing prompts", 
   cut_scene: "Cutting a scene", set_cut_words: "Setting the cut words", set_project_text: "Editing project text", set_variable: "Editing variables", remove_variable: "Editing variables", run_action: "Running an action",
   plan: "Writing the checklist", read_chat_log: "Reading the chat log", check_item: "Checking the list" };
 /** The change lines of one turn with the shortcut ones added up ("Changed 20 shortcuts", "Changed 1 shortcut", ... become one "Changed 33 shortcuts"). */
-export function tally(lines) {
+export const tally = (lines) => tallied(lines).map((x) => x.text);
+
+/** The same with where each line comes from: [{ text, from: [indices into `lines`] }]. */
+export function tallied(lines) {
   const out = [];
-  let sum = 0, at = -1;
-  for (const l of lines) {
+  let sum = 0, all = null;
+  lines.forEach((l, i) => {
     const m = /^Changed (\d+) shortcuts?$/.exec(l);
-    if (!m) { out.push(l); continue; }
+    if (!m) { out.push({ text: l, from: [i] }); return; }
     sum += Number(m[1]);
-    if (at < 0) { at = out.length; out.push(""); }
-  }
-  if (at >= 0) out[at] = `Changed ${sum} shortcut${sum === 1 ? "" : "s"}`;
+    if (!all) out.push(all = { text: "", from: [] });
+    all.from.push(i);
+  });
+  if (all) all.text = `Changed ${sum} shortcut${sum === 1 ? "" : "s"}`;
   return out;
 }
 
@@ -300,6 +305,27 @@ export function openHelper(app, origin) {
     const label = live ? `${doing || PHRASES[(x.seed + Math.floor(secs / 7)) % PHRASES.length]}… ${secs}s` : `Thought for ${secs}s`;
     return [c.collapsible.default({ label, open: x.open, onToggle: (v) => { x.open = v; }, body: c.text.sm({ text: [x.thinking, x.live && `Written so far (not the answer):\n${x.live}`].filter(Boolean).join("\n\n") || "Nothing written yet." }) })];
   };
+  // What the helper did, line by line. A change it made has an Undo of its own: settings, the pipeline and shortcuts are not in the editor's Undo.
+  const undoKey = (x) => (x.undos || []).map((u) => (u ? u.said || (u.busy ? "…" : "u") : "")).join();
+  const doneLine = (x, { text, from }) => {
+    const mine = from.map((i) => (x.undos || [])[i]).filter(Boolean), open = mine.filter((u) => !u.said), said = [...new Set(mine.map((u) => u.said).filter(Boolean))];
+    const line = c.hint.default({ text: said.length && !open.length ? `${text} (${said.join("; ")})` : text });
+    if (!open.length) return line;
+    return c.toolbar.default({ items: [line], trailing: [c.button.sm({ label: "Undo", tone: "ghost", disabled: open.some((u) => u.busy), title: "Take back this change of the helper", onClick: async () => {
+      open.forEach((u) => { u.busy = true; });
+      paint(true);
+      for (const u of [...open].reverse()) {
+        try { u.said = await u.run(); } catch (err) { c.toast.warn({ text: `Not undone: ${(err && err.message) || err}` }); break; }
+      }
+      open.forEach((u) => { u.busy = false; });
+      paint(true);
+    } })] });
+  };
+  /** Make a change for `turn`; its Undo waits for the line that tells of it (`tell`). */
+  const make = async (turn, tools, change) => {
+    const { result, undo } = await watched(tools, { project: p, ps: app.pipeline, api: app.api }, change);
+    return { result, tell: (line) => { if (undo) (turn.undos ||= [])[turn.done.length] = { run: undo }; turn.done.push(line); } };
+  };
   let follow = true, pin = true;          // the view follows the answer down, unless the person scrolled up to read
   // A redraw between the press and the release of a click replaces the thing pressed and the click is lost (the thinking line would not open or close
   // while the answer streamed in): redraws wait until the pointer is up.
@@ -326,8 +352,8 @@ export function openHelper(app, origin) {
     pin = false;
     const t = turns();
     // a finished turn is drawn once and its elements are kept: only the turn that is still working is built again
-    const draw = (x) => [c.bubble.you({ text: x.you, who: "You" }), ...planOf(x), ...thoughtOf(x, busy), ...tally(x.done).map((d) => c.hint.default({ text: d })), x.reply ? c.bubble.model({ text: x.reply, who: "Helper" }) : c.hint.default({ text: x.status || "The helper is working…" })];
-    const kept = (x) => { if (!x.t1) return draw(x); const key = `${x.reply.length}|${x.status}|${x.done.length}|${x.thinking.length}|${planKey(x)}`; if (!x.kept || x.kept.key !== key) x.kept = { key, els: draw(x) }; return x.kept.els; };
+    const draw = (x) => [c.bubble.you({ text: x.you, who: "You" }), ...planOf(x), ...thoughtOf(x, busy), ...tallied(x.done).map((d) => doneLine(x, d)), x.reply ? c.bubble.model({ text: x.reply, who: "Helper" }) : c.hint.default({ text: x.status || "The helper is working…" })];
+    const kept = (x) => { if (!x.t1) return draw(x); const key = `${x.reply.length}|${x.status}|${x.done.length}|${x.thinking.length}|${planKey(x)}|${undoKey(x)}`; if (!x.kept || x.kept.key !== key) x.kept = { key, els: draw(x) }; return x.kept.els; };
     history.set(t.length ? t.flatMap(kept)
       : [c.hint.default({ text: "Ask the helper to change the project. Every change is shown first and needs Allow. It uses the engine model set in Composer > Enhance." })]);
     send.setLabel ? send.setLabel(busy ? "Interrupt and ask" : "Ask helper") : null;       // a new message while it works stops that work and is read together with it
@@ -376,16 +402,16 @@ export function openHelper(app, origin) {
         turn.waiting = true; paint();
         const answer = turn.stopped ? false : await waited(askEdit(ev, turn.abort.signal)), yes = answer === true && !turn.stopped && !elsewhere(), sl = slot();
         turn.waiting = false;
-        let saved = yes, why = "";
+        let saved = yes, why = "", tell = (line) => turn.done.push(line);
         try {
           if (yes && !(sl && app.pipeline)) { saved = false; why = "the Prompt enhancer is not in the pipeline any more"; }
           else if (yes && sl && app.pipeline) {
-            await app.pipeline.save({ inputs: { [sl.id]: { [ev.field]: ev.new } } });
+            ({ tell } = await make(turn, ["edit_prompt"], () => app.pipeline.save({ inputs: { [sl.id]: { [ev.field]: ev.new } } })));
             const bad = saveFailed(app.pipeline);
             if (bad) { saved = false; why = bad.replace(/^Not changed: /, ""); }
           }
         } catch (err) { saved = false; why = String((err && err.message) || "saving failed"); }       // the answer below must go out either way
-        turn.done.push(answer === null ? `No answer in time: ${ev.field} not changed` : saved ? `Saved the system prompt: ${ev.field}` : (yes ? `Not saved: ${ev.field}` : turn.stopped ? `Stopped: change to ${ev.field} not made` : answer === true ? `Not saved: ${ev.field} (another project was opened)` : `Refused: change to ${ev.field}`));
+        tell(answer === null ? `No answer in time: ${ev.field} not changed` : saved ? `Saved the system prompt: ${ev.field}` : (yes ? `Not saved: ${ev.field}` : turn.stopped ? `Stopped: change to ${ev.field} not made` : answer === true ? `Not saved: ${ev.field} (another project was opened)` : `Refused: change to ${ev.field}`));
         paint();
         const sent = answer !== null ? await app.api.enhancerEditDecision(ev.id, yes, why || ((answer === true || turn.stopped) && !yes ? turn.stopped ? "the request was stopped" : "another project was opened, so nothing was changed" : "")).catch(() => null) : null;
         if (answer !== null && !sent) { turn.done.push(yes ? "The answer could not be sent to the Helper, so it does not know whether the change was made." : "The answer could not be sent to the Helper."); paint(); }
@@ -396,10 +422,12 @@ export function openHelper(app, origin) {
         turn.waiting = true; paint();
         const answer = turn.stopped ? false : await waited(askAction(ev, turn.abort.signal)), yes = answer === true && !turn.stopped && !elsewhere();
         turn.waiting = false;
-        let result;
-        try { result = answer === null ? `No answer in time: ${ev.summary} not done` : yes ? await applyAction(p, ev, app.pipeline, app.api, app) : turn.stopped ? `Stopped: ${ev.summary} not done` : answer === true ? `Not done: ${ev.summary} (another project was opened)` : `Refused: ${ev.summary}`; }
+        let result, tell = (line) => turn.done.push(line);
+        const tools = ev.tool === "change_many" ? ((ev.args || {}).changes || []).map((x) => x.tool) : [ev.tool];
+        const act = () => (elsewhere() ? `Not done: ${ev.summary} (another project was opened)` : applyAction(p, ev, app.pipeline, app.api, app));
+        try { if (yes && !tools.includes("run_action")) ({ result, tell } = await make(turn, tools, act)); else result = answer === null ? `No answer in time: ${ev.summary} not done` : yes ? await act() : turn.stopped ? `Stopped: ${ev.summary} not done` : answer === true ? `Not done: ${ev.summary} (another project was opened)` : `Refused: ${ev.summary}`; }
         catch (err) { result = `Not done: ${ev.summary} (${err && err.message ? err.message : "it failed"})`; }       // the answer below must go out, or the request waits ten minutes
-        turn.done.push(result);
+        tell(result);
         paint();
         const failed = yes && actionFailed(result);
         const sent = answer !== null ? await app.api.enhancerEditDecision(ev.id, yes, failed || (!yes && (answer === true || turn.stopped)) ? String(result) : "").catch(() => null) : null;
