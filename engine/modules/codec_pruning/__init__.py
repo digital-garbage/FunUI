@@ -1,10 +1,11 @@
 """Codec pruning: reference pictures and clips reach the model with most of their tokens left out.
 
-After CodecOPSD (Wang, Blackburn-Matzen, Saha, Gadelha and Cheng, arXiv 2611.31184). Each reference is re-encoded with x264 on the CPU and
+Written from the CodecOPSD paper (Wang, Blackburn-Matzen, Saha, Gadelha and Cheng, arXiv 2611.31184). Each reference is re-encoded with x264 on the CPU and
 the tokens the codec spends neither motion nor detail on (a still background, flat areas) are dropped before the model reads them. The kept
 tokens keep their places, so the model still knows where each one came from. A clip drops 70% of its tokens, a picture whatever is flat.
-Meant for the CodecOPSD LoRA, which was trained on exactly these kept tokens (pick it in LoRA; it then acts on the reference tokens only).
-Without that LoRA it is training-free and works best on pictures. Needs the add-on of the same name. Tokens are 32 x 32 pixels.
+Meant for the CodecOPSD LoRA, which was trained on tokens chosen by the same rule (pick it in LoRA; it then acts on the reference tokens only).
+The choice here is FunUI's own reading of that rule: nearly the same tokens for pictures and calm clips, less so when the whole view moves fast.
+Without that LoRA it is training-free and works best on pictures. Tokens are 32 x 32 pixels.
 """
 
 CONTRACT = 2

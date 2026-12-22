@@ -1,4 +1,4 @@
-"""Codec pruning: the layout leaves dropped reference rows out and keeps the others where they were; the masks need the add-on's packages."""
+"""Codec pruning: the layout leaves dropped reference rows out and keeps the others where they were; the masks keep what moves or has detail."""
 
 import numpy as np
 import pytest
@@ -72,21 +72,44 @@ def test_the_encoder_hands_a_mask_on_and_checks_it_against_the_latent():
 
 
 def test_the_token_frames_follow_the_vae_of_h3():
-    assert prune.frame_groups(22) == [0, 1, 5, 9, 13, 17, 18]            # 17n + 5 frames -> 5n + 2 token frames
-    assert len(prune.frame_groups(39)) == 12
+    assert prune.token_frames(22) == [0, 1, 5, 9, 13, 17, 18]            # 17n + 5 frames -> 5n + 2 token frames
+    assert len(prune.token_frames(39)) == 12
 
 
-@pytest.mark.skipif(not prune.available(), reason="needs the Codec pruning add-on's packages")
 def test_a_still_background_is_dropped_and_a_moving_square_is_kept():
     g = np.random.default_rng(0)
     base = g.integers(0, 255, (1, 128, 192, 3), dtype=np.uint8)
     frames = np.repeat(base, 22, axis=0).copy()
     for i in range(22):
         frames[i, 20:60, 10 + 3 * i: 50 + 3 * i] = g.integers(0, 255, (40, 40, 3), dtype=np.uint8)
-    keep = prune.keep_mask(frames, "video", 0.7)
+    keep = prune.keep_mask(frames, True, 0.7)
     assert tuple(keep.shape) == (7, 4, 6)
     assert 1.0 - float(keep.float().mean()) >= 0.69
-    assert prune.keep_mask(frames[:1], "image").shape == (1, 4, 6)
+    later = keep[1:]
+    assert later[:, :2, :4].any((1, 2)).all() and not later[:, 2:].any()       # the square's rows stay in every token frame, the still rows below go
+    assert prune.keep_mask(frames[:1], False).shape == (1, 4, 6)
+
+
+def test_a_picture_keeps_its_detail_and_loses_its_flat_side():
+    picture = np.full((1, 128, 192, 3), 128, np.uint8)
+    picture[:, :, 96:] = np.random.default_rng(0).integers(0, 255, (128, 96, 3), dtype=np.uint8)
+    keep = prune.keep_mask(picture, False)[0]
+    assert keep[:, 3:].all() and not keep[:, :3].any()
+
+
+def test_a_sliding_view_is_motion_without_residual_and_blocks_the_encoder_skips_are_still():
+    wide = np.kron(np.random.default_rng(0).integers(40, 215, (16, 40)), np.ones((8, 8)))[..., None].repeat(3, 2).astype(np.uint8)
+    clip = np.stack([wide[:, 8 * i: 8 * i + 192] for i in range(5)])
+    motion, residual = prune.spent(clip, prune.CLIP)
+    assert motion[0].max() == 0 and (motion[1][0] == 8.0).all()                # the first frame has nothing to move from
+    assert not motion[1][1:, 1:5].any()                                        # their vector follows from the blocks around them
+    assert not residual[1][:, :5].any() and residual[0].min() > 10             # only the edge that slides in is new
+
+
+def test_a_flat_clip_keeps_one_token_and_an_odd_size_is_refused():
+    assert int(prune.keep_mask(np.full((22, 64, 64, 3), 90, np.uint8), True).sum()) == 1
+    with pytest.raises(ValueError, match="not a multiple"):
+        prune.keep_mask(np.zeros((1, 40, 64, 3), np.uint8), False)
 
 
 def test_the_run_note_says_what_was_kept():

@@ -44,7 +44,6 @@ def test_switching_on_waits_for_the_restart_and_off_keeps_the_packages(here):
 
 def test_an_add_on_this_machine_cannot_run_is_not_offered(here, monkeypatch):
     monkeypatch.setitem(addons._BY_ID["nvidia_rtx"], "offered", lambda: False)
-    monkeypatch.setitem(addons._BY_ID["codec_pruning"], "offered", lambda: False)
     assert [a["id"] for a in addons.listing()] == ["camera", "lora_training"]
     assert addons.set_wanted("nvidia_rtx", True) is False
     assert addons.set_wanted("no-such-addon", True) is False
@@ -133,14 +132,6 @@ def test_super_resolution_never_moves_a_newer_nvidia_vfx_back(monkeypatch):
     seen = _pip(monkeypatch, {"nvidia-vfx": "0.2.0.0"}, {"nvidia-vfx": "0.2.0.0"})
     assert update.install_lines(["nvidia-vfx>=0.2"])["ran"] is False and not seen          # present: nothing to do, in either order
     assert update.install_lines(["nvidia-vfx>=0.2"], upgrade=("nvidia-vfx",))["ran"] is False   # already at the floor
-
-
-def test_codec_pruning_asks_for_the_pinned_encoder_and_the_reader_of_this_machine(monkeypatch):
-    monkeypatch.setattr(addons.platform, "machine", lambda: "aarch64")
-    one, two = addons._codec_requires()
-    assert one == "imageio-ffmpeg==0.7.0" and two.endswith("linux_aarch64.whl") and two.startswith("codecopsd-codec @ https://github.com/Kiteretsu77/CodecOPSD/")
-    monkeypatch.setattr(addons.platform, "machine", lambda: "x86_64")
-    assert addons._codec_requires()[1].endswith("linux_x86_64.whl")
 
 
 def test_an_unreadable_add_on_list_is_set_aside_and_said(tmp_path, monkeypatch):
