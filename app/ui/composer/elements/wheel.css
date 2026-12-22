@@ -24,16 +24,18 @@
 .cx-wheel-item {
   position: absolute; transform: translate(-50%, -50%);
   display: flex; flex-direction: column; align-items: center; gap: var(--sp-1);
-  width: var(--wheel-item-w); padding: var(--sp-1) 0; line-height: 1.15; overflow-wrap: anywhere;   /* long names wrap inside the ring instead of sticking out of it */
+  padding: 0; line-height: 1.15;                /* the width comes from the layout: names wrap between words, inside their own wedge */
   background: transparent; border: 0; color: var(--muted);
   font-size: var(--fs-7); cursor: pointer; text-align: center;
-  transition: color var(--dur-1) var(--ease-standard),
-              transform var(--dur-1) var(--ease-standard);
+  transition: color var(--dur-1) var(--ease-standard);
 }
-.cx-wheel-item .cx-wheel-icon { font-size: var(--fs-2); line-height: 1; }
+/* the words, laid out once out of sight to learn how wide they are */
+.cx-wheel-measure { position: absolute; visibility: hidden; display: flex; align-items: flex-start; white-space: nowrap; line-height: 1.15; font-size: var(--fs-7); }
+.cx-wheel-measure > span { flex: none; }
+.cx-wheel-compact .cx-wheel-label { display: none; }
+.cx-wheel-measure .cx-wheel-icon, .cx-wheel-item .cx-wheel-icon { font-size: var(--fs-2); line-height: 1; }
 .cx-wheel-item.cx-on {
   color: var(--accent-text);
-  transform: translate(-50%, -50%) scale(1.06);
 }
 
 /* Sized to the dead zone exactly (radius 42), so the cancel target you can see
@@ -51,6 +53,9 @@
               background var(--dur-1) var(--ease-standard);
 }
 .cx-wheel-hub-glyph { font-size: var(--fs-2); line-height: 1; }
+.cx-wheel-hub-name { display: none; padding: var(--sp-1); font-size: var(--fs-7); line-height: 1.15; text-align: center; color: var(--accent-text); }
+.cx-wheel-hub.cx-named .cx-wheel-hub-name { display: block; }
+.cx-wheel-hub.cx-named .cx-wheel-hub-glyph { display: none; }
 .cx-wheel-hub.cx-on {
   border-color: var(--danger); color: var(--danger);
   background: color-mix(in srgb, var(--danger) 12%, transparent);

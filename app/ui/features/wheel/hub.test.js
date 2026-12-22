@@ -123,3 +123,21 @@ test("Freeze learning is an opt-in wheel action that flips the taste module's sw
     assert.equal(values.taste.freeze, false);
   } finally { off(); }
 });
+
+test("the wheel takes twelve actions: a thirteenth is refused with a word, not dropped in silence", async () => {
+  server();
+  localStorage.clear();
+  const project = createProject({});
+  await project.start();
+  const app = { dom: createDom(), project, pipeline: { allOff: () => false }, actions: Array.from({ length: 13 }, (_, i) => ({ id: `x${i}`, label: `Extra ${i}`, optIn: i === 12, run() {} })), editorSettings: [] };
+  const off = hub.setup({ host: document.createElement("div"), app });
+  try {
+    project.setPref("wheel", { shape: "full", side: "right", enabled: app.actions.slice(0, 12).map((a) => a.id) });
+    const panel = app.editorSettings[0]().node;
+    const box = () => [...panel.querySelectorAll(".cx-check-row")].find((r) => r.textContent.includes("Extra 12")).querySelector("input");
+    box().checked = true; box().dispatchEvent(new window.Event("change"));
+    assert.equal(readPrefs(app).enabled.length, 12);
+    assert.equal(box().checked, false);
+    assert.match(document.body.textContent, /holds 12 actions/);
+  } finally { off(); }
+});
