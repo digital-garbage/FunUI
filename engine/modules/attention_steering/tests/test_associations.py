@@ -508,3 +508,49 @@ def test_the_log_says_when_a_liked_clip_was_the_start(reader):
         assert any("looking for another camera move" in n for n in run.notes)
     assert True in said and False in said
     associations.memory(*reader)._forget()
+
+
+OFFERED = [("scene", "a tall window"), ("scene", "a sandy beach"), ("scene", "soft rain"), ("look", "red coat"), ("scene", "an old window")]
+
+
+def test_an_idea_is_judged_by_the_words_around_it():
+    around = [[[0], 1, [[2, 1.]]], [[1], -1, [[2, -1.]]]] * 3
+    window, beach, neither = (associations.beside(p, around, OFFERED) for p in ("she waits at the windows", "waves roll over the beach", "a red train"))
+    assert window["soft rain"] > .3 > -.3 > beach["soft rain"] and neither == {}
+    assert window["rain"] > .3 > -.3 > beach["rain"]                          # so other phrases with the word learn too
+    assert associations.beside("a window", [[[0], 1, [[2, 1.]]]] * 4, OFFERED)["soft rain"] == 0   # good everywhere is what votes are for
+    assert associations.beside("a window", [], OFFERED) == {} and associations.beside("a window", [[[99], 1, [[77, 1.]]]], OFFERED) == {}
+
+
+def test_surroundings_change_what_is_drawn(reader):
+    held = associations.memory(*reader)
+    links = {k: torch.zeros(len(m)) for k, m in held.members.items()}
+    m = held.members["scene"][:6]
+    def share(value):
+        got = [{i for i, *_ in associations.draw(links, held, "", {}, s, set(m), context={held.names[m[2]]: value})} for s in range(80)]
+        return np.mean([m[2] in x for x in got])
+    assert share(-.9) < share(0.) < share(.9)
+
+
+def test_rated_clips_are_sent_with_the_words_around_their_ideas():
+    key = {p: phrases.key(p) for _, p in OFFERED}
+    def clip(said, idea, reward, **faults):
+        return {"rows": {"said_v1": np.array([key[said], 0, 123]), "ideas_v2": idea_votes.record([(key[idea], "scene")]).numpy()}, "reward": reward, "faults": faults}
+    rows = [clip("a tall window", "soft rain", 1.), clip("a sandy beach", "soft rain", -1.), clip("a sandy beach", "soft rain", 0.)]
+    beach, window = idea_votes.around(rows, OFFERED)
+    assert window == [[0], 1, [[2, 1.]]] and beach[:2] == [[1], -1] and beach[2][0][0] == 2 and beach[2][0][1] < 0
+    assert idea_votes.around([clip("a tall window", "soft rain", -1., adherence="missing")], OFFERED)[0][1] == 0
+    assert len(idea_votes.around(rows * 200, OFFERED)) == idea_votes.AROUND and idea_votes.around([], OFFERED) == []
+
+
+def test_a_run_uses_the_words_around_rated_ideas(reader):
+    at = {p: i for i, (_, p) in enumerate(OWN)}
+    idea = next(p for _, p in OWN if p in KIND and KIND[p] == "scene")
+    def often(vote):
+        around, hits = [[[0], vote, [[at[idea], float(vote)]]], [[1], -vote, [[at[idea], -float(vote)]]]] * 4, 0
+        for clips in range(25):
+            run = run_for(reader, OWN[0][1], learned={"ideas": {"around": around, "clips": clips}})
+            hits += phrases.key(idea) in associations.add(run)
+        return hits
+    assert often(1) > often(-1)
+    associations.memory(*reader)._forget()

@@ -17,6 +17,7 @@ FADES = .9                       # what a rating of a recipe still counts after 
 MIXED = 3000                     # pairs sent with a run, the clearest ones
 HINT = .5                        # what the order of actions in prompts counts beside ratings
 ROOM = 16                        # ideas one prompt may get, and kept beside a clip
+AROUND = 200                     # rated clips sent along with the words around their ideas, the latest ones
 LATER = 48                       # those of the later prompts of a streamed clip
 
 
@@ -76,11 +77,12 @@ def _guilt(votes, there, doubts):
     return [min(1., BLAME * odds[i] / (1 - fine)) if i in odds else 1. for i in range(len(votes))]
 
 
-def _credit(clips):
-    """[(numbers, votes, there, weight)] -> {number: [sum of votes, weight]}. Which idea a complaint is about depends on their records, and those on
+def _credit(clips, shared=None):
+    """[(numbers, votes, there, weight)] -> {number: [sum of votes, weight]}. shared: a list that gets each clip's [(number, vote as far as the idea
+    answers for it)]. Which idea a complaint is about depends on their records, and those on
     the complaints, so both are worked out in turns. An idea that was in liked clips too gets less of the next complaint."""
     doubt = {}
-    for _ in range(ROUNDS):
+    for turn in range(ROUNDS):
         held, seen = {}, {}
         for keys, votes, there, weight in clips:
             for key, v, share in zip(keys, votes, _guilt(votes, there, [doubt.get(k, FIRST) for k in keys])):
@@ -90,6 +92,8 @@ def _credit(clips):
                     total[1] += weight * share
                     past[0] += (v < 0) * weight * share / BLAME
                     past[1] += weight
+        if shared is not None and turn == ROUNDS - 1:
+            shared += [[(k, v * x) for k, v, x in zip(keys, votes, _guilt(votes, there, [doubt.get(k, FIRST) for k in keys])) if v] for keys, votes, there, _ in clips]
         doubt = {k: (bad + 2 * FIRST) / (n + 2) for k, (bad, n) in seen.items()}
     return held
 
@@ -218,3 +222,20 @@ def mixes(rows, local):
             if abs(score) > .15:
                 out.append([a, b, round(max(-1., min(1., score)), 3)])
     return sorted(out, key=lambda x: -abs(x[2]))[:MIXED]
+
+
+def around(rows, offered):
+    """[[places of the pieces of the clip's prompt, its vote, [[place of an idea, its share of the vote]]]], the latest clip first. Places are those
+    in offered, the phrases sent with the run. An idea can be good beside some words and bad beside others."""
+    place = {phrases.key(p): i for i, (_, p) in enumerate(offered)}
+    out, clips = [], []
+    for row in reversed(rows):
+        said = row["rows"].get("said_v1")
+        if not row["reward"] or said is None or len(out) == AROUND:
+            continue
+        ideas = ideas_of(row) or []
+        out.append([[place[int(k)] for k in said.ravel() if int(k) in place], 0 if "adherence" in (row.get("faults") or {}) else vote(row, None)])
+        clips.append(([k for k, _ in ideas], [vote(row, kind) for _, kind in ideas], _there(row, len(ideas)), 1.))
+    shares = []
+    _credit(clips, shares)
+    return [[*x, [[place[k], round(v, 3)] for k, v in got if k in place]] for x, got in zip(out, shares) if x[0]]

@@ -12,6 +12,7 @@ import itertools
 import math
 import random
 import re
+from collections import Counter
 
 import torch
 import torch.nn.functional as F
@@ -41,6 +42,7 @@ SETTLED = .4                     # a wish this clear is a favourite: its kind is
 WORD = .5                        # what a rating of a phrase counts for others with the same word, whatever their kind
 SORTS, SURE = .44, .045          # how deep in the reader phrases are told apart by kind, and how much closer another kind must be
 MIXES = 2.                       # what is known of two ideas together adds to or takes from a link, on the same scale
+BESIDE = 4.                      # what is known of an idea beside words like those of this prompt, on the same scale
 FRESH = 1 / 3                    # how often a clip starts from no liked one at all, whatever the ratings say
 STAYS = .75                      # how likely each idea of the liked clip it started from is to stay
 FOLLOWS = 2.                     # what a known order adds to or takes from the link of an action, on the scale of the links
@@ -280,7 +282,29 @@ def wishes(unit, names, keys, votes, words):
     return (total + shared[:, 0]) / (DOUBT + weight + shared[:, 1])
 
 
-def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), kept=(), order=None, before=(), mixes=None, recipes=(), wanted=(), started=None):
+def beside(prompt, around, offered):
+    """-> {phrase or word: how much better or worse than usual it did in clips whose prompts had words like this one, -1 to 1}. around: idea_votes.around.
+    Words few prompts have say more about how alike two prompts are."""
+    words = {i: _stems(offered[i][1]) for i in {i for said, _, ideas in around for i in (*said, *(j for j, _ in ideas)) if 0 <= i < len(offered)}}
+    clips = [(frozenset().union(*(words.get(i, ()) for i in said)), [(i, idea_votes.SAID * v) for i in said if v] + ideas) for said, v, ideas in around]
+    common = Counter(w for had, _ in clips for w in had)
+    worth, mine = {w: math.log(1 + len(clips) / n) for w, n in common.items()}, _stems(prompt) & set(common)
+    size = sum(worth[w] for w in mine)
+    seen = {}
+    for had, ideas in clips:
+        shared, other = sum(worth[w] for w in had & mine), sum(worth[w] for w in had)
+        alike = shared / math.sqrt(size * other) if shared else 0.
+        for i, v in ideas:
+            for name in (offered[i][1], *words[i]) if i in words else ():
+                total = seen.setdefault(name, [0., 0, 0., 0.])                  # all votes, how many, votes of clips like this one, how much like it
+                total[0] += v
+                total[1] += 1
+                total[2] += alike * v
+                total[3] += alike
+    return {name: max(-1., min(1., (near - alike * total / n) / (alike + 1))) for name, (total, n, near, alike) in seen.items() if alike}
+
+
+def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), kept=(), order=None, before=(), mixes=None, recipes=(), wanted=(), started=None, context=None):
     """-> [(number of a drawn phrase in the memory, its link, whether it is the probe)]. The same seed, prompt and ratings give the same ideas.
     own: the numbers of the user's phrases. Only these are drawn; the built-in ones are what links are measured with.
     rated: how many clips of this prompt have a rating. must: the numbers of phrases ratings called missing: they are added whatever the draw says.
@@ -288,7 +312,8 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), ke
     order: {(a, b): how well b goes after a}, by phrase numbers as in keys. before: the actions of the prompt itself, which come first.
     mixes: {(a, b): how two ideas do together}, the smaller number first. recipes: [(numbers of the ideas of a liked clip, likes, dislikes)].
     One of them may be the start, by chance and by how it did: most of it stays and the rest is drawn from everything. Often none is.
-    wanted: the kinds ratings ask to change: none of them stays, and a new one is always drawn. started: a list that gets the ideas that stayed."""
+    wanted: the kinds ratings ask to change: none of them stays, and a new one is always drawn. started: a list that gets the ideas that stayed.
+    context: what beside() says for this prompt."""
     rng = random.Random(seed)
     out = [(i, STRONG, False) for i in must] + [(i, float(links[held.kinds[i]][held.members[held.kinds[i]].index(i)]), False) for i in kept if i not in must]
     closed = {held.kinds[i] for i in kept}
@@ -320,6 +345,11 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), ke
         link = torch.where(said, link.clamp_max(SAME), link)
         out_of_reach = ~torch.tensor(free[kind])
         keys = [held.keys[i] for i in m]
+        fits = torch.zeros(len(m))
+        if context:
+            for j, i in enumerate(m):
+                parts = [context[w] for w in _stems(held.names[i]) if w in context]
+                fits[j] = BESIDE * max(-1., min(1., context.get(held.names[i], 0.) + (WORD * sum(parts) / len(parts) if parts else 0.)))
         wish = REACH * wishes(held.unit[kind], [held.names[i] for i in m], keys, votes, words)
         rest = REST * torch.tensor([sum(.5 ** age for age, had in enumerate(resting) if k in had) for k in keys])
         rest = rest.masked_fill(wish < 0, 0)                                  # a dislike already makes it rarer
@@ -344,7 +374,7 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), ke
                 pairs = [[mixes.get((min(k, h), max(k, h)), 0.) for h in had] for k in keys]
                 there = [j for j in there if min(pairs[j], default=0.) >= MESS] or there
                 suits = MIXES * torch.tensor([max(-1., min(1., sum(x))) for x in pairs])
-            score = (FAR * link + wish.clamp_max(0) if probe else link + wish) - rest + suits
+            score = (FAR * link + wish.clamp_max(0) if probe else link + wish) - rest + suits + fits
             # Whether to add anything comes first. Otherwise many weak candidates together would outweigh adding nothing.
             best = float(score[there].topk(min(3, len(there))).values.mean())
             often = max(1 / (1 + math.exp(-2 * (best - ENOUGH))), 0. if must else EAGER * max(early, KEEPS))
@@ -402,6 +432,7 @@ def add(run):
     plan = (run.learned or {}).get("ideas") or {}
     votes = {int(k): (float(v[0]), float(v[1])) for k, v in (plan.get("votes") or {}).items()}
     offered = [(k, p) for k, p in plan.get("own") or () if k in phrases.KINDS and isinstance(p, str) and 0 < len(p) <= 120]
+    sent, around = plan.get("own") or (), plan.get("around") or ()
     missing = [(k, p) for k, p in plan.get("missing") or () if k in phrases.KINDS and isinstance(p, str) and 0 < len(p) <= 120][:MUST]
     order = {(int(a), int(b)): float(s) for a, b, s in plan.get("order") or ()}
     mixes = {(int(a), int(b)): float(s) for a, b, s in plan.get("mixes") or ()}
@@ -452,7 +483,7 @@ def add(run):
             at = {held.keys[i]: i for i in mine} if text == prompt else {}
             chosen = draw(held.links(encoder, tokenizer, text), held, text, votes, seed, mine | set(kept), resting, rated, sorted(must), sorted(kept), order, before,
                           mixes, [([at[k] for k in keys if k in at], float(good), float(bad)) for keys, good, bad in plan.get("recipes") or ()] if at else (),
-                          set(plan.get("wanted") or ()) if at else (), started)
+                          set(plan.get("wanted") or ()) if at else (), started, beside(text, around, sent))
             chosen, acts = arrange(chosen, held, order)
             rows = {i: held.rows[i] for i, *_ in chosen}
             if len(acts) > 1:
