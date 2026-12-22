@@ -29,7 +29,7 @@ function newId() {
 async function json(method, path, body, keepalive) {
   const text = body === undefined ? undefined : JSON.stringify(body);
   const res = await fetch(path, {
-    method, keepalive: Boolean(keepalive) && (text || "").length < KEEPALIVE,        // browsers refuse a keep-alive request over 64 KiB: a big project is sent the normal way
+    method, keepalive: Boolean(keepalive) && bytes(text || "") < KEEPALIVE,        // browsers refuse a keep-alive request over 64 KiB: a big project is sent the normal way
     headers: body === undefined ? {} : { "Content-Type": "application/json" },
     body: text,
   });
@@ -56,10 +56,11 @@ const put = (project, keepalive) => json("PUT", `${BASE}/${encodeURIComponent(pr
 const TYPING = 1200;       // ms after the last keystroke that still counts as typing
 const LONGEST = 60000;     // ms an edit may wait for a pause before it is saved anyway
 const AGAIN = 15000;       // ms until a save that failed is tried again
-const KEEPALIVE = 60000;   // characters a request may carry to outlive the page
+const KEEPALIVE = 60000;   // bytes a request may carry to outlive the page
+const bytes = (text) => new TextEncoder().encode(text).length;
 const KEPT = ["editor_settings", "models"];
 
-export function createProject({ onChange, onError, onOpen, keepConsistent, beforeSwitch = async () => {} } = {}) {
+export function createProject({ onChange, onError, onOpen, onSaved, keepConsistent, beforeSwitch = async () => {} } = {}) {
   let project = null;
   let selected = null;
   // Every project this browser knows about, for the File menu. Read once at
@@ -188,6 +189,7 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
       // Only the fields the server owns are taken back: replacing the whole
       // project would overwrite whatever was typed while the PUT was in flight.
       if (target && saved && target.id === saved.id) target.updated_at = saved.updated_at;
+      if (onSaved && target) onSaved(target.id);
     }).catch((err) => {
       dirty = true; saveFailed = true;    // it is still unsaved, so say so
       since = Date.now();                 // and the next try waits its turn again
@@ -543,6 +545,21 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
       const doc = await read(projectId);
       if (!fn(doc)) return false;
       await put(doc);
+      if (onSaved) onSaved(projectId);
+      return true;
+    },
+
+    /** Another window saved this project: take what it wrote, unless this window has edits of its own on their way. Without this the
+     *  next save here would put its older copy back. The steps back belong to the older copy, so they go. */
+    async catchUp(id) {
+      const mine = generation, idle = () => mine === generation && project && project.id === id && !dirty && !saving;
+      if (!idle()) return false;
+      const found = await read(id);
+      if (!idle() || JSON.stringify(found) === JSON.stringify(project)) return false;
+      project = found;
+      if (!sceneAt(selected)) selected = (project.scenes || [])[0]?.id ?? null;
+      forget();
+      changed();
       return true;
     },
 
@@ -556,9 +573,9 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
     /** The page is going away (reload, close): write what the autosave timer has not yet, in a request that outlives the page. */
     leave() { if (dirty && project) flush(project, true); },
     /** Whether closing the page now could lose the last edit: the project is too big for a request that outlives the page. */
-    get atRisk() { return Boolean(project) && (dirty || Boolean(saving)) && JSON.stringify(project).length >= KEEPALIVE; },
+    get atRisk() { return Boolean(project) && (dirty || Boolean(saving)) && bytes(JSON.stringify(project)) >= KEEPALIVE; },
     /** The open project was deleted: nothing of it is written any more. */
     dropEdits() { dirty = false; saveFailed = false; if (timer) { clearTimeout(timer); timer = null; } },
-    get unsaved() { return dirty; },
+    get unsaved() { return dirty || Boolean(saving); },
   };
 }

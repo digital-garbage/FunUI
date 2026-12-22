@@ -64,8 +64,8 @@ export const clash = (p, words) => {
   return storyRoots(p).find((s) => re.test(s.text || "")) || null;
 };
 
-/** Make the plan say `parts` (the story split at its markers). Roots that no part owns leave the plan WITH their cuts (a
- *  rendered one keeps a ghost); parts nothing owns become new scenes. Plan order only moves when the parts were reordered.
+/** Make the plan say `parts` (the story split at its markers). Roots that no part owns are removed WITH their cuts
+ *  and clips, as Remove does (Undo brings them back); parts nothing owns become new scenes. Plan order only moves when the parts were reordered.
  *  -> true when anything changed. */
 export function applyStory(p, parts, shown = null) {
   if (!parts.some((t) => String(t).trim())) return false;        // an emptied box is not an instruction to delete everything

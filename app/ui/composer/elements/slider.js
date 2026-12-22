@@ -38,6 +38,9 @@ function sliderBase(cls, { value = 0, min = 0, max = 1, step = 0.01, onChange, o
   };
 }
 
+/** A comma is a decimal point ("0,5", "1,250"), or splits thousands ("1,000") on a slider that goes that high. */
+export const plainNumber = (text, thousands) => { const t = String(text).trim(); return thousands && /^-?[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(t) ? t.replaceAll(",", "") : t.replace(",", "."); };
+
 /**
  * The number beside a slider. Apple: a wide range wants its exact value shown and
  * typeable. Typing sets the slider (clamped to its range) and reports like a drag.
@@ -50,7 +53,7 @@ function valueField(base, props, format) {
   });
   out.value = format(base.value);
   const apply = () => {
-    const typed = parseFloat(String(out.value).replace(",", "."));
+    const typed = parseFloat(plainNumber(out.value, Number(base.input.max) >= 1000));
     if (!Number.isFinite(typed)) { out.value = format(base.value); return; }
     const lo = Number(base.input.min), hi = Number(base.input.max);
     const v = Math.min(hi, Math.max(lo, typed));

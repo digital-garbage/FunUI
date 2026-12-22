@@ -31,7 +31,8 @@ export default {
         app.timelineSelection.overlay = null; app.say("timeline.overlay.select");
         return;
       }
-      return sel.ids.length ? sel.ids.forEach((id) => p.edit((pr) => edits.removeScene(pr, id))) : false;
+      const ids = [...sel.ids];
+      return ids.length ? p.edit((pr) => ids.map((id) => edits.removeScene(pr, id)).some(Boolean)) : false;          // one edit: one Undo brings them all back
     });
     const off = [
       app.keys.bind("mod+z", () => p.undo()),

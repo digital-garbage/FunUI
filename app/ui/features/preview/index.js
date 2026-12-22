@@ -45,6 +45,15 @@ export function segmentAt(open, t) {
     || (t > 0 && t >= totalSeconds(open) - 1e-6 ? all.find((s) => Math.abs(s.start + s.dur - t) < 1e-3) : null) || null;
 }
 
+/** Why the server refuses this clip for good ("" when it does not, or cannot be asked). */
+async function refusal(src) {
+  const gone = new AbortController();
+  try {
+    const res = await fetch(src, { signal: gone.signal });
+    return res.status === 400 ? String((await res.json()).detail || "") : "";
+  } catch { return ""; } finally { gone.abort(); }          // the headers were enough
+}
+
 export default {
   id: "preview",
   mount: "preview",
@@ -57,7 +66,11 @@ export default {
       if (live || !shown) return;
       if (retry.n >= 5) { retryButton.setLabel("Retry preview"); retryButton.node.hidden = false; c.toast.warn({ text: "Preview could not be loaded. Try again when the video is ready." }); return; }
       retryButton.node.hidden = false; retryButton.setLabel("Preparing preview…");
-      const key = shown;
+      const key = shown, src = video() && video().src;
+      if (src && retry.key !== key) refusal(src).then((why) => {          // a clip the server says it cannot show is not asked for again
+        if (!why || shown !== key) return;
+        clearTimeout(retryTimer); retry = { key, n: 5 }; retryButton.setLabel("Retry preview"); c.toast.warn({ text: why });
+      });
       clearTimeout(retryTimer);
       retryTimer = setTimeout(() => { if (shown !== key) return; retry = { key, n: retry.key === key ? retry.n + 1 : 1 }; shown = ""; sync(); }, 1000 * 2 ** Math.min(retry.n, 3));
     } });

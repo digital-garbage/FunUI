@@ -24,7 +24,7 @@ function wire(node, { onInput, onCommit }) {
     // stealing it there means a multi-line value cannot be typed at all -- the
     // prompt included, which is the longest multi-line thing in the app.
     if (node.tagName !== "TEXTAREA") {
-      node.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); commit(); } });
+      node.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); commit(); } });
     }
   }
 }

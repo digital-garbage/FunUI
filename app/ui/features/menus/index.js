@@ -75,7 +75,7 @@ export default {
       },
       undo: () => p.undo(), redo: () => p.redo(),
       add: () => { const sc = p.edit((pr) => edits.addScene(pr)); if (sc) p.select(sc.id); },
-      del: () => sel.ids.forEach((id) => p.edit((pr) => edits.removeScene(pr, id))),
+      del: () => { const ids = [...sel.ids]; p.edit((pr) => ids.map((id) => edits.removeScene(pr, id)).some(Boolean)); },
       left: () => move(-1), right: () => move(1),
       refresh: () => app.say("preview.refresh"),
       wizard: () => app.say("wizard.open"),

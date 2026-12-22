@@ -3,6 +3,15 @@ import { composer as c } from "../../composer/composer.js";
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
+/** A name `$name` can find: letters, digits and _ only (accents dropped, other signs become _), and none twice. */
+export function variableName(typed, others = []) {
+  let name = String(typed || "").normalize("NFD").replace(/\p{M}+/gu, "").trim().replace(/^\$+/, "").replace(/[^A-Za-z0-9_]+/g, "_").replace(/^(?=\d)/, "_");
+  if (!/[A-Za-z0-9]/.test(name)) name = name && "name";
+  let n = 2, out = name;
+  while (out && others.includes(out)) out = `${name}${n++}`;
+  return out;
+}
+
 /** `$name` → text, filled in at generation. Rows commit on leaving the field; empty names are dropped on save. */
 const varView = new Map();   // "project:row" -> { s, e, top, focus }: each value box's caret and scroll, kept across redraws and tab switches
 export function variablesPanel(app, own) {
@@ -28,7 +37,7 @@ export function variablesPanel(app, own) {
   const freeName = () => { const used = new Set(rows().map((v) => v.name)); let n = 1; while (used.has(n > 1 ? `name${n}` : "name")) n += 1; return n > 1 ? `name${n}` : "name"; };          // two of one name: only the last would count
   const draw = () => { shown = JSON.stringify([p.project && p.project.id, rows()]); page.set([
     ...rows().map((v, i) => c.toolbar.default({
-      items: [c.input.sm({ label: "Name", value: v.name, placeholder: "name", onCommit: (x) => { const l = clone(rows()); l[i].name = x; write(l); } }),
+      items: [c.input.sm({ label: "Name", value: v.name, placeholder: "name", onCommit: (x) => { const l = clone(rows()); l[i].name = variableName(x, l.filter((_, k) => k !== i).map((o) => o.name)); const other = l[i].name !== x; write(l); if (other) queueMicrotask(draw); } }),
         c.textarea.md({ fold: true, label: "Value", value: v.value, placeholder: "text", onCommit: (x) => { const l = clone(rows()); l[i].value = x; write(l); } })],
       trailing: [c.button.sm({ icon: "close", label: "Remove", tone: "ghost", title: "Remove", onClick: () => { write(rows().filter((_, k) => k !== i)); draw(); } })] })),
     c.field.default({ label: "Variables", hint: "Write $name in a prompt; it becomes the variable's text when you generate.",

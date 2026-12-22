@@ -60,7 +60,7 @@ export const taste = (app) => function mount() {
       try { if (app.api.rateShotCamera) await app.api.rateShotCamera(id, null, null); } catch (err) { if (!err || err.status !== 404) failed = err.message; }       // only "no such module here" is nothing to forget
     }
     if (failed) return tell(`Some ratings could not be cleared, so the labels stay: ${failed}`);
-    app.project.edit((pr) => {
+    await app.project.editFor(open.id, (pr) => {
       for (const s of pr.scenes) { s.rating = ""; s.rated = {}; }
       for (const takes of Object.values(pr.scene_variants || {})) for (const t of takes || []) { t.rating = ""; t.rated = {}; }
       pr.past_ratings = [];
