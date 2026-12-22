@@ -683,9 +683,13 @@ def _keep_a_copy(path, exc) -> None:
 def save(project: Project) -> Project:
     project.updated_at = time.time()
     path = _path(project.id)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(project.to_dict(), indent=2), encoding="utf-8")
-    tmp.replace(path)  # a concurrent read never sees a half-written project
+    tmp = path.with_name(f"{path.stem}.{uuid.uuid4().hex[:8]}.tmp")          # one per write: two writers never share a half-written file
+    try:
+        tmp.write_text(json.dumps(project.to_dict(), indent=2), encoding="utf-8")
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    # a concurrent read never sees a half-written project
     return project
 
 

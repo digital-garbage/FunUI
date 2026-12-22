@@ -1,6 +1,8 @@
 """The final cut. The filter graph is checked as text; the render and export are run on real ffmpeg."""
 
 import os
+import re
+import subprocess
 
 import pytest
 
@@ -32,7 +34,7 @@ def test_a_seam_longer_than_a_clip_is_a_hard_cut_not_a_broken_graph():
 
 def test_a_gap_adds_black_and_silence_of_that_length():
     g, _ = stitch.build_filter([clip("a.mp4", gap_after=0.75), clip("b.mp4")])
-    assert "color=c=black:s=160x120:r=25:d=0.750" in g and "anullsrc=r=48000:cl=stereo:d=0.750" in g
+    assert "color=c=black:s=160x120:r=25:d=0.760" in g and "anullsrc=r=48000:cl=stereo:d=0.750" in g
 
 
 def test_a_clip_with_no_sound_contributes_silence_instead_of_sinking_the_render():
@@ -180,6 +182,41 @@ def test_export_one_clip_trims_and_several_hard_cut(comfy):
     assert not [p for p in os.listdir(comfy.temp) if p.startswith(("funui_seg_", "funui_concat_"))]
     with pytest.raises(stitch.RenderError):
         stitch.concat([])
+
+
+def test_the_picture_never_drifts_from_the_sound_over_many_clips():
+    clips = [clip(f"{i}.mp4", dur=4.3, gap_after=0.31 if i % 9 == 0 else 0, **({"transition": "crossfade", "tdur": 0.5} if i % 7 == 0 else {})) for i in range(60)]
+    g, _ = stitch.build_filter(clips)
+    frames = sum(int(n) for n in re.findall(r"trim=end_frame=(\d+)", g)) + sum(round(float(d) * 25) for d in re.findall(r"color=c=black[^;]*?:d=([\d.]+)", g))
+    nominal = 60 * 4.3 + 0.31 * sum(i % 9 == 0 for i in range(59))
+    assert frames / 25 == pytest.approx(nominal, abs=0.4)            # crossfades start between frames; was 1.2 s
+
+
+@needs_ffmpeg
+def test_a_long_filter_graph_reaches_ffmpeg_through_a_file(comfy, monkeypatch):
+    monkeypatch.setattr(files, "LONG_GRAPH", 10)
+    make_clip(comfy.output / "a.mp4", 2.0)
+    two = [{"filename": "a.mp4", "in": 0, "dur": 1.0}, {"filename": "a.mp4", "in": 1.0, "dur": 1.0}]
+    out = stitch.concat(two)
+    assert probe(comfy.temp / out["media"]["filename"])[0] == pytest.approx(2.0, abs=0.1)
+    out = stitch.render(projects.Project(width=160, height=120), [clip("a.mp4", dur=1.0), clip("a.mp4", dur=1.0)])
+    assert probe(comfy.temp / out["media"]["filename"])[0] == pytest.approx(2.0, abs=0.1)
+
+
+@pytest.mark.parametrize("said, option", [("ffmpeg version 6.1.1-3ubuntu5", "-filter_complex_script"), ("ffmpeg version n7.1", "-/filter_complex"),
+                                          ("ffmpeg version 8.0", "-/filter_complex"), ("ffmpeg version N-118000-g1", "-/filter_complex")])
+def test_the_graph_file_option_follows_the_ffmpeg_version(monkeypatch, said, option):
+    monkeypatch.setattr(files, "ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(files.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": said})())
+    assert files._graph_file_option() == option
+
+
+@needs_ffmpeg
+def test_a_clip_of_an_odd_size_can_be_cut(comfy):
+    src, out = comfy.output / "odd.mp4", comfy.temp / "cut.mp4"
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc=s=161x121:d=1", "-c:v", "mpeg4", str(src)], capture_output=True, check=True)
+    files.trim(str(src), str(out), 0, 0.5)
+    assert files.dimensions(str(out)) == (160, 120)
 
 
 @needs_ffmpeg

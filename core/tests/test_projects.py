@@ -710,3 +710,22 @@ def test_a_value_replaced_by_a_default_and_a_second_damage_both_leave_a_copy(tmp
     path.write_text(json.dumps(dict(whole, scenes=[scene])))
     projects.get(made.id)
     assert copies() == [f"{made.id}.json.bad", f"{made.id}.json.bad2"]
+
+
+def test_two_writers_at_once_never_lose_or_break_a_project(store):
+    import threading
+    made, errors = projects.create("race"), []
+
+    def write():
+        try:
+            for _ in range(60):
+                projects.save(made)
+                assert projects.get(made.id) is not None
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+    threads = [threading.Thread(target=write) for _ in range(3)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors and not list(projects._path(made.id).parent.glob("*.tmp"))

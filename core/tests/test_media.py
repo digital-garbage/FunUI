@@ -505,3 +505,21 @@ def test_separated_sound_survives_deleting_the_generated_source(tmp_path, monkey
     source.unlink()
     assert media.path_for(item["id"]).is_file()
     assert media.listing()[0]["id"] == item["id"]
+
+
+def test_a_turned_photo_is_listed_with_the_size_it_is_shown_with(store):
+    """Also one whose size was kept before its orientation was read."""
+    import io
+    from PIL import Image
+    im = Image.new("RGB", (40, 30))
+    exif = im.getexif()
+    exif[0x0112] = 6
+    out = io.BytesIO()
+    im.save(out, "JPEG", exif=exif)
+    entry = media.save_upload("photo.jpg", out.getvalue())
+    items = media._load_index()
+    items[0].pop("upright", None)
+    items[0].update(width=40, height=30)
+    media._save_index(items)
+    assert [(m["width"], m["height"]) for m in media.listing() if m["id"] == entry["id"]] == [(30, 40)]
+    assert not list(config.MEDIA_DIR.rglob("*.tmp"))

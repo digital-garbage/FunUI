@@ -15,11 +15,14 @@ different bytes under a browser that is mid-stream.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
+import tempfile
 import threading
 from pathlib import Path
 
@@ -141,6 +144,31 @@ def run(cmd: list[str], timeout: float = 3600) -> None:
         raise ClipError((proc.stderr or "ffmpeg failed")[-1000:])
 
 
+LONG_GRAPH = 30000            # characters: one argument may hold 128 KB on Linux and far less on Windows
+
+
+@contextlib.contextmanager
+def graph_args(graph: str):
+    """The arguments that hand ffmpeg its filter graph: in the command, or in a file when it is long (hundreds of clips)."""
+    if len(graph) < LONG_GRAPH:
+        yield ["-filter_complex", graph]
+        return
+    fd, path = tempfile.mkstemp(suffix=".txt", prefix="funui_graph_")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(graph)
+        yield [_graph_file_option(), path]
+    finally:
+        os.remove(path)
+
+
+def _graph_file_option() -> str:
+    """ffmpeg 7 renamed the option, and 8 dropped the old name."""
+    said = subprocess.run([ffmpeg(), "-version"], capture_output=True, text=True, timeout=30).stdout
+    major = re.match(r"ffmpeg version n?(\d+)\.", said)
+    return "-filter_complex_script" if major and int(major.group(1)) < 7 else "-/filter_complex"
+
+
 def remux_faststart(src: str, out: str) -> None:
     """Copy the streams (no re-encode) with the index moved to the front."""
     run([ffmpeg(), "-y", "-i", src, "-c", "copy", "-movflags", "+faststart", out])
@@ -157,8 +185,8 @@ def trim(src: str, out: str, start=None, dur=None, *, fast=False, reverse=False,
     if dur is not None:
         cmd += ["-t", f"{float(dur):.3f}"]
     cmd += ["-i", src]
-    if reverse:
-        cmd += ["-vf", "reverse", "-af", "areverse"]     # after the trim: only the clip is buffered
+    even = "crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0"         # yuv420p cannot be encoded at an odd size
+    cmd += ["-vf", f"{even},reverse", "-af", "areverse"] if reverse else ["-vf", even]     # after the trim: only the clip is buffered
     if fps:
         cmd += ["-r", str(fps)]                          # parts to be joined must share one rate
     # A re-encode of a generation: libx264's own default (crf 23) would stack a second lossy pass on the first.

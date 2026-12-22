@@ -231,7 +231,7 @@ def prepare(overlays: list[dict], lanes: list[dict] | None, *, tempdir: str,
     for i, ov in enumerate(in_stacking_order(overlays, lanes)):
         kind = ov.get("kind") or "image"
         if kind == "text":
-            png = os.path.join(tempdir, f"ov_text_{re.sub(r'[^A-Za-z0-9_-]', '', str(ov.get('id') or i))}.png")
+            png = os.path.join(tempdir, f"ov_text_{re.sub(r'[^A-Za-z0-9_-]', '', str(ov.get('id') or ''))[:40]}_{i}.png")
             ov = dict(ov)
             w, h = text_png(ov, png)
             paths.append(png)

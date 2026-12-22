@@ -14,6 +14,7 @@ follows the same fold, then extra tracks are delayed to their start and mixed in
 from __future__ import annotations
 
 import itertools
+import math
 import os
 import time
 
@@ -69,6 +70,11 @@ def build_filter(clips: list[dict], tracks: list[dict] | None = None, *, keep_or
         ch = int(_f(clips[0].get("h")) or 768)
         cw, ch = cw - cw % 2, ch - ch % 2          # yuv420p cannot be encoded at an odd size
         fps = _f(clips[0].get("fps")) or 25.0
+        # Whole frames counted on the timeline's own clock: a clip of 4.3 s at 25 fps is 107 or 108 frames by where it stands, so the
+        # picture never drifts from the sound, however many clips follow.
+        frame_at = lambda t: math.floor(t * fps + 0.5 + 1e-6)                                    # noqa: E731
+        frames = lambda start, dur: max(1, frame_at(start + dur) - frame_at(start))             # noqa: E731
+        starts = _starts(clips)
         for i, c in enumerate(clips):
             dur = _f(c.get("dur"))
             try:
@@ -76,9 +82,9 @@ def build_filter(clips: list[dict], tracks: list[dict] | None = None, *, keep_or
             except ValueError as exc:
                 raise RenderError(f"Clip {i + 1}: {exc}") from exc
             # One timebase for every clip: xfade refuses to join a concat result to a 1/fps stream.
-            # Exactly `dur` of picture (hold the last frame if the file runs a little short, cut if
+            # `dur` of picture (hold the last frame if the file runs a little short, cut if
             # whole-frame rounding ran long), so seam offsets and the sound stay on one clock.
-            fit = f",tpad=stop_mode=clone:stop_duration=1000,trim=duration={dur:.3f},setpts=PTS-STARTPTS" if dur > 0 else ""
+            fit = f",tpad=stop_mode=clone:stop_duration=1000,trim=end_frame={frames(starts[i], dur)},setpts=PTS-STARTPTS" if dur > 0 else ""
             parts.append(f"[{i}:v:0]{','.join(vf)}{fit},settb=AVTB[v{i}]")
             if keep_original:
                 parts.append(_clip_audio(i, c, dur))
@@ -88,7 +94,7 @@ def build_filter(clips: list[dict], tracks: list[dict] | None = None, *, keep_or
             prev, dur_i = clips[i - 1], _f(clips[i].get("dur"))
             gap = _f(prev.get("gap_after"))
             if gap > 0.001:
-                parts.append(f"color=c=black:s={cw}x{ch}:r={fps:g}:d={gap:.3f},format=yuv420p,setsar=1,settb=AVTB[vgap{i}]")
+                parts.append(f"color=c=black:s={cw}x{ch}:r={fps:g}:d={frames(acc_dur, gap) / fps:.6f},format=yuv420p,setsar=1,settb=AVTB[vgap{i}]")
                 parts.append(f"{acc_v}[vgap{i}]concat=n=2:v=1:a=0[vcgap{i}]")
                 acc_v, acc_dur = f"[vcgap{i}]", acc_dur + gap
                 if keep_original:
@@ -158,9 +164,9 @@ def _live_tracks(project, clips_by_scene: dict) -> list[dict]:
             if t.get("kind") != "separated" or not t.get("scene_id") or t["scene_id"] in clips_by_scene]
 
 
-def _clip_starts(clips: list[dict]) -> dict:
+def _starts(clips: list[dict]) -> list[float]:
     """Where each clip begins in THIS render: the same clock build_filter keeps (gaps add, a seam that overlaps takes its length back)."""
-    out, acc = {}, 0.0
+    out, acc = [], 0.0
     for i, c in enumerate(clips):
         dur = _f(c.get("dur"))
         if i == 0:
@@ -175,9 +181,13 @@ def _clip_starts(clips: list[dict]) -> dict:
                 at, acc = max(0.0, acc - td), acc + dur - td
             else:
                 at, acc = acc, acc + dur
-        if c.get("scene_id"):
-            out[c["scene_id"]] = at
+        out.append(at)
     return out
+
+
+def _clip_starts(clips: list[dict]) -> dict:
+    """The same by scene."""
+    return {c["scene_id"]: at for c, at in zip(clips, _starts(clips)) if c.get("scene_id")}
 
 
 def _audio_tracks(project, clips_by_scene: dict, resolve, starts: dict | None = None) -> list[dict]:
@@ -381,14 +391,15 @@ def render(project, clips: list[dict], real_fps: bool = False) -> dict:
     ov_lines, final = overlays.composite("[vbase]", drawn, canvas_w=cw, image_labels=labels)
     lines += ov_lines
     lines.append(f"{final}null[vout]")
-    cmd += ["-filter_complex", ";".join(lines), "-map", "[vout]"]
+    head, cmd = cmd, ["-map", "[vout]"]
     if has_audio:
         cmd += ["-map", "[aout]", "-c:a", "aac", "-b:a", "192k"]
     name = f"funui_final_{_stamp()}.mp4"
     out = os.path.join(tempdir, name)
     cmd += ["-c:v", "libx264", "-crf", files.REENCODE_CRF, "-pix_fmt", "yuv420p", "-movflags", "+faststart", out]
     try:
-        files.run(cmd)
+        with files.graph_args(";".join(lines)) as picture:
+            files.run(head + picture + cmd)
     except files.ClipError as exc:
         raise RenderError(f"ffmpeg could not make the render: {exc}") from exc
     return {"media": {"filename": name, "subfolder": "", "type": "temp", "kind": "videos"},
@@ -430,8 +441,9 @@ def concat(clips: list[dict]) -> dict:
             cmd = [files.ffmpeg(), "-y"]
             for p in parts:
                 cmd += ["-i", p]
-            cmd += ["-filter_complex", graph, "-map", "[vbase]"] + (["-map", "[aout]", "-c:a", "aac", "-b:a", "192k"] if has_audio else [])
-            files.run(cmd + ["-c:v", "libx264", "-crf", files.REENCODE_CRF, "-pix_fmt", "yuv420p", "-movflags", "+faststart", out])
+            rest = ["-map", "[vbase]"] + (["-map", "[aout]", "-c:a", "aac", "-b:a", "192k"] if has_audio else [])
+            with files.graph_args(graph) as picture:
+                files.run(cmd + picture + rest + ["-c:v", "libx264", "-crf", files.REENCODE_CRF, "-pix_fmt", "yuv420p", "-movflags", "+faststart", out])
             for p in parts:
                 try:
                     os.remove(p)

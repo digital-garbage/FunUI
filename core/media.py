@@ -144,9 +144,13 @@ def _load_index() -> list[dict]:
 
 def _save_index(items: list[dict]) -> None:
     path = _index_path()
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(items, indent=2), encoding="utf-8")
-    tmp.replace(path)  # a concurrent read never sees a half-written index
+    tmp = path.with_name(f"{path.stem}.{uuid.uuid4().hex[:8]}.tmp")          # one per write: two writers never share a half-written file
+    try:
+        tmp.write_text(json.dumps(items, indent=2), encoding="utf-8")
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    # a concurrent read never sees a half-written index
 
 
 def _has_sound(path: Path) -> bool:
@@ -164,8 +168,9 @@ def _dims(path: Path, kind: str):
     try:
         if kind == "image":
             from PIL import Image
+            from shared.pictures import shown_size
             with Image.open(path) as im:
-                return int(im.width), int(im.height)
+                return shown_size(im)
         if kind == "video":
             import av
             with av.open(str(path)) as container:
@@ -187,9 +192,11 @@ def listing() -> list[dict]:
         if it.get("kind") == "video" and "sound" not in it and path.is_file():
             it["sound"] = _has_sound(path)
             fresh = True
-        if it.get("kind") in ("image", "video") and "width" not in it and path.is_file():      # looked up once and kept, like the sound
+        old = it.get("kind") == "image" and "upright" not in it          # its size was kept before turned photos were understood
+        if it.get("kind") in ("image", "video") and ("width" not in it or old) and path.is_file():      # looked up once and kept, like the sound
             dims = _dims(path, it["kind"])
             it["width"], it["height"] = dims if dims else (0, 0)
+            it["upright"] = True
             fresh = True
     if fresh:
         with _LOCK:
@@ -197,7 +204,7 @@ def listing() -> list[dict]:
             for it in items:
                 cur = now.get(it.get("filename"))
                 if cur is not None:
-                    for k in ("sound", "width", "height"):
+                    for k in ("sound", "width", "height", "upright"):
                         if k in it:
                             cur[k] = it[k]
             if now:                                                        # nothing stored any more: nothing to fill in, and a deleted row must not come back
@@ -433,10 +440,11 @@ def thumb_path_for(mid: str) -> Path | None:
         try:
             if it["kind"] == "image":
                 from PIL import Image
-                from PIL import ImageOps
-                img = ImageOps.exif_transpose(Image.open(src))      # the browser shows it turned upright
+                from shared.pictures import upright
+                with Image.open(src) as opened:
+                    img = upright(opened)      # the browser shows it turned upright
                 img.thumbnail((THUMB_MAX_DIM, THUMB_MAX_DIM))      # in place, keeps aspect, never upscales
-                (img if img.mode in ("RGB", "L") else img.convert("RGB")).save(tmp, "JPEG", quality=82)
+                img.save(tmp, "JPEG", quality=82)
             else:
                 import shutil
                 import subprocess

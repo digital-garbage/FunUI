@@ -2,13 +2,14 @@
 
 import torch
 
+from shared.pictures import shown_size, upright
+
 
 def size(path) -> tuple:
     """(width, height) of the picture as it is shown, read from its header."""
     from PIL import Image
     with Image.open(path) as im:
-        w, h = im.size
-        return (h, w) if im.getexif().get(0x0112, 1) in (5, 6, 7, 8) else (w, h)
+        return shown_size(im)
 
 
 def load(path, width: int = 0, height: int = 0, stretch: bool = True):
@@ -16,7 +17,7 @@ def load(path, width: int = 0, height: int = 0, stretch: bool = True):
     import numpy as np
     from PIL import Image, ImageOps
     with Image.open(path) as im:
-        im = ImageOps.exif_transpose(im).convert("RGB")
+        im = upright(im)
         if width and height:
             im = im.resize((width, height), Image.LANCZOS) if stretch else ImageOps.fit(im, (width, height), Image.LANCZOS)
         arr = np.asarray(im, dtype=np.float32) / 255.0
