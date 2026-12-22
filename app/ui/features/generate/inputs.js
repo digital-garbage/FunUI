@@ -1,6 +1,6 @@
 // What one run sends: the scene's prompt (expanded with anchor/postfix/$variables), the project's video
 // settings, the scene's picked media -- each placed by the ROLE a pipeline slot declares, never by slot id.
-import { MAX_REFERENCES, referenceNumbers, sceneReferences, wireReferences, routeFor } from "../../shell/reference_wiring.js";
+import { MAX_REFERENCES, referenceNumbers, sceneReferences, wireReferences } from "../../shell/reference_wiring.js";
 import { kinds, sounds } from "../../shell/bin.js";
 import { NOT_RATED, RATING_PREFIX, nameOf } from "../rating/choices.js";
 import { anchorOf, DRIVEN } from "../../shell/scenes.js";
@@ -24,7 +24,7 @@ export function splitTimed(text) {
 export const rolesAt = (slots, at) => (slots || []).flatMap((s) => (s.roles || []).filter((r) => r.at === at).map((role) => ({ slot: s, role })));
 
 /** `frames`: how long this unit is (its clips together); a fresh `seed` per call so a re-roll is a different result (`seed: null` keeps the node's own). */
-export async function buildInputs({ project, scene, slots, expand, nodeInfo, frames, hooks = [], prefix = [], seed = () => Math.floor(Math.random() * 2 ** 31) }) {
+export async function buildInputs({ project, scene, slots, expand, frames, hooks = [], prefix = [], seed = () => Math.floor(Math.random() * 2 ** 31) }) {
   const raw = {};
   const put = (slot, name, value) => { raw[slot.id] = { ...raw[slot.id], [name]: value }; };
 
@@ -98,30 +98,7 @@ export async function buildInputs({ project, scene, slots, expand, nodeInfo, fra
     put(source.slot, "blank_width", Number(size(like.width)) || 0);
     put(source.slot, "blank_height", Number(size(like.height)) || 0);
   }
-  // A reference is placed from what the nodes offer, so a pipeline someone edited needs nothing declared for it.
-  const needed = plan.ids.some((id) => !leave.has(id));
-  const info = new Map();
-  if (needed && nodeInfo) {
-    const classes = new Set();
-    for (const s of slots || []) if ((s.roles || []).some((r) => r.wireTo)) {
-      classes.add(s.node);
-      for (const r of s.roles) if (r.wireTo) { const t = (slots || []).find((x) => x.id === r.wireTo.slot); if (t) classes.add(t.node); }
-    }
-    await Promise.all([...classes].map((c) => Promise.resolve(nodeInfo(c)).then((d) => info.set(c, d), () => {})));
-  }
-  const routeOf = (kind, slot, role) => {
-    const target = role && role.wireTo && (slots || []).find((x) => x.id === role.wireTo.slot);
-    return target ? routeFor(kind, info.get(target.node), info.get(slot.node), target.id) : null;
-  };
-  let { overrides, unwired, left } = wireReferences(plan.ids, slots, source ? [source.slot.id] : [], plan.pins, (id) => kinds.get(id), routeOf, (id) => sounds.has(id), leave);
-  // An edited pipeline can keep a reference loader but not the node it fed (the identity node deleted, say): a value for a
-  // slot that is not there would refuse the whole run, so that reference is said to be unused instead.
-  const have = new Set((slots || []).map((s) => s.id));
-  for (const id of Object.keys(overrides)) if (!have.has(id)) {
-    const link = Object.values(overrides[id]).find((v) => Array.isArray(v));
-    delete overrides[id];
-    unwired += 1; left.push({ id: link && (overrides[link[0]] || {}).media_id, at: "a reference", why: `the slot it feeds (${id}) is not in this pipeline` });
-  }
+  let { overrides, unwired, left } = wireReferences(plan.ids, slots, source ? [source.slot.id] : [], plan.pins, (id) => kinds.get(id), leave);
   for (const [id, fields] of Object.entries(overrides)) raw[id] = { ...raw[id], ...fields };
   // The prompt enhancer is shown the first picture reference (the picture an image-start model starts from); the aspect source only gives the shape.
   // With no picture reference there is nothing to show, whatever picture the pipeline was saved wiring to it.

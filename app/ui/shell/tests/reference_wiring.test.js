@@ -1,20 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { referenceNumbers, routeFor, sceneReferences, wireReferences } from "../reference_wiring.js";
+import { referenceNumbers, sceneReferences, wireReferences } from "../reference_wiring.js";
 
 function refSlot(n) {
   return { id: `ref_source_${n}`, roles: [{ at: `assets.reference_${n}`,
-    input: "media_id", wireTo: { slot: "r2v", input: `ref_images.ref_image_${n - 1}` } }] };
+    input: "media_id" }] };
 }
 
-test("each picked reference is wired to its slot and to r2v", () => {
+test("each picked reference is wired to its slot", () => {
   const slots = [refSlot(1), refSlot(2)];
   const { overrides, unwired } = wireReferences(["aaa111111111", "bbb222222222"], slots);
   assert.equal(unwired, 0);
   assert.equal(overrides.ref_source_1.media_id, "aaa111111111");
-  assert.deepEqual(overrides.r2v["ref_images.ref_image_0"], ["ref_source_1", 0]);
-  assert.deepEqual(overrides.r2v["ref_images.ref_image_1"], ["ref_source_2", 0]);
 });
 
 test("a reference beyond the pipeline's slots is counted, not silently dropped", () => {
@@ -29,7 +27,7 @@ test("a reference beyond the pipeline's slots is counted, not silently dropped",
     ["aaa111111111", "bbb222222222", "ccc333333333"], slots);
   assert.equal(unwired, 2);
   assert.equal(overrides.ref_source_1.media_id, "aaa111111111");
-  assert.equal(Object.keys(overrides).length, 2); // ref_source_1 + r2v, nothing else
+  assert.deepEqual(Object.keys(overrides), ["ref_source_1"]);
 });
 
 test("no references and no slots wires nothing and reports no shortfall", () => {
@@ -50,28 +48,11 @@ test("a slot whose roles claim two reference numbers does not let the second sil
   // contract ("no reference silently dropped") has to hold for the input
   // shape, not just the one preset that happens to exist today.
   const combo = { id: "combo_slot", roles: [
-    { at: "assets.reference_1", wireTo: { slot: "r2v", input: "ref_images.ref_image_0" } },
-    { at: "assets.reference_2", wireTo: { slot: "r2v", input: "ref_images.ref_image_1" } },
+    { at: "assets.reference_1" },
+    { at: "assets.reference_2" },
   ] };
   const { overrides, unwired } = wireReferences(["AAA", "BBB"], [combo]);
   assert.equal(overrides.combo_slot.media_id, "AAA");
-  assert.equal(unwired, 1);
-});
-
-test("two different slots wired to the same downstream input do not let the second overwrite the first", () => {
-  // Same failure as the combo-slot case above, reached a different way: two
-  // separate reference slots whose `wireTo` both point at one destination
-  // (e.g. a copy-pasted preset). The destination can hold one value.
-  const slots = [
-    { id: "ref_source_1", roles: [{ at: "assets.reference_1",
-      wireTo: { slot: "r2v", input: "ref_images.ref_image_0" } }] },
-    { id: "ref_source_2", roles: [{ at: "assets.reference_2",
-      wireTo: { slot: "r2v", input: "ref_images.ref_image_0" } }] },
-  ];
-  const { overrides, unwired } = wireReferences(["AAA", "BBB"], slots);
-  assert.deepEqual(overrides.r2v["ref_images.ref_image_0"], ["ref_source_1", 0]);
-  assert.equal(overrides.ref_source_1.media_id, "AAA");
-  assert.equal(overrides.ref_source_2, undefined);
   assert.equal(unwired, 1);
 });
 
@@ -109,13 +90,12 @@ test("a pin that is taken, out of range or not a whole number is ignored", () =>
 
 test("pinned references are wired to their own slot number, not their list position", () => {
   const slot = (n) => ({ id: `ref_source_${n}`, roles: [{ at: `assets.reference_${n}`,
-    input: "media_id", wireTo: { slot: "r2v", input: `ref_images.ref_image_${n - 1}` } }] });
+    input: "media_id" }] });
   const slots = [slot(1), slot(2)];
   const { overrides, unwired } = wireReferences(["bbb222222222"], slots, [], { bbb222222222: 2 });
   assert.equal(unwired, 0);
   assert.equal(overrides.ref_source_2.media_id, "bbb222222222");
   assert.equal(overrides.ref_source_1, undefined);
-  assert.deepEqual(overrides.r2v["ref_images.ref_image_1"], ["ref_source_2", 0]);
 });
 
 test("a fixed reference rides in every scene at its own number, ahead of the scene's own, and wins a clash", () => {
@@ -125,112 +105,24 @@ test("a fixed reference rides in every scene at its own number, ahead of the sce
   assert.deepEqual(sceneReferences({ references: ["a"] }, undefined), { ids: ["a"], pins: {} });
 });
 
-// R2V as core describes it: Autogrow groups spelled out, types per input; the loader's outputs by type.
-const R2V = { inputs: { prompt: "STRING", "ref_images.ref_image_0": "IMAGE", "ref_images.ref_image_1": "IMAGE",
-  "ref_videos.ref_video_0": "IMAGE", "ref_videos.ref_video_1": "IMAGE", "ref_videos.ref_video_10": "IMAGE",
-  "ref_video_audios.ref_video_audio_0": "AUDIO", "ref_video_audios.ref_video_audio_1": "AUDIO", "ref_audios.ref_audio_0": "AUDIO", "ref_audios.ref_audio_1": "AUDIO" } };
-const LOADER = { outputs: ["IMAGE", "IMAGE", "AUDIO"] };
-
-test("routeFor reads a video's and a sound's inputs off the node, not off the preset", () => {
-  assert.deepEqual(routeFor("video", R2V, LOADER, "r2v"),
-    { slot: "r2v", names: ["ref_videos.ref_video_0", "ref_videos.ref_video_1", "ref_videos.ref_video_10"], output: 1 });
-  assert.deepEqual(routeFor("audio", R2V, LOADER, "r2v"),
-    { slot: "r2v", names: ["ref_audios.ref_audio_0", "ref_audios.ref_audio_1"], output: 2 });
-  assert.equal(routeFor("video", { inputs: { a: "IMAGE" } }, LOADER, "r2v"), null);
-  assert.equal(routeFor("video", R2V, { outputs: ["IMAGE"] }, "r2v"), null);
-});
-
-test("a preset with no routing data still sends a video and a sound to R2V's own inputs, numbered per kind", () => {
-  const slot = (n) => ({ id: `ref_source_${n}`, node: "Loader", roles: [{ at: `assets.reference_${n}`, input: "media_id",
-    wireTo: { slot: "r2v", input: `ref_images.ref_image_${n - 1}` } }] });
-  const kinds = { pic: "image", vid: "video", vid2: "video", snd: "audio" };
-  const routeOf = (k, s, role) => routeFor(k, R2V, LOADER, role.wireTo.slot);
-  const { overrides, unwired } = wireReferences(["vid", "pic", "snd", "vid2"], [slot(1), slot(2), slot(3), slot(4)], [], {}, (id) => kinds[id], routeOf);
-  assert.equal(unwired, 0);
-  assert.deepEqual(overrides.r2v["ref_videos.ref_video_0"], ["ref_source_1", 1]);
-  assert.deepEqual(overrides.r2v["ref_images.ref_image_0"], ["ref_source_2", 0]);      // pictures are numbered among pictures
-  assert.deepEqual(overrides.r2v["ref_audios.ref_audio_0"], ["ref_source_3", 2]);
-  assert.deepEqual(overrides.r2v["ref_videos.ref_video_1"], ["ref_source_4", 1]);
-  assert.equal(overrides.ref_source_1.full, true);
-  assert.equal(overrides.ref_source_2.full, undefined);
-});
-
-test("a pipeline with no place for a video says so, and so does one that has run out of them", () => {
-  const slots = [refSlot(1), refSlot(2)];
-  let r = wireReferences(["vid"], slots, [], {}, () => "video", () => null);
-  assert.equal(r.unwired, 1);
-  assert.match(r.left[0].why, /no input for a video/);
-  r = wireReferences(["a", "b"], slots, [], {}, () => "video", () => ({ slot: "r2v", names: ["only_video_0"], output: 1 }));
-  assert.equal(r.unwired, 1);
-  assert.match(r.left[0].why, /takes only 1 video/);
-});
-
-test("a video with a soundtrack also feeds the audio input paired with its number; a silent one does not", () => {
-  const slot = (n) => ({ id: `ref_source_${n}`, node: "Loader", roles: [{ at: `assets.reference_${n}`, input: "media_id", wireTo: { slot: "r2v", input: `ref_images.ref_image_${n - 1}` } }] });
-  const kinds = { loud: "video", quiet: "video" };
-  const routeOf = (k, s, role) => routeFor(k, R2V, LOADER, role.wireTo.slot);
-  const { overrides } = wireReferences(["quiet", "loud"], [slot(1), slot(2)], [], {}, (id) => kinds[id], routeOf, (id) => id === "loud");
-  assert.deepEqual(overrides.r2v["ref_videos.ref_video_0"], ["ref_source_1", 1]);
-  assert.deepEqual(overrides.r2v["ref_videos.ref_video_1"], ["ref_source_2", 1]);
-  assert.equal(overrides.r2v["ref_video_audios.ref_video_audio_0"], undefined);
-  assert.deepEqual(overrides.r2v["ref_video_audios.ref_video_audio_1"], ["ref_source_2", 2]);
-});
-
-test("fifteen references of mixed kinds all find an input: 9 pictures, 3 videos with sound, 3 sounds", () => {
-  const many = { inputs: { ...Object.fromEntries([...Array(9).keys()].map((i) => [`ref_images.ref_image_${i}`, "IMAGE"])),
-    ...Object.fromEntries([...Array(3).keys()].flatMap((i) => [[`ref_videos.ref_video_${i}`, "IMAGE"], [`ref_video_audios.ref_video_audio_${i}`, "AUDIO"], [`ref_audios.ref_audio_${i}`, "AUDIO"]])) } };
-  const ids = [...Array(9).keys()].map((i) => `p${i}`).concat(["v0", "v1", "v2", "a0", "a1", "a2"]);
-  const kind = (id) => ({ p: "image", v: "video", a: "audio" })[id[0]];
-  const slots = ids.map((_, i) => ({ id: `s${i + 1}`, node: "Loader", roles: [{ at: `assets.reference_${i + 1}`, input: "media_id", wireTo: { slot: "r2v", input: `ref_images.ref_image_${i}` } }] }));
-  const { unwired, overrides } = wireReferences(ids, slots, [], {}, kind, (k, s, role) => routeFor(k, many, LOADER, role.wireTo.slot), (id) => id[0] === "v");
-  assert.equal(unwired, 0);
-  assert.deepEqual(overrides.r2v["ref_images.ref_image_8"], ["s9", 0]);
-  assert.deepEqual(overrides.r2v["ref_video_audios.ref_video_audio_2"], ["s12", 2]);
-  assert.deepEqual(overrides.r2v["ref_audios.ref_audio_2"], ["s15", 2]);
-});
-
-test("a pinned reference feeds the model input of its number, per kind, not of its place in the list", () => {
-  const slot = (n) => ({ id: `ref_source_${n}`, node: "Loader", roles: [{ at: `assets.reference_${n}`, input: "media_id", wireTo: { slot: "r2v", input: `ref_images.ref_image_${n - 1}` } }] });
-  const kinds = { pic1: "image", pic2: "image", snd1: "audio", snd2: "audio" };
-  const routeOf = (k, s, role) => routeFor(k, R2V, LOADER, role.wireTo.slot);
-  // pic1 is pinned to number 2, so it is listed first but is the SECOND picture; the same for the sound pinned to 2
-  const { overrides, unwired } = wireReferences(["pic1", "snd1", "pic2", "snd2"], [slot(1), slot(2), slot(3), slot(4)], [], { pic1: 2, snd1: 4 }, (id) => kinds[id], routeOf);
-  assert.equal(unwired, 0);
-  assert.equal(overrides.r2v["ref_images.ref_image_1"][0], "ref_source_2");       // pic1 (number 2) is picture 2
-  assert.equal(overrides.r2v["ref_images.ref_image_0"][0], "ref_source_1");       // pic2 takes the free number 1
-  assert.equal(overrides.r2v["ref_audios.ref_audio_1"][0], "ref_source_4");       // snd1 (number 4) is sound 2
-  assert.equal(overrides.r2v["ref_audios.ref_audio_0"][0], "ref_source_3");
-});
-
-test("a video's own sound with no free input to go to is said, not dropped", () => {
-  const slot = { id: "ref_source_1", node: "Loader", roles: [{ at: "assets.reference_1", input: "media_id", wireTo: { slot: "r2v", input: "x" } }] };
-  const routeOf = (k, s, role) => (k === "video" ? { slot: "r2v", names: ["v0"], output: 1 } : k === "videosound" ? { slot: "r2v", names: [], output: 2 } : null);
-  const r = wireReferences(["vid"], [slot], [], {}, () => "video", routeOf, () => true);
-  assert.equal(r.unwired, 1);
-  assert.match(r.left[0].why, /video's own sound/);
-});
-
 test("a reference with no place is named by its kind and number", () => {
-  const r = wireReferences(["pic", "snd"], [refSlot(1)], [], {}, (id) => (id === "snd" ? "audio" : "image"), () => null);
+  const r = wireReferences(["pic", "snd"], [refSlot(1)], [], {}, (id) => (id === "snd" ? "audio" : "image"));
   assert.equal(r.left.length, 1);
   assert.equal(r.left[0].what, "sound 1");
 });
 
-test("the start video of a video-in run is numbered but not sent: the other videos keep the input of their number", () => {
-  const slot = (n) => ({ id: `ref_source_${n}`, node: "Loader", roles: [{ at: `assets.reference_${n}`, input: "media_id", wireTo: { slot: "r2v", input: "x" } }] });
-  const routeOf = (k, s, role) => routeFor(k, R2V, LOADER, role.wireTo.slot);
-  const r = wireReferences(["va", "vb"], [slot(1), slot(2)], [], {}, () => "video", routeOf, () => false, new Set(["va"]));
-  assert.equal(r.unwired, 0);
-  assert.equal(r.overrides.r2v["ref_videos.ref_video_1"][0], "ref_source_2", "vb is video 2 although va is not sent");
-  assert.equal(r.overrides.r2v["ref_videos.ref_video_0"], undefined);
-});
-
-test("a reference slot with no wire of its own takes a clip or a sound as it is", () => {
+test("a reference slot takes a picture, a clip or a sound as it is", () => {
   const slot = (n) => ({ id: `reference_${n}`, roles: [{ at: `assets.reference_${n}`, input: "media_id", label: `Reference ${n}` }] });
   const kinds = { clip: "video", pic: "image", snd: "audio" };
-  const { overrides, unwired } = wireReferences(["clip", "pic", "snd"], [slot(1), slot(2), slot(3)], [], {}, (id) => kinds[id], () => null);
+  const { overrides, unwired } = wireReferences(["clip", "pic", "snd"], [slot(1), slot(2), slot(3)], [], {}, (id) => kinds[id]);
   assert.equal(unwired, 0);
   assert.deepEqual(overrides.reference_1, { media_id: "clip", full: true });
   assert.deepEqual(overrides.reference_2, { media_id: "pic" });
   assert.deepEqual(overrides.reference_3, { media_id: "snd", full: true });
+});
+
+test("the start video of a video-in run is numbered but not sent: the other videos keep their number", () => {
+  const { overrides, unwired } = wireReferences(["va", "vb"], [refSlot(1), refSlot(2)], [], {}, () => "video", new Set(["va"]));
+  assert.equal(unwired, 0);
+  assert.deepEqual(overrides, { ref_source_2: { media_id: "vb", full: true } });
 });
