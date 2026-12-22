@@ -50,9 +50,10 @@ def _overlaps(prev: dict, clip: dict) -> bool:
 
 
 def build_filter(clips: list[dict], tracks: list[dict] | None = None, *, keep_original: bool = True,
-                 base_input: int = 0, blank: dict | None = None) -> tuple[str, bool]:
+                 base_input: int = 0, blank: dict | None = None, picture: bool = True) -> tuple[str, bool]:
     """-> (filter_complex, has_audio). Input i is clip i; extra audio track j is input
     `base_input + j`. With `blank`, input 0 is a plain colour source and there are no clips.
+    Without `picture` only the sound is made, on the same clock.
 
     Raises RenderError when a clip cannot be made as asked (reverse too long)."""
     tracks = tracks or []
@@ -136,6 +137,8 @@ def build_filter(clips: list[dict], tracks: list[dict] | None = None, *, keep_or
                  + (f",adelay={ms}|{ms}" if ms > 0 else ""))
         parts.append(f"{chain}[at{j}]")
         mix.append(f"[at{j}]")
+    if not picture:
+        parts = [p for p in parts if p.rsplit("[", 1)[1].startswith("a")]          # every label of sound starts with an a, every one of picture with a v
     if not mix:
         return ";".join(parts), False
     if len(mix) == 1:
@@ -330,9 +333,9 @@ def export_canvas(project, clips: list[dict], paths: list[str], fallback: tuple[
     return int(_f(clips[idx].get("w")) or fallback[0]), int(_f(clips[idx].get("h")) or fallback[1])
 
 
-def render(project, clips: list[dict], real_fps: bool = False) -> dict:
+def render(project, clips: list[dict], real_fps: bool = False, sound_only: bool = False) -> dict:
     """Run the final render: -> {"media": {...temp file...}, "clips": n}. Blocking: call it off the event loop.
-    `real_fps`: play at the fastest rate the clip files really run at, not the project's frame rate."""
+    `real_fps`: play at the fastest rate the clip files really run at, not the project's frame rate. `sound_only`: the same sound, as an audio file without a picture."""
     clips = [c for c in clips if _clip_spec_ok(c)] if isinstance(clips, list) else []
     blank = not clips
     if blank and not has_graphics(project):
@@ -378,12 +381,15 @@ def render(project, clips: list[dict], real_fps: bool = False) -> dict:
     tracks = _audio_tracks(project, by_scene, files.clip_path, _clip_starts(clips), stretch) if clips or project.audio_tracks else []
     keep = bool(project.keep_original_audio) and not blank
 
+    if sound_only and not tracks and not (keep and any(c["has_audio"] and _f(c.get("volume"), 1.0) > 0 for c in clips)):
+        raise RenderError("There is no sound on the timeline to save.")
+
     def image_path(ref):
         found = media.path_for(ref) if isinstance(ref, str) and media.is_id(ref) else None
         return str(found) if found else None
 
     # Sizes of overlays are in the project's own pixels, as the monitor shows them: carried to the size this render is made at.
-    shown = _moved_overlays(project.overlay_tracks, stretch)
+    shown = [] if sound_only else _moved_overlays(project.overlay_tracks, stretch)
     drawn, pictures = overlays.prepare(shown, project.overlay_lanes, tempdir=tempdir, scale=cw / max(1, int(project.width or 768)),
                                        image_path=image_path)
     if blank and not tracks and not drawn:
@@ -420,18 +426,19 @@ def render(project, clips: list[dict], real_fps: bool = False) -> dict:
         warnings.append(f"{live - len(tracks)} audio lane(s) left out: their file is gone or has no sound.")
     for path in pictures:
         cmd += ["-i", path]
-    graph, has_audio = build_filter(clips, tracks, keep_original=keep, base_input=base, blank=blank_canvas)
+    graph, has_audio = build_filter(clips, tracks, keep_original=keep, base_input=base, blank=blank_canvas, picture=not sound_only)
     lines = graph.split(";") if graph else []
     labels = [f"[{base + len(tracks) + i}:v:0]" for i in range(len(pictures))]
-    ov_lines, final = overlays.composite("[vbase]", drawn, canvas_w=cw, image_labels=labels)
-    lines += ov_lines
-    lines.append(f"{final}null[vout]")
-    head, cmd = cmd, ["-map", "[vout]"]
+    head, cmd = cmd, []
+    if not sound_only:
+        ov_lines, final = overlays.composite("[vbase]", drawn, canvas_w=cw, image_labels=labels)
+        lines += [*ov_lines, f"{final}null[vout]"]
+        cmd += ["-map", "[vout]", "-c:v", "libx264", "-crf", files.REENCODE_CRF, "-pix_fmt", "yuv420p", *files.COLOURS]
     if has_audio:
         cmd += ["-map", "[aout]", "-c:a", "aac", "-b:a", "192k"]
-    name = f"funui_final_{_stamp()}.mp4"
+    name = f"funui_final_{_stamp()}.{'m4a' if sound_only else 'mp4'}"
     out = os.path.join(tempdir, name)
-    cmd += ["-c:v", "libx264", "-crf", files.REENCODE_CRF, "-pix_fmt", "yuv420p", *files.COLOURS, "-movflags", "+faststart", out]
+    cmd += ["-movflags", "+faststart", out]
     done = False
     try:
         with files.graph_args(";".join(lines)) as picture:
@@ -441,7 +448,7 @@ def render(project, clips: list[dict], real_fps: bool = False) -> dict:
         raise RenderError(f"ffmpeg could not make the render: {exc}") from exc
     finally:                                              # half a video and the drawn texts take room nobody can use
         _remove([p for p in pictures if os.path.basename(p).startswith(overlays.TEXT_PNG)] + ([] if done else [out]))
-    return {"media": {"filename": name, "subfolder": "", "type": "temp", "kind": "videos"},
+    return {"media": {"filename": name, "subfolder": "", "type": "temp", "kind": "audio" if sound_only else "videos"},
             "clips": len(clips) or 1, "warnings": warnings}
 
 

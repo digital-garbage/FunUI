@@ -42,7 +42,7 @@ Watch the Log window if nothing happens: a feature that fails says why there.
 
 ## 7. Cut, render, export
 
-Trim and split clips on the timeline. The **＋ Add** menu in the timeline toolbar adds a scene, a video clip or audio track from the bin, an effect or transition, or a text or picture overlay. **Render** (timeline header) joins the timeline into one file; **⤓ Export** (toolbar) downloads the picked clip (picture only: a clip whose sound was separated is silent there, Render mixes it).
+Trim and split clips on the timeline. The **＋ Add** menu in the timeline toolbar adds a scene, a video clip or audio track from the bin, an effect or transition, or a text or picture overlay. **Render** (timeline header) joins the timeline into one file, and the ▾ beside it saves only the sound; **⤓ Export** (toolbar) downloads the picked clip (picture only: a clip whose sound was separated is silent there, Render mixes it).
 
 ## 8. Features marked experimental
 

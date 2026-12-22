@@ -58,6 +58,17 @@ def test_render_is_a_job_that_ends_with_a_playable_file(comfy, server):
     assert probe(comfy.temp / job["media"]["filename"])[0] == pytest.approx(2.0, abs=0.2)
 
 
+@needs_ffmpeg
+def test_the_sound_alone_goes_to_the_media_bin_as_a_sound(comfy, server):
+    make_clip(comfy.output / "a.mp4", 1.0)
+    proj = projects.save(projects.Project(width=160, height=120))
+    queued = call(server, "POST", f"{BASE}/projects/{proj.id}/render", {"clips": [clip(), clip()], "sound_only": True})[1]
+    job = finish(server, f"{BASE}/projects/{proj.id}/render", queued["job_id"])
+    assert job["state"] == "done" and job["media"]["filename"].endswith(".m4a")
+    status, out = call(server, "POST", f"{BASE}/import-clip", {"clip": job["media"]})
+    assert status == 200 and out["media"]["kind"] == "audio" and re.fullmatch(r"[0-9a-f]{12}\.m4a", out["media"]["name"])
+
+
 def test_a_render_that_cannot_be_made_ends_in_an_error_with_a_sentence(comfy, server):
     proj = projects.save(projects.Project())
     status, queued = call(server, "POST", f"{BASE}/projects/{proj.id}/render", {"clips": [clip("gone.mp4")]})

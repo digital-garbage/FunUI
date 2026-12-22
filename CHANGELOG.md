@@ -11,6 +11,7 @@ What is new in each version, in plain words. Newest first.
 - An optional encrypted direct door (`--direct`) moves files faster on rentals that forward a port; it is off unless asked for.
 - Settings ▸ Models & Pipeline has one page per kind of module (Sampling, Guidance and so on), and the search finds a single setting by its name and opens its page.
 - Every module has one on/off switch. Its settings stay readable, greyed out, while it is off, and they are ordered from the main choice to the details.
+- The arrow beside **Render** saves only the sound of the timeline, as one audio file.
 - A module that fails a run is switched off for the next runs and shows "Failed while generating" with a **Turn back on** button.
 - Restarting the backend asks: **Restart and keep** (keeps its temporary files), **Restart and clean** (also empties them; your media and kept results stay) or Cancel.
 - Models bigger than the computer's memory still run: weights are read from disk as they are needed.

@@ -246,6 +246,37 @@ def test_detached_sound_renders_after_deleting_or_shortening_its_video(comfy, ke
     assert _audio_seconds(path) == pytest.approx(2, abs=0.1)
 
 
+def _streams(path):
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(path)], check=True, capture_output=True, text=True).stdout
+    return out.split()
+
+
+@needs_ffmpeg
+def test_only_the_sound_is_the_sound_of_the_render_without_a_picture(comfy):
+    """Seams, gaps, volumes and lanes as in the video: the two sound tracks run equally long, and overlays are not drawn."""
+    make_clip(comfy.output / "a.mp4", 2.0)
+    make_clip(comfy.output / "b.mp4", 2.0, audio=False)
+    proj = projects.Project(width=160, height=120, overlay_tracks=[{"id": "o", "kind": "text", "text": "x", "start_sec": 0, "duration_sec": 1}],
+                            audio_tracks=[{"id": "t", "kind": "detached", "start_sec": 3.0, "pinned_media": {"filename": "a.mp4", "type": "output"}, "source_dur": 2.0}])
+    cut = lambda: [clip("a.mp4", dur=2.0, transition="crossfade", tdur=0.5), clip("b.mp4", dur=2.0, gap_after=0.4), clip("a.mp4", dur=1.0, volume=0.5)]      # noqa: E731
+    video, sound = stitch.render(proj, cut()), stitch.render(proj, cut(), sound_only=True)
+    path = comfy.temp / sound["media"]["filename"]
+    assert path.suffix == ".m4a" and sound["media"]["kind"] == "audio" and _streams(path) == ["audio"] and not sound["warnings"]
+    assert _audio_seconds(path) == pytest.approx(_audio_seconds(comfy.temp / video["media"]["filename"]), abs=0.05)
+
+
+@needs_ffmpeg
+def test_only_the_sound_works_without_clips_and_says_when_there_is_none(comfy):
+    make_clip(comfy.output / "a.mp4", 2.0)
+    make_clip(comfy.output / "mute.mp4", 1.0, audio=False)
+    lane = {"id": "t", "kind": "detached", "start_sec": 0.5, "pinned_media": {"filename": "a.mp4", "type": "output"}, "source_dur": 1.5}
+    out = stitch.render(projects.Project(audio_tracks=[lane]), [], sound_only=True)
+    assert _streams(comfy.temp / out["media"]["filename"]) == ["audio"]
+    for clips in ([clip("mute.mp4", dur=1.0)], [clip("a.mp4", dur=2.0, volume=0)]):
+        with pytest.raises(stitch.RenderError, match="no sound"):
+            stitch.render(projects.Project(), clips, sound_only=True)
+
+
 @needs_ffmpeg
 def test_a_missing_detached_source_cannot_export_silent_blank_video(comfy):
     proj = projects.Project(audio_tracks=[{"id": "track", "kind": "detached", "start_sec": 1,

@@ -1,7 +1,8 @@
-// Render: stitch the cut into one file and keep it in the media bin.
+// Render: stitch the cut into one file, a video or only its sound, and keep it in the media bin.
 import { offer } from "../../shell/actions.js";
 import { composer as c } from "../../composer/composer.js";
 import { call } from "../../shell/api.js";
+import { inPlace } from "../../shell/place.js";
 import { clipSpecs } from "./clips.js";
 import { RENDER, runJob } from "./job.js";
 
@@ -12,20 +13,21 @@ export default {
   modules: ["render"],
   setup({ host, app }) {
     const p = app.project;
+    const put = inPlace(host);
     let busy = false, node = null, status = "Rendering…";
     const tell = (text) => c.toast.warn({ text });
 
-    async function render() {
+    async function render(sound = false) {
       const open = p.project, { clips, missing } = clipSpecs(open);
       if (!clips.length) {
         const laid = (open.overlay_tracks || []).length || (open.audio_tracks || []).some((t) => t.kind !== "separated");
         if (!laid) return tell("Nothing to render: generate at least one clip first.");
-        if (!(await c.modal.dialogue({ title: "Render without clips?", message: "There is no generated clip to use. The video will have your overlays and sound on a black picture.", confirmLabel: "Render" }).result)) return;
+        if (!sound && !(await c.modal.dialogue({ title: "Render without clips?", message: "There is no generated clip to use. The video will have your overlays and sound on a black picture.", confirmLabel: "Render" }).result)) return;
       } else if (missing) tell(`${missing} scene(s) have no render yet and are left out.`);
       busy = true; status = "Rendering…"; draw();
       try {
         await p.flush();
-        const state = await runJob(`${RENDER}/projects/${open.id}/render`, { clips, real_fps: p.pref("renderRealFps", false) === true }, (next) => { if (status !== next) { status = next; draw(); } });
+        const state = await runJob(`${RENDER}/projects/${open.id}/render`, { clips, real_fps: p.pref("renderRealFps", false) === true, sound_only: sound }, (next) => { const says = next.replace("Render queued", "Queued"); if (status !== says) { status = says; draw(); } });
         if (state.state !== "done") return tell(state.detail || "The render failed.");
         const { media } = await call("POST", `${RENDER}/import-clip`, { clip: state.media });
         if (app.say) app.say("media");                   // the bin shows it now
@@ -34,9 +36,11 @@ export default {
       } catch (err) { tell(err.message); } finally { busy = false; draw(); }
     }
     function draw() {
-      const next = c.button.sm({ icon: busy ? undefined : "clapper", label: busy ? status : "Render", tone: "render", title: "Join the generated clips into one video and save it in the media bin", disabled: busy || !p.project, onClick: render }).node;
-      if (node) node.replaceWith(next); else host.append(next);
-      node = next;
+      const off = busy || !p.project;
+      node = c.button.sm({ icon: busy ? undefined : "clapper", label: busy ? status : "Render", minChars: 14, tone: "render", title: "Join the generated clips into one video and save it in the media bin", disabled: off, onClick: () => render() }).node;
+      const more = c.button.sm({ label: "▾", title: "Choose what to render: the video, or only its sound", tone: "ghost", disabled: off, onClick: () => c.menu.dropdown({ anchor: more, items: [
+        { id: "video", label: "Video with sound", hint: "MP4" }, { id: "sound", label: "Sound only", hint: "M4A" }], onPick: (id) => render(id === "sound") }) }).node;
+      put(node, more);
     }
     app.editorSettings.push(() => c.region.stack({ gap: "md", children: [
       c.label.section({ text: "Render" }),
@@ -44,7 +48,8 @@ export default {
         checked: p.pref("renderRealFps", false) === true, onChange: (v) => p.setPref("renderRealFps", v) })] }));
     draw();
     const offered = offer(app, { id: "render-final", hint: "Joins the whole timeline into one video.", label: "Render", icon: "clapper", run: () => { if (!busy && p.project) render(); } });
+    const offeredSound = offer(app, { id: "render-sound", optIn: true, hint: "Saves only the sound of the whole timeline, as one audio file.", label: "Render sound only", icon: "audio", run: () => { if (!busy && p.project) render(true); } });
     const off = app.on(() => { if (Boolean(p.project) === node.disabled) draw(); });
-    return () => { off(); offered(); };
+    return () => { off(); offered(); offeredSound(); };
   },
 };

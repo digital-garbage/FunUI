@@ -136,7 +136,7 @@ def routes(table, base, web):
         if not clips and not stitch.has_graphics(proj):
             return bad("Nothing to render: add overlays, audio, or generated clips.")
         job = jobs.new()
-        asyncio.create_task(jobs.run(job, stitch.render, proj, clips, body.get("real_fps") is True, error=stitch.RenderError))
+        asyncio.create_task(jobs.run(job, stitch.render, proj, clips, body.get("real_fps") is True, body.get("sound_only") is True, error=stitch.RenderError))
         return web.json_response({"job_id": job})
 
     @table.get(base + "/projects/{pid}/render/{job}")
@@ -167,11 +167,11 @@ def routes(table, base, web):
         clip = body.get("clip")
         if not isinstance(clip, dict) or not (clip.get("bin_media_ref") or clip.get("filename")):
             return bad("Missing clip source.")
-        name = str(body.get("name") or "").strip()
+        name, sound = str(body.get("name") or "").strip(), str(clip.get("filename") or "").lower().endswith(".m4a")
         if not name:        # no name given: a hash of which video it is, as every other saved render gets (never the project's name)
-            name = serving.saved_name("|".join(str(clip.get(k) or "") for k in ("bin_media_ref", "type", "subfolder", "filename", "in", "dur")), ".mp4")
-        if not name.lower().endswith((".mp4", ".webm", ".mov", ".mkv", ".avi")):
-            name += ".mp4"
+            name = serving.saved_name("|".join(str(clip.get(k) or "") for k in ("bin_media_ref", "type", "subfolder", "filename", "in", "dur")), ".m4a" if sound else ".mp4")
+        if not name.lower().endswith((".m4a",) if sound else (".mp4", ".webm", ".mov", ".mkv", ".avi")):
+            name += ".m4a" if sound else ".mp4"
         try:
             data = await asyncio.to_thread(_clip_bytes, clip)
             entry = await asyncio.to_thread(media.save_upload, name, data, limit=None)      # our own render: a long one is over the upload limit

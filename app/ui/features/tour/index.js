@@ -13,7 +13,7 @@ const STEPS = [
   { at: "button:Sampler", side: "top", title: "Sampler", text: "Steps, sampler, scheduler, seed and the common switches, one click from the timeline. While a run goes, the step count shows to its left." },
   { at: "button:Composer", side: "top", title: "Composer", text: "Write the whole global prompt in one box, cut at the cut word; use $variables and shortcuts; chat with the prompt enhancer." },
   { at: "button:=Add", side: "top", title: "Add and edit", text: "Add opens one menu: a scene, a clip, an effect, a transition or an overlay. Press S to split a clip at the playhead." },
-  { at: "button:Render|Rendering…", side: "top", title: "Render", text: "Joins the whole timeline into one file, with the separated sound mixed in. Export downloads the picked clips." },
+  { at: "button:Render|Rendering…", side: "top", title: "Render", text: "Joins the whole timeline into one file, with the separated sound mixed in. The arrow beside it saves only the sound. Export downloads the picked clips." },
   { at: "main", side: "bottom", title: "FAQ", text: "Nothing happens? Check the Status button at the top right and the Log. Lost a layout? View ▸ Reset Layout. That is the tour; Help ▸ Start tour runs it again." },
 ];
 
