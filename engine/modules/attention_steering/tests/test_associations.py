@@ -357,3 +357,27 @@ def test_ideas_of_a_clip_do_not_repeat_each_other(reader):
         names = [held.names[i] for i, *_ in associations.draw(links, held, "", {}, s, own)]
         assert not {"a suitcase", "packs a suitcase"} <= set(names)
     held._forget()
+
+
+def test_later_prompts_of_a_clip_keep_its_looks_and_are_rated_too(reader):
+    associations.memory(*reader)._forget()
+    own = [["look", "has a red scarf"], ["look", "looks calm"], ["style", "soft daylight"], ["action", "opens a box"], ["action", "waves slowly"], ["scene", "a train"], ["scene", "a lamp"]]
+    kept = 0
+    for seed in range(12):
+        run = run_for(reader, "a boat", seed=seed, learned={"ideas": {"own": own, "typed": own_ideas.digest("a boat")}})
+        associations.add(run)
+        begun = [k for k, kind in idea_votes.ideas_of({"rows": run.captures}) if kind in ("look", "style")]
+        x, tags = run.values["prompt"], run.values["text_tags"]
+        assert "prompt_text" not in run.captures
+        run.notes.clear()
+        run.values["with_ideas"]("A dog finds a hat.", x, tags)
+        assert all({phrases.key(p): p for _, p in own}[k] in run.notes[-1] for k in begun)
+        assert bytes(run.captures["prompt_text"].tolist()).decode() == "A dog finds a hat."
+        rated = idea_votes.ideas_of({"rows": run.captures})
+        assert len(rated) == len(set(rated)) and {k for k, _ in rated} >= {phrases.key(p) for p in run.notes[-1].split(": ", 1)[1].split("; ")}
+        run.notes.clear()
+        run.values["with_ideas"]("A child waits.", x, tags)
+        assert not begun or not any("scarf" in n or "calm" in n for n in run.notes)
+        kept += bool(begun)
+    assert kept
+    associations.memory(*reader)._forget()

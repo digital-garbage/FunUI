@@ -223,12 +223,14 @@ def predict_unrated(capture, history):
 
 
 def finished(store, rows):
-    """What a finished clip brought back, before it is kept for its rating. A prompt rewritten on the backend arrives as text: its pieces are kept with
+    """What a finished clip brought back, before it is kept for its rating. A prompt rewritten on the backend, and each later one of a
+    streamed clip, arrive as text: their pieces are kept with
     those of the typed ones, and the text itself is not stored."""
     rows = dict(rows)
     text = rows.pop("prompt_text", None)
     if text is not None:
         _, said = own_ideas.learn(store, bytes(text.tolist()).decode("utf-8", "ignore"))
+        typed = rows.get("said_v1")
         if said:
-            rows["said_v1"] = own_ideas.numbers(said)
+            rows["said_v1"] = own_ideas.numbers(said, () if typed is None else [int(k) for k in typed.ravel() if k])
     return rows

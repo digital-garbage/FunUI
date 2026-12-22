@@ -12,14 +12,15 @@ FIRST = .25                      # how likely an idea nothing is known about is 
 CHANCE = .1                      # how likely a clip is disliked for something no idea did
 BLAME = 1.5                      # what one complaint counts in all
 ROUNDS = 8
-ROOM = 16                        # ideas kept beside one clip
+ROOM = 16                        # ideas one prompt may get, and kept beside a clip
+LATER = 48                       # those of the later prompts of a streamed clip
 
 
-def record(ideas):
-    """[(phrase number, kind)] -> [ROOM, 2] numbers, always the same size, filled up with zeros."""
+def record(ideas, room=ROOM):
+    """[(phrase number, kind)] -> [room, 2] numbers, always the same size, filled up with zeros."""
     import torch
-    out = torch.zeros(ROOM, 2, dtype=torch.long, device="cpu")
-    for i, (key, kind) in enumerate(ideas[:ROOM]):
+    out = torch.zeros(room, 2, dtype=torch.long, device="cpu")
+    for i, (key, kind) in enumerate(ideas[:room]):
         out[i, 0], out[i, 1] = key, 1 + phrases.KINDS.index(kind)
     return out
 
@@ -29,6 +30,8 @@ def ideas_of(row):
     held = row["rows"].get("ideas_v2")
     if held is None or held.ndim != 2 or held.shape[1] != 2:
         return None
+    later = row["rows"].get("ideas_later_v1")
+    held = [*held, *later] if later is not None and later.ndim == 2 and later.shape[1] == 2 else held
     return [(int(key), phrases.KINDS[int(kind) - 1]) for key, kind in held if key and 0 < kind <= len(phrases.KINDS)] or None
 
 
@@ -56,7 +59,8 @@ def _there(row, n):
         return [1.] * n
     seen = seen[:n].astype(float)
     spread = seen.std(1)
-    return [math.exp(max(-2., min(2., (x[cell] - x.mean()) / d))) if math.isfinite(d) and d > 1e-6 else 1. for x, d in zip(seen, spread)]
+    there = [math.exp(max(-2., min(2., (x[cell] - x.mean()) / d))) if math.isfinite(d) and d > 1e-6 else 1. for x, d in zip(seen, spread)]
+    return there + [1.] * (n - len(there))
 
 
 def _guilt(votes, there, doubts):

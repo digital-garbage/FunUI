@@ -263,13 +263,15 @@ def wishes(unit, names, keys, votes, words):
     return (total + shared[:, 0]) / (DOUBT + weight + shared[:, 1])
 
 
-def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=()):
+def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), kept=()):
     """-> [(number of a drawn phrase in the memory, its link, whether it is the probe)]. The same seed, prompt and ratings give the same ideas.
     own: the numbers of the user's phrases. Only these are drawn; the built-in ones are what links are measured with.
-    rated: how many clips of this prompt have a rating. must: the numbers of phrases ratings called missing: they are added whatever the draw says."""
+    rated: how many clips of this prompt have a rating. must: the numbers of phrases ratings called missing: they are added whatever the draw says.
+    kept: the numbers of phrases an earlier prompt of the clip had; none of their kinds is drawn again."""
     rng = random.Random(seed)
-    out = [(i, STRONG, False) for i in must]
-    slots = [(kind, turn) for kind, count in SLOTS for turn in range(count)]
+    out = [(i, STRONG, False) for i in must] + [(i, float(links[held.kinds[i]][held.members[held.kinds[i]].index(i)]), False) for i in kept if i not in must]
+    closed = {held.kinds[i] for i in kept}
+    slots = [(kind, turn) for kind, count in SLOTS for turn in range(count) if kind not in closed]
     free = {kind: [i in own and i not in must and not _against(prompt, held.names[i], kind) for i in held.members[kind]] for kind in phrases.KINDS}
     slots = [s for s in slots if any(free[s[0]])]
     if not slots:
@@ -277,7 +279,7 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=()):
     probed = rng.choice(slots)
     early = 0. if must else SETTLES / (SETTLES + rated)                       # what the prompt lacks comes before new things to try
     words = word_votes(held.names, held.keys, votes)
-    for kind in phrases.KINDS:
+    for kind in (k for k in phrases.KINDS if k not in closed):
         m = held.members[kind]
         link = STRONG * torch.tanh(links[kind] / STRONG)
         said = torch.tensor([i in own and _said(prompt, held.names[i]) for i in m])
@@ -347,9 +349,15 @@ def add(run):
     seed = (values.get("sampling_manifest") or {}).get("seed")
     if seed is not None:                                                      # a rating changes the draw, also at the same seed
         seed = int.from_bytes(hashlib.blake2b(f"{seed}/{clips}".encode(), digest_size=8).digest(), "big")
-    used = {}
-    if plan.get("typed") not in (None, own_ideas.digest(prompt)):                # rewritten on the way: this computer has not seen it
-        run.capture("prompt_text", torch.tensor(list(prompt.encode("utf-8")), dtype=torch.uint8, device="cpu"))
+    used, first, begun, unseen = {}, [], [], []
+
+    def bring_back(text):
+        """A prompt this computer has not cut yet goes back with the clip: one rewritten on the way, or a later one of a streamed clip."""
+        if plan.get("typed") not in (None, own_ideas.digest(text)):
+            unseen.append(text)
+            run.capture("prompt_text", torch.tensor(list("\n".join(unseen).encode("utf-8")), dtype=torch.uint8, device="cpu"))
+
+    bring_back(prompt)
 
     def mine_for(text):
         """The phrases this prompt may get. One about children gets only its own, nothing from other prompts. Cut here again, because a prompt
@@ -375,7 +383,9 @@ def add(run):
             lacks = lacking(text)
             mine = held.know(encoder, tokenizer, mine_for(text) + lacks)
             must = held.know(encoder, tokenizer, lacks) if lacks else ()
-            return held, draw(held.links(encoder, tokenizer, text), held, text, votes, seed, mine, resting, rated, sorted(must)), must
+            # A streamed clip keeps the looks and the style it began with, also where its prompt changes. The rest follows the new prompt.
+            kept = [i for i in held.know(encoder, tokenizer, begun) if not _against(text, held.names[i], held.kinds[i])] if text != prompt and not own_ideas.about_children(text) else []
+            return held, draw(held.links(encoder, tokenizer, text), held, text, votes, seed, mine | set(kept), resting, rated, sorted(must), sorted(kept)), must
 
         why = "" if mine_for(text) or lacking(text) else "nothing in your prompts could be used as an idea"
         if not why:
@@ -388,8 +398,14 @@ def add(run):
             run.note(f"Ideas: none added, {why}")
             return None
         held, chosen, must = got
+        if text == prompt:
+            begun.extend((held.kinds[i], held.names[i]) for i, *_ in chosen if held.kinds[i] in ("look", "style"))
         used.update({held.keys[i]: held.kinds[i] for i, *_ in chosen})
-        run.capture("ideas_v2", idea_votes.record(list(used.items())))
+        first.append(len(used))
+        ideas = list(used.items())
+        run.capture("ideas_v2", idea_votes.record(ideas[:first[0]]))
+        if ideas[first[0]:]:
+            run.capture("ideas_later_v1", idea_votes.record(ideas[first[0]:], idea_votes.LATER))
         what = {"scene": "thing", "action": "action", "camera": "camera move", "look": "look", "sound": "sound", "style": "style"}
         run.note(f"Ideas added, {clips} rated clips with ideas so far: " + ", ".join(
             f"{what[held.kinds[i]]} ({'was missing' if i in must else _strength(link) + ' link'}{', probe' if probe else ''})" for i, link, probe in chosen))
@@ -410,6 +426,7 @@ def add(run):
         """The states and tags of another prompt of this clip, with ideas of its own; the same ones when the prompt is the same."""
         if text not in asked:
             try:
+                bring_back(text)
                 asked[text] = rows_for(text)
             except Exception as exc:                     # noqa: BLE001 -- the clip is worth more than its ideas
                 asked[text] = None

@@ -307,9 +307,10 @@ def learn(taste, prompt):
     return others, own
 
 
-def numbers(pieces):
-    """The phrase numbers of a clip's own prompt, always SAID of them, filled up with zeros."""
+def numbers(pieces, before=()):
+    """The phrase numbers of a clip's own prompt, always SAID of them, filled up with zeros. before: numbers that are already known."""
     import numpy as np
     out = np.zeros(SAID, dtype=np.int64)
-    out[:min(len(pieces), SAID)] = [phrases.key(p) for _, p in pieces[:SAID]]
+    held = list(dict.fromkeys([*before, *(phrases.key(p) for _, p in pieces)]))[:SAID]
+    out[:len(held)] = held
     return out
