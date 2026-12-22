@@ -59,6 +59,38 @@ def test_each_part_is_encoded_once_in_the_chosen_codec_and_joins_as_it_is(tmp_pa
         video.close()
 
 
+@pytest.mark.parametrize("codec,name", [("h264", "h264"), ("h265", "hevc"), ("av1", "av1")])
+def test_the_parts_of_a_streamed_video_join_on_the_other_computer_in_every_codec(tmp_path, codec, name):
+    from core import video_pipe
+    video, rate, parts, pcm = live.LiveVideo(24, "job-parts"), 48000, [], b""
+    try:
+        video.encode_as({"codec": codec, "encoder": "cpu", "quality": "standard"})
+        for k, frames in enumerate((22, 17, 25)):
+            t = torch.arange(int(frames * rate / 24)) / rate
+            wav = server.wav_bytes((torch.sin(t * 6.283 * (300 + 100 * k)) * 0.5).repeat(2, 1), rate)
+            pcm += wav[44:]
+            video.add(torch.rand(frames, 64, 64, 3), wav)
+            parts.append(tmp_path / f"piece{k}.mov")                # named as the app keeps them, whatever is inside
+            parts[-1].write_bytes(video.part())
+    finally:
+        video.close()
+    out = tmp_path / "whole.mp4"
+    video_pipe.join_files(parts, out, tmp_path)
+    whole = probe(out.read_bytes(), tmp_path)
+    assert whole["video"]["codec_name"] == name and int(whole["video"]["nb_read_frames"]) == 64
+    assert whole["audio"]["codec_name"] == "aac"
+    sound = b"".join(subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(p), "-map", "0:a", "-f", "s16le", "-"], capture_output=True, check=True).stdout for p in parts)
+    assert sound == pcm                                             # nothing lost and nothing added at a join
+    times = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=start_time,duration", "-of", "csv=p=0", str(out)], capture_output=True, text=True).stdout.split()
+    assert all(abs(float(t.split(",")[0])) < 0.001 and abs(float(t.split(",")[1]) - 64 / 24) < 0.01 for t in times)
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith(".join")]
+
+
+def test_an_av1_segment_never_needs_plain_samples_in_mp4():
+    """ffmpeg before 6.1 refuses them there."""
+    assert "pcm_s16le" not in live.LiveVideo._sound("mp4") and "pcm_s16le" in live.LiveVideo._sound("mov")
+
+
 def test_a_card_encoder_that_refuses_moves_the_rest_to_the_cpu_with_a_note(tmp_path, monkeypatch):
     notes = []
     monkeypatch.setattr(server, "_GPU_ENCODER_REFUSED", set())

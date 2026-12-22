@@ -58,9 +58,15 @@ class LiveVideo:
 
     @staticmethod
     def _container(video_args: list) -> str:
-        """The container a segment is written in: AV1 goes in mp4, because ffmpeg's mov writer can stall on it; the rest in mov."""
+        """The container a segment is written in: AV1 goes in mp4, because ffmpeg's mov writer refuses it; the rest in mov."""
         codec = video_args[video_args.index("-c:v") + 1] if "-c:v" in video_args else ""
         return "mp4" if "av1" in codec else "mov"
+
+    @staticmethod
+    def _sound(fmt: str) -> list:
+        """The sound of a segment, without loss, so segments join without a gap: plain samples, or FLAC in mp4, because an ffmpeg older than
+        6.1 cannot write plain samples there (`-strict -2`: older ones call FLAC in mp4 experimental)."""
+        return ["-c:a", "flac", "-strict", "-2"] if fmt == "mp4" else ["-c:a", "pcm_s16le"]
 
     @staticmethod
     def _joinable(args: list) -> list:
@@ -89,7 +95,7 @@ class LiveVideo:
             if wav:
                 return [server.ffmpeg_path(), "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
                         "-r", str(self.fps), "-i", "-", "-i", str(sound), "-map", "0:v", "-map", "1:a", *video_args,
-                        "-c:a", "pcm_s16le", "-af", "apad", "-t", f"{n / self.fps:.5f}", "-f", fmt, str(target)]
+                        *self._sound(fmt), "-af", "apad", "-t", f"{n / self.fps:.5f}", "-f", fmt, str(target)]
             return [server.ffmpeg_path(), "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
                     "-r", str(self.fps), "-i", "-", *video_args, "-an", "-f", fmt, str(target)]
         pictures = (pictures.detach().clamp(0, 1) * 255.0).round_().to(torch.uint8).cpu()    # a quarter of the host memory of the floats while it waits
@@ -131,7 +137,7 @@ class LiveVideo:
         fmt = "mp4" if any(p.suffix == ".mp4" for p in fresh) else "mov"
         out = root / f"part{self.sent}.{fmt}"
         cmd = [server.ffmpeg_path(), "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy",
-               "-f", fmt, str(out)]
+               "-strict", "-2", "-f", fmt, str(out)]
         done = _run(cmd, 600, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=root, preexec_fn=_gently)
         if done.returncode != 0 or not out.is_file():
             raise ValueError("ffmpeg could not join a part of the growing video: " + done.stderr.decode(errors="replace")[-400:])
