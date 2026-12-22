@@ -81,6 +81,12 @@ test("a split makes two clips of one unit that keep playing the same render", ()
   assert.equal(split(p, "a", 5), false, "no cut inside the first grid step");
 });
 
+test("a pause after a clip stays after its second half when it is split", () => {
+  const p = { num_frames_per_scene: 97, frame_rate: 25, scenes: [{ id: "a", text: "", gap_after_sec: 1.25 }, { id: "b", text: "" }] };
+  split(p, "a", 25);
+  assert.deepEqual(p.scenes.map((s) => s.gap_after_sec || 0), [0, 1.25, 0]);
+});
+
 test("removing the first cut of a unit hands its takes to the clip that becomes the root", async () => {
   const { removeScene } = await import("../edits.js");
   const p = { scenes: [{ id: "a", text: "x", frames: 8 }, { id: "b", gen_unit_id: "a", cut_offset_frames: 8, frames: 8 }], scene_variants: { a: [{ promptId: "p" }] }, scene_renders: {} };

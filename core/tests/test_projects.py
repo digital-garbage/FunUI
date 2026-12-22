@@ -583,14 +583,28 @@ def test_a_reused_copy_stays_reused_through_a_save():
     assert projects.Scene.from_dict({"id": "x", "reused": "yes"}).reused is False
 
 
-def test_free_form_project_fields_must_be_the_right_shape_and_size():
+def test_free_form_project_fields_must_be_the_right_shape_and_size(monkeypatch):
+    monkeypatch.setattr(projects, "MAX_BLOB", 4096)
     p = projects.Project.from_dict({
         "audio_tracks": [{"id": "a"}, "x", 3], "overlay_tracks": "nope", "models": [1],
-        "scene_renders": {"s": "x" * (5 * 1024 * 1024)}, "timeline_order": ["a", "../b", 4],
+        "scene_renders": {"s": "x" * 5000}, "timeline_order": ["a", "../b", 4],
         "num_frames_per_scene": 0, "width": "wide", "generation_mode": "weird", "references": ["m1", "", 7]})
     assert p.audio_tracks == [{"id": "a"}] and p.overlay_tracks == []
     assert p.models == {"slots": []} and p.scene_renders == {} and p.timeline_order == ["a"]
     assert (p.num_frames_per_scene, p.width, p.generation_mode, p.references) == (97, 768, "i2v", ["m1"])
+
+
+def test_every_take_of_a_long_project_is_kept():
+    takes = {f"s{i}": [{"media": {"filename": f"{i}_{k}.mp4"}, "text": "x" * 2000} for k in range(24)] for i in range(100)}
+    assert projects.Project.from_dict({"scene_variants": takes}).scene_variants == takes
+
+
+def test_a_new_project_starts_at_a_length_and_rate_the_model_makes():
+    from engine.models import h3
+    d, p = h3.BASELINE["defaults"], projects.Project()
+    assert (p.num_frames_per_scene, p.frame_rate) == (d["length"], d["fps"])
+    step, base = d["length_grid"]
+    assert p.num_frames_per_scene % step == base
 
 
 def test_a_project_fixed_references_survive_a_round_trip_and_bad_ones_are_dropped():

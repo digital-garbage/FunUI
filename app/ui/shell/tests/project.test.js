@@ -505,7 +505,10 @@ test("an edit can be taken back, and put back again", async () => {
   const id = p.selectedId;
 
   p.setText(id, "a cat");
+  const real = Date.now;
+  Date.now = () => real() + 5000;          // a pause in the typing
   p.setText(id, "a cat on a roof");
+  Date.now = real;
   assert.equal(p.selected.text, "a cat on a roof");
 
   assert.equal(p.undo(), true);
@@ -515,6 +518,26 @@ test("an edit can be taken back, and put back again", async () => {
 
   assert.equal(p.redo(), true);
   assert.equal(p.selected.text, "a cat");
+});
+
+test("letters typed without a pause are one undo step, so typing never pushes a removal out of reach", async () => {
+  server();
+  const p = createProject({});
+  await p.start();
+  p.addScene(); const gone = p.selectedId;
+  p.addScene(); const kept = p.selectedId;
+  p.removeScene(gone);
+  for (let i = 1; i <= 60; i += 1) p.setText(kept, "x".repeat(i));
+  p.setAnchor("a"); p.setAnchor("ab");
+  p.undo();
+  assert.equal(p.anchor, "", "another field is a step of its own");
+  p.undo();
+  assert.equal(p.selected.text, "");
+  p.setText(kept, "new");
+  p.undo();
+  assert.equal(p.selected.text, "", "typing after an undo is a new step");
+  p.undo();
+  assert.ok(p.scenes.some((s) => s.id === gone), "the removed scene is back");
 });
 
 test("undo puts back a scene that was removed, and the selection with it", async () => {
@@ -691,6 +714,18 @@ test("loading a project file clears its references and pins; restarting or openi
   await p.flush();
   assert.ok(sent.length > 0 && Object.keys(sent[sent.length - 1].fixed_references).length === 0 && sent[sent.length - 1].scenes[0].references.length === 0, "the cleared state is saved, not only shown");
   assert.deepEqual([loaded.fixed_references, loaded.scenes[0].references], [{}, []], "a project file brings no media");
+});
+
+test("a loaded project file keeps the pictures this bin holds and lets go of the others", async () => {
+  const { project } = server();
+  const real = globalThis.fetch;
+  globalThis.fetch = async (path, opts) => (path === "/fun/api/media" ? { ok: true, status: 200, json: async () => ({ media: [{ id: "m1" }] }) } : real(path, opts));
+  project.fixed_references = { m1: 1, m2: 2 };
+  project.scenes = [{ id: "s1", text: "", references: ["m2", "m1"] }];
+  const p = createProject({});
+  await p.start();
+  const loaded = await p.importProject({});
+  assert.deepEqual([loaded.fixed_references, loaded.scenes[0].references], [{ m1: 1 }, ["m1"]]);
 });
 
 test("leaving the page writes an edit the autosave timer has not reached, in a request that outlives the page", async () => {

@@ -3,7 +3,7 @@ import { fold } from "./fold.js";
 import { composer as c } from "../../composer/composer.js";
 import { namesOf, pick } from "./mediapick.js";
 import { effFrames, effFps, genUnitId, isSubclip, seconds, snapFrames } from "../../shell/scenes.js";
-import { gridOf, offersLength } from "../../shell/frame_grid.js";
+import { gridOf, modelRate, offersLength } from "../../shell/frame_grid.js";
 import { restoreToPlan } from "../../shell/edits.js";
 
 const hasRole = (slots, at) => (slots || []).some((s) => (s.roles || []).some((r) => r.at === at));
@@ -35,8 +35,9 @@ const lengthField = (p, sc, label, modeKey, valueKey, shown, grid) => {
 };
 
 /** "Rendered ≈ Xs · plan Ys - Regenerate to apply" when the render was made at another length than the plan now says. */
-function drift(sc, open) {
-  const plan = effFrames(sc, open) / effFps(sc, open), shown = seconds(sc, open);
+function drift(sc, open, rate) {
+  const made = ((open.scene_renders || {})[sc.id] || {}).durationSec != null && (sc.frames_mode || "project") === "project" ? rate : null;       // a finished clip plays at the model's own rate
+  const plan = effFrames(sc, open) / (made || effFps(sc, open)), shown = seconds(sc, open);
   return c.hint.default({ text: Math.abs(shown - plan) > 0.05 ? `Rendered ≈ ${shown.toFixed(2)}s · plan ${plan.toFixed(2)}s - Regenerate to apply` : `Duration ≈ ${plan.toFixed(2)}s · trim on the timeline` });
 }
 
@@ -67,7 +68,7 @@ export function sceneRows(p, app) {
         lengthField(p, sc, "Frames", "frames_mode", "frames", effFrames(sc, open), gridOf(slots)),
         lengthField(p, sc, "FPS", "fps_mode", "fps", effFps(sc, open)),
       ] }),
-      drift(sc, open)], `${(effFrames(sc, open) / effFps(sc, open)).toFixed(1)} s`)] : []),
+      drift(sc, open, modelRate(slots))], `${(effFrames(sc, open) / effFps(sc, open)).toFixed(1)} s`)] : []),
     group("", c.checkboxRow.default({ label: "Exclude from full generation", hint: "Generate and Render leave this scene out.", checked: Boolean(sc.excluded), onChange: (v) => p.setScene(sc.id, "excluded", v) })),
   ];
 }

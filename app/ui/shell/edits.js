@@ -219,6 +219,7 @@ export function split(p, id, atFrames, grid = LTX_GRID) {
   // The seam between the halves is an internal hard cut: the outgoing edge now belongs to the second half.
   sc.frames = cut;
   sc.transition_to_next = ""; sc.transition_frames = null; sc.video_transition = "";
+  if (sc.gap_after_sec) sc.gap_after_sec = 0;            // so does the pause after the clip
   modeToTimeline(sc); modeToTimeline(second);
   const playsFromSource = isVideoClip(sc) || (sc.source && sc.source.type === "v2v" && sc.source.media_ref);
   if (playsFromSource) {

@@ -99,8 +99,14 @@ export function createProject({ onChange, onError, onOpen, onSaved, keepConsiste
 
   /** Before an edit. Anything that changes what is SAVED calls this; selecting
    *  a scene does not, because a view is not an edit. */
-  function remember() {
+  // `typing` names the text field being typed in: letters typed there without a pause are one undo step together.
+  let typed = { key: "", at: 0 };
+  const PAUSE = 1000;
+  function remember(typing = "") {
     if (!project) return;
+    const going = typing && typing === typed.key && past.length && Date.now() - typed.at < PAUSE;
+    typed = { key: typing, at: Date.now() };
+    if (going) { future = []; return; }
     past.push(copy());
     if (past.length > LIMIT) past.shift();
     // A new edit ends the redo line. Keeping it would let a user redo their way
@@ -110,6 +116,7 @@ export function createProject({ onChange, onError, onOpen, onSaved, keepConsiste
 
   function step(from, to) {
     if (!project || !from.length) return false;
+    typed = { key: "", at: 0 };
     to.push(copy());
     const was = from.pop();
     // Same reason open/newProject/importProject/start bump it: an undo/redo
@@ -136,7 +143,7 @@ export function createProject({ onChange, onError, onOpen, onSaved, keepConsiste
   // changing, and the things that follow a project are not the things that
   // follow an edit. Fired by every route in: start, open, new.
   const opened = () => { changed(); if (onOpen) onOpen(project); };
-  const forget = () => { past = []; future = []; };
+  const forget = () => { past = []; future = []; typed = { key: "", at: 0 }; };
 
   function scheduleSave() {
     // The object THIS edit actually touched, captured now -- not read back
@@ -286,6 +293,7 @@ export function createProject({ onChange, onError, onOpen, onSaved, keepConsiste
       const mine = ++generation;
       await beforeSwitch(); await saved();
       const imported = await json("POST", `${BASE}/import`, data);
+      const here = await json("GET", "/fun/api/media").then((r) => new Set((r.media || []).map((m) => m.id)), () => new Set());
       const go = await settle(mine).catch((err) => { remove(imported.id).catch(() => {}); throw err; });
       if (!go) {
         remove(imported.id).catch(() => {});   // superseded -- see newProject()
@@ -295,10 +303,11 @@ export function createProject({ onChange, onError, onOpen, onSaved, keepConsiste
       fresh = false;
       recent = [{ id: project.id, name: project.name }, ...recent];
       selected = (project.scenes || [])[0]?.id ?? null;
-      // a project file carries no media: the pictures it named are not in this bin
-      const carried = Object.keys(project.fixed_references || {}).length > 0 || (project.scenes || []).some((sc) => (sc.references || []).length);
-      project.fixed_references = {};
-      for (const sc of project.scenes || []) sc.references = [];
+      // a project file carries no media: a picture it named that is not in this bin is let go
+      const lost = (id) => !here.has(id);
+      const carried = Object.keys(project.fixed_references || {}).some(lost) || (project.scenes || []).some((sc) => (sc.references || []).some(lost));
+      project.fixed_references = Object.fromEntries(Object.entries(project.fixed_references || {}).filter(([id]) => !lost(id)));
+      for (const sc of project.scenes || []) sc.references = (sc.references || []).filter((id) => !lost(id));
       forget();
       opened();
       // the cleared state is what the server keeps too (not through the edit timer: a pending edit of the old project must stay pending)
@@ -380,7 +389,7 @@ export function createProject({ onChange, onError, onOpen, onSaved, keepConsiste
     setNegative(value) {
       if (!project) return;
       if (project.negative === value) return;
-      remember();
+      remember("negative");
       project.negative = value;
       scheduleSave();
       changed();
@@ -393,7 +402,7 @@ export function createProject({ onChange, onError, onOpen, onSaved, keepConsiste
     setAnchor(value) {
       if (!project) return;
       if (project.anchor === value) return;
-      remember();
+      remember("anchor");
       project.anchor = value;
       scheduleSave();
       changed();
@@ -405,7 +414,7 @@ export function createProject({ onChange, onError, onOpen, onSaved, keepConsiste
     setPostfix(value) {
       if (!project) return;
       if (project.postfix === value) return;
-      remember();
+      remember("postfix");
       project.postfix = value;
       scheduleSave();
       changed();
@@ -491,7 +500,7 @@ export function createProject({ onChange, onError, onOpen, onSaved, keepConsiste
     setScene(id, key, value) {
       const scene = sceneAt(id);
       if (!scene || scene[key] === value) return;
-      remember();
+      remember(key === "text" || key === "anchor" ? `${id}|${key}` : "");
       scene[key] = value;
       scheduleSave();
       changed();

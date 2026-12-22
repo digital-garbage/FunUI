@@ -14,7 +14,7 @@ OUTPUTS = ("video", "audio")
 # no CFG, 24 fps, a length on the 17k+5 frame grid (124 frames is about five seconds).
 BASELINE = {
     "needs": ["prompt", "size", "length"],
-    "defaults": {"width": 1280, "height": 768, "length": 124, "fps": 24,
+    "defaults": {"width": 1280, "height": 768, "length": 124, "length_grid": [17, 5], "fps": 24,
                  "steps": 50, "sampler": "euler", "schedule": "simple", "shift": 0.0, "audio_shift": 0.0},
 }
 MODES = {}

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { gridOf, learnGrid, offersLength } from "./frame_grid.js";
+import { gridOf, learnGrid, modelRate, offersLength } from "./frame_grid.js";
 
 test("the frame grid is read from the model's own length input: H3 17k+5, LTX 8k+1, a plain count none", async () => {
   const slots = [{ id: "r2v", node: "H3Node", roles: [{ at: "project.video", input: "length", drives: "frames" }] },
@@ -13,6 +13,13 @@ test("the frame grid is read from the model's own length input: H3 17k+5, LTX 8k
   const ltx = [{ node: "LtxNode", roles: [{ drives: "frames", input: "length" }] }];
   await learnGrid({ describeNodes: async () => ({ nodes: { LtxNode: { widgets: [{ name: "length", min: 1, step: 8 }] } } }) }, ltx);
   assert.deepEqual(gridOf(ltx), { step: 8, base: 1, fps: null });
+});
+
+test("the pipeline's Length role carries the model's own frame counts and rate", () => {
+  const slots = [{ node: "FunUI Size", roles: [{ drives: "frames", input: "length", grid: [17, 5], fps: 24 }] }];
+  assert.deepEqual(gridOf(slots), { step: 17, base: 5, fps: null });
+  assert.equal(modelRate(slots), 24);
+  assert.equal(modelRate([{ node: "x", roles: [{ drives: "frames", input: "length" }] }]), null);
 });
 
 test("Length and FPS are not offered only for a pipeline that saves a picture and takes no length or rate", () => {

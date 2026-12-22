@@ -1,11 +1,18 @@
-// The frame counts the current model can make, read from its own length input (min + step): MiniMax H3's node says
-// min 5 step 17 (22, 39, 56 …), LTX's min 1 step 8 (9, 17, 25 …). No family is named here: the node is the truth.
+// The frame counts the current model can make: the pipeline's Length role carries the model's own [step, base] (MiniMax H3:
+// 17k+5, so 22, 39, 56 …), else they are read from the node's length input (min + step). No family is named here.
 const specs = {};
 const frameInputs = (slots) => (slots || []).flatMap((s) => (s.roles || []).filter((r) => r.drives === "frames" && r.input).map((r) => ({ node: s.node, input: r.input })));
+
+const lengthRoles = (slots) => (slots || []).flatMap((s) => (s.roles || []).filter((r) => r.drives === "frames" && r.input));
+
+/** The rate the model itself makes clips at, or null when the pipeline does not say. */
+export const modelRate = (slots) => (lengthRoles(slots).find((r) => r.fps > 0) || {}).fps || null;
 
 /** {step, base} of the strictest frames input, or null when none steps by more than 1 (or its node is not described yet). */
 export function gridOf(slots) {
   let best = null;
+  for (const r of lengthRoles(slots)) if (Array.isArray(r.grid) && r.grid[0] > 1 && (!best || r.grid[0] > best.step)) best = { step: r.grid[0], base: r.grid[1] || 0, fps: null };
+  if (best) return best;
   for (const { node, input } of frameInputs(slots)) {
     const w = ((specs[node] || {}).widgets || []).find((x) => x.name === input);
     const step = w && Number(w.step), min = w ? Number(w.min) || 0 : 0;

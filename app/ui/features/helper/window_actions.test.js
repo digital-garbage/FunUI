@@ -13,6 +13,14 @@ test("the sheet numbers the scenes from 1 with length and prompt", () => {
   assert.match(s, /Scene 2/);
 });
 
+test("a length the Helper sets is one the model makes", () => {
+  const p = make(), ps = { slots: () => [{ node: "FunUI Size", roles: [{ drives: "frames", input: "length", grid: [17, 5], fps: 24 }] }] };
+  applyAction(p, { tool: "set_clip_length", args: { seconds: 4 } }, ps);
+  assert.equal(p.project.num_frames_per_scene, 90);
+  applyAction(p, { tool: "edit_scene", args: { scene: 1, seconds: 5 } }, ps);
+  assert.equal(p.project.scenes[0].frames, 124);
+});
+
 test("allowed changes edit the prompt and length, add a scene after another, and set the default length", () => {
   const p = make();
   applyAction(p, { tool: "edit_scene", args: { scene: 2, text: "it sits", seconds: 8 } });

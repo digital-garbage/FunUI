@@ -3,9 +3,8 @@
 // selection, playhead and message bus.
 import { composer as c } from "../../composer/composer.js";
 import { segments, totalSeconds, clock, isVideoClip, LTX_GRID } from "../../shell/scenes.js";
-import { gridOf } from "../../shell/frame_grid.js";
 
-const gridFor = (app) => gridOf(app.pipeline && app.pipeline.slots()) || LTX_GRID;       // trims and cuts land on frame counts this model can make
+const TRIM_GRID = LTX_GRID;       // trims and cuts move in short steps on every model: a made clip is longer and is played up to its cut
 import { inPlace } from "../../shell/place.js";
 import * as edits from "../../shell/edits.js";
 import { splitTrack } from "../../shell/audio.js";
@@ -45,6 +44,7 @@ const stage = {
       onSeek: (sec) => head.set(sec),
       onClear: () => sel.clear(),
       onSelect: (id, how) => {
+        if (app.dom && app.dom.blur) app.dom.blur();       // the next key is for the clip, not for the prompt typed in before
         const current = app.timelineSelection.audio || app.timelineSelection.overlay;
         if (how.additive && current === id) { sel.clear(); return; }
         app.timelineSelection.overlay = null;
@@ -59,7 +59,7 @@ const stage = {
         if (own) return own.trim(id, edge, d);
         if (edge === "slip") return edit((pr) => Boolean(((pr.scene_renders || {})[id] || {}).media) && edits.slip(pr, id, d));       // slides what plays; only a rendered clip has more to show
         const dur = segments(p.project).find((s) => s.id === id).dur;
-        edit((pr) => edge === "out" ? edits.resize(pr, id, dur + d, gridFor(app)) : d > 0 && edits.trimLeft(pr, id, d, gridFor(app)));   // the left edge only cuts in
+        edit((pr) => edge === "out" ? edits.resize(pr, id, dur + d, TRIM_GRID) : d > 0 && edits.trimLeft(pr, id, d, TRIM_GRID));   // the left edge only cuts in
       },
       onNudge: (id, sec) => edit((pr) => edits.nudge(pr, id, sec)),
       onReorder: (id, index) => edit((pr) => {      // the stage counts ghosts and pauses too; the cut counts scenes
@@ -111,7 +111,7 @@ const tools = {
     const put = inPlace(host);
     const split = () => {
       if (!p.project) return;
-      const target = { ...app.timelineSelection, ids: sel.ids, grid: gridFor(app) };
+      const target = { ...app.timelineSelection, ids: sel.ids, grid: TRIM_GRID };
       if (!p.edit((pr) => splitAtSelection(pr, head.at, target))) c.toast.warn({ text: "Place the playhead inside a clip or track you can split." });
     };
     const splitButton = c.button.sm({ label: "Split", tone: "ghost", title: "Split at the playhead (S)", onClick: split });

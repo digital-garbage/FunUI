@@ -2,6 +2,7 @@
 // Disallow, and an allowed change is made here, in the open project (so it can be undone like any other edit).
 import { composer as c } from "../../composer/composer.js";
 import { effFps, effFrames, genUnitId, snapFrames } from "../../shell/scenes.js";
+import { gridOf } from "../../shell/frame_grid.js";
 import { addScene, split } from "../../shell/edits.js";
 import { applyStory, shownStory } from "../../shell/story.js";
 import { MAX_REFERENCES, sceneReferences } from "../../shell/reference_wiring.js";
@@ -123,7 +124,8 @@ export function applyAction(project, ev, ps, api, app) {
     })();
   }
   const a = ev.args || {}, n = (project.project.scenes || []).length;
-  const secs = (pr, sc, s) => snapFrames(s * effFps(sc, pr));
+  const grid = gridOf(ps && ps.slots && ps.slots()) || undefined;       // lengths the model makes
+  const secs = (pr, sc, s) => snapFrames(s * effFps(sc, pr), "round", grid);
   if (ev.tool === "edit_scene") {
     const at = Number(a.scene) - 1;
     if (!(at >= 0 && at < n)) return "no such scene";
@@ -244,7 +246,7 @@ export function applyAction(project, ev, ps, api, app) {
     return Promise.resolve(ps.setModuleValue(a.module, a.setting, value)).then(() => saveFailed(ps) || `${a.title || a.module}: ${a.label || a.setting} set to ${value}`);
   }
   if (ev.tool === "set_clip_length" && typeof a.seconds === "number" && a.seconds > 0) {
-    project.edit((pr) => { pr.num_frames_per_scene = snapFrames(a.seconds * (Number(pr.frame_rate) || 25)); return true; });
+    project.edit((pr) => { pr.num_frames_per_scene = snapFrames(a.seconds * (Number(pr.frame_rate) || 25), "round", grid); return true; });
     return "Default clip length changed";
   }
   return "unknown change";

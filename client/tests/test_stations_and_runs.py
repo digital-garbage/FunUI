@@ -21,7 +21,7 @@ CAPS = {
                  "modes": {}},
         "h3": {"family": "h3", "title": "MiniMax H3", "traits": ["video_stream", "audio_stream"],
                "components": ["denoiser", "text_encoder", "video_vae", "audio_vae"], "outputs": ["video", "audio"],
-               "baseline": {"needs": ["prompt", "size", "length"], "defaults": {"width": 1280, "height": 768, "length": 124, "fps": 24,
+               "baseline": {"needs": ["prompt", "size", "length"], "defaults": {"width": 1280, "height": 768, "length": 124, "length_grid": [17, 5], "fps": 24,
                                                                                 "steps": 50, "sampler": "euler", "schedule": "simple"}},
                "modes": {}, "weights": ["mxfp8", "int8", "int8_fp4", "fp8", "fp8_rot", "fp8_rot_fp4", "fp8_fast"]},
     },
@@ -590,6 +590,9 @@ def test_with_no_backend_the_editor_still_builds_the_stations_and_keeps_every_se
             got = await (await client.get("/fun/api/pipeline")).json()
             assert got["slots"] and got["queueable"] is False and got["incomplete"] == [cw.NO_BACKEND]
             tree = {"sla": {"enabled": True, "method": "veda", "veda_predictor": "gone.safetensors"}, "two_stage": {"enabled": True}}
+            old = [dict(x, roles=[]) if x["id"] == "size" else x for x in got["slots"]]          # saved by an earlier version
+            again = await (await client.post("/fun/api/pipeline", json={"slots": old})).json()
+            assert [x["roles"] for x in again["slots"]] == [x["roles"] for x in got["slots"]]
             posted = await (await client.post("/fun/api/pipeline", json={"slots": got["slots"], "inputs": {"settings": {"settings": json.dumps(tree)}}})).json()
             return got, posted
     got, posted = asyncio.run(go())
@@ -1292,3 +1295,9 @@ def test_a_run_the_backend_may_have_taken_without_answering_is_followed(tmp_path
             r.submit({"x": 2}, "c1")
     finally:
         r.close()
+
+
+def test_the_length_role_carries_the_frame_counts_and_rate_the_model_makes():
+    slots = stations.slots_for("h3", CAPS)
+    role = next(r for s in slots if s["id"] == "size" for r in s["roles"] if r.get("drives") == "frames")
+    assert (role["grid"], role["fps"]) == ([17, 5], 24)

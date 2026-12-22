@@ -64,7 +64,7 @@ def _whole(value) -> int | None:
 
 _TOKEN = re.compile(r"\A[A-Za-z0-9_-]{1,64}\Z")
 #: What a free-form field (effects, tracks, pipeline settings) may weigh once it is JSON.
-MAX_BLOB = 4 * 1024 * 1024
+MAX_BLOB = 256 * 1024 * 1024       # far above what 100 scenes with all their takes hold: a field over it is dropped
 FRAME_MODES = ("project", "timeline", "custom")
 SOURCE_TYPES = ("carry", "video", "v2v")        # the scene Source choice is gone: only the clips that play a file keep a type; every older value opens as "carry"
 
@@ -437,8 +437,8 @@ class Project:
     created_at: float = 0.0
     #: What every scene is generated at unless trimmed on the timeline.
     seed: int = 1
-    num_frames_per_scene: int = 97
-    frame_rate: int = 25
+    num_frames_per_scene: int = 124
+    frame_rate: int = 24
     width: int = 768
     height: int = 512
     #: What Width and Height mean for a model that fits a picture's shape to them: "short" and "long" make the shorter /

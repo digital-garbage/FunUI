@@ -604,6 +604,8 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
             fresh = stations.slots_for(picked, caps, keep)
             if stations.needs_rebuild(fresh, slots):
                 slots = fresh                         # another model: its own stations, values carried where they fit
+            else:                                     # a project saved earlier: what each input is for comes from the model as it is now
+                slots = [dict(s, roles=f["roles"]) if s.get("id") == f["id"] else s for f, s in zip(fresh, slots)]
         answer = _pipeline_answer(slots, caps, backend, scene_prompt="prompt" not in (body.get("inputs") or {}))
         answer["refused"] = refused + answer["refused"]
         answer["notes"] = list(carried) + list(answer.get("notes") or [])

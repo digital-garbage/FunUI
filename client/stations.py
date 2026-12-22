@@ -286,7 +286,8 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
     size_roles.append({"at": "project.resolution_basis", "input": "resolution_basis", "label": "Resolution is the"})
     if d.get("length", 1) > 1:
         size["length"] = d["length"]
-        size_roles.append({"at": "project.video", "input": "length", "label": "Length", "drives": "frames"})
+        size_roles.append({"at": "project.video", "input": "length", "label": "Length", "drives": "frames",
+                           **{k: d[was] for k, was in (("grid", "length_grid"), ("fps", "fps")) if d.get(was)}})       # the frame counts and the rate the model itself makes
 
     extra = []
     if TASTE_SHOWN and any(d.side == "both" and _usable(d, model) for d in modules(caps).values()):
