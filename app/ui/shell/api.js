@@ -101,7 +101,7 @@ export const api = {
     if (!res.ok) throw new Error(why(res, await res.json().catch(() => null)));
     return res.blob();
   },
-  describeNodes: (classes, fresh) => once(`nodes:${[...classes].sort().join(",")}`, () => call("GET", `/api/nodes?classes=${encodeURIComponent(classes.join(","))}${fresh ? "&fresh=1" : ""}`), fresh),
+  describeNodes: (classes, fresh, family = "") => once(`nodes:${family}:${[...classes].sort().join(",")}`, () => call("GET", `/api/nodes?classes=${encodeURIComponent(classes.join(","))}${family ? `&family=${encodeURIComponent(family)}` : ""}${fresh ? "&fresh=1" : ""}`), fresh),
   system: () => once("system", () => call("GET", "/api/system")),
   stats: () => call("GET", "/api/stats"),
   storyMarkers: () => call("GET", "/api/story/markers"),

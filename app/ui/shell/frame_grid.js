@@ -1,6 +1,10 @@
 // The frame counts the current model can make: the pipeline's Length role carries the model's own [step, base] (MiniMax H3:
 // 17k+5, so 22, 39, 56 …), else they are read from the node's length input (min + step). No family is named here.
 const specs = {};
+let specsOf = "";          // the model `specs` were read for
+
+/** The model family picked in the pipeline ("" when it has none): the forms of the steps differ by model. */
+export const familyOf = (slots) => ((slots || []).find((s) => s.node === "FunUI Model")?.inputs || {}).family || "";
 const frameInputs = (slots) => (slots || []).flatMap((s) => (s.roles || []).filter((r) => r.drives === "frames" && r.input).map((r) => ({ node: s.node, input: r.input })));
 
 const lengthRoles = (slots) => (slots || []).flatMap((s) => (s.roles || []).filter((r) => r.drives === "frames" && r.input));
@@ -23,9 +27,10 @@ export function gridOf(slots) {
 
 /** Asks for the length inputs' node descriptions not known yet. -> true when something new was learned. */
 export async function learnGrid(api, slots) {
+  if (familyOf(slots) !== specsOf) { specsOf = familyOf(slots); Object.keys(specs).forEach((n) => delete specs[n]); }
   const missing = [...new Set(frameInputs(slots).map((f) => f.node))].filter((n) => n && !(n in specs));
   if (!missing.length || !api || !api.describeNodes) return false;
-  try { Object.assign(specs, (await api.describeNodes(missing)).nodes || {}); } catch { missing.forEach((n) => { specs[n] = null; }); }
+  try { Object.assign(specs, (await api.describeNodes(missing, false, specsOf)).nodes || {}); } catch { missing.forEach((n) => { specs[n] = null; }); }
   return true;
 }
 

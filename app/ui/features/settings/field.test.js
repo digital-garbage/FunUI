@@ -83,3 +83,16 @@ test("the chunk length readout counts a part block like the sampler does", async
   assert.match(text(2), /0\.2 s/);          // 2 latent frames: 1 + 4 video frames
   assert.match(text(6), /0\.8 s/);          // 6: a block of 17 and one latent frame of 1
 });
+
+test("a setting whose switch is off stays in its place, greyed; one of another mode is left out", async () => {
+  const { settingsShown } = await import("./field.js");
+  const on = { enabled: true };
+  const settings = { enabled: { type: "bool", default: false }, mode: { type: "enum", default: "a", when: on }, mine: { type: "bool", default: false, when: { ...on, mode: "a" } },
+    deep: { type: "int", default: 1, when: { ...on, mode: "a", mine: true } }, other: { type: "int", default: 1, when: { ...on, mode: "b" } }, always: { type: "int", default: 1, when: on } };
+  const seen = (values, off) => settingsShown({ m: values }, "m", settings, off).map(([name, spec]) => (spec.disabled ? `(${name})` : name)).join(" ");
+  assert.equal(seen({}), "enabled (mode) (mine) (deep) (always)", "switched off: all of it can still be read");
+  assert.equal(seen({ enabled: true }), "enabled mode mine (deep) always");
+  assert.equal(seen({ enabled: true, mode: "b" }), "enabled mode other always");
+  assert.equal(seen({ enabled: true, mine: true }, true), "(enabled) (mode) (mine) (deep) (always)", "the whole module is left out of the run");
+  assert.deepEqual(settingsShown({ m: { enabled: true, mine: true } }, "m", settings).filter(([, spec]) => spec.under).map(([name]) => name), ["deep"], "only what belongs to a switch of the module sits under it without a line");
+});

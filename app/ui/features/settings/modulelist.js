@@ -2,7 +2,7 @@
 // on/off switch, its install state and every setting it offers. (The old Modules and Engine pages are folded into this.)
 import { composer as c } from "../../composer/composer.js";
 import { RESTART_HINT } from "../addons/index.js";
-import { chooser, settingRow, whenSatisfied } from "./field.js";
+import { chooser, settingRow, settingsShown, whenSatisfied } from "./field.js";
 
 // Which kind of module comes first: what changes the picture most, then what supports it.
 const ORDER = [["model", "Model"], ["sampling", "Sampling"], ["guidance", "Guidance"], ["conditioning", "Conditioning"], ["post", "Post"], ["system", "System"], ["", "Other"]];
@@ -17,6 +17,12 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
   const attention = () => addons.filter((a) => a.kind === "attention");
   const remember = (id, on) => { const now = app.project.pref("addons", []) || [], next = on ? [...new Set([...now, id])] : now.filter((i) => i !== id); app.project.setPref("addons", next); };
   const name = (m) => m.title || m.id;
+  // A module's own on/off, wherever it keeps it: null for one that has none (it runs unless the project left it out).
+  const ownOf = (m, values) => ("enabled" in (m.settings || {})
+    ? { on: Boolean((values[m.id] || {}).enabled), hint: m.settings.enabled.hint || "", set: (v) => ps.setModuleValue(m.id, "enabled", v) }
+    : (slotOf.own && slotOf.own(m.id)) || null);
+  // What keeps the run from starting because of this module, in the words of the check.
+  const troubleOf = (m) => (ps.incomplete ? ps.incomplete() : []).filter((t) => t.startsWith(`module.${m.id}:`) || (t.startsWith(name(m)) && /^[:\s]/.test(t.slice(name(m).length))));
 
   // A module that lives on this computer (the Taste key) has settings but no switch and nothing for the backend to run: it is always listed.
   const localOnly = (m, control) => !control[m.id] && Object.values(m.settings || {}).some(shownSetting);
@@ -34,15 +40,16 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
       const off = !localOnly(m, control) && (ps.allOff() || ps.isOff(m.id));
       const addon = addons.find((x) => x.id === m.id);          // a module that comes with an add-on: not usable until the add-on is on the backend
       const missing = addon && addon.state !== "installed" && addon.state !== "disabled";
-      const idle = !held && !off && (!ok(m) || ("enabled" in (m.settings || {}) && !(values[m.id] || {}).enabled));
-      return { kind: "module", id: m.id, m, title: name(m), category: m.category || "", family: m.family || "", state: held || (missing && addon.failed) ? "failed" : missing ? (addon.state === "restart_required" ? "restart" : addon.installing === true ? "installing" : "available") : off ? "off" : idle ? "idle" : "on", held, addon: missing ? addon : null };
+      const sw = ownOf(m, values), trouble = !off ? troubleOf(m) : [];
+      const idle = !held && !off && (!ok(m) || (sw && !sw.on) || Boolean(slotOf(m.id, true)));
+      return { kind: "module", id: m.id, m, title: name(m), trouble, blocked: m.blocked && !(sw && sw.on && !off) ? m.blocked : "", category: m.category || "", family: m.family || "", state: held || (missing && addon.failed) ? "failed" : missing ? (addon.state === "restart_required" ? "restart" : addon.installing === true ? "installing" : "available") : off ? "off" : idle ? "idle" : "on", held, addon: missing ? addon : null };
     });
     const ids = new Set(list.map((e) => e.id));
     for (const a of addons) if (a.kind !== "attention" && !ids.has(a.id)) list.push({ kind: "addon", id: a.id, a, title: a.title, category: a.category || "", state: a.state === "installed" ? "on" : a.state === "pending" ? "installing" : a.state === "restart_required" ? "restart" : a.state === "disabled" ? "off" : a.failed ? "failed" : "available" });
     return list;
   }
-  // Enabled modules say whether they really take part (On) or sit idle (Off); switched-off ones are tagged Disabled and sink to the end.
-  const VALUE = { on: "On", idle: "Off", off: "Disabled", failed: "Failed", installing: "Installing…", restart: "Restart needed", available: "Not installed" };
+  // On is what takes part in a run. "Disabled" is only what "Disable all enhancements" holds back.
+  const VALUE = { on: "On", idle: "Off", get off() { return ps.allOff() ? "Disabled" : "Off"; }, failed: "Failed", installing: "Installing…", restart: "Restart needed", available: "Not installed" };
   const RANK = { failed: 0, on: 1, idle: 2, installing: 3, restart: 3, off: 4, available: 5 };          // what is in use first, what is not installed last
 
   const flip = async (a, on, redraw) => {
@@ -73,6 +80,9 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
     const wanted = e.addon && (addons.find((x) => x.id === e.id) || e.addon);
     if (wanted && wanted.state !== "installed" && wanted.state !== "disabled") return [install(wanted)];
     const m = e.m, control = ps.control()[m.id] || {}, values = ps.currentValues();
+    const sw = ownOf(m, values), here = !ps.allOff() && !ps.isOff(m.id), running = here && (!sw || sw.on), held = m.blocked && !running ? m.blocked : "";
+    // One switch for the module: its own when it has one, else whether this project leaves it out. An older project can hold both.
+    const turn = async (to) => { if (sw ? to && ps.isOff(m.id) : true) await ps.setOff(m.id, !to); if (sw) await sw.set(to); redraw(); };
     const change = async (id, key, value) => { await ps.setModuleValue(id, key, value); redraw(); };
     const local = !ps.control()[m.id];          // lives on this computer: no switch to show
     const head = local ? null : control.quarantine
@@ -81,27 +91,29 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
           try { await app.api.releaseModule(m.id); } catch (err) { c.toast.warn({ text: `Could not turn ${name(m)} back on: ${err.message}` }); }
           await ps.refreshControl(); redraw();
         } }) })
-      : c.toggle.default({ label: `Use ${name(m)}`, hint: ps.allOff() ? "Off: all enhancements are disabled" : "On unless you switch it off here. The switch applies to this project only.",
-        checked: !ps.allOff() && !ps.isOff(m.id), disabled: ps.allOff(), onChange: (on) => ps.setOff(m.id, !on).then(redraw) });
-    const on = local || (!control.quarantine && !ps.allOff() && !ps.isOff(m.id));
-    const rows = on ? Object.entries(m.settings || {}).filter(([, spec]) => shownSetting(spec) && whenSatisfied(values, m.id, spec.when)).map(([key, spec]) => {
+      : c.toggle.default({ label: name(m), hint: ps.allOff() ? "Off: all enhancements are disabled" : `${(sw && sw.hint) || "It runs unless you switch it off here."} The switch counts for this project only.`,
+        checked: running, disabled: ps.allOff() || Boolean(held), onChange: turn });
+    if (head && head.node) head.node.dataset.setting = `${m.id}.enabled`;
+    const on = local || (!control.quarantine && here);
+    const rows = settingsShown(values, m.id, m.settings, !on || Boolean(held)).filter(([key, spec]) => key !== "enabled" && shownSetting(spec)).map(([key, spec]) => {
       const row = settingRow(m.id, key, spec, values, change, ps.blocks?.(), chooser(app));
       if (row && row.node) row.node.dataset.setting = `${m.id}.${key}`;          // search finds this row by it
       return row;
-    }) : [];
-    const files = on ? slotOf(m.id) : null;          // the node this module brings (a file to pick, a model to load): it is part of the module now
-    return [head ? c.inset.group({ rows: [head] }) : null, files ? c.inset.group({ label: "Files", rows: files }) : null, rows.length ? c.inset.group({ label: "Settings", rows }) : null].filter(Boolean);
+    });
+    const files = slotOf(m.id, false, !on || Boolean(held));          // the node this module brings (a file to pick, a model to load): it is part of the module now
+    const trouble = on ? troubleOf(m) : [];
+    return [trouble.length ? c.banner.warn({ text: trouble.map((t) => t.replace(/^module\.\w+: /, "")).join(" ") }) : null, held ? c.banner.info({ text: held }) : null, head ? c.inset.group({ rows: [head] }) : null, files && files.length ? c.inset.group({ label: "Options", rows: files }) : null, rows.length ? c.inset.group({ label: "Settings", rows }) : null].filter(Boolean);
   }
 
   /** A row for one module: its state, and a window with everything it offers. */
-  const rowOf = (e, redraw) => c.inset.link({ tone: e.state === "failed" ? "danger" : "neutral", label: e.title,
-    value: (e.state === "on" && e.kind === "module" && slotOf(e.id, true)) || VALUE[e.state],
+  const rowOf = (e, redraw) => c.inset.link({ tone: e.state === "failed" || (e.trouble || []).length ? "danger" : "neutral", label: e.title,
+    value: e.blocked ? "Not available" : ((e.state === "on" || e.state === "idle") && e.kind === "module" && slotOf(e.id, true)) || VALUE[e.state],
     onClick: () => edit(e.title, () => detail(entries().find((x) => x.id === e.id) || e, redraw)) });
 
   /** Modules that share a family (Taste, Block, ...) are one row that opens the list of them. */
   const familyRow = (family, members, redraw) => {
-    const on = members.filter((e) => e.state === "on").length, disabled = members.filter((e) => e.state === "off").length, failed = members.some((e) => e.state === "failed");
-    return c.inset.link({ tone: failed ? "danger" : "neutral", label: family, value: failed ? "Failed" : on ? (on === members.length ? "On" : `${on} of ${members.length} on`) : disabled === members.length ? "Disabled" : "Off",
+    const on = members.filter((e) => e.state === "on").length, disabled = members.filter((e) => e.state === "off").length, failed = members.some((e) => e.state === "failed"), trouble = members.some((e) => (e.trouble || []).length);
+    return c.inset.link({ tone: failed || trouble ? "danger" : "neutral", label: family, value: failed ? "Failed" : on ? (on === members.length ? "On" : `${on} of ${members.length} on`) : disabled === members.length ? VALUE.off : "Off",
       onClick: () => edit(family, () => {
         const now = entries().filter((e) => e.family === family);
         return [c.inset.group({ rows: now.sort((a, b) => RANK[a.state] - RANK[b.state] || a.title.localeCompare(b.title)).map((e) => rowOf(e, redraw)) })];
@@ -136,8 +148,8 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
     })] }) : null;
     if (!list.length) return reminder ? [reminder] : [];
     return [reminder, c.inset.group({ label: "Features", rows: list.map((p) => {
-      const on = p.members.filter((e) => e.state === "on").length, failed = p.members.some((e) => e.state === "failed");
-      return c.inset.link({ tone: failed ? "danger" : "neutral", label: p.label, value: failed ? "Failed" : on ? `${on} of ${p.members.length} on` : "Off",
+      const on = p.members.filter((e) => e.state === "on").length, failed = p.members.some((e) => e.state === "failed"), trouble = p.members.some((e) => (e.trouble || []).length);
+      return c.inset.link({ tone: failed || trouble ? "danger" : "neutral", label: p.label, value: failed ? "Failed" : on ? `${on} of ${p.members.length} on` : "Off",
         onClick: () => edit(p.label, () => [c.inset.group({ rows: (parts(redraw).find((x) => x.key === p.key) || { rows: [] }).rows })]) });
     }) })].filter(Boolean);
   }

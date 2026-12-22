@@ -198,6 +198,7 @@ class Server:
             "families": {f: d.to_public() for f, (d, _pkg) in self.runner.families.items()},
             "modules": sorted(self.runner.modules),
             "module_decls": {m: d.to_public() for m, (d, _pkg) in sorted(self.runner.modules.items())},
+            "no_card": self.runner.device.type != "cuda",
             "modules_unavailable": dict(sorted(UNAVAILABLE.items())),
             "providers": {"attention": [name for name in attention.available(self.runner.device)
                                          if self.attention_installs.get(f"attention_{name}", {}).get("state") not in ("failed", "restart_required")], "engine": ["native"], "precision": ["bf16", "fp16", "fp32"],

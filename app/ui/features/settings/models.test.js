@@ -258,8 +258,8 @@ test("a module that brings a node shows it inside the module's window, not as a 
   await new Promise((r) => setTimeout(r, 5));
   const win = [...document.body.querySelectorAll(".cx-modal")].pop();
   assert.ok(win, "the module's window is open");
-  assert.match(win.textContent, /Use LoRA/, "its switch is in the window");
-  assert.match(win.textContent, /Files/, "the node's files have their own group");
+  assert.equal(win.querySelectorAll("input[role=switch]").length, 1, "its switch is in the window");
+  assert.match(win.textContent, /Options/, "the node's files have their own group");
   assert.match(win.textContent, /LoRA name/, "its file choice is in the module's window, not only in the list behind it");
   page.node.remove(); document.body.replaceChildren();
 });
@@ -286,7 +286,7 @@ test("modules of one family are one row that opens the list of them", async () =
   assert.match(document.body.textContent, /Taste attention/);
   const inside = [...document.querySelectorAll(".cx-link[data-link], .cx-link")].filter((r) => /Taste (slider|attention)/.test(r.textContent));
   assert.match(inside[0].textContent, /On$/, `an active module says On: ${inside.map((r) => r.textContent)}`);
-  assert.match(inside[inside.length - 1].textContent, /Taste attention.*Disabled/, "the disabled one sits last and is tagged");
+  assert.match(inside[inside.length - 1].textContent, /Taste attention.*Off/, "the one switched off sits last");
   page.node.remove(); document.body.replaceChildren();
 });
 
@@ -333,7 +333,7 @@ test("search finds a module by name, family and the name of one of its settings,
   await new Promise((r) => setTimeout(r, 5));
   page.reveal("sla|topk");
   await new Promise((r) => setTimeout(r, 120));
-  assert.match(document.body.textContent, /Use SLA attention/, "its own page is open");
+  assert.ok(document.body.querySelector('[data-setting="sla.enabled"]'), "its own page is open");
   const row = document.body.querySelector('[data-setting="sla.topk"]');
   assert.ok(row && row.classList.contains("cx-found"), "the setting's row is marked");
   page.node.remove(); document.body.replaceChildren();
@@ -369,7 +369,7 @@ test("Continuity settings that live in Project do not leave an empty Models & Pi
   assert.deepEqual(rows.find("continuity"), []);
 });
 
-test("a module whose own enabled setting is off is enabled but inactive (Off); only its switch or Disable all makes it Disabled", async () => {
+test("a module reads On only when it runs: its own switch and the project's must both be on", async () => {
   const mods = { a: { id: "a", title: "Alpha", category: "sampling", settings: { enabled: { type: "bool", default: false } } },
     b: { id: "b", title: "Beta", category: "sampling", settings: { enabled: { type: "bool", default: true } } },
     d: { id: "d", title: "Delta", category: "sampling", settings: { enabled: { type: "bool", default: true } } } };
@@ -383,7 +383,7 @@ test("a module whose own enabled setting is off is enabled but inactive (Off); o
   await new Promise((r) => setTimeout(r, 5));
   await openKind("Sampling");
   const rows = [...document.body.querySelectorAll(".cx-link")].map((r) => r.textContent);
-  assert.deepEqual(rows.filter((t) => /Alpha|Beta|Delta/.test(t)), ["BetaOn", "AlphaOff", "DeltaDisabled"]);
+  assert.deepEqual(rows.filter((t) => /Alpha|Beta|Delta/.test(t)), ["BetaOn", "AlphaOff", "DeltaOff"]);
   page.node.remove(); document.body.replaceChildren();
 });
 
@@ -538,5 +538,63 @@ test("the Refresh row is there when the pipeline could not load, and a later goo
   await new Promise((r) => setTimeout(r, 20));
   assert.ok(loaded >= 1);
   assert.doesNotMatch(document.body.textContent, /backend down/);
+  page.node.remove(); document.body.replaceChildren();
+});
+
+test("a module has one switch: it says whether the module runs, wherever the project keeps it", async () => {
+  const values = { a: { enabled: true }, _off: {} }, calls = [], slot = { id: "module.sla", node: "FunUI SLA", module: "sla", station: true, inputs: { enabled: false } }, off = new Set(["a"]);
+  const mods = { a: { id: "a", title: "Sharpness", category: "sampling", settings: { enabled: { type: "bool", default: false, label: "Restore fine detail", hint: "Wins back detail." } } },
+    sla: { id: "sla", title: "SLA attention", category: "sampling", settings: {}, blocked: "Needs an NVIDIA card, and this backend has none." } };
+  const ps = { slots: () => [slot], snapshot: () => ({ slots: [slot] }), ensureLoaded: async () => {}, subscribe: () => () => {}, restore: async () => ({ refused: [] }),
+    loading: () => false, loadError: () => null, saveNotes: () => [], incomplete: () => ["Sharpness: Blocks names no block of the model."], refused: () => [], queueable: () => false, removedIds: () => [], offered: () => [],
+    modulesById: () => mods, control: () => ({ a: { controllable: true }, sla: { controllable: true } }), usefulness: () => () => true, isOff: (id) => off.has(id), allOff: () => false, currentValues: () => values,
+    save: async (b) => { Object.assign(slot.inputs, b.inputs["module.sla"]); }, setModuleValue: async (id, k, v) => { calls.push([id, k, v]); values[id][k] = v; },
+    setOff: async (id, on) => { calls.push(["off", id, on]); on ? off.add(id) : off.delete(id); }, setAllOff: async () => {}, refreshControl: async () => {} };
+  const nodes = { "FunUI SLA": { title: "SLA", widgets: [{ name: "enabled", type: "BOOLEAN", label: "Use SLA", default: false }, { name: "topk", type: "INT", label: "Keep share" }] } };
+  const page = models({ dom: createDom(), pipeline: ps, api: { describeNodes: async () => ({ nodes }) } })();
+  document.body.append(page.node);
+  await new Promise((r) => setTimeout(r, 5));
+  await openKind("Sampling");
+  const row = (name) => [...document.body.querySelectorAll(".cx-link")].filter((r) => r.textContent.startsWith(name)).pop();
+  const switches = () => [...[...document.body.querySelectorAll(".cx-modal")].pop().querySelectorAll("input[role=switch]")];
+  assert.match(row("Sharpness").textContent, /Off$/, "left out by an older project, though its own switch is on");
+  assert.match(row("SLA").textContent, /Not available$/);
+  row("SLA").click(); await new Promise((r) => setTimeout(r, 5));
+  assert.equal(switches().length, 1); assert.equal(switches()[0].disabled, true);
+  assert.match([...document.body.querySelectorAll(".cx-modal")].pop().textContent, /Needs an NVIDIA card/);
+  slot.inputs.enabled = true;
+  row("Sharpness").click(); await new Promise((r) => setTimeout(r, 5));
+  assert.equal(switches().length, 1); assert.equal(switches()[0].checked, false);
+  switches()[0].click(); await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(calls, [["off", "a", false], ["a", "enabled", true]]);
+  assert.match([...document.body.querySelectorAll(".cx-modal")].pop().textContent, /names no block/, "what stops the run is said where it is set");
+  assert.equal(row("Sharpness").dataset.tone || row("Sharpness").className.match(/danger/)?.[0], "danger");
+  page.node.remove(); document.body.replaceChildren();
+});
+
+test("another model brings its own forms and files, and the seed box shows only when it is used", async () => {
+  const slot = { id: "model", node: "FunUI Model", inputs: { family: "h3", denoiser: "" } }, steps = { id: "sampling", node: "FunUI Sampling", inputs: { seed: 5, steps: 20 }, roles: [{ at: "generation.seed", input: "seed" }] };
+  const asked = [], prefs = { random_seed: true };
+  const ps = { slots: () => [slot, steps], snapshot: () => ({ slots: [] }), ensureLoaded: async () => {}, subscribe: () => () => {}, restore: async () => ({ refused: [] }),
+    loading: () => false, loadError: () => null, saveNotes: () => [], incomplete: () => [], refused: () => [], queueable: () => true, removedIds: () => [], offered: () => [], activeModules: () => [], currentValues: () => ({}),
+    save: async (b) => { for (const [id, v] of Object.entries(b.inputs)) Object.assign(id === "model" ? slot.inputs : steps.inputs, v); } };
+  const api = { describeNodes: async (classes, fresh, family) => { asked.push(family); return { nodes: { "FunUI Model": { title: "Model", widgets: [{ name: "family", type: "COMBO", choices: ["h3", "sd15"] }, { name: "denoiser", type: "COMBO", choices: [`${family}.safetensors`] }] },
+    "FunUI Sampling": { title: "Steps and sampler", widgets: [{ name: "seed", type: "INT" }, { name: "steps", type: "INT" }] } } }; } };
+  const page = models({ dom: createDom(), pipeline: ps, api, project: { project: {}, video: {}, pref: (k, d) => prefs[k] ?? d, setPref: (k, v) => { prefs[k] = v; } } })();
+  document.body.append(page.node);
+  await new Promise((r) => setTimeout(r, 5));
+  const win = () => [...document.body.querySelectorAll(".cx-modal")].pop();
+  const row = (name) => [...page.node.querySelectorAll(".cx-link")].find((r) => r.textContent.startsWith(name));
+  row("Model").click();
+  const family = win().querySelector("select");
+  family.value = "sd15"; family.dispatchEvent(new window.Event("change", { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(asked, ["h3", "sd15"]);
+  assert.match(win().textContent, /sd15\.safetensors/);
+  row("Steps and sampler").click();
+  assert.ok(!win().querySelector('input[aria-label="seed"]'), "a random seed each time: no box that is not used");
+  win().querySelector("input[role=switch]").click();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.ok(win().querySelector('input[aria-label="seed"]'));
   page.node.remove(); document.body.replaceChildren();
 });

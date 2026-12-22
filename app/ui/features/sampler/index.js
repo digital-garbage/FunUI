@@ -3,7 +3,8 @@
 // disagree. Absent when the pipeline marks no sampling input and no module has a sampling setting.
 import { offer } from "../../shell/actions.js";
 import { composer as c } from "../../composer/composer.js";
-import { settingRow, whenSatisfied } from "../settings/field.js";
+import { seedMode, settingRow, settingsShown, stepsNote } from "../settings/field.js";
+import { familyOf } from "../../shell/frame_grid.js";
 import { widgetControl } from "../settings/models.js";
 import { foldMemory } from "../../shell/folds.js";
 
@@ -13,7 +14,7 @@ export default {
   needs: ["pipeline", "dom"],
   setup({ host, app }) {
     const ps = app.pipeline;
-    let pop = null, specs = {}, unreadable = false;
+    let pop = null, specs = {}, specsOf = "", unreadable = false;
     const memory = foldMemory(() => (app.project && app.project.project && app.project.project.id ? `sampler:${app.project.project.id}` : null));          // open sections are remembered per project
     const folds = {};               // which module sections are open, kept across redraws
     const latest = {};              // per input, the value whose save is still on its way: newer than the slot
@@ -21,8 +22,9 @@ export default {
     const marked = () => (ps.slots() || []).flatMap((slot) => (slot.roles || []).filter((r) => r.at === "generation.sampling" && r.input && !Array.isArray((slot.inputs || {})[r.input])).map((role) => ({ slot, role })));
     const seeds = () => (ps.slots() || []).flatMap((slot) => (slot.roles || []).filter((r) => r.at === "generation.seed" && r.input).map((role) => ({ slot, role })));
     const describe = async () => {
+      if (familyOf(ps.slots()) !== specsOf) { specsOf = familyOf(ps.slots()); specs = {}; }
       const missing = [...new Set([...marked(), ...seeds()].map(({ slot }) => slot.node))].filter((n) => !(n in specs));
-      if (missing.length) try { Object.assign(specs, (await app.api.describeNodes(missing)).nodes || {}); unreadable = false; } catch { unreadable = true; }   // asked again on the next change
+      if (missing.length) try { Object.assign(specs, (await app.api.describeNodes(missing, false, specsOf)).nodes || {}); unreadable = false; } catch { unreadable = true; }   // asked again on the next change
     };
     const setter = ({ slot, role }) => async (v) => {            // compared with the newest value: the one drawn may be several saves old
       const key = `${slot.id}.${role.input}`;
@@ -62,8 +64,7 @@ export default {
       const tools = c.toolbar.default({ items: [
         ...(Number.isInteger(last) ? [c.button.sm({ label: "Use last seed", tone: "ghost", title: `Use ${last} from now on`, onClick: keep })] : []),
         c.button.sm({ label: "Randomize", tone: "ghost", title: "Pick a new random seed and keep it, so the clip can be repeated", onClick: randomize })] });
-      return [c.toggle.default({ label: "New seed every Generate", hint: fresh ? "Each Generate picks a random seed; the Seed below is not used." : "Every Generate uses the Seed below: same settings, same clip. Takes ×N still use fresh seeds.",
-        checked: fresh, onChange: (v) => { p.setPref("random_seed", v); draw(); } }),
+      return [seedMode(p, draw),
         ...(fresh ? [] : list.map(inputRow)),
         c.settingsRow.default({ label: Number.isInteger(last) ? "Last seed used" : "Seed", hint: Number.isInteger(last) ? `The seed of the last clip generated: ${last}.` : "", control: tools })];
     };
@@ -89,7 +90,7 @@ export default {
       // Steps, sampler, scheduler and seed stay pinned on top; each sampling module is one folded line saying whether it is on.
       const on = (m) => (values[m.id] || {}).enabled === true;
       const moduleRows = (m) => {
-        const controls = Object.entries(m.settings).filter(([, spec]) => whenSatisfied(values, m.id, spec.when))
+        const controls = settingsShown(values, m.id, m.settings)
           .map(([name, spec]) => settingRow(m.id, name, spec, values, change));
         if (m.id === "attention_steering" || m.id === "shot_memory") {
           const title = m.id === "shot_memory" ? "Shot memory" : "Attention steering";
@@ -112,7 +113,7 @@ export default {
       };
       const group = (m) => c.inset.fold({ label: m.title || m.id, summary: on(m) ? "on" : "off", on: on(m), open: Boolean(memory.get(m.id) ?? folds[m.id]), onToggle: (o) => { folds[m.id] = o; memory.set(m.id, o); },
         rows: moduleRows(m) });
-      const pinned = rows.filter(Boolean);
+      const pinned = [stepsNote(ps), ...rows].filter(Boolean);
       body.set([...unread, pinned.length ? c.inset.group({ rows: pinned }) : null,
         mods.length ? c.label.section({ text: "Features" }) : null, ...mods.map(group)].filter(Boolean));
     };
@@ -128,7 +129,7 @@ export default {
       pop = c.popover.anchored({ anchor: button, body, side: "top", align: "end", onClose: () => { pop = null; } });
       describe().then(() => { if (pop) draw(); });
     }
-    const offered = offer(app, { id: "sampler", label: "Sampler", icon: "gauge", run: () => { if (!button.node.hidden) (pop ? pop.close() : open()); } });
+    const offered = offer(app, { id: "sampler", hint: "Opens the window with steps, sampler and seed.", label: "Sampler", icon: "gauge", run: () => { if (!button.node.hidden) (pop ? pop.close() : open()); } });
     return () => { off(); offShow(); offered(); if (pop) pop.close(); button.node.remove(); };
   },
 };

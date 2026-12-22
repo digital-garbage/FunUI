@@ -44,9 +44,9 @@ export const readiness = (api) => function mount() {
   const run = async () => {
     body.set([c.hint.default({ text: "Checking…" })]);
     let rows;
-    try { rows = (await api.readiness()).rows; } catch (err) { return body.set([c.banner.warn({ text: `Could not check: ${err.message}` }), check]); }
+    try { rows = (await api.readiness()).rows; } catch (err) { return body.set([c.banner.warn({ text: `Could not check: ${err.message}` }), check, timing]); }
     const bad = rows.filter((r) => r.level !== "ok").length;
-    body.set([check, bad ? c.banner.warn({ text: `${bad} thing${bad > 1 ? "s" : ""} to look at.` }) : c.banner.good({ text: "Nothing in the way." }),
+    body.set([check, timing, bad ? c.banner.warn({ text: `${bad} thing${bad > 1 ? "s" : ""} to look at.` }) : c.banner.good({ text: "Nothing in the way." }),
       c.inset.group({ rows: [...rows].sort((a, b) => ORDER[a.level] - ORDER[b.level]).map((r) => c.settingsRow.default({ label: r.text, control: c.chip[TONE[r.level]]({ label: MARK[r.level] }) })) })]);
   };
   const check = c.button.sm({ label: "Check this machine", tone: "ghost", title: "Look for what a first generation on this machine could trip over", onClick: run });

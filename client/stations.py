@@ -81,6 +81,10 @@ def _learns(module_id: str) -> bool:
     return bool(part is not None and getattr(part, "KIND", None))
 
 
+#: Modules that only an NVIDIA card can run at all, however small it is.
+NEEDS_CARD = {"sla", "compile_model"}
+
+
 def ui_manifest(caps: dict, local=()) -> dict:
     """The module list the screens ask for. A feature that lives in the Engine and Sampler menus brings its settings and is switched
     on and off there; a station (a loader, the Enhance node) brings its own card and no menu entry."""
@@ -109,6 +113,8 @@ def ui_manifest(caps: dict, local=()) -> dict:
             from engine.modules.attention_steering.client import key_for
             out[-1]["ratingKeys"] = {f["name"]: key_for(f["sha256"]) for f in _model_files("denoiser", caps)
                                      if f.get("name") and f.get("sha256")}
+        if caps.get("no_card") and module_id in NEEDS_CARD:
+            out[-1]["blocked"] = "Needs an NVIDIA card, and this backend has none."
         if h3 and decl and decl.joins_jobs and not _usable(decl, h3):
             out[-1]["unavailable_for"] = ["h3"]
         if decl is not None and decl.joins_jobs and decl.settings:          # a station module (SLA, Compile) is switched and found like any other: its settings live on its station
@@ -376,18 +382,20 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
         title = "Size"
     elif node == SAMPLING:
         schedules = SCHEDULES.get(family or "", _names.SCHEDULERS)
-        widgets = [number("seed", "INT", 0, 0, 2 ** 53 - 1), number("steps", "INT", 20, 1, 200),
-                   combo("sampler", SAMPLERS.get(family or "", DEFAULT_SAMPLERS)), combo("schedule", schedules)]
+        widgets = [number("seed", "INT", 0, 0, 2 ** 53 - 1, tooltip="The number the starting noise is made from. The same seed with the same settings gives the same clip."),
+                   number("steps", "INT", 20, 1, 200, tooltip="How many passes the model makes over the clip. More is slower and usually cleaner."),
+                   combo("sampler", SAMPLERS.get(family or "", DEFAULT_SAMPLERS), tooltip="How each step turns noise into picture. The one picked at first is the one the model was made for."),
+                   combo("schedule", schedules, tooltip="How the steps are shared between the rough shapes and the fine detail. The one picked at first suits the model.")]
         if model is None or "cfg" in model.traits:
-            widgets.append(number("cfg", "FLOAT", 7.0, 0.0, 30.0, 0.1))
+            widgets.append(number("cfg", "FLOAT", 7.0, 0.0, 30.0, 0.1, label="CFG", tooltip="How closely the prompt is followed. Low is looser, too high burns the colours."))
         if model is None or "flow_shift" in model.traits:
             tip = "0 uses the model's own (12 for video, 3 for audio). Higher spends more steps on the noisy end."
-            widgets.append(number("shift", "FLOAT", 0.0, 0.0, 100.0, 0.5, tooltip="Video flow shift. " + tip))
-            widgets.append(number("audio_shift", "FLOAT", 0.0, 0.0, 100.0, 0.5, tooltip="Audio flow shift. " + tip))
+            widgets.append(number("shift", "FLOAT", 0.0, 0.0, 100.0, 0.5, label="Video flow shift", tooltip=tip))
+            widgets.append(number("audio_shift", "FLOAT", 0.0, 0.0, 100.0, 0.5, label="Audio flow shift", tooltip=tip))
         if model is None or "text_encoder" in model.components:
             widgets.append(combo("text_precision", TEXT_PRECISIONS, required=False,
                                  tooltip="fp32 is the most exact; bf16 and fp16 use less memory."))
-        title = "Sampling"
+        title = "Steps and sampler"
     elif node == START:
         widgets = [{"name": "media_id", "type": "STRING", "multiline": False, "default": "", "required": False,
                     "tooltip": "Sets the shape (width and height) of the video from this picture. It is not the first frame: use First frame for that."}]
@@ -430,7 +438,7 @@ def _widget(key: str, spec: dict, caps: dict) -> dict:
     kind = spec["type"]
     if kind == "model":
         out = {**base, "type": "COMBO", "choices": [NONE] + [f["name"] for f in _model_files(spec["kind"], caps)],
-               "default": NONE}
+               "default": NONE, "file": True}
     elif kind in ("int", "float"):
         out = {**base, "type": kind.upper(), "default": spec["default"]}
         out.update({k: spec[k] for k in ("min", "max", "step") if k in spec})
@@ -496,7 +504,7 @@ def switched_off(tree: dict, caps: dict) -> set:
         ids.add("shot_camera")
     decls = modules(caps)
     if off.get("all") is True:
-        ids |= {i for i, d in decls.items() if not is_station(d)}
+        ids |= set(decls)
     elif off.get("guidance") is True:
         ids |= {i for i, d in decls.items() if d.category == "guidance"}
     if off.get("camera") is True:
@@ -720,7 +728,9 @@ def _missing_on_backend(inactive, caps: dict) -> List[str]:
         if why != "not installed on the server":
             continue
         title = (catalog.module_decls().get(module_id) or {}).get("title", module_id)
-        if module_id in unavailable:
+        if caps.get("no_card") and module_id in NEEDS_CARD:
+            out.append(f"{title} needs an NVIDIA card, and this backend has none. Switch it off in Settings > Models & Pipeline.")
+        elif module_id in unavailable:
             out.append(f"{title} is not available on the backend ({unavailable[module_id]}). If it comes with an add-on, open it in Settings > Models & Pipeline and press Install: FunUI asks before restarting when the install is finished.")
         else:
             out.append(f"{title} is missing on the backend, which runs older code than this app: update the backend (Settings > Updates).")

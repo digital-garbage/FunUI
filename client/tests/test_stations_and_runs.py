@@ -407,7 +407,7 @@ def test_the_menus_get_every_features_settings_and_only_stations_get_cards():
     assert "two_stage" in stations.switched_off(stations.tree_of(slots), caps)
     holder["inputs"]["settings"] = json.dumps({"_off": {"all": True}})
     off = stations.switched_off(stations.tree_of(slots), caps)
-    assert "two_stage" in off and "lora" not in off
+    assert {"two_stage", "lora", "compile_model"} <= off, "every module, as the screen says"
 
 
 def test_the_aspect_source_reshapes_the_size_by_the_chosen_basis(monkeypatch):

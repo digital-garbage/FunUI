@@ -3,14 +3,16 @@
 import { composer as c } from "../../composer/composer.js";
 import { moduleRows } from "./modulelist.js";
 import { DRIVEN } from "../../shell/scenes.js";
-import { labelOf, showing, shownValues, sourcesFor } from "./wiring.js";
+import { familyOf } from "../../shell/frame_grid.js";
+import { seedMode, stepsNote } from "./field.js";
+import { labelOf, showing, shownValues, sourcesFor, waiting as greyed } from "./wiring.js";
 
 const SEP = "\0", NEW_GROUP = "\0new";
 const fed = (v) => Array.isArray(v);
 const plain = (n) => { const t = String(n).replace(/_/g, " ").replace(/\b(lora|sla|vae|gguf|fp8|int8)\b/gi, (w) => ({ lora: "LoRA", sla: "SLA", vae: "VAE", gguf: "GGUF", fp8: "FP8", int8: "INT8" })[w.toLowerCase()]); return t.charAt(0).toUpperCase() + t.slice(1); };          // a widget with no label of its own reads as words, not as its code name
 
 export const widgetControl = (w, current, set) => {
-  const label = w.name;
+  const label = w.name, disabled = Boolean(w.disabled);
   if (w.type === "COMBO") {
     const choices = [...(w.choices || [])], unset = current == null || current === "";
     if (!unset && !choices.includes(current)) choices.unshift(current);       // a file gone from disk still shows, so saving something else cannot swap it out
@@ -19,14 +21,14 @@ export const widgetControl = (w, current, set) => {
     // A list that holds "" offers it as a choice of its own ("no file here", an optional slot): picking it clears the slot.
     const blank = choices.includes("");
     const options = [...(unset && !blank ? [{ value: "", label: " -  choose  - " }] : []), ...choices.map((v) => ({ value: v, label: v === "" ? " -  none  - " : (w.labels && w.labels[String(v)]) || String(v) }))];
-    return choices.length ? c.select.md({ label, value: unset ? "" : current, options, onChange: (v) => { if (v !== "" || blank) set(choices.find((x) => String(x) === String(v)) ?? v); } })       // the choice itself: a select gives back text, and the engine needs 8, not "8"
+    return choices.length ? c.select.md({ label, disabled, value: unset ? "" : current, options, onChange: (v) => { if (v !== "" || blank) set(choices.find((x) => String(x) === String(v)) ?? v); } })       // the choice itself: a select gives back text, and the engine needs 8, not "8"
       : c.hint.default({ text: "No choices available - nothing found in the models folder." });
   }
   if (w.type === "INT" || w.type === "FLOAT") {
-    return c.number.md({ label, value: current ?? w.default ?? 0, min: w.min, max: w.max, step: w.step ?? (w.type === "INT" ? 1 : undefined),
+    return c.number.md({ label, disabled, value: current ?? w.default ?? 0, min: w.min, max: w.max, step: w.step ?? (w.type === "INT" ? 1 : undefined),
       precision: w.type === "INT" ? 0 : undefined, onChange: set });
   }
-  return w.multiline ? c.textarea.md({ label, value: current ?? "", rows: 4, onCommit: set }) : c.input.md({ label, value: current ?? "", onCommit: set });
+  return w.multiline ? c.textarea.md({ label, disabled, value: current ?? "", rows: 4, onCommit: set }) : c.input.md({ label, disabled, value: current ?? "", onCommit: set });
 };
 
 const FILE = /\.(safetensors|sft|gguf|ckpt|pt|pth|bin|onnx)$/i;
@@ -44,20 +46,21 @@ const ALL_KEY = "funui_models_all";
 export const models = (app) => function mount(ctx = {}) {
   const ps = app.pipeline, api = app.api;
   const page = c.region.stack({ gap: "md" });
-  let specs = {}, note = "", group = "", off = null, opened = null, gone = false, openId = null;
+  let specs = {}, specsOf = "", note = "", group = "", off = null, opened = null, gone = false, openId = null;
   const slotsNow = () => ps.slots() || [];
   const say = (text) => { note = text; draw(); };
   const label = (slot) => labelOf(slot, specs, slotsNow());
 
   let again = true;             // the page was just opened: the files each station picks from are asked of the backend once more
   async function describe() {
-    if (again) { specs = {}; }
+    const family = familyOf(slotsNow());
+    if (again || family !== specsOf) { specs = {}; specsOf = family; }          // another model: its own forms and files
     const missing = [...new Set(slotsNow().map((s) => s.node))].filter((n) => !(n in specs));
     const fresh = again;
     if (!missing.length) return;
     again = false;
     let answered = false;
-    try { Object.assign(specs, (await api.describeNodes(missing, fresh)).nodes || {}); answered = true; note = ""; } catch (err) { note = err.message; }
+    try { Object.assign(specs, (await api.describeNodes(missing, fresh, family)).nodes || {}); answered = true; note = ""; } catch (err) { note = err.message; }
     if (answered) missing.forEach((n) => { if (!(n in specs)) specs[n] = null; });      // only an answer can say a file is missing; no answer is asked again next time
   }
   const setInput = (slot, name) => async (value) => {
@@ -65,6 +68,7 @@ export const models = (app) => function mount(ctx = {}) {
     if (live.node !== slot.node) return say(`That setting belonged to a step that was replaced meanwhile: the value was not kept.`);
     if (JSON.stringify((live.inputs || {})[name]) === JSON.stringify(value)) return;          // a blur that changed nothing saves nothing
     await ps.save({ inputs: { [slot.id]: { [name]: value } } });
+    if (name === "family") await describe();          // another model: the forms are read again before the page is drawn
     const spec = specs[slot.node];
     if (spec && (spec.widgets || []).some((w) => (w.shows || []).some((c) => c.input === name))) {      // a choice that brings fields: what they show is what runs
       const now = slotsNow().find((x) => x.id === slot.id);
@@ -164,7 +168,15 @@ export const models = (app) => function mount(ctx = {}) {
     return row;
   };
 
-  const slotBlock = (slot) => {
+  // The one switch of a module that is a step of its own (SLA, Compile): on its page it is the module's switch.
+  const ownSwitch = (slot) => {
+    const w = ((specs[slot.node] || {}).widgets || []).find((x) => x.name === "enabled" && x.type === "BOOLEAN");
+    return w ? { on: Boolean((slot.inputs || {}).enabled ?? w.default), hint: w.tooltip || "", set: setInput(slot, "enabled") } : null;
+  };
+  const seedOf = (slot) => (slot.roles || []).filter((r) => r.at === "generation.seed").map((r) => r.input);
+  const freshSeed = () => { const p = app.project; return Boolean(p && p.project && p.pref) && p.pref("random_seed", true) !== false; };
+
+  const slotBlock = (slot, idle = false) => {
     const spec = specs[slot.node];
     if (spec === undefined) return [c.hint.default({ text: "Loading…" })];
     const head = c.header.sm({ text: label(slot) });
@@ -173,15 +185,19 @@ export const models = (app) => function mount(ctx = {}) {
     // A field that belongs to a module (the stage a LoRA works in belongs to Two stages) is not drawn while that module is absent or switched off.
     // A field only some models have (SLA is H3's) is not drawn for a model known to lack the trait, nor are the fields that hang off it.
     const have = ps.traits && ps.traits(), gone = new Set((spec.widgets || []).filter((w) => (have && (w.requires || []).some((t) => !have.includes(t))) || (w.needs_module || []).some((id) => ps.hasModule && !ps.hasModule(id))).map((w) => w.name));
-    const rows = (spec.widgets || []).filter((w) => !gone.has(w.name) && !(w.shows || []).some((x) => gone.has(x.input)) && showing(w, slot, spec)).flatMap((w) => {
+    const seeds = seedOf(slot), hidden = new Set([...(slot.module && ownSwitch(slot) ? ["enabled"] : []), ...(freshSeed() ? seeds : [])]);
+    const rows = (spec.widgets || []).filter((w) => !gone.has(w.name) && !hidden.has(w.name) && !(w.shows || []).some((x) => gone.has(x.input)) && (showing(w, slot, spec) || greyed(w, slot, spec))).flatMap((w) => {
+      const disabled = idle || !showing(w, slot, spec);
       const cur = slot.inputs && slot.inputs[w.name];
       const value = projectValue(slot, w.name, cur !== undefined ? cur : w.default);
       const setter = projectOwned(slot, w.name) ? setProjectOwned(slot, w.name) : setInput(slot, w.name);
-      const row = w.type === "BOOLEAN" ? c.toggle.default({ label: w.label || plain(w.name), hint: w.tooltip || "", checked: Boolean(value), onChange: setter })
-        : c.settingsRow.default({ label: w.label || plain(w.name), hint: [w.tooltip, NO_FILES(slot, w) ? `No file found yet. Put it in ${folderFor(slot, w) ? `the "${folderFor(slot, w)}" folder` : "its folder"} inside FunUI/models on the backend computer, then press Refresh.` : ""].filter(Boolean).join(" "), control: widgetControl(w, value, setter) });
-      const under = w.name === "veda_predictor" ? [vedaRow()] : w.name === "attention" ? attentionRows() : [];
+      const row = w.type === "BOOLEAN" ? c.toggle.default({ label: w.label || plain(w.name), hint: w.tooltip || "", checked: Boolean(value), disabled, onChange: setter })
+        : c.settingsRow.default({ label: w.label || plain(w.name), hint: [w.tooltip, NO_FILES(slot, w) ? `No file found yet. Put it in ${folderFor(slot, w) ? `the "${folderFor(slot, w)}" folder` : "its folder"} inside FunUI/models on the backend computer, then press Refresh.` : ""].filter(Boolean).join(" "), control: widgetControl(disabled ? { ...w, disabled } : w, value, setter) });
+      const under = disabled ? [] : w.name === "veda_predictor" ? [vedaRow()] : w.name === "attention" ? attentionRows() : [];
       return [row, ...under];
     });
+    if (seeds.length && app.project && app.project.project && app.project.pref) rows.unshift(seedMode(app.project, draw));
+    if (seeds.length && stepsNote(ps)) rows.unshift(stepsNote(ps));
     return [head, ...rows, ...(!rows.length ? [c.hint.default({ text: "Nothing to configure here." })] : [])];
   };
 
@@ -191,6 +207,9 @@ export const models = (app) => function mount(ctx = {}) {
     if (spec === undefined) return "Loading…";
     if (spec === null) return "Not installed";
     const first = (spec.widgets || [])[0], shown = (spec.widgets || []).map((w) => (slot.inputs || {})[w.name]).filter((v) => typeof v === "string" && v && v !== "default" && v !== "disabled" && v !== "None" && !fed(v)).slice(0, 2);
+    if (ownSwitch(slot) && !ownSwitch(slot).on) return "Off";
+    const files = (spec.widgets || []).filter((w) => w.file).map((w) => (slot.inputs || {})[w.name]);
+    if (slot.module && !ownSwitch(slot) && files.length && files.every((v) => !v || v === "None")) return "nothing picked: off";
     if (first && first.type === "COMBO" && !(slot.inputs || {})[first.name]) return `${first.label || plain(first.name)} not set`;
     const own = (spec.widgets || []).find((w) => w.name === "enabled" && w.type === "BOOLEAN");          // a module with a switch of its own is on or off by that switch
     if (slot.module && own) return (slot.inputs || {}).enabled === undefined ? (own.default ? "On" : "Off") : (slot.inputs.enabled ? "On" : "Off");
@@ -244,12 +263,13 @@ export const models = (app) => function mount(ctx = {}) {
   });
   // A module that brings a node of its own (files to pick, a model to load) shows it inside the module's window, not as a separate part.
   // `short` asks for one word on the module's row instead: what the node still needs, or nothing.
-  const slotOf = (id, short) => {
+  const slotOf = (id, short, idle) => {
     const slot = visible().find((x) => x.module === id);
     if (!slot) return null;
     if (short) { const s = summary(slot); return /not set|nothing picked|Not installed/.test(s) ? s : null; }
-    return [...status(slot.id), ...slotBlock(slot).slice(1)].filter(Boolean);
+    return [...status(slot.id), ...slotBlock(slot, idle).slice(1)].filter(Boolean);
   };
+  slotOf.own = (id) => { const slot = visible().find((x) => x.module === id); return slot ? ownSwitch(slot) : null; };
   const mods = moduleRows(app, openEditor, slotOf);
   const slotEditor = (slot) => openEditor(label(slot), () => {
     const live = visible().find((x) => x.id === slot.id);

@@ -23,9 +23,9 @@ export default {
     add("readiness", "Ready to generate?", "Check this machine before a first run: ffmpeg, GPU, models, modules.", "check", "accent", readiness(app.api), "", "check preflight gpu ffmpeg models missing");
     add("appearance", "Appearance", "Light, dark, or follow the system.", "contrast", "neutral", appearance(app.theme), "", "theme colour light dark auto");
     add("editor", "Editor", "How the editor behaves. The open project remembers these, so they follow it to another machine.", "list", "neutral",
-      editor(app), "", "upscale autocomplete shortcuts ideas preferences");
+      editor(app), "", "upscale interpolate autocomplete shortcuts ideas preferences revolver wheel picker helper save after generate autosave render");
     add("models", "Models & Pipeline", "The model's files and every module, grouped by kind.", "hexagon", "accent",
-      models(app), "Generation", "models vae lora modules engine enable disable quarantine install", (q) => { finder.load(); return finder.find(q); });
+      models(app), "Generation", "models vae lora modules engine enable disable quarantine install family denoiser text encoder weights precision attention seed steps sampler schedule cfg shift sampling guidance", (q) => { finder.load(); return finder.find(q); });
     if (!app.hasModule || app.hasModule("taste")) add("refinement", "Refinement & Taste", "Learned-taste state: refinement keys and this project's saved ratings.", "sparkles", "danger",
       taste(app), "Learning", "refinement taste keys rating");
     // only when that module is installed: a section for something absent would be a dead end
@@ -41,6 +41,6 @@ export default {
     add("system", "Updates", "Update FunUI, switch its branch, roll back, or restart the backend.", "refresh", "good",
       system(app), "System", "update git branch restart rollback");
     add("remote", "Backend", "Where generation runs: this computer, or another machine over SSH or a link.", "shuffle", "accent",
-      remote(app), "System", "backend remote ssh gpu server connect tunnel link");
+      remote(app), "System", "backend remote ssh gpu server connect tunnel link files clean delete results uploads disk");
   },
 };
