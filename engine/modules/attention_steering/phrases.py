@@ -1,8 +1,6 @@
-"""What the text reader is asked about: everyday things, events and camera moves, each a few words long.
+"""Everyday things, events and camera moves, each a few words long: the measure for links, never drawn for a clip.
 
-This is a vocabulary, not a menu. Which of these a clip gets is decided by what its prompt lights up in the reader and by ratings.
-People stand in the background, so that they join the ones a prompt asks for instead of replacing them. All of them are adults: children
-appear only where a prompt asks for them.
+How strongly a prompt lights up one of the user's phrases only says something beside what it does to many ordinary ones.
 """
 import hashlib
 

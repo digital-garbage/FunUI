@@ -7,6 +7,7 @@ from engine.models.h3.text_encoder import H3Config, H3TextEncoder, VisionConfig
 from engine.modules.attention_steering import associations, idea_votes, phrases
 
 WIDTH = 32
+ALL = range(len(phrases.ALL))
 
 
 class Words:
@@ -31,7 +32,11 @@ def reader():
     return model.eval(), Words()
 
 
+OWN = [[kind, phrase] for kind, phrase in phrases.ALL]              # as if the user had written them
+
+
 def run_for(parts, prompt, seed=1, learned=None, **values):
+    learned = {"ideas": {"own": OWN, **((learned or {}).get("ideas") or {})}}
     encoder, words = parts
     x = torch.randn(1, len(words.encode_text(prompt)), WIDTH)
     notes, captures = [], {}
@@ -86,8 +91,9 @@ def test_a_likely_idea_follows_the_votes(reader):
     target = held.members["scene"][7]
     key = phrases.KEYS[target]
     def share(votes):
-        return np.mean([target in [i for i, *_ in associations.draw(links, held, prompt, votes, s)] for s in range(300)])
-    assert .8 > share({key: (20., 20.)}) > share({key: (6., 6.)}) > .25 > .05 > share({}) >= share({key: (-6., 6.)})
+        return np.mean([target in [i for i, *_ in associations.draw(links, held, prompt, votes, s, ALL)] for s in range(300)])
+    assert .8 > share({key: (6., 6.)}) > .25 > .05 > share({}) >= share({key: (-6., 6.)})
+    assert share({key: (99., 99.)}) < .8                                       # never a sure thing
     links["scene"][7] = 3.
     assert share({key: (-6., 6.)}) < .05 < .2 < share({})                      # dislikes beat a strong link
 
@@ -97,52 +103,36 @@ def test_every_clip_has_a_probe_and_a_new_prompt_more(reader):
     links = {k: torch.zeros(len(m)) for k, m in held.members.items()}
     liked = {held.keys[m[3]]: (20., 20.) for m in held.members.values()}
     def probes(votes, rated):
-        return [sum(p for *_, p in associations.draw(links, held, "a boxer", votes, s, rated=rated)) for s in range(200)]
+        return [sum(p for *_, p in associations.draw(links, held, "a boxer", votes, s, ALL, rated=rated)) for s in range(200)]
     new, known, settled = probes({}, 0), probes({}, 40), probes(liked, 0)
     assert min(new) >= 1 and min(known) >= 1 and set(settled) == {1}
     assert np.mean(new) > 1.3 * np.mean(known)
 
 
-def test_phrases_of_other_prompts_join_the_built_in_ones(reader):
+def test_only_the_users_phrases_are_drawn(reader):
     encoder, words = reader
     own = [["scene", "a paper boat"], ["action", "opens the window"], ["camera", "the camera follows the train"], ["scene", ""], ["other", "x"]]
-    run = run_for(reader, "a boxer sits", learned={"ideas": {"own": own, "votes": {str(phrases.key("a paper boat")): [20., 20.]}}})
+    run = run_for(reader, "a boxer sits", learned={"ideas": {"own": own}})
     seen = set()
     for seed in range(30):
         run.values["sampling_manifest"] = {"seed": seed}
-        seen |= {held for held in associations.add(run)}
-    assert phrases.key("a paper boat") in seen and "from your prompts" in " ".join(run.notes)
+        seen |= set(associations.add(run))
+    assert seen == {phrases.key(p) for _, p in own[:3]}
     held = associations.memory(encoder, words)
-    count = len(held.names)
-    assert held.names[held.base:] == ["a paper boat", "opens the window", "the camera follows the train"]
+    assert held.names[held.base:] == [p for _, p in own[:3]]                   # read once
     assert all(len(held.members[k]) == held.unit[k].shape[1] == held.usual[0][1][k][0].shape[1] for k in phrases.KINDS)
-    associations.add(run)
-    assert len(held.names) == count                                            # read once
     links = {k: torch.zeros(len(m)) for k, m in held.members.items()}
-    drawn = {i for s in range(300) for i, *_ in associations.draw(links, held, "a boxer", {phrases.key("a paper boat"): (9., 9.)}, s)}
-    assert max(drawn) < held.base                                              # another key's phrases stay out
-    run = run_for(reader, "a child sits on a swing", learned=run.learned)
-    associations.add(run)
-    assert "from your prompts" not in " ".join(run.notes)
+    shares = [len(associations.draw(links, held, "a boxer", {phrases.key("a paper boat"): (99., 99.)}, s, {held.base})) for s in range(200)]
+    assert set(shares) == {0, 1} and .7 < np.mean(shares) < .95                # even the only idea there is leaves some clips alone
     held._forget()
     assert all(len(held.members[k]) == held.unit[k].shape[1] == held.usual[1][1][k][1].shape[1] for k in phrases.KINDS)
 
 
-def test_own_phrases_take_the_place_of_the_built_in_ones(reader):
-    encoder, words = reader
-    held = associations.memory(encoder, words)
-    pieces = [("scene", f"a {w} lantern") for w in "red blue green old tall tiny round flat dark pale wet dry cold warm soft hard thin wide long short".split()]
-    with torch.no_grad():
-        mine = held.know(encoder, words, pieces)
-    links = {k: torch.zeros(len(m)) for k, m in held.members.items()}
-    def share(own, votes={}):
-        drawn = [(i, probe) for s in range(300) for i, _, probe in associations.draw(links, held, "a boxer", votes, s, own=own, rated=99) if held.kinds[i] == "scene"]
-        return np.mean([i in own for i, probe in drawn if not probe]), np.mean([i in own for i, probe in drawn if probe]), {i for i, _ in drawn}
-    few, many = share(set(sorted(mine)[:2])), share(mine)
-    assert few[0] < .3 and many[0] > .95 and many[1] < .4                      # probes still come from everywhere
-    liked = held.members["scene"][3]
-    assert liked in share(mine, {held.keys[liked]: (9., 9.)})[2]
-    held._forget()
+@pytest.mark.parametrize("prompt, own", [("a boxer sits", []), ("a child sits on a swing", OWN), ("a paper boat", [["scene", "a paper boat"]])])
+def test_nothing_to_draw_adds_nothing_and_says_why(reader, prompt, own):
+    run = run_for(reader, prompt, learned={"ideas": {"own": own}})
+    assert associations.add(run) == [] and "steered_prompt" not in run.values
+    assert len(run.notes) == 1 and run.notes[0].startswith("Ideas: none added, ")
 
 
 def test_what_a_clip_just_had_comes_back_later(reader):
@@ -151,7 +141,7 @@ def test_what_a_clip_just_had_comes_back_later(reader):
     links["scene"][7] = 2.
     target = held.members["scene"][7]
     def share(resting):
-        return np.mean([target in [i for i, *_ in associations.draw(links, held, "a boxer", {}, s, resting)] for s in range(300)])
+        return np.mean([target in [i for i, *_ in associations.draw(links, held, "a boxer", {}, s, ALL, resting)] for s in range(300)])
     key = phrases.KEYS[target]
     assert share([{key}]) < share([set(), set(), {key}]) < share([])
 
@@ -163,7 +153,7 @@ def test_a_long_prompt_does_not_raise_every_link(reader):
     for prompt in (text, " ".join([text] * 9)):
         with torch.no_grad():
             links = held.links(encoder, words, prompt)
-        assert all(abs(float(x.median())) < 1e-5 for x in links.values())
+        assert all(abs(float(x[:sum(i < held.base for i in held.members[k])].median())) < 1e-5 for k, x in links.items())
 
 
 def test_another_prompt_of_the_clip_gets_ideas_too(reader):

@@ -2,7 +2,7 @@
 
 The reader turns every word of a prompt into a state. Those states lie closer to things that belong with the prompt (a boxer: a gym)
 than to things that do not, but nothing of that is drawn, because a prompt's rows stay about its own words. Here a few of these
-neighbours are drawn, with a temperature, and their own states are added after the prompt. The prompt's rows are not touched.
+neighbours, all of them pieces of the user's other prompts (own_ideas.py), are drawn, with a temperature, and their own states are added after the prompt. The prompt's rows are not touched.
 
 Ratings move the odds: what was in liked clips, and what is close to it, comes up more often, what was in disliked ones less.
 """
@@ -31,8 +31,6 @@ NEAR = .35                       # two phrases less alike than this teach nothin
 CURIOUS = .4                     # chance that a further idea is a probe too, before any clip of this prompt is rated
 SETTLES = 6                      # rated clips of this prompt after which that chance is half
 SETTLED = .4                     # a wish this clear is a favourite: its kind is not probed further
-YIELD = 4.                       # what built-in phrases lose against the user's own, outside probes; clear likes still bring one back
-PLENTY = 20                      # own phrases of a kind that take the built-in ones' place in full
 BATCH = 256
 
 
@@ -187,40 +185,49 @@ def wishes(unit, keys, votes):
     return (alike @ torch.tensor(total, dtype=alike.dtype)) / (DOUBT + alike @ torch.tensor(weight, dtype=alike.dtype))
 
 
-def draw(links, held, prompt, votes, seed, resting=(), own=(), rated=0):
+def draw(links, held, prompt, votes, seed, own, resting=(), rated=0):
     """-> [(number of a drawn phrase in the memory, its link, whether it is the probe)]. The same seed, prompt and ratings give the same ideas.
-    own: the numbers of the user's phrases that may be drawn beside the built-in ones. rated: how many clips of this prompt have a rating."""
+    own: the numbers of the user's phrases. Only these are drawn; the built-in ones are what links are measured with.
+    rated: how many clips of this prompt have a rating."""
     rng = random.Random(seed)
     out = []
     slots = [(kind, turn) for kind, count in SLOTS for turn in range(count)]
+    free = {kind: [i in own and not _said(prompt, held.names[i]) for i in held.members[kind]] for kind in phrases.KINDS}
+    slots = [s for s in slots if any(free[s[0]])]
+    if not slots:
+        return []
     probed = rng.choice(slots)
-    young = own_ideas.about_children(prompt)
     for kind in phrases.KINDS:
         m = held.members[kind]
         link = STRONG * torch.tanh(links[kind] / STRONG)
-        out_of_reach = torch.tensor([i >= held.base and i not in own or _said(prompt, held.names[i]) or young and "kiss" in held.names[i] for i in m])
+        out_of_reach = ~torch.tensor(free[kind])
         keys = [held.keys[i] for i in m]
         wish = REACH * wishes(held.unit[kind], keys, votes)
         rest = REST * torch.tensor([sum(.5 ** age for age, had in enumerate(resting) if k in had) for k in keys])
         rest = rest.masked_fill(wish < 0, 0)                                  # a dislike already makes it rarer
-        mine = torch.tensor([i >= held.base for i in m])
-        behind = YIELD * min(1., int((mine & ~out_of_reach).sum()) / PLENTY) * ~mine
         for slot in (s for s in slots if s[0] == kind):
             settled = float(wish.masked_fill(out_of_reach, -1).max()) >= SETTLED * REACH
             probe = slot == probed or rng.random() < CURIOUS * SETTLES / (SETTLES + rated) and not settled
-            score = ((FAR * link + wish.clamp_max(0) if probe else link + wish - behind) - rest).masked_fill(out_of_reach, -1e4)
-            # Whether to add anything comes first. Otherwise many weak candidates together would outweigh adding nothing.
-            best = float(score.topk(min(3, len(score))).values.mean())
-            often = min(MOSTLY, max(RARELY, 1 / (1 + math.exp(-2 * max(-50., best - ENOUGH)))))
-            if best < -1e3 or slot != probed and rng.random() >= often:
+            score = ((FAR * link + wish.clamp_max(0) if probe else link + wish) - rest).masked_fill(out_of_reach, -1e4)
+            there = [j for j in range(len(m)) if not out_of_reach[j]]
+            if not there:
                 continue
-            share = torch.softmax(score.double() / TEMPERATURE, 0)
-            top = float(share.max())
-            if top > TOP:                                                     # a sure thing leaves room for the rest
-                rest_of = share.masked_fill(share == share.max(), 0)
-                spread = torch.softmax(score.double().masked_fill(share == share.max(), -1e4) / (4 * TEMPERATURE), 0) if float(rest_of.sum()) < 1e-6 else rest_of / rest_of.sum()
-                share = torch.where(share == share.max(), TOP, spread * (1 - TOP))
-            j = rng.choices(range(len(m)), share.tolist())[0]
+            # Whether to add anything comes first. Otherwise many weak candidates together would outweigh adding nothing.
+            best = float(score[there].topk(min(3, len(there))).values.mean())
+            often = min(MOSTLY, max(RARELY, 1 / (1 + math.exp(-2 * best - ENOUGH))))
+            if slot != probed and rng.random() >= often:
+                continue
+            share = torch.softmax(score[there].double() / TEMPERATURE, 0)
+            first = int(share.argmax())
+            if share[first] > TOP:                                            # a sure thing leaves room for the others, or for none
+                left = score[there].double()
+                left[first] = -math.inf
+                share = torch.softmax(left / TEMPERATURE, 0) * (1 - TOP) if len(there) > 1 else torch.zeros_like(share)
+                share[first] = TOP
+            pick = rng.random() - torch.cumsum(share, 0)
+            if not bool((pick < 0).any()):
+                continue
+            j = there[int((pick < 0).nonzero()[0])]
             out.append((m[j], float(links[kind][j]), probe))
             out_of_reach[j] = True                                            # not twice in one clip
     return out
@@ -256,18 +263,24 @@ def add(run):
             if not supported(encoder):
                 return None
             held = memory(encoder, tokenizer)
-            mine = held.know(encoder, tokenizer, offered) if offered and not own_ideas.about_children(text) else ()
-            return held, draw(held.links(encoder, tokenizer, text), held, text, votes, seed, resting, mine, rated)
+            mine = held.know(encoder, tokenizer, offered)
+            return held, draw(held.links(encoder, tokenizer, text), held, text, votes, seed, mine, resting, rated)
 
-        with torch.no_grad():
-            got = reader(work)
-        if got is None or not got[1]:
+        why = "there are no other prompts of yours to take them from yet" if not offered else "a prompt about children gets nothing from other prompts" if own_ideas.about_children(text) else ""
+        if not why:
+            with torch.no_grad():
+                got = reader(work)
+            if got is None:
+                return None
+            why = "" if got[1] else "nothing from your other prompts was drawn for this one"
+        if why:
+            run.note(f"Ideas: none added, {why}")
             return None
         held, chosen = got
         used.update({held.keys[i]: held.kinds[i] for i, *_ in chosen})
         run.capture("ideas_v2", idea_votes.record(list(used.items())))
-        said = [f"{held.names[i]} ({'from your prompts, ' if i >= held.base else ''}{_strength(link)} link{', probe' if probe else ''})" for i, link, probe in chosen]
-        run.note(f"Ideas added ({clips} rated clips with ideas so far): " + ", ".join(said))
+        said = [f"{held.names[i]} ({_strength(link)} link{', probe' if probe else ''})" for i, link, probe in chosen]
+        run.note(f"Ideas added from your other prompts ({clips} rated clips with ideas so far): " + ", ".join(said))
         return torch.cat([held.rows[i] for i, *_ in chosen])
 
     rows = rows_for(prompt)

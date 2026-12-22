@@ -1,4 +1,4 @@
-"""Phrases from the user's own prompts, as further ideas beside the built-in list (phrases.py).
+"""Phrases from the user's own prompts, as ideas for later prompts.
 
 A prompt is cut into short pieces: things ("a paper boat"), actions ("opens the window") and camera moves. What a subject looks like, names and
 spoken lines stay out, because they belong to one video only. The words are kept in a text file in the Taste key's folder; an exported key holds
