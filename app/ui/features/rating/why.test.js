@@ -41,6 +41,7 @@ test("a rating sent to the enabled enhancer does not claim that Taste taught it"
     const pipeline = (inputs) => ({
       slots: () => [{ node: "FunUIEnhancePrompt", inputs }],
       modulesById: () => ({ taste: {} }),
+      activeModules: () => [],
       useful: () => false,
       currentValues: () => ({ taste: {} }),
     });

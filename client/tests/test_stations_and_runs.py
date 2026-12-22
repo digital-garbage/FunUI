@@ -820,16 +820,14 @@ def test_a_surprise_in_bringing_a_result_back_does_not_stop_the_follower(tmp_pat
     assert done["state"] == "done" and done["outputs"]["images"]
 
 
-def test_the_taste_key_is_a_setting_of_the_local_taste_module_so_a_saved_key_is_kept_and_shown(monkeypatch):
-    monkeypatch.setattr(stations, "TASTE_SHOWN", True)
+def test_the_taste_key_is_a_setting_of_the_local_taste_module_so_a_saved_key_is_kept_and_shown():
     listed = stations.ui_manifest({}, local=("taste", "render"))["modules"]
     taste = next(m for m in listed if m["id"] == "taste")
     assert set(taste["settings"]) == {"key", "freeze"} and taste["category"] == "system"
     assert next(m for m in listed if m["id"] == "render")["settings"] == {}
 
 
-def test_a_taste_key_set_in_engine_settings_is_the_key_the_run_teaches(monkeypatch):
-    monkeypatch.setattr(stations, "TASTE_SHOWN", True)
+def test_a_taste_key_set_in_engine_settings_is_the_key_the_run_teaches():
     import json
     slots = [{"id": "settings", "node": stations.SETTINGS, "inputs": {"settings": json.dumps({"taste": {"key": "default", "freeze": True}})}},
              {"id": "taste", "node": stations.TASTE, "inputs": {"key": "", "freeze": False}}]
@@ -1041,14 +1039,25 @@ def test_progress_is_said_while_a_live_part_is_still_downloading(tmp_path, monke
         r._wait_live("j1")
 
 
-def test_freeze_switched_off_in_the_menu_is_not_undone_by_an_older_on_in_the_station(monkeypatch):
-    monkeypatch.setattr(stations, "TASTE_SHOWN", True)
+def test_freeze_switched_off_in_the_menu_is_not_undone_by_an_older_on_in_the_station():
     import json
     slots = [{"id": "settings", "node": stations.SETTINGS, "inputs": {"settings": json.dumps({"taste": {"key": "default", "freeze": False}})}},
              {"id": "taste", "node": stations.TASTE, "inputs": {"key": "", "freeze": True}}]
     assert stations.taste_of(slots) == {"key": "default", "freeze": False}
     slots[1]["inputs"]["key"] = "style"
     assert stations.taste_of([slots[1]]) == {"key": "style", "freeze": True}, "with no menu value the station's own one counts"
+
+
+def test_a_taste_key_kept_on_an_old_station_moves_to_the_settings():
+    old = {"id": "taste", "node": stations.TASTE, "inputs": {"key": "style", "freeze": False}}
+    tree = {"id": "settings", "node": stations.SETTINGS, "inputs": {"settings": '{"sharpness": {"enabled": true}}'}}
+    for slots in ([tree, old], [old]):
+        now = stations.regroup(slots, {})
+        assert [s["node"] for s in now] == [stations.SETTINGS]
+        assert stations.taste_of(now) == {"key": "style", "freeze": False}
+    assert stations.tree_of(stations.regroup([tree, old], {}))["sharpness"] == {"enabled": True}
+    assert stations.taste_of(stations.regroup([dict(old, inputs={"key": ""})], {})) is None
+    assert not any(s["id"] == "taste" for s in stations.slots_for("h3", {"families": catalog.family_decls()}))
 
 
 def test_a_module_that_fails_a_run_stays_off_until_it_is_released(tmp_path, monkeypatch):
@@ -1171,7 +1180,7 @@ def test_h3_unavailable_controls_follow_real_compiler_requirements_even_offline(
         cards = {m["id"]: m for m in stations.ui_manifest(caps)["modules"]}
         hidden = {i for i, m in cards.items() if "h3" in m.get("unavailable_for", [])}
         assert hidden == set(), "every part the editor offers can run on H3"
-        assert {"sharpness", "echoshift", "block_repeat"} <= cards.keys()
+        assert {"sharpness", "trajectory_guidance", "block_repeat"} <= cards.keys()
         assert cards.keys().isdisjoint(stations.HIDDEN_MODIFIERS)
 
 

@@ -26,7 +26,7 @@ export default {
       editor(app), "", "upscale interpolate autocomplete shortcuts ideas preferences revolver wheel picker helper save after generate autosave render");
     add("models", "Models & Pipeline", "The model's files and every module, grouped by kind.", "hexagon", "accent",
       models(app), "Generation", "models vae lora modules engine enable disable quarantine install family denoiser text encoder weights precision attention seed steps sampler schedule cfg shift sampling guidance", (q) => { finder.load(); return finder.find(q); });
-    add("refinement", "Refinement & Taste", "Learned-taste state: refinement keys and this project's saved ratings.", "sparkles", "danger",
+    add("refinement", "Refinement & Taste", "What your ratings taught, by Taste key or model file, and this project's saved ratings.", "sparkles", "danger",
       taste(app), "Learning", "refinement taste keys rating", null, () => !app.hasModule || app.hasModule("taste"));
     if (app.on) app.on((what) => { if (what === "backend") forgetSystem(); });          // another backend is another machine
     // only when that module is installed: a section for something absent would be a dead end

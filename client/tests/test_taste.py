@@ -351,3 +351,26 @@ def test_replacing_a_frozen_key_leaves_it_frozen(tmp_path):
     store.set_frozen("fox", True)
     store.import_key("fox", tmp_path / "fox.zip", overwrite=True)
     assert store.is_frozen("fox") and store.counts("fox", "reins") == (1, 0)
+
+
+def test_a_named_key_is_what_every_learner_uses_and_without_one_only_those_with_a_record_per_model_run():
+    from client import learning
+    from engine.modules.attention_steering.client import automatic_key
+    def job(**chosen):
+        on = ("attention_steering", "trajectory_guidance")
+        return {"model": {"files": {"denoiser": {"sha256": "a" * 64}}}, "inputs": {"prompt": "a fox"}, "plan": [{"module": m} for m in on],
+                "settings": {m: {} for m in on}, **({"taste": chosen} if chosen else {})}
+
+    sent, pending, _ = learning.prepare(job(key="fox", freeze=False))
+    assert [s["module"] for s in sent["plan"]] == ["attention_steering", "trajectory_guidance"]
+    assert pending["key"] == "fox" and "module_keys" not in pending
+
+    sent, pending, notes = learning.prepare(job())
+    own = automatic_key(job())
+    assert [s["module"] for s in sent["plan"]] == ["attention_steering"] and any("Taste key" in n for n in notes)
+    assert pending["key"] is None and pending["module_keys"] == {"attention_steering": own}
+
+    learning.prepare(job(key="", freeze=True))
+    assert store.is_frozen(own) and not store.is_frozen("fox"), "Freeze also stops what is learned for the model file"
+    learning.prepare(job())
+    assert not store.is_frozen(own)

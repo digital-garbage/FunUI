@@ -16,17 +16,17 @@ const chipFor = (re) => {
 const chip = () => chipFor(/No Taste key/);
 
 test("the No Taste key chip shows only while a learning feature is on and the key is empty", () => {
-  const taste = { id: "taste" };
-  let values = { taste: { key: "" } }, learning = true, listener;
-  const pipeline = { slots: () => [], allOff: () => false, modulesById: () => ({ taste }), activeModules: () => [taste],
-    useful: (m) => m === taste && learning, currentValues: () => values, subscribe: (fn) => { listener = fn; return () => {}; } };
+  const taste = { id: "taste" }, learner = { id: "judge", needs_key: true }, free = { id: "steer", learns: true };
+  let values = { taste: { key: "" }, judge: { enabled: true }, steer: { enabled: true } }, listener;
+  const pipeline = { slots: () => [], allOff: () => false, modulesById: () => ({ taste }), activeModules: () => [taste, learner, free],
+    useful: () => true, currentValues: () => values, subscribe: (fn) => { listener = fn; return () => {}; } };
   const host = document.createElement("div");
   warn.setup({ host, app: { pipeline } });
   assert.equal(chip().hidden, false, "learning on, no key: said");
-  values = { taste: { key: "  portraits " } }; listener();
+  values = { ...values, taste: { key: "  portraits " } }; listener();
   assert.equal(chip().hidden, true, "a key is set");
-  values = { taste: { key: "" } }; learning = false; listener();
-  assert.equal(chip().hidden, true, "nothing learns, so a missing key changes nothing");
+  values = { taste: { key: "" }, steer: { enabled: true } }; listener();
+  assert.equal(chip().hidden, true, "what is on learns without a key, so a missing one changes nothing");
 });
 
 test("the slow-torch chip shows the server's sentence when this build runs int8 slowly, and stays hidden otherwise", async () => {

@@ -4,8 +4,8 @@ A feature module (SIDE "both" opens the Taste key; a "server" one may also have 
 is sent, `prepare` reads the Taste key's ratings and returns (learned, capture): `learned` goes into the job
 request under `learned.<module>` (the server applies exactly that), `capture` waits here. When the job
 finishes, the server's own captures for that module are added and the whole record waits for a rating
-under the Taste key (client/taste.py). Without a Taste key such a module is taken out of the run, and the
-Log says why.
+under the Taste key (client/taste.py). Without a Taste key a module with an `automatic_key` learns under that one
+(a key made from the model file); any other is taken out of the run, and the Log says why.
 """
 
 import base64
@@ -132,10 +132,12 @@ def prepare(manifest: dict, titles: Optional[Dict[str, str]] = None) -> tuple:
         if part is None or not hasattr(part, "prepare"):
             continue
         title = titles.get(module_id, module_id)
-        # An opt-in learner may own a model-specific store. Never grant this
-        # handle to unrelated modules that require an explicit Taste key.
-        automatic = getattr(part, "automatic_key", None)
+        # Without a Taste key, a learner may own a store for this model file. Never grant this
+        # handle to modules that require an explicit Taste key.
+        automatic = None if key else getattr(part, "automatic_key", None)
         local = taste.Handle(automatic(out)) if automatic else handle
+        if automatic and bool(chosen.get("freeze")) != local.frozen:
+            taste.set_frozen(local.key, bool(chosen.get("freeze")))
         run = PrepareRun(module_id, dict((out.get("settings") or {}).get(module_id) or {}), local,
                          known_cond(pending["prompt"]), prompt=pending["prompt"], size=dict(out.get("size") or {}))
         try:

@@ -384,6 +384,7 @@ test("a module that lives on this computer (the Taste key) is listed with its se
   await openKind("System");
   const row = [...document.body.querySelectorAll(".cx-link")].find((r) => /Taste key/.test(r.textContent));
   assert.ok(row, "the Taste key is listed");
+  assert.match(row.textContent, /style · Freeze learning/, "its row says what it holds");
   row.click();
   await new Promise((r) => setTimeout(r, 5));
   assert.match(document.body.textContent, /Freeze learning/);

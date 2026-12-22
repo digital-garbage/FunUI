@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { notTaught } from "./index.js";
 
-const ps = (key, learning = true) => { const taste = { id: "taste" }; return { modulesById: () => ({ taste }), useful: () => learning, currentValues: () => ({ taste: { key } }) }; };
+const ps = (key, learning = true) => { const taste = { id: "taste" }; return { modulesById: () => ({ taste }), activeModules: () => [taste, { id: "judge", needs_key: true }], useful: () => true, currentValues: () => ({ taste: { key }, judge: { enabled: learning } }) }; };
 
 test("the not-taught reason blames a missing key only when the run captured nothing, a learner is on, and no key is set", () => {
   const nothing = { why: "this run captured nothing", reason: "nothing" }, forgotten = { why: "a new Generate started", reason: "forgotten" };

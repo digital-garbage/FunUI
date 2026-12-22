@@ -1,6 +1,7 @@
 // Files: what FunUI keeps on disk for prompts (the shortcut library, cut words) and the taste keys, to see and delete. As v4's tab.
 import { composer as c } from "../../composer/composer.js";
 import { loadState } from "../../shell/load_state.js";
+import { modelRecords } from "../../shell/rating_keys.js";
 
 const size = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 
@@ -18,15 +19,13 @@ export function files(app) {
     try { lib = await app.api.libraryFiles(); } catch (err) { return page.set([c.banner.warn({ text: `Could not list the files: ${err.message}` })]); }
     // Stored ratings belong to this client even if the current backend has no steering module.
     try { keys = (await app.api.tasteKeys()).keys || []; } catch (err) { keysError = err.message; }
-    const models = app.pipeline?.activeModules?.().find((m) => m.id === "attention_steering")?.ratingKeys || {};
-    const modelName = (key) => Object.keys(models).find((name) => models[name] === key);
+    const { model: modelName, automatic } = modelRecords(app.pipeline);
     const row = (label, hint, onDelete) => c.settingsRow.default({ label, hint, control: c.button.sm({ icon: "trash", label: "Delete", tone: "danger", onClick: onDelete }) });
     // A key's kinds: one module's learning each. Deleting one kind leaves the key's other kinds as they are.
     const groups = await Promise.all((keys || []).map(async (key) => {
       try { return { key, kinds: (await app.api.tasteKindsOf(key)).kinds || [] }; }
       catch (err) { return { key, error: err.message, kinds: [] }; }
     }));
-    const automatic = (key) => /^H3-focus-[a-f0-9]{20}$/.test(key) || Boolean(modelName(key));
     const ratings = keysError ? [c.hint.default({ text: `Could not list the ratings: ${keysError}` })] : [];
     const keyBlocks = [];
     for (const { key: k, kinds, error } of groups) {

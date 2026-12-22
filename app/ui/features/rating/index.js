@@ -3,6 +3,7 @@ import { composer as c } from "../../composer/composer.js";
 import { inPlace } from "../../shell/place.js";
 import { genUnitId, isGenerative, unitRoot } from "../../shell/scenes.js";
 import { addComment, learnClock } from "../composer/chat.js";
+import { needsKey } from "../../shell/rating_keys.js";
 import { ASPECTS, detailedRating, faultsOf, CHOICES, FORGET, nameOf, tasteOf } from "./choices.js";
 
 /** What to say when a rating taught nothing, or "" when it did. The run captured nothing, a learner is on and no key is
@@ -13,7 +14,7 @@ export function notTaught(r, ps) {
   const enhancerInputs = (enhancer && enhancer.inputs) || {};
   if (enhancerInputs.enabled && enhancerInputs.pass_rating) return "";
   const taste = ps.modulesById && ps.modulesById().taste;
-  const keyless = r.reason === "nothing" && taste && ps.useful(taste) && !String((ps.currentValues().taste || {}).key || "").trim();
+  const keyless = r.reason === "nothing" && taste && needsKey(ps) && !String((ps.currentValues().taste || {}).key || "").trim();
   // two facts, both true, not a claimed cause: the key on screen now may not be the one the run had
   return keyless ? "Taste not taught: this run captured nothing, and no Taste key is set. Ratings teach only under a key: name one in Settings ▸ Models & Pipeline, under System ▸ Taste key." : `Taste not taught: ${r.why}.`;
 }

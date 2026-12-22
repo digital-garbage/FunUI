@@ -24,7 +24,7 @@ def logit_limit(prompt, temporal):
 
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Attention steering",
-                "hint": "Changes the direction a video takes to match your preferences, learned from the videos you rated. Uses up to 2,000 ratings per model and gives more weight to similar scenes. "
+                "hint": "Changes the direction a video takes to match your preferences, learned from the videos you rated. Uses up to 2,000 ratings of the model file or Taste key and gives more weight to similar scenes. "
                         "Variability feedback adjusts how widely it explores. Experimental."},
 }
 

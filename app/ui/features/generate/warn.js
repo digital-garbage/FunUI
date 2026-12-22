@@ -1,5 +1,6 @@
 // The warnings that used to be buttons beside Generate: the pipeline has nowhere to put the scene text; a learning feature is on with no Taste key;
 // this torch build runs int8 models slowly. Each is an entry of the corner card while it holds.
+import { needsKey } from "../../shell/rating_keys.js";
 import { composer as c } from "../../composer/composer.js";
 
 const dismissed = new Set();       // closed by hand, until the condition goes away and comes back
@@ -31,7 +32,7 @@ export default {
     // goes away and comes back. `hidden` and `title` are what the checks below set, as they did on the old buttons.
     const chip = warning("prompt", "Nothing encodes your prompt", "This pipeline has no prompt input: the scene text is not sent.");
     const plain = warning("plain", "Enhancements off", "Disable all enhancements is on: runs use the plain pipeline. Switch it off in Settings ▸ Models & Pipeline.", () => app.openSettings?.("modules"));
-    const keyless = warning("keyless", "No Taste key", "A feature that learns from ratings is on, but no Taste key is set: ratings teach nothing. Name one in Settings ▸ Models & Pipeline, under System ▸ Taste key.", () => app.openSettings?.("engine"));
+    const keyless = warning("keyless", "No Taste key", "A feature that needs a Taste key to learn is on, but none is set: it stays out of the run. Name one in Settings ▸ Models & Pipeline, under System ▸ Taste key.", () => app.openSettings?.("engine"));
     // Two sparse attentions at once: the pipeline's own SLA and a native Model Sparse Attention node. Both run on
     // every block; the native one's dense fall-throughs print their own log lines, and nothing else says it is there.
     // A torch build that halves int8 speed on this GPU (cu12x on Blackwell). Asked once: the build cannot change while the backend runs.
@@ -71,7 +72,7 @@ export default {
     const drawPlain = () => {
       const ps = app.pipeline, taste = ps.modulesById?.().taste;
       plain.hidden = !ps.allOff?.();
-      keyless.hidden = !(taste && ps.activeModules().includes(taste) && ps.useful(taste) && !String((ps.currentValues().taste || {}).key || "").trim());
+      keyless.hidden = !(taste && needsKey(ps) && !String((ps.currentValues().taste || {}).key || "").trim());
     };
     const drawMixed = () => {
       const ps = app.pipeline, values = ps.currentValues(), by = ps.modulesById?.() || {}, on = (id) => by[id] && !ps.allOff?.() && ps.activeModules().includes(by[id]) && (values[id] || {}).enabled === true;

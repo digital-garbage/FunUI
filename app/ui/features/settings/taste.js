@@ -2,6 +2,7 @@
 // as a zip, or delete one to start that taste over.
 import { composer as c } from "../../composer/composer.js";
 import { loadState } from "../../shell/load_state.js";
+import { modelRecords } from "../../shell/rating_keys.js";
 
 const rated = (r) => Boolean(r) && !String(r).startsWith("-");          // "Just forget it" is no rating
 
@@ -71,12 +72,12 @@ export const taste = (app) => function mount() {
     draw();
   }
   function draw() {
-    const open = app.project && app.project.project, rated = ratedIn(open);
+    const open = app.project && app.project.project, rated = ratedIn(open), records = modelRecords(app.pipeline);
     page.set([
       error ? c.banner.warn({ text: `Could not read the keys: ${error}` }) : null,
       keys === null ? loadState("Loading saved keys from the backend…") : null,
       keys && !keys.length && !error ? c.emptyState.default({ icon: "sparkles", title: "No keys yet", hint: "A key appears once you rate a render with learning on." }) : null,
-      ...(keys || []).map((name) => c.settingsRow.default({ label: name, hint: "Taste key: what your ratings taught under this name", control: c.toolbar.default({ items: [
+      ...(keys || []).map((name) => c.settingsRow.default({ label: records.automatic(name) ? records.model(name) || name : name, hint: records.automatic(name) ? "What your ratings taught for this model file, without a Taste key" : "Taste key: what your ratings taught under this name", control: c.toolbar.default({ items: [
         c.button.sm({ label: "⤓ Export", tone: "ghost", onClick: () => exportKey(name) }),
         c.button.sm({ label: "Delete", tone: "danger", onClick: () => remove(name) })] }) })),
       c.label.section({ text: "This project" }),
@@ -174,5 +175,5 @@ export const taste = (app) => function mount() {
   if (hasMap) refreshMap();
   const hasResearch = !app.hasModule || app.hasModule("block_influence");      // its recording is another module's; without it the part is not shown
   draw(); refresh(); if (hasResearch) refreshResearch();
-  return c.region.stack({ gap: "none", children: [page, hasResearch ? research : null, hasMap ? profile : null] });
+  return c.region.stack({ gap: "md", children: [page, hasResearch ? research : null, hasMap ? profile : null] });
 };

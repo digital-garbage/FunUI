@@ -27,6 +27,9 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
   // A module that lives on this computer (the Taste key) has settings but no switch and nothing for the backend to run: it is always listed.
   const localOnly = (m, control) => !control[m.id] && Object.values(m.settings || {}).some(shownSetting);
 
+  // What such a module holds, for its row: the name typed in it, and the switches that are on.
+  const kept = (m, values) => Object.entries(m.settings || {}).map(([key, spec]) => { const v = (values[m.id] || {})[key]; return spec.type === "bool" ? (v ? spec.label : "") : String(v ?? "").trim(); }).filter(Boolean).join(" · ");
+
   /** Every module this machine knows: those in the pipeline, then add-ons that can be installed or are switched off. */
   function entries() {
     if (!ps.control || !ps.modulesById) return [];          // a pipeline that does not list modules
@@ -41,8 +44,8 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
       const addon = addons.find((x) => x.id === m.id);          // a module that comes with an add-on: not usable until the add-on is on the backend
       const missing = addon && addon.state !== "installed" && addon.state !== "disabled";
       const sw = ownOf(m, values), trouble = !off ? troubleOf(m) : [];
-      const idle = !held && !off && (!ok(m) || (sw && !sw.on) || Boolean(slotOf(m.id, true)));
-      return { kind: "module", id: m.id, m, title: name(m), trouble, blocked: m.blocked && !(sw && sw.on && !off) ? m.blocked : "", category: m.category || "", family: m.family || "", state: held || (missing && addon.failed) ? "failed" : missing ? (addon.state === "restart_required" ? "restart" : addon.installing === true ? "installing" : "available") : off ? "off" : idle ? "idle" : "on", held, addon: missing ? addon : null };
+      const idle = !held && !off && (!ok(m) || (localOnly(m, control) && !kept(m, values)) || (sw && !sw.on) || Boolean(slotOf(m.id, true)));
+      return { kind: "module", id: m.id, m, holds: localOnly(m, control) ? kept(m, values) || "None" : "", title: name(m), trouble, blocked: m.blocked && !(sw && sw.on && !off) ? m.blocked : "", category: m.category || "", family: m.family || "", state: held || (missing && addon.failed) ? "failed" : missing ? (addon.state === "restart_required" ? "restart" : addon.installing === true ? "installing" : "available") : off ? "off" : idle ? "idle" : "on", held, addon: missing ? addon : null };
     });
     const ids = new Set(list.map((e) => e.id));
     for (const a of addons) if (a.kind !== "attention" && !ids.has(a.id)) list.push({ kind: "addon", id: a.id, a, title: a.title, category: a.category || "", state: a.state === "installed" ? "on" : a.state === "pending" ? "installing" : a.state === "restart_required" ? "restart" : a.state === "disabled" ? "off" : a.failed ? "failed" : "available" });
@@ -111,7 +114,7 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
 
   /** A row for one module: its state, and a window with everything it offers. */
   const rowOf = (e, redraw) => c.inset.link({ tone: e.state === "failed" || (e.trouble || []).length ? "danger" : "neutral", label: e.title,
-    value: e.blocked ? "Not available" : ((e.state === "on" || e.state === "idle") && e.kind === "module" && slotOf(e.id, true)) || VALUE[e.state],
+    value: e.blocked ? "Not available" : ((e.state === "on" || e.state === "idle") && e.kind === "module" && (e.holds || slotOf(e.id, true))) || VALUE[e.state],
     onClick: () => edit(e.title, () => detail(entries().find((x) => x.id === e.id) || e, redraw)) });
 
   /** Modules that share a family (Taste, Block, ...) are one row that opens the list of them. */

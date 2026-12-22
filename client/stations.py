@@ -42,6 +42,7 @@ HIDDEN_MODIFIERS = frozenset({
     "negative_erase", "shadow_negative", "score_slider",
     "token_merge", "momentum", "velocity_bias", "stas", "dynashift", "run_meter", "alg", "prompt_markup",
     "turbo_sampler", "noise_merge", "sharpen", "output_guidance", "explore_first_step",
+    "echoshift", "decisiveness", "late_branch",
 })
 
 
@@ -61,15 +62,13 @@ def _spec_for_screens(spec: dict, caps: dict) -> dict:
 
 
 # Modules that live on this computer and still keep settings in the project: the key a run teaches is one of them.
-# The Taste key is not offered until the learning features are proven: a key saved in an older project is ignored.
-TASTE_SHOWN = False
 LOCAL_TITLES = {"taste": "Taste key"}
 LOCAL_CATEGORY = {"taste": "system"}
 LOCAL_SETTINGS = {"taste": {
     "key": {"type": "text", "default": "", "label": "Taste key",
-            "hint": "Names what your ratings teach, for example a style or a character. Empty: the features that learn stay off."},
+            "hint": "Names what your ratings teach, for example a style. Attention steering and Shot memory then learn under this name. Empty: they learn for each model file, and Taste guidance stays off."},
     "freeze": {"type": "bool", "default": False, "label": "Freeze learning",
-               "hint": "Stops learning and exploring: features use the best values they know, with no random tries, and new ratings change nothing. Ratings are still kept."}}}
+               "hint": "Features keep using what they learned so far. New ratings are kept but change nothing until you switch this off."}}}
 
 
 def _learns(module_id: str) -> bool:
@@ -79,6 +78,13 @@ def _learns(module_id: str) -> bool:
     from . import learning
     part = learning.client_part(module_id)
     return bool(part is not None and getattr(part, "KIND", None))
+
+
+def _needs_key(module_id: str) -> bool:
+    """Whether the module learns under a Taste key only (the others fall back to a record for each model file)."""
+    from . import learning
+    part = learning.client_part(module_id)
+    return bool(getattr(part, "KIND", None) and not getattr(part, "automatic_key", None))
 
 
 #: Modules that only an NVIDIA card can run at all, however small it is.
@@ -107,7 +113,7 @@ def ui_manifest(caps: dict, local=()) -> dict:
                     "settings": settings, "requires": list(public.get("requires") or ()), "uses": list(public.get("uses") or ()),
                     "uses_when": dict(public.get("uses_when") or {}), "roles": list(public.get("roles") or ()),
                     "after": [], "before": [], "stage": "", "category": public.get("category", ""), "family": public.get("family", ""), "status": public.get("status", "experimental"),
-                    "learns": _learns(module_id),
+                    "learns": _learns(module_id), "needs_key": _needs_key(module_id),
                     "nodes": [NODE_NAMES.get(module_id, MODULE + module_id)] if station else []})
         if module_id in ("attention_steering", "shot_memory"):
             from engine.modules.attention_steering.client import key_for
@@ -120,7 +126,7 @@ def ui_manifest(caps: dict, local=()) -> dict:
         if decl is not None and decl.joins_jobs and decl.settings:          # a station module (SLA, Compile) is switched and found like any other: its settings live on its station
             control[ui_id] = {"controllable": True, **({"quarantine": failed[module_id]} if module_id in failed else {})}
     out += [{"id": m, "title": LOCAL_TITLES.get(m, m.capitalize()), "mount": "", "settings": dict(LOCAL_SETTINGS.get(m, {})), "requires": [], "uses": [], "uses_when": {}, "roles": [],
-             "after": [], "before": [], "stage": "", "category": LOCAL_CATEGORY.get(m, ""), "family": "", "status": "proven" if m in LOCAL_SETTINGS else "experimental", "nodes": []} for m in local if m != "taste" or TASTE_SHOWN]
+             "after": [], "before": [], "stage": "", "category": LOCAL_CATEGORY.get(m, ""), "family": "", "status": "proven" if m in LOCAL_SETTINGS else "experimental", "nodes": []} for m in local]
     # Keep hidden modules known to the settings editor so saving preserves their data.
     installed = [m["id"] for m in out] + sorted(HIDDEN_MODIFIERS)
     return {"contract": 1, "installed": installed, "modules": out, "failed": [], "incompatible": [],
@@ -298,10 +304,6 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
                            **{k: d[was] for k, was in (("grid", "length_grid"), ("fps", "fps")) if d.get(was)}})       # the frame counts and the rate the model itself makes
 
     extra = []
-    if TASTE_SHOWN and any(d.side == "both" and _usable(d, model) for d in modules(caps).values()):
-        extra.append({"id": "taste", "group": "Sampling", "node": TASTE, "station": True,
-                      "inputs": kept("taste", {"key": "", "freeze": False}),
-                      "roles": [{"at": "generation.sampling", "input": "key", "label": "Taste key"}]})
     motion_roles = [{"at": f"assets.{name}", "input": name} for name in ("motion_context", "motion_sound")] if family == "h3" else []
     extra.append({"id": "settings", "group": "Sampling", "node": SETTINGS, "station": True, "hidden": True,
                   "inputs": kept("settings", {"settings": "{}", **{r["input"]: "" for r in motion_roles}}), "roles": motion_roles})
@@ -411,13 +413,6 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
                     "tooltip": "A picture the shot refers to as <Picture 1>, <Picture 2> ... in the prompt, counted without the empty slots. "
                                "A First frame and a Last frame come first in that count. Empty: not used."}]
         title = "Reference"
-    elif node == TASTE:
-        widgets = [{"name": "key", "type": "STRING", "multiline": False, "default": "", "required": False,
-                    "tooltip": "Name what your ratings teach, e.g. a style or a character. Empty = learning features stay off."},
-                   {"name": "freeze", "type": "BOOLEAN", "default": False, "required": False,
-                    "tooltip": "Stops learning and exploring: features use the best values they know, no random tries, "
-                               "and new ratings change nothing. Ratings are still kept."}]
-        title = "Taste key"
     elif node == SETTINGS:
         widgets = [{"name": "settings", "type": "STRING", "multiline": True, "default": "{}", "required": False,
                     "tooltip": "The settings of the features in Models & Pipeline and the Sampler. Change them there."}]
@@ -686,16 +681,30 @@ def _media_of(slots: List[dict], gone: Optional[list] = None) -> Dict[str, list]
 
 
 def taste_of(slots: List[dict]) -> Optional[dict]:
-    """The Taste key the run teaches, as {"key", "freeze"}, or None when none is named (always None while the key is not offered)."""
-    if not TASTE_SHOWN:
-        return None
+    """The Taste key the run teaches, as {"key", "freeze"}. Freeze counts without a key too: what learns for each model file stops as well.
+    None when neither is set."""
     t = _by_id(slots).get("taste") or {}
     kept = tree_of(slots).get("taste") or {}                  # the Taste key setting of Models & Pipeline is kept in the settings tree
     key = str(t.get("key") or kept.get("key") or "").strip()
     # The tree is what the menus edit, so it wins; the station's own copy only counts when the tree says nothing. Reading "either one is on"
     # left a key frozen for good: switching freeze off in the menu could never undo an older "on" kept in the station.
     freeze = kept["freeze"] if "freeze" in kept else t.get("freeze")
-    return {"key": key, "freeze": bool(freeze)} if key else None
+    return {"key": key, "freeze": bool(freeze)} if key or freeze else None
+
+
+def _one_taste_key(slots: List[dict]) -> List[dict]:
+    """An older project kept the Taste key on a station of its own as well: it moves to the settings, its one place now."""
+    import json
+    if not any(isinstance(s, dict) and s.get("node") == TASTE for s in slots):
+        return slots
+    chosen, tree = taste_of(slots), tree_of(slots)
+    rest = [s for s in slots if not (isinstance(s, dict) and s.get("node") == TASTE)]
+    if chosen is None:
+        return rest
+    if not any(isinstance(s, dict) and s.get("node") == SETTINGS for s in rest):
+        rest.append({"id": "settings", "group": "Sampling", "node": SETTINGS, "station": True, "hidden": True, "inputs": {"settings": "{}"}, "roles": []})
+    kept = json.dumps({**tree, "taste": {**(tree.get("taste") or {}), **chosen}})
+    return [dict(s, inputs={**(s.get("inputs") or {}), "settings": kept}) if isinstance(s, dict) and s.get("node") == SETTINGS else s for s in rest]
 
 
 def _all_loras(slot: dict) -> dict:
@@ -714,6 +723,7 @@ def _all_loras(slot: dict) -> dict:
 def regroup(slots: List[dict], caps: dict) -> List[dict]:
     """The model's own stations in the app's four groups, whatever group an older saved layout gave them."""
     mods = modules(caps)
+    slots = _one_taste_key(slots)
     out = []
     for slot in slots:
         node = slot.get("node") if isinstance(slot, dict) else None
@@ -725,7 +735,7 @@ def regroup(slots: List[dict], caps: dict) -> List[dict]:
             group = "Loaders"
         elif node in (PROMPT, SIZE):
             group = "Preparation"
-        elif node in (SAMPLING, TASTE, SETTINGS):
+        elif node in (SAMPLING, SETTINGS):
             group = "Sampling"
         elif module_of(node, mods):
             if module_of(node, mods) == "lora":
