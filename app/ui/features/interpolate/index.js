@@ -23,7 +23,7 @@ export default {
     const opts = () => ({ ...DEFAULTS, ...(p.pref("interpolateOpts", {}) || {}) });
     // Pressed with nothing to interpolate with: say what would fix it, and take the person there.
     async function suggest() {
-      let all = []; try { all = await app.api.addons(); } catch { /* no add-on list */ }
+      let all; try { all = await app.api.addons(); } catch { return void c.toast.warn({ text: `The backend does not answer, so whether ${RTX} runs there is not known. Try again once it is connected.` }); }
       const fg = all.find((a) => a.id === "nvidia_rtx");
       if (!fg) return void c.toast.warn({ text: `${RTX} needs an NVIDIA RTX card on Windows or Linux, so it is not available here.` });
       const pick = await c.modal.choice({ title: "Nothing to interpolate with yet", items: [fg.state === "pending"
@@ -95,7 +95,7 @@ export default {
             c.settingsRow.default({ label: "Quality", hint: "Fast is for a quick look, Best for the final video.", control: c.select.md({ label: "Quality", value: o.mode, onChange: (v) => set("mode", v),
               options: r.rtx.modes.map((m) => ({ value: m, label: modeLabel(m) })) }) }),
             c.toggle.default({ label: "10-bit processing", hint: "More precise colour inside the interpolation. The saved video stays 8-bit.", checked: o.tenbit, onChange: (v) => set("tenbit", v) }),
-          ] : r === null ? [] : [c.banner.warn({ text: !r.rtx_offered ? `${RTX} needs an NVIDIA RTX card on Windows or Linux, so it is not available here.` : r.why || `${RTX} is not installed or is switched off: switch it on in Settings ▸ Models & Pipeline and restart the backend.` })]),
+          ] : r === null ? [] : [c.banner.warn({ text: !r.rtx_offered ? `The backend does not answer, so whether ${RTX} runs there is not known. Open this page again once it is connected.` : r.why || `${RTX} is not installed or is switched off: switch it on in Settings ▸ Models & Pipeline and restart the backend.` })]),
         ]);
       };
       paint(null);

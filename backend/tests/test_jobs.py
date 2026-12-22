@@ -296,3 +296,36 @@ def test_a_stop_that_was_answered_does_not_restart_the_server_during_the_next_jo
         assert not stuck.is_set()
     finally:
         q.stop()
+
+
+def test_a_finished_result_waits_for_room_on_a_full_disk_and_stop_ends_the_wait(tmp_path, monkeypatch):
+    import errno
+    from types import SimpleNamespace
+    from backend.assets import Assets
+    from backend.runner import JobContext
+    monkeypatch.setattr(JobContext, "ROOM_WAIT", 0.02)
+    store, real, room = Assets(tmp_path / "s"), Assets.put, threading.Event()
+
+    def put(self, data, kind=""):
+        if not room.is_set():
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(self, data, kind)
+    monkeypatch.setattr(Assets, "put", put)
+
+    def run(job, control):
+        ctx = JobContext(job.id, None, None, None, control, None, store)
+        with pytest.raises(OSError, match="other"):                         # any other trouble is said at once
+            ctx.when_room(lambda: (_ for _ in ()).throw(OSError(errno.EACCES, "other")))
+        tries = []
+        ctx.when_room(lambda: tries.append(1) or (len(tries) < 2 and (_ for _ in ()).throw(ValueError("ffmpeg: No space left on device"))))
+        return {"video": [ctx.save(b"minutes of work", "video/mp4")]}
+    q = Queue(tmp_path / "q", run, "t")
+    q.start()
+    first, second = q.submit(manifest(1)), q.submit(manifest(2))
+    assert wait(lambda: q.jobs[first.id].progress and q.jobs[first.id].progress["stage"] == "disk_full")
+    q.cancel(first.id)
+    assert wait(lambda: q.jobs[first.id].state == "cancelled")
+    assert wait(lambda: q.jobs[second.id].progress and q.jobs[second.id].progress["stage"] == "disk_full")
+    room.set()
+    assert wait(lambda: q.jobs[second.id].state == "done")
+    assert store.path(q.jobs[second.id].results["video"][0]).read_bytes() == b"minutes of work"

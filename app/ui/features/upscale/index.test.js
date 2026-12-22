@@ -34,3 +34,16 @@ test("the upscale-model flag is up while a model job runs and down after it, als
   assert.deepEqual(seen, [true, false]);
 });
 
+
+test("the settings page says why RTX cannot run, or that the backend does not answer", async () => {
+  const page = async (answer) => {
+    const { app } = rig("m");
+    app.project.project.editor_settings.upscaleEngine = "rtx";
+    app.api.upscaleModels = async () => answer;
+    const made = app.editorSettings.map((f) => (typeof f === "function" ? f : f.build)()).at(-1);
+    await new Promise((r) => setTimeout(r, 0));
+    return made.node.textContent;
+  };
+  assert.match(await page({ models: [], rtx: null, rtx_offered: true, why: "This server has no NVIDIA card." }), /has no NVIDIA card/);
+  assert.match(await page({ models: [], rtx: null, rtx_offered: false, why: "" }), /does not answer/);
+});

@@ -8,6 +8,7 @@ a plain sentence, never a crash of the server.
 
 from core import log_policy
 
+import errno
 import importlib
 import sys
 import logging
@@ -184,14 +185,39 @@ class JobContext:
     def partial(self, data: bytes, kind: str, frames: int, total: int, part: bool = False) -> str:
         """More of a result the run is still making, stored and announced to the app. A longer version replaces the shorter one (which is
         dropped); a part is one more piece of the whole, kept until the run ends, and the app joins the pieces."""
-        sha = self.assets.put(data, kind)
+        sha = self.when_room(lambda: self.assets.put(data, kind))
         older = self.control.partial(kind, sha, frames, total, part=part)
         if older:
             self.assets.discard(older)
         return sha
 
     def save(self, data: bytes, kind: str) -> str:
-        return self.assets.put(data, kind)
+        return self.when_room(lambda: self.assets.put(data, kind))
+
+    ROOM_WAIT = 10.0                       # seconds between tries while the disk is full
+
+    def when_room(self, make):
+        """`make()`, tried again while this computer's disk is full: a finished result took minutes of the card, so it is held in memory until
+        there is room for it. The page says so, and Stop ends the wait."""
+        waited = False
+        while True:
+            try:
+                out = make()
+            except (OSError, ValueError) as exc:               # ffmpeg has only words for it
+                if getattr(exc, "errno", None) not in (errno.ENOSPC, errno.EDQUOT) and not any(os.strerror(c) in str(exc) for c in (errno.ENOSPC, errno.EDQUOT)):
+                    raise
+                if not waited:
+                    log.warning("job %s: the disk of this computer is full. The result waits in memory: free some room and it is saved, or press Stop.", self.job_id[:8])
+                waited = True
+                self.control.progress(0, 0, "disk_full")
+                until = time.monotonic() + self.ROOM_WAIT
+                while time.monotonic() < until:
+                    self.control.check_cancel()
+                    time.sleep(min(0.25, self.ROOM_WAIT))
+                continue
+            if waited:
+                self.control.progress(0, 0, "save")
+            return out
 
 
 PRECISIONS = {"bf16": torch.bfloat16, "fp16": torch.float16, "fp32": torch.float32}

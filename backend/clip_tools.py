@@ -106,6 +106,8 @@ def rtx_gap(what: str) -> str:
         return f"{what} needs the NVIDIA RTX add-on: open it in Settings > Models & Pipeline and press Install."
     except Exception as exc:  # noqa: BLE001 -- its own library may refuse to load in any way; the other tools go on
         return f"The NVIDIA RTX add-on is installed but does not load here ({type(exc).__name__}: {exc}). Install it again in Settings > Models & Pipeline."
+    if what == VSR_NAME and not hasattr(nvvfx, "VideoSuperRes"):
+        return f"The installed RTX add-on is too old for {what}: install it again in Settings > Models & Pipeline."
     if what == FG_NAME and not hasattr(getattr(nvvfx, "VideoFrameGeneration", None), "Mode"):
         return "The installed RTX add-on has no frame generation yet (it updates when switched on again)."
     return ""

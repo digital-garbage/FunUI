@@ -5,6 +5,8 @@ import { list } from "../../shell/project.js";
 const SEEN = "funui_welcomed";
 const card = (title, sub, onClick) => c.tile.action({ title, sub, onClick });
 
+const short = (name) => { const all = [...String(name)]; return all.length > 40 ? `${all.slice(0, 39).join("").trimEnd()}…` : all.join(""); };          // a button is one line
+
 export default {
   id: "welcome",
   mount: "menubar.right",
@@ -37,7 +39,7 @@ export default {
         body: c.region.stack({ gap: "md", children: [
           c.hint.default({ text: "Multi-scene video on a real timeline." }),
           c.button.lg({ label: "Begin", tone: "primary", onClick: done }),
-          ...(recent ? [c.button.md({ label: `Continue with “${recent.name}”`, onClick: done })] : []),
+          ...(recent ? [c.button.md({ label: `Continue with “${short(recent.name)}”`, onClick: done })] : []),
           c.button.md({ label: "Load an existing project", tone: "ghost", onClick: load }),
           tiles,
         ] }),

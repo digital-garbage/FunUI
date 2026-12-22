@@ -1221,7 +1221,8 @@ def _run(manifest, ctx) -> dict:
     _say(ctx, f"saving {pictures.shape[0]} frames at {fps} fps", compact="Saving video")
     wav = wav_bytes(sound, model.audio_vae.sample_rate)
     audio_sha = ctx.save(wav, "audio/wav")                        # kept even if the video cannot be written
-    video = mp4_bytes(pictures, wav, fps, ctx.job_id, **({"encode": station["encode"], "note": lambda t: ctx.note("Save", t)} if station.get("encode") else {}))
+    options = {"encode": station["encode"], "note": lambda t: ctx.note("Save", t)} if station.get("encode") else {}
+    video = getattr(ctx, "when_room", lambda make: make())(lambda: mp4_bytes(pictures, wav, fps, ctx.job_id, **options))
     return {"video": [ctx.save(video, "video/mp4")]}                 # the sound is inside the video; the separate file stays in the store only
 
 

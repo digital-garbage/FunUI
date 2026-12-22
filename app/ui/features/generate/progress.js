@@ -23,7 +23,7 @@ export default {
       if (!working) { return; }
       const pr = s.progress;
       bar.setValue(pr && pr.max ? (pr.value / pr.max) * 100 : 0);
-      const names = { load: "Loading model", prepare: "Preparing inputs", sample: "Sampling", decode: "Decoding", post: "Finishing video", save: "Saving", transfer: "Transferring result" };
+      const names = { load: "Loading model", prepare: "Preparing inputs", sample: "Sampling", decode: "Decoding", post: "Finishing video", save: "Saving", disk_full: "The backend's disk is full: free some room there and the finished result is saved", transfer: "Transferring result" };
       const label = s.phase === QUEUED ? "Queued" : names[s.node] || "Preparing";
       bar.setText(`${label}${pr && pr.max ? ` · Step ${pr.value}/${pr.max}` : ""} · ${elapsed(Date.now() - since)}`);
 

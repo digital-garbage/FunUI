@@ -145,7 +145,7 @@ def register(table, base: str, backend) -> None:
     async def _models(_req):
         got = await asyncio.to_thread(info)
         up = got.get("upscale") or {}
-        return web.json_response({"models": up.get("models") or [], "rtx": up.get("rtx"), "rtx_offered": bool(got) and (up.get("rtx") is not None or bool(up.get("rtx_why")))})
+        return web.json_response({"models": up.get("models") or [], "rtx": up.get("rtx"), "rtx_offered": bool(got) and (up.get("rtx") is not None or bool(up.get("rtx_why"))), "why": str(up.get("rtx_why") or "")})
 
     @table.post(base + "/api/m/render/upscale")
     async def _upscale(req):
