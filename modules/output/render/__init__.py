@@ -145,18 +145,6 @@ def routes(table, base, web):
         job = jobs.get(req.match_info["job"])
         return web.json_response(job) if job else bad("Render job not found.", 404)
 
-    @table.post(base + "/projects/{pid}/export-clip")
-    async def _export_clip(req):
-        project_of(req)
-        clip = (await body_of(req)).get("clip")
-        if not isinstance(clip, dict) or not (clip.get("filename") or clip.get("bin_media_ref")):
-            return bad("Missing clip filename.")
-        try:
-            out = await asyncio.to_thread(stitch.concat, [clip])
-        except stitch.RenderError as exc:
-            return bad(str(exc), 503)
-        return web.json_response({"media": out["media"]})
-
     @table.post(base + "/projects/{pid}/export-clips")
     async def _export_clips(req):
         project_of(req)
@@ -186,11 +174,13 @@ def routes(table, base, web):
             name += ".mp4"
         try:
             data = await asyncio.to_thread(_clip_bytes, clip)
-            entry = media.save_upload(name, data, limit=None)      # our own render: a long one is over the upload limit
+            entry = await asyncio.to_thread(media.save_upload, name, data, limit=None)      # our own render: a long one is over the upload limit
         except (files.ClipError, stitch.RenderError) as exc:
             return bad(str(exc), 400)
         except ValueError as exc:
             return bad(str(exc), 400)
+        except OSError as exc:                                     # a full or read-only disk
+            return bad(f"The video could not be saved in the media bin ({exc.strerror or exc}). It is still in the temp folder as {clip.get('filename') or name}.", 507)
         return web.json_response({"media": entry})
 
 

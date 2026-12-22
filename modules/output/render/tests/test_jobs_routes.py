@@ -81,13 +81,9 @@ def test_unknown_project_and_unknown_job_are_404(comfy, server):
 
 
 @needs_ffmpeg
-def test_export_one_clip_answers_directly_and_several_as_a_job(comfy, server):
+def test_clips_are_exported_as_one_job(comfy, server):
     make_clip(comfy.output / "a.mp4", 2.0)
     proj = projects.save(projects.Project())
-    status, out = call(server, "POST", f"{BASE}/projects/{proj.id}/export-clip",
-                       {"clip": {"filename": "a.mp4", "in": 0.5, "dur": 1.0}})
-    assert status == 200 and probe(comfy.temp / out["media"]["filename"])[0] == pytest.approx(1.0, abs=0.15)
-    assert call(server, "POST", f"{BASE}/projects/{proj.id}/export-clip", {"clip": {}})[0] == 400
     status, queued = call(server, "POST", f"{BASE}/projects/{proj.id}/export-clips",
                           {"clips": [{"filename": "a.mp4", "in": 0, "dur": 1.0}, {"filename": "a.mp4", "in": 1, "dur": 1.0}]})
     job = finish(server, f"{BASE}/projects/{proj.id}/export-clips", queued["job_id"])
@@ -111,6 +107,16 @@ def test_a_clip_imports_into_the_media_library_trimmed_and_named(comfy, server):
     assert call(server, "POST", f"{BASE}/import-clip", {"clip": {}})[0] == 400
     status, body = call(server, "POST", f"{BASE}/import-clip", {"clip": {"filename": "gone.mp4"}})
     assert status == 400 and "not on disk" in body["detail"]
+
+
+def test_a_full_disk_is_said_when_the_render_goes_to_the_media_bin(comfy, server, monkeypatch):
+    (comfy.output / "a.mp4").write_bytes(b"video")
+
+    def full(*_a, **_k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(media, "save_upload", full)
+    status, body = call(server, "POST", f"{BASE}/import-clip", {"clip": {"filename": "a.mp4"}})
+    assert status == 507 and "No space left on device" in body["detail"] and "a.mp4" in body["detail"]
 
 
 def test_the_effects_and_seams_the_timeline_offers(server):
