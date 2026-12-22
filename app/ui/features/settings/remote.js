@@ -60,13 +60,11 @@ export const remote = (app) => function mount() {
   }
 
   // While connected, the backend may still be moving to this app's branch: its notes arrive a little later, so the line is looked at again.
-  let looks = 0;
   function watch(s) {
     const before = JSON.stringify(s.tried || []);
-    if (looks >= 60) return;
-    looks += 1;
     const timer = setTimeout(async () => {
       try {
+        if (body.node && !body.node.isConnected) return;          // the page was left
         const now = await api.backend();
         if (now.phase === "connected" && JSON.stringify(now.tried || []) !== before) draw(now);
         else if (now.phase === "connected") watch(now);

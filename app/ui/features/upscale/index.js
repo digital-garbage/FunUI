@@ -2,7 +2,7 @@
 import { composer as c } from "../../composer/composer.js";
 import { inPlace } from "../../shell/place.js";
 import { genUnitId, isGenerative, unitRoot } from "../../shell/scenes.js";
-import { derived, gaveUp, wentThrough } from "../../shell/renders.js";
+import { derived, free, gaveUp, take, wentThrough } from "../../shell/renders.js";
 import { RTX, RTX_DEFAULTS, keepsSize, keyOf, qualityLabel, swap, upscale } from "./job.js";
 
 export default {
@@ -43,13 +43,17 @@ export default {
       if (!media || wentThrough(media, "upscale")) return;                    // never upscale twice, even after an interpolation in between
       const key = keyOf(media), pid = project || p.project.id;
       if (busy.has(key)) return;
+      if (!take(media)) return void (pressed && c.toast.info({ text: "This video is being interpolated now. Upscale it when that is done." }));          // "always": the result comes back as a new render
+      let mine = true;
+      const release = () => { if (mine) { mine = false; free(media); } };
+      const giveUp = () => { release(); gaveUp(media, "upscale"); };           // Interpolate may take the video over right there
       busy.add(key); draw();
       try {
         // RTX only counts when this machine has it on right now: a project saved elsewhere may still say "rtx"
         if (rtxOn() && !(await app.api.upscaleModels().then((r) => Boolean(r.rtx)).catch(() => false)))
-          return void (gaveUp(media, "upscale"), c.toast.warn({ text: `${RTX} is not available on this machine (or is switched off in Settings ▸ Models & Pipeline). Pick Upscale model as the Engine on the Upscale page.` }));
+          return void (giveUp(), c.toast.warn({ text: `${RTX} is not available on this machine (or is switched off in Settings ▸ Models & Pipeline). Pick Upscale model as the Engine on the Upscale page.` }));
         const model = rtxOn() ? RTX : p.pref("upscaleModel", "");
-        if (!model) return void (pressed ? suggest() : (gaveUp(media, "upscale"), c.toast.warn({ text: "Upscale: pick a model or NVIDIA RTX Super Resolution on the Upscale page." })));
+        if (!model) return void (pressed ? suggest() : (giveUp(), c.toast.warn({ text: "Upscale: pick a model or NVIDIA RTX Super Resolution on the Upscale page." })));
         c.toast.info({ text: `Upscaling with ${model}…` });
         if (model !== RTX) { heavy.add(key); app.has.add("upscale.model"); }          // Generate waits: an upscale model shares the backend's model memory
         const out = await upscale(app.api, media, model, undefined, rtxOn() ? rtxOpts() : undefined);
@@ -59,9 +63,9 @@ export default {
         else c.toast.good({ text: "Upscaled: the render now plays the larger video." });
       } catch (err) {
         if (err.stopped) c.toast.info({ text: "Upscale stopped. The render stays as it was." });
-        else { gaveUp(media, "upscale"); c.toast.warn({ text: `Upscale failed: ${err.message}` }); }
+        else { giveUp(); c.toast.warn({ text: `Upscale failed: ${err.message}` }); }
       }
-      finally { busy.delete(key); heavy.delete(key); if (!heavy.size) app.has.delete("upscale.model"); draw(); }
+      finally { release(); busy.delete(key); heavy.delete(key); if (!heavy.size) app.has.delete("upscale.model"); draw(); }
     }
 
     function draw() {

@@ -103,3 +103,27 @@ test("edits without a pause are still saved within a minute", async (t) => {
     assert.ok(w.saved.length >= 1 && w.saved[0].name === "n59", JSON.stringify(w.saved.map((d) => d.name)));
   } finally { t.mock.timers.reset(); globalThis.fetch = real; }
 });
+
+test("a save that failed is tried again without another edit, and a deleted project is let go", async (t) => {
+  const real = globalThis.fetch, hooks = { fail: true }, w = world(hooks);
+  globalThis.fetch = w.fetch;
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+  try {
+    const p = createProject({ onError() {} });
+    await p.start();
+    p.setField("name", "kept");
+    t.mock.timers.tick(3000); await settle();
+    assert.equal(p.unsaved, true);
+    hooks.fail = false;
+    t.mock.timers.tick(15000); await settle();
+    assert.equal(p.unsaved, false);
+    assert.equal(w.saved[0].name, "kept");
+    hooks.fail = true;
+    p.setField("name", "gone");
+    await p.flush();
+    p.dropEdits();
+    await p.open("b");
+    assert.equal(p.project.id, "b");
+  } finally { t.mock.timers.reset(); globalThis.fetch = real; }
+});

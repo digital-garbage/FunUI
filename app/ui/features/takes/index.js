@@ -3,6 +3,7 @@
 import { composer as c } from "../../composer/composer.js";
 import { genUnitId, isGenerative } from "../../shell/scenes.js";
 import { pickTake, stepTake, takesOf } from "../../shell/takes.js";
+import { mood } from "../../shell/mood.js";
 
 const COUNTS = [2, 3, 4, 6, 8];
 
@@ -26,7 +27,7 @@ export default {
         const { list, at } = takesOf(pr, sc);
         if (list.length < 2 || at < 0) return [];
         const go = (d) => () => { p.edit((x) => stepTake(x, x.scenes.find((s) => s.id === sc.id), d)); };
-        const mark = (r) => (/^(10|[6-9])$/.test(String(r)) ? "★" : r ? "✕" : "");
+        const mark = (r) => ({ liked: "★", disliked: "✕" })[mood(r)] || "";
         const still = (t) => `/fun/api/m/render/poster?filename=${encodeURIComponent(t.media.filename)}&subfolder=${encodeURIComponent(t.media.subfolder || "")}&type=${encodeURIComponent(t.media.type || "output")}${t.promptId ? `&v=${encodeURIComponent(t.promptId)}` : ""}`;
         const items = list.map((t, i) => ({ id: String(i), label: `Take ${i + 1}`, thumb: still(t), icon: "play", badge: mark(i === at ? takesOf(pr, sc).head.rating : t.rating) || undefined }));
         return [c.label.section({ text: "Takes" }),

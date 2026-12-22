@@ -56,6 +56,10 @@ const doneOf = (m) => new Set([...(steps.get(keyOf(m)) || []), ...Object.keys(FO
 export const wentThrough = (media, step) => doneOf(media).has(step);
 /** `to` came out of `from` by `step`: it has been through all of `from`'s steps and this one. */
 export const derived = (from, to, step) => { steps.set(keyOf(to), doneOf(from).add(step)); };
+const inWork = new Set();                                      // files a step (Upscale or Interpolate) is working on: both replace the same render
+/** Take `media` for a step: false when another one has it. `free` gives it back. */
+export const take = (media) => { const k = keyOf(media); if (inWork.has(k)) return false; inWork.add(k); return true; };
+export const free = (media) => { inWork.delete(keyOf(media)); };
 const gaveUpWatchers = [];
 /** A step that was due on `media` (an "always" mode) could not run: whoever waited for it may go on without it. */
 export const gaveUp = (media, step) => { for (const fn of gaveUpWatchers) fn(media, step); };
@@ -79,7 +83,7 @@ export function forgetGone(p, gone) {
   let hit = false;
   const dead = (m) => Boolean(m && m.filename && gone.has(keyOf(m)));
   const keep = (rating, rated, text, promptId) => {
-    if (!rating) return;
+    if (!rating || String(rating).startsWith("-")) return;          // "Just forget it" is no rating
     const about = { ...(rated || {}) };
     if (typeof about.text !== "string") about.text = text || "";
     (p.past_ratings ||= []).push({ rating, rated: about, ...(promptId ? { promptId } : {}) });

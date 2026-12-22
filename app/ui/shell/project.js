@@ -29,7 +29,7 @@ function newId() {
 async function json(method, path, body, keepalive) {
   const text = body === undefined ? undefined : JSON.stringify(body);
   const res = await fetch(path, {
-    method, keepalive: Boolean(keepalive) && (text || "").length < 60000,        // browsers refuse a keep-alive request over 64 KiB: a big project is sent the normal way
+    method, keepalive: Boolean(keepalive) && (text || "").length < KEEPALIVE,        // browsers refuse a keep-alive request over 64 KiB: a big project is sent the normal way
     headers: body === undefined ? {} : { "Content-Type": "application/json" },
     body: text,
   });
@@ -55,6 +55,8 @@ const put = (project, keepalive) => json("PUT", `${BASE}/${encodeURIComponent(pr
  */
 const TYPING = 1200;       // ms after the last keystroke that still counts as typing
 const LONGEST = 60000;     // ms an edit may wait for a pause before it is saved anyway
+const AGAIN = 15000;       // ms until a save that failed is tried again
+const KEEPALIVE = 60000;   // characters a request may carry to outlive the page
 const KEPT = ["editor_settings", "models"];
 
 export function createProject({ onChange, onError, onOpen, keepConsistent, beforeSwitch = async () => {} } = {}) {
@@ -190,6 +192,7 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
       dirty = true; saveFailed = true;    // it is still unsaved, so say so
       since = Date.now();                 // and the next try waits its turn again
       if (onError) onError(err);
+      if (!timer && target === project) { timer = setTimeout(() => flush(target), AGAIN); if (timer.unref) timer.unref(); }        // tried again without waiting for the next edit
     }).finally(() => { saving = null; });
     return saving;
   }
@@ -552,6 +555,10 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
     flush,
     /** The page is going away (reload, close): write what the autosave timer has not yet, in a request that outlives the page. */
     leave() { if (dirty && project) flush(project, true); },
+    /** Whether closing the page now could lose the last edit: the project is too big for a request that outlives the page. */
+    get atRisk() { return Boolean(project) && (dirty || Boolean(saving)) && JSON.stringify(project).length >= KEEPALIVE; },
+    /** The open project was deleted: nothing of it is written any more. */
+    dropEdits() { dirty = false; saveFailed = false; if (timer) { clearTimeout(timer); timer = null; } },
     get unsaved() { return dirty; },
   };
 }

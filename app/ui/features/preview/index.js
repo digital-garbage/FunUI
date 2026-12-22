@@ -22,6 +22,10 @@ export function resumeAt(video) {
  *  A generated clip is played from the server's own trimmed copy, never the raw render: the backend's saver writes the index at
  *  the END of the file, which a browser cannot seek in (a deep seek stalls or blacks the monitor). */
 export function sourceOf(sc, open, dur) {
+  if (isVideoClip(sc) && sc.source && sc.source.media_ref && sc.effects && sc.effects.reverse) {          // a browser cannot play backwards: the server cuts and turns it
+    const q = new URLSearchParams({ bin: sc.source.media_ref, src_in: String(sc.source_in || 0), dur: String(dur), rev: "1" });
+    return { url: `/fun/api/m/render/projects/${encodeURIComponent(open.id)}/preview-segment/${encodeURIComponent(sc.id)}?${q}`, from: 0 };
+  }
   if (isVideoClip(sc)) return sc.source && sc.source.media_ref ? { url: `/fun/api/media/${encodeURIComponent(sc.source.media_ref)}/file`, from: sc.source_in || 0 } : null;
   const r = (open.scene_renders || {})[sc.id];
   if (!(r && r.media)) return null;
@@ -75,8 +79,9 @@ export default {
     function show(next) {
       const src = next && sourceOf(next.scene, open(), next.dur);
       const key = src ? `${next.id}|${src.url}` : "";
+      from = src ? src.from : 0;                         // a cut-in moved on the clip on screen: the same file, another start
       if (key === shown) return;
-      shown = key; from = src ? src.from : 0;
+      shown = key;
       viewer.node.hidden = !src; empty.node.hidden = Boolean(src);
       if (frameReady !== Boolean(src)) { frameReady = Boolean(src); app.say("preview.frame"); }
       if (retry.key !== key) { retry = { key, n: 0 }; retryButton.node.hidden = true; clearTimeout(retryTimer); }

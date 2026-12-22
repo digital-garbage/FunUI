@@ -2,7 +2,7 @@
 import { composer as c } from "../../composer/composer.js";
 import { inPlace } from "../../shell/place.js";
 import { genUnitId, isGenerative, unitRoot } from "../../shell/scenes.js";
-import { derived, keyOf, onGaveUp, swap, wentThrough } from "../../shell/renders.js";
+import { derived, free, keyOf, onGaveUp, swap, take, wentThrough } from "../../shell/renders.js";
 import { DEFAULTS, RTX, interpolate, modeLabel } from "./job.js";
 
 export default {
@@ -37,6 +37,7 @@ export default {
       if (!media || wentThrough(media, "interpolate")) return;                // never interpolate twice
       const key = keyOf(media), pid = p.project.id;
       if (busy.has(key)) return;
+      if (!take(media)) return void (pressed && c.toast.info({ text: "This video is being upscaled now. Interpolate it when that is done." }));          // "always": the result comes back as a new render
       busy.add(key); draw();
       try {
         // Only counts when this machine has it on right now: a project saved elsewhere may still say "always"
@@ -49,7 +50,7 @@ export default {
         if (!swapped) c.toast.warn({ text: "Interpolated, but that render was replaced meanwhile, so nothing was swapped." });
         else c.toast.good({ text: `Interpolated: the render now plays at ${opts().multiplier} times the frames.` });
       } catch (err) { c.toast[err.stopped ? "info" : "warn"]({ text: err.stopped ? "Interpolate stopped. The render stays as it was." : `Interpolate failed: ${err.message}` }); }
-      finally { busy.delete(key); draw(); }
+      finally { free(media); busy.delete(key); draw(); }
     }
 
     function draw() {

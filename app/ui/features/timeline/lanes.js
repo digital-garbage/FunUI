@@ -1,21 +1,13 @@
 // The project as lanes of clips: what the timeline stage draws. Pure.
 import { segments, isVideoClip, isPicture, effFps } from "../../shell/scenes.js";
+import { mood } from "../../shell/mood.js";
+
+export { mood };
 
 /** A small still of a picture render, from the render module's poster route. */
 const stillOf = (m, run) => `/fun/api/m/render/poster?filename=${encodeURIComponent(m.filename)}&subfolder=${encodeURIComponent(m.subfolder || "")}&type=${encodeURIComponent(m.type || "output")}${run ? `&v=${encodeURIComponent(run)}` : ""}`;       // `run`: the run that made the file, so a reused file name is not answered from the browser's cache
 
 const first = (t) => { const line = (t || "").split("\n")[0] || ""; return line.length > 200 ? `${line.slice(0, 200)}…` : line; };
-
-const LIKED = new Set(["Perfect", "Nailed it", "Missing action", "Missing details", "Wrong details"]);
-const DISLIKED = new Set(["Missing quality", "Missing action + quality", "Missing details + quality", "Wrong action", "Wrong action + quality", "Awful"]);
-
-/** "liked" / "disliked" / "" from a saved rating word (numbers: 6+ is liked; "-Just forget it-" is none). */
-export function mood(rating) {
-  const v = String(rating || "").replace(/\|loved$/, "").trim();
-  if (!v || v.startsWith("-")) return "";
-  if (/^\d+$/.test(v)) return Number(v) >= 6 ? "liked" : "disliked";
-  return LIKED.has(v) ? "liked" : DISLIKED.has(v) || v.toLowerCase().startsWith("disliked") ? "disliked" : "";       // v4's category words, by the sign of their reward
-}
 
 export function videoLane(p, picked, focus, actions = () => [], ghostActions = () => [], tags = () => []) {
   const renders = p.scene_renders || {};

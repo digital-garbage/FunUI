@@ -3,6 +3,8 @@
 import { composer as c } from "../../composer/composer.js";
 import { loadState } from "../../shell/load_state.js";
 
+const rated = (r) => Boolean(r) && !String(r).startsWith("-");          // "Just forget it" is no rating
+
 /** Every clip of a project that carries a rating: the run ids its renders and earlier takes came from (what the learned rows
  *  are filed under) and how many scenes and takes hold a rating label. */
 export function ratedIn(project) {
@@ -11,10 +13,10 @@ export function ratedIn(project) {
   for (const r of Object.values((project && project.scene_renders) || {})) if (r && r.promptId) ids.add(r.promptId);
   for (const takes of Object.values((project && project.scene_variants) || {})) for (const t of takes || []) {
     if (t && t.promptId) ids.add(t.promptId);
-    if (t && t.rating) labelled++;
+    if (t && rated(t.rating)) labelled++;
   }
-  for (const s of (project && project.scenes) || []) if (s.rating) labelled++;
-  for (const r of (project && project.past_ratings) || []) { if (r && r.promptId) ids.add(r.promptId); if (r && r.rating) labelled++; }       // ratings of renders whose files are gone
+  for (const s of (project && project.scenes) || []) if (rated(s.rating)) labelled++;
+  for (const r of (project && project.past_ratings) || []) { if (r && r.promptId) ids.add(r.promptId); if (r && rated(r.rating)) labelled++; }       // ratings of renders whose files are gone
   return { ids: [...ids], labelled };
 }
 

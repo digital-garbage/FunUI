@@ -15,6 +15,8 @@ test("a clip's picture: a generated clip comes from the server's trimmed segment
   assert.equal(u.pathname, "/fun/api/m/render/projects/p%201/preview-segment/a");
   assert.deepEqual(Object.fromEntries(u.searchParams), { filename: "a.mp4", subfolder: "", type: "output", render_in: "1", src_in: "0.5", dur: "3", rev: "1" });
   assert.deepEqual(sourceOf({ id: "v", source: { type: "video", media_ref: "m 1" }, source_in: 2 }, open, 3), { url: "/fun/api/media/m%201/file", from: 2 });
+  const back = new URL(sourceOf({ id: "v", source: { type: "video", media_ref: "m1" }, source_in: 2, effects: { reverse: true } }, open, 3).url, "http://x");
+  assert.deepEqual(Object.fromEntries(back.searchParams), { bin: "m1", src_in: "2", dur: "3", rev: "1" });
   assert.equal(sourceOf({ id: "b" }, open, 3), null);
   assert.equal(sourceOf({ id: "v", source: { type: "video" } }, open, 3), null);
 });

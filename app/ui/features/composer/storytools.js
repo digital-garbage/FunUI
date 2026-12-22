@@ -23,14 +23,16 @@ export function variablesPanel(app, own) {
     if (v.focus) queueMicrotask(() => { if (t.isConnected) { t.focus({ preventScroll: true }); t.setSelectionRange(v.s, v.e); t.scrollTop = v.top; } });   // after the panel is on the page
   });
   const rows = () => (p.project && p.project.variables) || [];
-  const write = (list) => p.setField("variables", list.map((v) => ({ name: String(v.name || "").replace(/^\$+/, "").trim(), value: String(v.value || "") })).filter((v) => v.name || v.value));
+  const write = (list) => { const next = list.map((v) => ({ name: String(v.name || "").replace(/^\$+/, "").trim(), value: String(v.value || "") })).filter((v) => v.name || v.value);
+    if (JSON.stringify(next) !== JSON.stringify(rows())) p.setField("variables", next); };
+  const freeName = () => { const used = new Set(rows().map((v) => v.name)); let n = 1; while (used.has(n > 1 ? `name${n}` : "name")) n += 1; return n > 1 ? `name${n}` : "name"; };          // two of one name: only the last would count
   const draw = () => { shown = JSON.stringify([p.project && p.project.id, rows()]); page.set([
     ...rows().map((v, i) => c.toolbar.default({
       items: [c.input.sm({ label: "Name", value: v.name, placeholder: "name", onCommit: (x) => { const l = clone(rows()); l[i].name = x; write(l); } }),
         c.textarea.md({ fold: true, label: "Value", value: v.value, placeholder: "text", onCommit: (x) => { const l = clone(rows()); l[i].value = x; write(l); } })],
       trailing: [c.button.sm({ icon: "close", label: "Remove", tone: "ghost", title: "Remove", onClick: () => { write(rows().filter((_, k) => k !== i)); draw(); } })] })),
     c.field.default({ label: "Variables", hint: "Write $name in a prompt; it becomes the variable's text when you generate.",
-      control: c.button.sm({ label: "+ Add variable", tone: "ghost", disabled: !p.project, onClick: () => { write([...rows(), { name: "name", value: "" }]); draw(); } }) }),
+      control: c.button.sm({ label: "+ Add variable", tone: "ghost", disabled: !p.project, onClick: () => { write([...rows(), { name: freeName(), value: "" }]); draw(); } }) }),
   ]); restore(); };
   draw();
   own(app.on(() => { const typing = app.dom.typingIn(page.node); if (!typing && shown !== JSON.stringify([p.project && p.project.id, rows()])) draw(); }));

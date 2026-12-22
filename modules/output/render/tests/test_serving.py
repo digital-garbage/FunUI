@@ -370,3 +370,9 @@ def test_a_picture_that_cannot_be_turned_into_a_clip_leaves_nothing_behind_and_n
             files.still_clip(str(pic), 1.0)
     assert len(calls) == 2 and max(calls) <= 130, "each try runs again, with a time limit"
     assert not [f for f in tmp_path.iterdir() if f.name.startswith("funui_still_")]
+
+
+def test_a_bin_video_is_named_by_its_id_and_window():
+    from modules.output.render import serving
+    assert serving.bin_clip({"bin": "abc", "dur": "2", "src_in": "1.5"}) == {"bin_media_ref": "abc", "filename": "abc", "subfolder": "", "type": "bin", "in": 1.5, "dur": 2.0}
+    assert serving.bin_clip({"bin": "abc"}) is None and serving.bin_clip({"dur": "2"}) is None

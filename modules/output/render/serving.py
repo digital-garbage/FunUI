@@ -250,6 +250,15 @@ def query_render(q) -> dict | None:
                       "type": q.get("type") or "output"}}
 
 
+def bin_clip(q) -> dict | None:
+    """A video of the media bin, named by its id, with its window in the query (the monitor asks for one that plays backwards)."""
+    window = query_window(q)
+    if not q.get("bin") or not (window["dur"] or 0) > 0:
+        return None
+    return {"bin_media_ref": q["bin"], "filename": q["bin"], "subfolder": "", "type": "bin",
+            "in": max(0.0, window["src_in"] or 0.0), "dur": window["dur"]}
+
+
 def ghost_clip(q) -> dict | None:
     """A removed scene whose clip still previews has no scene: the whole window is in the query."""
     if not q.get("filename") or q.get("dur") is None:
@@ -408,7 +417,7 @@ async def segment(request, project) -> "web.StreamResponse":
     q = request.query
     scene_id = request.match_info["scene_id"]
     try:
-        clip = scene_clip(project, scene_id, query_render(q), query_window(q))
+        clip = bin_clip(q) or scene_clip(project, scene_id, query_render(q), query_window(q))
     except KeyError as exc:
         clip = ghost_clip(q)
         if clip is None:
