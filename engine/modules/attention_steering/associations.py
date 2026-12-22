@@ -41,7 +41,8 @@ SETTLED = .4                     # a wish this clear is a favourite: its kind is
 WORD = .5                        # what a rating of a phrase counts for others with the same word, whatever their kind
 SORTS, SURE = .44, .045          # how deep in the reader phrases are told apart by kind, and how much closer another kind must be
 MIXES = 2.                       # what is known of two ideas together adds to or takes from a link, on the same scale
-SWAPS = 2                        # ideas of a liked recipe that are swapped for others in the next clip, one more after each dislike
+FRESH = 1 / 3                    # how often a clip starts from no liked one at all, whatever the ratings say
+STAYS = .75                      # how likely each idea of the liked clip it started from is to stay
 FOLLOWS = 2.                     # what a known order adds to or takes from the link of an action, on the scale of the links
 MESS = -.3                       # below this an order is taken for a bad one
 ORDERED = 8                      # actions of a clip whose order is kept for its rating
@@ -279,31 +280,37 @@ def wishes(unit, names, keys, votes, words):
     return (total + shared[:, 0]) / (DOUBT + weight + shared[:, 1])
 
 
-def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), kept=(), order=None, before=(), mixes=None, base=(), misses=0):
+def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), kept=(), order=None, before=(), mixes=None, recipes=(), wanted=(), started=None):
     """-> [(number of a drawn phrase in the memory, its link, whether it is the probe)]. The same seed, prompt and ratings give the same ideas.
     own: the numbers of the user's phrases. Only these are drawn; the built-in ones are what links are measured with.
     rated: how many clips of this prompt have a rating. must: the numbers of phrases ratings called missing: they are added whatever the draw says.
     kept: the numbers of phrases an earlier prompt of the clip had; none of their kinds is drawn again.
     order: {(a, b): how well b goes after a}, by phrase numbers as in keys. before: the actions of the prompt itself, which come first.
-    mixes: {(a, b): how two ideas do together}, the smaller number first. base: the numbers of the ideas of the last liked clip of this prompt: all but a
-    few stay, and only those few are drawn anew. misses: how many clips since then were disliked."""
+    mixes: {(a, b): how two ideas do together}, the smaller number first. recipes: [(numbers of the ideas of a liked clip, likes, dislikes)].
+    One of them may be the start, by chance and by how it did: most of it stays and the rest is drawn from everything. Often none is.
+    wanted: the kinds ratings ask to change: none of them stays, and a new one is always drawn. started: a list that gets the ideas that stayed."""
     rng = random.Random(seed)
     out = [(i, STRONG, False) for i in must] + [(i, float(links[held.kinds[i]][held.members[held.kinds[i]].index(i)]), False) for i in kept if i not in must]
     closed = {held.kinds[i] for i in kept}
     names = {held.keys[i] for i, *_ in out}
-    base = [i for i in dict.fromkeys(base) if i in own and held.keys[i] not in names and held.kinds[i] not in closed and not _against(prompt, held.names[i], held.kinds[i])]
-    swapped = []
-    if base:
-        for _ in range(min(len(base), SWAPS + misses)):
-            swapped.append(base.pop(rng.randrange(len(base))))
-        out += [(i, float(links[held.kinds[i]][held.members[held.kinds[i]].index(i)]), False) for i in base]
-    counts = dict(SLOTS) if not swapped else {k: sum(held.kinds[i] == k for i in swapped) for k in phrases.KINDS}
+    stay, dropped = [], set()
+    if recipes and rng.random() >= FRESH:
+        luck = [rng.betavariate(1 + good, 1 + bad) for _, good, bad in recipes]
+        if max(luck) > rng.random():                                          # a new mixture competes with the best of them
+            recipe = [i for i in dict.fromkeys(recipes[luck.index(max(luck))][0]) if i in own and held.keys[i] not in names
+                      and held.kinds[i] not in closed and not _against(prompt, held.names[i], held.kinds[i])]
+            stay = [i for i in recipe if held.kinds[i] not in wanted and rng.random() < STAYS]
+            dropped = set(recipe) - set(stay)
+            out += [(i, float(links[held.kinds[i]][held.members[held.kinds[i]].index(i)]), False) for i in stay]
+            if started is not None:
+                started += stay
+    counts = {k: max(0, n - sum(held.kinds[i] == k for i in stay)) for k, n in SLOTS}
     slots = [(kind, turn) for kind, count in counts.items() for turn in range(count) if kind not in closed]
-    free = {kind: [i in own and i not in must and i not in swapped and not _against(prompt, held.names[i], kind) for i in held.members[kind]] for kind in phrases.KINDS}
+    free = {kind: [i in own and i not in must and i not in dropped and not _against(prompt, held.names[i], kind) for i in held.members[kind]] for kind in phrases.KINDS}
     slots = [s for s in slots if any(free[s[0]])]
     if not slots:
         return out
-    probed = rng.choice(slots)
+    probed = rng.choice([s for s in slots if s[0] in wanted] or slots)
     early = 0. if must else SETTLES / (SETTLES + rated)                       # what the prompt lacks comes before new things to try
     words = word_votes(held.names, held.keys, votes)
     for kind in (k for k in phrases.KINDS if k not in closed):
@@ -328,7 +335,7 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), ke
             there = [j for j in range(len(m)) if not out_of_reach[j] and keys[j] not in had and not _said(told, held.names[m[j]])]
             if kind == "action" and order:                                    # two that went badly in both orders are not added together
                 there = [j for j in there if not any(max(order.get((k, keys[j]), 0.), order.get((keys[j], k), 0.)) < MESS for k in had)]
-            if not there or swapped and further > 0:
+            if not there:
                 break
             settled = float(wish[there].max()) >= SETTLED * REACH
             probe = slot == probed or further < 1 and rng.random() < CURIOUS * early and not settled
@@ -344,7 +351,7 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), ke
             if further > 0:
                 if rng.random() >= often * MORE ** further:
                     break
-            elif slot != probed and not swapped and rng.random() >= min(MOSTLY, max(RARELY, often)):
+            elif slot != probed and not (kind in wanted and turn == 1) and rng.random() >= min(MOSTLY, max(RARELY, often)):
                 continue
             share = torch.softmax(score[there].double() / TEMPERATURE, 0)
             first = int(share.argmax())
@@ -428,6 +435,8 @@ def add(run):
 
     def rows_for(text):
         """The rows of the ideas for one prompt, None when there are none. A streamed clip asks again for each new prompt."""
+        started = []
+
         def work(encoder, tokenizer):
             if not supported(encoder):
                 return None
@@ -442,7 +451,8 @@ def add(run):
             before = [phrases.key(p) for k, p in own_ideas.cut(text) if k == "action"]
             at = {held.keys[i]: i for i in mine} if text == prompt else {}
             chosen = draw(held.links(encoder, tokenizer, text), held, text, votes, seed, mine | set(kept), resting, rated, sorted(must), sorted(kept), order, before,
-                          mixes, [at[k] for k in plan.get("base") or () if k in at], int(plan.get("misses") or 0))
+                          mixes, [([at[k] for k in keys if k in at], float(good), float(bad)) for keys, good, bad in plan.get("recipes") or ()] if at else (),
+                          set(plan.get("wanted") or ()) if at else (), started)
             chosen, acts = arrange(chosen, held, order)
             rows = {i: held.rows[i] for i, *_ in chosen}
             if len(acts) > 1:
@@ -474,9 +484,10 @@ def add(run):
         run.note(f"Ideas added, {clips} rated clips with ideas so far: " + ", ".join(
             f"{what[held.kinds[i]]} ({'was missing' if i in must else _strength(link) + ' link'}{', probe' if probe else ''})" for i, link, probe in chosen)
                  + (f"; {len(acts)} actions as a sequence" + (", in an order you used or liked" if sum(order.get(x, 0.) for x in own_ideas.pairs(acts)) > 0 else "") if len(acts) > 1 else ""))
-        stayed = len({held.keys[i] for i, *_ in chosen} & set(plan.get("base") or ())) if text == prompt else 0
-        if stayed:
-            run.note(f"Ideas: started from your last liked clip of this prompt, {stayed} stayed and {len(chosen) - stayed} are new")
+        if started:
+            run.note(f"Ideas: {len(started)} come from a clip you liked, {len(chosen) - len(started)} are drawn anew")
+        if text == prompt and plan.get("wanted"):
+            run.note("Ideas: looking for another " + " and ".join(what[k] for k in plan["wanted"] if k in what) + ", as your ratings ask")
         # The words are the user's own, so they stand on a line of their own: the one above can be shared without them.
         run.note("Idea words from your prompts: " + "; ".join(held.names[i] for i, *_ in chosen))
         if "idea_rows" not in values:                                           # where the rating looks for what caused it

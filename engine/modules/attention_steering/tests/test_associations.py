@@ -435,19 +435,28 @@ def test_orders_are_learned_from_ratings():
     assert scores([clip([a, 99], 1.)]) == {}                                     # not an action it knows
 
 
-def test_a_liked_recipe_stays_and_a_few_ideas_are_swapped(reader):
+def test_liked_recipes_are_a_start_by_chance_and_never_the_only_one(reader):
     held = associations.memory(*reader)
     links = {k: torch.zeros(len(m)) for k, m in held.members.items()}
-    base = [m[j] for m in held.members.values() for j in (2, 9)]
-    def drawn(misses=0, **more):
-        return [[i for i, *_ in associations.draw(links, held, "", {}, s, set(ALL), base=base, misses=misses, **more)] for s in range(25)]
-    for got in drawn():
-        assert len(set(got) & set(base)) == len(base) - associations.SWAPS and len(got) <= len(base)
-        assert not Counter(held.kinds[i] for i in set(got) - set(base)) - Counter(held.kinds[i] for i in set(base) - set(got))
-    assert any(set(got) - set(base) for got in drawn())
-    assert all(len(set(got) & set(base)) == len(base) - associations.SWAPS - 2 for got in drawn(misses=2))
-    child = associations.draw(links, held, "", {}, 1, {base[0]}, base=base)
-    assert {i for i, *_ in child} <= {base[0]}                                  # never more than this prompt may get
+    one, two = ([m[j] for m in held.members.values() for j in at] for at in ((2, 9), (4, 11)))
+    def drawn(recipes, own=ALL, **more):
+        out = []
+        for s in range(80):
+            started = []
+            got = [i for i, *_ in associations.draw(links, held, "", {}, s, set(own), recipes=recipes, started=started, **more)]
+            assert set(started) <= set(got) and len(got) == len(set(got)) <= idea_votes.ROOM
+            out.append((started, got))
+        return out
+    got = [s for s, _ in drawn([(one, 1., 0.), (two, 1., 0.)])]
+    from_one, from_two = sum(bool(set(s) & set(one)) for s in got), sum(bool(set(s) & set(two)) for s in got)
+    assert from_one > 10 and from_two > 10 and from_one + from_two < 60           # both are used, and often neither
+    assert sum(len(s) == len(one) for s in got) < 8 and len({tuple(s) for s in got}) > 25    # hardly ever the whole recipe or the same part of it
+    good, bad = (sum(bool(s) for s, _ in drawn([(one, *record)])) for record in ((8., 0.), (1., 8.)))
+    assert good > 40 > 20 > bad                                                    # by how it did
+    for started, got in drawn([(one, 8., 0.)], wanted={"camera"}):
+        kinds = [held.kinds[i] for i in got]
+        assert "camera" not in [held.kinds[i] for i in started] and "camera" in kinds
+    assert {i for _, got in drawn([(one, 8., 0.)], own={one[0]}) for i in got} <= {one[0]}    # never more than this prompt may get
 
 
 def test_two_ideas_that_ruin_each_other_are_not_mixed(reader):
@@ -464,9 +473,24 @@ def test_two_ideas_that_ruin_each_other_are_not_mixed(reader):
 def test_recipes_and_mixes_come_from_ratings():
     keys = {n: phrases.key(n) for n in ("a suitcase", "a train", "an umbrella", "deep snow")}
     good, bad, blurry = row(["a suitcase", "a train"], 1.), row(["a suitcase", "an umbrella"], -1.), row(["a suitcase", "deep snow"], -1., quality="blurry")
-    assert idea_votes.recipe([]) is None and idea_votes.recipe([bad]) is None
-    assert idea_votes.recipe([good, bad, blurry, bad]) == ([keys["a suitcase"], keys["a train"]], 2)
-    assert idea_votes.recipe([good] + [bad] * idea_votes.TRIES) is None         # taste moved on
+    assert idea_votes.recipes([]) == [] and idea_votes.recipes([bad]) == []
+    (had, likes, dislikes), = idea_votes.recipes([good, bad, blurry])
+    assert had == sorted((keys["a suitcase"], keys["a train"])) and likes == .9 and dislikes == 1.     # blurry says nothing about ideas
+    other = row(["an umbrella", "deep snow"], 1.)
+    assert len(idea_votes.recipes([good, other, good])) == 2                    # several recipes, none twice
+    assert idea_votes.recipes([good, row(["a suitcase"], -1., variability="repetitive")]) == []
+
+
+def test_a_complaint_asks_for_another_idea_of_its_kind_until_it_is_gone():
+    still, moved, busy, fine = (row(["a train"], r, **f) for r, f in ((-1., {"motion": "little"}), (-1., {"composition": "camera"}), (-1., {"motion": "excessive"}), (1., {})))
+    blurry, missing = row(["a train"], -1., quality="blurry"), row(["a train"], -1., adherence="missing")
+    assert idea_votes.wanted([still]) == ["action"] and idea_votes.wanted([still, moved]) == ["camera"] and idea_votes.wanted([busy]) == []
+    assert idea_votes.wanted([still, missing]) == ["action"] and idea_votes.wanted([still, blurry]) == [] == idea_votes.wanted([still, fine])
+    assert idea_votes.wanted([still, row(["a train"], -1.)]) == ["action"]
+
+
+def test_mixes_come_from_ratings():
+    keys = {n: phrases.key(n) for n in ("a suitcase", "a train", "an umbrella", "deep snow")}
     rows = [row(["a suitcase", "a train"], -1.), row(["a suitcase", "a train"], -1.), row(["a suitcase", "deep snow"], 1.), row(["a train", "deep snow"], 1.),
             row(["a suitcase", "deep snow"], 1.), row(["a train", "deep snow"], 1.)]
     got = {frozenset(x[:2]): x[2] for x in idea_votes.mixes(rows, rows)}
@@ -475,10 +499,12 @@ def test_recipes_and_mixes_come_from_ratings():
 
 
 def test_the_log_says_when_a_liked_clip_was_the_start(reader):
-    first = run_for(reader, "a boat")
-    base = associations.add(first)
-    run = run_for(reader, "a boat", learned={"ideas": {"base": base, "misses": 0}})
-    got = associations.add(run)
-    stayed = len(set(got) & set(base))
-    assert stayed >= len(base) - associations.SWAPS and any(f"{stayed} stayed and {len(got) - stayed} are new" in n for n in run.notes)
+    base = associations.add(run_for(reader, "a boat"))
+    said = []
+    for seed in range(12):
+        run = run_for(reader, "a boat", learned={"ideas": {"recipes": [[base, 5., 0.]], "wanted": ["camera"], "clips": seed}})
+        associations.add(run)
+        said.append(any("come from a clip you liked" in n for n in run.notes))
+        assert any("looking for another camera move" in n for n in run.notes)
+    assert True in said and False in said
     associations.memory(*reader)._forget()

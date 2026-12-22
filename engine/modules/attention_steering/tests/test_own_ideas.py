@@ -173,3 +173,9 @@ def test_the_order_of_actions_is_kept_and_cleared(store):
     json.dumps(order)
     taste.clear_kind("key", "attention_steering")
     assert own_ideas.order(store) == {} == {k: v for k, v in own_ideas.order(store).items()} and own_ideas.read(store) == []
+
+
+def test_a_refusal_of_the_enhancer_is_not_learned():
+    for text in ("I'm sorry, but I can't help with that request.", "I cannot create a video of a red boat.", "As an AI, I only describe calm harbours."):
+        assert own_ideas.cut(text) == []
+    assert own_ideas.cut("A sorry looking dog walks along a harbour. She can't stop smiling.")

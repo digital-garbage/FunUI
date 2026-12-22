@@ -58,6 +58,10 @@ BARE = {"mood", "tone", "atmosphere", "style"}                            # an i
 YOUNG = re.compile(r"\b(?:child(?:ren|hood)?|kids?|boys?|girls?|bab(?:y|ies)|toddlers?|infants?|teen\w*|minors?|school(?:boy|girl)s?|(?:grand)?(?:son|daughter)s?|(?:[1-9]|1[0-7])[- ]years?[- ]old|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen)[- ]years?[- ]old|(?:about|of) (?:\w+ )?(?:five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen) years)\b", re.I)
 
 
+REFUSED = re.compile(r"^\W*(?:(?:i['’]?m|i am)?\s*(?:very |so )?sorry\b.{0,120}?\b(?:can(?:no|['’])?t|unable|won['’]?t|not able)\b|(?:i|we) (?:can(?:no|['’])?t|won['’]?t"
+                     r"|(?:am|are) (?:unable|not able)) (?:to )?(?:help|assist|comply|fulfil|provide|create|generate|write|do that)|as an ai\b)", re.I | re.S)
+
+
 def about_children(text):
     """Pieces that name children are not kept, and a prompt about children gets no pieces of other prompts."""
     return bool(YOUNG.search(text))
@@ -179,6 +183,8 @@ def _things(text, starts):
 
 def cut(prompt):
     """-> [(kind, phrase)] of one prompt, without doubles."""
+    if REFUSED.search(prompt or ""):                                           # the enhancer said no; that is not a prompt to learn from
+        return []
     text = QUOTED.sub(". ", prompt or "")
     text = re.sub(r"\[[^\]|]*\|[^\]]*\]", ". ", text)                              # [a|b] swaps, not one idea
     names, known = _names(SUBJECT.sub("Subject", text))

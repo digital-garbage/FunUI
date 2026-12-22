@@ -12,7 +12,8 @@ FIRST = .25                      # how likely an idea nothing is known about is 
 CHANCE = .1                      # how likely a clip is disliked for something no idea did
 BLAME = 1.5                      # what one complaint counts in all
 ROUNDS = 8
-TRIES = 4                        # dislikes in a row after which a liked recipe no longer is the starting point
+RECIPES = 16                     # liked mixtures sent with a run
+FADES = .9                       # what a rating of a recipe still counts after each later clip
 MIXED = 3000                     # pairs sent with a run, the clearest ones
 HINT = .5                        # what the order of actions in prompts counts beside ratings
 ROOM = 16                        # ideas one prompt may get, and kept beside a clip
@@ -158,22 +159,38 @@ def orders(rows, local, actions, written):
     return out
 
 
-def recipe(local):
-    """The ideas of the latest liked clip of this prompt and how many clips since then were disliked: (numbers, misses), or None. A liked mixture is
-    the starting point for the next one, so that a change for better or worse points at what was changed."""
-    misses = 0
-    for row in reversed(local):
-        ideas = ideas_of(row)
-        if ideas is None or not row["reward"]:
+def recipes(local):
+    """[[the ideas of a liked clip of a prompt like this one, how often clips with much of them were liked, how often disliked]], the newest first.
+    Late ratings count more. Many recipes can be good for one prompt, so none of them is the one to keep.
+    Empty when the latest rating calls the clips repetitive."""
+    latest = next((row for row in reversed(local) if row["reward"]), None)
+    if latest and (latest.get("faults") or {}).get("variability") == "repetitive":
+        return []
+    clips = [({key for key, _ in ideas}, row["reward"] > 0) for row in reversed(local) if row["reward"] and (ideas := ideas_of(row))
+             and (row["reward"] > 0 or not set(row.get("faults") or {"all"}) <= {"quality", "variability"})]
+    out, known = [], []
+    for had, liked in clips:
+        if not liked or had in known or len(out) == RECIPES:
             continue
-        if row["reward"] > 0:
-            return [key for key, _ in ideas], misses
-        if set(row.get("faults") or {}) <= {"quality", "variability"} and row.get("faults"):
-            continue                                                         # not about what was in the clip
-        misses += 1
-        if misses >= TRIES:
-            return None
-    return None
+        known.append(had)
+        count = [0., 0.]
+        for age, (other, good) in enumerate(clips):
+            if 2 * len(had & other) >= len(had):
+                count[not good] += FADES ** age
+        out.append([sorted(had), *(round(n, 3) for n in count)])
+    return out
+
+
+def wanted(local):
+    """The kinds of ideas the ratings of this prompt keep asking to change, until a clip comes without that complaint."""
+    out = set()
+    for row in local:
+        if row["reward"]:
+            complained = {kind for kind in ("action", "camera", "scene") if (row.get("faults") or {}) and vote(row, kind) < 0
+                          and not (kind == "action" and row["faults"].get("motion") == "excessive")}      # less of it is wanted, not another one
+            if "adherence" not in (row.get("faults") or {}):
+                out = complained if row.get("faults") or row["reward"] > 0 else out
+    return sorted(out)
 
 
 def mixes(rows, local):
