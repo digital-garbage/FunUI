@@ -2,7 +2,7 @@
 import hashlib
 
 from client.taste import FOCUS_ROWS
-from . import ID, MAX_RANGE, START, TRIALS, explorer, continuous, preferences, policy, PHASES
+from . import ID, MAX_RANGE, START, TRIALS, explorer, continuous, idea_votes, preferences, policy, PHASES
 
 KEEP = FOCUS_ROWS
 
@@ -149,6 +149,7 @@ def prepare(run):
     from .adherence import corrections
     correction = corrections(local)
     counts = len(rows), len(local)
+    ideas = idea_votes.collect(rows, local)
 
     def other_feedback(row):
         return set(row.get("faults") or {}) != {"adherence"}
@@ -172,7 +173,7 @@ def prepare(run):
     if correction:
         plan["correction"] = correction
     for name, value in (("gains", gains), ("phases", phases if phases != PHASES[0] else None),
-                        ("recipes", approved), ("directions", directions)):
+                        ("recipes", approved), ("directions", directions), ("ideas", ideas)):
         if value:
             plan[name] = value
     return plan, {}

@@ -1,4 +1,5 @@
-"""Adjust prompt and previous-frame attention together in H3 blocks 10 through 45 throughout sampling."""
+"""Lead H3 toward what was liked: ideas a prompt already lights up in its text reader join the prompt (associations.py), and prompt and
+previous-frame attention are adjusted together in blocks 10 through 45 throughout sampling."""
 
 CONTRACT = 2
 ID = "attention_steering"
@@ -24,11 +25,12 @@ def logit_limit(prompt, temporal):
 
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Attention steering",
-                "hint": "Changes the direction a video takes to match your preferences, learned from the videos you rated. Uses up to 2,000 ratings of the model file or Taste key and gives more weight to similar scenes. "
+                "hint": "Adds a few things, actions and camera moves that belong with your prompt, and learns from your ratings which kinds to bring back and which to leave out. "
+                        "Your prompt stays as it is, and the log names what was added. Uses up to 2,000 ratings of the model file or Taste key and gives more weight to similar scenes. "
                         "Variability feedback adjusts how widely it explores. Experimental."},
     "force": {"type": "bool", "default": False, "label": "Forced strength",
               "hint": "A test of how far steering can go. Uses the two strengths below instead of what your ratings taught, "
-                      "and learns nothing from the clip.", "when": {"enabled": True}},
+                      "adds no ideas, and learns nothing from the clip.", "when": {"enabled": True}},
     "force_prompt": {"type": "float", "default": 0., "min": -8., "max": 8., "step": .02, "ui": "slider", "label": "Pull to the prompt",
                      "hint": "Above 0 follows the prompt more, below 0 less. Learned steering stays between -0.24 and 0.24.",
                      "when": {"enabled": True, "force": True}},

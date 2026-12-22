@@ -1087,19 +1087,26 @@ def _run(manifest, ctx) -> dict:
             held["got"] = (neg.embeds, neg.token_tags)
         return held["got"]
 
+    prompt_rows = cond.embeds.shape[1] if getattr(cond, "embeds", None) is not None else 0      # a module may add rows after the prompt's own
+
     def prompt_offsets():
         from .placing import place
         if not hasattr(model, "tokenizer") or not spoken:
             return None
-        return place(model.tokenizer, spoken, cond.embeds.shape[1], verify=True)
+        return place(model.tokenizer, spoken, prompt_rows, verify=True)
 
-    sample_values = {"sampling_manifest": manifest, "camera_key": prepared.get("camera_key", 0), "prompt_offsets": prompt_offsets,
+    def reader(work):
+        """work(text encoder, tokenizer) with the text encoder on the card."""
+        with ctx.memory.use(names["h3.text"], working_bytes=TEXT_WORKING), torch.no_grad():
+            return work(model.text_encoder, model.tokenizer)
+
+    sample_values = {"sampling_manifest": manifest, "camera_key": prepared.get("camera_key", 0), "prompt_offsets": prompt_offsets, "reader": reader if hasattr(model, "tokenizer") else None,
                      "spoken": spoken, "streaming": None, "stages": None, "noise_edit": None, "seed_search": None, "stepper_wrap": None, "sampling": own_flow, "negative": negative, "options": prepared.get("options"), "placed": prepared.get("placed"),
                      "text_tags": getattr(cond, "token_tags", None), "prompt": getattr(cond, "embeds", None)}       # Two stages may hand its plan here; the prompt is read-only
     _say(ctx, "setting up the run's modules (attention, adapters, schedule)")
     ctx.join("sample", model=model, values=sample_values)
     if "steered_prompt" in sample_values:
-        cond = cond._replace(embeds=sample_values["steered_prompt"])
+        cond = cond._replace(embeds=sample_values["steered_prompt"], token_tags=sample_values.get("steered_tags", cond.token_tags))
     # Do not regenerate a grid owned or bent by an adapter or a schedule hook.
     if not hooks.has("schedule"):
         sample_values["base_schedule"] = settings["schedule"]

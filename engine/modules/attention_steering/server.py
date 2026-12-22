@@ -5,7 +5,7 @@ import torch
 
 from . import PHASES, MAX_RANGE, START, logit_limit, trajectory, blend
 from .observe import compare
-from . import context, correction, forced
+from . import associations, context, correction, forced
 
 
 def steer(q, k, layout, prompt, temporal, stats=None, limit=None):
@@ -110,6 +110,11 @@ def sample(run):
     raised_rows = []
     observed_correction = {}
     edits = context.condition(run, learned.get("directions", {}))
+    ideas = []
+    try:
+        ideas = associations.add(run)
+    except Exception as exc:                         # noqa: BLE001 -- the clip is worth more than its ideas
+        run.note(f"Ideas: none added, it stopped with an error ({type(exc).__name__}: {str(exc)[:200]})")
     joint = None
     recalled = False
     observed_gains = [-1.] * 36
@@ -164,7 +169,7 @@ def sample(run):
                     if observe:
                         samples[state.step] = compare(original, k, v, layout, p, t, adjust)
                     spans = {kind: (a, b) for a, b, kind in layout.segments}
-                    tags = values.get("text_tags")
+                    tags = values.get("steered_tags", values.get("text_tags"))
                     if tags is not None and spans["text"][1]-spans["text"][0] == tags.numel():
                         text = spans["text"]
                     if correct:
@@ -202,7 +207,7 @@ def sample(run):
         raised = sum(int(torch.stack([c for c in raised_rows if c.device == device]).sum())
                      for device in {c.device for c in raised_rows})
         suppressed = int(observed_correction.pop("suppressed", 0))
-        if not stats["rows"] and not (raised or suppressed):
+        if not stats["rows"] and not (raised or suppressed or ideas):
             why = ("no indexed sampling attention calls" if not seen else
                    f"no blocks in 10–45 (saw {min(seen)}–{max(seen)})")
             if stats["skips"]:
@@ -224,8 +229,8 @@ def sample(run):
                 if c:
                     observed_gains[block] = gains[block]
                     applied_phases.add(phase)
-        active = changed or raised or suppressed
-        status = "applied" if changed else "applied, only to the marked words or region" if active else "skipped"
+        active = changed or raised or suppressed or ideas
+        status = "applied" if changed else "applied, only to the marked words or region" if raised or suppressed else "applied, only the added ideas" if ideas else "skipped"
         observed = sum(x is not None for x in samples.values())
         if changed and observed == 3:
             paths = torch.cat([samples[i].cpu() for i in sorted(samples)], dim=1)
