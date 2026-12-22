@@ -14,20 +14,53 @@ const openKind = async (label) => {
   await new Promise((r) => setTimeout(r, 5));
 };
 
-test("Revert goes back to the pipeline of the project now open, not the one open when the page was", async () => {
-  let live = "A", heard, restored;
-  const ps = { slots: () => [{ id: "model", node: "L", inputs: { file: live } }], snapshot: () => ({ slots: [{ id: "model", node: "L", inputs: { file: live } }] }),
-    ensureLoaded: async () => {}, subscribe: (fn) => { heard = fn; return () => {}; }, restore: async (snap) => { restored = snap.slots[0].inputs.file; return { refused: [] }; },
-    loading: () => false, loadError: () => null, saveNotes: () => [], incomplete: () => [], refused: () => [], queueable: () => true, removedIds: () => [], offered: () => [] };
-  const page = models({ dom: createDom(), pipeline: ps, api: { describeNodes: async () => ({ nodes: { L: { widgets: [] } } }) } })();
+test("Refresh and Undo sit above every page: Refresh only with a backend, Undo names the change it takes back", async () => {
+  let tools = [], heard, steps = [], phase = "none", undone = 0, asked = 0;
+  const slots = [{ id: "sampling", node: "S", inputs: { steps: 12 } }];
+  const ps = { slots: () => slots, snapshot: () => ({ slots }), ensureLoaded: async () => {}, subscribe: () => () => {}, modulesById: () => ({ sharp: { title: "Sharpness", settings: { amount: { label: "Amount" } } } }),
+    loading: () => false, loadError: () => null, saveNotes: () => [], incomplete: () => [], refused: () => [], queueable: () => true, removedIds: () => [] };
+  let step;
+  const pipelineHistory = { last: () => steps[steps.length - 1] || null, on: (fn) => { step = fn; return () => {}; }, together: (make) => make(), undo: async () => { undone += 1; steps.pop(); step(); return ""; } };
+  const app = { dom: createDom(), pipeline: ps, pipelineHistory, on: (fn) => { heard = fn; return () => {}; }, api: { backend: async () => ({ phase }), describeNodes: async () => { asked += 1; return { nodes: { S: { title: "Sampling", widgets: [{ name: "steps", type: "INT", label: "Steps" }] } } }; } } };
+  const page = models(app)({ setTools: (list) => { tools = list; } });
   document.body.append(page.node);
-  await new Promise((r) => setTimeout(r, 0));
-  live = "B";
-  heard(ps.slots(), "load");
-  await new Promise((r) => setTimeout(r, 0));
-  [...document.body.querySelectorAll("button")].find((b) => b.textContent.includes("Revert")).click();
-  await new Promise((r) => setTimeout(r, 0));
-  assert.equal(restored, "B");
+  await new Promise((r) => setTimeout(r, 5));
+  const [refresh, undo] = tools.map((t) => t.node);
+  assert.deepEqual([refresh.disabled, refresh.title, undo.disabled], [true, "No backend connected", true]);
+  phase = "connected"; heard("backend");
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(refresh.disabled, false);
+  const before = asked; refresh.click();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(asked, before + 1);
+  steps = [{ changes: [{ module: "sharp", name: "enabled", was: false, now: true }] }, { changes: [{ module: "sharp", name: "amount", was: 0.2, now: 0.5 }] }, { changes: [{ slot: "sampling", name: "steps", was: 8, now: 12 }] }];
+  step();
+  assert.equal(undo.title, "Undo: Steps, 8 to 12");
+  undo.click(); await new Promise((r) => setTimeout(r, 5));
+  assert.equal(undo.title, "Undo: Sharpness: Amount, 0.2 to 0.5");
+  undo.click(); await new Promise((r) => setTimeout(r, 5));
+  assert.equal(undo.title, "Undo: Sharpness, Off to On");
+  undo.click(); await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual([undone, undo.disabled], [3, true]);
+  assert.doesNotMatch(page.node.textContent, /Revert|Refresh/);
+});
+
+test("fields of one group open and close together, closed says what is in it, and a module with no fields shows no Options", async () => {
+  const slot = { id: "module.lora", node: "FunUI lora", module: "lora", inputs: { file_1: "style.safetensors", strength_1: 0.5 } }, bare = { id: "module.comp", node: "FunUI comp", module: "comp", inputs: { enabled: true } };
+  const widgets = [1, 2].flatMap((n) => [{ name: `file_${n}`, label: "File", type: "COMBO", choices: ["None", "style.safetensors"], default: "None", file: true, group: `LoRA ${n}` }, { name: `strength_${n}`, label: "Strength", type: "FLOAT", default: 1, group: `LoRA ${n}` }]);
+  const mods = { lora: { id: "lora", title: "LoRA", category: "model", settings: {} }, comp: { id: "comp", title: "Compile", category: "model", settings: {} } };
+  const ps = { slots: () => [slot, bare], snapshot: () => ({ slots: [slot, bare] }), ensureLoaded: async () => {}, subscribe: () => () => {}, loading: () => false, loadError: () => null, saveNotes: () => [], incomplete: () => [], refused: () => [], queueable: () => true,
+    modulesById: () => mods, control: () => ({ lora: { controllable: true }, comp: { controllable: true } }), usefulness: () => () => true, isOff: () => false, allOff: () => false, currentValues: () => ({}) };
+  const page = models({ dom: createDom(), pipeline: ps, api: { describeNodes: async () => ({ nodes: { "FunUI lora": { title: "LoRA", widgets: [...widgets, { name: "merge", label: "Merge", type: "BOOLEAN" }] }, "FunUI comp": { title: "Compile", widgets: [{ name: "enabled", type: "BOOLEAN", default: true }] } } }) } })();
+  document.body.append(page.node);
+  await new Promise((r) => setTimeout(r, 5));
+  await openKind("LoRA");
+  const folds = [...document.querySelectorAll(".cx-inset-fold")];
+  assert.deepEqual(folds.map((f) => [f.querySelector(".cx-inset-name").textContent, f.querySelector(".cx-inset-sum").textContent, f.open]), [["LoRA 1", "style.safetensors · 0.5", true], ["LoRA 2", "None", false]]);
+  assert.match(folds[1].textContent, /File.*Strength/s);
+  document.querySelectorAll(".cx-backdrop, .cx-sheet, .cx-modal").forEach((n) => n.remove());
+  await openKind("Compile");
+  assert.doesNotMatch(document.body.textContent, /Nothing to configure|Options/);
 });
 
 test("a node the server says needs something shows the orange dot, whichever way the message names it", async () => {
@@ -522,19 +555,20 @@ test("a failed read of the backend's files is asked again, and the steps are not
   page.node.remove(); document.body.replaceChildren();
 });
 
-test("the Refresh row is there when the pipeline could not load, and a later good answer clears the old error", async () => {
+test("a backend that comes back is asked again, and a good answer clears the old error", async () => {
   let failing = true, loaded = 0;
   const slots = [{ id: "m", node: "FunUIDiffusionModelLoader", group: "Loaders", inputs: { model_name: "h3.safetensors" } }];
   const ps = { slots: () => slots, snapshot: () => ({ slots }), ensureLoaded: async () => { loaded++; }, subscribe: () => () => {}, restore: async () => ({ refused: [] }),
     loading: () => false, loadError: () => null, saveNotes: () => [], incomplete: () => [], refused: () => [], queueable: () => true, removedIds: () => [], offered: () => [] };
   const nodes = { FunUIDiffusionModelLoader: { widgets: [{ name: "model_name", type: "COMBO", choices: ["h3.safetensors"] }] } };
   const api = { describeNodes: async () => { if (failing) throw new Error("backend down"); return { nodes }; }, packProviders: async () => ({}) };
-  const page = models({ dom: createDom(), pipeline: ps, api })();
+  let hear;
+  const page = models({ dom: createDom(), pipeline: ps, api, on: (fn) => { hear = fn; return () => {}; } })();
   document.body.append(page.node);
   await new Promise((r) => setTimeout(r, 0));
   assert.match(document.body.textContent, /backend down/);
   failing = false;
-  [...document.querySelectorAll(".cx-link")].find((n) => /Refresh/.test(n.textContent)).click();
+  hear("backend");
   await new Promise((r) => setTimeout(r, 20));
   assert.ok(loaded >= 1);
   assert.doesNotMatch(document.body.textContent, /backend down/);

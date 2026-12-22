@@ -19,7 +19,9 @@
 .cx-settings-rail .cx-filter-icon { inline-size: var(--sp-9); block-size: var(--sp-9); border-radius: var(--sp-3); font-size: var(--fs-5); margin: 0; }
 .cx-settings-rail .cx-filter-row.cx-on { background: var(--accent); color: var(--on-accent); }
 .cx-settings-rail .cx-filter-row.cx-on .cx-filter-label { font-weight: var(--fw-medium); }
-.cx-settings-rail .cx-filter-gap { block-size: var(--sp-5); }
+
+/* the buttons above the page are all one size */
+.cx-settings-bar :is(.cx-btn, .cx-icon-btn) { inline-size: var(--ctl-h-sm); block-size: var(--ctl-h-sm); border-radius: var(--r-3); }
 
 /* content */
 .cx-settings-content { margin: 0; padding: var(--sp-8) var(--sp-10) var(--sp-10); block-size: 100%; overflow-y: auto; min-inline-size: 0; }
@@ -89,6 +91,7 @@
 :is(.cx-settings-modal, .cx-modal-sheet) .cx-inset-rows { background: var(--card-fill); padding-inline: var(--row-pad); }
 .cx-modal-sheet .cx-inset-rows { --row-pad: 0px; background: transparent; padding-inline: 0; }
 :is(.cx-settings-modal, .cx-modal-sheet) .cx-inset-fold { background: var(--card-fill); }
+:is(.cx-settings-modal, .cx-modal-sheet) .cx-inset-fold > .cx-inset-rows { background: transparent; }       /* an open fold is one card: head and rows share its colour and its corners */
 :is(.cx-settings-modal, .cx-modal-sheet) .cx-inset-head { padding-inline: var(--sp-8); }
 :is(.cx-settings-modal, .cx-modal-sheet) .cx-inset-rows > :not(.cx-settings-row, .cx-toggle-row) { padding: var(--sp-4) 0; }
 :is(.cx-settings-modal, .cx-modal-sheet) .cx-inset-rows > :is(.cx-toggle-row, .cx-link, .cx-settings-row) {

@@ -82,7 +82,11 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
     const m = e.m, control = ps.control()[m.id] || {}, values = ps.currentValues();
     const sw = ownOf(m, values), here = !ps.allOff() && !ps.isOff(m.id), running = here && (!sw || sw.on), held = m.blocked && !running ? m.blocked : "";
     // One switch for the module: its own when it has one, else whether this project leaves it out. An older project can hold both.
-    const turn = async (to) => { if (sw ? to && ps.isOff(m.id) : true) await ps.setOff(m.id, !to); if (sw) await sw.set(to); redraw(); };
+    const turn = async (to) => {
+      const make = async () => { if (sw ? to && ps.isOff(m.id) : true) await ps.setOff(m.id, !to); if (sw) await sw.set(to); };
+      await (app.pipelineHistory ? app.pipelineHistory.together(make) : make());
+      redraw();
+    };
     const change = async (id, key, value) => { await ps.setModuleValue(id, key, value); redraw(); };
     const local = !ps.control()[m.id];          // lives on this computer: no switch to show
     const head = local ? null : control.quarantine
@@ -102,7 +106,7 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
     });
     const files = slotOf(m.id, false, !on || Boolean(held));          // the node this module brings (a file to pick, a model to load): it is part of the module now
     const trouble = on ? troubleOf(m) : [];
-    return [trouble.length ? c.banner.warn({ text: trouble.map((t) => t.replace(/^module\.\w+: /, "")).join(" ") }) : null, held ? c.banner.info({ text: held }) : null, head ? c.inset.group({ rows: [head] }) : null, files && files.length ? c.inset.group({ label: "Options", rows: files }) : null, rows.length ? c.inset.group({ label: "Settings", rows }) : null].filter(Boolean);
+    return [trouble.length ? c.banner.warn({ text: trouble.map((t) => t.replace(/^module\.\w+: /, "")).join(" ") }) : null, held ? c.banner.info({ text: held }) : null, head ? c.inset.group({ rows: [head] }) : null, ...((files && files.folds) || []), files && files.length ? c.inset.group({ label: "Options", rows: files }) : null, rows.length ? c.inset.group({ label: "Settings", rows }) : null].filter(Boolean);
   }
 
   /** A row for one module: its state, and a window with everything it offers. */

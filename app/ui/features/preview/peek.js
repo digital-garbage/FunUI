@@ -10,13 +10,14 @@ export default {
   needs: ["project", "playhead", "keys"],
   setup({ host, app }) {
     let now = null;
-    const layer = c.viewer.cover({ onClose: () => { now = null; } });
+    const show = (id) => { now = id; if (app.mediaPeek) app.mediaPeek.shown = id; };          // others can tell which file is on the monitor
+    const layer = c.viewer.cover({ onClose: () => show(null) });
     host.append(layer.node);
 
     function open(item) {
       layer.close();
       app.say("play.pause");
-      now = item.id;
+      show(item.id);
       layer.show({ src: url(item.id), kind: item.kind });
     }
     const off = [app.on((what) => {

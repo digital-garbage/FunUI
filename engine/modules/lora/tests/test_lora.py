@@ -149,10 +149,10 @@ def test_the_module_applies_picked_files_in_order_and_says_so(tmp_path):
     files = {"a" * 64: tmp_path / "style.safetensors", "b" * 64: tmp_path / "other.safetensors"}
     ctx = type("C", (), {"model_file": staticmethod(lambda sha: files[sha])})()
     model, hooks = FakeModel(), RunHooks()
-    run = ModuleRun("lora", {"count": 3, "file_1": "a" * 64, "strength_1": 0.5, "file_2": "b" * 64,
-                             "file_3": "", "file_4": "a" * 64}, hooks, ctx, model=model)
+    run = ModuleRun("lora", {"file_1": "a" * 64, "strength_1": 0.5, "file_2": "b" * 64,
+                             "file_3": "", "file_8": "a" * 64}, hooks, ctx, model=model)
     lora_server.load(run)
-    assert len(hooks.additions) == 1                       # slot 4 is past the count
+    assert len(hooks.additions) == 2                       # the first and the last of the eight
     assert run.notes[0].startswith("style.safetensors applied (1 model weights at 0.5")
     assert "matched NOTHING" in run.notes[1]
     hooks.close()
@@ -198,7 +198,7 @@ def test_a_codec_opsd_file_acts_on_the_reference_rows_only(tmp_path):
               str(tmp_path / "codec.safetensors"), metadata={"gazer": "codec", "lora_alpha": "2"})
     ctx = type("C", (), {"model_file": staticmethod(lambda sha: tmp_path / "codec.safetensors")})()
     model, hooks = FakeModel(), RunHooks()
-    run = ModuleRun("lora", {"count": 1, "file_1": "a" * 64, "merge": True}, hooks, ctx, model=model)
+    run = ModuleRun("lora", {"file_1": "a" * 64, "merge": True}, hooks, ctx, model=model)
     lora_server.load(run)
     assert "acts on the reference tokens only" in run.notes[0]
     layer = model.dit.blocks[0].attn.out_proj

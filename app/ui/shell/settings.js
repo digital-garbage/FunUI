@@ -21,20 +21,25 @@ export function createSettings({ menubar }) {
     const bar = composer.region.stack({ gap: "none" });
     bar.node.classList.add("cx-settings-bar");
     // Pages the person has been through inside the open section; back and forward walk them like macOS Settings does.
-    let trail = [], at = -1, spec = null;
+    let trail = [], at = -1, spec = null, tools = [];
 
     function paint() {
       const page = trail[at];
       modal.setFooter(page.footer || {});   // a page with no footer must not keep the last one's buttons
       if (!page.handle) page.handle = page.build(page);
       shown = page.handle;
+      head();
+      content.set([page.subtitle ? composer.hint.default({ text: page.subtitle }) : null, shown]);
+      content.node.scrollTop = 0;
+    }
+    // The line above the page: back and forward, its title, then the section's own small buttons (`setTools`), the same on every page of it.
+    function head() {
+      const page = trail[at];
       const back = composer.iconButton.sm({ icon: "chevronLeft", label: "Back", onClick: () => go(-1) });
       const fwd = composer.iconButton.sm({ icon: "chevronRight", label: "Forward", onClick: () => go(1) });
       back.node.disabled = at <= 0; fwd.node.disabled = at >= trail.length - 1;
       const x = composer.iconButton.sm({ icon: "close", label: "Close settings", onClick: () => modal.close("done") });
-      bar.set([composer.toolbar.default({ items: [back, fwd, composer.header.sm({ text: page.title })], trailing: [x] })]);
-      content.set([page.subtitle ? composer.hint.default({ text: page.subtitle }) : null, shown]);
-      content.node.scrollTop = 0;
+      bar.set([composer.toolbar.default({ items: [back, fwd, composer.header.sm({ text: page.title })], trailing: [...tools, x] })]);
     }
     function go(step) { const next = at + step; if (next < 0 || next >= trail.length) return; at = next; paint(); }
     // A section opens a page of its own (a chevron row's target) without leaving the window.
@@ -49,14 +54,16 @@ export function createSettings({ menubar }) {
       if (!spec) return;
       const mine = spec;
       drop(trail);
-      trail = [{ title: mine.title, subtitle: mine.subtitle, build: (entry) => mine.mount({ setFooter: (f) => { entry.footer = f; if (trail[at] === entry) modal.setFooter(f); }, close: () => modal.close("done"), push }) }];
+      tools = [];
+      trail = [{ title: mine.title, subtitle: mine.subtitle, build: (entry) => mine.mount({ setFooter: (f) => { entry.footer = f; if (trail[at] === entry) modal.setFooter(f); }, close: () => modal.close("done"), push,
+        setTools: (list) => { if (spec === mine) { tools = list; if (trail.length && at >= 0) head(); } } }) }];
       at = 0;
       paint();
       nav.setValue(mine.id);
     }
 
     const nav = composer.filterList.md({
-      items: offered().map((s) => ({ id: s.id, label: s.title, icon: s.icon, keywords: s.keywords, tone: s.tone || "neutral", group: s.group || "" })),
+      items: offered().map((s) => ({ id: s.id, label: s.title, icon: s.icon, keywords: s.keywords, tone: s.tone || "neutral" })),
       value: id, placeholder: "Search settings", clearable: true,
       // Entries inside a section (a module, say) are found too; picking one opens that section and then the entry itself.
       extra: (q) => offered().flatMap((x) => (x.search ? x.search(q) : []).map((hit) => ({ id: `${x.id}\0${hit.id}`, label: hit.label, hint: [x.title, hit.hint].filter(Boolean).join(" · "), icon: x.icon, tone: x.tone || "neutral", deep: true }))),

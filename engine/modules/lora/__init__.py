@@ -17,10 +17,9 @@ MAX = 8
 
 
 def _slot(n):
-    when = {"count": list(range(n, MAX + 1))} if n > 1 else None
-    extra = {"when": when} if when else {}
+    extra = {"group": f"LoRA {n}"}
     return {
-        f"file_{n}": {"type": "model", "kind": "lora", "default": "", "label": f"LoRA {n}",
+        f"file_{n}": {"type": "model", "kind": "lora", "default": "", "label": "File",
                       "hint": "None leaves the model untouched." if n == 1 else "Applied after the ones above it.", **extra},
         f"strength_{n}": {"type": "float", "default": 1.0, "min": -100.0, "max": 100.0, "step": 0.01, "label": "Strength",
                           "hint": "How strongly it changes the model. 0 = not at all, negative = the opposite.", **extra},
@@ -33,10 +32,7 @@ def _slot(n):
     }
 
 
-SETTINGS = {
-    "count": {"type": "enum", "default": 1, "label": "How many", "hint": "How many LoRA files are used together in this run.",
-              "options": [{"value": n, "label": str(n)} for n in range(1, MAX + 1)]},
-}
+SETTINGS = {}
 for _n in range(1, MAX + 1):
     SETTINGS.update(_slot(_n))
 # it applies to every file above

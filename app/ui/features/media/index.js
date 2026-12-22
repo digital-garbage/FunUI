@@ -59,7 +59,7 @@ export default {
       const many = selecting && chosen.has(it.id) && chosen.size > 1;
       c.menu.context({ x: e.clientX, y: e.clientY,
         onPick: (id) => { if (many && id === "addTag") return menu.addTag([...chosen]); if (act[id]) return act[id](it); if (!menu.pick(id, item)) more.find((x) => x.id === id)?.run(); },
-        items: [{ id: "look", label: "Look at it on the monitor" }, { label: "Use as", items: menu.useAs(item) }, ...menu.pin(item),
+        items: [{ id: "look", label: (app.mediaPeek || {}).shown === it.id ? "Close preview" : "Preview" }, { label: "Use as", items: menu.useAs(item) }, ...menu.pin(item),
           { label: "Tags", items: menu.tags(item) }, { id: "rename", label: "Rename…" }, { id: "export", label: "Save to your computer" },
           ...more.map(({ id, label, disabled }) => ({ id, label, disabled })), { separator: true }, { id: "delete", label: "Delete from the bin", danger: true }] });
     };

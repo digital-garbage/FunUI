@@ -174,7 +174,17 @@ def test_a_module_form_follows_its_settings():
     form = stations.describe(stations.MODULE + "lora", _with_lora(), "sd15")
     by = {w["name"]: w for w in form["widgets"]}
     assert form["title"] == "LoRA" and by["file_1"]["choices"] == ["None", "style.safetensors"]
-    assert by["file_2"]["shows"] == [{"input": "count", "when": list(range(2, 9))}] and by["strength_1"]["type"] == "FLOAT"
+    assert "shows" not in by["file_2"] and by["strength_1"]["type"] == "FLOAT" and "count" not in by
+    assert {by[f"{k}_{n}"]["group"] for k in ("file", "strength", "text_strength", "stage") for n in range(1, 9)} == {f"LoRA {n}" for n in range(1, 9)}
+
+
+def test_a_lora_a_saved_project_did_not_use_stays_unused():
+    caps = _with_lora()
+    slots, _ = stations.apply_inputs(stations.slots_for("sd15", caps), {"module.lora": {"file_1": "style.safetensors", "file_3": "style.safetensors"}})
+    saved = [dict(s, inputs={**s["inputs"], "count": "2"}) if s["id"] == "module.lora" else s for s in slots]
+    now = next(s for s in stations.regroup(saved, caps) if s["id"] == "module.lora")["inputs"]
+    assert "count" not in now and "file_3" not in now and now["file_1"] == "style.safetensors"
+    assert next(s for s in stations.regroup(slots, caps) if s["id"] == "module.lora")["inputs"]["file_3"] == "style.safetensors", "picked now: all eight count"
 
 
 def test_a_file_the_backend_lacks_is_said():

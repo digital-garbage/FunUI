@@ -46,7 +46,9 @@ const ALL_KEY = "funui_models_all";
 export const models = (app) => function mount(ctx = {}) {
   const ps = app.pipeline, api = app.api;
   const page = c.region.stack({ gap: "md" });
-  let specs = {}, specsOf = "", note = "", group = "", off = null, opened = null, gone = false, openId = null;
+  let specs = {}, specsOf = "", note = "", off = null, gone = false, connected = false;
+  const unfolded = new Map();          // which groups of fields are open, kept while the window is
+  const together = (make, also) => (app.pipelineHistory ? app.pipelineHistory.together(make, also) : make());          // one step for Undo, however many saves it takes
   const slotsNow = () => ps.slots() || [];
   const say = (text) => { note = text; draw(); };
   const label = (slot) => labelOf(slot, specs, slotsNow());
@@ -63,7 +65,8 @@ export const models = (app) => function mount(ctx = {}) {
     try { Object.assign(specs, (await api.describeNodes(missing, fresh, family)).nodes || {}); answered = true; note = ""; } catch (err) { note = err.message; }
     if (answered) missing.forEach((n) => { if (!(n in specs)) specs[n] = null; });      // only an answer can say a file is missing; no answer is asked again next time
   }
-  const setInput = (slot, name) => async (value) => {
+  const setInput = (slot, name) => (value) => together(() => putInput(slot, name, value));
+  async function putInput(slot, name, value) {
     const live = slotsNow().find((x) => x.id === slot.id) || slot;           // the slot as it is now, not as drawn: an answer may have replaced it
     if (live.node !== slot.node) return say(`That setting belonged to a step that was replaced meanwhile: the value was not kept.`);
     if (JSON.stringify((live.inputs || {})[name]) === JSON.stringify(value)) return;          // a blur that changed nothing saves nothing
@@ -76,7 +79,7 @@ export const models = (app) => function mount(ctx = {}) {
       if (fill && Object.keys(fill).length) await ps.save({ inputs: { [slot.id]: fill } });
     }
     say([...(ps.refused() || []), ...ps.saveNotes()].join(" "));
-  };
+  }
   // A value the project owns (the size, the length, the resolution basis) is read from and written to the project: Generate
   // sends the project's value, so a copy kept only in the step would show one number and run another.
   const projectOwned = (slot, name) => (slot.roles || []).find((r) => r.input === name && (r.at === "project.video" || r.at === "project.resolution_basis"));
@@ -88,14 +91,16 @@ export const models = (app) => function mount(ctx = {}) {
     return now === undefined || now === null ? fallback : now;
   };
   const setProjectOwned = (slot, name) => {
-    const own = setInput(slot, name);
-    return async (value) => {
-      const role = projectOwned(slot, name), p = app.project;
-      if (role && p && p.project) {
+    return (value) => {
+      const role = projectOwned(slot, name), p = app.project, was = projectValue(slot, name, undefined);
+      const put = (v) => {
+        if (!role || !p || !p.project) return;
         const field = role.at === "project.resolution_basis" ? "resolution_basis" : DRIVEN[role.drives];
-        if (field) p.setField(field, value); else p.setVideo(role.input, value);
-      }
-      await own(value);          // the step keeps its own copy too, so the two never disagree
+        if (field) p.setField(field, v); else p.setVideo(role.input, v);
+      };
+      const moved = was !== undefined && JSON.stringify(was) !== JSON.stringify(value);
+      return together(() => { put(value); return putInput(slot, name, value); },          // the step keeps its own copy too, so the two never disagree
+        moved ? { changes: [{ slot: slot.id, name, was, now: value }], undo: () => put(was) } : null);
     };
   };
   const confirm = (title, message, tone) => c.modal.dialogue({ title, message, tone, confirmLabel: title.split(" ")[0] }).result;
@@ -176,7 +181,21 @@ export const models = (app) => function mount(ctx = {}) {
   const seedOf = (slot) => (slot.roles || []).filter((r) => r.at === "generation.seed").map((r) => r.input);
   const freshSeed = () => { const p = app.project; return Boolean(p && p.project && p.pref) && p.pref("random_seed", true) !== false; };
 
-  const slotBlock = (slot, idle = false) => {
+  const foldsOf = (block) => ((block.folds || []).length ? [c.region.stack({ gap: "sm", children: block.folds })] : []);
+  /** Fields that belong together (one LoRA and its values) are a group that opens and closes; closed, it says what is in it. */
+  const folded = (slot, title, rows, spec) => {
+    const of = (spec.widgets || []).filter((w) => w.group === title), key = `${slot.id}\0${title}`;
+    const at = (w) => { const v = (slot.inputs || {})[w.name]; return v === undefined ? w.default : v; };
+    const file = of.find((w) => w.file), empty = file && (!at(file) || at(file) === "None");
+    if (!unfolded.has(key)) unfolded.set(key, !empty);
+    const amount = of.find((w) => w.type === "FLOAT");
+    return c.inset.fold({ label: title, open: unfolded.get(key), onToggle: (open) => unfolded.set(key, open), rows,
+      summary: !file ? "" : empty ? "None" : [at(file), amount ? at(amount) : null].filter((x) => x != null).join(" · ") });
+  };
+
+  // The rows of one step. `bare`: the page around it already says what it is, so nothing is said when it has no fields.
+  // -> rows, with the groups that open and close apart in `folds`.
+  const slotBlock = (slot, idle = false, bare = false) => {
     const spec = specs[slot.node];
     if (spec === undefined) return [c.hint.busy({ text: "Loading…" })];
     const head = c.header.sm({ text: label(slot) });
@@ -186,7 +205,8 @@ export const models = (app) => function mount(ctx = {}) {
     // A field only some models have (SLA is H3's) is not drawn for a model known to lack the trait, nor are the fields that hang off it.
     const have = ps.traits && ps.traits(), gone = new Set((spec.widgets || []).filter((w) => (have && (w.requires || []).some((t) => !have.includes(t))) || (w.needs_module || []).some((id) => ps.hasModule && !ps.hasModule(id))).map((w) => w.name));
     const seeds = seedOf(slot), hidden = new Set([...(slot.module && ownSwitch(slot) ? ["enabled"] : []), ...(freshSeed() ? seeds : [])]);
-    const rows = (spec.widgets || []).filter((w) => !gone.has(w.name) && !hidden.has(w.name) && !(w.shows || []).some((x) => gone.has(x.input)) && (showing(w, slot, spec) || greyed(w, slot, spec))).flatMap((w) => {
+    const fields = (spec.widgets || []).filter((w) => !gone.has(w.name) && !hidden.has(w.name) && !(w.shows || []).some((x) => gone.has(x.input)) && (showing(w, slot, spec) || greyed(w, slot, spec)));
+    const drawn = (list) => list.flatMap((w) => {
       const disabled = idle || !showing(w, slot, spec);
       const cur = slot.inputs && slot.inputs[w.name];
       const value = projectValue(slot, w.name, cur !== undefined ? cur : w.default);
@@ -196,9 +216,14 @@ export const models = (app) => function mount(ctx = {}) {
       const under = disabled ? [] : w.name === "veda_predictor" ? [vedaRow()] : w.name === "attention" ? attentionRows() : [];
       return [row, ...under];
     });
-    if (seeds.length && app.project && app.project.project && app.project.pref) rows.unshift(seedMode(app.project, draw));
+    const rows = drawn(fields.filter((w) => !w.group));
+    const folds = [...new Set(fields.map((w) => w.group).filter(Boolean))].map((title) => folded(slot, title, drawn(fields.filter((w) => w.group === title)), spec));
+    if (seeds.length && app.project && app.project.project && app.project.pref) rows.unshift(seedMode({ pref: (...x) => app.project.pref(...x), setPref: (k, v) => {
+      const was = app.project.pref(k, true) !== false;
+      together(async () => app.project.setPref(k, v), { changes: [{ label: "New seed every Generate", was, now: v }], undo: () => app.project.setPref(k, was) });
+    } }, draw));
     if (seeds.length && stepsNote(ps)) rows.unshift(stepsNote(ps));
-    return [head, ...rows, ...(!rows.length ? [c.hint.default({ text: "Nothing to configure here." })] : [])];
+    return Object.assign([head, ...rows, ...(!rows.length && !folds.length && !bare ? [c.hint.default({ text: "Nothing to configure here." })] : [])], { folds });
   };
 
   // One node as a card: what it is, the one or two values that matter, and whether it needs attention.
@@ -267,18 +292,73 @@ export const models = (app) => function mount(ctx = {}) {
     const slot = visible().find((x) => x.module === id);
     if (!slot) return null;
     if (short) { const s = summary(slot); return /not set|nothing picked|Not installed/.test(s) ? s : null; }
-    return [...status(slot.id), ...slotBlock(slot, idle).slice(1)].filter(Boolean);
+    const block = slotBlock(slot, idle, true);
+    return Object.assign([...status(slot.id), ...block.slice(1)].filter(Boolean), { folds: foldsOf(block) });
   };
   slotOf.own = (id) => { const slot = visible().find((x) => x.module === id); return slot ? ownSwitch(slot) : null; };
   const mods = moduleRows(app, openEditor, slotOf);
   const slotEditor = (slot) => openEditor(label(slot), () => {
     const live = visible().find((x) => x.id === slot.id);
     if (!live) return null;                                        // removed or swapped away
-    return [...status(live.id), note ? c.banner.warn({ text: note }) : null, c.inset.group({ rows: slotBlock(live).slice(1) })].filter(Boolean);
+    return [...status(live.id), note ? c.banner.warn({ text: note }) : null, ...((block) => [...foldsOf(block), block.length > 1 ? c.inset.group({ rows: block.slice(1) }) : null])(slotBlock(live))].filter(Boolean);
   });
+
+  // What a step of the history is called: the names and values as the screen shows them.
+  const shownValue = (v, w) => {
+    if (typeof v === "boolean") return v ? "On" : "Off";
+    if (v === null || v === undefined || v === "") return "none";
+    if (typeof v === "object") return null;
+    const option = w && (w.options || []).find((o) => String(o.value) === String(v)), text = String((option && option.label) || (w && w.labels && w.labels[String(v)]) || v);
+    return text.includes("\n") ? null : text.length > 32 ? `${text.slice(0, 31)}…` : text;
+  };
+  const nameOf = (ch) => {
+    if (ch.label) return [ch.label, null];
+    if (ch.module === "_off") return [{ all: "Disable all enhancements", camera: "Disable Movement infusion", guidance: "Disable all guidance" }[ch.name], null];
+    if (ch.module) {
+      const m = ps.modulesById()[ch.module] || {}, w = (m.settings || {})[ch.name], title = m.title || plain(ch.module);
+      return [ch.name === "enabled" ? title : `${title}: ${(w && w.label) || plain(ch.name)}`, w];
+    }
+    const slot = slotsNow().find((s) => s.id === ch.slot), w = slot && ((specs[slot.node] || {}).widgets || []).find((x) => x.name === ch.name);
+    if (!ch.name || !slot) return [slot ? label(slot) : plain(ch.slot), null];
+    if (slot.module && ch.name === "enabled") return [label(slot), w];
+    return [[w && w.group ? w.group : slot.module ? `${label(slot)}:` : "", (w && w.label) || plain(ch.name)].filter(Boolean).join(" "), w];
+  };
+  const undoText = (step) => {
+    if (!step) return "Undo: no change to take back";
+    if (step.changes.length > 1) return `Undo: ${step.changes.length} changes (${[...new Set(step.changes.map((x) => nameOf(x)[0]))].slice(0, 3).join(", ")}${step.changes.length > 3 ? ", ..." : ""})`;
+    const ch = step.changes[0], [name, w] = nameOf(ch), was = shownValue(ch.was, w), now = shownValue(ch.now, w);
+    return `Undo: ${name}${was && now && was !== now ? `, ${was} to ${now}` : ""}`;
+  };
+
+  // Two small buttons above every page of this section.
+  const refreshBtn = c.button.sm({ icon: "refresh", label: "", tone: "ghost", disabled: true, onClick: async () => {
+    refreshBtn.setBusy(true);
+    try {
+      again = true;
+      await ps.ensureLoaded();
+      await describe();
+      await mods.load(true);
+    } finally { refreshBtn.setBusy(false); }
+    draw();
+  } });
+  const undoBtn = c.button.sm({ icon: "undo", label: "", tone: "ghost", disabled: true, onClick: async () => {
+    undoBtn.setBusy(true);
+    let why = "";
+    try { why = await app.pipelineHistory.undo(); } catch (err) { why = err.message; } finally { undoBtn.setBusy(false); }
+    say(why);
+  } });
+  const tools = () => {
+    const step = app.pipelineHistory ? app.pipelineHistory.last() : null;
+    refreshBtn.setDisabled(!connected);
+    refreshBtn.node.title = connected ? "Refresh: look again at the model files the backend has" : "No backend connected";
+    undoBtn.setDisabled(!step);
+    undoBtn.node.title = undoText(step);
+  };
+  const askBackend = async () => { try { connected = (await api.backend()).phase === "connected"; } catch { connected = false; } if (!gone) tools(); };
 
   function draw() {
     if (gone) return;
+    tools();
     if (ps.loading()) return page.set([c.hint.busy({ text: "Loading…" })]);
     if (ps.loadError()) return page.set([c.banner.warn({ text: `Could not load models & pipeline: ${ps.loadError()}` }),
       c.inset.group({ rows: [c.inset.link({ label: "Refresh", note: "Try loading the pipeline again", onClick: async () => { await ps.ensureLoaded(); draw(); } })] })]);
@@ -301,36 +381,27 @@ export const models = (app) => function mount(ctx = {}) {
         onClick: () => openEditor(title, () => [c.inset.group({ rows: members().map(linkOf) })]) });
     };
     const rowsOf = (list) => { const seen = new Set(); return list.flatMap((x) => { const k = kind(x); if (!k || counts[k] < 2) return [linkOf(x)]; if (seen.has(k)) return []; seen.add(k); return [foldRow(k, x)]; }); };
-    const refresh = c.inset.link({ label: "Refresh", note: "Look again at the model files the backend has", onClick: async () => {
-      again = true;
-      await ps.ensureLoaded();
-      await describe();
-      await mods.load(true);
-      draw();
-    } });
-    const modelRows = [...rowsOf(shown), ...mods.modelRows(draw), refresh];
+    const modelRows = [...rowsOf(shown), ...mods.modelRows(draw)];
     const modelGroups = modelRows.length ? [c.inset.group({ label: "Model", rows: modelRows })] : [];
-    const adv = [
-      ps.setAllOff ? mods.master(draw) : null,
-      c.inset.link({ label: "Revert", note: "Put back what was here when this page was opened", onClick: async () => { const r = await ps.restore(opened); say(r.refused.length ? r.refused[0] : ""); } }),
-].filter(Boolean);
     const waiting = mods.waiting();
     page.set([note ? c.banner.warn({ text: note }) : null, ...status(),
       waiting.length ? c.banner.info({ text: `Installing ${waiting.map((a) => a.title).join(", ")} now. FunUI asks before restarting when the install is finished.` }) : null,
       !slots.length ? c.emptyState.default({ icon: "hexagon", title: "No pipeline loaded", hint: "Is a backend connected (Settings ▸ Backend)?" }) : null,
-      ...modelGroups, ...mods.groups(draw), c.inset.group({ label: "Advanced", rows: adv })].filter(Boolean));
+      ...modelGroups, ...mods.groups(draw), ps.setAllOff ? c.inset.group({ label: "Advanced", rows: [mods.master(draw)] }) : null].filter(Boolean));
     refreshEditor();
   }
   // A redraw while a box has focus would eat what is being typed: it waits for the focus to leave.
   const typing = () => app.dom.typingIn(page.node) || editors.some((e) => app.dom.typingIn(e.stack.node));
   page.node.addEventListener("focusout", () => setTimeout(() => { if (!typing()) draw(); }));
+  if (ctx.setTools) ctx.setTools([refreshBtn, undoBtn]);
   draw();
+  askBackend();
   mods.load().then(draw);
-  const unhear = app.on ? app.on((what) => { if (what === "installs") mods.load(true).then(() => { if (!typing()) draw(); }); }) : null;
-  ps.ensureLoaded().then(async () => { opened = ps.snapshot(); await describe(); if (ps.refreshControl) await ps.refreshControl(); draw(); });
-  off = ps.subscribe((_s, kind) => {
-    if (kind === "load") opened = ps.snapshot();          // another project's pipeline went in: Revert goes back to that one
+  const unstep = app.pipelineHistory ? app.pipelineHistory.on(tools) : null;
+  const unhear = app.on ? app.on((what) => { if (what === "backend") { askBackend(); again = true; describe().then(() => { if (!typing()) draw(); }); } if (what === "installs") mods.load(true).then(() => { if (!typing()) draw(); }); }) : null;
+  ps.ensureLoaded().then(async () => { await describe(); if (ps.refreshControl) await ps.refreshControl(); draw(); });
+  off = ps.subscribe(() => {
     if (!typing()) { describe().then(draw); }
   });
-  return { node: page.node, reveal: (id) => mods.open(id, draw), destroy: () => { gone = true; off && off(); unhear && unhear(); editors.slice().forEach((e) => e.win && e.win.close("done")); page.node.remove(); } };
+  return { node: page.node, reveal: (id) => mods.open(id, draw), destroy: () => { gone = true; off && off(); unhear && unhear(); unstep && unstep(); editors.slice().forEach((e) => e.win && e.win.close("done")); page.node.remove(); } };
 };

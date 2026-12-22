@@ -33,9 +33,8 @@ def load(run) -> None:
     model = run.model
     components = model.components()
     family = getattr(model, "family", "")
-    count = int(s.get("count", 1))
     picked = 0
-    for n in range(1, min(count, MAX) + 1):
+    for n in range(1, MAX + 1):
         sha = s.get(f"file_{n}") or ""
         if not sha:
             continue

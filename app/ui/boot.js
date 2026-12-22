@@ -5,6 +5,7 @@ import { createSettings } from "./shell/settings.js";
 import { createProject } from "./shell/project.js";
 import { createPipelineState } from "./shell/pipeline_state.js";
 import { createGenerate } from "./shell/generate.js";
+import { createPipelineHistory } from "./shell/pipeline_history.js";
 import { linkPipeline } from "./shell/pipeline_link.js";
 import { api } from "./shell/api.js";
 import { createSelection } from "./shell/selection.js";
@@ -45,10 +46,11 @@ if (windows) windows.onmessage = (e) => project.catchUp(e.data).then((moved) => 
 const pipeline = createPipelineState(api);
 const generate = createGenerate({ pipeline });
 const link = linkPipeline({ project, pipeline, onOpen: (fn) => on((what) => { if (what === "open") fn(); }), say: (text) => c.toast.warn({ text }) });
+const pipelineHistory = createPipelineHistory({ pipeline, projectId: () => (project.project ? project.project.id : null) });
 const frame = build(document.getElementById("app"));
 const selection = createSelection({ project });
 selection.on(() => say("select"));
-const app = { editorSettings: [], timelineLanes: [], timelineView: {}, timelineSelection: { audio: null, overlay: null }, monitor: {}, mediaMenu: [], addMenu: [], mediaPeek: {}, sceneSections: [], clipTags: [], has: new Set(), actions: [], inputHooks: [], beforeRun: [], promptPrefix: [], lastRun: { typed: undefined, n: 0 }, runner: {}, project, pipeline, pipelineOwned: link.owns, pipelineWhy: link.why, generate, api, on, say, title: frame.setZoneTitle, selection, playhead: createPlayhead(), theme: window.ComposerTheme, dock: createDock(), maintenance: createMaintenance({ api, setupRunning: () => app.installs.setupRunning, flush: async () => { await project.flush(); if (project.unsaved) throw new Error("Your latest edits could not be saved, so nothing was changed. Try again in a moment."); } }), keys: createKeys(), dom: createDom(), peek: createPeek(), resetLayout: () => { frame.resetLayout(); app.dock.reset(); } };
+const app = { editorSettings: [], timelineLanes: [], timelineView: {}, timelineSelection: { audio: null, overlay: null }, monitor: {}, mediaMenu: [], addMenu: [], mediaPeek: {}, sceneSections: [], clipTags: [], has: new Set(), actions: [], inputHooks: [], beforeRun: [], promptPrefix: [], lastRun: { typed: undefined, n: 0 }, runner: {}, project, pipeline, pipelineHistory, pipelineOwned: link.owns, pipelineWhy: link.why, generate, api, on, say, title: frame.setZoneTitle, selection, playhead: createPlayhead(), theme: window.ComposerTheme, dock: createDock(), maintenance: createMaintenance({ api, setupRunning: () => app.installs.setupRunning, flush: async () => { await project.flush(); if (project.unsaved) throw new Error("Your latest edits could not be saved, so nothing was changed. Try again in a moment."); } }), keys: createKeys(), dom: createDom(), peek: createPeek(), resetLayout: () => { frame.resetLayout(); app.dock.reset(); } };
 // Which backend modules the server has (loaded, even if this model cannot use them). Unknown (server down) = assume all, so nothing is hidden by a failed fetch.
 app.backendHold = { text: "" };
 app.installs = { state: null, key: "", prompted: false, setupRunning: false };       // the backend's install state and whether its restart prompt was shown

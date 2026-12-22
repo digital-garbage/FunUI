@@ -449,6 +449,8 @@ def _widget(key: str, spec: dict, caps: dict) -> dict:
                "labels": {str(o["value"]): o.get("label") or str(o["value"]) for o in spec["options"]}}
     else:
         out = {**base, "type": "STRING", "multiline": kind == "multiline", "default": spec["default"]}
+    if spec.get("group"):
+        out["group"] = spec["group"]
     if spec.get("when"):
         out["shows"] = [{"input": k, "when": v if isinstance(v, list) else [v]} for k, v in spec["when"].items()]
     return out
@@ -696,6 +698,19 @@ def taste_of(slots: List[dict]) -> Optional[dict]:
     return {"key": key, "freeze": bool(freeze)} if key else None
 
 
+def _all_loras(slot: dict) -> dict:
+    """A project saved while the LoRA page still had "How many": a file past that number was not used, so it is taken out and stays unused."""
+    inputs = slot.get("inputs")
+    if not isinstance(inputs, dict) or "count" not in inputs:
+        return slot
+    try:
+        used = int(inputs["count"])
+    except (TypeError, ValueError):
+        used = 1
+    kept = {k: v for k, v in inputs.items() if k != "count" and not (k.startswith("file_") and k[5:].isdigit() and int(k[5:]) > used)}
+    return dict(slot, inputs=kept)
+
+
 def regroup(slots: List[dict], caps: dict) -> List[dict]:
     """The model's own stations in the app's four groups, whatever group an older saved layout gave them."""
     mods = modules(caps)
@@ -713,6 +728,8 @@ def regroup(slots: List[dict], caps: dict) -> List[dict]:
         elif node in (SAMPLING, TASTE, SETTINGS):
             group = "Sampling"
         elif module_of(node, mods):
+            if module_of(node, mods) == "lora":
+                slot = _all_loras(slot)
             group = GROUPS.get(mods[module_of(node, mods)].station, "Sampling")
         out.append(dict(slot, group=group) if group else slot)
     if not any(isinstance(s, dict) and s.get("node") == SETTINGS for s in out):

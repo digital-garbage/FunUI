@@ -198,9 +198,10 @@ export default {
       if (!units.length) { tell("Quick A/B needs a clip to compare with, and the seed it was made with: generate the scene once first."); return; }
       const was = app.pipeline.allOff();
       let restored = was;
-      const restore = async () => { if (!restored) { restored = true; await app.pipeline.setAllOff(false); } };      // as soon as the backend has the run: later edits are the person's again
+      const plain = (on) => (app.pipelineHistory ? app.pipelineHistory.quietly(() => app.pipeline.setAllOff(on)) : app.pipeline.setAllOff(on));       // not a change the person made: nothing to undo
+      const restore = async () => { if (!restored) { restored = true; await plain(false); } };      // as soon as the backend has the run: later edits are the person's again
       try {
-        if (!was) { restored = false; await app.pipeline.setAllOff(true); }
+        if (!was) { restored = false; await plain(true); }
         await runUnits(units, 1, { seedOf: (u) => before.get(u).seed, onQueued: restore });
         const pairs = units.map((u) => [before.get(u), renderOf(u)]).filter(([b, a]) => b && a && keyOf(b.media) !== keyOf(a.media));
         const back = () => p.edit((pr) => pairs.forEach(([b]) => {
