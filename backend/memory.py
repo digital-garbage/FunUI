@@ -124,6 +124,7 @@ class Part:
     working_bytes: int = 0           # room the part needs for its own work (activations), beyond its weights
     streamer: object = None          # set while the part runs with some blocks streamed
     home_tensors: dict = None        # the tensors as they sit at home, pointed back to on the way out
+    may_settle: bool = True          # False while its weights are read straight from a packed file: the host holds no copy to save
     settled: bool = False            # the card is this part's home: it has no copy in host memory and leaves only when something else needs the room
 
 
@@ -278,7 +279,7 @@ class Memory:
                 part.users -= 1
                 part.last_used = time.monotonic()
                 self._note_peak()
-                if not part.users and part.on_device and not part.settled and part.streamer is None and self.settle_headroom is not None \
+                if not part.users and part.on_device and part.may_settle and not part.settled and part.streamer is None and self.settle_headroom is not None \
                         and self.can_settle(part.name, part.bytes, self.settle_headroom, part.working_bytes):
                     self.settle(part.name)                 # it fits on the card beside the others: no host copy is kept
 

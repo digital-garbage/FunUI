@@ -198,7 +198,7 @@ I express my deepest gratitude to everyone who inspired FunUI, helped with its d
 - the community "H3 Shadow Negative" pack (MIT) - `engine/modules/shadow_negative` is written after it;
 - Sulphur AI ([SulphurAI/Sulphur-3](https://huggingface.co/SulphurAI/Sulphur-3)) - the H3 corrector setting: its trained corrector files and its ComfyUI nodes (network, residual cap) are the model for FunUI's own version, which reads the same files;
 - `engine/modules/turbo_sampler` (stochastic flow step, polish step) rests on consistency models (Song, Dhariwal, Chen, Sutskever; [arXiv 2303.01469](https://arxiv.org/abs/2303.01469)), latent consistency models (Luo, Tan, Huang, Li, Zhao; [arXiv 2310.04378](https://arxiv.org/abs/2310.04378)) and the ancestral noise injection of k-diffusion by Katherine Crowson; its second-order late steps reuse Distilled Flow;
-- [comfy-kitchen](https://github.com/Comfy-Org/comfy-kitchen) (Apache-2.0) - the int8 rotated weight format (Hadamard rotation per group of 256) and optional INT8 attention used by the native backend;
+- [comfy-kitchen](https://github.com/Comfy-Org/comfy-kitchen) (Apache-2.0) - the int8 rotated weight format (Hadamard rotation per group of 256), the packed w3a8 to w6a8 weight formats and optional INT8 attention used by the native backend;
 - Qwen team (Alibaba, Apache-2.0) - the Qwen tokenizer vocabulary and merge files used by the H3 text encoder.
 
 Without all of you, this project would've been impossible.

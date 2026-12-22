@@ -184,20 +184,40 @@ def finished_bytes(denoiser) -> int:
     return total
 
 
-def finish_lazy(denoiser, device, part=None) -> int:
+def finish_lazy(denoiser, device, part=None, unpack: bool = True) -> int:
     """Layers still waiting for their changes become int8 now (from the file's weight, nothing to fold in), and the part's home copies and size
-    are taken again from what the layers hold now. -> how many were made."""
-    from backend.quant import LazyInt8Linear
+    are taken again from what the layers hold now. `unpack` False leaves the layers of a packed (3 to 6 bit) file as they are: they unpack at
+    every call and take no more room than the file. -> how many were made."""
+    from backend.quant import LazyInt8Linear, PackedInt8Linear
     from backend.memory import _home_copies, size_of
     made, sourced = 0, False
     for layer in list(denoiser.modules()):
+        if isinstance(layer, PackedInt8Linear) and not unpack and not layer.__dict__.get("draft_wanted"):
+            continue
         if isinstance(layer, LazyInt8Linear):
             layer.become((), device)
             made += 1
         sourced = sourced or getattr(layer, "_source", None) is not None
     if part is not None and (made or sourced):
         part.home_tensors, part.bytes = _home_copies(part.module), size_of(part.module)
+    if part is not None:
+        part.may_settle = not any(isinstance(m, PackedInt8Linear) for m in denoiser.modules())
     return made
+
+
+def room_unpacked(memory, name, denoiser, working: int) -> bool:
+    """Whether the card holds the denoiser with every packed layer unpacked to int8, beside the room a step needs."""
+    return name in memory.parts and memory.can_settle(name, finished_bytes(denoiser), 0, working)
+
+
+def packed_note(denoiser) -> str:
+    """What to say when layers stayed packed; '' when none did."""
+    from backend.quant import PackedInt8Linear
+    kept = [m for m in denoiser.modules() if isinstance(m, PackedInt8Linear)]
+    if not kept:
+        return ""
+    return (f"{len(kept)} layers stay in the file's {kept[0].packed().bits} bits to save memory and are unpacked at every step. The result is the "
+            "same, a step takes a little longer")
 
 
 def int8_denoiser(denoiser, device=None, lazy=False) -> str:
@@ -1145,9 +1165,10 @@ def _run(manifest, ctx) -> dict:
                                    f"instead of {tokens(refs)} at the full size")
     _say(ctx, "placing the weights" + _host("host memory"))
     state = model.__dict__.setdefault("merge_state", {})              # what an earlier run left folded into the weights (kept on the model)
-    settle = False
+    settle = unpack = False
     if hasattr(model, "denoiser") and names["h3.dit"] in ctx.memory.parts:
         dit = ctx.memory.parts[names["h3.dit"]]
+        unpack = room_unpacked(ctx.memory, names["h3.dit"], model.denoiser, denoise_working(shapes))
         settle = dit.settled or ctx.memory.can_settle(names["h3.dit"], finished_bytes(model.denoiser), SETTLE_HEADROOM, denoise_working(shapes))
         if settle:                                                    # each block is made on the card and stays there: no copy in host memory
             from backend.quant import Int8RotLinear, LazyInt8Linear
@@ -1156,7 +1177,9 @@ def _run(manifest, ctx) -> dict:
                     layer.store_on = ctx.device
     _place_lora_weights(ctx, key, names["h3.dit"], state)
     began = time.perf_counter()
-    lazy = finish_lazy(model.denoiser, ctx.device, ctx.memory.parts.get(names["h3.dit"])) if hasattr(model, "denoiser") else 0
+    lazy = finish_lazy(model.denoiser, ctx.device, ctx.memory.parts.get(names["h3.dit"]), unpack) if hasattr(model, "denoiser") else 0
+    if hasattr(model, "denoiser") and packed_note(model.denoiser):
+        ctx.note("MiniMax H3", packed_note(model.denoiser))
     if lazy:
         _say(ctx, f"{lazy} layers made int8 from the file's weights in {time.perf_counter() - began:.1f} s{_host('host memory')}")
     if hasattr(model, "denoiser") and weights in ("fp8_rot_fp4", "int8_fp4"):

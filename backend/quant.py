@@ -18,6 +18,9 @@ and the product runs on the FP8 tensor cores (torch scaled_mm, block-wise 1x32);
 turned back into floats first, which gives the same numbers, slowly. FunUI can also make these weights from
 an ordinary file at load (`to_mxfp8`), as v5 did following NVIDIA's Sol-H3 recipe.
 
+w3a8 to w6a8: the rotated int8 weight of above cut to 3, 4, 5 or 6 bits a value: levels, a scale for every group of 16 along a row, and one
+scale per row. Unpacked to int8 once where the card has the room for that, at every call where it has not.
+
 int8 embeddings: rows of int8 with one scale per row; only the looked-up rows are
 turned back into floats.
 
@@ -27,6 +30,7 @@ tests compare against.
 
 import json
 import math
+import re
 from typing import Dict, Optional
 
 import torch
@@ -255,19 +259,22 @@ class Int8RotLinear(nn.Module):
         """The int8 weight made from the file's own weight (`_source`) with the changes folded in, float32 one layer at a time."""
         dev = device if device is not None else self._source.device
         self._built_on = device
-        w = self._source.to(dev, torch.float32, copy=True)               # a copy: the file's weight is never written to
-        for down, up, rows in changes:
-            delta = up.to(w.device, torch.float32) @ down.to(w.device, torch.float32)
-            if rows is None:
-                w += delta
-            else:
-                w[rows[0]:rows[0] + rows[1]] += delta
-        o, i = w.shape
-        if self.group:
-            w = (w.reshape(o, i // self.group, self.group) @ hadamard(self.group, w.device, torch.float32)).reshape(o, i)
-        scale = (w.abs().amax(dim=1, keepdim=True) / 127.0).clamp(min=1e-30)
-        q = (w / scale).round_().clamp_(-128.0, 127.0).to(torch.int8)
-        del w
+        if not changes and isinstance(self._source, PackedWeight):
+            q, scale = self._source.unpack(dev)                # the file's own int8 values: nothing is rounded again
+        else:
+            w = self._source.to(dev, torch.float32, copy=True)               # a copy: the file's weight is never written to
+            for down, up, rows in changes:
+                delta = up.to(w.device, torch.float32) @ down.to(w.device, torch.float32)
+                if rows is None:
+                    w += delta
+                else:
+                    w[rows[0]:rows[0] + rows[1]] += delta
+            o, i = w.shape
+            if self.group:
+                w = (w.reshape(o, i // self.group, self.group) @ hadamard(self.group, w.device, torch.float32)).reshape(o, i)
+            scale = (w.abs().amax(dim=1, keepdim=True) / 127.0).clamp(min=1e-30)
+            q = (w / scale).round_().clamp_(-128.0, 127.0).to(torch.int8)
+            del w
         for name in ("weight", "weight_scale"):
             self._buffers.pop(name, None)
         store = self.__dict__.get("store_on")                # the card, when it is this layer's home: the block is never held in host memory
@@ -608,6 +615,8 @@ def to_mxfp8(model: nn.Module, names, device=None):
     for name in names:
         parent, attr = _parent(model, name)
         old = getattr(parent, attr)
+        if isinstance(old, PackedInt8Linear) and old.in_features % MX_BLOCK == 0:
+            old.become((), device)
         if isinstance(old, Int8RotLinear) and old.in_features % MX_BLOCK == 0:   # an int8 file's layer: back to the original basis, then mxfp8
             from types import SimpleNamespace
             w = old.dequantized(device).to(torch.bfloat16)
@@ -663,18 +672,162 @@ class LazyInt8Linear(nn.Linear):
     def merge_holds(self) -> bool:
         return False
 
-    def become(self, changes=(), device=None) -> None:
+    def _take_source(self):
         source = self.weight.detach()
         self._parameters.pop("weight")
+        return source
+
+    def become(self, changes=(), device=None) -> None:
+        source, group = self._take_source(), self.group
         self.__class__ = Int8RotLinear
-        self.__dict__.pop("group", None)
-        self.group = LazyInt8Linear.group
+        self.group = group
         self.draft = None
         self._source = source
         self._merged = False
         self.build_from_source(changes, device)
         if self.__dict__.pop("draft_wanted", False):
             self.add_fp4_draft(device)
+
+
+PACKED_PARTS = ("weight", "weight_s_rel", "weight_s_channel", "weight_codebook", "weight_correction")
+PACKED_FORMAT = re.compile(r"(asym_)?w[3-6]a8(_int8)?")
+
+
+def packed_width(rel_shape, tag: dict) -> int:
+    """The input width of a layer stored in 3 to 6 bits: its own row is shorter, the group scales tell the real one."""
+    return int(rel_shape[1]) * int({**(tag.get("params") or {}), **tag}.get("group_size", 16))
+
+
+class PackedWeight:
+    """A rotated weight stored in 3, 4, 5 or 6 bits a value (ComfyUI's W3A8 to W6A8 files), read straight from the file.
+
+    A row holds bit planes: the low 4 bits (2 at 3 bits) of every value, then the rest. A value is a level (from the codebook, or evenly spaced
+    without one) times the scale of its group, rounded to int8; every row has one scale more. `correction` shifts each group (older files).
+    Layout reference: comfy_kitchen/tensor/w4a8_packed.py and backends/eager/w4a8_int8.py (Apache-2.0)."""
+
+    def __init__(self, layer: str, rows: int, cols: int, tag: dict, weight, weight_s_rel, weight_s_channel, weight_codebook=None, weight_correction=None):
+        self.rows, self.cols = rows, cols
+        self.size, self.group = int(tag.get("group_size", 16)), int(tag.get("convrot_groupsize", 256)) if tag.get("convrot", True) else 0
+        if weight is None or weight.dim() != 2 or weight.shape[0] != rows or weight.dtype not in (torch.int8, torch.uint8):
+            raise ValueError(f"{layer}: expected {rows} rows of packed bytes, got {None if weight is None else (tuple(weight.shape), weight.dtype)}")
+        self.bits = bits = weight.shape[1] * 8 // cols
+        planes = {3: 64, 4: 16, 5: 64, 6: 32}
+        if (bits not in planes or weight.shape[1] * 8 != cols * bits or cols % planes[bits] or self.size < 4 or cols % self.size
+                or (16 % self.size and self.size % 16) or (bits != 4 and self.size < 16)):
+            raise ValueError(f"{layer}: {weight.shape[1]} packed bytes and groups of {self.size} do not fit a width of {cols}")
+        if self.group and (cols % self.group or self.group & (self.group - 1) or self.group.bit_length() % 2 == 0):
+            raise ValueError(f"{layer}: a rotation in groups of {self.group} does not fit a width of {cols}")
+        if weight_s_rel is not None and weight_s_rel.dtype == torch.uint8:
+            weight_s_rel = weight_s_rel.view(torch.float8_e4m3fn)
+        groups = cols // self.size
+        wanted = {"weight_s_rel": (weight_s_rel, (rows, groups)), "weight_s_channel": (weight_s_channel, (rows,))}
+        if bits == 3 or (weight_codebook is not None and bits == 4):
+            wanted["weight_codebook"] = (weight_codebook, (1 << bits,))
+        elif weight_codebook is not None:
+            raise ValueError(f"{layer}: a {bits} bit weight has no codebook")
+        if weight_correction is not None:
+            wanted["weight_correction"] = (weight_correction, (groups, rows))
+        for name, (t, shape) in wanted.items():
+            if t is None or tuple(t.shape) != shape or not t.is_floating_point():
+                raise ValueError(f"{layer}: a {bits} bit weight needs {name} of shape {shape}, got {None if t is None else (tuple(t.shape), t.dtype)}")
+        self.tensors = {k: v for k, v in zip(PACKED_PARTS, (weight, weight_s_rel, weight_s_channel, weight_codebook, weight_correction)) if v is not None}
+
+    @property
+    def device(self):
+        return self.tensors["weight"].device
+
+    def _codes(self, data: torch.Tensor) -> torch.Tensor:
+        """The packed rows as whole numbers, one byte each."""
+        cols, bits = self.cols, self.bits
+        out = torch.empty((len(data), cols), dtype=torch.uint8, device=data.device)
+        low = 2 if bits == 3 else 4
+        planes = [(data[:, :cols * low // 8], low, 0)]
+        if bits != 4:
+            planes.append((data[:, cols * low // 8:], bits - low, low))
+        for plane, width, shift in planes:
+            each, mask = 8 // width, (1 << width) - 1
+            for j in range(each):
+                part = ((plane >> (width * j)) & mask) << shift
+                if shift:
+                    out[:, j::each] |= part
+                else:
+                    out[:, j::each] = part
+        return out
+
+    def unpack(self, device=None):
+        """(int8 weight [rows, cols], scale [rows, 1]) in the rotated basis, worked out on `device` a slice of rows at a time."""
+        dev = torch.device(device) if device is not None else self.device
+        t = {k: v.to(dev) for k, v in self.tensors.items()}
+        channel, book, shift = t["weight_s_channel"].float(), t.get("weight_codebook"), t.get("weight_correction")
+        if book is None:
+            book = torch.arange(1 << self.bits, device=dev, dtype=torch.float32) - (1 << (self.bits - 1))
+        book = book.float()
+        weight, scale = torch.empty((self.rows, self.cols), dtype=torch.int8, device=dev), channel.reshape(-1, 1).clone()
+        chunk = max(1, ((1 << 20) if dev.type == "cpu" else (1 << 26)) // self.cols)
+        for i in range(0, self.rows, chunk):
+            codes = self._codes(t["weight"][i:i + chunk].view(torch.uint8))
+            values = book[codes.int()].view(len(codes), -1, self.size)
+            values.mul_(t["weight_s_rel"][i:i + chunk].float().unsqueeze(-1)).round_().clamp_(-127, 127)
+            if shift is not None:                               # a shifted group no longer fits the row's grid: the row gets a new scale
+                ch = channel[i:i + chunk].reshape(-1, 1, 1)
+                values = values * ch + shift[:, i:i + chunk].t().float().unsqueeze(-1)
+                scale[i:i + chunk] = (values.abs().amax(dim=(1, 2)) / 127.0).clamp(min=1e-30).unsqueeze(1)
+                values = (values / scale[i:i + chunk].unsqueeze(-1)).round_().clamp_(-127, 127)
+            weight[i:i + chunk] = values.reshape(len(codes), self.cols).to(torch.int8)
+        return weight, scale
+
+    def to(self, device=None, dtype=torch.float32, copy: bool = True) -> torch.Tensor:
+        """The weight in the original basis, as a new tensor."""
+        q, scale = self.unpack(device)
+        w = q.float() * scale
+        if self.group:
+            w = (w.reshape(self.rows, -1, self.group) @ hadamard(self.group, w.device, torch.float32).T).reshape(self.rows, self.cols)
+        return w.to(dtype)
+
+
+class PackedInt8Linear(LazyInt8Linear):
+    """A layer whose weight stays in the file's 3 to 6 bits. `become` unpacks it once to int8 (what a card with the room does: no work per call);
+    until then every call unpacks it, so the layer never takes more memory than its file."""
+
+    exact_input = False
+
+    def __init__(self, source: PackedWeight, bias: bool, bias_dtype=torch.float32, device=None):
+        nn.Module.__init__(self)
+        self.in_features, self.out_features, self.group = source.cols, source.rows, source.group
+        self._layout = {k: v for k, v in source.__dict__.items() if k != "tensors"}
+        for name in PACKED_PARTS:
+            t = source.tensors.get(name)
+            if t is not None:
+                self.register_buffer(name, torch.empty(t.shape, dtype=t.dtype, device=device))
+        self.bias = nn.Parameter(torch.empty(source.rows, dtype=bias_dtype, device=device), requires_grad=False) if bias else None
+
+    def packed(self) -> PackedWeight:
+        """The weight as it sits in the layer now."""
+        held = PackedWeight.__new__(PackedWeight)
+        held.__dict__.update(self._layout, tensors={k: self._buffers[k] for k in PACKED_PARTS if self._buffers.get(k) is not None})
+        return held
+
+    def _take_source(self) -> PackedWeight:
+        source = self.packed()
+        for name in source.tensors:
+            self._buffers.pop(name)
+        return source
+
+    def dequantized(self, device=None) -> torch.Tensor:
+        return self.packed().to(device)
+
+    def _unpacked(self) -> Int8RotLinear:
+        layer = Int8RotLinear(self.in_features, self.out_features, False, self.group, device="meta")
+        layer.weight, layer.weight_scale = self.packed().unpack()
+        layer.bias, layer.exact_input = self.bias, self.exact_input
+        return layer
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self._unpacked()(x)
+
+    def forward_swiglu(self, h: torch.Tensor) -> torch.Tensor:
+        return self._unpacked().forward_swiglu(h)
+
 
 def to_int8_rot(model: nn.Module, names, group: int = 256, device=None, lazy: bool = False):
     """Swap the named Linear layers for int8 + rotation ones made from their weights. -> (converted, left out: width not a multiple of
@@ -778,53 +931,6 @@ def _parent(model: nn.Module, path: str):
     return model, last
 
 
-def _expand_w6a8(out, layer, rows, cols, tag):
-    """Decode Comfy's uniform six-bit planes to the rotated INT8 GEMM grid once.
-
-    Layout reference: comfy_kitchen/tensor/w4a8_packed.py and backends/eager/w4a8_int8.py.
-    Keep the per-output scale separate for Int8RotLinear.
-    """
-    group = int(tag.get("group_size", 16))
-    rotation = int(tag.get("convrot_groupsize", 256))
-    if (group < 4 or cols % group or (16 % group and group % 16) or cols % 32
-            or rotation < 4 or cols % rotation or rotation & (rotation - 1) or rotation.bit_length() % 2 == 0):
-        raise ValueError(f"{layer}: invalid w6a8_int8 width {cols}, group_size {group} or convrot_groupsize {rotation}")
-    if f"{layer}.weight_codebook" in out:
-        raise ValueError(f"{layer}: uniform w6a8_int8 cannot use a codebook")
-
-    def take(name, shape):
-        t = out.pop(f"{layer}.{name}", None)
-        if t is None or tuple(t.shape) != shape:
-            raise ValueError(f"{layer}: w6a8_int8 needs {name} of shape {shape}, got {None if t is None else tuple(t.shape)}")
-        return t
-
-    packed = take("weight", (rows, 3 * cols // 4))
-    rel = take("weight_s_rel", (rows, cols // group))
-    channel = take("weight_s_channel", (rows,))
-    if packed.dtype not in (torch.int8, torch.uint8):
-        raise ValueError(f"{layer}: expected byte-packed w6a8_int8 weights")
-    if rel.dtype == torch.uint8:
-        rel = rel.view(torch.float8_e4m3fn)
-    if not rel.is_floating_point() or not channel.is_floating_point():
-        raise ValueError(f"{layer}: invalid w6a8_int8 scale dtype")
-    weight = torch.empty((rows, cols), dtype=torch.int8, device=packed.device)
-    # Bound temporary float storage even for wide fused QKV and MLP layers.
-    chunk = max(1, (1 << 20) // cols)
-    for i in range(0, rows, chunk):
-        data = packed[i:i + chunk].view(torch.uint8)
-        low, high = data.split((cols // 2, cols // 4), dim=1)
-        codes = weight[i:i + chunk]
-        for j in range(4):
-            nibble = (low[:, j // 2::2] >> (4 * (j % 2))) & 15
-            codes[:, j::4] = nibble | (((high >> (2 * j)) & 3) << 4)
-        values = codes.view(len(data), -1, group).float().sub_(32)
-        values.mul_(rel[i:i + chunk].float().unsqueeze(-1)).round_().clamp_(-127, 127)
-        codes.copy_(values.view_as(codes))
-    out[f"{layer}.weight"] = weight
-    out[f"{layer}.weight_scale"] = channel.float().reshape(rows, 1)
-    return rotation
-
-
 def install_quantized(model: nn.Module, state: Dict[str, torch.Tensor], device=None,
                       full_precision: bool = False) -> Dict[str, torch.Tensor]:
     """Swap every Linear the state dict says is quantized for its quantized twin.
@@ -873,11 +979,14 @@ def install_quantized(model: nn.Module, state: Dict[str, torch.Tensor], device=N
                              "which this FunUI does not read yet.")
         elif not isinstance(old, nn.Linear):
             raise ValueError(f"{layer} is quantized but is not a Linear layer in the model.")
-        elif fmt in ("int8_tensorwise", "w6a8_int8"):
-            if fmt == "w6a8_int8":
-                group = _expand_w6a8(out, layer, old.out_features, old.in_features, tag)
-            else:
-                group = int(tag.get("convrot_groupsize", 256)) if tag.get("convrot") else 0
+        elif PACKED_FORMAT.fullmatch(str(fmt)):
+            source = PackedWeight(layer, old.out_features, old.in_features, tag, **{k: out.get(f"{layer}.{k}") for k in PACKED_PARTS})
+            new = PackedInt8Linear(source, old.bias is not None, bias_dtype=old.bias.dtype if old.bias is not None else torch.float32, device=where)
+            new.exact_input = full_precision
+            for part, t in source.tensors.items():
+                out[f"{layer}.{part}"] = t                     # the group scales read as float8 where a file stores them as plain bytes
+        elif fmt == "int8_tensorwise":
+            group = int(tag.get("convrot_groupsize", 256)) if tag.get("convrot") else 0
             new = Int8RotLinear(old.in_features, old.out_features, old.bias is not None, group,
                                 bias_dtype=old.bias.dtype if old.bias is not None else torch.float32, device=where)
             new.exact_input = full_precision
@@ -901,7 +1010,7 @@ def install_quantized(model: nn.Module, state: Dict[str, torch.Tensor], device=N
                               bias_dtype=old.bias.dtype if old.bias is not None else torch.float32, device=where)
         else:
             raise ValueError(f"{layer} uses the weight format {fmt!r}, which this FunUI does not run yet. It runs int8_tensorwise (with or without "
-                             "rotation), w6a8_int8, float8_e4m3fn (one scale for the tensor), mxfp8, nvfp4 and GGUF files.")
+                             "rotation), w3a8 to w6a8, float8_e4m3fn (one scale for the tensor), mxfp8, nvfp4 and GGUF files.")
         setattr(parent, name, new)
     return out
 
@@ -1104,6 +1213,8 @@ def to_fp8_rot(model: nn.Module, names, group: int = 256, device=None, draft_ran
     for name in names:
         parent, attr = _parent(model, name)
         old = getattr(parent, attr)
+        if isinstance(old, PackedInt8Linear):
+            old.become((), device)
         plain = isinstance(old, nn.Linear) and old.weight.dtype.is_floating_point
         if not (plain or isinstance(old, (Int8RotLinear, GGUFLinear, FP8TensorLinear))) or old.in_features % 16 or old.out_features % 16:
             odd += 1

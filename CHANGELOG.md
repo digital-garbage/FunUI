@@ -6,7 +6,7 @@ What is new in each version, in plain words. Newest first.
 
 - FunUI runs on its own engine and needs no other backend.
 - MiniMax H3 (video with sound), MiniMax H3-Image and Stable Diffusion 1.5 run natively. Compared with ComfyUI, results match and speed is on par on an RTX PRO 6000.
-- Quantized model files (int8, nvfp4) run as they are.
+- Quantized model files (int8, nvfp4, and w3a8 to w6a8, which take 3 to 6 bits a value) run as they are. The packed ones are unpacked to int8 once where the card has the room, and at every step where it has not.
 - `funui --remote` opens the whole app to other machines, and `funui-backend --remote` the backend alone: over https, with a link that holds the key and the machine's external address.
 - An optional encrypted direct door (`--direct`) moves files faster on rentals that forward a port; it is off unless asked for.
 - Settings ▸ Models & Pipeline has one page per kind of module (Sampling, Guidance and so on), and the search finds a single setting by its name and opens its page.
