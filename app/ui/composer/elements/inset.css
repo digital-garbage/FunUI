@@ -34,6 +34,9 @@
 .cx-inset-fold[open] > .cx-inset-head::after { transform: rotate(90deg); }
 .cx-inset-head:hover { background: var(--hover); }
 .cx-inset-name { flex: 1 1 auto; min-inline-size: 0; font-weight: var(--fw-medium); }
+.cx-inset-head:has(.cx-inset-actions) .cx-inset-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-inset-actions { display: flex; flex: none; gap: var(--sp-2); }
+.cx-inset-actions :disabled { pointer-events: none; }          /* a click on a greyed button must not fold the card: it lands on the box around it, which stops it */
 .cx-inset-sum {
   flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   color: var(--muted); font-size: var(--fs-5);

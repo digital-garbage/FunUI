@@ -1,4 +1,7 @@
 .cx-field { display: flex; flex-direction: column; gap: var(--sp-3); }
+/* names, values and the remove button of every row stand under each other */
+.cx-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; gap: var(--sp-3) var(--sp-4); align-items: start; }
+.cx-columns > .cx-icon-btn { margin-block-start: calc((var(--ctl-h-lg) - var(--ctl-h-icon)) / 2); }
 .cx-field-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-7); }
 .cx-field-error { font-size: var(--fs-6); color: var(--danger); }
 
@@ -138,6 +141,8 @@
 
 /* Wraps by default, so a new button never pushes a row wider than its zone. */
 .cx-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); min-inline-size: 0; }
+/* Text ahead of buttons wraps in the room they leave, so the buttons keep their place. */
+.cx-toolbar > .cx-hint:first-child:has(+ .cx-toolbar-trailing) { flex: 1 1 0; }
 /* A slider takes the room the buttons beside it leave, on their line. */
 .cx-toolbar > .cx-slider { flex: 1; width: auto; min-inline-size: var(--slider-min-w); }
 /* `grow`: the choice at the start takes the room the buttons leave, or the whole line once they no longer fit beside it. */

@@ -185,6 +185,19 @@ define("actionBar", "sticky", ({ lead = [], actions = [], note } = {}) =>
     ] }),
      destroy() { this.node.remove(); } }));
 
+/** Rows of fields with the column names said once on top, and a small remove button at the end of each row. `items`: [{ label, cells }]. */
+define("list", "columns", ({ columns = [], items = [], onRemove, empty = "Nothing here yet" } = {}) => {
+  const node = el("div", { cls: "cx-columns", children: !items.length ? el("p", { cls: "cx-list-empty", text: empty }) : [
+    ...columns.map((text) => el("span", { cls: "cx-label", text })), el("span"),
+    ...items.flatMap((item, index) => [
+      ...item.cells.map((cell) => nodeOf(cell, "list.columns item.cells")),
+      onRemove ? el("button", { cls: ["cx-icon-btn", "cx-icon-btn-sm", "cx-btn-ghost", "cx-focusable"], children: glyphNode("close", "cx-btn-icon"),
+        attrs: { type: "button", title: `Remove ${item.label}`, "aria-label": `Remove ${item.label}` }, on: { click: () => onRemove(item, index) } }) : el("span"),
+    ]),
+  ] });
+  return { node, destroy: () => node.remove() };
+});
+
 /** A reorderable list of rows: LoRA stacks, text encoders, anything repeatable. */
 define("list", "rows", ({ items = [], reorder = false, onRemove, onAdd, onReorder, addLabel = "Add", empty = "Nothing here yet" } = {}) => {
   const body = el("div", { cls: "cx-list" });

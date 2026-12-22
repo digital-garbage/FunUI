@@ -198,6 +198,10 @@ export const DEMOS = {
     note: "Nothing is saved until you press Save.",
     actions: [c.button.lg({ label: "Cancel" }), c.button.lg({ label: "Save", tone: "primary" })],
   }),
+  "list.columns": (c) => ({
+    columns: ["Name", "Value"], onRemove: () => {},
+    items: [["style", "soft morning light"], ["place", "a quiet harbour"]].map(([name, value]) => ({ label: name, cells: [c.input.sm({ label: "Name", value: name }), c.textarea.md({ fold: true, label: "Value", value })] })),
+  }),
   "list.rows": (c) => ({
     reorder: true,
     addLabel: "Add LoRA",

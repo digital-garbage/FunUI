@@ -111,7 +111,7 @@ Variants are listed after the group. Props shown are the ones every use needs; t
 | `group` | `default` | A quiet sub-block. |
 | `field` | `default`, `row` | A label, a control and a hint. `under: true` marks it as part of the option above it: no line between them. |
 | `settingsRow` | `default` | The row the Settings window uses. Takes `under` like `field`. `note` is a line that stays in view under the label, for a state such as "3 updates waiting". `.setHint(text)` and `.setNote(text)` change them later. |
-| `inset` | `group`, `fold`, `link` | `group`: `label`, `rows`, `footnote`, settings rows on one card. `fold`: `label`, `summary`, `on`, `open`, `rows`, `onToggle`, a card that folds to one line. `link`: `label`, `note`, `value`, `onClick`, `tone`, `disabled`, a row that opens a page. |
+| `inset` | `group`, `fold`, `link` | `group`: `label`, `rows`, `footnote`, settings rows on one card. `fold`: `label`, `summary`, `on`, `open`, `rows`, `onToggle`, `actions`, a card that folds to one line; `actions` are buttons that stay in that line. `link`: `label`, `note`, `value`, `onClick`, `tone`, `disabled`, a row that opens a page. |
 | `keys` | `list` | `label`, `rows`. Keyboard shortcuts and what they do. |
 | `card` | `default` | `children`. Related fields on one rounded card (a `region.stack` with a background). |
 | `grid` | `pair`, `cards` | `children`. Tiles in two columns, or as many columns as fit (at least 190 wide). |
@@ -121,7 +121,7 @@ Variants are listed after the group. Props shown are the ones every use needs; t
 | `tabs` | `underline`, `dock` | `value`, `tabs`. |
 | `sidebar` | `rail` | `value`, `items`. |
 | `toolbar`, `actionBar` | `default`, `sticky` | Toolbars wrap; an action bar sticks to the bottom of its scroll area. |
-| `list` | `rows` | Grouped rows. |
+| `list` | `rows`, `columns` | `rows`: grouped rows. `columns`: rows of fields with the column names once on top (`columns`, `items: [{ label, cells }]`, `onRemove`). |
 
 ### Status and feedback
 

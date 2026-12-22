@@ -4,7 +4,7 @@ import { isGenerative, isVideoClip, genUnitId, unitRoot, effFrames, effFps } fro
 import { dropMedia } from "../../shell/edits.js";
 import { pickTake, renderFor, takesOf } from "../../shell/takes.js";
 import { QUEUED, RUNNING } from "../../shell/run.js";
-import { jobsRunning, keyOf, onJobs, stopJobs, takeAt } from "../../shell/renders.js";
+import { jobsRunning, keyOf, onJobs, sameTake, stopJobs, takeAt } from "../../shell/renders.js";
 import { inPlace, noteLast } from "../../shell/place.js";
 import { modelRate } from "../../shell/frame_grid.js";
 import { buildInputs, rolesAt } from "./inputs.js";
@@ -48,12 +48,14 @@ export default {
       const old = was && was.media && takes[takeAt(takes, was)];
       if (old) Object.assign(old, { rating: head.rating || "", rated: head.rated || {} });
       else if (was && was.media) takes.push({ media: was.media, ...(was.promptId ? { promptId: was.promptId } : {}), ...(Number.isInteger(was.seed) ? { seed: was.seed } : {}), rating: head.rating || "", rated: head.rated || {}, ...(was.durationSec ? { secs: was.durationSec } : {}), ...(was.expandedText !== undefined ? { expandedText: was.expandedText } : {}), ...(was.text !== undefined ? { text: was.text } : {}) });       // a render from before takes is a take too
-      takes.push({ media, ...(promptId ? { promptId } : {}), ...(Number.isInteger(seed) ? { seed } : {}), rating: "", secs, ...(typeof text === "string" ? { text } : {}), ...(typeof expandedText === "string" ? { expandedText } : {}) });       // the prompt that made it: what a rating of it is about
+      const again = takes.find((t) => sameTake(t, { media, promptId }));          // the same request as an earlier take: the backend gave that take's video, so it is not a new one
+      if (again) tell(`Nothing new was made: the seed and all settings are the same as for Take ${takesOf(pr, head).list.indexOf(again) + 1}, so that take is on the clip.`);
+      else takes.push({ media, ...(promptId ? { promptId } : {}), ...(Number.isInteger(seed) ? { seed } : {}), rating: "", secs, ...(typeof text === "string" ? { text } : {}), ...(typeof expandedText === "string" ? { expandedText } : {}) });       // the prompt that made it: what a rating of it is about
       while (takes.length > MAX_TAKES) { const at = takes.findIndex((t) => !t.rating); takes.splice(at < 0 || at === takes.length - 1 ? 0 : at, 1); }       // the oldest unrated goes first; a rated take stays as long as anything else can go
       group.forEach((s) => {
         (pr.scene_renders ||= {})[s.id] = renderFor(s, pr, media, secs, promptId, text, expandedText, seed);
         if (!isVideoClip(s)) s.source_in = 0;
-        if (!(s.cut_offset_frames > 0)) Object.assign(s, { rating: "", rated: {} });       // a new render has not been rated yet      // a fresh render was made at this length: an earlier trim's window no longer applies
+        if (!(s.cut_offset_frames > 0)) Object.assign(s, again ? { rating: again.rating || "", rated: again.rated || {} } : { rating: "", rated: {} });       // a new render has not been rated yet      // a fresh render was made at this length: an earlier trim's window no longer applies
       });
       return true;
     }).catch(() => tell("The result could not be saved to its project.")); };

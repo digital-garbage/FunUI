@@ -7,6 +7,6 @@ let memory = null;
 export const rememberFolds = (m) => { memory = m; };
 const opened = new Map();              // used until a project is open
 
-/** `id`: a stable name for the group. `summary`: one short line shown beside the label while it is closed. `fallback`: open when never touched. */
-export const fold = (id, label, rows, summary, fallback = false) => c.inset.fold({ label, summary, open: (memory ? memory.get(id) : opened.get(id)) ?? fallback,
+/** `id`: a stable name for the group. `summary`: one short line shown beside the label while it is closed. `fallback`: open when never touched. `actions`: buttons kept in the header. */
+export const fold = (id, label, rows, summary, fallback = false, actions = []) => c.inset.fold({ label, summary, actions, open: (memory ? memory.get(id) : opened.get(id)) ?? fallback,
   onToggle: (open) => { opened.set(id, open); if (memory) memory.set(id, open); }, rows: rows.flat().filter(Boolean) });

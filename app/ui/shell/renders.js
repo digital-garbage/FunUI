@@ -38,6 +38,9 @@ export async function waitJob(read, id, sleep = (ms) => new Promise((r) => setTi
   } finally { active.delete(id); asked.delete(id); changed(); }
 }
 
+/** The same video twice: the backend answers a request it has already made with the file it has. */
+export const sameTake = (a, b) => Boolean(a && b && a.media && b.media) && keyOf(a.media) === keyOf(b.media) && (a.promptId || "") === (b.promptId || "");
+
 /** Where the render `now` sits among `takes` (-1: it is not one of them). One run can have several files: as it came, upscaled, interpolated. */
 export function takeAt(takes, now) {
   if (!now) return -1;

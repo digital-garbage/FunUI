@@ -77,7 +77,7 @@ export const story = (app, own) => {
   return c.region.stack({ gap: "sm", fill: true, children: [
     c.toolbar.default({ items: [c.label.section({ text: "Global prompt" })], trailing: [shortcut] }),
     box, warn, retry,
-    c.collapsible.default({ label: "+ Variables", body: variablesPanel(app, own) }),
+    c.collapsible.default({ label: "Variables", body: variablesPanel(app, own) }),
   ] });
 };
 

@@ -62,3 +62,12 @@ test("a take from before runs had ids is found by its file, not taken for the on
   assert.equal(stepTake(p, p.scenes[0], 1), true);
   assert.deepEqual(p.scene_variants.s.map((t) => t.rating), ["liked", ""]);
 });
+
+test("a video listed twice counts once, so every take after it can be reached", () => {
+  const p = proj(), first = p.scene_variants.a[0];
+  p.scene_variants.a.push({ ...first, rating: "" }, { ...first, rating: "" }, { media: { filename: "4.mp4" }, promptId: "p4", rating: "" });
+  assert.equal(takesOf(p, p.scenes[0]).list.length, 4);
+  assert.equal(stepTake(p, p.scenes[0], 1), true);
+  assert.equal(p.scene_renders.a.media.filename, "4.mp4");
+  assert.equal(takesOf(p, p.scenes[0]).at, 3);
+});

@@ -1,5 +1,5 @@
 // Takes: every render of a scene stays in project.scene_variants; stepping puts another one on the clip.
-import { takeAt } from "./renders.js";
+import { sameTake, takeAt } from "./renders.js";
 import { effFps, genUnitId, unitRoot } from "./scenes.js";
 
 /** The render a scene gets from its unit's one clip: a cut half plays from where its half begins. */
@@ -9,7 +9,8 @@ export const renderFor = (sc, p, media, unitSec, promptId, text, expandedText, s
 /** The scene whose renders the unit shares, its takes (oldest first), and where the clip's own render sits among them (-1: none). */
 export function takesOf(p, scene) {
   const head = unitRoot(p, genUnitId(scene)) || scene;
-  const list = (p.scene_variants || {})[head.id] || [];
+  const all = (p.scene_variants || {})[head.id] || [];
+  const list = all.filter((t, i) => all.findIndex((x) => sameTake(x, t)) === i || !t.media);          // one video listed twice would make every step onto its second place land on the first
   const now = (p.scene_renders || {})[head.id];
   const at = takeAt(list, now);
   return { head, list, at };

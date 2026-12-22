@@ -35,13 +35,15 @@ export function variablesPanel(app, own) {
   const write = (list) => { const next = list.map((v) => ({ name: String(v.name || "").replace(/^\$+/, "").trim(), value: String(v.value || "") })).filter((v) => v.name || v.value);
     if (JSON.stringify(next) !== JSON.stringify(rows())) p.setField("variables", next); };
   const freeName = () => { const used = new Set(rows().map((v) => v.name)); let n = 1; while (used.has(n > 1 ? `name${n}` : "name")) n += 1; return n > 1 ? `name${n}` : "name"; };          // two of one name: only the last would count
+  const toNew = () => { const names = page.node.querySelectorAll("input"), last = names[names.length - 1]; if (last) { last.focus(); last.select(); } };          // the new row is the last one: its name is ready to be typed
   const draw = () => { shown = JSON.stringify([p.project && p.project.id, rows()]); page.set([
-    ...rows().map((v, i) => c.region.stack({ gap: "sm", children: [c.field.row({
-      fields: [c.field.default({ label: "Name", control: c.input.sm({ label: "Name", value: v.name, placeholder: "name", onCommit: (x) => { const l = clone(rows()); l[i].name = variableName(x, l.filter((_, k) => k !== i).map((o) => o.name)); const other = l[i].name !== x; write(l); if (other) queueMicrotask(draw); } }) }),
-        c.field.default({ label: "Value", control: c.textarea.md({ fold: true, label: "Value", value: v.value, placeholder: "text", onCommit: (x) => { const l = clone(rows()); l[i].value = x; write(l); } }) })] }),
-      c.toolbar.default({ items: [], trailing: [c.button.sm({ icon: "close", label: "Remove", tone: "ghost", title: "Remove", onClick: () => { write(rows().filter((_, k) => k !== i)); draw(); } })] })] })),
-    c.field.default({ label: "Variables", hint: "Write $name in a prompt; it becomes the variable's text when you generate.",
-      control: c.button.sm({ label: "+ Add variable", tone: "ghost", disabled: !p.project, onClick: () => { write([...rows(), { name: freeName(), value: "" }]); draw(); } }) }),
+    c.toolbar.default({ items: [c.hint.default({ text: "Write $name in a prompt; it becomes the variable's text when you generate." })],
+      trailing: [c.button.sm({ label: "+ Add variable", tone: "ghost", disabled: !p.project, onClick: () => { write([...rows(), { name: freeName(), value: "" }]); draw(); toNew(); } })] }),
+    c.list.columns({ columns: ["Name", "Value"], empty: "No variables yet.", onRemove: (_, i) => { write(rows().filter((_v, k) => k !== i)); draw(); },
+      items: rows().map((v, i) => ({ label: `$${v.name}`, cells: [
+        c.input.sm({ label: "Name", value: v.name, placeholder: "name", onCommit: (x) => { const l = clone(rows()); l[i].name = variableName(x, l.filter((_, k) => k !== i).map((o) => o.name)); const other = l[i].name !== x; write(l); if (other) queueMicrotask(draw); } }),
+        c.textarea.md({ fold: true, label: "Value", value: v.value, placeholder: "text", onCommit: (x) => { const l = clone(rows()); l[i].value = x; write(l); } }),
+      ] })) }),
   ]); restore(); };
   draw();
   own(app.on(() => { const typing = app.dom.typingIn(page.node); if (!typing && shown !== JSON.stringify([p.project && p.project.id, rows()])) draw(); }));

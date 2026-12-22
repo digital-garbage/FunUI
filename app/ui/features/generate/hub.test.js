@@ -520,3 +520,17 @@ test("a first or last frame deleted from the bin is let go before anything is ma
   assert.equal(sent[0].made.text, "x");
   assert.ok(sent[0].made.frames > 0);
 });
+
+test("the same request again adds no second take: the take it made is put on the clip with its rating, and that is said", async () => {
+  const { app, doc } = rig("idle", { generate: async () => true });
+  const take = (n, rating = "") => ({ media: { filename: `${n}.mp4` }, promptId: `p${n}`, rating });
+  doc.scene_variants = { a: [take("a", "10"), take("b"), take("c")] };
+  doc.scene_renders = { a: { media: { filename: "c.mp4" }, promptId: "pc" } };
+  doc.scenes[0].rating = "1";
+  app.generate.run.state.promptId = "pa";                    // the backend answers with the run that made a.mp4
+  await app.runner.units(["a"], 1);
+  assert.deepEqual(doc.scene_variants.a.map((t) => [t.media.filename, t.rating]), [["a.mp4", "10"], ["b.mp4", ""], ["c.mp4", "1"]]);
+  assert.equal(doc.scene_renders.a.media.filename, "a.mp4");
+  assert.equal(doc.scenes[0].rating, "10");
+  assert.match(document.body.textContent, /same as for Take 1/);
+});
