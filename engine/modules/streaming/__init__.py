@@ -33,6 +33,7 @@ SETTINGS = {
         {"value": "plain", "label": "Plain"}, {"value": "spark", "label": "SparkStreamer"}, {"value": "mix", "label": "Mix Forcing"}],
              "hint": "Plain: the model as it is, the finished chunks laid in front of the new one. SparkStreamer: Alibaba's adapter file, "
                      "4 steps a chunk. Mix Forcing: for the Mix Forcing LoRA (load it in the LoRA list), its own rules.", "when": _ON},
+    # Plain
     "motion_continuity": {"type": "bool", "default": False, "label": "Continue motion between chunks",
                           "hint": "Reuse up to 17 frames from the previous chunk as a fixed overlap. Only new frames are saved. "
                                   "Project motion continuity can also guide the first chunk from the previous scene.", "when": _PLAIN},
@@ -41,33 +42,21 @@ SETTINGS = {
                               "excluding the chunk that supplies the overlap.", "when": _MOTION},
     "older_count": {"type": "int", "default": 1, "min": 1, "max": 5, "label": "Older chunks in view", "ui": "slider",
                     "hint": "How many chunks before the overlap source to keep in view.", "when": {**_MOTION, "older_history": True}},
-    # every mode
-    "timed": {"type": "multiline", "default": "", "label": "Timed prompts",
-              "hint": "One line per change, from that time on: '30: the new prompt' (seconds) or '1:30: the new prompt'. Before the first line the job's "
-                      "own prompt is used. Each line gets the scene's prefix, shortcuts and postfix. You can also write them in a scene's "
-                      "text (or the global prompt) with a '&' in front, such as '&30: the new prompt': that scene then uses them too. The prompt changes at the chunk start nearest to each time.", "when": _ON},
-    "every": {"type": "int", "default": 1, "min": 1, "max": 20, "label": "Show it every N chunks", "ui": "slider",
-              "hint": "How often the longer video is sent to the app while it grows. 1 is after every chunk.", "when": _ON},
-    "steps": {"type": "int", "default": 8, "min": 0, "max": 60, "label": "Steps per chunk", "ui": "slider",
-              "hint": "Every chunk runs this many steps of the run's own sampler, so a clip costs chunks times that. 0 keeps the sampler's count.",
-              "when": _NOT_SPARK},
-    "chunk": {"type": "int", "default": 5, "min": 2, "max": 128, "label": "Chunk length (latent frames)", "ui": "slider", "estimate": "latent_seconds",
-              "hint": "Latent frames in each chunk: 5 is 17 video frames (about 0.7 s), 10 is 34, 20 is 68, 37 is 124 (a block of 5 latent frames is 17 frames, so multiples of 5 fit the model best). Longer chunks keep motion steadier inside "
-                      "each chunk and show seams less often, but each one costs more and the video grows in bigger steps. SparkStreamer and Mix "
-                      "Forcing were trained with 5, so other lengths there are an experiment.", "when": _ON},
-    # Plain
-    "seam": {"type": "enum", "default": "alone", "label": "Picture decoding", "ui": "segmented", "options": [
-        {"value": "alone", "label": "Each chunk alone"}, {"value": "joint", "label": "With the chunk before"}],
-             "hint": "Alone decodes each chunk to pictures the way the model made it, a fresh start every time. With the chunk before decodes the two "
-                     "together: smoother at the seam, but the new chunk's first latent frame was made as a single start picture and is read as four. Motion overlap always decodes the held frames with the new ones.",
-             "when": _ON},
+    "history": {"type": "int", "default": 2, "min": 1, "max": 5, "label": "Past chunks in view", "ui": "slider",
+                "hint": "How many finished chunks each new chunk sees. More keeps motion and look together but each chunk costs more.", "when": _CLASSIC},
     "tail": {"type": "int", "default": 0, "min": 0, "max": 128, "max_from": "chunk", "max_from_default": 5, "ui": "slider",
              "label": "Latent frames of the last chunk in view",
              "hint": "0 shows the whole chunk. Fewer: the next chunk sees only this many latent frames from the end of the last one (4 video "
                      "frames each), so it cannot fall back to that chunk's start, and each chunk costs less memory. Below the whole chunk, "
                      "only the last chunk is in view.", "when": _CLASSIC},
-    "history": {"type": "int", "default": 2, "min": 1, "max": 5, "label": "Past chunks in view", "ui": "slider",
-                "hint": "How many finished chunks each new chunk sees. More keeps motion and look together but each chunk costs more.", "when": _CLASSIC},
+    "past_first": {"type": "bool", "default": False, "label": "Start picture of past chunks in view",
+                   "hint": "Each past chunk's own first latent frame (a single start picture) is left out of what the new chunk sees, so the new chunk "
+                           "cannot fall back to it. The rest of the past chunk stays, in its place.", "when": _CLASSIC},
+    "anchor": {"type": "bool", "default": True, "label": "Keep the first frame in view",
+               "hint": "Once the first chunk is out of view, its first frame stays as a reference, so the look does not drift.", "when": _CLASSIC},
+    "cache": {"type": "enum", "default": "off", "options": [{"value": "on", "label": "On"}, {"value": "off", "label": "Off"}], "label": "History cache",
+              "hint": "Reads each finished chunk once and keeps its keys and values, so every step only works on the new chunk: much faster. Finished "
+                      "chunks do not see the new one. Off sends the finished chunks as condition rows every step.", "when": _CLASSIC},
     "refs_each": {"type": "bool", "default": True, "label": "Reference in every chunk",
                   "hint": "The reference pictures and clips are laid in front of every chunk, not only the first, so the look cannot drift away from them.",
                   "when": _PLAIN},
@@ -75,18 +64,10 @@ SETTINGS = {
         {"value": "tail", "label": "Sound tail"}, {"value": "all", "label": "All past chunks"}, {"value": "none", "label": "None"}],
               "hint": "With the whole sound of the past chunks in view the model tends to play it again. The last half second lets it carry on from "
                       "where the sound ends. With motion continuity the tail spans the overlap. None leaves sound unconditioned.", "when": _PLAIN},
-    "past_first": {"type": "bool", "default": False, "label": "Start picture of past chunks in view",
-                   "hint": "Each past chunk's own first latent frame (a single start picture) is left out of what the new chunk sees, so the new chunk "
-                           "cannot fall back to it. The rest of the past chunk stays, in its place.", "when": _CLASSIC},
-    "anchor": {"type": "bool", "default": True, "label": "Keep the first frame in view",
-               "hint": "Once the first chunk is out of view, its first frame stays as a reference, so the look does not drift.", "when": _CLASSIC},
     "continue_wording": {"type": "bool", "default": False, "label": "Continue wording",
                          "hint": "Adds words of its own to the prompt: every chunk after the first reads it with a short lead-in saying the video continues "
                                  "without a cut. Off, the model reads only your prompt (prefixes, global prompt and postfixes). Without the lead-in each chunk "
                                  "may play the whole prompt from its start again.", "when": _PLAIN},
-    "cache": {"type": "enum", "default": "off", "options": [{"value": "on", "label": "On"}, {"value": "off", "label": "Off"}], "label": "History cache",
-              "hint": "Reads each finished chunk once and keeps its keys and values, so every step only works on the new chunk: much faster. Finished "
-                      "chunks do not see the new one. Off sends the finished chunks as condition rows every step.", "when": _CLASSIC},
     # SparkStreamer
     "adapter": {"type": "model", "kind": "spark_adapter", "default": "", "optional": True, "label": "SparkStreamer adapter file",
                 "hint": "Alibaba's SparkStreamer-H3 adapter (adapter.pt, in the loras or spark folder). 4 steps a chunk, the last 5 chunks in view, "
@@ -101,4 +82,23 @@ SETTINGS = {
     "mix_history": {"type": "int", "default": 12, "min": 1, "max": 12, "label": "Past chunks kept", "ui": "slider",
                     "hint": "The LoRA was trained with up to 12. Fewer use less memory. Each chunk sees one prompt (use Timed prompts) and the "
                             "reference picture.", "when": _MIX},
+    # every mode
+    "chunk": {"type": "int", "default": 5, "min": 2, "max": 128, "label": "Chunk length (latent frames)", "ui": "slider", "estimate": "latent_seconds",
+              "hint": "Latent frames in each chunk: 5 is 17 video frames (about 0.7 s), 10 is 34, 20 is 68, 37 is 124 (a block of 5 latent frames is 17 frames, so multiples of 5 fit the model best). Longer chunks keep motion steadier inside "
+                      "each chunk and show seams less often, but each one costs more and the video grows in bigger steps. SparkStreamer and Mix "
+                      "Forcing were trained with 5, so other lengths there are an experiment.", "when": _ON},
+    "steps": {"type": "int", "default": 8, "min": 0, "max": 60, "label": "Steps per chunk", "ui": "slider",
+              "hint": "Every chunk runs this many steps of the run's own sampler, so a clip costs chunks times that. 0 keeps the sampler's count.",
+              "when": _NOT_SPARK},
+    "seam": {"type": "enum", "default": "alone", "label": "Picture decoding", "ui": "segmented", "options": [
+        {"value": "alone", "label": "Each chunk alone"}, {"value": "joint", "label": "With the chunk before"}],
+             "hint": "Alone decodes each chunk to pictures the way the model made it, a fresh start every time. With the chunk before decodes the two "
+                     "together: smoother at the seam, but the new chunk's first latent frame was made as a single start picture and is read as four. Motion overlap always decodes the held frames with the new ones.",
+             "when": _ON},
+    "timed": {"type": "multiline", "default": "", "label": "Timed prompts",
+              "hint": "One line per change, from that time on: '30: the new prompt' (seconds) or '1:30: the new prompt'. Before the first line the job's "
+                      "own prompt is used. Each line gets the scene's prefix, shortcuts and postfix. You can also write them in a scene's "
+                      "text (or the global prompt) with a '&' in front, such as '&30: the new prompt': that scene then uses them too. The prompt changes at the chunk start nearest to each time.", "when": _ON},
+    "every": {"type": "int", "default": 1, "min": 1, "max": 20, "label": "Show it every N chunks", "ui": "slider",
+              "hint": "How often the longer video is sent to the app while it grows. 1 is after every chunk.", "when": _ON},
 }

@@ -34,10 +34,11 @@ def _slot(n):
 
 
 SETTINGS = {
-    "merge": {"type": "bool", "default": False, "label": "Merge into the weights",
-              "hint": "Folds the LoRAs into the int8 weights, so sampling runs at the speed of a run without LoRAs. The first run with a new set of files and strengths takes several seconds to merge; the next runs with the same set keep the merge. The weights are rounded again, so the look can shift slightly. Only int8 weights; other layers use the normal way. Not for LoRAs set to First or Second."},
     "count": {"type": "enum", "default": 1, "label": "How many", "hint": "How many LoRA files are used together in this run.",
               "options": [{"value": n, "label": str(n)} for n in range(1, MAX + 1)]},
 }
 for _n in range(1, MAX + 1):
     SETTINGS.update(_slot(_n))
+# it applies to every file above
+SETTINGS["merge"] = {"type": "bool", "default": False, "label": "Merge into the weights",
+                     "hint": "Folds the LoRAs into the int8 weights, so sampling runs at the speed of a run without LoRAs. The first run with a new set of files and strengths takes several seconds to merge; the next runs with the same set keep the merge. The weights are rounded again, so the look can shift slightly. Only int8 weights; other layers use the normal way. Not for LoRAs set to First or Second."}

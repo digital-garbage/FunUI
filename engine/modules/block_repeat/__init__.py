@@ -27,8 +27,8 @@ SETTINGS = {
                "hint": "e.g. 31-40, or 20,35. Somewhere in 20-41 works best.", "when": {"enabled": True}},
     "times": {"type": "int", "default": 1, "min": 1, "max": 4, "label": "Extra passes",
               "hint": "1 = each block runs twice. More drifts further.", "when": {"enabled": True}},
-    "video_only": {"type": "bool", "default": False, "label": "Video only",
-                   "hint": "Keeps the sound out of it. Try this if people start talking unprompted.", "when": {"enabled": True}},
     "steps": {"type": "int", "default": 0, "min": -50, "max": 50, "label": "Which steps",
               "hint": "0 = every step. 3 = only the last 3. -3 = only the first 3.", "when": {"enabled": True}},
+    "video_only": {"type": "bool", "default": False, "label": "Video only",
+                   "hint": "Keeps the sound out of it. Try this if people start talking unprompted.", "when": {"enabled": True}},
 }
