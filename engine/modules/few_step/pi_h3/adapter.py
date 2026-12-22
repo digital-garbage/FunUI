@@ -109,14 +109,20 @@ def parse(path, label=""):
 def verify(adapter, native):
     """The file must fit this model exactly; a partial fit would render noise, so a mismatch ends the run."""
     sd = native.state_dict()
+
+    def shape(key):
+        """A compressed layer keeps its weight packed: what counts is the weight it stands for."""
+        name, _, leaf = key.rpartition(".")
+        layer = native.get_submodule(name)
+        return (layer.out_features, layer.in_features) if leaf == "weight" and hasattr(layer, "in_features") else tuple(sd[key].shape)
     for key, tensor in adapter.full.items():
         if key not in sd:
             raise ValueError(f"{adapter.label} does not fit this model: {key} is not in it (is this the MiniMax H3 FL2VA model?)")
-        if tuple(sd[key].shape) != tuple(tensor.shape):
+        if shape(key) != tuple(tensor.shape):
             raise ValueError(f"{adapter.label} does not fit this model: {key} is {tuple(tensor.shape)} there, "
-                             f"{tuple(sd[key].shape)} here")
+                             f"{shape(key)} here")
     for key, (a, b) in adapter.lora.items():
-        if key not in sd or tuple(sd[key].shape) != (b.shape[0], a.shape[1]):
+        if key not in sd or shape(key) != (b.shape[0], a.shape[1]):
             raise ValueError(f"{adapter.label} does not fit this model at {key}")
 
 

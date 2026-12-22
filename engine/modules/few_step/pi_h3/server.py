@@ -45,10 +45,13 @@ class Replace:
 
     def hook(self, module, args, out):
         x = args[0]
-        if isinstance(module, torch.nn.Linear):
-            w = self.fit("weight", x) if "weight" in self.tensors else module.weight.to(x.dtype)
-            b = self.fit("bias", x) if "bias" in self.tensors else (None if module.bias is None else module.bias.to(x.dtype))
-            new = F.linear(x, w, b)
+        if hasattr(module, "in_features"):                 # a linear layer in any weight format: the file's own weight is plain, so it runs plainly
+            old = getattr(module, "bias", None)
+            b = self.fit("bias", x) if "bias" in self.tensors else None if old is None else old.to(device=x.device, dtype=x.dtype)
+            if "weight" in self.tensors:
+                new = F.linear(x, self.fit("weight", x), b)
+            else:                                          # only the bias is replaced: the layer's own product stays
+                new = out + (b if old is None else b - old.to(b)).to(out.dtype)
         elif isinstance(module, torch.nn.RMSNorm):
             new = F.rms_norm(x, module.normalized_shape, self.fit("weight", x), module.eps)
         else:

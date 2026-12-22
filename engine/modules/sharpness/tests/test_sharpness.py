@@ -120,3 +120,19 @@ def test_advanced_does_not_learn_from_probes_or_second_calls_in_one_step():
         got = fn(edge(i * 0.1), None)
         assert fn(probe, None) is probe
     assert (got[:, :, 0, :, 4] > 1.2).all()
+
+
+def test_classic_is_the_same_after_trial_passes():
+    got = []
+    for probes in (0, 2):
+        hooks, _ = install(amount=1, last_part=1)
+        hooks.state.steps = 2
+        fn = hooks.wrap("model_call", lambda x, s: x)
+        hooks.state.probing = True
+        for i in range(probes):
+            hooks.state.step = i
+            fn(edge(0.9), None)
+        hooks.state.probing = False
+        hooks.state.step = 0
+        got.append(fn(edge(0.2), None))
+    assert torch.equal(got[0], got[1])

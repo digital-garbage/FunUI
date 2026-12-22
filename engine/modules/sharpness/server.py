@@ -48,12 +48,14 @@ def sample(run) -> None:
     def model_call(call, x, sigma, *rest):
         nonlocal previous, prior, previous_step
         out = call(x, sigma, *rest)
+        if state.probing:                              # a trial start of the seed search is not part of this run
+            return out
         step, total = state.step, max(1, state.steps)
         if advanced:
             start = max(1, total - math.ceil(total * last))
-            # Only the primary prediction of a step advances the history. Probe
-            # passes, corrector evaluations and earlier steps need no buffers.
-            if state.probing or step == previous_step:
+            # Only the primary prediction of a step advances the history. Corrector
+            # evaluations and earlier steps need no buffers.
+            if step == previous_step:
                 return out
             if step < start - 2:
                 previous = prior = previous_step = None

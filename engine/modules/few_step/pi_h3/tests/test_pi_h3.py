@@ -155,3 +155,28 @@ def test_denoise_uses_the_shifts_a_module_brings():
         return model.denoise(cond, shapes, 3, torch.tensor([1.0, 0.5, 0.0]), steppers.STEPPERS["euler"], hooks.stepper(), torch.device("cpu"),
                              wrap=hooks.wrap, state=hooks.state, run_hooks=hooks, **kw)[0]
     assert torch.equal(go(), go(sampling=model.sampling)) and not torch.allclose(go(), go(sampling=other))
+
+
+def test_the_file_replaces_weights_of_an_int8_model_too(tmp_path):
+    from backend import quant
+    plain, packed = tiny_h3(blocks=2), tiny_h3(blocks=2)
+    packed.denoiser.load_state_dict(plain.denoiser.state_dict())
+    names = [n for n, m in packed.denoiser.named_modules() if n.endswith("attn.out_proj") and n.startswith("blocks.")]
+    quant.to_int8_rot(packed.denoiser, names, 16)
+    path = make_file(tmp_path, plain)
+    outs = []
+    for model in (plain, packed):
+        hooks = RunHooks()
+        server.sample(ModuleRun("pi_h3", {"adapter": "x"}, hooks, ctx_for(path), model=model))
+        outs.append(forward(model, hooks))
+        hooks.close()
+    assert type(packed.denoiser.get_submodule(names[0])).__name__ != "Linear"
+    assert torch.allclose(outs[0], outs[1], atol=1e-5)          # the replaced layers are the file's in both
+
+
+def test_a_bias_alone_is_replaced_in_any_layer():
+    layer = torch.nn.Linear(4, 3)
+    r = server.Replace(layer)
+    r.tensors["bias"] = torch.ones(3)
+    x = torch.randn(2, 4)
+    assert torch.allclose(r.hook(layer, (x,), layer(x)), x @ layer.weight.T + 1, atol=1e-6)

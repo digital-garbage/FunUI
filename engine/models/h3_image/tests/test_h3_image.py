@@ -129,3 +129,8 @@ def test_decode_drops_the_time_axis(monkeypatch):
     model = object.__new__(srv.H3Image)
     model.vae, model.vae_info = torch.nn.Linear(1, 1), {}
     assert model.decode(torch.zeros(1, 24, 1, 4, 6)).shape == (1, 64, 96, 3)
+
+
+def test_a_size_the_model_cannot_make_is_refused_before_anything_is_loaded():
+    with pytest.raises(ValueError, match="multiple of 16"):
+        server.run({"size": {"width": 1000, "height": 1000}}, None)

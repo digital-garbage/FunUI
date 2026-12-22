@@ -189,6 +189,8 @@ def run(manifest, ctx) -> dict:
     from backend.sampling import schedules, steppers
     size = manifest["size"]
     width, height = size["width"], size["height"]
+    if width % 16 or height % 16 or width < 16 or height < 16:
+        raise ValueError(f"A picture's size is a multiple of 16; {width}x{height} is not.")
     settings = sampling_settings(manifest)
     precision = manifest["model"].get("text_precision", "fp32")
     if precision not in TEXT_PRECISIONS:
@@ -239,8 +241,6 @@ def run(manifest, ctx) -> dict:
                 fitted = size_within_area(p.shape[2], p.shape[1], width * height) if ph3 else size_short_edge(p.shape[2], p.shape[1], IMAGE_REF_SHORT_EDGE, IMAGE_REF_VAE_MAX_SHORT_EDGE)
                 z = model.encode_picture(resize(p, *fitted), ctx.device)
                 refs.append({"kind": "image", "latent_h": z.shape[-2], "latent_w": z.shape[-1], "latent": z})
-    if width % 16 or height % 16 or width < 16 or height < 16:
-        raise ValueError(f"A picture's size is a multiple of 16; {width}x{height} is not.")
     shape = torch.Size([1, 24, 1, height // 16, width // 16])
     base = schedules.SCHEDULES[settings["schedule"]](model.sampling, settings["steps"])
     hooks.state.steps = len(base) - 1
@@ -260,7 +260,8 @@ def run(manifest, ctx) -> dict:
 
     hooks.merge_in(ctx.device, False)             # this model does not fold LoRA into its weights: what a module asked to merge rides beside the layer instead
     _say(ctx, f"sampling {steps} steps at {width}x{height}")
-    working = WORKING_BASE + (height // 32) * (width // 32) * WORKING_PER_TOKEN
+    tokens = (height // 32) * (width // 32) + sum((r["latent_h"] // 2) * (r["latent_w"] // 2) for r in refs)          # the pictures ride in the same sequence
+    working = WORKING_BASE + tokens * WORKING_PER_TOKEN
     with ctx.memory.use(names["h3i.dit"], working_bytes=working):
         latent = model.denoise(cond, shape, manifest["seed"], sigmas, steppers.STEPPERS[settings["sampler"]], hooks.stepper(before, after),
                                ctx.device, wrap=hooks.wrap, state=hooks.state, run_hooks=hooks, refs=refs,
