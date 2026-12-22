@@ -27,7 +27,7 @@ export function parseAddress(text) {
   const m = rest.match(/^\[?([^\]]+?)\]?(?::(\d{1,5}))?$/);                            // host, host:port, [v6]:port
   if (m && !(rest.split(":").length > 2 && !rest.startsWith("["))) { out.host = m[1]; if (m[2]) out.port = Number(m[2]); }
   else out.host = rest;
-  if (out.port != null && !(out.port > 0 && out.port < 65536)) delete out.port;
+  if (out.port != null && !(out.port > 0 && out.port < 65536)) { delete out.port; out.wrongPort = true; }          // said, never replaced by 22 behind the person's back
   return out;
 }
 

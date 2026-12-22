@@ -14,7 +14,8 @@ test("the line a rental site gives is read whole, and the tunnel part is ignored
 });
 
 test("nonsense ports are dropped, empty is empty", () => {
-  assert.deepEqual(parseAddress("h:99999"), { host: "h" });
+  assert.deepEqual(parseAddress("h:99999"), { host: "h", wrongPort: true });
+  assert.equal(parseAddress("ssh -p abc root@h").wrongPort, true);
   assert.deepEqual(parseAddress("  "), {});
   assert.equal(addressText({ host: "h", port: 22 }), "h");
   assert.equal(addressText({ host: "h", port: 5 }), "h:5");

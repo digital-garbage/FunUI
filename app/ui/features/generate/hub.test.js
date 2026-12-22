@@ -29,6 +29,22 @@ test("a run that finished before the page reloaded lands on every clip of its un
   assert.ok(doc.scene_renders.b.inSec > 0, "the cut half plays from its cut");
 });
 
+test("a run from before the reload goes to its own project while another one is open", async () => {
+  let look = null;
+  const { handlers, app } = rig("running", { subscribe: (fn) => { look = fn; return () => {}; } });
+  const other = { id: "Q", frame_rate: 25, scenes: [{ id: "z", text: "y" }] };
+  const asked = [];
+  app.project.editFor = async (id, fn) => { asked.push(id); return fn(other); };
+  handlers.adopt({ sceneId: "z", projectId: "Q" });
+  assert.deepEqual(asked, []);
+  app.generate.run.state.phase = "done";
+  look(app.generate.run.state);
+  look(app.generate.run.state);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(asked, ["Q"]);
+  assert.equal(other.scene_renders.z.media.filename, "a.mp4");
+});
+
 test("a queue the backend refuses is said in the refusal's own words, not thrown", async () => {
   const { host } = rig("idle", { generate: async () => false, run: { state: { phase: "idle", images: [], error: { message: "node 7 refused the graph" } } } });
   host.querySelector("button").click();           // ▶ Generate

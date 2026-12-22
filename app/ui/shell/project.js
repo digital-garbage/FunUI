@@ -54,6 +54,7 @@ const put = (project, keepalive) => json("PUT", `${BASE}/${encodeURIComponent(pr
  * selection. Nothing here draws; the timeline subscribes.
  */
 const TYPING = 1200;       // ms after the last keystroke that still counts as typing
+const LONGEST = 60000;     // ms an edit may wait for a pause before it is saved anyway
 const KEPT = ["editor_settings", "models"];
 
 export function createProject({ onChange, onError, onOpen, keepConsistent, beforeSwitch = async () => {} } = {}) {
@@ -81,6 +82,7 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
   if (typeof document !== "undefined") document.addEventListener("keydown", () => { lastKey = Date.now(); }, true);
   let saving = null;      // the PUT in flight, so a queued one waits for it
   let dirty = false;
+  let since = 0;          // when the oldest edit not yet written was made
   // Bumped by every open/newProject/importProject, BEFORE their own await --
   // so a switch that starts and then loses a race (two imports, or an import
   // overlapping an open()) can tell, once its fetch finally answers, that a
@@ -142,23 +144,21 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
     // then saved -- once the timer finally fired -- against whatever project
     // had since replaced it.
     //
-    // ponytail: `dirty`/`timer`/`saving` stay single, shared flags rather than
-    // one per target. A second edit landing on a DIFFERENT project before this
-    // one's timer fires still cancels it (real, narrower race: an edit during
-    // a switch's gap, then another edit to the new project, both inside one
-    // debounce window). Upgrade to a per-target queue if that ever shows up
-    // outside a deliberately hostile test.
+    // One set of flags is enough: a switch writes the edits of its own gap before it replaces the project (settle).
     const target = project;
+    if (!dirty) since = Date.now();
     dirty = true;
     if (timer) clearTimeout(timer);
     const every = Number(target && target.editor_settings && target.editor_settings.autosave_sec);
+    const left = () => Math.max(0, LONGEST - (Date.now() - since));
     const tick = () => {
-      // Never save under someone's fingers: wait until they have stopped typing.
-      const wait = TYPING - (Date.now() - lastKey);
+      // Never save under someone's fingers: wait until they have stopped typing, but not for ever.
+      const wait = Math.min(TYPING - (Date.now() - lastKey), left());
       if (wait > 0) timer = setTimeout(tick, wait);
       else flush(target);
     };
-    timer = setTimeout(tick, (every > 0 ? every : 3) * 1000);
+    const pause = (every > 0 ? every : 3) * 1000;
+    timer = setTimeout(tick, Math.min(pause, left()));
   }
 
   let saveFailed = false;
@@ -166,6 +166,11 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
   async function saved() {
     await flush();
     if (saveFailed && dirty) throw new Error("This project could not be saved, so it stays open. Check the connection and try again.");
+  }
+  /** Edits made while the next project was on its way are written too, before it takes the place of this one. */
+  async function settle(mine) {
+    while (dirty && mine === generation) await saved();
+    return mine === generation;
   }
   async function flush(target = project, leaving = false) {
     if (timer) { clearTimeout(timer); timer = null; }
@@ -183,6 +188,7 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
       if (target && saved && target.id === saved.id) target.updated_at = saved.updated_at;
     }).catch((err) => {
       dirty = true; saveFailed = true;    // it is still unsaved, so say so
+      since = Date.now();                 // and the next try waits its turn again
       if (onError) onError(err);
     }).finally(() => { saving = null; });
     return saving;
@@ -229,7 +235,7 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
       // A newer switch already won this race (another open/new/import started
       // after this one and has already landed) -- applying this one now would
       // silently pull the user back to a project they already left.
-      if (mine !== generation) return project;
+      if (!(await settle(mine))) return project;
       project = found;
       fresh = false;
       selected = (project.scenes || [])[0]?.id ?? null;
@@ -242,7 +248,8 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
       const mine = ++generation;
       await beforeSwitch(); await saved();
       const made = await create(name);
-      if (mine !== generation) {
+      const go = await settle(mine).catch((err) => { remove(made.id).catch(() => {}); throw err; });
+      if (!go) {
         // Superseded by a newer switch -- this one already created a real
         // project on the server that nothing will ever show. Best-effort:
         // a failed cleanup leaves an orphan, which is the pre-existing
@@ -274,7 +281,8 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
       const mine = ++generation;
       await beforeSwitch(); await saved();
       const imported = await json("POST", `${BASE}/import`, data);
-      if (mine !== generation) {
+      const go = await settle(mine).catch((err) => { remove(imported.id).catch(() => {}); throw err; });
+      if (!go) {
         remove(imported.id).catch(() => {});   // superseded -- see newProject()
         return project;
       }
@@ -334,16 +342,16 @@ export function createProject({ onChange, onError, onOpen, keepConsistent, befor
     edit(fn) {
       if (!project) return false;
       const before = JSON.stringify(project);
-      const redo = future;                               // an edit that changes nothing leaves the redo line alone
+      const redo = future, undo = past.slice();          // an edit that changes nothing leaves undo and redo alone
       remember();
       let result;
       try { result = fn(project); } catch (err) {         // a half-made edit must not stay in memory to be saved by the next one
         Object.keys(project).forEach((k) => delete project[k]);
         Object.assign(project, JSON.parse(before));
-        past.pop(); future = redo;
+        past = undo; future = redo;
         throw err;
       }
-      if (!result || JSON.stringify(project) === before) { past.pop(); future = redo; return result; }
+      if (!result || JSON.stringify(project) === before) { past = undo; future = redo; return result; }
       if (!sceneAt(selected)) selected = ((project.scenes || [])[0] || {}).id || null;     // the selected scene was removed
       scheduleSave();
       changed();

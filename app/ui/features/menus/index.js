@@ -63,6 +63,8 @@ export default {
         if (!(await c.modal.dialogue({ title: "Quit FunUI", confirmLabel: "Quit",
           message: "Close FunUI? Your project is saved first. A backend FunUI started itself stops with it; one that was already running keeps running." }).result)) return;
         await p.flush();
+        if (p.unsaved && !(await c.modal.dialogue({ title: "Not saved", tone: "danger", confirmLabel: "Quit without saving",
+          message: "The project could not be saved. Quitting now loses the changes since the last save." }).result)) return;
         const r = await app.api.quit();
         c.overlay.blocking({ message: r && r.backend_stays
           ? "FunUI is closed. The backend keeps running. You can close this tab; type funui in a terminal to open it again."

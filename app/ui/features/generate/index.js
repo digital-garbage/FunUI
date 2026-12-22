@@ -35,7 +35,8 @@ export default {
     const blocked = () => (app.backendHold && app.backendHold.text) || "";       // the backend installs an add-on or restarts: nothing new starts
 
     const record = (pid, unit, image, frames, promptId, text, expandedText) => { app.lastRun.n += 1; return p.editFor(pid, (pr) => {
-      const group = pr.scenes.filter((s) => genUnitId(s) === unit);
+      const of = typeof unit === "function" ? unit(pr) : unit;
+      const group = pr.scenes.filter((s) => genUnitId(s) === of);
       if (!group.length) return false;
       const secs = (frames || group.reduce((t, s) => t + effFrames(s, pr), 0) - (group.length - 1)) / (pr.frame_rate || 25);   // as queued, not as the project reads now
       const media = { filename: image.filename, subfolder: image.subfolder || "", type: image.type || "output" };
@@ -287,18 +288,26 @@ export default {
       g.waitForTerminal().then(finish);
       return true;
     };
-    // The page may know the run before it has opened a project: wait for the project, then claim or give up.
+    // The page may know the run before it has opened a project, and another project may be the open one: the result goes to its own project all the same.
     g.on("adopt", (a) => {
       if (claim(a)) return;
-      const off = app.on(() => {                      // until its project opens, or the run is over
-        if (!p.project) return;
-        if (claim(a)) return off();
-        const phase = g.run.state.phase;
-        if (phase === g.DONE || phase === g.FAILED || phase === g.CANCELLED) {
-          off();
-          tell("A run from before the reload finished, but its project or scene is not open here, so its result was not attached.");
-        }
-      });
+      let offs = [];
+      const look = () => {                            // until its project opens, or the run is over
+        if (!p.project || !offs.length) return;
+        const over = () => { offs.forEach((f) => f()); offs = []; };
+        const { phase, images, promptId, error } = g.run.state;
+        if (p.project.id === a.projectId) { over(); if (!claim(a)) tell("A run from before the reload is on, but its scene was removed. Its result will be in the results folder."); return; }
+        if (phase === g.DONE && images.length) {
+          over();
+          Promise.resolve(record(a.projectId, (pr) => { const s = pr.scenes.find((x) => x.id === a.sceneId); return s ? genUnitId(s) : null; }, images[images.length - 1], undefined, promptId)).then((kept) => {
+            if (kept === true) c.toast.info({ text: "A run from before the reload finished. Its result is in its own project." });
+            else if (kept === false) tell("A run from before the reload finished, but its scene was removed. The result is in the results folder.");
+          });
+        } else if (phase === g.DONE || phase === g.FAILED) { over(); tell((error && error.message) || "A run from before the reload ended without a result."); }
+        else if (phase === g.CANCELLED) over();
+      };
+      offs = [app.on(look), g.subscribe(look)];
+      look();
     });
     draw();
     const askTools = () => { Promise.resolve().then(() => app.api.toolJobs && app.api.toolJobs()).then((r) => { const n = r && Array.isArray(r.running) ? r.running.length : 0; const kinds = r && Array.isArray(r.kinds) ? r.kinds : []; if (n !== tools || kinds.join() !== toolKinds.join()) { tools = n; toolKinds = kinds; draw(); } }).catch(() => {}); };

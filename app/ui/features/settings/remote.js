@@ -94,6 +94,7 @@ export const remote = (app) => function mount() {
     else {
       const parsed = parseAddress(form.address.input.value);
       if (!parsed.host) return c.toast.warn({ text: "Fill in an SSH address or paste a link first." });
+      if (parsed.wrongPort) return c.toast.warn({ text: "The port in that address is not a number from 1 to 65535." });
       target = { kind: "ssh", host: parsed.user ? `${parsed.user}@${parsed.host}` : parsed.host,
                  ...(parsed.port ? { port: parsed.port } : {}),
                  ...((parsed.key || form.key.input.value) ? { identity: parsed.key || form.key.input.value } : {}) };
