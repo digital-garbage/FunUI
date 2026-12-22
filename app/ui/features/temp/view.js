@@ -4,6 +4,7 @@ import { composer } from "../../composer/composer.js";
 
 const ICON = { image: "image", video: "film", audio: "audio" };
 const PLACES = [{ value: "temp", label: "Generated" }, { value: "output", label: "Results folder" }];
+const counted = (n) => `${n} file${n === 1 ? "" : "s"}`;
 const EMPTY = { output: "Nothing in the results folder", temp: "Nothing generated since FunUI started" };
 const url = (f, where) => `/view?${new URLSearchParams({ filename: f.filename, subfolder: f.subfolder || "", type: where })}`;
 const size = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
@@ -49,8 +50,8 @@ export function mount({ dom, setFooter, close, onDeleted = () => {} }) {
 
   async function removePicked() {
     const list = files.filter((f) => picked.has(id(f)));
-    const ok = await composer.modal.dialogue({ title: `Delete ${list.length} files`, tone: "danger", confirmLabel: `Delete ${list.length}`,
-      message: `Delete ${list.length} files from ${where === "output" ? "the results folder" : "the generated files"} for good? They do not go to the trash. Clips that show them lose them.` }).result;
+    const ok = await composer.modal.dialogue({ title: `Delete ${counted(list.length)}`, tone: "danger", confirmLabel: "Delete",
+      message: `Delete ${counted(list.length)} from ${where === "output" ? "the results folder" : "the generated files"} for good? ${list.length === 1 ? "It does not go to the trash. A clip that shows it loses it." : "They do not go to the trash. Clips that show them lose them."}` }).result;
     if (!ok) return;
     let gone = 0, done = 0, why = "";
     const bar = composer.progress.bar({ value: 0, max: list.length, label: "Deleting" });
@@ -69,19 +70,22 @@ export function mount({ dom, setFooter, close, onDeleted = () => {} }) {
     await Promise.all([worker(), worker(), worker(), worker()]);
     picked.clear();
     selecting = false;
-    (why ? composer.toast.warn : composer.toast.good)({ text: why ? `Deleted ${gone} of ${list.length}. ${why}` : `Deleted ${gone} files.` });
+    (why ? composer.toast.warn : composer.toast.good)({ text: why ? `Deleted ${gone} of ${list.length}. ${why}` : `Deleted ${counted(gone)}.` });
     if (gone) onDeleted();
     load();
   }
 
   function footer() {
-    setFooter({ note: payload.path || "", actions: [
+    const all = () => { files.forEach((f) => picked.add(id(f))); grid.setValue([...picked]); footer(); };
+    const none = () => { picked.clear(); grid.setValue([]); footer(); };
+    setFooter({ note: selecting && !looking ? (picked.size ? `${counted(picked.size)} selected` : "Click the files to delete") : payload.path || "", actions: [
       ...(looking ? [
         composer.button.md({ label: "Open in a tab", onClick: () => dom.openTab(url(looking, where)) }),
         composer.button.md({ label: "Delete", tone: "danger", onClick: () => remove(looking) }),
       ] : selecting ? [
-        composer.button.md({ label: picked.size === files.length ? "Select none" : "Select all", onClick: () => { const all = picked.size !== files.length; picked.clear(); if (all) files.forEach((f) => picked.add(id(f))); grid.setValue([...picked]); footer(); } }),
-        composer.button.md({ label: picked.size ? `Delete ${picked.size}` : "Delete", tone: "danger", disabled: !picked.size, onClick: removePicked }),
+        composer.button.md({ label: "Select all", disabled: picked.size === files.length, onClick: all }),
+        composer.button.md({ label: "Deselect all", disabled: !picked.size, onClick: none }),
+        composer.button.md({ label: "Delete", tone: "danger", disabled: !picked.size, onClick: removePicked }),
         composer.button.md({ label: "Cancel", onClick: () => { selecting = false; picked.clear(); grid.setValue([]); footer(); } }),
       ] : [composer.button.md({ label: "Select", disabled: !files.length, onClick: () => { selecting = true; footer(); } }), composer.button.md({ label: "Refresh", onClick: load })]),
       composer.button.md({ label: "Close", tone: "primary", onClick: close }),

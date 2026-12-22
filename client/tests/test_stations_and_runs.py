@@ -548,6 +548,17 @@ def test_a_first_and_a_last_frame_reach_the_model_as_its_start_and_end_pictures(
     assert not [s for s in plain if s["id"] in ("first_frame", "last_frame")]
 
 
+def test_the_stage_of_a_lora_counts_only_while_two_stages_runs():
+    caps = _every_module()
+    decls = stations.modules(caps)
+    lora = next(d for d in stations.describe(stations.MODULE + "lora", caps)["widgets"] if d["name"] == "stage_1")
+    assert lora["needs_module"] == ["two_stage"]
+    settings = lambda on: {"lora": {"stage_1": "Second", "strength_1": 0.5}, "two_stage": {"enabled": on}}
+    for values, off, want in ((settings(True), set(), "Second"), (settings(False), set(), "Both"), (settings(True), {"two_stage"}, "Both"), ({"lora": {"stage_1": "Second", "strength_1": 0.5}}, set(), "Both")):
+        stations._only_with(values, decls, off)
+        assert values["lora"] == {"stage_1": want, "strength_1": 0.5}
+
+
 def test_a_veda_file_that_is_gone_does_not_stop_a_run_that_does_not_use_veda():
     caps = _every_module()
     slot = {"id": "module.sla", "module": "sla", "inputs": {"enabled": True, "method": "sla", "veda_predictor": "gone.safetensors"}}

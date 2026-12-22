@@ -97,8 +97,7 @@ def listing(limit: int = MAX_FILES, where: str = "temp") -> dict:
             })
 
     found.sort(key=lambda f: f.get("mtime", 0), reverse=True)
-    detail = "" if found else ("Nothing in the results folder." if saved
-                                else "Nothing generated yet. These files are removed when FunUI starts: export what you want to keep, or save it to the media bin.")
+    detail = "" if found or saved else "These files are removed when FunUI starts: export what you want to keep, or save it to the media bin."          # the window itself says that there are none
     return {"files": found[:limit], "path": base, "detail": detail}
 
 

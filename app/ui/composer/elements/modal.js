@@ -144,7 +144,8 @@ define("modal", "stacked", (props) => open({ ...props, stacked: true }));
 /**
  * A yes/no question. `result` resolves true or false -- including on Escape and
  * on a backdrop click, which both mean "no" rather than leaving the promise
- * pending forever.
+ * pending forever. `cancelLabel: null` leaves the second button out: a notice
+ * of something already done, where there is nothing to say no to.
  */
 define("modal", "dialogue", ({ title, message, tone = "neutral", confirmLabel = "Confirm", cancelLabel = "Cancel", onResult } = {}) => {
   let settle;
@@ -155,12 +156,12 @@ define("modal", "dialogue", ({ title, message, tone = "neutral", confirmLabel = 
   const handle = open({
     title,
     describedBy: bodyId,
-    body: { node: el("p", { cls: "cx-t cx-t-sm", text: message, attrs: { id: bodyId } }) },
+    body: { node: el("p", { cls: "cx-t cx-t-sm cx-t-lines", text: message, attrs: { id: bodyId } }) },
     onClose: (reason) => { if (reason !== "confirmed") finish(false); },
     actions: [
-      { node: el("button", { cls: ["cx-btn", "cx-btn-lg", "cx-btn-neutral", "cx-focusable"],
+      ...(cancelLabel === null ? [] : [{ node: el("button", { cls: ["cx-btn", "cx-btn-lg", "cx-btn-neutral", "cx-focusable"],
           text: cancelLabel, attrs: { type: "button" },
-          on: { click: () => handle.close("cancelled") } }) },
+          on: { click: () => handle.close("cancelled") } }) }]),
       { node: el("button", { cls: ["cx-btn", "cx-btn-lg", tone === "danger" ? "cx-btn-danger" : "cx-btn-primary", "cx-focusable"],
           text: confirmLabel, attrs: { type: "button" },
           on: { click: () => { finish(true); handle.close("confirmed"); } } }) },

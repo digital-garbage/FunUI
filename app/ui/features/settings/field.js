@@ -8,7 +8,8 @@ import { stepDecimals } from "../../composer/panel.js";
 export const whenSatisfied = (values, id, when) => !when || Object.entries(when).every(([k, v]) => (Array.isArray(v) ? v : [v]).includes((values[id] || {})[k]));
 
 /** The rows of one module's settings, [[name, spec]]. A setting whose switch is off stays in its place and is greyed out (`disabled`), so what the
- *  feature offers can be seen before it is on. One that belongs to another choice (another mode) is left out. `off`: the whole module does not run. */
+ *  feature offers can be seen before it is on. One that belongs to another choice (another mode) is left out. `off`: the whole module does not run.
+ *  `needs_any` names switches of which one must be on for the setting to count. */
 export const settingsShown = (values, id, settings, off = false) => {
   const mine = values[id] || {}, isOff = ([k, v]) => v === true && !mine[k];
   let above = "";                                  // the switch the rows here belong to: a line parts two options, not a switch and what it brings
@@ -16,10 +17,11 @@ export const settingsShown = (values, id, settings, off = false) => {
   return Object.entries(settings || {}).flatMap(([name, spec]) => {
     const unmet = Object.entries(spec.when || {}).filter(([k, v]) => !(Array.isArray(v) ? v : [v]).includes(mine[k] ?? (settings[k] || {}).default));
     if (!unmet.every(isOff)) return [];
+    const idle = Boolean(spec.needs_any) && !spec.needs_any.some((k) => mine[k] ?? (settings[k] || {}).default);
     const first = above === "enabled";       // the module's own switch heads its first setting
     const under = first || (Boolean(above) && parents(spec.when).includes(above));
     if (!under || first) above = name;
-    return [[name, { ...spec, ...(under ? { under } : {}), ...(off || unmet.length ? { disabled: true } : {}) }]];
+    return [[name, { ...spec, ...(under ? { under } : {}), ...(off || unmet.length || idle ? { disabled: true } : {}) }]];
   });
 };
 

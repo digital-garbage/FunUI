@@ -11,7 +11,7 @@
   min-inline-size: 0; inline-size: auto; position: static; overflow: hidden;
   background: var(--elev-2); border-inline-end: var(--bw) solid var(--line);
   padding: var(--sp-6) var(--sp-5); gap: var(--sp-5);
-  border-end-start-radius: var(--r-5);
+  border-start-start-radius: var(--card-r); border-end-start-radius: var(--card-r);
 }
 .cx-settings-rail .cx-search { inline-size: 100%; }
 .cx-settings-rail .cx-filter-list { gap: var(--sp-1); }
@@ -79,6 +79,7 @@
 .cx-settings-content .cx-inset-rows .cx-settings-row { flex-direction: row; align-items: center; gap: var(--sp-5); }
 .cx-settings-content .cx-inset-rows .cx-settings-control { flex: 0 1 var(--control-col); inline-size: auto; justify-content: flex-end; }
 .cx-settings-content .cx-inset-rows .cx-settings-control:has(> .cx-t) { flex: 1 1 auto; }
+.cx-settings-content .cx-inset-rows .cx-settings-control:has(> .cx-slider) { min-inline-size: min-content; }          /* a long readout widens the column instead of standing out of the card */
 
 /* ---- The Settings window and the editor windows opened from it: the lighter card, fields, dividers and one row height. ----
    Everything below is limited to those two places; the rest of the app keeps its own look. */

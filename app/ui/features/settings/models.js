@@ -9,7 +9,7 @@ import { labelOf, showing, shownValues, sourcesFor, waiting as greyed } from "./
 
 const SEP = "\0", NEW_GROUP = "\0new";
 const fed = (v) => Array.isArray(v);
-const plain = (n) => { const t = String(n).replace(/_/g, " ").replace(/\b(lora|sla|vae|gguf|fp8|int8)\b/gi, (w) => ({ lora: "LoRA", sla: "SLA", vae: "VAE", gguf: "GGUF", fp8: "FP8", int8: "INT8" })[w.toLowerCase()]); return t.charAt(0).toUpperCase() + t.slice(1); };          // a widget with no label of its own reads as words, not as its code name
+export const plain = (n) => { const t = String(n).replace(/_/g, " ").replace(/\b(lora|sla|vae|gguf|fp8|int8)\b/gi, (w) => ({ lora: "LoRA", sla: "SLA", vae: "VAE", gguf: "GGUF", fp8: "FP8", int8: "INT8" })[w.toLowerCase()]); return t.charAt(0).toUpperCase() + t.slice(1); };          // a widget with no label of its own reads as words, not as its code name
 
 export const widgetControl = (w, current, set) => {
   const label = w.name, disabled = Boolean(w.disabled);
@@ -201,17 +201,19 @@ export const models = (app) => function mount(ctx = {}) {
     const head = c.header.sm({ text: label(slot) });
     if (spec === null && (ps.skipped && ps.skipped() || {})[slot.id]) return [head, c.banner.warn({ text: `${label(slot)} is skipped because the backend does not have it, so the run goes without it. The Log says why.` })];
     if (spec === null) return [head, c.banner.warn({ text: `${label(slot)} is not on the backend, so this step can't be edited or run. Update FunUI on the backend.` }), installRow(slot.node)];
-    // A field that belongs to a module (the stage a LoRA works in belongs to Two stages) is not drawn while that module is absent or switched off.
-    const gone = new Set((spec.widgets || []).filter((w) => (w.needs_module || []).some((id) => ps.hasModule && !ps.hasModule(id))).map((w) => w.name));
+    // A field that counts only with another module (the stage a LoRA works in belongs to Two stages) is left out when that module is absent, and greyed out while it is off.
+    const partner = (w, state) => (w.needs_module || []).some((id) => ps.moduleState && ps.moduleState(id) === state);
+    const gone = new Set((spec.widgets || []).filter((w) => partner(w, "absent")).map((w) => w.name));
     const seeds = seedOf(slot), hidden = new Set([...(slot.module && ownSwitch(slot) ? ["enabled"] : []), ...(freshSeed() ? seeds : [])]);
     const fields = (spec.widgets || []).filter((w) => !gone.has(w.name) && !hidden.has(w.name) && !(w.shows || []).some((x) => gone.has(x.input)) && (showing(w, slot, spec) || greyed(w, slot, spec)));
     const drawn = (list) => list.flatMap((w) => {
-      const disabled = idle || !showing(w, slot, spec);
+      const disabled = idle || !showing(w, slot, spec) || partner(w, "off");
       const cur = slot.inputs && slot.inputs[w.name];
       const value = projectValue(slot, w.name, cur !== undefined ? cur : w.default);
       const setter = projectOwned(slot, w.name) ? setProjectOwned(slot, w.name) : setInput(slot, w.name);
       const row = w.type === "BOOLEAN" ? c.toggle.default({ label: w.label || plain(w.name), hint: w.tooltip || "", checked: Boolean(value), disabled, onChange: setter })
         : c.settingsRow.default({ label: w.label || plain(w.name), hint: [w.tooltip, NO_FILES(slot, w) ? `No file found yet. Put it in ${folderFor(slot, w) ? `the "${folderFor(slot, w)}" folder` : "its folder"} inside FunUI/models on the backend computer, then press Refresh.` : ""].filter(Boolean).join(" "), control: widgetControl(disabled ? { ...w, disabled } : w, value, setter) });
+      row.node.dataset.setting = `${slot.id}.${w.name}`;          // search finds this row by it
       const under = disabled ? [] : w.name === "veda_predictor" ? [vedaRow()] : w.name === "attention" ? attentionRows() : [];
       return [row, ...under];
     });
@@ -294,13 +296,23 @@ export const models = (app) => function mount(ctx = {}) {
     const block = slotBlock(slot, idle, true);
     return Object.assign([...status(slot.id), ...block.slice(1)].filter(Boolean), { folds: foldsOf(block) });
   };
-  slotOf.own = (id) => { const slot = visible().find((x) => x.module === id); return slot ? ownSwitch(slot) : null; };
+  slotOf.own = (id) => { const nodes = (ps.modulesById()[id] || {}).nodes || [], slot = visible().find((x) => x.module === id || nodes.includes(x.node)); return slot ? ownSwitch(slot) : null; };
   const mods = moduleRows(app, openEditor, slotOf);
   const slotEditor = (slot) => openEditor(label(slot), () => {
     const live = visible().find((x) => x.id === slot.id);
     if (!live) return null;                                        // removed or swapped away
     return [...status(live.id), note ? c.banner.warn({ text: note }) : null, ...((block) => [...foldsOf(block), block.length > 1 ? c.inset.group({ rows: block.slice(1) }) : null])(slotBlock(live))].filter(Boolean);
   });
+
+  /** Opens what the search found: a module, one of its settings, or a field of a part ("@part|field"). */
+  const reveal = (id) => {
+    if (!String(id).startsWith("@")) return mods.open(id, draw);
+    const [part, name] = String(id).slice(1).split("|"), slot = visible().find((x) => x.id === part);
+    if (!slot) return;
+    if (mods.ids().has(slot.module)) mods.open(slot.module, draw); else slotEditor(slot);
+    const show = (left) => { if (!gone && !app.dom.showSetting(`${part}.${name}`) && left) setTimeout(() => show(left - 1), 200); };          // the form may still be on its way
+    setTimeout(() => show(10), 60);
+  };
 
   // What a step of the history is called: the names and values as the screen shows them.
   const shownValue = (v, w) => {
@@ -402,5 +414,5 @@ export const models = (app) => function mount(ctx = {}) {
   off = ps.subscribe(() => {
     if (!typing()) { describe().then(draw); }
   });
-  return { node: page.node, reveal: (id) => mods.open(id, draw), destroy: () => { gone = true; off && off(); unhear && unhear(); unstep && unstep(); editors.slice().forEach((e) => e.win && e.win.close("done")); page.node.remove(); } };
+  return { node: page.node, reveal, destroy: () => { gone = true; off && off(); unhear && unhear(); unstep && unstep(); editors.slice().forEach((e) => e.win && e.win.close("done")); page.node.remove(); } };
 };

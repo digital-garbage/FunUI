@@ -28,7 +28,8 @@ def _slot(n):
                                "hint": "How strongly it changes the text encoder, for LoRAs that train it too.", **extra},
         f"stage_{n}": {"type": "enum", "default": "Both", "label": "Applies to",
                        "options": [{"value": v, "label": v} for v in ("Both", "First", "Second")],
-                       "hint": "With Two stages: First = only the smaller picture, Second = only the full-size steps (a refine LoRA). Both = the whole run. A First or Second LoRA does nothing when Two stages is off.", **extra},
+                       "hint": "Counts only while Two stages is on. First = only the smaller picture, Second = only the full-size steps (a refine LoRA). Both = the whole run, as it is without Two stages.",
+                       "only_with": "two_stage", **extra},
     }
 
 

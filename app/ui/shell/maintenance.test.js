@@ -169,3 +169,15 @@ test("Update tells what became of the requirements of the new code, not of the o
   await tick(100);
   assert.match(document.body.textContent, /Could not install: newpkg>=2/);
 });
+test("a failed dependency install is a notice: one button, and the command stands on a line of its own", async () => {
+  document.body.replaceChildren();
+  const { createMaintenance } = await import("./maintenance.js");
+  const api = { gitFull: async () => ({ ok: true, branch: "x", behind: 1 }), requirements: async () => ({ ran: true, ok: false, detail: "pip said no\npip install y" }), git: async () => ({ updated: true, before: "a", after: "b" }), health: async () => { throw new Error("down"); } };
+  createMaintenance({ api, flush: async () => {} }).update();
+  await tick();
+  [...document.querySelectorAll("button")].find((b) => b.textContent === "Go ahead").click();
+  await tick(60);
+  const card = [...document.querySelectorAll(".cx-modal")].find((m) => /Dependencies failed/.test(m.textContent));
+  assert.deepEqual([...card.querySelectorAll(".cx-btn")].map((b) => b.textContent), ["OK"]);
+  assert.ok(card.querySelector(".cx-t-lines").textContent.includes("pip install y\n\nFunUI was updated"));
+});

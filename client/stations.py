@@ -396,7 +396,7 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
             widgets.append(number("audio_shift", "FLOAT", 0.0, 0.0, 100.0, 0.5, label="Audio flow shift", tooltip=tip))
         if model is None or "text_encoder" in model.components:
             widgets.append(combo("text_precision", TEXT_PRECISIONS, required=False,
-                                 tooltip="fp32 is the most exact; bf16 and fp16 use less memory."))
+                                 tooltip="The numbers the text encoder computes in while it reads the prompt. fp32 is the most exact; bf16 and fp16 use less memory."))
         title = "Steps and sampler"
     elif node == START:
         widgets = [{"name": "media_id", "type": "STRING", "multiline": False, "default": "", "required": False,
@@ -446,6 +446,8 @@ def _widget(key: str, spec: dict, caps: dict) -> dict:
         out = {**base, "type": "STRING", "multiline": kind == "multiline", "default": spec["default"]}
     if spec.get("group"):
         out["group"] = spec["group"]
+    if spec.get("only_with"):
+        out["needs_module"] = [spec["only_with"]]
     if spec.get("when"):
         out["shows"] = [{"input": k, "when": v if isinstance(v, list) else [v]} for k, v in spec["when"].items()]
     return out
@@ -550,6 +552,19 @@ def module_settings(slots: List[dict], caps: dict) -> Tuple[Dict[str, dict], Lis
                 values[key] = value
         out[module_id] = values
     return out, problems
+
+
+def _only_with(settings: Dict[str, dict], decls: Dict[str, ModuleDecl], off: set) -> None:
+    """A setting that counts only while another module runs (`only_with`) goes back to its default when that module does not."""
+    def runs(module_id):
+        decl = decls.get(module_id)
+        if decl is None or module_id in off:
+            return False
+        return not decl.switch or bool((settings.get(module_id) or {}).get(decl.switch, decl.settings[decl.switch].get("default")))
+    for module_id, values in settings.items():
+        for key, spec in (decls[module_id].settings if module_id in decls else {}).items():
+            if key in values and spec.get("only_with") and not runs(spec["only_with"]):
+                values[key] = spec.get("default")
 
 
 def _by_id(slots: List[dict]) -> Dict[str, dict]:
@@ -779,6 +794,7 @@ def plan(slots: List[dict], caps: dict, scene_prompt: bool = False) -> dict:
     gone = [f"The {names.get(role, role.replace('_', ' '))} this run uses is no longer on this computer. Pick it again, or remove it." for role in dict.fromkeys(gone)]
     fams = families(caps)
     off = switched_off(tree_of(slots), caps) | HIDDEN_MODIFIERS
+    _only_with(project["settings"], modules(caps), off)
     p = compiler.compile_plan(project, [d for i, d in modules(caps).items() if i not in off], fams, caps)
     if waiting:
         p.refusals[:] = [r for r in p.refusals if not r.endswith("file, and none is picked.")]          # the file is picked, only not read yet

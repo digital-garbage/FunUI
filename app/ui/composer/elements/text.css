@@ -9,6 +9,7 @@
 .cx-t-lg { font-size: var(--fs-2); line-height: var(--lh-2); }
 .cx-t-md { font-size: var(--fs-3); line-height: var(--lh-3); }
 .cx-t-sm { font-size: var(--fs-4); line-height: var(--lh-4); }
+.cx-t-lines { white-space: pre-line; overflow-wrap: anywhere; }          /* text that brings its own line breaks, and may hold a long command */
 .cx-t-xs { font-size: var(--fs-6); line-height: var(--lh-6); }
 
 .cx-hint { font-size: var(--fs-6); line-height: var(--lh-6); color: var(--muted); }

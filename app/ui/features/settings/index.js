@@ -8,6 +8,7 @@ import { remote } from "./remote.js";
 import { taste } from "./taste.js";
 import { editor } from "./editor.js";
 import { moduleRows } from "./modulelist.js";
+import { partFields } from "./partfields.js";
 import { shotMemory } from "./shotmemory.js";
 
 export default {
@@ -17,7 +18,7 @@ export default {
   setup({ host, app }) {
     const add = (id, title, subtitle, icon, tone, mount, group = "", keywords = "", search = null, when = null) => host.add({ id, group, title, subtitle, icon, tone, mount, search, when, keywords: `${keywords} ${title}` });
     // Modules are found by name from the search box, whichever page is open; picking one opens its own page.
-    const finder = moduleRows(app, () => {});
+    const fields = partFields(app), finder = moduleRows(app, () => {}, Object.assign(() => null, { fields: fields.list }));
     finder.load();
     add("about", "About FunUI", "", "info", "accent", about(app.api), "", "version commit branch cpu memory gpu disk python torch");
     add("readiness", "Ready to generate?", "Check this machine before a first run: ffmpeg, GPU, models, modules.", "check", "accent", readiness(app.api), "", "check preflight gpu ffmpeg models missing");
@@ -25,7 +26,7 @@ export default {
     add("editor", "Editor", "How the editor behaves. The open project remembers these, so they follow it to another machine.", "list", "neutral",
       editor(app), "", "upscale interpolate autocomplete shortcuts ideas preferences revolver wheel picker helper save after generate autosave render");
     add("models", "Models & Pipeline", "The model's files and every module, grouped by kind.", "hexagon", "accent",
-      models(app), "Generation", "models vae lora modules engine enable disable quarantine install family denoiser text encoder weights precision attention seed steps sampler schedule cfg shift sampling guidance", (q) => { finder.load(); return finder.find(q); });
+      models(app), "Generation", "models vae lora modules engine enable disable quarantine install family denoiser text encoder weights precision attention seed steps sampler schedule cfg shift sampling guidance", (q) => { finder.load(); fields.load(); return finder.find(q); });
     add("refinement", "Refinement & Taste", "What your ratings taught, by Taste key or model file, and this project's saved ratings.", "sparkles", "danger",
       taste(app), "Learning", "refinement taste keys rating", null, () => !app.hasModule || app.hasModule("taste"));
     if (app.on) app.on((what) => { if (what === "backend") forgetSystem(); });          // another backend is another machine

@@ -352,6 +352,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
     const { modules, camera } = values._off || {};
     const off = new Set(Array.isArray(modules) ? modules : []);
     if (camera || off.has("shot_camera")) off.add(cameraId);
+    off.delete("conditioning_prompt_enhancer");          // it is switched by its own setting alone: an entry an older version left here never held it back
     return off;
   }
   function isOff(id) {
@@ -775,6 +776,13 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
     /** The slots as the controls should show them: a skipped node keeps only the controls its pass-through needs. Read-only; never save this. */
     view: () => (slots && Object.keys(skipped).length ? slots.map(seen) : slots),
     skipped: () => skipped,
+    /** What a module does in a run started now: "absent" (this app does not have it), "off", or "on" (its own switch counts too). */
+    moduleState: (id) => {
+      const m = modulesById[id];
+      if (!m || unavailable(m)) return "absent";
+      const own = (m.settings || {}).enabled, set = (currentValues()[id] || {}).enabled;
+      return allOff() || isOff(id) || isQuarantined(id) || (own && !(set ?? own.default)) ? "off" : "on";
+    },
     /** Whether a module is here and switched on for this project (its own feature may still be off in its settings). */
     hasModule: (id) => Boolean(modulesById[id]) && !isOff(id) && !isQuarantined(id),
     incomplete: () => incomplete,

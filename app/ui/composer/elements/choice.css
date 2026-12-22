@@ -70,6 +70,7 @@
 .cx-radio-input:checked + .cx-check-face .cx-radio-dot::after { transform: scale(1); }
 .cx-radio-input:focus-visible + .cx-check-face .cx-radio-dot { border-color: var(--accent); box-shadow: var(--focus-ring); }
 
+.cx-select { text-overflow: ellipsis; }
 .cx-select-md { height: var(--ctl-h-lg); padding: 0 var(--ctl-pad-x-md); font-size: var(--fs-4); }
 .cx-select-sm { height: var(--ctl-h-md); padding: 0 var(--ctl-pad-x-sm); font-size: var(--fs-5); }
 

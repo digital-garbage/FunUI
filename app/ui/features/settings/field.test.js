@@ -81,3 +81,10 @@ test("a setting whose switch is off stays in its place, greyed; one of another m
   assert.equal(seen({ enabled: true, mine: true }, true), "(enabled) (mode) (mine) (deep) (always)", "the whole module is left out of the run");
   assert.deepEqual(settingsShown({ m: { enabled: true, mine: true } }, "m", settings).filter(([, spec]) => spec.under).map(([name]) => name), ["mode", "deep"], "only what belongs to a switch, and the first setting after the module's own, sits under it without a line");
 });
+
+test("a setting that needs any one of several switches is greyed out only while all of them are off", async () => {
+  const { settingsShown } = await import("./field.js");
+  const settings = { a: { type: "bool", default: false }, b: { type: "bool", default: false }, c: { type: "float", default: 0, needs_any: ["a", "b"] } };
+  const off = (mine) => Boolean(settingsShown({ m: mine }, "m", settings).find(([k]) => k === "c")[1].disabled);
+  assert.deepEqual([off({}), off({ a: true }), off({ b: true })], [true, false, false]);
+});

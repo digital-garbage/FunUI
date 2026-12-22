@@ -152,23 +152,24 @@ test("a field still on screen for a node that was swapped away does not put its 
   page.node.remove(); document.body.replaceChildren();
 });
 
-test("a field that belongs to a module is drawn only while that module is here and not switched off", async () => {
+test("a field that belongs to a module is left out without that module, and greyed out while it is off", async () => {
   const widgets = [{ name: "lora_name", type: "COMBO", choices: ["a"] }, { name: "apply_to_stage", type: "COMBO", choices: ["Both", "First", "Second"], needs_module: ["two_stage"] }];
-  const draw = async (hasModule) => {
+  const draw = async (state) => {
     const slots = [{ id: "lora", node: "XLoader", inputs: { lora_name: "a", apply_to_stage: "Both" } }];
     const ps = { slots: () => slots, snapshot: () => ({ slots }), ensureLoaded: async () => {}, subscribe: () => () => {}, restore: async () => ({ refused: [] }),
-      loading: () => false, loadError: () => null, saveNotes: () => [], incomplete: () => [], refused: () => [], queueable: () => true, removedIds: () => [], offered: () => [], hasModule };
+      loading: () => false, loadError: () => null, saveNotes: () => [], incomplete: () => [], refused: () => [], queueable: () => true, removedIds: () => [], offered: () => [], moduleState: () => state };
     const page = models({ dom: createDom(), pipeline: ps, api: { describeNodes: async () => ({ nodes: { XLoader: { widgets } } }) } })();
     document.body.append(page.node);
     await new Promise((r) => setTimeout(r, 0));
     const tile = page.node.querySelector(".cx-link[data-link]"); if (tile) tile.click();
     await new Promise((r) => setTimeout(r, 0));
-    const text = document.body.textContent;
+    const row = document.body.querySelector('[data-setting="lora.apply_to_stage"]'), found = row && row.querySelector("select").disabled;
     page.node.remove(); document.body.replaceChildren();
-    return text;
+    return found;
   };
-  assert.ok((await draw((id) => id === "two_stage")).includes("Apply to stage"));
-  assert.ok(!(await draw(() => false)).includes("Apply to stage"));
+  assert.equal(await draw("on"), false, "can be picked");
+  assert.equal(await draw("off"), true, "in its place, greyed out");
+  assert.equal(await draw("absent"), null, "not there at all");
 });
 
 test("the Veda predictor row appears only for method veda with no file, names the licence beside the buttons, and downloads only on a click", async () => {
@@ -340,6 +341,7 @@ test("search finds a module by name, family and the name of one of its settings,
   assert.deepEqual(finder.find("keep share").map((h) => h.id), ["sla|topk"], "a setting is found by its own name, not through its module");
   assert.equal(finder.find("keep share")[0].hint, "SLA attention · Sampling", "and says where it lives");
   assert.deepEqual(finder.find("nothing like it"), []);
+  assert.deepEqual(finder.find("disable all").map((h) => h.label), ["Disable all enhancements"]);
   const page = models(app)();
   document.body.append(page.node);
   await new Promise((r) => setTimeout(r, 5));
@@ -348,6 +350,9 @@ test("search finds a module by name, family and the name of one of its settings,
   assert.ok(document.body.querySelector('[data-setting="sla.enabled"]'), "its own page is open");
   const row = document.body.querySelector('[data-setting="sla.topk"]');
   assert.ok(row && row.classList.contains("cx-found"), "the setting's row is marked");
+  const again = row.cloneNode(true); again.classList.remove("cx-found"); row.replaceWith(again);
+  await new Promise((r) => setTimeout(r, 5));
+  assert.ok(again.classList.contains("cx-found"), "and so is the row that a redraw puts in its place");
   page.node.remove(); document.body.replaceChildren();
 });
 
@@ -466,7 +471,7 @@ test("a size the project owns shows the project's value and an edit writes the p
   assert.deepEqual(videos, [["width", 896]]);
 });
 
-test("search offers only settings the module's page draws: none from a switched-off module, none hidden by another setting", async () => {
+test("search offers the settings the module's page draws, greyed ones too, and none hidden by another setting", async () => {
   const { moduleRows } = await import("./modulelist.js");
   const mods = { a: { id: "a", title: "Alpha", category: "sampling", settings: { mode: { label: "Mode", type: "text", default: "x" }, deep: { label: "Deep strength", type: "float", default: 1, when: { mode: "y" } } } },
     b: { id: "b", title: "Beta", category: "sampling", settings: { power: { label: "Power", type: "float", default: 1 } } } };
@@ -474,8 +479,60 @@ test("search offers only settings the module's page draws: none from a switched-
     isOff: (id) => id === "b", allOff: () => false, currentValues: () => ({ a: { mode: "x" } }) };
   const finder = moduleRows({ dom: createDom(), pipeline: ps, api: {} }, () => {});
   assert.deepEqual(finder.find("strength").map((h) => h.id), [], "a setting hidden by the mode is not offered");
-  assert.deepEqual(finder.find("power").map((h) => h.id), [], "a switched-off module offers no setting rows");
+  assert.deepEqual(finder.find("power").map((h) => h.id), ["b|power"], "a switched-off module draws its settings greyed out");
   assert.deepEqual(finder.find("mode").map((h) => h.id), ["a|mode"]);
+});
+
+test("search finds the fields of the pipeline's parts and opens the part at that field", async () => {
+  const { moduleRows } = await import("./modulelist.js"), { partFields } = await import("./partfields.js");
+  const group = (n) => [{ name: `file_${n}`, label: "File", type: "COMBO", file: true, choices: ["None"], default: "None", group: `LoRA ${n}` }, { name: `strength_${n}`, label: "Strength", type: "FLOAT", default: 1, group: `LoRA ${n}` }];
+  const nodes = { "FunUI Model": { title: "Model", widgets: [{ name: "denoiser", type: "COMBO", choices: ["a.safetensors"] }, { name: "weights", type: "COMBO", choices: ["stored"] }] }, "FunUI lora": { title: "LoRA", widgets: [...group(1), ...group(2)] } };
+  const slots = [{ id: "model", node: "FunUI Model", inputs: {} }, { id: "module.lora", module: "lora", node: "FunUI lora", inputs: {} }];
+  const mods = { lora: { id: "lora", title: "LoRA", category: "model", settings: {} } };
+  const ps = { slots: () => slots, snapshot: () => ({ slots }), ensureLoaded: async () => {}, subscribe: () => () => {}, restore: async () => ({ refused: [] }),
+    loading: () => false, loadError: () => null, saveNotes: () => [], incomplete: () => [], refused: () => [], queueable: () => true, removedIds: () => [], offered: () => [],
+    modulesById: () => mods, control: () => ({ lora: { controllable: true } }), usefulness: () => () => true, isOff: () => false, allOff: () => false, currentValues: () => ({}), setAllOff: async () => {}, refreshControl: async () => {} };
+  const app = { dom: createDom(), pipeline: ps, api: { describeNodes: async () => ({ nodes }) } };
+  const fields = partFields(app), finder = moduleRows(app, () => {}, Object.assign(() => null, { fields: fields.list }));
+  await fields.load();
+  assert.deepEqual(finder.find("weights").map((h) => h.id), ["@model|weights"]);
+  assert.deepEqual(finder.find("lora strength").map((h) => h.id), ["@module.lora|strength_1"], "the first LoRA stands for all of them");
+  assert.deepEqual(finder.find("lora").map((h) => h.id), ["lora"], "the part's name alone finds the part");
+  const page = models(app)();
+  document.body.append(page.node);
+  await new Promise((r) => setTimeout(r, 5));
+  page.reveal("@module.lora|strength_1");
+  await new Promise((r) => setTimeout(r, 120));
+  const row = document.body.querySelector('[data-setting="module.lora.strength_1"]');
+  assert.ok(row && row.classList.contains("cx-found") && row.closest("details").open, "its group is open and the row is marked");
+  page.node.remove(); document.body.replaceChildren();
+});
+
+test("the Prompt enhancer's switch is the one of its own step, and a row keeps its place when its module is switched", async () => {
+  const saved = [], slots = [{ id: "module.prompt_enhancer", module: "prompt_enhancer", node: "FunUIEnhancePrompt", inputs: { enabled: true } }];
+  const mods = { conditioning_prompt_enhancer: { id: "conditioning_prompt_enhancer", title: "Prompt enhancer", category: "conditioning", nodes: ["FunUIEnhancePrompt"], settings: {} },
+    alpha: { id: "alpha", title: "Alpha", category: "conditioning", settings: { enabled: { type: "bool", default: false } } } };
+  const ps = { slots: () => slots, snapshot: () => ({ slots }), ensureLoaded: async () => {}, subscribe: () => () => {}, restore: async () => ({ refused: [] }),
+    loading: () => false, loadError: () => null, saveNotes: () => [], incomplete: () => [], refused: () => [], queueable: () => true, removedIds: () => [], offered: () => [],
+    save: async (x) => { saved.push(x); Object.entries(x.inputs).forEach(([id, v]) => Object.assign(slots.find((s) => s.id === id).inputs, v)); },
+    modulesById: () => mods, control: () => ({ conditioning_prompt_enhancer: { controllable: true }, alpha: { controllable: true } }), usefulness: () => () => true,
+    isOff: () => false, allOff: () => false, currentValues: () => ({}), setOff: async () => assert.fail("it has a switch of its own"), setAllOff: async () => {}, refreshControl: async () => {} };
+  const app = { dom: createDom(), pipeline: ps, api: { describeNodes: async () => ({ nodes: { FunUIEnhancePrompt: { title: "Prompt enhancer", widgets: [{ name: "enabled", type: "BOOLEAN", default: false }] } } }) } };
+  const page = models(app)();
+  document.body.append(page.node);
+  await new Promise((r) => setTimeout(r, 10));
+  const click = (text) => [...document.body.querySelectorAll(".cx-link")].reverse().find((r) => r.textContent.startsWith(text)).click();
+  const names = () => [...document.body.querySelectorAll(".cx-link")].map((r) => r.textContent).filter((t) => /^(Prompt enhancer|Alpha)/.test(t));
+  click("Conditioning");
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(names(), ["Prompt enhancerOn", "AlphaOff"]);
+  click("Prompt enhancer");
+  await new Promise((r) => setTimeout(r, 5));
+  document.body.querySelector('[data-setting="conditioning_prompt_enhancer.enabled"] input').click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(saved, [{ inputs: { "module.prompt_enhancer": { enabled: false } } }]);
+  assert.deepEqual(names(), ["Prompt enhancerOff", "AlphaOff"], "still above Alpha while the list is open");
+  page.node.remove(); document.body.replaceChildren();
 });
 
 test("search matches the start of a word in a name, not any letters inside a hint", async () => {

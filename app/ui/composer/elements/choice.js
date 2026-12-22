@@ -153,6 +153,9 @@ for (const size of ["md", "sm"]) {
     }
     if (value !== undefined) node.value = value;
     if (onChange) node.addEventListener("change", () => onChange(node.value));
+    // The box may be narrower than the words in it: they are cut with "…" and said in full under the pointer.
+    let said = "";
+    node.addEventListener("pointerenter", () => { if (node.title === said) node.title = said = (node.options[node.selectedIndex] || {}).textContent || ""; });
     return {
       node,
       get value() { return node.value; },

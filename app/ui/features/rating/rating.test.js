@@ -54,5 +54,15 @@ test("the rating button is absent while nothing that learns from ratings is on, 
     assert.match(make([], [{ id: "learner", learns: true, settings: {} }]), /Rate scene/);
     assert.match(make([{ node: "FunUIEnhancePrompt", inputs: { enabled: true, to_chat: true, pass_rating: true } }], []), /Rate scene/);
     assert.doesNotMatch(make([{ node: "FunUIEnhancePrompt", inputs: { enabled: false, comment_button: true } }], []), /Comment/);
+    // Switching the conversation off takes the button away at once, though its own switch stays on; switching it on brings it back.
+    const slot = { node: "FunUIEnhancePrompt", inputs: { enabled: true, to_chat: true, comment_button: true } }, host = document.createElement("div");
+    let changed;
+    rating.setup({ host, app: { project: { project, selected: null, pref: () => "", setPref() {} }, selection: { focus: "a", pick() {} }, api: {}, on: () => () => {},
+      pipeline: { slots: () => [slot], currentValues: () => ({}), activeModules: () => [], useful: () => true, subscribe: (fn) => { changed = fn; return () => {}; } } } });
+    assert.match(host.textContent, /Comment/);
+    slot.inputs.to_chat = false; changed();
+    assert.doesNotMatch(host.textContent, /Comment/);
+    slot.inputs.to_chat = true; changed();
+    assert.match(host.textContent, /Comment/);
   } finally { teardownDom(); }
 });

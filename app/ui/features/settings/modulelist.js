@@ -2,7 +2,7 @@
 // on/off switch, its install state and every setting it offers. (The old Modules and Engine pages are folded into this.)
 import { composer as c } from "../../composer/composer.js";
 import { RESTART_HINT } from "../addons/index.js";
-import { chooser, settingRow, settingsShown, whenSatisfied } from "./field.js";
+import { chooser, settingRow, settingsShown } from "./field.js";
 
 // Which kind of module comes first: what changes the picture most, then what supports it.
 const ORDER = [["model", "Model"], ["sampling", "Sampling"], ["guidance", "Guidance"], ["conditioning", "Conditioning"], ["post", "Post"], ["system", "System"], ["", "Other"]];
@@ -53,6 +53,15 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
   }
   // On is what takes part in a run. "Disabled" is only what "Disable all enhancements" holds back.
   const VALUE = { on: "On", idle: "Off", get off() { return ps.allOff() ? "Disabled" : "Off"; }, failed: "Failed", installing: "Installing…", restart: "Restart needed", available: "Not installed" };
+  // A list that is open keeps the places its rows had when it was opened, so a row does not move away after its module is switched.
+  const keepOrder = () => {
+    let first = null;
+    return (list, idOf) => {
+      first ||= list.map(idOf);
+      const place = (x) => { const at = first.indexOf(idOf(x)); return at < 0 ? first.length : at; };
+      return [...list].sort((a, b) => place(a) - place(b));
+    };
+  };
   const RANK = { failed: 0, on: 1, idle: 2, installing: 3, restart: 3, off: 4, available: 5 };          // what is in use first, what is not installed last
 
   const flip = async (a, on, redraw) => {
@@ -121,10 +130,10 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
   const familyRow = (family, members, redraw) => {
     const on = members.filter((e) => e.state === "on").length, disabled = members.filter((e) => e.state === "off").length, failed = members.some((e) => e.state === "failed"), trouble = members.some((e) => (e.trouble || []).length);
     return c.inset.link({ tone: failed || trouble ? "danger" : "neutral", label: family, value: failed ? "Failed" : on ? (on === members.length ? "On" : `${on} of ${members.length} on`) : disabled === members.length ? VALUE.off : "Off",
-      onClick: () => edit(family, () => {
+      onClick: () => { const seated = keepOrder(); edit(family, () => {
         const now = entries().filter((e) => e.family === family);
-        return [c.inset.group({ rows: now.sort((a, b) => RANK[a.state] - RANK[b.state] || a.title.localeCompare(b.title)).map((e) => rowOf(e, redraw)) })];
-      }) });
+        return [c.inset.group({ rows: seated(now.sort((a, b) => RANK[a.state] - RANK[b.state] || a.title.localeCompare(b.title)), (e) => e.id).map((e) => rowOf(e, redraw)) })];
+      }); } });
   };
 
   /** The kinds of module, each with the rows it holds; a family sits once, under the first kind that has one of its members. */
@@ -139,7 +148,8 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
       const fams = real.filter((f) => home(f) === key).sort();
       if (!alone.length && !fams.length) return null;
       const members = [...fams.flatMap((f) => families[f]), ...alone];
-      return { key, label, members, rows: [...fams.map((f) => familyRow(f, families[f], redraw)), ...alone.map((e) => rowOf(e, redraw))] };
+      const seats = [...fams.map((f) => ({ id: `family ${f}`, row: () => familyRow(f, families[f], redraw) })), ...alone.map((e) => ({ id: e.id, row: () => rowOf(e, redraw) }))];
+      return { key, label, members, seats, rows: seats.map((s) => s.row()) };
     }).filter(Boolean);
   }
 
@@ -157,29 +167,40 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
     return [reminder, c.inset.group({ label: "Features", rows: list.map((p) => {
       const on = p.members.filter((e) => e.state === "on").length, failed = p.members.some((e) => e.state === "failed"), trouble = p.members.some((e) => (e.trouble || []).length);
       return c.inset.link({ tone: failed || trouble ? "danger" : "neutral", label: p.label, value: failed ? "Failed" : on ? `${on} of ${p.members.length} on` : "Off",
-        onClick: () => edit(p.label, () => [c.inset.group({ rows: (parts(redraw).find((x) => x.key === p.key) || { rows: [] }).rows })]) });
+        onClick: () => { const seated = keepOrder(); edit(p.label, () => [c.inset.group({ rows: seated((parts(redraw).find((x) => x.key === p.key) || { seats: [] }).seats, (s) => s.id).map((s) => s.row()) })]); } });
     }) })].filter(Boolean);
   }
 
-  const master = (redraw) => c.toggle.default({ label: "Disable all enhancements", hint: "Switches every module off at once, so you can compare with and without them. Your choices are kept; switch it back off to restore them.",
-    checked: ps.allOff(), onChange: (on) => ps.setAllOff(on).then(redraw) });
+  const ALL = "Disable all enhancements";
+  const master = (redraw) => {
+    const row = c.toggle.default({ label: ALL, hint: "Switches every module off at once, so you can compare with and without them. Your choices are kept; switch it back off to restore them.",
+      checked: ps.allOff(), onChange: (on) => ps.setAllOff(on).then(redraw) });
+    row.node.dataset.setting = "all";
+    return row;
+  };
   const ids = () => new Set(entries().filter((e) => e.kind === "module").map((e) => e.id));
   // Search: every module, and every setting of every module by its own name. -> [{id, label, hint, keywords}]. A setting's id is "module|setting".
   const kindOf = (category) => (ORDER.find(([k]) => k === category) || ORDER[ORDER.length - 1])[1];
   // A typed word matches the start of a word in a name ("up" finds Upscale, not Setup or "speed up" in a hint).
   const words = (text) => text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-  const find = (q) => { if (!words(q).length) return []; const values = ps.currentValues(); return entries().filter((e) => e.kind === "module" || e.kind === "addon").flatMap((e) => {
+  const starts = (text, w) => words(text).some((h) => h.startsWith(w));
+  const find = (q) => { if (!words(q).length) return []; const values = ps.currentValues(); return [...(ps.setAllOff ? [{ id: "all", label: ALL, hint: "Advanced", keywords: "" }] : []), ...entries().filter((e) => e.kind === "module" || e.kind === "addon").flatMap((e) => {
     const where = [e.family, kindOf(e.category)].filter(Boolean)[0] || "";
     const found = [{ id: e.id, label: e.title, hint: where, keywords: `${e.id} ${e.family} ${e.category}` }];
-    const drawn = (e.state === "on" || e.state === "idle") && e.m;          // a switched-off, failed or not installed module draws no setting rows
-    for (const [key, spec] of Object.entries(drawn ? e.m.settings || {} : {})) {
-      if (!shownSetting(spec) || !whenSatisfied(values, e.id, spec.when)) continue;          // a setting hidden by another one's value is not offered either
+    const drawn = e.m && !e.addon;          // a module that is not installed draws no setting rows; one that is off draws them greyed out
+    for (const [key, spec] of drawn ? settingsShown(values, e.id, e.m.settings) : []) {          // a setting hidden by another one's value is not offered either
+      if (!shownSetting(spec) || key === "enabled") continue;          // the module's own switch is the module itself
       found.push({ id: `${e.id}|${key}`, label: spec.label || key, hint: `${e.title} · ${kindOf(e.category)}`, keywords: `${key} ${e.id}` });
     }
     return found;
-  }).filter((i) => { const have = words(`${i.label} ${i.keywords}`); return words(q).every((w) => have.some((h) => h.startsWith(w))); }); };
+  }), ...parted(q)].filter((i) => i.own || words(q).every((w) => starts(`${i.label} ${i.keywords}`, w))); };
+  // The fields of the parts themselves (Weights, Precision, a LoRA's Strength). Of numbered groups the first one stands for all.
+  // One word at least must be of the field's own name: the part's name alone finds the part, not everything in it.
+  const parted = (q) => (slotOf.fields ? slotOf.fields() : []).filter((f) => words(q).some((w) => starts(f.label, w)) && words(q).every((w) => starts(`${f.label} ${f.where}`, w)))
+    .map((f) => ({ id: f.id, label: f.label, hint: f.where, own: true }));
   // Opens a module's window; for a setting, then scrolls to that row and marks it for a moment.
   const open = (id, redraw) => {
+    if (id === "all") return void setTimeout(() => app.dom.showSetting("all"), 60);
     const [moduleId, key] = String(id).split("|");
     const e = entries().find((x) => x.id === moduleId);
     if (!e) return;

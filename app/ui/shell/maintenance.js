@@ -91,13 +91,13 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
       if (res && res.restarting === false) {       // nothing restarted: say what is true, and stay on the page
         card.close();
         if (res.quiet) return;
-        return c.modal.dialogue({ title: "Not restarted", message: `${res.blocked || (said ? said(res) : "Nothing changed.")} ${res.blocked ? "Restart the backend yourself when the generation has finished." : ""}`.trim(), confirmLabel: "OK", cancelLabel: "Close" }).result;
+        return c.modal.dialogue({ title: "Not restarted", message: `${res.blocked || (said ? said(res) : "Nothing changed.")} ${res.blocked ? "Restart the backend yourself when the generation has finished." : ""}`.trim(), confirmLabel: "OK", cancelLabel: null }).result;
       }
       const bad = res && res.requirements && res.requirements.ran && !res.requirements.ok;
-      if (bad) { await c.modal.dialogue({ title: "Dependencies failed", message: `${res.requirements.detail || ""}\n\nFunUI was updated, but installing its dependencies failed: it may not load until they are installed by hand. The backend will restart now.`, confirmLabel: "Restart" }).result; }
-      if (res && res.backend && res.backend.error) await c.modal.dialogue({ title: "Backend not updated", message: res.backend.say || String(res.backend.error), confirmLabel: "OK" }).result;      // the page reloads next: say it before it does
+      if (bad) { await c.modal.dialogue({ title: "Dependencies failed", message: `${res.requirements.detail || ""}\n\nFunUI was updated, but installing its dependencies failed: it may not load until they are installed by hand. The backend is restarting.`, confirmLabel: "OK", cancelLabel: null }).result; }
+      if (res && res.backend && res.backend.error) await c.modal.dialogue({ title: "Backend not updated", message: res.backend.say || String(res.backend.error), confirmLabel: "OK", cancelLabel: null }).result;      // the page reloads next: say it before it does
       const needs = res && ((res.backend || {}).needs || res.needs);
-      if (needs) await c.modal.dialogue({ title: "The backend's dependencies failed", message: `${needs}\n\nThe backend was updated, but some features may not load until its dependencies are installed there by hand.`, confirmLabel: "OK" }).result;
+      if (needs) await c.modal.dialogue({ title: "The backend's dependencies failed", message: `${needs}\n\nThe backend was updated, but some features may not load until its dependencies are installed there by hand.`, confirmLabel: "OK", cancelLabel: null }).result;
       const line = said ? said(res) : message;
       card.setText(/Restarting the backend/.test(line) ? line : `${line}\nRestarting the backend…`);
     } catch (err) {

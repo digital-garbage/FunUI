@@ -23,9 +23,16 @@ export function createDom(doc = document) {
     showSetting(name, ms = 3000) {
       const row = [...doc.querySelectorAll("[data-setting]")].find((n) => n.dataset.setting === name);
       if (!row) return false;
+      const fold = row.closest("details");
+      if (fold) fold.open = true;
       if (typeof row.scrollIntoView === "function") row.scrollIntoView({ block: "center" });
-      row.classList.add("cx-found");
-      setTimeout(() => row.classList.remove("cx-found"), ms);
+      // The page may draw itself again meanwhile (an answer of the backend): the new row takes the mark over.
+      const all = () => [...doc.querySelectorAll("[data-setting]")].filter((n) => n.dataset.setting === name);
+      const mark = () => all().forEach((n) => { if (!n.classList.contains("cx-found")) n.classList.add("cx-found"); });
+      mark();
+      const eye = win.MutationObserver ? new win.MutationObserver(mark) : null;
+      if (eye) eye.observe(doc.body, { childList: true, subtree: true });
+      setTimeout(() => { if (eye) eye.disconnect(); all().concat(row).forEach((n) => n.classList.remove("cx-found")); }, ms);
       return true;
     },
     /** A dialog is open, so nothing behind it should react. */
