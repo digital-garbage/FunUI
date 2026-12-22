@@ -201,8 +201,12 @@ def scene_clip(project, scene_id: str, render: dict | None = None, window: dict 
 
     `window` ({dur, src_in} from the URL) wins over the saved project: the editor autosaves
     seconds after a trim, and a segment is cached for an hour under its URL, so the bytes
-    must follow what the URL says, never a project that has not caught up."""
+    must follow what the URL says, never a project that has not caught up. A scene the saved
+    project does not hold yet is answered from `render` and `window` alone."""
     scene = next((s for s in project.scenes if s.id == scene_id), None)
+    window = window or {}
+    if scene is None and render is not None and (window.get("dur") or 0) > 0:
+        scene = projects.Scene(id=scene_id)
     if scene is None or scene.excluded:
         raise KeyError(f"scene {scene_id}")
     render = render if render is not None else (project.scene_renders.get(scene_id) or {})
@@ -212,7 +216,6 @@ def scene_clip(project, scene_id: str, render: dict | None = None, window: dict 
     fps = float(scene.eff_fps(project) or 25)
     dur = float(scene.source_dur) if scene.source_dur is not None else scene.eff_frames(project) / fps
     src_in = float(scene.source_in or 0)
-    window = window or {}
     if window.get("dur") is not None and window["dur"] > 0:
         dur = window["dur"]
     if window.get("src_in") is not None and window["src_in"] >= 0:
