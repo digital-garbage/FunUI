@@ -141,3 +141,19 @@ test("with no cut words editing leaves other scenes intact", () => {
   assert.equal(applyUnsplitStory(p, "first\n\nmore"), true);
   assert.deepEqual(p.scenes.map((s) => s.text), ["first\n\nmore", "second"]);
 });
+
+test("an older box leaves alone what another window wrote, now and at its next keystroke", () => {
+  const sc = (id, text) => ({ id, text, source: { type: "carry" }, excluded: false, frames_mode: "project", fps_mode: "project" });
+  const p = { scenes: [sc("A", "fox, golden hour"), sc("B", "aurora"), sc("C", "from the other window")], scene_renders: { C: { media: {} } } };
+  const said = () => p.scenes.map((s) => [s.id, s.text]);
+  let shown = [{ id: "A", text: "fox" }, { id: "B", text: "aurora" }];
+  for (const typed of ["aurora, green", "aurora, green and blue"]) {
+    const seen = [];
+    applyStory(p, ["fox", typed], shown, seen);
+    shown = seen;
+    assert.deepEqual(said(), [["A", "fox, golden hour"], ["B", typed], ["C", "from the other window"]]);
+  }
+  assert.ok(p.scene_renders.C);
+  applyStory(p, ["fox"], shown);                    // a scene the box did show is still removed by its person
+  assert.deepEqual(said().map(([id]) => id), ["A", "C"]);
+});

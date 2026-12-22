@@ -46,7 +46,7 @@ export default {
     app.clipTags.push(tags);
     const section = { key: (sc) => `${sc.audio_volume}|${sc.audio_separated}`, rows: (sc) => [
       c.label.section({ text: "Sound" }),
-      c.card.default({ children: [c.field.default({ label: "Original sound volume", hint: sc.audio_separated ? "This clip's sound is on its own audio track: set the volume there." : "How loud this clip's own sound is in the render.",
+      c.card.default({ children: [c.field.default({ label: "Original sound volume", hint: sc.audio_separated ? "This clip's sound is on its own audio track: set the volume there." : sc.audio_volume === 0 ? "Silent. If you moved its sound to an audio track, leave this at 0, or it plays twice." : "How loud this clip's own sound is in the render.",
         control: c.slider.readout({ label: "Original sound volume", value: sc.audio_volume != null ? sc.audio_volume : 1, min: 0, max: 1, step: 0.05, precision: 2, disabled: Boolean(sc.audio_separated), onCommit: (v) => p.setScene(sc.id, "audio_volume", v) }) })] })] };
     app.sceneSections.push(section);
     return () => {

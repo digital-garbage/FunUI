@@ -169,8 +169,9 @@ export function applyAction(project, ev, ps, api, app) {
     return `Started: ${act.label}`;
   }
   if (ev.tool === "set_story" && api) {
-    const shown = shownStory(project.project);
+    const shown = shownStory(project.project), pid = project.project.id;
     return Promise.resolve(api.storySplit(String(a.text || ""))).then(({ scenes }) => {
+      if (!project.project || project.project.id !== pid) return "another project was opened, so the Story was not changed";
       let did = false;
       project.edit((pr) => { did = Boolean(applyStory(pr, scenes, shown)); return did; });
       return did ? `Story rewritten (${scenes.length} scene${scenes.length === 1 ? "" : "s"})` : "the Story was not changed";

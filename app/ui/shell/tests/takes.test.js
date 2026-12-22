@@ -52,3 +52,13 @@ test("any take can be picked by its number; the one already showing and numbers 
   assert.equal(p.scenes[0].rating, "1");
   assert.deepEqual(p.scenes[0].rated, { text: "then", at: 1 });
 });
+
+test("a take from before runs had ids is found by its file, not taken for the one it replaced", () => {
+  const take = (n, promptId) => ({ media: { filename: `${n}.mp4` }, ...(promptId ? { promptId } : {}), rating: "" });
+  const p = { scenes: [{ id: "s" }], scene_renders: { s: { media: { filename: "B.mp4" }, promptId: "pB" } }, scene_variants: { s: [take("A"), take("B", "pB")] } };
+  assert.equal(stepTake(p, p.scenes[0], -1), true);
+  assert.equal(takesOf(p, p.scenes[0]).at, 0);
+  p.scenes[0].rating = "liked";
+  assert.equal(stepTake(p, p.scenes[0], 1), true);
+  assert.deepEqual(p.scene_variants.s.map((t) => t.rating), ["liked", ""]);
+});

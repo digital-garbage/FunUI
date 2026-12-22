@@ -37,8 +37,9 @@ export const story = (app, own) => {
     try {
       const { scenes } = await app.api.storySplit(text);
       if (mine !== asked || !p.project || p.project.id !== pid) return;     // typed more meanwhile, or another project opened: not for this one
-      p.edit((pr) => applyStory(pr, scenes, shown));
-      if (p.project) shown = shownStory(p.project);
+      const seen = [];
+      p.edit((pr) => applyStory(pr, scenes, shown, seen));
+      if (seen.length) shown = seen;                // what the box says, which may be older than the plan when another window changed it
     } catch (err) { c.toast.warn({ text: `Could not split the global prompt: ${err.message}` }); }
   }
   async function loadWords() {

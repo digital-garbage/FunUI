@@ -6,7 +6,7 @@ export function takesOf(p, scene) {
   const head = unitRoot(p, genUnitId(scene)) || scene;
   const list = (p.scene_variants || {})[head.id] || [];
   const now = (p.scene_renders || {})[head.id];
-  const at = now && now.promptId ? list.findIndex((t) => t.promptId === now.promptId) : -1;
+  const at = !now ? -1 : list.findIndex((t) => (now.promptId ? t.promptId === now.promptId : !t.promptId && t.media && now.media && t.media.filename === now.media.filename));
   return { head, list, at };
 }
 
@@ -18,7 +18,7 @@ export function pickTake(p, scene, to) {
   const take = list[to];
   p.scenes.filter((s) => genUnitId(s) === genUnitId(head)).forEach((s) => {
     const r = (p.scene_renders || {})[s.id];
-    if (r) p.scene_renders[s.id] = { ...r, media: take.media, ...(take.promptId ? { promptId: take.promptId } : {}), text: take.text, expandedText: take.expandedText, ...(take.secs && r.durationSec !== undefined ? { durationSec: take.secs } : {}) };       // a take made at another length plays at its own
+    if (r) p.scene_renders[s.id] = { ...r, media: take.media, promptId: take.promptId, text: take.text, expandedText: take.expandedText, ...(take.secs && r.durationSec !== undefined ? { durationSec: take.secs } : {}) };       // a take made at another length plays at its own
   });
   head.rating = take.rating || ""; head.rated = take.rated || {};
   return true;
