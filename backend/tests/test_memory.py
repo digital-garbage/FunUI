@@ -256,3 +256,29 @@ def test_a_part_in_use_on_the_card_counts_against_settling(monkeypatch):
     idle = mem.can_settle("a", 3 << 30, 2 << 30)
     mem.parts["b"].users = 1
     assert mem.can_settle("a", 3 << 30, 2 << 30) == idle
+
+
+@pytest.mark.parametrize("gives", (True, False))
+def test_the_enhancer_goes_before_a_part_whose_only_copy_is_on_the_card(gives):
+    size = sum(p.numel() * p.element_size() for p in Net().parameters())
+    free, asked = {"bytes": 0}, []
+
+    def let_go():
+        asked.append(1)
+        free["bytes"] += 100 * size * gives
+        return gives
+    mem = Memory(device="cpu", reserve_bytes=0, force_moves=True, free_bytes=lambda d: free["bytes"])
+    mem.add_yielder(let_go)
+    mem.register("denoiser", Net())
+    mem.register("text", Net())
+    part = mem.parts["denoiser"]
+    part.settled, part.on_device = True, True
+    real = mem.unsettle
+
+    def unsettle(which):
+        real(which)
+        free["bytes"] += 100 * size
+    mem.unsettle = unsettle
+    with mem.use("text", working_bytes=size):
+        pass
+    assert asked and part.settled is gives

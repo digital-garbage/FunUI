@@ -12,12 +12,15 @@ manager first frees every other part and tries once more.
 """
 
 import contextlib
+import logging
 import threading
 import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
 import torch
+
+log = logging.getLogger(__name__)
 
 
 class OutOfMemory(RuntimeError):
@@ -204,9 +207,17 @@ class Memory:
             torch.cuda.empty_cache()
         return freed
 
+    def _free_for(self, needed: int) -> Optional[int]:
+        """The free room on the card. What PyTorch only keeps for later use counts as free: it is given back before anything has to move."""
+        free = self.free_bytes(self.device)
+        if free is not None and free - needed < self.reserve and self.device.type == "cuda":
+            torch.cuda.empty_cache()
+            free = self.free_bytes(self.device)
+        return free
+
     def _room_for(self, needed: int, keep: str = "") -> None:
         """After the parts have gone home, whoever else holds the card gives way when `needed` still does not fit."""
-        free = self.free_bytes(self.device)
+        free = self._free_for(needed)
         if free is not None and free - needed < self.reserve and self.yielders:
             self._yield()
             free = self.free_bytes(self.device)
@@ -398,6 +409,7 @@ class Memory:
 
     def unsettle(self, part: Part) -> None:
         """A settled part goes back to the host, so the card has the room."""
+        began = time.perf_counter()
         _move(part.module, self.home)
         for m in part.module.modules():
             m.__dict__.pop("store_on", None)               # a layer rebuilt from now on is kept in the host again
@@ -405,6 +417,7 @@ class Memory:
         part.home_tensors = _home_copies(part.module)
         if self.device.type == "cuda":
             torch.cuda.empty_cache()
+        log.info("%s moved to host memory to make room on the card: %.0f GB in %.0f s", part.name, part.bytes / 2**30, time.perf_counter() - began)
 
     def unsettle_idle(self, needed: int = 0, keep: str = "") -> bool:
         """Settled parts that nobody is using go back to the host, least recently used first, until `needed` bytes (and the reserve) are
@@ -435,7 +448,7 @@ class Memory:
         return torch.cuda.get_device_properties(device).total_memory
 
     def _make_room(self, needed: int, keep: str) -> None:
-        free = self.free_bytes(self.device)
+        free, asked = self._free_for(needed), False
         if free is None:
             return
         for victim in sorted((p for p in self.parts.values() if p.on_device and not p.users and p.name != keep),
@@ -443,6 +456,13 @@ class Memory:
             if free - needed >= self.reserve:
                 break
             if victim.settled:
+                # Its only copy is on the card, so moving it takes long. The enhancer goes first.
+                if not asked:
+                    asked = True
+                    if self._yield():
+                        free = self.free_bytes(self.device)
+                        if free - needed >= self.reserve:
+                            break
                 self.unsettle(victim)
                 free = self.free_bytes(self.device)
                 continue

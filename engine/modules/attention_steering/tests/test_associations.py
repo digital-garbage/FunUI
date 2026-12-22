@@ -122,7 +122,7 @@ def test_only_the_users_phrases_are_drawn(reader):
     mine = [x for x in own_ideas.cut("a boxer sits")]
     assert seen == {phrases.key(p) for _, p in own[:3]}                        # and nothing the prompt says itself
     held = associations.memory(encoder, words)
-    assert held.names[held.base:] == [p for _, p in own[:3] + mine]                   # read once
+    assert sorted(held.names[held.base:]) == sorted(p for _, p in own[:3] + mine)      # read once
     assert all(len(held.members[k]) == held.unit[k].shape[1] == held.usual[0][1][k][0].shape[1] for k in phrases.KINDS)
     links = {k: torch.zeros(len(m)) for k, m in held.members.items()}
     shares = [len(associations.draw(links, held, "a boxer", {phrases.key("a paper boat"): (99., 99.)}, s, {held.base})) for s in range(200)]
@@ -529,3 +529,21 @@ def test_a_run_uses_the_words_around_rated_ideas(reader):
         return hits
     assert often(1) > often(-1)
     associations.memory(*reader)._forget()
+
+
+def test_a_long_dictionary_is_read_over_several_runs(reader, monkeypatch):
+    held = associations.memory(*reader)
+    held._forget()
+    monkeypatch.setattr(associations, "BATCH", 20)
+    monkeypatch.setattr(associations, "PATIENCE", -1.)
+    own = [["scene" if i % 2 else "action", f"{a} {b}"] for i, (a, b) in enumerate((a, b) for a in "maro telu sorin bindo calto drumi".split() for b in "lopa tines verda denko mori satu piko roshe".split())]
+    learned, left = {"ideas": {"own": own}}, []
+    for _ in range(3):
+        run = run_for(reader, "a boat", learned=learned)
+        associations.add(run)
+        left += [int(n.split(", ")[1].split()[0]) for n in run.notes if "wait for the next runs" in n]
+        assert len(held.names) == len(held.kinds) == len(held.rows) == len(held.keys)
+    assert left == sorted(left, reverse=True) and len(left) == 2 and left[1] < left[0] < len(own)
+    assert held.know(*reader, [tuple(own[-1])]) and not held.waiting            # the latest phrases came first
+    assert all(len(held.members[k]) == held.unit[k].shape[1] for k in phrases.KINDS)
+    held._forget()

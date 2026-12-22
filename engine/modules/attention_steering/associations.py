@@ -12,6 +12,7 @@ import itertools
 import math
 import random
 import re
+import time
 from collections import Counter
 
 import torch
@@ -49,14 +50,16 @@ ORDERED = 8                      # actions of a clip whose order is kept for its
 MUST = 4                         # words the last ratings called missing that are asked for again in one clip
 SPARE = 2000                     # phrases of other Taste keys that stay read
 BATCH = 256
+PATIENCE = 10.                   # seconds one run spends on reading phrases it does not know yet; the rest waits for later runs
 
 
 def _read(encoder, ids, taps):
     """Token lists -> the reader's states [n, taps, longest, C] on its device. The reader looks back only, so filling up at the end changes nothing."""
     embed = encoder.model.embed_tokens
     device, longest = embed.weight.device, max(map(len, ids))
+    dtype = torch.bfloat16 if device.type == "cuda" and encoder.compute_dtype == torch.float32 else encoder.compute_dtype      # ideas are kept in bf16 anyway
     filled = torch.tensor([row + [0] * (longest - len(row)) for row in ids], dtype=torch.long, device=device)
-    x = embed(filled, out_dtype=encoder.compute_dtype)
+    x = embed(filled, out_dtype=dtype)
     return encoder.model(x, torch.arange(longest, device=device).unsqueeze(0), None, None, taps)[1]
 
 
@@ -151,8 +154,23 @@ class Memory:
         stacked = {k: torch.stack([s[k] for s in seen]) for k in unit}
         return {k: (v.mean(0), v.std(0) + .01) for k, v in stacked.items()}
 
-    def know(self, encoder, tokenizer, own):
-        """Read further phrases, [(kind, phrase)], those not read yet. -> the numbers of all of them in this memory."""
+    def know(self, encoder, tokenizer, own, until=None):
+        """The numbers of phrases, [(kind, phrase)], in this memory. New ones are read, a batch at a time and the last ones first; past `until`
+        (time.monotonic) the rest is left for a later run."""
+        own = list(dict.fromkeys(own))
+        have = set(zip(self.kinds, self.names))
+        new = [x for x in reversed(own) if (self.sorted.get(x[1]) if x[0] == "scene" else x[0], x[1]) not in have]
+        waiting = set()
+        for at in range(0, len(new), BATCH):
+            if at and until is not None and time.monotonic() > until:
+                waiting = set(new[at:])
+                break
+            self._read_in(encoder, tokenizer, new[at:at + BATCH])
+        self.waiting = len(waiting)
+        return self._read_in(encoder, tokenizer, [x for x in own if x not in waiting])
+
+    def _read_in(self, encoder, tokenizer, own):
+        """Read those of [(kind, phrase)] that were not read yet. -> the numbers of all of them in this memory."""
         own = list(dict.fromkeys(own))
         unsorted = [p for k, p in own if k == "scene" and p not in self.sorted]
         if unsorted:
@@ -220,11 +238,18 @@ def memory(encoder, tokenizer):
     return held
 
 
+SKIP = frozenset("has looks the camera subject background something someone slowly quickly with from into its over through whole place wall down away".split())
+
+
+@functools.lru_cache(256)
+def _heads(prompt):
+    return frozenset(w[:5] for w in _words(prompt))
+
+
 def _overlap(prompt, phrase):
     """What part of the words of a phrase the prompt has already, 0 to 1."""
-    skip = set("has looks the camera subject background something someone slowly quickly with from into its over through whole place wall down away".split())
-    stems = {w[:5] for w in _words(prompt)}
-    own = [w[:5] for w in _words(phrase) if w not in skip]
+    stems = _heads(prompt)
+    own = [w[:5] for w in _words(phrase) if w not in SKIP]
     return sum(w in stems for w in own) / len(own) if own else 0.
 
 
@@ -241,19 +266,19 @@ def _repeats(prompt, phrase, kind="scene"):
 
 def _against(prompt, phrase, kind="look"):
     """Whether the prompt describes this part of its subject or its style in another way: black hair where it says red hair."""
-    stems, own = {w[:5] for w in _words(prompt)}, [w[:5] for w in _words(phrase.removeprefix("has "))]
+    stems, own = _heads(prompt), [w[:5] for w in _words(phrase.removeprefix("has "))]
     return (kind == "style" or phrase.startswith("has ")) and bool(own) and own[-1] in stems and not all(w in stems for w in own)
 
 
 EMPTY = frozenset("has look the camera subject background something someone slowly quickly with from into its over through whole place wall down away and".split())
 
 
-@functools.lru_cache(4096)
+@functools.lru_cache(65536)
 def _words(text):
     return ["".join(c for c in w if c.isalpha()) for w in text.casefold().split() if sum(c.isalpha() for c in w) > 2]
 
 
-@functools.lru_cache(4096)
+@functools.lru_cache(65536)
 def _stems(phrase):
     """The words of a phrase that ratings are kept for, without their endings."""
     return frozenset(re.sub(r"(?<=\w{3})(?:ing|ed|s)$", "", w) for w in _words(phrase)) - EMPTY
@@ -465,6 +490,8 @@ def add(run):
 
     def rows_for(text):
         """The rows of the ideas for one prompt, None when there are none. A streamed clip asks again for each new prompt."""
+        later, began = [], time.monotonic()
+
         def work(encoder, tokenizer):
             if not supported(encoder):
                 return None
@@ -472,7 +499,8 @@ def add(run):
             if len(held.names) > held.base + 2 * len(offered) + SPARE:            # most of them belong to other keys by now
                 held._forget()
             lacks = lacking(text)
-            mine = held.know(encoder, tokenizer, mine_for(text) + lacks)
+            mine = held.know(encoder, tokenizer, mine_for(text) + lacks, time.monotonic() + PATIENCE)
+            later.append(held.waiting)
             must = held.know(encoder, tokenizer, lacks) if lacks else ()
             # A streamed clip keeps the looks and the style it began with, also where its prompt changes. The rest follows the new prompt.
             kept = [i for i in held.know(encoder, tokenizer, begun) if not _against(text, held.names[i], held.kinds[i])] if text != prompt and not own_ideas.about_children(text) else []
@@ -510,6 +538,9 @@ def add(run):
         run.note(f"Ideas added, {clips} rated clips with ideas so far: " + ", ".join(
             f"{what[held.kinds[i]]} ({'was missing' if i in must else _strength(link) + ' link'}{', probe' if probe else ''})" for i, link, probe in chosen)
                  + (f"; {len(acts)} actions as a sequence" + (", in an order you used or liked" if sum(order.get(x, 0.) for x in own_ideas.pairs(acts)) > 0 else "") if len(acts) > 1 else ""))
+        took = time.monotonic() - began
+        if took > 2 or later[-1]:
+            run.note(f"Ideas: read in {took:.0f} s" + (f", {later[-1]} phrases of earlier prompts wait for the next runs" if later[-1] else ""))
         if text == prompt and plan.get("wanted"):
             run.note("Ideas: looking for another " + " and ".join(what[k] for k in plan["wanted"] if k in what) + ", as your ratings ask")
         # The words are the user's own, so they stand on a line of their own: the one above can be shared without them.

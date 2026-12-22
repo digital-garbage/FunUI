@@ -997,7 +997,6 @@ def _run(manifest, ctx) -> dict:
                 "media": (manifest.get("inputs") or {}).get("media") or {}}                 # the prompt enhancer may rewrite it here
     _say(ctx, "preparing the prompt and pictures (the prompt enhancer works here)")
     ctx.join("prepare", model=model, values=prepared)
-    _say(ctx, "encoding the prompt" + (f" with {len(pictures_in)} picture(s)" if pictures_in else ""), compact="Encoding prompt")
     markup, spoken = None, prepared["prompt"]
     if prepared.get("markup"):                                        # Prompt markup: (word:1.5) and [a|b] come out before the encoder reads the text
         from shared import markup as mk
@@ -1009,37 +1008,9 @@ def _run(manifest, ctx) -> dict:
     ref_items = ([{"type": "image", "data": im} for im in images_in] + ref_plan["items"]) if ref_plan["items"] else None
     if ref_items and images_in and "<picture" in spoken.lower():
         ctx.note("Pictures", f"the first and last frame count as pictures in the prompt too: the first reference picture is <Picture {len(images_in) + 1}>")
-    report = getattr(ctx.memory, "report", None)
-    began, moving = time.perf_counter(), getattr(report, "load_seconds", 0.0)
-    with ctx.memory.use(names["h3.text"], working_bytes=TEXT_WORKING):
-        moved = getattr(report, "load_seconds", 0.0) - moving                # the weights' trip to the card, apart from the reading itself
-        asked = time.perf_counter()
-        cond = model.encode(spoken, precision, images=images_in, **({"ref_items": ref_items} if ref_items else {}))
-    _say(ctx, f"prompt encoded in {time.perf_counter() - began:.1f} s: {moved:.1f} s to bring the text model to the card, "
-              f"{time.perf_counter() - asked:.1f} s reading {int(getattr(getattr(cond, 'embeds', None), 'shape', (0, 0))[1])} tokens{_host('host memory')}")
-    if markup is not None:
-        from . import placing
-        found = placing.spans_of(model.tokenizer, spoken, markup["weighted"], cond.embeds.shape[1]) if (markup["weighted"] or markup["variants"]) else None
-        if (markup["weighted"] or markup["variants"]) and found is None:
-            ctx.note("Prompt markup", "NOT applied: the prompt's words could not be placed in the encoded text. The prompt still went in, without the markup.")
-        prepared["placed"] = found if markup["weighted"] else None
-        if markup["extra"]:
-            ctx.note("Prompt markup", f"[a|b] takes 2 options; the {markup['extra']} after them are ignored")
-        held_options = {}
-
-        def options():
-            """One whole conditioning per [a|b] option (the prompt's rows swapped), or None."""
-            if not (markup["variants"] and (prepared.get("alternatives") or {}).get("separate") and found is not None):
-                return None
-            if "got" not in held_options:
-                with ctx.memory.use(names["h3.text"], working_bytes=TEXT_WORKING):
-                    held_options["got"] = placing.option_embeds(lambda t: model.encode(t, precision, images=images_in, **({"ref_items": ref_items} if ref_items else {})), model.tokenizer,
-                                                                cond.embeds, found["base"], markup["variants"])
-                if held_options["got"] is None:
-                    ctx.note("Prompt markup", "a [a|b] option's prompt could not be placed; the options are off")
-            return held_options["got"]
-        prepared["options"] = options
-    ctx.check_cancel()
+    # Pictures, clips and sounds first: everything the text model does for this run then follows in one go, and nothing pushes it off the card in between.
+    if pictures_in or ref_plan["blocks"]:
+        _say(ctx, "encoding the pictures and references", compact="Encoding references")
     keyframes = []
     if pictures_in:
         with ctx.memory.use(names["h3.vae"]):
@@ -1065,6 +1036,39 @@ def _run(manifest, ctx) -> dict:
         _say(ctx, f"{len(refs)} reference(s) encoded in {time.perf_counter() - ref_began:.1f} s")
         if pruning:
             ctx.note("Codec pruning", _pruned_note(refs))
+    ctx.check_cancel()
+    _say(ctx, "encoding the prompt" + (f" with {len(pictures_in)} picture(s)" if pictures_in else ""), compact="Encoding prompt")
+    report = getattr(ctx.memory, "report", None)
+    began, moving = time.perf_counter(), getattr(report, "load_seconds", 0.0)
+    with ctx.memory.use(names["h3.text"], working_bytes=TEXT_WORKING):
+        moved = getattr(report, "load_seconds", 0.0) - moving                # the weights' trip to the card, apart from the reading itself
+        asked = time.perf_counter()
+        cond = model.encode(spoken, precision, images=images_in, **({"ref_items": ref_items} if ref_items else {}))
+    _say(ctx, f"prompt encoded in {time.perf_counter() - began:.1f} s: {moved:.1f} s to bring the text model to the card, "
+              f"{time.perf_counter() - asked:.1f} s reading {int(getattr(getattr(cond, 'embeds', None), 'shape', (0, 0))[1])} tokens{_host('host memory')}", compact=f"Prompt encoded in {time.perf_counter() - began:.1f} s, {moved:.1f} s of it moving the text model")
+    if markup is not None:
+        from . import placing
+        found = placing.spans_of(model.tokenizer, spoken, markup["weighted"], cond.embeds.shape[1]) if (markup["weighted"] or markup["variants"]) else None
+        if (markup["weighted"] or markup["variants"]) and found is None:
+            ctx.note("Prompt markup", "NOT applied: the prompt's words could not be placed in the encoded text. The prompt still went in, without the markup.")
+        prepared["placed"] = found if markup["weighted"] else None
+        if markup["extra"]:
+            ctx.note("Prompt markup", f"[a|b] takes 2 options; the {markup['extra']} after them are ignored")
+        held_options = {}
+
+        def options():
+            """One whole conditioning per [a|b] option (the prompt's rows swapped), or None."""
+            if not (markup["variants"] and (prepared.get("alternatives") or {}).get("separate") and found is not None):
+                return None
+            if "got" not in held_options:
+                with ctx.memory.use(names["h3.text"], working_bytes=TEXT_WORKING):
+                    held_options["got"] = placing.option_embeds(lambda t: model.encode(t, precision, images=images_in, **({"ref_items": ref_items} if ref_items else {})), model.tokenizer,
+                                                                cond.embeds, found["base"], markup["variants"])
+                if held_options["got"] is None:
+                    ctx.note("Prompt markup", "a [a|b] option's prompt could not be placed; the options are off")
+            return held_options["got"]
+        prepared["options"] = options
+    ctx.check_cancel()
     frames, shapes = latent_shapes(width, height, length)
     steps = settings["steps"]
     own_flow = None
@@ -1103,7 +1107,7 @@ def _run(manifest, ctx) -> dict:
     sample_values = {"sampling_manifest": manifest, "camera_key": prepared.get("camera_key", 0), "prompt_offsets": prompt_offsets, "reader": reader if hasattr(model, "tokenizer") else None,
                      "spoken": spoken, "streaming": None, "stages": None, "noise_edit": None, "seed_search": None, "stepper_wrap": None, "sampling": own_flow, "negative": negative, "options": prepared.get("options"), "placed": prepared.get("placed"),
                      "text_tags": getattr(cond, "token_tags", None), "prompt": getattr(cond, "embeds", None)}       # Two stages may hand its plan here; the prompt is read-only
-    _say(ctx, "setting up the run's modules (attention, adapters, schedule)")
+    _say(ctx, "setting up the run's modules (attention, adapters, schedule)", compact="Setting up modules")
     ctx.join("sample", model=model, values=sample_values)
     if "steered_prompt" in sample_values:
         cond = cond._replace(embeds=sample_values["steered_prompt"], token_tags=sample_values.get("steered_tags", cond.token_tags))
@@ -1171,7 +1175,7 @@ def _run(manifest, ctx) -> dict:
             tokens = lambda rs: sum(int(r["latent_h"]) * int(r["latent_w"]) for r in rs if r["kind"] == "image")
             ctx.note("MiniMax H3", f"reference pictures at the first stage's size: {len(small)} picture(s), {tokens(refs_first)} picture positions a frame "
                                    f"instead of {tokens(refs)} at the full size")
-    _say(ctx, "placing the weights" + _host("host memory"))
+    _say(ctx, "placing the weights" + _host("host memory"), compact="Placing the model")
     state = model.__dict__.setdefault("merge_state", {})              # what an earlier run left folded into the weights (kept on the model)
     settle = unpack = False
     if hasattr(model, "denoiser") and names["h3.dit"] in ctx.memory.parts:
@@ -1208,7 +1212,7 @@ def _run(manifest, ctx) -> dict:
             before=before, after=after, offset=offset, total_steps=total_steps, keyframes=keyframes, refs=refs, refs_first=refs_first,
             sample_values=sample_values, seed=manifest["seed"], length=length, fps=FPS, config=streaming, prompt=spoken,
             encode=lambda text: _encode_timed(ctx, model, names, text, precision, images_in, ref_items), motion=motion, keep_clean=bool(manifest.get("keep_clean"))))
-    _say(ctx, f"sampling {hooks.state.steps} steps at {width}x{height}, {length} frames")
+    _say(ctx, f"sampling {hooks.state.steps} steps at {width}x{height}, {length} frames", compact="Sampling")
     cards = getattr(getattr(model, "denoiser", None), "cards", None)
     if cards is not None:
         cards.plan_for(denoise_working(shapes))                         # how much room each card keeps for its share of the step
