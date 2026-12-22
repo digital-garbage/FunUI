@@ -1,8 +1,9 @@
 // Takes: every render of a scene stays in project.scene_variants; stepping puts another one on the clip.
+import { takeAt } from "./renders.js";
 import { effFps, genUnitId, unitRoot } from "./scenes.js";
 
 /** The render a scene gets from its unit's one clip: a cut half plays from where its half begins. */
-export const renderFor = (sc, p, media, unitSec, promptId, text, expandedText) => ({ media, ...(promptId ? { promptId } : {}), ...(typeof text === "string" ? { text } : {}), ...(typeof expandedText === "string" ? { expandedText } : {}), inSec: (sc.cut_offset_frames || 0) / effFps(sc, p),
+export const renderFor = (sc, p, media, unitSec, promptId, text, expandedText, seed) => ({ media, ...(promptId ? { promptId } : {}), ...(Number.isInteger(seed) ? { seed } : {}), ...(typeof text === "string" ? { text } : {}), ...(typeof expandedText === "string" ? { expandedText } : {}), inSec: (sc.cut_offset_frames || 0) / effFps(sc, p),
   ...((sc.frames_mode || "project") === "project" ? { durationSec: unitSec } : {}) });
 
 /** The scene whose renders the unit shares, its takes (oldest first), and where the clip's own render sits among them (-1: none). */
@@ -10,7 +11,7 @@ export function takesOf(p, scene) {
   const head = unitRoot(p, genUnitId(scene)) || scene;
   const list = (p.scene_variants || {})[head.id] || [];
   const now = (p.scene_renders || {})[head.id];
-  const at = !now ? -1 : list.findIndex((t) => (now.promptId ? t.promptId === now.promptId : !t.promptId && t.media && now.media && t.media.filename === now.media.filename));
+  const at = takeAt(list, now);
   return { head, list, at };
 }
 
@@ -22,8 +23,8 @@ export function pickTake(p, scene, to) {
   const take = list[to];
   p.scenes.filter((s) => genUnitId(s) === genUnitId(head)).forEach((s) => {
     const r = (p.scene_renders ||= {})[s.id];
-    if (!r) p.scene_renders[s.id] = renderFor(s, p, take.media, take.secs, take.promptId, take.text, take.expandedText);
-    else p.scene_renders[s.id] = { ...r, media: take.media, promptId: take.promptId, text: take.text, expandedText: take.expandedText, ...(take.secs && r.durationSec !== undefined ? { durationSec: take.secs } : {}) };       // a take made at another length plays at its own
+    if (!r) p.scene_renders[s.id] = renderFor(s, p, take.media, take.secs, take.promptId, take.text, take.expandedText, take.seed);
+    else p.scene_renders[s.id] = { ...r, media: take.media, promptId: take.promptId, seed: take.seed, text: take.text, expandedText: take.expandedText, ...(take.secs && r.durationSec !== undefined ? { durationSec: take.secs } : {}) };       // a take made at another length plays at its own
   });
   head.rating = take.rating || ""; head.rated = take.rated || {};
   return true;

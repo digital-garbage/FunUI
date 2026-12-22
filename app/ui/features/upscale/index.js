@@ -31,7 +31,7 @@ export default {
         ...(vsr ? [vsr.state === "installed" ? { id: "editor", label: "Use NVIDIA RTX upscaling", hint: "It is installed: pick it as the Engine in Settings ▸ Editor." }
           : vsr.state === "pending" ? { id: "modules", label: "NVIDIA RTX is switched on", hint: "Being installed now. FunUI asks before restarting when it is finished." }
           : { id: "modules", label: "Install NVIDIA RTX", hint: "AI upscaling and frame interpolation, no model file needed. Switch it on in Settings ▸ Models & Pipeline." }] : []),
-        { id: "editor", label: "Download an upscale model", hint: "Put an upscale model (.safetensors) in the backend's models/upscale_models folder, then pick it in Settings ▸ Editor." }];
+        { id: "editor", label: "Pick an upscale model file", hint: "Put an upscale model (.safetensors) in the backend's models/upscale_models folder, then pick it in Settings ▸ Editor." }];
       const pick = await c.modal.choice({ title: "Nothing to upscale with yet", items }).result;
       if (pick) app.openSettings(pick);
     }
@@ -73,7 +73,7 @@ export default {
       if (!media) return put();
       const working = busy.has(keyOf(media)) || wentThrough(media, "upscale");
       put(c.button.sm({ label: busy.has(keyOf(media)) ? "Upscaling…" : wentThrough(media, "upscale") ? "Upscaled" : "Upscale", tone: "ghost", disabled: working,
-        title: "Upscale this video with the engine picked in Settings ▸ Editor; it replaces the render", onClick: () => run(media, true) }).node);
+        title: "Upscale this video with the engine picked in Settings ▸ Editor. The original stays in the takes.", onClick: () => run(media, true) }).node);
     }
 
     // "Always": a render that appears after the project was opened is upscaled. What was there on open is left alone.
@@ -100,15 +100,15 @@ export default {
       const rtxRows = (r) => {
         const o = rtxOpts(), disabled = never(), same = keepsSize(o.quality);
         return [
-          c.settingsRow.default({ label: "Quality", hint: "Upscale is for normal videos, High bitrate for clean ones. Denoise and Deblur fix a video at its own size.", control: c.select.md({ label: "Quality", disabled, value: o.quality, onChange: (v) => set("quality", v),
+          c.settingsRow.default({ under: true, label: "Quality", hint: "Upscale is for normal videos, High bitrate for clean ones. Denoise and Deblur fix a video at its own size.", control: c.select.md({ label: "Quality", disabled, value: o.quality, onChange: (v) => set("quality", v),
             options: (r.rtx.qualities || []).map((q) => ({ value: q, label: qualityLabel(q) })) }) }),
           ...(same ? [c.hint.default({ text: "This quality keeps the video's size, so there is no scale." })] : [
             c.settingsRow.default({ label: "Size by", hint: "A multiplier of the video's size, or one fixed size.", control: c.select.md({ label: "Size by", disabled, value: o.resize, onChange: (v) => set("resize", v),
               options: [{ value: "scale", label: "Scale by multiplier" }, { value: "size", label: "Target dimensions" }] }) }),
             ...(o.resize === "scale"
-              ? [c.settingsRow.default({ label: "Scale", hint: "1 to 4 times.", control: c.slider.readout({ label: "Scale", disabled, value: o.scale, min: 1, max: 4, step: 0.05, precision: 2, onCommit: (v) => set("scale", v) }) })]
-              : [c.settingsRow.default({ label: "Width", hint: "In pixels, 64 to 8192. Rounded to a multiple of 8.", control: c.number.md({ label: "Width", disabled, value: o.width, min: 64, max: 8192, step: 8, precision: 0, onChange: (v) => set("width", v) }) }),
-                 c.settingsRow.default({ label: "Height", hint: "In pixels, 64 to 8192. Rounded to a multiple of 8.", control: c.number.md({ label: "Height", disabled, value: o.height, min: 64, max: 8192, step: 8, precision: 0, onChange: (v) => set("height", v) }) })])]),
+              ? [c.settingsRow.default({ under: true, label: "Scale", hint: "1 to 4 times.", control: c.slider.readout({ label: "Scale", disabled, value: o.scale, min: 1, max: 4, step: 0.05, precision: 2, onCommit: (v) => set("scale", v) }) })]
+              : [c.settingsRow.default({ under: true, label: "Width", hint: "In pixels, 64 to 8192. Rounded to a multiple of 8.", control: c.number.md({ label: "Width", disabled, value: o.width, min: 64, max: 8192, step: 8, precision: 0, onChange: (v) => set("width", v) }) }),
+                 c.settingsRow.default({ under: true, label: "Height", hint: "In pixels, 64 to 8192. Rounded to a multiple of 8.", control: c.number.md({ label: "Height", disabled, value: o.height, min: 64, max: 8192, step: 8, precision: 0, onChange: (v) => set("height", v) }) })])]),
           c.settingsRow.default({ label: "Strength", hint: "How much of the effect to apply.", control: c.slider.readout({ label: "Strength", disabled, value: o.strength, min: 0, max: 1, step: 0.05, precision: 2, onCommit: (v) => set("strength", v) }) }),
           c.toggle.default({ label: "10-bit processing", hint: "More precise colour inside the upscale. The saved video stays 8-bit.", checked: o.tenbit, disabled, onChange: (v) => set("tenbit", v) }),
         ];
@@ -119,16 +119,16 @@ export default {
         const chosen = p.pref("upscaleEngine", "model"), models = r === null ? null : r.models || [];
         page.set([
           c.label.section({ text: "Upscale finished renders" }),
-          c.hint.default({ text: "Runs an upscale over a finished video and replaces the render with the result." }),
+          c.hint.default({ text: "Runs an upscale over a finished video and puts the result on the clip. The original stays in the scene's takes." }),
           c.settingsRow.default({ label: "Upscale", hint: "Never, with a button beside the rating, or on every new render.", control: c.select.md({ label: "Upscale", value: p.pref("upscaleMode", "never"),
             options: [{ value: "never", label: "Never" }, { value: "button", label: "When I press Upscale" }, { value: "always", label: "Always, when a render finishes" }], onChange: (v) => { p.setPref("upscaleMode", v); paint(info); } }) }),
-          c.settingsRow.default({ label: "Engine", hint: r && r.rtx ? "An upscale model from a file, or the RTX card's own upscaler." : r && r.why ? `An upscale model from a file. ${r.why}` : "An upscale model from a file.",
+          c.settingsRow.default({ under: true, label: "Engine", hint: r && r.rtx ? "An upscale model from a file, or the RTX card's own upscaler." : r && r.why ? `An upscale model from a file. ${r.why}` : "An upscale model from a file.",
             control: c.select.md({ label: "Engine", disabled: never(), value: chosen, onChange: (v) => { p.setPref("upscaleEngine", v); paint(info); },
               options: [{ value: "model", label: "Upscale model" }, ...(r && r.rtx ? [{ value: "rtx", label: RTX }] : chosen === "rtx" ? [{ value: "rtx", label: `${RTX} (not installed)` }] : [])] }) }),
           ...(chosen === "rtx" ? (r && r.rtx ? rtxRows(r) : r === null ? [c.text.sm({ text: "Loading…" })] : [c.banner.warn({ text: r && !r.rtx_offered ? `The backend does not answer, so whether ${RTX} runs there is not known. Open this page again once it is connected.` : (r && r.why) || `${RTX} is not installed or is switched off: switch it on in Settings ▸ Models & Pipeline and restart the backend.` })])
-            : [c.settingsRow.default({ label: "Model", hint: "From the backend's models/upscale_models folder.", control: models === null ? c.text.sm({ text: "Loading…" })
+            : [c.settingsRow.default({ under: true, label: "Model", hint: "From the backend's models/upscale_models folder.", control: models === null ? c.text.sm({ text: "Loading…" })
               : c.select.md({ label: "Model", disabled: never(), value: p.pref("upscaleModel", ""), onChange: (v) => p.setPref("upscaleModel", v),
-                options: [{ value: "", label: models.length ? " -  pick a model  - " : "Nothing in models/upscale_models" }, ...models.map((m) => ({ value: m, label: m })),
+                options: [{ value: "", label: models.length ? " -  pick a model  - " : "No model files" }, ...models.map((m) => ({ value: m, label: m })),
                   ...(p.pref("upscaleModel", "") && !models.includes(p.pref("upscaleModel", "")) ? [gone(p.pref("upscaleModel", ""))] : [])] }) })]),
         ]);
       };

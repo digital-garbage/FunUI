@@ -38,12 +38,33 @@ export async function waitJob(read, id, sleep = (ms) => new Promise((r) => setTi
   } finally { active.delete(id); asked.delete(id); changed(); }
 }
 
-/** One file backs a whole chain run, so every scene render that plays `from` gets `to`. -> how many were swapped. */
+/** Where the render `now` sits among `takes` (-1: it is not one of them). One run can have several files: as it came, upscaled, interpolated. */
+export function takeAt(takes, now) {
+  if (!now) return -1;
+  const file = (t) => Boolean(t.media && now.media) && keyOf(t.media) === keyOf(now.media), run = (t) => !now.promptId || t.promptId === now.promptId;
+  const exact = takes.findIndex((t) => file(t) && run(t));
+  return exact >= 0 || !now.promptId ? exact : takes.findIndex(run);
+}
+
+/** Every scene render that plays `from` gets `to` (one file backs a whole chain run); `from` stays as a take of its own beside it. -> how many were swapped. */
 export function swap(p, from, to) {
   const same = (m) => !!m && keyOf(m) === keyOf(from);
   let n = 0;
-  for (const [id, r] of Object.entries(p.scene_renders || {})) if (r && same(r.media)) { p.scene_renders[id] = { ...r, media: to }; n += 1; }
-  for (const list of Object.values(p.scene_variants || {})) list.forEach((t) => { if (same(t.media)) { t.media = to; n += 1; } });       // a take stepped back to must be the new file too
+  const onClip = new Set();
+  for (const s of p.scenes || []) {                              // a render from before takes were kept: the original becomes the first one
+    const r = (p.scene_renders || {})[s.id];
+    if (r && same(r.media) && !(s.cut_offset_frames > 0) && !((p.scene_variants || {})[s.id] || []).length)
+      (p.scene_variants ||= {})[s.id] = [{ media: r.media, ...(r.promptId ? { promptId: r.promptId } : {}), rating: s.rating || "", rated: s.rated || {}, ...(r.durationSec ? { secs: r.durationSec } : {}), ...(Number.isInteger(r.seed) ? { seed: r.seed } : {}), ...(r.text !== undefined ? { text: r.text } : {}), ...(r.expandedText !== undefined ? { expandedText: r.expandedText } : {}) }];
+  }
+  for (const [id, r] of Object.entries(p.scene_renders || {})) if (r && same(r.media)) { onClip.add(id); p.scene_renders[id] = { ...r, media: to }; n += 1; }
+  for (const [id, list] of Object.entries(p.scene_variants || {})) {
+    const i = (list || []).findIndex((t) => same(t.media));
+    if (i < 0) continue;
+    const sc = onClip.has(id) && (p.scenes || []).find((s) => s.id === id);
+    if (sc) Object.assign(list[i], { rating: sc.rating || "", rated: sc.rated || {} });       // it leaves the clip: its rating is kept with it
+    list.splice(i + 1, 0, { ...structuredClone(list[i]), media: to });
+    n += 1;
+  }
   return n;
 }
 

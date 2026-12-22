@@ -4,6 +4,7 @@ import { composer as c } from "../../composer/composer.js";
 import { genUnitId, isGenerative } from "../../shell/scenes.js";
 import { pickTake, stepTake, takesOf } from "../../shell/takes.js";
 import { mood } from "../../shell/mood.js";
+import { FOLDERS } from "../../shell/renders.js";
 
 const COUNTS = [2, 3, 4, 6, 8];
 
@@ -30,7 +31,8 @@ export default {
         const go = (d) => () => { p.edit((x) => stepTake(x, x.scenes.find((s) => s.id === sc.id), d)); };
         const mark = (r) => ({ liked: "★", disliked: "✕" })[mood(r)] || "";
         const still = (t) => `/fun/api/m/render/poster?filename=${encodeURIComponent(t.media.filename)}&subfolder=${encodeURIComponent(t.media.subfolder || "")}&type=${encodeURIComponent(t.media.type || "output")}${t.promptId ? `&v=${encodeURIComponent(t.promptId)}` : ""}`;
-        const items = list.map((t, i) => ({ id: String(i), label: `Take ${i + 1}`, thumb: still(t), icon: "play", badge: mark(i === at ? takesOf(pr, sc).head.rating : t.rating) || undefined }));
+        const made = (t) => ({ [FOLDERS.upscale]: ", upscaled", [FOLDERS.interpolate]: ", interpolated" })[t.media.subfolder] || "";
+        const items = list.map((t, i) => ({ id: String(i), label: `Take ${i + 1}${made(t)}`, thumb: still(t), icon: "play", badge: mark(i === at ? takesOf(pr, sc).head.rating : t.rating) || undefined }));
         return [c.label.section({ text: "Takes" }),
           c.gallery.adaptive({ id: "takes", items, selection: at < 0 ? [] : [String(at)], cols: 3, empty: "", onActivate: (it) => p.edit((x) => pickTake(x, x.scenes.find((s) => s.id === sc.id), Number(it.id))) }),
           c.field.default({ label: at < 0 ? `${list.length} take${list.length === 1 ? "" : "s"}, none on the clip` : `Take ${at + 1} of ${list.length}`, hint: "Step through the renders of this scene; the one showing is the one on the clip. Each take keeps its own rating.",

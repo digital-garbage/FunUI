@@ -58,7 +58,7 @@ export default {
       if (!media) return put();
       const done = wentThrough(media, "interpolate"), working = busy.has(keyOf(media));
       put(c.button.sm({ label: working ? "Interpolating…" : done ? "Interpolated" : "Interpolate", tone: "ghost", disabled: working || done,
-        title: "Add in-between frames to this video with NVIDIA RTX; it replaces the render", onClick: () => run(media, true) }).node);
+        title: "Add in-between frames to this video with NVIDIA RTX. The original stays in the takes.", onClick: () => run(media, true) }).node);
     }
 
     // Upscale goes first when both are on "always"; when it cannot (no model, no RTX, an error) the render is interpolated as it is
@@ -88,11 +88,11 @@ export default {
         const o = opts(), never = p.pref("interpolateMode", "never") === "never", noCard = Boolean(r && !r.rtx && /no NVIDIA card/.test(r.why || ""));
         page.set([
           c.label.section({ text: "Interpolate finished renders" }),
-          c.hint.default({ text: "Adds in-between frames to a finished video and replaces the render with the result. The length and the sound stay, the frame rate goes up." }),
+          c.hint.default({ text: "Adds in-between frames to a finished video and puts the result on the clip; the original stays in the scene's takes. The length and the sound stay, the frame rate goes up." }),
           c.settingsRow.default({ label: "Interpolate", hint: noCard ? "Needs an NVIDIA RTX card, and this backend has none." : "Never, with a button beside the rating, or on every new render.", control: c.select.md({ label: "Interpolate", disabled: noCard, value: noCard ? "never" : p.pref("interpolateMode", "never"),
             options: [{ value: "never", label: "Never" }, { value: "button", label: "When I press Interpolate" }, { value: "always", label: "Always, when a render finishes" }], onChange: (v) => { p.setPref("interpolateMode", v); draw(); paint(r); } }) }),
           ...(r && r.rtx ? [
-            c.settingsRow.default({ label: "Frames", hint: "2 times turns 24 fps into 48 fps.", control: c.select.md({ label: "Frames", disabled: never, value: String(o.multiplier), onChange: (v) => set("multiplier", Number(v)),
+            c.settingsRow.default({ under: true, label: "Frames", hint: "2 times turns 24 fps into 48 fps.", control: c.select.md({ label: "Frames", disabled: never, value: String(o.multiplier), onChange: (v) => set("multiplier", Number(v)),
               options: Array.from({ length: r.rtx.max_multiplier - 1 }, (_, i) => ({ value: String(i + 2), label: `${i + 2} times` })) }) }),
             c.settingsRow.default({ label: "Quality", hint: "Fast is for a quick look, Best for the final video.", control: c.select.md({ label: "Quality", disabled: never, value: o.mode, onChange: (v) => set("mode", v),
               options: r.rtx.modes.map((m) => ({ value: m, label: modeLabel(m) })) }) }),

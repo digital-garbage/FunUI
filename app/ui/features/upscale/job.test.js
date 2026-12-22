@@ -27,13 +27,22 @@ test("a restarted ComfyUI is named, a dropped reply is retried longer", async ()
   assert.equal((await upscale(flaky, m("x.mp4"), "mdl", async () => {})).filename, "u.mp4");
 });
 
-test("a take that plays the old file gets the upscaled one too, so stepping back does not undo it", async () => {
+test("the upscaled file is a take of its own beside the original, which stays", async () => {
   const { swap } = await import("./job.js");
   const old = { filename: "a.mp4", subfolder: "", type: "output" }, up = { filename: "funui_upscaled_a.mp4", subfolder: "", type: "output" };
   const p = { scene_renders: { s: { media: old } }, scene_variants: { s: [{ media: old, promptId: "p" }, { media: { filename: "other.mp4" }, promptId: "q" }] } };
   swap(p, old, up);
-  assert.equal(p.scene_variants.s[0].media.filename, "funui_upscaled_a.mp4");
-  assert.equal(p.scene_variants.s[1].media.filename, "other.mp4");
+  assert.deepEqual(p.scene_variants.s.map((t) => t.media.filename), ["a.mp4", "funui_upscaled_a.mp4", "other.mp4"]);
+  p.scenes = [{ id: "s", rating: "Liked", rated: {} }];
+  const { takesOf, pickTake } = await import("../../shell/takes.js");
+  assert.equal(takesOf(p, p.scenes[0]).at, 1, "the clip shows the upscaled take, not the original of the same run");
+  p.scene_renders.s.promptId = "p";
+  assert.equal(takesOf(p, p.scenes[0]).at, 1);
+  assert.ok(pickTake(p, p.scenes[0], 0));
+  assert.equal(p.scene_renders.s.media.filename, "a.mp4"); assert.equal(takesOf(p, p.scenes[0]).at, 0);
+  const bare = { scenes: [{ id: "s", rating: "Liked", rated: {} }], scene_renders: { s: { media: old, promptId: "p" } } };       // a render from before takes were kept
+  swap(bare, old, up);
+  assert.deepEqual(bare.scene_variants.s.map((t) => [t.media.filename, t.rating]), [["a.mp4", "Liked"], ["funui_upscaled_a.mp4", "Liked"]]);
 });
 
 test("quality levels read as words, and only denoise and deblur keep the video's size", () => {

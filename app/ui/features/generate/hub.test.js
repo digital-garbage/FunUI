@@ -246,7 +246,7 @@ test("with New seed every Generate off, the seed node's own number runs, and the
   assert.notEqual(sent[1].s.seed, undefined, "the default draws a fresh one");
 });
 
-test("Quick A/B runs the picked scene with every enhancement off and the last run's seed, then puts the enhancements back", async () => {
+test("Quick A/B runs the picked scene with every enhancement off and the seed its clip was made with, then puts the enhancements back", async () => {
   const sent = [];
   let off = false;
   const { app, doc } = rig("idle", { generate: async ({ inputs }) => { sent.push({ inputs, off }); return true; } });
@@ -255,8 +255,9 @@ test("Quick A/B runs the picked scene with every enhancement off and the last ru
   app.selection.ids = ["a"];
   await app.runner.quickAB();
   assert.equal(sent.length, 0, "no earlier run, nothing to compare with");
-  assert.match(document.body.textContent, /generate once first/);
-  app.lastRun.seed = 1234;
+  assert.match(document.body.textContent, /generate the scene once first/);
+  app.lastRun.seed = 99;                                      // another scene ran after this one
+  doc.scene_renders = { a: { media: { filename: "old.mp4" }, promptId: "p0", seed: 1234 } };
   doc.editor_settings = {};                                   // the default: a fresh seed every Generate, which Quick A/B must override
   await app.runner.quickAB();
   assert.equal(sent.length, 1);
@@ -278,17 +279,21 @@ test("Quick A/B ends with the clip from before and the new clip, labelled, side 
   app.pipeline.allOff = () => false;
   app.pipeline.setAllOff = async () => {};
   app.selection.ids = ["a"];
-  app.lastRun.seed = 5;
-  doc.scene_renders = { a: { media: { filename: "old.mp4" }, promptId: "p0" } };
+  doc.scene_renders = { a: { media: { filename: "old.mp4" }, promptId: "p0", seed: 5 } };
   app.generate.run.state.promptId = "p1";
   await app.runner.quickAB();
-  const vids = [...document.querySelectorAll(".cx-modal video")].map((v) => v.getAttribute("src"));
+  const dialog = [...document.querySelectorAll(".cx-modal")].pop();
+  const vids = [...dialog.querySelectorAll("video")].map((v) => v.getAttribute("src"));
   assert.equal(vids.length, 2);
   assert.match(vids[0], /filename=old\.mp4/);
   assert.match(vids[1], /filename=new\d\.mp4/);
-  const text = document.querySelector(".cx-modal").textContent;
+  const text = dialog.textContent;
   assert.match(text, /Before/);
   assert.match(text, /After: enhancements off, seed 5/);
+  assert.match(doc.scene_renders.a.media.filename, /^new/);
+  [...dialog.querySelectorAll("button")].find((b) => b.textContent.includes("Put the earlier clip back")).click();
+  assert.equal(doc.scene_renders.a.media.filename, "old.mp4");
+  assert.equal(doc.scene_renders.a.seed, 5);
 });
 
 test("Generate does not start while an upscale model is running, and starts again after", async () => {
@@ -361,7 +366,8 @@ test("the guided tour follows Generate when the queued state replaces its button
   const stop = tour.setup({ app });
   try {
     startTour("tour.start");
-    const first = document.querySelector(".cx-popover");
+    let first = document.querySelector(".cx-popover");
+    if (!/Generate · |· Generate/.test(first?.textContent || "")) { [...first.querySelectorAll("button")].find((b) => b.textContent === "Next").click(); first = document.querySelector(".cx-popover"); }
     assert.match(first?.textContent || "", /Generate/);
     app.generate.run.state.phase = "queued";
     redraw();

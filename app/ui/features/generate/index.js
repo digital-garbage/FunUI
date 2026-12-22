@@ -2,9 +2,9 @@
 import { composer as c } from "../../composer/composer.js";
 import { isGenerative, isVideoClip, genUnitId, unitRoot, effFrames, effFps } from "../../shell/scenes.js";
 import { dropMedia } from "../../shell/edits.js";
-import { renderFor } from "../../shell/takes.js";
+import { pickTake, renderFor, takesOf } from "../../shell/takes.js";
 import { QUEUED, RUNNING } from "../../shell/run.js";
-import { jobsRunning, onJobs, stopJobs } from "../../shell/renders.js";
+import { jobsRunning, keyOf, onJobs, stopJobs, takeAt } from "../../shell/renders.js";
 import { inPlace, noteLast } from "../../shell/place.js";
 import { modelRate } from "../../shell/frame_grid.js";
 import { buildInputs, rolesAt } from "./inputs.js";
@@ -36,7 +36,7 @@ export default {
     let busy = false, stopped = false, held = false, lastStop = 0, tools = 0, toolKinds = [];          // tools: Upscale and Interpolate jobs the backend side still runs, also for a page that was reloaded meanwhile
     const blocked = () => (app.backendHold && app.backendHold.text) || "";       // the backend installs an add-on or restarts: nothing new starts
 
-    const record = (pid, unit, image, frames, promptId, text, expandedText, rate) => { app.lastRun.n += 1; return p.editFor(pid, (pr) => {
+    const record = (pid, unit, image, frames, promptId, text, expandedText, rate, seed) => { app.lastRun.n += 1; return p.editFor(pid, (pr) => {
       const of = typeof unit === "function" ? unit(pr) : unit;
       const group = pr.scenes.filter((s) => genUnitId(s) === of);
       if (!group.length) return false;
@@ -45,14 +45,13 @@ export default {
       const head = group.find((s) => !(s.cut_offset_frames > 0)) || group[0];
       const takes = ((pr.scene_variants ||= {})[head.id] ||= []);        // every render stays as a take: the one that was on the clip keeps its rating
       const was = (pr.scene_renders || {})[head.id];
-      const sameTake = (t) => was && (was.promptId ? t.promptId === was.promptId : t.media.filename === (was.media || {}).filename);
-      const old = was && was.media && takes.find(sameTake);
+      const old = was && was.media && takes[takeAt(takes, was)];
       if (old) Object.assign(old, { rating: head.rating || "", rated: head.rated || {} });
-      else if (was && was.media) takes.push({ media: was.media, ...(was.promptId ? { promptId: was.promptId } : {}), rating: head.rating || "", rated: head.rated || {}, ...(was.durationSec ? { secs: was.durationSec } : {}), ...(was.expandedText !== undefined ? { expandedText: was.expandedText } : {}), ...(was.text !== undefined ? { text: was.text } : {}) });       // a render from before takes is a take too
-      takes.push({ media, ...(promptId ? { promptId } : {}), rating: "", secs, ...(typeof text === "string" ? { text } : {}), ...(typeof expandedText === "string" ? { expandedText } : {}) });       // the prompt that made it: what a rating of it is about
+      else if (was && was.media) takes.push({ media: was.media, ...(was.promptId ? { promptId: was.promptId } : {}), ...(Number.isInteger(was.seed) ? { seed: was.seed } : {}), rating: head.rating || "", rated: head.rated || {}, ...(was.durationSec ? { secs: was.durationSec } : {}), ...(was.expandedText !== undefined ? { expandedText: was.expandedText } : {}), ...(was.text !== undefined ? { text: was.text } : {}) });       // a render from before takes is a take too
+      takes.push({ media, ...(promptId ? { promptId } : {}), ...(Number.isInteger(seed) ? { seed } : {}), rating: "", secs, ...(typeof text === "string" ? { text } : {}), ...(typeof expandedText === "string" ? { expandedText } : {}) });       // the prompt that made it: what a rating of it is about
       while (takes.length > MAX_TAKES) { const at = takes.findIndex((t) => !t.rating); takes.splice(at < 0 || at === takes.length - 1 ? 0 : at, 1); }       // the oldest unrated goes first; a rated take stays as long as anything else can go
       group.forEach((s) => {
-        (pr.scene_renders ||= {})[s.id] = renderFor(s, pr, media, secs, promptId, text, expandedText);
+        (pr.scene_renders ||= {})[s.id] = renderFor(s, pr, media, secs, promptId, text, expandedText, seed);
         if (!isVideoClip(s)) s.source_in = 0;
         if (!(s.cut_offset_frames > 0)) Object.assign(s, { rating: "", rated: {} });       // a new render has not been rated yet      // a fresh render was made at this length: an earlier trim's window no longer applies
       });
@@ -61,7 +60,7 @@ export default {
 
     const unwiredText = (unwired, left) => `${unwired} reference(s) did not fit this pipeline and are not used: ${(left || []).map((l) => `${names.get(l.id) || l.id} (looked for ${l.what ? `${l.what}, ${l.at.replace("assets.", "")}` : l.at.replace("assets.", "")}: ${l.why})`).join("; ")}.`;
     // `times` > 1: the same shots again, only the seed differing (the prompt's random picks are drawn once), so the takes can be compared.
-    // `once`: for a single run only - {seed} uses that seed on every seed input; onQueued runs once the backend has taken (or refused) the run.
+    // `once`: for a single run only - seedOf(unit) says the seed for every seed input; onQueued runs once the backend has taken (or refused) the run.
     // This page's own upscale, or one the server still runs for a reloaded page or another tab.
     const upscaling = async () => {
       if (app.has && app.has.has("upscale.model")) return true;
@@ -127,10 +126,11 @@ export default {
           if (group.every((s) => s.excluded) || !isGenerative(root)) continue;                  // all left out, or not made by the model
           // The unit is made once at the length of its clips together (each cut adds one shared frame).
           const frames = group.reduce((t, s) => t + effFrames(s, snap), 0) - (group.length - 1);
-          const { inputs, expandedText, unwired, unusedPicture, left, noPrompt, notes, placed } = await buildInputs({ project: snap, scene: root, slots: frozen, expand: same, nodeInfo: app.api.wireTargets, frames, hooks: app.inputHooks, ...(Number.isInteger(once.seed) ? { seed: () => once.seed } : fixedSeed ? { seed: null } : {}), prefix: (app.promptPrefix || []).flatMap((f) => { try { return f(root, snap); } catch { return []; } }) });
+          const { inputs, expandedText, unwired, unusedPicture, left, noPrompt, notes, placed } = await buildInputs({ project: snap, scene: root, slots: frozen, expand: same, nodeInfo: app.api.wireTargets, frames, hooks: app.inputHooks, ...(once.seedOf ? { seed: () => once.seedOf(unit) } : fixedSeed ? { seed: null } : {}), prefix: (app.promptPrefix || []).flatMap((f) => { try { return f(root, snap); } catch { return []; } }) });
           app.lastRun.typed = (root.text || "").trim();        // what a Chat comment made now would be about
           const seeded = rolesAt(frozen, "generation.seed")[0];
-          if (seeded) app.lastRun.seed = (inputs[seeded.slot.id] || {})[seeded.role.input] ?? (seeded.slot.inputs || {})[seeded.role.input];      // shown in ⏱ Sampler, to keep a liked one
+          const seed = seeded ? (inputs[seeded.slot.id] || {})[seeded.role.input] ?? (seeded.slot.inputs || {})[seeded.role.input] : undefined;
+          if (seeded) app.lastRun.seed = seed;      // shown in ⏱ Sampler, to keep a liked one
           if (stopped) break;
           if (noPrompt && !made) tell("This pipeline has no prompt input, so the scene text is not sent.");
           notes.forEach(tell);
@@ -146,7 +146,7 @@ export default {
           const done = g.waitForTerminal();             // listening before the run starts, so a fast one is not missed
           said = false;
           current = snap.scenes.findIndex((s) => s.id === root.id) + 1;
-          const queued = await g.generate({ sceneId: root.id, projectId: pid, inputs, slots: frozen, made: { frames, rate: modelRate(frozen) || undefined, text: root.text || "", expandedText } });
+          const queued = await g.generate({ sceneId: root.id, projectId: pid, inputs, slots: frozen, made: { frames, seed, rate: modelRate(frozen) || undefined, text: root.text || "", expandedText } });
           current = 0;
           if (once.onQueued) await once.onQueued();
           if (!queued) {
@@ -163,14 +163,14 @@ export default {
           const images = g.run.state.images;
           if (end !== g.DONE) {                         // the backend's own words: which module, and why
             const e = g.run.state.error;
-            late = { promptId: g.run.state.promptId, keep: (image, id) => record(pid, unit, image, frames, id, root.text || "", expandedText, modelRate(frozen)) };
+            late = { promptId: g.run.state.promptId, keep: (image, id) => record(pid, unit, image, frames, id, root.text || "", expandedText, modelRate(frozen), seed) };
             tell(brief(e && e.message ? `Generation failed${e.module ? ` in ${modName(e.module)}` : ""}: ${e.message}` : "Generation failed. The log has the backend's message."));
             if (e && e.held) tell(`${modName(e.module)} sits out from now on. Turn it back on in Settings > Models & Pipeline.`);
-            if (images.length && await record(pid, unit, images[images.length - 1], frames, g.run.state.promptId, root.text || "", expandedText, modelRate(frozen))) tell("The part of the video finished before the failure is on the scene.");
+            if (images.length && await record(pid, unit, images[images.length - 1], frames, g.run.state.promptId, root.text || "", expandedText, modelRate(frozen), seed)) tell("The part of the video finished before the failure is on the scene.");
             break;
           }
           if (!images.length) { tell("The backend finished without a result. Try again."); break; }
-          const kept = await record(pid, unit, images[images.length - 1], frames, g.run.state.promptId, root.text || "", expandedText, modelRate(frozen));       // the next shot may continue from this one: it must be on the clip first
+          const kept = await record(pid, unit, images[images.length - 1], frames, g.run.state.promptId, root.text || "", expandedText, modelRate(frozen), seed);       // the next shot may continue from this one: it must be on the clip first
           if (kept === false) tell(`Scene ${snap.scenes.findIndex((s) => s.id === root.id) + 1} was removed while it was being made, so its result is not on the timeline. It is in the results folder as ${images[images.length - 1].filename}.`);
           snap.scene_renders = structuredClone(p.project.scene_renders || {});                       // ...and in what the next shot reads
         }
@@ -178,24 +178,27 @@ export default {
       } finally { busy = false; draw(); }
     }
     app.runner.units = (units, times) => runUnits(units, times);
-    /** Quick A/B: the picked scene(s) once more with every enhancement off and the last run's seed, so the two clips differ only by the enhancements. Nothing stays changed afterwards. */
+    /** Quick A/B: the picked scene(s) once more with every enhancement off and the seed each one's clip was made with, so the two clips differ only by the enhancements. Nothing stays changed. */
     app.runner.quickAB = async () => {
-      const seed = app.lastRun && app.lastRun.seed;
       if (busy) { tell("A run is already going: wait for it, or Stop it."); return; }
-      if (!p.project || !Number.isInteger(seed)) { tell("Quick A/B needs a run to compare with: generate once first."); return; }
-      const units = unitsOf(pickedScenes());
-      if (!units.length) return;
+      if (!p.project) return;
       const headOf = (u) => { const g = p.project.scenes.filter((s) => genUnitId(s) === u); return g.find((s) => !(s.cut_offset_frames > 0)) || g[0]; };
-      const renderOf = (u) => { const h = headOf(u), r = h && (p.project.scene_renders || {})[h.id]; return r && r.media ? { media: r.media, key: r.promptId || r.media.filename } : null; };
-      const before = new Map(units.map((u) => [u, renderOf(u)]));
+      const renderOf = (u) => { const h = headOf(u), r = h && (p.project.scene_renders || {})[h.id]; return r && r.media ? { media: r.media, render: r, seed: r.seed, scene: h.id } : null; };
+      const picked = unitsOf(pickedScenes()), before = new Map(picked.map((u) => [u, renderOf(u)]));
+      const units = picked.filter((u) => Number.isInteger((before.get(u) || {}).seed));
+      if (!units.length) { tell("Quick A/B needs a clip to compare with, and the seed it was made with: generate the scene once first."); return; }
       const was = app.pipeline.allOff();
       let restored = was;
       const restore = async () => { if (!restored) { restored = true; await app.pipeline.setAllOff(false); } };      // as soon as the backend has the run: later edits are the person's again
       try {
         if (!was) { restored = false; await app.pipeline.setAllOff(true); }
-        await runUnits(units, 1, { seed, onQueued: restore });
-        const pairs = units.map((u) => [before.get(u), renderOf(u)]).filter(([b, a]) => b && a && b.key !== a.key).map(([b, a]) => ({ before: b.media, after: a.media }));
-        if (pairs.length) showCompare({ pairs, seed });
+        await runUnits(units, 1, { seedOf: (u) => before.get(u).seed, onQueued: restore });
+        const pairs = units.map((u) => [before.get(u), renderOf(u)]).filter(([b, a]) => b && a && keyOf(b.media) !== keyOf(a.media));
+        const back = () => p.edit((pr) => pairs.forEach(([b]) => {
+          const sc = pr.scenes.find((s) => s.id === b.scene), at = sc ? takeAt(takesOf(pr, sc).list, b.render) : -1;
+          if (at >= 0) pickTake(pr, sc, at);
+        }));
+        if (pairs.length) showCompare({ pairs: pairs.map(([b, a]) => ({ before: b.media, after: a.media, seed: b.seed })), back });
       } finally { await restore().catch(() => tell("Enhancements could not be switched back on: use Enable enhancements on the wheel.")); }
     };
     /** One run for the Training window: the pipeline as it is, the LoRA module set to try only `lora`, the picked scene (else the first one) and the project's own settings.
@@ -269,7 +272,7 @@ export default {
       const unit = genUnitId(sc);
       const finish = (end) => {
         const im = g.run.state.images;
-        if ((end === g.DONE || end === g.FAILED) && im.length) record(projectId, unit, im[im.length - 1], made.frames, g.run.state.promptId, made.text, made.expandedText, made.rate || modelRate(app.pipeline.slots()));
+        if ((end === g.DONE || end === g.FAILED) && im.length) record(projectId, unit, im[im.length - 1], made.frames, g.run.state.promptId, made.text, made.expandedText, made.rate || modelRate(app.pipeline.slots()), made.seed);
         if (end === g.DONE && im.length) { /* on its clips */ }
         else if (end === g.FAILED) tell((g.run.state.error && g.run.state.error.message) || "A run from before the reload failed.");
         else if (end !== g.CANCELLED) tell("A run from before the reload ended without a result that could be attached. Generate again.");
@@ -293,7 +296,7 @@ export default {
         if ((phase === g.DONE || phase === g.FAILED) && images.length) {
           over();
           if (phase === g.FAILED) tell((error && error.message) || "A run from before the reload failed.");
-          Promise.resolve(record(a.projectId, (pr) => { const s = pr.scenes.find((x) => x.id === a.sceneId); return s ? genUnitId(s) : null; }, images[images.length - 1], (a.made || {}).frames, promptId, (a.made || {}).text, (a.made || {}).expandedText, (a.made || {}).rate)).then((kept) => {
+          Promise.resolve(record(a.projectId, (pr) => { const s = pr.scenes.find((x) => x.id === a.sceneId); return s ? genUnitId(s) : null; }, images[images.length - 1], (a.made || {}).frames, promptId, (a.made || {}).text, (a.made || {}).expandedText, (a.made || {}).rate, (a.made || {}).seed)).then((kept) => {
             if (kept === true) c.toast.info({ text: phase === g.DONE ? "A run from before the reload finished. Its result is in its own project." : "The part of the video finished before the failure is in its own project." });
             else if (kept === false) tell("A run from before the reload finished, but its scene was removed. The result is in the results folder.");
           });
