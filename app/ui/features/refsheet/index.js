@@ -52,7 +52,12 @@ export default {
       };
       const drawGrid = () => grid.set([c.grid.cards({ cols: state.cols, children: state.slots.map(cell) })]);
       const status = () => { note.setText(problem(state) || `${state.slots.filter((s) => s.picture).length} of ${state.slots.length} slots have a picture.`); make && make.setDisabled(!!problem(state)); };
-      const regrid = () => { state.slots = resize(state.slots, state.rows, state.cols); drawGrid(); status(); };
+      // A smaller grid puts the slots past its end aside; a larger one brings them back as they were.
+      const regrid = () => {
+        state.aside = [...state.slots, ...(state.aside || []).slice(state.slots.length)];
+        state.slots = resize(state.aside, state.rows, state.cols);
+        drawGrid(); status();
+      };
 
       const num = (key, label, max) => c.field.default({ label, hint: `1 to ${max}`, control: c.number.md({ label, value: state[key], min: 1, max, step: 1, precision: 0, onChange: (v) => { state[key] = Math.max(1, Math.min(max, Math.round(v) || 1)); regrid(); } }) });
       make = c.button.md({ label: "Make sheet", tone: "primary", onClick: async () => {

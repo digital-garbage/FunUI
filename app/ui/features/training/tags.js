@@ -134,7 +134,7 @@ function autoTag({ app, session, ui }) {
   const job = t.job || { state: "idle" };
   const running = job.state === "running";
   const bar = running ? c.progress.bar({ value: job.done || 0, max: job.total || 1, label: "Tagging" }) : null;
-  const run = c.button.md({ label: running ? "Stop tagging" : "Tag now", tone: running ? "danger" : "primary", disabled: !running && state !== "ready", onClick: async () => {
+  const run = c.button.md({ label: running ? "Stop tagging" : "Tag now", tone: running ? "danger" : "primary", disabled: !running && state !== "ready", title: running || state === "ready" ? "" : fetching ? "The tagger is still being downloaded" : "Download the tagger first", onClick: async () => {
     if (running) { try { await app.api.trainAutotagCancel(); } catch (err) { c.toast.warn({ text: `Could not stop tagging: ${err.message}` }); } return; }
     await session.flush();
     const items = session.doc.items;

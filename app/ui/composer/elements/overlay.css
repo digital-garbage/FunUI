@@ -26,6 +26,10 @@
  * standing invitation to a stale compositor layer, and one showed up as the
  * whole app painted twice, side by side, until a window resize forced a
  * repaint. */
+/* A window that walks through steps keeps one height, so its buttons stay where they are from step to step. */
+.cx-modal-steady-short { min-block-size: min(var(--modal-steps-h), 86vh); }
+.cx-modal-steady-tall { block-size: min(var(--settings-h), 86vh); }
+:is(.cx-modal-steady-short, .cx-modal-steady-tall) > .cx-modal-body { flex: 1 1 auto; }
 .cx-modal-stacked {
   box-shadow: 0 var(--sp-8) var(--shadow-blur-lg) color-mix(in srgb, var(--shadow-ink) 90%, transparent);
 }
@@ -71,6 +75,7 @@
 
 .cx-choice-list { display: flex; flex-direction: column; gap: var(--sp-1); }
 .cx-choice-row {
+  overflow-wrap: anywhere;          /* a name without spaces wraps instead of running out of the window */
   display: flex; flex-direction: column; gap: var(--sp-1); text-align: left;
   padding: var(--sp-4) var(--sp-5);
   border: var(--bw) solid var(--line); border-radius: var(--r-3);

@@ -98,7 +98,7 @@ export default {
         Promise.resolve().then(() => app.api.backend()).then((b) => b.phase === "connected").catch(() => false).then((found) => { live = found; update(rows()); });
         return rows();
       },
-      Edit: () => [{ id: "undo", label: "Undo", hint: "⌘Z", disabled: !p.canUndo }, { id: "redo", label: "Redo", hint: "⇧⌘Z", disabled: !p.canRedo }, { separator: true },
+      Edit: () => [{ id: "undo", label: "Undo", hint: app.dom.mac ? "⌘Z" : "Ctrl+Z", disabled: !p.canUndo }, { id: "redo", label: "Redo", hint: app.dom.mac ? "⇧⌘Z" : "Ctrl+Shift+Z", disabled: !p.canRedo }, { separator: true },
         { id: "add", label: "Add Scene", disabled: !p.project }, { id: "del", label: sel.ids.length > 1 ? `Delete ${sel.ids.length} Scenes` : "Delete Scene", disabled: !sel.ids.length || onTrack() }, { separator: true },
         { id: "left", label: "Move Clip Left", hint: "earlier", disabled: !sel.focus }, { id: "right", label: "Move Clip Right", hint: "later", disabled: !sel.focus }, { separator: true },
         { id: "exclude", label: "Toggle Exclude", disabled: !sel.focus }],

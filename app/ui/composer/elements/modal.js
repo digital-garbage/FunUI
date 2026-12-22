@@ -40,17 +40,18 @@ function stopMedia(card) {
 }
 
 /**
- * open({ title, subtitle, size, body, actions, onClose, closeOnOutside, stacked })
+ * open({ title, subtitle, size, body, actions, onClose, closeOnOutside, stacked, steady })
+ * `steady` ("short", "tall"): one height for every step of a window that walks through steps.
  * Shared by every modal variant below.
  */
 function open({
   title, subtitle, size = "md", body, actions = [], onClose,
-  closeOnOutside = true, closeOnEsc = true, stacked = false, describedBy, centered = false, origin, sheet = false,
+  closeOnOutside = true, closeOnEsc = true, stacked = false, describedBy, centered = false, origin, sheet = false, steady,
 } = {}) {
   const titleId = uid("modal-title");
 
   const card = el("div", {
-    cls: ["cx-modal", `cx-modal-${size}`, stacked ? "cx-modal-stacked" : null, sheet ? "cx-modal-sheet" : null, centered ? "cx-modal-centered" : null],
+    cls: ["cx-modal", `cx-modal-${size}`, steady ? `cx-modal-steady-${steady}` : null, stacked ? "cx-modal-stacked" : null, sheet ? "cx-modal-sheet" : null, centered ? "cx-modal-centered" : null],
     attrs: { role: "dialog", "aria-modal": "true", tabindex: "-1", "aria-labelledby": titleId,
              "aria-describedby": describedBy },
   });

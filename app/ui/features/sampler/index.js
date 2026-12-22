@@ -63,11 +63,11 @@ export default {
         Promise.all(list.map((x) => setter(x)(seed))).then(draw);
       };
       const dice = c.button.sm({ label: "Randomize", tone: "ghost", title: "Pick a new random seed and keep it, so the clip can be repeated", onClick: randomize });
-      const tools = !Number.isInteger(last) ? dice
-        : c.toolbar.default({ items: [c.button.sm({ label: "Use last seed", tone: "ghost", title: `Use ${last} from now on`, onClick: keep }), dice] });
+      const used = Number.isInteger(last);
+      const tools = c.toolbar.default({ items: [c.button.sm({ label: "Use last", tone: "ghost", disabled: !used, title: used ? `Use ${last} from now on` : "Nothing was generated since the page was opened", onClick: keep }), dice] });
       return [seedMode(p, draw),
         ...(fresh ? [] : list.map(inputRow)),
-        c.settingsRow.default({ label: Number.isInteger(last) ? "Last seed used" : "New seed", hint: Number.isInteger(last) ? `The seed of the last clip generated: ${last}.` : "", control: tools })];
+        c.settingsRow.default({ label: "Pick a seed", hint: used ? `The seed of the last clip generated: ${last}.` : "Randomize picks a new one and keeps it. After a clip is made, Use last takes the seed of that clip.", control: tools })];
     };
     const button = c.button.sm({ icon: "gauge", label: "Sampler", tone: "neutral", title: "Steps, sampler, scheduler and sampling settings: one click, no modal.", onClick: () => (pop ? pop.close() : open()) });
     button.node.hidden = true;

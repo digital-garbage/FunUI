@@ -35,6 +35,8 @@ export function createDom(doc = document) {
       setTimeout(() => { if (eye) eye.disconnect(); all().concat(row).forEach((n) => n.classList.remove("cx-found")); }, ms);
       return true;
     },
+    /** Whether the keys are named the Mac's way (Cmd) or everybody else's (Ctrl). */
+    mac: /Mac|iP(hone|ad)/.test((win.navigator || {}).platform || ""),
     /** A dialog is open, so nothing behind it should react. */
     dialogOpen: () => !!doc.querySelector('[role="dialog"]'),
     /** Text is being selected inside `node` (a redraw would cancel the drag). */

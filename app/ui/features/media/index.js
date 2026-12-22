@@ -56,12 +56,12 @@ export default {
     const context = (it, e) => {
       const item = itemOf(it), more = extras(it);
       // Files picked in Select mode get their tags together.
-      const many = selecting && chosen.has(it.id) && chosen.size > 1;
+      const many = selecting && chosen.has(it.id) && chosen.size > 1, ids = many ? [...chosen] : [it.id];
       c.menu.context({ x: e.clientX, y: e.clientY,
-        onPick: (id) => { if (many && id === "addTag") return menu.addTag([...chosen]); if (act[id]) return act[id](it); if (!menu.pick(id, item)) more.find((x) => x.id === id)?.run(); },
+        onPick: (id) => { if (many && id === "addTag") return menu.addTag(ids); if (many && id === "delete") return removeMany(); if (act[id]) return act[id](it); if (!menu.pick(id, item, ids)) more.find((x) => x.id === id)?.run(); },
         items: [{ id: "look", label: (app.mediaPeek || {}).shown === it.id ? "Close preview" : "Preview" }, { label: "Use as", items: menu.useAs(item) }, ...menu.pin(item),
-          { label: "Tags", items: menu.tags(item) }, { id: "rename", label: "Rename…" }, { id: "export", label: "Save to your computer" },
-          ...more.map(({ id, label, disabled }) => ({ id, label, disabled })), { separator: true }, { id: "delete", label: "Delete from the bin", danger: true }] });
+          { label: "Tags", items: menu.tags(item, ids) }, { id: "rename", label: "Rename…" }, { id: "export", label: "Save to your computer" },
+          ...more.map(({ id, label, disabled }) => ({ id, label, disabled })), { separator: true }, { id: "delete", label: many ? `Delete ${ids.length} files from the bin` : "Delete from the bin", danger: true }] });
     };
     /** What the dialog adds when clips, sounds or pictures on this project's timeline play from these files. */
     const onTimeline = (ids) => {
@@ -128,12 +128,13 @@ export default {
     let shownIds = [];                // the files on screen now: what Select all takes
     const all = c.button.sm({ label: "Select all", tone: "ghost", title: "Pick every file shown here. Files hidden by the tab, the type, the search or the tags are left out.", onClick: () => { shownIds.forEach((id) => chosen.add(id)); draw(true); } });
     const none = c.button.sm({ label: "Deselect all", tone: "ghost", title: "Pick nothing, and stay in Select mode", onClick: () => { chosen.clear(); draw(true); } });
-    const bulk = c.button.sm({ icon: "trash", label: "0", title: "Delete the picked files", tone: "danger", onClick: async () => {
+    const bulk = c.button.sm({ icon: "trash", label: "0", title: "Delete the picked files", tone: "danger", onClick: () => removeMany() });
+    async function removeMany() {
       const ids = [...chosen];
       if (!ids.length || !(await c.modal.dialogue({ title: "Delete media", message: `Delete ${ids.length} file${ids.length > 1 ? "s" : ""} from the bin for good? Scenes in other projects that use them will lose them too.${onTimeline(ids)}`, tone: "danger", confirmLabel: "Delete" }).result)) return;
       await gone(ids);
       selecting = false; chosen.clear(); draw(true);       // Delete ends Select mode
-    } });
+    }
     const controls = { sort, view: view, cols: tileSize };
     // Sort, view and tile size share one pop-up behind a button, so the bin keeps its height for the files.
     let looksPop = null;

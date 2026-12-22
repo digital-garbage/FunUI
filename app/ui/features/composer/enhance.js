@@ -184,7 +184,7 @@ export function enhance(app, own) {
       ]),
       group("main", "Main settings", val("scope", "whole") === "own" ? "Only my own text" : "The whole prompt", [
         field("Rewrites", c.select.md({ label: "Rewrites", value: val("scope", "whole"), disabled: off(), options: [{ value: "whole", label: "The whole prompt" }, { value: "own", label: "Only my own text" }], onChange: (x) => set("scope", x) }), "Only my own text keeps the global prefix and postfix exactly as written and rewrites what sits between them."),
-        num("Max tokens", val("max_length", 0), 0, 4096, 8, "max_length", "The longest the rewrite may be. 0 means no limit: the model stops by itself, or when the context window is full.", off()),
+        num("Max tokens", val("max_length", 0), 0, 4096, 8, "max_length", "The longest a rewrite or a Chat answer may be. 0 means no limit: the model stops by itself, or when the context window is full.", free(engineSet)),
         toggle("Ask me a question first (briefing)", "Before rewriting, the model reads everything it was given and may ask you one short question. A window opens with an input: Send adds your answer to the request, Cancel rewrites without it. A run waits up to 15 minutes for you. Adds one short model call per rewrite.", "briefing", false, off()),
         num("Self-check passes", val("refine_passes", 0), 0, 3, 1, "refine_passes", "How many times the model checks its own rewrite against the rules and improves it. Each pass is another model call, so a rewrite takes longer.", off()),
         toggle("Greedy (always the likeliest word)", "The same rewrite every time; the first four dials below are not used, the repeat penalties still are.", "greedy", false, free(engineSet)),
@@ -224,7 +224,7 @@ export function enhance(app, own) {
         toggle("Let the model edit its own rules", "The model can read its system prompts and propose changes to them in the Chat tab. Each change is shown before/after and applies only if you allow it. Needs a model with tool calls (Gemma 4, Qwen 3 and most newer chat models).", "self_edit", false, free(chat, engineSet), true),
         toggle("Summarise long conversations", "When a request would nearly fill the model's context window, the conversation so far is summarised and the summary is sent instead of every turn.", "compact", true, free(engineSet)),
         num("Context window (tokens)", val("context_tokens", 0), 0, 1048576, 256, "context_tokens", "Summarising starts at 80% of this. 0 uses 32768, or the model's own size if smaller.", free(engineSet, sum), true),
-        toggle("Comment button", "Shows a Comment button next to a scene's rating. A comment goes to the model with the next Generate, the same as in the Chat tab.", "comment_button", false, off(chat), true),
+        toggle("Comment button", "Shows a Comment button next to a scene's rating. A comment goes to the model with the next Generate, the same as in the Chat tab.", "comment_button", false, off(chat)),
       ]),
       group("help", "Helper", `Temperature ${val("helper_temperature", 0.3)}`, [
         num("Max tokens in Helper", val("helper_max_length", 0), 0, 16384, 8, "helper_max_length", "The most the Helper may write in one answer. 0 means no limit, which is the default; it has its own setting so the rewrite's limit does not cut it short.", free(engineSet)),

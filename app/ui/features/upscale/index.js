@@ -121,7 +121,7 @@ export default {
           c.label.section({ text: "Upscale finished renders" }),
           c.hint.default({ text: "Runs an upscale over a finished video and puts the result on the clip. The original stays in the scene's takes." }),
           c.settingsRow.default({ label: "Upscale", hint: "Never, with a button beside the rating, or on every new render.", control: c.select.md({ label: "Upscale", value: p.pref("upscaleMode", "never"),
-            options: [{ value: "never", label: "Never" }, { value: "button", label: "When I press Upscale" }, { value: "always", label: "Always, when a render finishes" }], onChange: (v) => { p.setPref("upscaleMode", v); paint(info); } }) }),
+            options: [{ value: "never", label: "Never" }, { value: "button", label: "With a button" }, { value: "always", label: "On every render" }], onChange: (v) => { p.setPref("upscaleMode", v); paint(info); } }) }),
           c.settingsRow.default({ under: true, label: "Engine", hint: r && r.rtx ? "An upscale model from a file, or the RTX card's own upscaler." : r && r.why ? `An upscale model from a file. ${r.why}` : "An upscale model from a file.",
             control: c.select.md({ label: "Engine", disabled: never(), value: chosen, onChange: (v) => { p.setPref("upscaleEngine", v); paint(info); },
               options: [{ value: "model", label: "Upscale model" }, ...(r && r.rtx ? [{ value: "rtx", label: RTX }] : chosen === "rtx" ? [{ value: "rtx", label: `${RTX} (not installed)` }] : [])] }) }),

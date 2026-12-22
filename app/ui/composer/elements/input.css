@@ -13,6 +13,8 @@
 .cx-input::placeholder, .cx-textarea::placeholder { color: var(--faint); }
 
 .cx-number { font-variant-numeric: tabular-nums; }
+.cx-number-long { appearance: textfield; -moz-appearance: textfield; padding-inline-end: var(--sp-3); }          /* no arrows: one up or down means nothing in a seed, and their room is needed */
+.cx-number-long::-webkit-inner-spin-button, .cx-number-long::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .cx-number-wrap { display: inline-flex; align-items: center; gap: var(--sp-2); width: 100%; }
 .cx-unit { font-size: var(--fs-6); color: var(--muted); }
 

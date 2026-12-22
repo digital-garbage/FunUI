@@ -39,8 +39,10 @@ export default {
 
     const entry = { order: 20, items: () => [
       { id: "fx", label: "Effect…", disabled: !p.selected, run: () => ask("effects") }, { id: "tr", label: "Transition…", disabled: !p.selected, run: () => ask("video_transitions") },
-      { id: "fx-off", label: "Remove effects and transition", danger: true, disabled: !p.selected || !tags(p.selected).length,
-        run: () => p.edit((pr) => { const s = pr.scenes.find((x) => x.id === p.selectedId); if (!s) return false; applyEffect(s, "reset"); return clearTransition(s); }) }] };
+      { id: "fx-off", label: "Remove effects", danger: true, disabled: !p.selected || !Object.keys(p.selected.effects || {}).length,
+        run: () => p.edit((pr) => { const s = pr.scenes.find((x) => x.id === p.selectedId); if (!s) return false; applyEffect(s, "reset"); return true; }) },
+      { id: "tr-off", label: "Remove transition", danger: true, disabled: !p.selected || !p.selected.video_transition,
+        run: () => p.edit((pr) => { const s = pr.scenes.find((x) => x.id === p.selectedId); return s && clearTransition(s); }) }] };
     app.addMenu.push(entry);           // listed under the timeline's "＋ Add"
 
     app.clipTags.push(tags);

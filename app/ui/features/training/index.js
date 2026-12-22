@@ -90,8 +90,9 @@ export default {
         : ui.tab === "tags" ? c.button.sm({ label: "Next: train", tone: "primary", disabled: !ready, onClick: () => go("train") }) : null;
       const elsewhere = ui.tab === "results" ? [c.button.sm({ label: "Prepare a set", tone: "ghost", title: "Make or fill a set; a training going on carries on", onClick: () => go("data") }),
         c.button.sm({ label: "Fix tags", tone: "ghost", title: "Correct the captions; a training going on carries on", onClick: () => go("tags") })] : [];
-      const actions = [results, ...elsewhere, back, skip, next];
-      foot = () => win && win.setFooter({ actions: [...actions, ...(ui.tab === "train" ? ui.controls || [] : [])].filter(Boolean), note: ui.tab === "train" ? footNote(ui) : "" });
+      // Where to go stands at the left, what this step does at the right: a control that comes or goes moves none of the others.
+      const ways = [back, results, ...elsewhere, skip].filter(Boolean);
+      foot = () => win && win.setFooter({ start: ways, actions: [next, ...(ui.tab === "train" ? ui.controls || [] : [])].filter(Boolean), note: ui.tab === "train" ? footNote(ui) : "" });
       foot();
     }
 
@@ -174,7 +175,7 @@ export default {
     function refreshLive() {                          // the graph lives in Results, a short notice in Train
       if (!ui.monitorBox) return;
       if (ui.tab === "results") ui.monitorBox.set([monitor(ui)].filter(Boolean));
-      else if (ui.tab === "train") { ui.monitorBox.set([notice(ui, go)].filter(Boolean)); foot(); }
+      else if (ui.tab === "train") { const said = notice(ui, go); ui.monitorBox.set([said].filter(Boolean)); ui.monitorBox.node.hidden = !said; foot(); }
     }
     function watch() {
       clearTimeout(runPoll);
@@ -305,7 +306,7 @@ export default {
     function open() {
       if (win) return;
       body = c.region.stack({ gap: "lg" });
-      win = c.modal.generic({ title: "Make a LoRA", subtitle: "teach the model your style, in four steps", size: "xl", closeOnOutside: false, body, origin: () => button.node,
+      win = c.modal.generic({ title: "Make a LoRA", subtitle: "teach the model your style, in four steps", size: "xl", steady: "tall", closeOnOutside: false, body, origin: () => button.node,
         onClose: () => { win = null; session.flush(); clearTimeout(tagPoll); clearTimeout(syncPoll); } });
       syncPoll = setTimeout(reconcile, POLL * 5);
       offSession = session.on(draw);

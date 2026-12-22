@@ -40,3 +40,27 @@ test("switching to another browser tab and back keeps the caret of the box", asy
   assert.equal(window.document.activeElement, a);
   assert.deepEqual([a.selectionStart, a.selectionEnd], [20, 24]);
 });
+
+test("going from one box to the next keeps the focus there, and an own edit does not build the boxes again", async () => {
+  const project = { id: "q", variables: [{ name: "a", value: "one" }, { name: "b", value: "" }] }, heard = [];
+  const p = { project, setField: (k, v) => { project[k] = v; heard.forEach((f) => f()); } };
+  const typingIn = (n) => n.contains(document.activeElement) && document.activeElement !== n;
+  const panel = variablesPanel({ project: p, on: (f) => { heard.push(f); return () => {}; }, dom: { typingIn, focusOn: (n) => document.activeElement === n } }, () => {});
+  document.body.append(panel.node);
+  const wait = () => new Promise((r) => setTimeout(r, 5));
+  const [a, b] = panel.node.querySelectorAll("textarea");
+  a.focus(); a.value = "two"; a.blur(); a.dispatchEvent(new window.Event("change", { bubbles: true })); b.focus();          // the browser's order: the change is told while nothing has the focus
+  await wait();
+  assert.ok(b.isConnected && document.activeElement === b, "the box clicked is the one that has the cursor");
+  assert.equal(project.variables[0].value, "two");
+  const [name] = panel.node.querySelectorAll("input");
+  name.focus(); name.value = "my name"; name.blur(); name.dispatchEvent(new window.Event("change", { bubbles: true })); a.focus();
+  await wait();
+  assert.equal(name.value, "my_name", "the name as it is kept is shown in its box");
+  assert.ok(a.isConnected && document.activeElement === a);
+  b.blur(); a.blur();
+  project.variables = [{ name: "z", value: "from elsewhere" }]; heard.forEach((f) => f());
+  await wait();
+  assert.equal(panel.node.querySelector("textarea").value, "from elsewhere", "another window's edit is shown");
+  panel.node.remove();
+});

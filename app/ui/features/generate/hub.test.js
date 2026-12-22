@@ -272,6 +272,13 @@ test("Quick A/B runs the picked scene with every enhancement off and the seed it
   assert.equal(off, true);
 });
 
+test("Quick A/B says so when the prompt changed after the earlier clip was made", async () => {
+  const { showCompare } = await import("./compare.js");
+  const said = (changed) => { const win = showCompare({ pairs: [{ before: { filename: "a.mp4" }, after: { filename: "b.mp4" }, seed: 1, changed }], back() {} }); const text = win.node.textContent; win.close("done"); return text; };
+  assert.match(said(false), /only the enhancements differ/);
+  assert.match(said(true), /the prompt or the length was changed.*not only the enhancements/);
+});
+
 test("Quick A/B ends with the clip from before and the new clip, labelled, side by side", async () => {
   let n = 0;
   const { app, doc } = rig("idle", { generate: async () => true });

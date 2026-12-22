@@ -76,6 +76,7 @@ export function trainStep({ app, session, go, ui }) {
   previewNow.node.hidden = !(run.state === "paused" && run.paused && run.paused.preview);
 
   ui.controls = [stop, pause, previewNow, resume, start];          // shown in the window's footer, with the run's state beside them
+  live.node.hidden = !notice(ui, go);          // nothing to say yet: no gap for it either
   return c.region.stack({ gap: "lg", children: [
     live,
     c.hint.default({ text: used.length ? `${used.length} item${used.length > 1 ? "s" : ""} will be learned from (${caption} with tags). ${used.length - caption ? "Items without a caption are learned from with only the prefix and postfix." : ""}`.trim()
@@ -124,7 +125,7 @@ export function monitor(ui) {
   const run = ui.run;
   if (!run.shown) return null;
   const chart = c.chart.line({ series: [{ name: "loss", values: run.loss, tone: "accent" }, ...(run.smooth.length > 1 ? [{ name: "smoothed", values: run.smooth, tone: "good" }] : [])],
-    xLabel: "step", yLabel: "loss", height: "md", empty: "The first steps are on their way" });
+    xLabel: "step", yLabel: "loss", height: "md", empty: ["error", "stopped", "done"].includes(run.state) ? "No steps were made" : "The first steps are on their way" });
   const done = run.step || 0, total = run.total || 1;
   const left = run.stepSeconds && run.state === "training" ? run.stepSeconds * (total - done) : 0;
   const lines = [

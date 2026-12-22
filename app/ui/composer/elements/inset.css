@@ -56,6 +56,7 @@
 .cx-inset-rows .cx-settings-row:has(> .cx-settings-control > :is(.cx-number, .cx-number-wrap, .cx-select, .cx-btn)) { flex-direction: row; align-items: center; gap: var(--sp-5); }
 .cx-inset-rows .cx-settings-control { flex: none; inline-size: 100%; justify-content: flex-start; }
 .cx-inset-rows .cx-settings-control:has(> :is(.cx-number, .cx-number-wrap)) { inline-size: var(--control-num); }
+.cx-inset-rows .cx-settings-control:has(> .cx-number-long) { inline-size: var(--control-col); max-inline-size: 55cqi; }
 .cx-inset-rows .cx-settings-control:has(> .cx-btn) { inline-size: auto; }
 .cx-inset-rows .cx-settings-control:has(> .cx-select) { inline-size: var(--control-col); max-inline-size: 55cqi; }
 /* Except a toggle or a checkbox: it sits after its label, on the same line, as it always did. */

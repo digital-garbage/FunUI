@@ -181,3 +181,19 @@ test("Select all picks what is shown, Deselect all nothing, and a pulled rectang
   assert.equal(wrap.querySelector(".cx-sweep"), null, "off outside Select mode, where a tile is dragged to the timeline");
   send(window, "pointerup", 150, 60);
 });
+
+test("a tag is taken off, and files are deleted, for all the files picked together", async () => {
+  const gone = [], b = await bin({ deleteMedia: async (id) => { gone.push(id); } });
+  [...document.querySelectorAll("button")].find((x) => /^Select/.test(x.title)).click();
+  b.button("Select all").click();
+  b.menu("m2"); b.row("Tags").click();
+  assert.equal(document.querySelector(".cx-menu-text").textContent, "Tags: city, night", "the tags of all of them");
+  b.row("Remove tag from 3 files").click(); b.row("city").click();
+  await tick();
+  assert.deepEqual(b.saved, [["m2", []], ["m1", ["night"]]].sort((x, y) => b.saved.findIndex((k) => k[0] === x[0]) - b.saved.findIndex((k) => k[0] === y[0])));
+  b.menu("m1"); b.row("Delete 3 files from the bin").click();
+  await tick();
+  [...document.querySelectorAll(".cx-modal button")].find((x) => /^Delete/.test(x.textContent)).click();
+  await tick(20);
+  assert.deepEqual(gone.sort(), ["m1", "m2", "m3"]);
+});

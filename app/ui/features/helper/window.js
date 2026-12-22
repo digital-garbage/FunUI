@@ -211,7 +211,7 @@ export function applyAction(project, ev, ps, api, app) {
   }
   if (ev.tool === "set_project_text") {
     ({ anchor: () => project.setAnchor(a.text), postfix_enabled: () => project.setPostfixEnabled(a.text === true), postfix: () => project.setPostfix(a.text), negative: () => project.setNegative(a.text) })[a.field]?.();
-    return `Changed the ${a.field}`;
+    return `Changed the ${a.field === "anchor" ? "prefix" : String(a.field).replace(/_/g, " ")}`;
   }
   if (ev.tool === "set_variable" || ev.tool === "remove_variable") {
     const list = [...(project.project.variables || [])].map((v) => ({ ...v })), at = list.findIndex((v) => v.name === a.name);

@@ -41,7 +41,7 @@ export default {
     async function open() {
       if (win) return;
       step = 0; ctx.name = "Untitled montage"; ctx.tour = true;
-      win = c.modal.generic({ title: "Project Setup", size: "md", closeOnOutside: false, body: body(STEPS[0]), onClose: () => { win = null; } });
+      win = c.modal.generic({ title: "Project Setup", size: "md", steady: "short", closeOnOutside: false, body: body(STEPS[0]), onClose: () => { win = null; } });
       draw();
     }
     app.has.add("wizard");

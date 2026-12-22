@@ -206,11 +206,12 @@ export default {
         if (!was) { restored = false; await plain(true); }
         await runUnits(units, 1, { seedOf: (u) => before.get(u).seed, onQueued: restore });
         const pairs = units.map((u) => [before.get(u), renderOf(u)]).filter(([b, a]) => b && a && keyOf(b.media) !== keyOf(a.media));
+        const remade = (x, y) => (x.text !== undefined && x.text !== y.text) || (Boolean(x.durationSec && y.durationSec) && Math.abs(x.durationSec - y.durationSec) > 0.05);
         const back = () => p.edit((pr) => pairs.forEach(([b]) => {
           const sc = pr.scenes.find((s) => s.id === b.scene), at = sc ? takeAt(takesOf(pr, sc).list, b.render) : -1;
           if (at >= 0) pickTake(pr, sc, at);
         }));
-        if (pairs.length) showCompare({ pairs: pairs.map(([b, a]) => ({ before: b.media, after: a.media, seed: b.seed })), back });
+        if (pairs.length) showCompare({ pairs: pairs.map(([b, a]) => ({ before: b.media, after: a.media, seed: b.seed, changed: remade(b.render, a.render) })), back });
       } finally { await restore().catch(() => tell("Enhancements could not be switched back on: use Enable enhancements on the wheel.")); }
     };
     /** One run for the Training window: the pipeline as it is, the LoRA module set to try only `lora`, the picked scene (else the first one) and the project's own settings.

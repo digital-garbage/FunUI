@@ -56,7 +56,7 @@ define("search", "md", (props = {}) => {
 
 define("number", "md", ({ value = 0, min, max, step = 1, precision, unit, snap, onChange, disabled, id, label } = {}) => {
   const input = el("input", {
-    cls: ["cx-input", "cx-input-md", "cx-number", "cx-focusable"],
+    cls: ["cx-input", "cx-input-md", "cx-number", Number(max) > 1e9 ? "cx-number-long" : null, "cx-focusable"],          // a seed: up to 16 digits are shown whole
     attrs: { type: "number", min, max, step, disabled, id: id || uid("num"), "aria-label": label },
   });
   input.value = input.dataset.committed = String(value);    // data-committed: region.stack carries an uncommitted edit across a redraw

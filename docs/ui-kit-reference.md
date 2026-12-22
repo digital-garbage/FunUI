@@ -142,7 +142,7 @@ Variants are listed after the group. Props shown are the ones every use needs; t
 
 | Element | Variants | Main props |
 |---|---|---|
-| `modal` | `generic`, `stacked`, `dialogue`, `prompt`, `choice` | `generic`: `title`, `subtitle`, `size` (`sm`, `md`, `lg`, `xl`), `body`, `actions`, `onClose`, `closeOnOutside`, `closeOnEsc`. `dialogue`: `title`, `message`, `tone`, `confirmLabel`, `cancelLabel` (`null`: a notice with one button), `onResult`, and a `.result` promise. |
+| `modal` | `generic`, `stacked`, `dialogue`, `prompt`, `choice` | `generic`: `title`, `subtitle`, `size` (`sm`, `md`, `lg`, `xl`), `body`, `actions`, `onClose`, `closeOnOutside`, `closeOnEsc`, `steady` (`short`, `tall`: one height for a window that walks through steps). `dialogue`: `title`, `message`, `tone`, `confirmLabel`, `cancelLabel` (`null`: a notice with one button), `onResult`, and a `.result` promise. |
 | `popover` | `anchored` | Positioned by `internals/anchor.js`, flips at an edge. `keepFocus`: a click inside leaves the caret in the text box it helps with. |
 | `menu` | `dropdown`, `context` | A context menu is anchored to a point, not an element. Rows: `{id, label, icon, hint, danger, disabled}`, `{heading}`, `{separator}`, `{text}` (a small note), `checked: true/false` (a choice), `busy: true` (greyed and turning until known), `items: [...]` (a menu beside the row). `.setItems(items)` swaps the rows while it is open: open the menu at once and fill in what has to be asked for. |
 | `tooltip` | `default` | |

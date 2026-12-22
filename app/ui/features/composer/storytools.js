@@ -33,6 +33,7 @@ export function variablesPanel(app, own) {
   });
   const rows = () => (p.project && p.project.variables) || [];
   const write = (list) => { const next = list.map((v) => ({ name: String(v.name || "").replace(/^\$+/, "").trim(), value: String(v.value || "") })).filter((v) => v.name || v.value);
+    if (next.length === list.length) shown = JSON.stringify([p.project && p.project.id, next]);          // the boxes hold it already: building them again would take the focus from the next one
     if (JSON.stringify(next) !== JSON.stringify(rows())) p.setField("variables", next); };
   const freeName = () => { const used = new Set(rows().map((v) => v.name)); let n = 1; while (used.has(n > 1 ? `name${n}` : "name")) n += 1; return n > 1 ? `name${n}` : "name"; };          // two of one name: only the last would count
   const toNew = () => { const names = page.node.querySelectorAll("input"), last = names[names.length - 1]; if (last) { last.focus(); last.select(); } };          // the new row is the last one: its name is ready to be typed
@@ -40,13 +41,16 @@ export function variablesPanel(app, own) {
     c.toolbar.default({ items: [c.hint.default({ text: "Write $name in a prompt; it becomes the variable's text when you generate." })],
       trailing: [c.button.sm({ label: "+ Add variable", tone: "ghost", disabled: !p.project, onClick: () => { write([...rows(), { name: freeName(), value: "" }]); draw(); toNew(); } })] }),
     c.list.columns({ columns: ["Name", "Value"], empty: "No variables yet.", onRemove: (_, i) => { write(rows().filter((_v, k) => k !== i)); draw(); },
-      items: rows().map((v, i) => ({ label: `$${v.name}`, cells: [
-        c.input.sm({ label: "Name", value: v.name, placeholder: "name", onCommit: (x) => { const l = clone(rows()); l[i].name = variableName(x, l.filter((_, k) => k !== i).map((o) => o.name)); const other = l[i].name !== x; write(l); if (other) queueMicrotask(draw); } }),
-        c.textarea.md({ fold: true, label: "Value", value: v.value, placeholder: "text", onCommit: (x) => { const l = clone(rows()); l[i].value = x; write(l); } }),
-      ] })) }),
+      items: rows().map((v, i) => { const name = c.input.sm({ label: "Name", value: v.name, placeholder: "name", onCommit: (x) => { const l = clone(rows()); l[i].name = variableName(x, l.filter((_, k) => k !== i).map((o) => o.name)); const other = l[i].name !== x; write(l); if (other) name.setValue(l[i].name); } });
+        return { label: `$${v.name}`, cells: [name,
+          c.textarea.md({ fold: true, label: "Value", value: v.value, placeholder: "text", onCommit: (x) => { const l = clone(rows()); l[i].value = x; write(l); } })] }; }) }),
   ]); restore(); };
   draw();
-  own(app.on(() => { const typing = app.dom.typingIn(page.node); if (!typing && shown !== JSON.stringify([p.project && p.project.id, rows()])) draw(); }));
+  // Between two boxes nothing has the focus for a moment: looked at again once the click or the Tab has arrived.
+  let soon = null;
+  const look = () => { soon = null; if (!app.dom.typingIn(page.node) && shown !== JSON.stringify([p.project && p.project.id, rows()])) draw(); };
+  own(app.on(() => { if (soon === null) soon = setTimeout(look, 0); }));
+  own(() => clearTimeout(soon));
   return page;
 }
 

@@ -90,7 +90,7 @@ export default {
           c.label.section({ text: "Interpolate finished renders" }),
           c.hint.default({ text: "Adds in-between frames to a finished video and puts the result on the clip; the original stays in the scene's takes. The length and the sound stay, the frame rate goes up." }),
           c.settingsRow.default({ label: "Interpolate", hint: noCard ? "Needs an NVIDIA RTX card, and this backend has none." : "Never, with a button beside the rating, or on every new render.", control: c.select.md({ label: "Interpolate", disabled: noCard, value: noCard ? "never" : p.pref("interpolateMode", "never"),
-            options: [{ value: "never", label: "Never" }, { value: "button", label: "When I press Interpolate" }, { value: "always", label: "Always, when a render finishes" }], onChange: (v) => { p.setPref("interpolateMode", v); draw(); paint(r); } }) }),
+            options: [{ value: "never", label: "Never" }, { value: "button", label: "With a button" }, { value: "always", label: "On every render" }], onChange: (v) => { p.setPref("interpolateMode", v); draw(); paint(r); } }) }),
           ...(r && r.rtx ? [
             c.settingsRow.default({ under: true, label: "Frames", hint: "2 times turns 24 fps into 48 fps.", control: c.select.md({ label: "Frames", disabled: never, value: String(o.multiplier), onChange: (v) => set("multiplier", Number(v)),
               options: Array.from({ length: r.rtx.max_multiplier - 1 }, (_, i) => ({ value: String(i + 2), label: `${i + 2} times` })) }) }),

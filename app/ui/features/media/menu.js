@@ -86,20 +86,21 @@ export function mediaMenu({ app, items, picked, slotOf, say, warn, redraw, refre
     editor.focus();
   }
 
-  const tags = (item) => {
-    const list = item.tags || [];
+  /** `ids`: the files picked together, whose tags are taken off together. */
+  const tags = (item, ids = [item.id]) => {
+    const list = ids.length > 1 ? allTags(items().filter((m) => ids.includes(m.id))) : item.tags || [];
     return [
       { id: "addTag", label: "Add tag…" },
-      { label: "Remove tag", disabled: !list.length, items: list.map((t) => ({ id: `untag:${t}`, label: t })) },
-      { id: "sameTags", label: "Show only media with same tags", disabled: !list.length, title: list.length ? undefined : "This file has no tags." },
+      { label: ids.length > 1 ? `Remove tag from ${ids.length} files` : "Remove tag", disabled: !list.length, items: list.map((t) => ({ id: `untag:${t}`, label: t })) },
+      { id: "sameTags", label: "Show only media with same tags", disabled: !(item.tags || []).length, title: (item.tags || []).length ? undefined : "This file has no tags." },
       { text: `Tags: ${list.length ? list.join(", ") : "none"}` },
     ];
   };
 
   /** Does what the row with this id says. -> whether it knew the id. */
-  function pick(id, item) {
+  function pick(id, item, ids = [item.id]) {
     if (run[id]) { run[id](item); return true; }
-    if (id.startsWith("untag:")) { save([[item.id, (item.tags || []).filter((t) => t !== id.slice(6))]]); return true; }
+    if (id.startsWith("untag:")) { const tag = id.slice(6); save((ids.length > 1 ? ids : [item.id]).map((x) => [x, x === item.id ? item.tags || [] : tagsOf(x)]).filter(([, l]) => l.includes(tag)).map(([x, l]) => [x, l.filter((t) => t !== tag)])); return true; }
     return false;
   }
   return { useAs, pin, tags, pick, addTag };

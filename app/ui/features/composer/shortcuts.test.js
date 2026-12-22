@@ -45,14 +45,14 @@ test("Find lists the matches with their counts and sends the text and the case c
   const asked = [];
   const lib = { shortcuts: [one("a")] };
   const page = await mount({ shortcuts: async () => lib, findShortcuts: async (f, mc, ww) => { asked.push([f, mc, ww]); return { matches: [hit("a", "red fox red", null, 2), hit("b", "a red hat", null)], skipped: [] }; } });
-  page.node.querySelector("button[title^='Export']").click();
+  page.node.querySelector("button[title^='Find and replace']").click();
   press("Find and replace…");
   typeInto("Find", "a.b (red)");
   await later(260);
   assert.deepEqual(asked.at(-1), ["a.b (red)", false, true]);
   assert.match(document.querySelector(".cx-modal").textContent, /3 matches in 2 shortcuts/);
   assert.deepEqual(rows(), ["a" + "red fox red", "b" + "a red hat"]);
-  assert.ok([...document.querySelectorAll("button")].find((b) => /everywhere/.test(b.textContent)).disabled, "Find alone can change nothing");
+  assert.ok(![...document.querySelectorAll("button")].some((b) => /everywhere/.test(b.textContent)), "Find alone can change nothing");
   closeAll(); page.node.remove();
 });
 
@@ -62,7 +62,7 @@ test("Replace shows before and after, asks first, then saves and redraws with th
   const api = { shortcuts: async () => lib,
     replaceShortcuts: async (f, r, mc, apply, ww) => { calls.push([f, r, mc, apply, ww]); return { ...(apply ? { shortcuts: [one("renamed")] } : {}), matches: [hit("a", "red fox", "blue fox")], changed: 1, skipped: [] }; } };
   const page = await mount(api);
-  page.node.querySelector("button[title^='Export']").click();
+  page.node.querySelector("button[title^='Find and replace']").click();
   press("Find and replace…");
   press("Replace");
   typeInto("Find", "red"); typeInto("Replace with", "blue");
@@ -82,7 +82,7 @@ test("Replace shows before and after, asks first, then saves and redraws with th
 test("an empty Find searches nothing, and an empty Replace is offered as a removal", async () => {
   let asked = 0;
   const page = await mount({ shortcuts: async () => ({ shortcuts: [one("a")] }), replaceShortcuts: async () => { asked++; return { matches: [], skipped: [] }; } });
-  page.node.querySelector("button[title^='Export']").click();
+  page.node.querySelector("button[title^='Find and replace']").click();
   press("Find and replace…");
   press("Replace");
   typeInto("Find", "   ");
@@ -97,7 +97,7 @@ test("Common phrases lists them with counts, and picking one opens Replace with 
   const page = await mount({ shortcuts: async () => ({ shortcuts: [one("a")] }),
     shortcutPhrases: async () => ({ phrases: [{ phrase: "golden light", shortcuts: 3, uses: 4, words: 2 }] }),
     replaceShortcuts: async (f) => { asked.push(f); return { matches: [hit("a", "golden light", "x")], skipped: [] }; } });
-  page.node.querySelector("button[title^='Export']").click();
+  page.node.querySelector("button[title^='Find and replace']").click();
   press("Common phrases…");
   await wait();
   assert.deepEqual(rows(), ["golden light3 shortcuts, 4 lines"]);
@@ -113,7 +113,7 @@ test("the count in the confirmation is asked again for what is typed at that mom
   const api = { shortcuts: async () => ({ shortcuts: [one("a")] }),
     replaceShortcuts: async (f, _r, _m, apply) => { latest = f; return { matches: f === "red" ? [hit("a", "red", "blue"), hit("b", "red", "blue")] : [hit("a", "r", "b")], skipped: [], changed: 1, shortcuts: apply ? [one("a")] : undefined }; } };
   const page = await mount(api);
-  page.node.querySelector("button[title^='Export']").click();
+  page.node.querySelector("button[title^='Find and replace']").click();
   press("Find and replace…");
   press("Replace");
   typeInto("Find", "r"); await later(260);
@@ -128,7 +128,7 @@ test("the count in the confirmation is asked again for what is typed at that mom
 test("Whole words only is on to begin with and is sent as chosen", async () => {
   const sent = [];
   const page = await mount({ shortcuts: async () => ({ shortcuts: [one("a")] }), findShortcuts: async (f, mc, ww) => { sent.push(ww); return { matches: [], skipped: [] }; } });
-  page.node.querySelector("button[title^='Export']").click();
+  page.node.querySelector("button[title^='Find and replace']").click();
   press("Find and replace…");
   typeInto("Find", "cat"); await later(260);
   const box = document.querySelectorAll(".cx-modal input[type=checkbox]")[1];
