@@ -51,3 +51,20 @@ test("clicking the same menu button again closes its menu instead of stacking a 
   assert.equal(open(), start + 1, "the next click opens it again");
   file.click(); await settle();
 });
+
+test("File opens at once while the backend has not answered; Stop Backend turns until it has", async () => {
+  let answer;
+  const host = document.createElement("div");
+  hub.setup({ host, app: { project: { project: { id: "P", name: "Demo" } }, selection: { ids: [], focus: null }, has: new Set(), on: () => () => {}, api: { backend: () => new Promise((r) => { answer = r; }) } } });
+  document.querySelectorAll(".cx-popover").forEach((n) => n.remove());
+  const row = (text) => [...document.querySelectorAll(".cx-menu-item")].find((b) => b.textContent.includes(text));
+  [...host.querySelectorAll("button")].find((b) => b.textContent === "File").click();
+  assert.ok(row("New Project") && !row("New Project").disabled, "open before any answer");
+  assert.equal(row("Stop Backend").disabled, true);
+  assert.equal(row("Stop Backend").getAttribute("aria-busy"), "true");
+  await new Promise((r) => setTimeout(r, 0));
+  answer({ phase: "connected" });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(row("Stop Backend").disabled, false);
+  assert.equal(row("Stop Backend").getAttribute("aria-busy"), null);
+});

@@ -110,7 +110,7 @@ export const models = (app) => function mount(ctx = {}) {
       ? "No compatible precompiled wheel was found on the backend."
       : busy ? "The backend is preparing this dependency." : "Install this optional dependency on the connected backend.");
     return c.settingsRow.default({ label: a.title, hint,
-      control: c.button.sm({ label: busy ? "Installing…" : compiling ? "Compile…" : a.failed ? "Try again" : "Install", tone: "primary", disabled: busy,
+      control: c.button.sm({ label: busy ? "Installing…" : compiling ? "Compile…" : a.failed ? "Try again" : "Install", tone: "primary", busy: Boolean(busy), disabled: busy,
         onClick: async () => {
           if (compiling && !await c.modal.dialogue({ title: `Compile ${a.title} from source?`,
             message: "This can take a while and needs the CUDA toolkit and a C++ compiler on the backend. The backend checks for a wheel again before building.",
@@ -147,7 +147,7 @@ export const models = (app) => function mount(ctx = {}) {
       if (!r.models.some((m) => m.state !== "ready")) return row.set([]);          // both are there: nothing to offer
       row.set([...((r.files || []).length ? [] : [c.banner.info({ text: "Veda needs a predictor file in the backend's models/veda folder. You can fetch it from Hugging Face; nothing downloads until you click." })]),
         ...r.models.filter((m) => m.state !== "ready").map((m) => c.settingsRow.default({ label: `${m.title} · ${mb(m.size)}`, hint: m.state === "error" ? `Failed: ${m.error}` : m.state === "downloading" ? `${Math.floor(100 * m.done / m.size)}%` : m.hint,
-          control: c.button.sm({ label: m.state === "downloading" ? "Downloading…" : m.state === "error" ? "Try again" : "Download", tone: "primary", disabled: busy,
+          control: c.button.sm({ label: m.state === "downloading" ? "Downloading…" : m.state === "error" ? "Try again" : "Download", tone: "primary", busy: m.state === "downloading", disabled: busy,
             onClick: async () => { try { await api.vedaDownload(m.id); fetching = true; } catch (err) { c.toast.warn({ text: err.message }); } show(); } }) })),
         c.settingsRow.default({ label: `By downloading you accept the ${r.license.name}.`, hint: "FunUI does not host or bundle the file. It has its own terms of use, including who may use it and where.",
           control: c.button.sm({ label: "Read the licence", tone: "ghost", onClick: () => app.dom.openTab(r.license.url) }) })]);
@@ -178,7 +178,7 @@ export const models = (app) => function mount(ctx = {}) {
 
   const slotBlock = (slot, idle = false) => {
     const spec = specs[slot.node];
-    if (spec === undefined) return [c.hint.default({ text: "Loading…" })];
+    if (spec === undefined) return [c.hint.busy({ text: "Loading…" })];
     const head = c.header.sm({ text: label(slot) });
     if (spec === null && (ps.skipped && ps.skipped() || {})[slot.id]) return [head, c.banner.warn({ text: `${label(slot)} is skipped because the backend does not have it, so the run goes without it. The Log says why.` })];
     if (spec === null) return [head, c.banner.warn({ text: `${label(slot)} is not on the backend, so this step can't be edited or run. Update FunUI on the backend.` }), installRow(slot.node)];
@@ -279,7 +279,7 @@ export const models = (app) => function mount(ctx = {}) {
 
   function draw() {
     if (gone) return;
-    if (ps.loading()) return page.set([c.hint.default({ text: "Loading…" })]);
+    if (ps.loading()) return page.set([c.hint.busy({ text: "Loading…" })]);
     if (ps.loadError()) return page.set([c.banner.warn({ text: `Could not load models & pipeline: ${ps.loadError()}` }),
       c.inset.group({ rows: [c.inset.link({ label: "Refresh", note: "Try loading the pipeline again", onClick: async () => { await ps.ensureLoaded(); draw(); } })] })]);
     const slots = visible();

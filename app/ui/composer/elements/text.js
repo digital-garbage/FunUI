@@ -29,6 +29,10 @@ for (const size of ["lg", "md", "sm", "xs"]) {
 define("hint", "default", ({ text, id, low = false } = {}) =>
   handle(el("p", { cls: ["cx-hint", low ? "cx-hint-low" : null], text, attrs: { id } })));
 
+// Something is on its way: the turning mark and what is being waited for.
+define("hint", "busy", ({ text } = {}) =>
+  handle(el("p", { cls: ["cx-hint", "cx-hint-busy"], attrs: { role: "status" }, children: [el("span", { cls: ["cx-spinner", "cx-spinner-sm"], attrs: { "aria-hidden": "true" } }), el("span", { text })] })));
+
 define("label", "field", ({ text, for: htmlFor } = {}) =>
   handle(el("label", { cls: "cx-label", text, attrs: { for: htmlFor } })));
 

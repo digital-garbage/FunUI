@@ -64,7 +64,7 @@ export function trainStep({ app, session, go, ui }) {
   ui.monitorBox = live;
   const waiting = run.state === "paused" || run.state === "previewing";       // between steps: nothing is training, the run is still open
   const busy = run.active || run.state === "previewing";
-  const start = c.button.lg({ label: busy ? "Training…" : "Start training", tone: "primary", disabled: busy || waiting || !used.length, onClick: () => ui.start() });
+  const start = c.button.lg({ label: busy ? "Training…" : "Start training", tone: "primary", busy: Boolean(busy), disabled: busy || waiting || !used.length, onClick: () => ui.start() });
   start.node.hidden = waiting;
   const stop = c.button.lg({ label: "Stop", tone: "danger", onClick: () => ui.stop() });
   stop.node.hidden = !busy && !waiting;

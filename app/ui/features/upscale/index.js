@@ -72,7 +72,7 @@ export default {
       const media = p.pref("upscaleMode", "never") === "button" ? target() : null;
       if (!media) return put();
       const working = busy.has(keyOf(media)) || wentThrough(media, "upscale");
-      put(c.button.sm({ label: busy.has(keyOf(media)) ? "Upscaling…" : wentThrough(media, "upscale") ? "Upscaled" : "Upscale", tone: "ghost", disabled: working,
+      put(c.button.sm({ label: busy.has(keyOf(media)) ? "Upscaling…" : wentThrough(media, "upscale") ? "Upscaled" : "Upscale", tone: "ghost", busy: busy.has(keyOf(media)), disabled: working,
         title: "Upscale this video with the engine picked in Settings ▸ Editor. The original stays in the takes.", onClick: () => run(media, true) }).node);
     }
 
@@ -125,8 +125,8 @@ export default {
           c.settingsRow.default({ under: true, label: "Engine", hint: r && r.rtx ? "An upscale model from a file, or the RTX card's own upscaler." : r && r.why ? `An upscale model from a file. ${r.why}` : "An upscale model from a file.",
             control: c.select.md({ label: "Engine", disabled: never(), value: chosen, onChange: (v) => { p.setPref("upscaleEngine", v); paint(info); },
               options: [{ value: "model", label: "Upscale model" }, ...(r && r.rtx ? [{ value: "rtx", label: RTX }] : chosen === "rtx" ? [{ value: "rtx", label: `${RTX} (not installed)` }] : [])] }) }),
-          ...(chosen === "rtx" ? (r && r.rtx ? rtxRows(r) : r === null ? [c.text.sm({ text: "Loading…" })] : [c.banner.warn({ text: r && !r.rtx_offered ? `The backend does not answer, so whether ${RTX} runs there is not known. Open this page again once it is connected.` : (r && r.why) || `${RTX} is not installed or is switched off: switch it on in Settings ▸ Models & Pipeline and restart the backend.` })])
-            : [c.settingsRow.default({ under: true, label: "Model", hint: "From the backend's models/upscale_models folder.", control: models === null ? c.text.sm({ text: "Loading…" })
+          ...(chosen === "rtx" ? (r && r.rtx ? rtxRows(r) : r === null ? [c.hint.busy({ text: "Loading…" })] : [c.banner.warn({ text: r && !r.rtx_offered ? `The backend does not answer, so whether ${RTX} runs there is not known. Open this page again once it is connected.` : (r && r.why) || `${RTX} is not installed or is switched off: switch it on in Settings ▸ Models & Pipeline and restart the backend.` })])
+            : [c.settingsRow.default({ under: true, label: "Model", hint: "From the backend's models/upscale_models folder.", control: models === null ? c.hint.busy({ text: "Loading…" })
               : c.select.md({ label: "Model", disabled: never(), value: p.pref("upscaleModel", ""), onChange: (v) => p.setPref("upscaleModel", v),
                 options: [{ value: "", label: models.length ? " -  pick a model  - " : "No model files" }, ...models.map((m) => ({ value: m, label: m })),
                   ...(p.pref("upscaleModel", "") && !models.includes(p.pref("upscaleModel", "")) ? [gone(p.pref("upscaleModel", ""))] : [])] }) })]),

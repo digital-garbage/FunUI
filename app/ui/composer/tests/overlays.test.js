@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 const here = dirname(fileURLToPath(import.meta.url));
 
 import { setupDom, teardownDom, key, fire } from "./_dom.js";
-import { EDGES, sectorAt, sectorInArc } from "../elements/wheel.js";
+import { EDGES, FULL, HALF, fitWheel, fitsWedge, labelShapes, sectorAt, sectorInArc } from "../elements/wheel.js";
 
 let composer, liveCount, LADDER;
 let entries;
@@ -430,9 +430,100 @@ test("an unknown edge is refused rather than guessed", () => {
 });
 
 test("the wheel refuses a count nobody could aim at", () => {
-  assert.throws(() => composer.wheel.picker({ items: [{ label: "only one" }] }), RangeError);
+  assert.throws(() => composer.wheel.picker({ items: [] }), RangeError);
   const many = Array.from({ length: 13 }, (_, i) => ({ label: String(i) }));
   assert.throws(() => composer.wheel.picker({ items: many }), RangeError);
+});
+
+test("a label is broken only between words, each time into the narrowest box", () => {
+  assert.deepEqual(labelShapes([40, 20, 30], { space: 4, line: 10, icon: 20 }), [
+    { w: 98, h: 30, lines: 1 }, { w: 54, h: 40, lines: 2 }, { w: 40, h: 50, lines: 3 }]);
+});
+
+test("every number of items gets a wheel whose labels stay in their own wedges", () => {
+  const long = labelShapes([42, 13, 50, 74], { line: 13, icon: 24 }), short = labelShapes([45], { line: 13, icon: 24 });
+  for (const [geo, cap] of [[{ ...FULL, startDeg: null, spanDeg: 360 }, 340], [{ ...HALF, startDeg: 0, spanDeg: 180 }, 500]]) {
+    let last = 0;
+    for (let n = 1; n <= 12; n += 1) {
+      const at = { ...geo, startDeg: geo.startDeg ?? -180 / n };
+      const labels = Array.from({ length: n }, (_, i) => (i % 3 ? long : short));
+      const fit = fitWheel(labels, { ...at, cap });
+      assert.ok(fit, `${n} items fit`);
+      assert.ok(fit.rOut >= geo.rOut && fit.rOut <= cap);
+      fit.picks.forEach((shape, i) => assert.ok(fitsWedge(shape, { ...at, rOut: fit.rOut, r: fit.rLabel, slice: at.spanDeg / n, deg: at.startDeg + (at.spanDeg / n) * (i + 0.5) }), `${n} items, label ${i}`));
+      last = Math.max(last, fit.rOut);
+    }
+    assert.ok(last > geo.rOut, "more items make a bigger wheel");
+    assert.equal(fitWheel(Array(12).fill(long), { ...geo, startDeg: 0, cap: geo.rOut + 5 }), null, "no room: said, not squeezed in");
+  }
+});
+
+test("a wheel opened in a corner stays inside the window, and a twitch there picks nothing", () => {
+  window.innerWidth = 1280; window.innerHeight = 720;
+  let picked = null;
+  const w = composer.wheel.picker({ items: [{ label: "Split" }, { label: "Duplicate" }, { label: "Remove" }], x: 2, y: 2, onPick: (i) => { picked = i.label; } });
+  const size = parseFloat(w.node.style.width);
+  assert.ok(parseFloat(w.node.style.left) >= 0 && parseFloat(w.node.style.top) >= 0);
+  assert.ok(w.centre.x >= size / 2 && w.centre.y >= size / 2);
+  for (const type of ["pointermove", "pointerup"]) window.dispatchEvent(new window.PointerEvent(type, { clientX: 4, clientY: 3, bubbles: true }));
+  assert.equal(picked, null);
+  assert.equal(w.active, -1);
+  w.destroy();
+});
+
+test("a window too small for the names shows the icons and names the one pointed at in the middle", () => {
+  window.innerWidth = 300; window.innerHeight = 300;
+  const w = composer.wheel.picker({ items: Array.from({ length: 12 }, () => ({ label: "Disable all guidance enhancements", icon: "play" })) });
+  assert.ok(w.node.classList.contains("cx-wheel-compact"));
+  w.highlight(3);
+  assert.equal(w.node.querySelector(".cx-wheel-hub-name").textContent, "Disable all guidance enhancements");
+  w.highlight(-1);
+  assert.equal(w.node.querySelector(".cx-wheel-hub-name").textContent, "", "over the middle it is the cross again");
+  w.destroy();
+  window.innerWidth = 1280; window.innerHeight = 720;
+});
+
+// --- menus ------------------------------------------------------------------
+
+const rowsOf = (label) => [...document.querySelectorAll(".cx-menu-item")].filter((b) => b.textContent.includes(label));
+
+test("a menu row can open a menu beside it, which counts as part of the menu", () => {
+  const picked = [];
+  const m = composer.menu.context({ x: 10, y: 10, onPick: (id) => picked.push(id), items: [
+    { label: "Use as", items: [{ id: "first", label: "First frame", checked: true }, { id: "last", label: "Last frame", checked: false }] }, { id: "del", label: "Delete" }] });
+  rowsOf("Use as")[0].click();
+  assert.equal(document.querySelectorAll(".cx-popover-menu").length, 2);
+  assert.deepEqual([rowsOf("First frame")[0], rowsOf("Last frame")[0]].map((b) => b.getAttribute("aria-checked")), ["true", "false"]);
+  assert.ok(rowsOf("First frame")[0].querySelector(".cx-menu-check svg") && !rowsOf("Last frame")[0].querySelector(".cx-menu-check svg"));
+  rowsOf("Last frame")[0].dispatchEvent(new window.PointerEvent("pointerdown", { bubbles: true }));
+  assert.equal(document.querySelectorAll(".cx-popover-menu").length, 2, "a press in the side menu closes neither");
+  rowsOf("Last frame")[0].click();
+  assert.deepEqual(picked, ["last"]);
+  assert.equal(document.querySelectorAll(".cx-popover-menu").length, 0, "a pick closes both");
+  m.destroy();
+});
+
+test("Escape closes the side menu first, then the menu; closing the menu takes the side menu along", () => {
+  const items = [{ label: "Tags", items: [{ id: "add", label: "Add tag" }, { text: "Tags: a, b" }] }];
+  const m = composer.menu.context({ items });
+  rowsOf("Tags")[0].click();
+  assert.equal(document.querySelector(".cx-menu-text").textContent, "Tags: a, b");
+  key(document.body, "Escape");
+  assert.equal(document.querySelectorAll(".cx-popover-menu").length, 1);
+  rowsOf("Tags")[0].click();
+  m.close();
+  assert.equal(document.querySelectorAll(".cx-popover-menu").length, 0);
+});
+
+test("a menu opens with what is still unknown turning, and takes the answer while open", () => {
+  const m = composer.menu.context({ items: [{ id: "stop", label: "Stop", busy: true }] });
+  assert.equal(rowsOf("Stop")[0].disabled, true);
+  assert.ok(rowsOf("Stop")[0].querySelector(".cx-btn-spin"));
+  m.setItems([{ id: "stop", label: "Stop" }]);
+  assert.equal(rowsOf("Stop").length, 1);
+  assert.equal(rowsOf("Stop")[0].disabled, false);
+  assert.equal(rowsOf("Stop")[0].querySelector(".cx-btn-spin"), null);
+  m.destroy();
 });
 
 test("number keys pick directly", () => {

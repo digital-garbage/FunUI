@@ -86,14 +86,17 @@ export default {
       exclude: () => { const sc = p.selected; if (sc) p.setScene(sc.id, "excluded", !sc.excluded); },
     };
     const menus = {
-      File: async () => {
-        const recent = await list().catch(() => []);
-        const live = await Promise.resolve().then(() => app.api.backend()).then((b) => b.phase === "connected").catch(() => false);
-        return [{ id: "new", label: "New Project" }, ...(app.has.has("wizard") ? [{ id: "wizard", label: "Project Setup Wizard…" }] : []), { separator: true },
-          { heading: "Open recent" }, ...(recent.length ? recent.slice(0, 8).map((r) => ({ id: `open:${r.id}`, label: r.name })) : [{ id: "-", label: "No projects", disabled: true }]),
+      // Opens at once: what has to be asked for (the project list, whether a backend is connected) turns until its answer is there.
+      File: (update) => {
+        let recent = null, live = null;
+        const rows = () => [{ id: "new", label: "New Project" }, ...(app.has.has("wizard") ? [{ id: "wizard", label: "Project Setup Wizard…" }] : []), { separator: true },
+          { heading: "Open recent" }, ...(!recent ? [{ id: "-", label: "Reading the list…", busy: true }] : recent.length ? recent.slice(0, 8).map((r) => ({ id: `open:${r.id}`, label: r.name })) : [{ id: "-", label: "No projects", disabled: true }]),
           { separator: true }, { id: "save", label: "Save Project File…", hint: "Download", disabled: !p.project }, { id: "load", label: "Load Project File…" }, { separator: true }, { id: "import", label: "Import Media…" },
           { id: "delete", label: "Delete Current Project", danger: true, disabled: !p.project },
-          { separator: true }, { id: "stopBackend", label: "Stop Backend", disabled: !live }, { id: "quit", label: "Quit FunUI" }];
+          { separator: true }, { id: "stopBackend", label: "Stop Backend", disabled: live === false, busy: live === null }, { id: "quit", label: "Quit FunUI" }];
+        Promise.resolve().then(() => list()).catch(() => []).then((found) => { recent = found; update(rows()); });
+        Promise.resolve().then(() => app.api.backend()).then((b) => b.phase === "connected").catch(() => false).then((found) => { live = found; update(rows()); });
+        return rows();
       },
       Edit: () => [{ id: "undo", label: "Undo", hint: "⌘Z", disabled: !p.canUndo }, { id: "redo", label: "Redo", hint: "⇧⌘Z", disabled: !p.canRedo }, { separator: true },
         { id: "add", label: "Add Scene", disabled: !p.project }, { id: "del", label: sel.ids.length > 1 ? `Delete ${sel.ids.length} Scenes` : "Delete Scene", disabled: !sel.ids.length || onTrack() }, { separator: true },
@@ -111,16 +114,12 @@ export default {
     // A second click on the same menu closes it. Its own button counts as "inside" the open menu for outside-click
     // dismissal, so without this the click opened a second menu on top of the first.
     for (const [label, items] of Object.entries(menus)) {
-      let menu = null, busy = false;
-      const button = c.button.menu({ label, tone: "ghost", onClick: async () => {
+      let menu = null;
+      const button = c.button.menu({ label, tone: "ghost", onClick: () => {
         if (menu) return menu.close("toggle");
-        if (busy) return;
-        busy = true;
-        try {
-          const handle = c.menu.dropdown({ anchor: button, items: await items(), onClose: () => { if (menu === handle) menu = null; },
-            onPick: (id) => Promise.resolve(pick(id)).catch((err) => c.toast.warn({ text: err.message })) });
-          menu = handle;
-        } finally { busy = false; }
+        const handle = c.menu.dropdown({ anchor: button, items: items((next) => { if (menu === handle) handle.setItems(next); }), onClose: () => { if (menu === handle) menu = null; },
+          onPick: (id) => Promise.resolve(pick(id)).catch((err) => c.toast.warn({ text: err.message })) });
+        menu = handle;
       } });
       host.append(button.node);
     }

@@ -41,7 +41,7 @@ const num = (p, label, key, fallback) => ({ key, label, field: c.field.default({
 function splitPreview(p, api) {
   const out = c.region.stack({ gap: "xs" });
   const show = async () => {
-    out.set([c.hint.default({ text: "Working…" })]);
+    out.set([c.hint.busy({ text: "Working…" })]);
     try {
       const open = p.project, roots = open.scenes.filter((s) => !s.excluded && !(s.cut_offset_frames > 0) && !(s.source && s.source.type === "video"));
       const lines = await Promise.all(roots.map(async (s, i) => ({ n: open.scenes.indexOf(s) + 1, text: (await api.expandPrompt({ text: s.text || "", anchor: anchorOf(s, open), postfix: open.postfix, postfix_enabled: open.postfix_enabled, variables: open.variables, shot_numbers: (((p.project || {}).editor_settings || {}).shot_numbers === true) })).text })));

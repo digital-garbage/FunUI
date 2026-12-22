@@ -75,7 +75,7 @@ export default {
 
     const body = c.region.stack({ gap: "md" });
     const draw = () => {
-      if (ps.loading()) return body.set([c.hint.default({ text: "Loading…" })]);
+      if (ps.loading()) return body.set([c.hint.busy({ text: "Loading…" })]);
       if (ps.loadError()) return body.set([c.banner.warn({ text: `Could not load: ${ps.loadError()}` })]);
       const mods = sampling(), values = ps.currentValues();
       const change = async (id, name, value) => {

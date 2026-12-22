@@ -37,7 +37,7 @@ export default {
     }
     function draw() {
       const off = busy || !p.project;
-      node = c.button.sm({ icon: busy ? undefined : "clapper", label: busy ? status : "Render", minChars: 14, tone: "render", title: "Join the generated clips into one video and save it in the media bin", disabled: off, onClick: () => render() }).node;
+      node = c.button.sm({ icon: busy ? undefined : "clapper", label: busy ? status : "Render", minChars: 14, tone: "render", title: "Join the generated clips into one video and save it in the media bin", busy, disabled: off, onClick: () => render() }).node;
       const more = c.button.sm({ label: "▾", title: "Choose what to render: the video, or only its sound", tone: "ghost", disabled: off, onClick: () => c.menu.dropdown({ anchor: more, items: [
         { id: "video", label: "Video with sound", hint: "MP4" }, { id: "sound", label: "Sound only", hint: "M4A" }], onPick: (id) => render(id === "sound") }) }).node;
       put(node, more);

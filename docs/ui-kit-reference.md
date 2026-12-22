@@ -55,7 +55,7 @@ Variants are listed after the group. Props shown are the ones every use needs; t
 |---|---|---|
 | `header` | `display`, `xl`, `lg`, `md`, `sm` | `text` |
 | `text` | `lg`, `md`, `sm`, `xs` | `text`. Has `setText`. |
-| `hint` | `default` | `text` |
+| `hint` | `default`, `busy` | `text`. `busy` puts the turning mark in front: something is being loaded or checked. |
 | `label` | `field`, `section` | `text`, `for` |
 | `code` | `inline`, `block` | `text`, `label` (block), `tall` (block: a fixed height, so text that arrives moves nothing) |
 | `bubble` | `you`, `model` | One chat message: `you` sits to the right, `model` to the left. `text` (wraps, keeps line breaks), `who` (small name above it). Has `setText`. Put them in a `region.stack`. |
@@ -91,7 +91,7 @@ Variants are listed after the group. Props shown are the ones every use needs; t
 | `filterList` | `md` | `value`, `items` |
 | `autocomplete` | `default` | anchored to an input; sits above modals |
 | `color` | `swatch` | `label`, `value` |
-| `wheel` | `picker`, `half` | `edge`, `items` |
+| `wheel` | `picker`, `half` | `edge`, `items` (1 to 12). As big as its labels need, inside the window; in a window too small for the names it shows the icons, and the middle names the one pointed at. |
 | `dropzone` | `default` | `label`, `hint` |
 
 `options` is a list of `{ value, label }`. Changes are reported as the value, not as an event.
@@ -138,7 +138,7 @@ Variants are listed after the group. Props shown are the ones every use needs; t
 |---|---|---|
 | `modal` | `generic`, `stacked`, `dialogue`, `prompt`, `choice` | `generic`: `title`, `subtitle`, `size` (`sm`, `md`, `lg`, `xl`), `body`, `actions`, `onClose`, `closeOnOutside`, `closeOnEsc`. `dialogue`: `title`, `message`, `tone`, `confirmLabel`, `cancelLabel`, `onResult`, and a `.result` promise. |
 | `popover` | `anchored` | Positioned by `internals/anchor.js`, flips at an edge. `keepFocus`: a click inside leaves the caret in the text box it helps with. |
-| `menu` | `dropdown`, `context` | A context menu is anchored to a point, not an element. |
+| `menu` | `dropdown`, `context` | A context menu is anchored to a point, not an element. Rows: `{id, label, icon, hint, danger, disabled}`, `{heading}`, `{separator}`, `{text}` (a small note), `checked: true/false` (a choice), `busy: true` (greyed and turning until known), `items: [...]` (a menu beside the row). `.setItems(items)` swaps the rows while it is open: open the menu at once and fill in what has to be asked for. |
 | `tooltip` | `default` | |
 | `floating` | `window`, `corner` | `window` is a draggable window (the Settings and Sampler windows). `corner` is a small button pinned inside the bottom-right corner of `anchor` (a handle or a node); it follows the box and calls `onGone` when the box leaves. |
 | `slideOver` | `md` | A panel that slides in from the side. |

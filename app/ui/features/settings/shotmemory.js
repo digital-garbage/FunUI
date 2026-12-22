@@ -18,7 +18,7 @@ export const shotMemory = (app) => function mount() {
   const row = (label, hint, kind, name) => c.settingsRow.default({ label, hint, control: c.button.sm({ label: "Forget", tone: "danger", onClick: () => forget(kind, name) }) });
   function draw() {
     if (error) return page.set([c.banner.warn({ text: `Could not read the camera's memory: ${error}` })]);
-    if (!data) return page.set([c.hint.default({ text: "Loading…" })]);
+    if (!data) return page.set([c.hint.busy({ text: "Loading…" })]);
     const words = data.words || [], views = data.views || [];
     const details = data.details || [];
     const infusion = data.infusion || [];

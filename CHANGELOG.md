@@ -15,6 +15,8 @@ What is new in each version, in plain words. Newest first.
 - Quick A/B compares each clip at the seed it was made with, and can put the earlier clip back. Upscale and Interpolate keep the original as a take.
 - The welcome window offers a tour that starts with writing a prompt and making the first video, and frames the part of the screen it talks about.
 - **Number shots** goes on counting from a shot tag already written in the prefix or a variable.
+- The picker wheel grows with its actions, so every name fits its own slice, and stays inside the window when opened near an edge.
+- Menus open at once. What is still being checked or loaded is greyed out and shows a turning mark until it is ready.
 - Roll back names the version, branch and commit it goes back to.
 - A module that fails a run is switched off for the next runs and shows "Failed while generating" with a **Turn back on** button.
 - Restarting the backend asks: **Restart and keep** (keeps its temporary files), **Restart and clean** (also empties them; your media and kept results stay) or Cancel.

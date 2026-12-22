@@ -115,6 +115,11 @@
 .cx-menu-item:disabled { opacity: var(--disabled-opacity); cursor: default; }
 .cx-menu-item.cx-danger { color: var(--danger); }
 .cx-menu-label { flex: 1; }
+.cx-menu-item.cx-open { background: var(--hover); }
+.cx-menu-check { flex: none; display: inline-flex; width: var(--sp-6); color: var(--accent-text); }
+.cx-menu-more { flex: none; color: var(--muted); }
+/* a note under the rows it belongs to: read, not clicked */
+.cx-menu-text { padding: var(--sp-1) var(--sp-6) var(--sp-3); max-inline-size: var(--note-max-w); font-size: var(--fs-7); color: var(--muted); }
 .cx-menu-hint { font-size: var(--fs-7); color: var(--faint); }
 .cx-menu-icon { width: var(--sp-7); text-align: center; color: var(--muted); }
 .cx-menu-sep { height: 1px; background: var(--line); margin: var(--sp-2) 0; }

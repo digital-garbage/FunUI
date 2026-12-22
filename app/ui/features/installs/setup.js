@@ -52,7 +52,7 @@ export function backendSetupNotice(app) {
 
   async function open() {
     const body = c.region.stack({ gap: "md" });
-    body.set([c.hint.default({ text: "Checking the backend…" })]);
+    body.set([c.hint.busy({ text: "Checking the backend…" })]);
     const win = c.modal.stacked({ title: "Check backend", size: "md", sheet: true, body });
     try {
       await app.pipeline.ensureLoaded();

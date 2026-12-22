@@ -32,7 +32,7 @@ export function mount({ dom, setFooter, close, onDeleted = () => {} }) {
     const ok = await composer.modal.dialogue({ title: "Delete file", tone: "danger", confirmLabel: "Delete",
       message: `Delete “${named(f)}” from ${where === "output" ? "the results folder" : "the generated files"} for good? It does not go to the trash. A clip that shows it loses it; the other takes of that clip stay.` }).result;
     if (!ok) return;
-    setFooter({ note: payload.path || "", actions: [composer.button.md({ label: "Deleting…", disabled: true })] });
+    setFooter({ note: payload.path || "", actions: [composer.button.md({ label: "Deleting…", busy: true })] });
     try { await erase(f); } catch (err) { footer(); return composer.toast.warn({ text: `Could not delete it: ${err.message}` }); }
     viewer.close();
     composer.toast.good({ text: `Deleted ${f.filename}.` });
@@ -58,7 +58,7 @@ export function mount({ dom, setFooter, close, onDeleted = () => {} }) {
     const tick = () => { bar.setValue(done); say.setText(`Deleting ${done} of ${list.length}…`); };
     tick();
     content.set([composer.region.stack({ gap: "md", children: [say, bar] })]);
-    setFooter({ note: payload.path || "", actions: [composer.button.md({ label: "Deleting…", disabled: true })] });
+    setFooter({ note: payload.path || "", actions: [composer.button.md({ label: "Deleting…", busy: true })] });
     const queue = [...list];
     const worker = async () => {                // a few at a time: one request per file, and a network drive answers slowly
       for (let f = queue.shift(); f; f = queue.shift()) {
@@ -90,7 +90,7 @@ export function mount({ dom, setFooter, close, onDeleted = () => {} }) {
 
   async function load() {
     looking = null; selecting = false; picked.clear();
-    content.set([composer.hint.default({ text: "Looking…" })]);
+    content.set([composer.hint.busy({ text: "Looking…" })]);
     try {
       payload = await (await fetch(`/fun/api/temp?where=${where}`, { cache: "no-store" })).json();
     } catch (err) {

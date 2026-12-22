@@ -21,7 +21,7 @@ export default {
         try { const now = await api.setRevolver(next.enabled, next.random); draw(now); p.setPref("revolver", { enabled: Boolean(now.enabled), random: Boolean(now.random) }); }
         catch (err) { c.toast.warn({ text: `Revolver not changed: ${err.message}` }); api.revolver().then((s) => draw(s)).catch(() => {}); }
       };
-      page.set([c.hint.default({ text: "Loading…" })]);
+      page.set([c.hint.busy({ text: "Loading…" })]);
       api.revolver().then((s) => draw(s)).catch(() => page.set([c.banner.warn({ text: "Could not load revolver settings." })]));
       return page;
     });

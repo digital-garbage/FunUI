@@ -29,7 +29,7 @@ export const remote = (app) => function mount() {
       try { const r = await api.cleanBackendStorage(); show(r); c.toast.good({ text: `Freed ${room(r.freed)} on the backend.` }); }
       catch (err) { clean.setDisabled(false); c.toast.warn({ text: `Not cleaned: ${err.message}` }); }
     } });
-    const total = c.text.sm({ text: "Counting…" });
+    const total = c.hint.busy({ text: "Counting…" });
     const row = c.settingsRow.default({ label: "Files on the backend", hint: "The results made there, and the pictures and clips sent to it. They stay until you clean them.", control: c.toolbar.default({ items: [total], trailing: [clean] }) });
     const show = (r) => { total.setText(r.files ? room(r.bytes) : "Empty"); clean.setDisabled(!r.files); };
     Promise.resolve().then(() => api.backendStorage()).then(show, () => { row.node.hidden = true; });
@@ -39,7 +39,7 @@ export const remote = (app) => function mount() {
   function draw(s, message = "") {
     const head = s.phase === "connected"
       ? c.hint.default({ text: `Connected to ${WHERE[s.how] || "a backend"}${s.where ? ` (${s.where})` : ""}.` })
-      : s.phase === "searching" ? c.hint.default({ text: "Looking for a backend…" })
+      : s.phase === "searching" ? c.hint.busy({ text: "Looking for a backend…" })
       : c.hint.default({ text: "No backend is connected. Generating needs one; everything else works without it." });
     const tried = (s.tried || []).map((t) => c.hint.default({ text: `· ${t}` }));
     if (s.phase === "connected") {            // a backend is connected: nothing to fill in, only the way to let it go
@@ -68,7 +68,7 @@ export const remote = (app) => function mount() {
       ...trust,
       c.inset.group({ rows: [
         c.inset.link({ label: "Connect", chevron: false, onClick: () => connect() }),
-        c.inset.link({ label: "Look again on this computer", chevron: false, onClick: async () => { body.set([c.hint.default({ text: "Looking for a backend…" })]); try { draw(await api.backendSearch()); } catch (err) { draw(s, `Could not look: ${err.message}`); } } }),
+        c.inset.link({ label: "Look again on this computer", chevron: false, onClick: async () => { body.set([c.hint.busy({ text: "Looking for a backend…" })]); try { draw(await api.backendSearch()); } catch (err) { draw(s, `Could not look: ${err.message}`); } } }),
         ...(s.last ? [c.inset.link({ label: `Reconnect to ${s.last}`, chevron: false, onClick: reconnect })] : []),
         ...(s.remembered || s.last ? [c.inset.link({ label: "Forget the last connection", chevron: false, onClick: async () => { try { draw(await api.backendForget(), "Forgotten: nothing will try that backend again."); } catch (err) { c.toast.warn({ text: `Could not forget it: ${err.message}` }); } } })] : []),
       ] }),
@@ -92,7 +92,7 @@ export const remote = (app) => function mount() {
   }
 
   async function reconnect() {
-    body.set([c.hint.default({ text: "Reconnecting…" })]);
+    body.set([c.hint.busy({ text: "Reconnecting…" })]);
     try {
       draw(await api.backendReconnect());
       forgetSystem();
@@ -115,7 +115,7 @@ export const remote = (app) => function mount() {
                  ...((parsed.key || form.key.input.value) ? { identity: parsed.key || form.key.input.value } : {}) };
     }
     let cancelled = false;
-    body.set([c.hint.default({ text: "Connecting…" }),
+    body.set([c.hint.busy({ text: "Connecting…" }),
       c.button.sm({ label: "Cancel", tone: "ghost", onClick: () => { cancelled = true; api.backendConnectCancel().catch(() => {}); } })]);
     try {
       const s = await api.backendConnect(trust ? { ...target, trust } : target);

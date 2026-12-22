@@ -22,6 +22,7 @@ export const DEMOS = {
   "text.xs": { text: "The chain sampler runs each scene in order, carrying the last frame forward." },
 
   "hint.default": { text: "Locks frame timing to the audio stream." },
+  "hint.busy": { text: "Checking the backend…" },
   "label.field": { text: "Lock strength", for: "demo-field" },
   "label.section": { text: "Sampling" },
   "code.inline": { text: "bong_tangent" },
@@ -314,6 +315,9 @@ export const DEMOS = {
   }),
   "menu.context": { x: 200, y: 200, items: [
     { id: "rename", label: "Rename" }, { id: "export", label: "Export" },
+    { label: "Use as", items: [{ id: "first", label: "First frame", checked: true }, { id: "last", label: "Last frame", checked: false }] },
+    { label: "Tags", items: [{ id: "add", label: "Add tag…" }, { text: "Tags: rooftop, dusk" }] },
+    { id: "stop", label: "Stop", busy: true },
   ] },
   "tooltip.default": (c) => ({ anchor: c.iconButton.md({ icon: "✎", label: "Rename" }),
                                text: "Rename this scene", trigger: false }),

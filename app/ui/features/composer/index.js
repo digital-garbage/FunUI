@@ -15,7 +15,7 @@ export const story = (app, own) => {
   const p = app.project;
   let shown = null, words = null, timer = 0, typedFor = null, asked = 0, inFlight = Promise.resolve(), closed = false;
   const box = c.textarea.md({ label: "Global prompt", rows: 14, fill: true, disabled: true, onInput: (v) => { if (!words) return; clearTimeout(timer); typedFor = p.project && p.project.id; timer = setTimeout(() => { timer = 0; apply(v); }, 700); }, onCommit: (v) => { clearTimeout(timer); timer = 0; apply(v); } });
-  const area = box.node, warn = c.hint.default({ text: "Loading cut words…" });
+  const area = box.node, warn = c.hint.busy({ text: "Loading cut words…" });
   const retry = c.button.sm({ label: "Retry loading cut words", tone: "ghost", onClick: () => loadWords() });
   retry.node.hidden = true;
   const shortcut = c.button.sm({ label: "+ Add shortcut", tone: "ghost", disabled: true, title: "Insert a shortcut trigger: browse the library", onClick: async () => {

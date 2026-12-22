@@ -92,7 +92,7 @@ body { -webkit-font-smoothing: antialiased; letter-spacing: -.003em; }
 .cx-popover { border-radius: var(--r-5); padding: var(--sp-3); background: var(--elev-3); }
 .cx-menu-item { padding: var(--sp-4) var(--sp-6); border-radius: var(--r-3); font-size: var(--fs-4); }
 .cx-menu-item:hover:not(:disabled), .cx-menu-item.cx-on { background: var(--accent); color: var(--on-accent); }
-.cx-menu-item:hover:not(:disabled) .cx-menu-icon, .cx-menu-item:hover:not(:disabled) .cx-menu-hint { color: inherit; }
+.cx-menu-item:hover:not(:disabled) :is(.cx-menu-icon, .cx-menu-hint, .cx-menu-check, .cx-menu-more) { color: inherit; }
 .cx-menu-sep { margin: var(--sp-3) var(--sp-3); }
 .cx-menu-heading { padding: var(--sp-3) var(--sp-5) var(--sp-2); font-size: var(--fs-7); }
 

@@ -63,3 +63,6 @@
 }
 .cx-bubble-you .cx-bubble-body { background: var(--accent-soft); border-color: var(--accent); border-end-end-radius: var(--r-2); }
 .cx-bubble-model .cx-bubble-body { background: var(--elev-2); border-end-start-radius: var(--r-2); }
+
+.cx-hint-busy { display: flex; align-items: center; gap: var(--sp-3); }
+.cx-hint-busy .cx-spinner { flex: none; }

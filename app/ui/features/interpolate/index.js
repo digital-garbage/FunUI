@@ -57,7 +57,7 @@ export default {
       const media = p.pref("interpolateMode", "never") === "button" ? target() : null;
       if (!media) return put();
       const done = wentThrough(media, "interpolate"), working = busy.has(keyOf(media));
-      put(c.button.sm({ label: working ? "Interpolating…" : done ? "Interpolated" : "Interpolate", tone: "ghost", disabled: working || done,
+      put(c.button.sm({ label: working ? "Interpolating…" : done ? "Interpolated" : "Interpolate", tone: "ghost", busy: working, disabled: working || done,
         title: "Add in-between frames to this video with NVIDIA RTX. The original stays in the takes.", onClick: () => run(media, true) }).node);
     }
 

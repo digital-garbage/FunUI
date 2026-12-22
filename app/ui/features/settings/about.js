@@ -21,7 +21,7 @@ export const machine = (api) => (known || (known = api.system().catch((err) => {
 
 export const about = (api) => function mount() {
   const body = c.region.stack({ gap: "sm", label: "About" });
-  body.set([c.hint.default({ text: "Looking…" })]);
+  body.set([c.hint.busy({ text: "Looking…" })]);
   Promise.all([api.gitStatus().catch(() => ({})), machine(api)]).then(([git, sys]) => {
     const major = String(git.version || "").split(".")[0];
     const mem = (sys && sys.memory) || {}, cpu = (sys && sys.cpu) || {}, disk = (sys && sys.disk) || {}, torch = (sys && sys.torch) || {};
@@ -42,7 +42,7 @@ export const readiness = (api) => function mount() {
   const body = c.region.stack({ gap: "sm", label: "Ready to generate" });
   const MARK = { ok: "✓", warn: "!", fail: "✗" }, TONE = { ok: "good", warn: "warn", fail: "danger" }, ORDER = { fail: 0, warn: 1, ok: 2 };
   const run = async () => {
-    body.set([c.hint.default({ text: "Checking…" })]);
+    body.set([c.hint.busy({ text: "Checking…" })]);
     let rows;
     try { rows = (await api.readiness()).rows; } catch (err) { return body.set([c.banner.warn({ text: `Could not check: ${err.message}` }), check, timing]); }
     const bad = rows.filter((r) => r.level !== "ok").length;
@@ -52,7 +52,7 @@ export const readiness = (api) => function mount() {
   const check = c.button.sm({ label: "Check this machine", tone: "ghost", title: "Look for what a first generation on this machine could trip over", onClick: run });
   // Times the card on the three things a sampling step is made of, so two torch builds (or two cards) can be compared without a full run.
   const time = async () => {
-    body.set([c.hint.default({ text: "Timing the card (a few seconds)…" })]);
+    body.set([c.hint.busy({ text: "Timing the card (a few seconds)…" })]);
     let rows;
     try { rows = (await api.kernelSpeed()).rows; } catch (err) { return body.set([c.banner.warn({ text: `Could not time it: ${err.message}` }), check, timing]); }
     body.set([check, timing, ...rows.map((r) => c.settingsRow.default({ label: r.text, control: c.chip[TONE[r.level]]({ label: MARK[r.level] }) }))]);
