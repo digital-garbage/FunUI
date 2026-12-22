@@ -53,7 +53,7 @@ export default {
       },
     };
     let foot = () => {};
-    let win = null, body = null, timers = [], offSession = null, tagPoll = null, runPoll = null;
+    let win = null, body = null, timers = [], offSession = null, tagPoll = null, runPoll = null, takingTags = false;
 
     const button = c.button.sm({ icon: "graduation", label: "Training", tone: "neutral", title: "Make a LoRA from your media and rated results", onClick: () => (win ? win.close() : open()) });
     button.node.hidden = true;
@@ -114,10 +114,14 @@ export default {
         const was = ui.tagger.job && ui.tagger.job.state;
         const job = await api.trainAutotagState();
         ui.tagger.job = job;
-        if (was === "running" && job.state === "done") {
-          const n = applyTagging(session, job, ui.tagger.mode);
-          c.toast.info({ text: `Tagged ${n} item${n === 1 ? "" : "s"}.` });
-          await session.flush();
+        if (job.state === "done" && !job.taken && !takingTags) {          // also one that ended while this window was closed
+          takingTags = true;
+          try {
+            const n = await applyTagging(session, job);
+            c.toast.info({ text: `Tagged ${n} item${n === 1 ? "" : "s"}${job.set && job.set !== session.name ? ` of ${job.set}` : ""}.` });
+          } catch (err) { c.toast.warn({ text: `The tags could not be put into ${job.set}: ${err.message}` }); }
+          await api.trainAutotagTaken().catch(() => {});
+          takingTags = false;
         } else if (was === "running" && job.state === "error") c.toast.warn({ text: job.error });
         again = job.state === "running" || ui.tagger.list.some((t) => t.state === "downloading");
       } catch { again = Boolean((ui.tagger.job && ui.tagger.job.state === "running") || (ui.tagger.list || []).some((t) => t.state === "downloading")); }       // the page shows what it had, and asks again when something was under way
@@ -286,6 +290,13 @@ export default {
           ui.before = "";
           setRun({ shown: true, active: true, state: "training", runId: snap.run, loss: snap.loss, times: snap.times || [], stepSeconds: snap.step_seconds, lastStep: snap.last_step_seconds, smooth: smooth(snap.loss), step: snap.step, total: snap.total, elapsed: snap.elapsed, message: snap.message });
           ui.tab = "train";
+          draw();
+          watch();
+        } else if (snap.state === "queued") {          // its set is still being sent, or the backend has not begun: Stop works from here too
+          ui.before = "";
+          setRun({ shown: true, active: true, state: "queued", runId: snap.run, loss: [], times: [], smooth: [], step: 0, total: snap.total, elapsed: 0, message: snap.message || "", error: "", paused: null });
+          ui.tab = "train";
+          draw();
           watch();
         }
       } catch { /* nothing to resume */ }
@@ -305,14 +316,14 @@ export default {
           if (pick) await session.open(pick.name);
         }
         draw();
+        pollTaggers();                                // after the set is open: results that wait are put into the copy on screen
       });
       loadSources();
-      pollTaggers();
       resume();
       draw();
     }
     const offOpen = session.on(() => { try { if (session.name) localStorage.setItem("fp.training.set", session.name); } catch { /* private mode */ } });
 
-    return () => { clearTimeout(tagPoll); clearTimeout(runPoll); clearTimeout(syncPoll); timers.forEach(clearTimeout); if (offSession) offSession(); offOpen(); if (win) win.close(); };
+    return () => { ui.run.active = false; clearTimeout(tagPoll); clearTimeout(runPoll); clearTimeout(syncPoll); timers.forEach(clearTimeout); if (offSession) offSession(); offOpen(); if (win) win.close(); };
   },
 };

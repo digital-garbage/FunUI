@@ -34,6 +34,10 @@ What is new in each version, in plain words. Newest first.
 - An update clears the results on the backend that are already on this computer. Pictures and clips sent to it, and results that never arrived here, stay.
 - The media bin says that files are being sent only when the backend does not have them, and says when it is still asking.
 - Streaming works with AV1 as the video codec too: its chunks are joined on this computer like those of H.264 and H.265.
+- A streamed video is saved as H.264, like any other, when the backend's ffmpeg cannot write the chosen H.265 or AV1.
+- **Stop** ends a training also while its pictures and clips are still being sent, and a page opened in that time shows how far it is.
+- Automatic tagging puts its tags into the set it was started for and treats existing captions as chosen at the start, also when the window was closed or another set is open.
+- After an update FunUI says when a requirement of the new version could not be installed, here or on the backend.
 - A LoRA made for the full MiniMax H3 is placed on the right blocks of an H3-Tiny file that was made without some of them.
 - When a server's SSH key has changed, FunUI says so and lets you accept the new one instead of only refusing.
 - A video is saved as H.264 when the backend's ffmpeg cannot write the chosen H.265 or AV1. **Check this machine** in Settings ▸ Ready to generate? names it before a run.

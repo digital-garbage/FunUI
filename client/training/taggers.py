@@ -171,15 +171,16 @@ def run(tagger_id: str, img, **options) -> list[str]:
 
 # One tagging job at a time, polled by the editor. Results are handed over, never written into a set:
 # the editor owns the captions on screen, so a tagger cannot overwrite a caption being typed.
-job: dict = {"state": "idle", "done": 0, "total": 0, "error": "", "results": {}, "problems": []}
+job: dict = {"state": "idle", "done": 0, "total": 0, "error": "", "results": {}, "problems": [], "set": "", "mode": "add", "taken": False}
 
 
-def autotag(tagger_id: str, targets, options: dict, load) -> bool:
-    """Tag `targets` [(item id, path)] in a thread. `load(path)` gives a PIL image. False when one is running."""
+def autotag(tagger_id: str, targets, options: dict, load, set_name: str = "", mode: str = "add") -> bool:
+    """Tag `targets` [(item id, path)] in a thread. `load(path)` gives a PIL image. False when one is running. The job keeps the set and what
+    happens to captions that are there, as chosen now, for the editor that takes the results."""
     with _lock:
         if job["state"] == "running":
             return False
-        job.update(state="running", done=0, total=len(targets), error="", results={}, problems=[])
+        job.update(state="running", done=0, total=len(targets), error="", results={}, problems=[], set=set_name, mode=mode, taken=False)
 
     def work():
         try:

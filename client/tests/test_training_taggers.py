@@ -50,12 +50,13 @@ def test_tags_come_out_by_threshold_and_ratings_never_do():
 def test_a_job_hands_results_over_per_item():
     from PIL import Image
     tid = make_tagger()
-    assert taggers.autotag(tid, [("a", "a.png"), ("b", "missing.png")], {}, lambda p: Image.new("RGB", (8, 8))) is True
+    assert taggers.autotag(tid, [("a", "a.png"), ("b", "missing.png")], {}, lambda p: Image.new("RGB", (8, 8)), "cats", "replace") is True
     for _ in range(100):
         if taggers.job["state"] != "running":
             break
         time.sleep(0.05)
     assert taggers.job["state"] == "done" and taggers.job["results"]["a"] == ["red square"]
+    assert (taggers.job["set"], taggers.job["mode"], taggers.job["taken"]) == ("cats", "replace", False)
 
 
 def test_an_unknown_name_is_not_a_tagger_and_one_that_is_not_downloaded_says_so():

@@ -48,6 +48,13 @@ export function makeSession(api) {
     clearTimeout(timer);
     timer = setTimeout(push, SAVE_AFTER);
   };
+  /** Change the set of that name and save it now, whichever set is open. */
+  s.editSet = async (name, change) => {
+    if (name === s.name && s.doc) { s.edit(change); await s.flush(); return; }
+    const doc = await api.trainSet(name);
+    change(doc);
+    await api.trainSaveSet(name, doc);
+  };
   s.refresh = async () => {
     try { s.sets = (await api.trainSets()).sets || []; s.error = ""; } catch (err) { s.error = err.message; }
     emit();

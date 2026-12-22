@@ -103,3 +103,47 @@ def test_a_card_encoder_that_refuses_moves_the_rest_to_the_cpu_with_a_note(tmp_p
         assert "h264" in server._GPU_ENCODER_REFUSED or not notes
     finally:
         video.close()
+
+
+@pytest.mark.parametrize("codec,encoder", [("h265", "libx265"), ("av1", "libsvtav1")])
+def test_a_codec_this_ffmpeg_cannot_write_is_saved_as_h264_from_the_first_part_on(tmp_path, monkeypatch, codec, encoder):
+    from core import video_pipe
+    notes, real = [], live._run
+
+    def without(cmd, limit, **options):
+        if encoder in cmd:
+            return subprocess.CompletedProcess(cmd, 1, stderr=b"Unknown encoder")
+        return real(cmd, limit, **options)
+    monkeypatch.setattr(live, "_run", without)
+    video, parts = live.LiveVideo(24, "job-h264"), []
+    try:
+        video.encode_as({"codec": codec, "encoder": "cpu", "quality": "standard"}, notes.append)
+        for k in range(2):
+            video.add(torch.rand(12, 64, 64, 3), server.wav_bytes(torch.zeros(2, 24000), 48000))
+            parts.append(tmp_path / f"p{k}")
+            parts[-1].write_bytes(video.part())
+    finally:
+        video.close()
+    video_pipe.join_files(parts, tmp_path / "whole.mp4", tmp_path)
+    whole = probe((tmp_path / "whole.mp4").read_bytes(), tmp_path)
+    assert whole["video"]["codec_name"] == "h264" and int(whole["video"]["nb_read_frames"]) == 24 and whole["audio"]["codec_name"] == "aac"
+    assert len(notes) == 1 and "saved as H.264" in notes[0]
+
+
+def test_a_codec_that_fails_after_the_first_part_is_not_swapped_for_another(monkeypatch):
+    real, seen = live._run, []
+
+    def later(cmd, limit, **options):
+        seen.append(cmd)
+        return real(cmd, limit, **options) if len(seen) == 1 else subprocess.CompletedProcess(cmd, 1, stderr=b"no space left")
+    monkeypatch.setattr(live, "_run", later)
+    video = live.LiveVideo(24, "job-mix")
+    try:
+        video.encode_as({"codec": "h265", "encoder": "cpu", "quality": "standard"})
+        video.add(torch.rand(8, 64, 64, 3))
+        video.wait()
+        video.add(torch.rand(8, 64, 64, 3))
+        with pytest.raises(ValueError, match="no space left"):
+            video.wait()
+    finally:
+        video.close()

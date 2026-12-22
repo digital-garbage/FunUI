@@ -34,7 +34,9 @@ class LiveVideo:
         from . import server
         self.fps, self.job = int(fps), job
         self.video_args = self._joinable(video_args or server.video_codec_args("h264", False, "high"))          # no reordered frames: every segment starts at time 0, so joined ones keep picture and sound together
-        self.fallback, self.say, self.codec = None, None, "h264"
+        self.others = []                  # what to try when the encoder refuses: (arguments, codec, is it the graphics card's, what to say)
+        self.say, self.codec, self.gpu, self.written = None, "h264", False, False
+        self.fmt = self._container(self.video_args)            # one container for every segment, whichever encoder writes it
         self.dir = tempfile.TemporaryDirectory(prefix="funui-live-")
         self.segments = []
         self.frames = 0
@@ -45,16 +47,19 @@ class LiveVideo:
     def encode_as(self, encode: dict, note=None) -> None:
         """The encoder, codec and quality the save settings ask for, for the segments still to come. A segment is encoded once, in
         that codec, with no reordered frames, so the segments join as they are (never encoded again). The graphics card's encoder
-        is tried first when asked for; if it refuses the first segment, every segment goes to the CPU encoder of the same codec."""
+        is tried first when asked for; if it refuses the first segment, every segment goes to the CPU encoder of the same codec, and where
+        this ffmpeg cannot write the codec at all, to H.264."""
         from . import server
         codec, quality = encode.get("codec", "h264"), encode.get("quality", "high")
         self.say = note
-        cpu = self._joinable(server.video_codec_args(codec, False, quality))
-        self.fallback = None
+        ways = [(codec, False, "the graphics card's encoder refused to start, so this streamed video is encoded on the CPU")]
         if encode.get("encoder", "cpu") != "cpu" and codec not in server._GPU_ENCODER_REFUSED:
-            self.video_args, self.fallback, self.codec = self._joinable(server.video_codec_args(codec, True, quality)), cpu, codec
-        else:
-            self.video_args = cpu
+            ways.insert(0, (codec, True, ""))
+        if codec != "h264":
+            ways.append(("h264", False, f"the ffmpeg of this backend could not write {server.NAMES[codec]}, so this streamed video is saved as H.264"))
+        (self.video_args, self.codec, self.gpu, _said), *self.others = [
+            (self._joinable(server.video_codec_args(name, gpu, quality)), name, gpu, said) for name, gpu, said in ways]
+        self.fmt = self._container(self.video_args)
 
     @staticmethod
     def _container(video_args: list) -> str:
@@ -85,13 +90,13 @@ class LiveVideo:
         n, h, w, _ = pictures.shape
         if n == 0:
             return
-        target = Path(self.dir.name) / f"seg{len(self.segments):05d}.{'mp4' if self._container(self.video_args) == 'mp4' else 'mov'}"
+        target = Path(self.dir.name) / f"seg{len(self.segments):05d}.{self.fmt}"
         sound = target.with_suffix(".wav")
         if wav:
             sound.write_bytes(wav)
 
         def build(video_args):
-            fmt = self._container(video_args)
+            fmt = target.suffix[1:]
             if wav:
                 return [server.ffmpeg_path(), "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
                         "-r", str(self.fps), "-i", "-", "-i", str(sound), "-map", "0:v", "-map", "1:a", *video_args,
@@ -107,12 +112,14 @@ class LiveVideo:
                 args = self.video_args                          # read now: a refusal by the card, seen by an earlier segment, has moved it to the CPU
                 done = _run(build(args), server.encode_limit(n, w, h), input=data, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, preexec_fn=_gently)
                 if done.returncode == 0 and target.is_file():
+                    self.written = True
                     return
-                if self.fallback is not None and args is self.video_args:        # the card's encoder refused: this and every later segment go to the CPU
-                    server._GPU_ENCODER_REFUSED.add(self.codec)
-                    self.video_args, self.fallback = self.fallback, None
+                if self.others and args is self.video_args and (self.others[0][1] == self.codec or not self.written):        # refused: this and every later segment go the next way; parts of two codecs do not join
+                    if self.gpu:
+                        server._GPU_ENCODER_REFUSED.add(self.codec)
+                    self.video_args, self.codec, self.gpu, said = self.others.pop(0)
                     if self.say:
-                        self.say("the graphics card's encoder refused to start, so this streamed video is encoded on the CPU")
+                        self.say(said)
                     continue
                 if args is not self.video_args:                 # another segment already moved it: try again with the new arguments
                     continue
@@ -134,10 +141,9 @@ class LiveVideo:
         root = Path(self.dir.name)
         listing = root / f"part{self.sent}.txt"
         listing.write_text("".join(f"file '{p.name}'\n" for p in fresh))
-        fmt = "mp4" if any(p.suffix == ".mp4" for p in fresh) else "mov"
-        out = root / f"part{self.sent}.{fmt}"
+        out = root / f"part{self.sent}.{self.fmt}"
         cmd = [server.ffmpeg_path(), "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy",
-               "-strict", "-2", "-f", fmt, str(out)]
+               "-strict", "-2", "-f", self.fmt, str(out)]
         done = _run(cmd, 600, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=root, preexec_fn=_gently)
         if done.returncode != 0 or not out.is_file():
             raise ValueError("ffmpeg could not join a part of the growing video: " + done.stderr.decode(errors="replace")[-400:])

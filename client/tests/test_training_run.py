@@ -110,6 +110,60 @@ def test_start_sends_the_media_once_then_the_page_follows_the_backends_record():
     assert body["settings"] == {"steps": 9}
 
 
+def test_a_stop_while_the_set_is_sent_means_no_run_and_a_later_one_goes_to_the_backend():
+    import threading
+    make_set()
+    gate, asked = threading.Event(), []
+
+    class Slow(Conn):
+        def upload(self, path, sha=None, should_stop=lambda: False, **_):
+            self.sent.append(path.name)
+            for _ in range(500):
+                if gate.is_set() or should_stop():
+                    return sha
+                gate.wait(0.01)
+
+        def _request(self, method, path, body=None, headers=None, timeout=30):
+            if method == "POST":
+                asked.append(path.rsplit("/", 1)[-1])
+                return 200, {}, b'{"stopped": true}'
+            return super()._request(method, path, body, headers, timeout)
+    conn = Slow()
+    backend = types.SimpleNamespace(session=types.SimpleNamespace(conn=conn))
+    table = web.RouteTableDef()
+    T.register(table, "", backend, lambda b: caps())
+    request, _ = T.plan_request("cats", PIPELINE, {"steps": 9}, caps())
+
+    async def go():
+        app = web.Application()
+        app.add_routes(table)
+        at = "/api/m/training_lora"
+        async with TestClient(TestServer(app)) as c:
+            await c.post(at + "/start", json={"request": request})
+            assert "Sending" in (await (await c.get(at + "/run")).json())["message"]
+            assert await (await c.post(at + "/run/stop", json={})).json() == {"stopped": True}
+            await asyncio.sleep(0.2)
+            assert len(conn.sent) == 1 and not asked                 # the rest stayed here, and the backend was never asked to start
+            gate.set()
+            assert (await c.post(at + "/start", json={"request": request})).status == 200       # nothing is in the way of the next one
+            for _ in range(100):
+                if asked:
+                    break
+                await asyncio.sleep(0.02)
+            await c.post(at + "/run/stop", json={})
+    asyncio.run(go())
+    assert asked == ["start", "stop"]
+
+
+def test_a_failed_sending_is_told_for_a_while_and_then_the_backends_record_counts_again(monkeypatch):
+    s = T.Sending()
+    s.update(s.begin(1), error="no room")
+    assert s.snapshot(9)["state"] == "error" == s.snapshot(9)["state"]
+    now = T.time.time()
+    monkeypatch.setattr(T, "time", types.SimpleNamespace(time=lambda: now + T.ERROR_STAYS + 1))
+    assert s.snapshot(9) is None
+
+
 def test_a_refusal_from_the_backend_is_shown_as_the_runs_error():
     make_set()
 

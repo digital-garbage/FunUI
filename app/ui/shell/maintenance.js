@@ -96,6 +96,8 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
       const bad = res && res.requirements && res.requirements.ran && !res.requirements.ok;
       if (bad) { await c.modal.dialogue({ title: "Dependencies failed", message: `${res.requirements.detail || ""}\n\nFunUI was updated, but installing its dependencies failed: it may not load until they are installed by hand. The backend will restart now.`, confirmLabel: "Restart" }).result; }
       if (res && res.backend && res.backend.error) await c.modal.dialogue({ title: "Backend not updated", message: res.backend.say || String(res.backend.error), confirmLabel: "OK" }).result;      // the page reloads next: say it before it does
+      const needs = res && ((res.backend || {}).needs || res.needs);
+      if (needs) await c.modal.dialogue({ title: "The backend's dependencies failed", message: `${needs}\n\nThe backend was updated, but some features may not load until its dependencies are installed there by hand.`, confirmLabel: "OK" }).result;
       const line = said ? said(res) : message;
       card.setText(/Restarting the backend/.test(line) ? line : `${line}\nRestarting the backend…`);
     } catch (err) {
@@ -144,7 +146,8 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
       // Requirements first and on their own, so a failed pull (no network, a refused merge) does not skip them.
       const action = async () => {
         let requirements; try { requirements = await api.requirements(); } catch (err) { requirements = { ran: false, ok: false, detail: err.message }; }
-        return { ...(await api.git("update", { branch })), requirements };
+        const res = await api.git("update", { branch }), after = res.requirements;      // the new code's own needs, checked after the pull: they count when there is something to say
+        return { ...res, requirements: after && (after.ran || after.ok === false || (after.older || []).length) ? after : requirements };
       };
       return run(`Pulling origin/${branch}…`, action, (r) => `${r.updated ? `Updated ${r.before} → ${r.after}.` : "Already up to date, restarting anyway."}${deps(r)}${far(r)}`);
     },

@@ -143,7 +143,7 @@ function autoTag({ app, session, ui }) {
     const lost = t.mode === "replace" ? items.filter((i) => ids.includes(i.id) && i.caption.trim()).length : 0;
     if (lost && !(await c.modal.dialogue({ title: "Replace the captions?", message: `${lost} item${lost > 1 ? "s have a caption" : " has a caption"} already. Tagging throws ${lost > 1 ? "them" : "it"} away and writes new tags.`, tone: "danger", confirmLabel: "Replace" }).result)) return;
     try {
-      await app.api.trainAutotag({ set: session.name, tagger: t.id || (row && row.id), ids, general: t.general, characters: t.characters, limit: t.limit });
+      await app.api.trainAutotag({ set: session.name, tagger: t.id || (row && row.id), ids, general: t.general, characters: t.characters, limit: t.limit, mode: t.mode });
       ui.pollTaggers(true);
     } catch (err) { c.toast.warn({ text: err.message }); }
   } });
@@ -156,14 +156,14 @@ function autoTag({ app, session, ui }) {
   ].filter(Boolean) });
 }
 
-/** Merge a finished tagging job into the open set. */
-export function applyTagging(session, job, mode) {
+/** Merge a finished tagging job into the set it was started for, as it was asked for then. */
+export async function applyTagging(session, job) {
   let n = 0;
-  session.edit((d) => {
+  await session.editSet(job.set || session.name, (d) => {
     for (const item of d.items) {
       const found = (job.results || {})[item.id];
       if (!found) continue;
-      const text = mode === "replace" ? joinTags(found) : addTags(item.caption, found);
+      const text = job.mode === "replace" ? joinTags(found) : addTags(item.caption, found);
       if (text !== item.caption) { item.caption = text; n += 1; }
     }
   });

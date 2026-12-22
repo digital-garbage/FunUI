@@ -557,3 +557,43 @@ test("Steps: no tabs; with no media the way on to training is closed, and Result
   assert.ok(text().includes("1 / 4"), "an empty set sends you to add media first");
   off();
 });
+
+test("Tags go into the set they were asked for, in the way chosen then, also when the window was closed or another set is open", async () => {
+  const f = fake(), taken = [];
+  let job = { state: "running", done: 0, total: 1, results: {}, set: "cats", mode: "add", taken: false };
+  f.api.trainAutotagState = async () => ({ ...job });
+  f.api.trainAutotagTaken = async () => { taken.push(1); job.taken = true; return { ok: true }; };
+  const { button, off } = await open(f);
+  button.click();
+  await wait(60);
+  click("Next: tags").click();
+  await wait(40);
+  click("Replace", document.querySelector('[aria-label="With existing tags"]') || document).click();       // changed while it runs: the job keeps what it was started with
+  button.click();                                       // the window is closed, the job ends
+  job = { ...job, state: "done", done: 1, results: { aaaaaaaaaaaa: ["dog"] } };
+  await wait(40);
+  button.click();
+  await wait(80);
+  const saves = f.calls.filter((x) => x[0] === "save");
+  assert.deepEqual(saves.map((x) => [x[1], x[2].items[0].caption]), [["cats", "cat, grey, dog"]]);
+  assert.equal(taken.length, 1, "and once only");
+  // another set is open: the results still go to their own
+  job = { ...job, set: "dogs", mode: "replace", taken: false };
+  button.click(); await wait(40); button.click(); await wait(80);
+  off();
+  const last = f.calls.filter((x) => x[0] === "save").pop();
+  assert.deepEqual([last[1], last[2].items[0].caption], ["dogs", "dog"]);
+});
+
+test("A page opened while the set is being sent shows it, and Stop works from there", async () => {
+  const f = fake();
+  f.api.trainRun = async () => ({ run: "send1", state: "queued", message: "Sending 1 of 2 to the backend", loss: [], loss_from: 0, step: 0, total: 50 });
+  const { button, off } = await open(f);
+  button.click();
+  await wait(80);
+  assert.ok(text().includes("Sending 1 of 2"));
+  [...document.querySelectorAll("button")].find((b) => /^Stop/.test(b.textContent.trim())).click();
+  await wait(40);
+  assert.ok(f.calls.some((x) => x[0] === "stop"));
+  off();
+});

@@ -194,7 +194,7 @@ export function chat(app, own) {
         } else r = await app.api.enhancerChat(body);
         if (r && r.compacted) c.toast.warn({ text: "The conversation was getting long: the earlier turns were summarised." });
         if (r && ((r.remember || []).length || (r.forget || []).length) && (p.project && p.project.id) === sentIn) p.setPref("enhance_notes", applyNotes(p.pref("enhance_notes", ""), r.remember, r.forget));
-      } catch (e) { draft = message; c.toast.warn({ text: `No reply: ${(e && e.message) || e}` }); }
+      } catch (e) { draft = [message, draft].filter((x) => x.trim()).join("\n\n"); c.toast.warn({ text: `No reply: ${(e && e.message) || e}` }); }
       refocus = app.dom.typingIn(page.node, "TEXTAREA"); replying = false; stick = true; look(true);        // forced: a person typing the next message must still see this answer arrive
     };
     page.set([c.label.section({ text: "Chat" }), c.hint.default({ text: "Send gets an answer now. Comment is kept and goes with the next prompt as part of one message. With \"Send everything into chat\" on (Enhance tab), every request and answer shows here. Reset starts over." }),

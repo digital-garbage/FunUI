@@ -17,6 +17,15 @@ log = logging.getLogger(__name__)
 UPDATE_SECONDS = 900      # a backend that moves its own code runs git and pip before it answers: that takes longer than an ordinary call
 
 
+def _needs(got: dict) -> str:
+    """What went wrong with the backend's own requirements in an update, as a sentence with a space in front, or ""."""
+    q = got.get("requirements")
+    if not isinstance(q, dict) or q.get("ok") is not False:
+        return ""
+    first = next((line.strip() for line in str(q.get("detail") or "").splitlines() if line.strip()), "no reason was given")
+    return f" Installing its requirements FAILED: {first}"
+
+
 def follow(backend, local_branch: str, local_commit: str, moved: bool, force: bool = True) -> dict:
     """The backend's part, as {"connected", "how", "say", ...}. Never raises: the code here already moved."""
     session = backend.session
@@ -67,8 +76,8 @@ def follow(backend, local_branch: str, local_commit: str, moved: bool, force: bo
         return {"connected": True, "how": "elsewhere", "error": str(exc),
                 "say": f"The backend was not updated: {exc}"}
     if got.get("restarting"):
-        return {"connected": True, "how": "elsewhere", "restarting": True, **got,
-                "say": f"The backend moved to {local_branch} {local_commit[:8]} and restarts."}
+        return {"connected": True, "how": "elsewhere", "restarting": True, **got, "needs": _needs(got).strip(),
+                "say": f"The backend moved to {local_branch} {local_commit[:8]} and restarts.{_needs(got)}"}
     return {"connected": True, "how": "elsewhere", **got, "say": "The backend already had this code."}
 
 
@@ -132,6 +141,7 @@ def switch(conn, local_branch: str, local_commit: str, wait: float = 240.0, poll
         stash_note = f" {got['stashed']}"
     else:
         stash_note = ""
+    stash_note += _needs(got)
     if not got.get("restarting"):
         return {"say": f"The backend is on {local_branch} now.{stash_note}", "restarting": False, "blocked": False}
     deadline = time.monotonic() + wait
@@ -142,12 +152,12 @@ def switch(conn, local_branch: str, local_commit: str, wait: float = 240.0, poll
             if now.get("branch") == local_branch and now.get("commit") == now.get("running") == local_commit:
                 say = (f"The backend restarted on {local_branch} {local_commit[:8]}." if same_checkout else
                        f"The backend moved from {code.get('branch') or 'its code'} to {local_branch} and restarted.") + stash_note
-                return {"say": say, "restarting": True, "blocked": False, "confirmed": True}
+                return {"say": say, "restarting": True, "blocked": False, "confirmed": True, "needs": _needs(got).strip()}
         except ServerError:
             pass                                                 # restarting: not answering yet
         time.sleep(poll)
-    return {"say": f"The backend has not confirmed that it restarted on {local_branch}. Give it a minute, or restart it from Settings.",
-            "restarting": True, "blocked": False, "confirmed": False}
+    return {"say": f"The backend has not confirmed that it restarted on {local_branch}. Give it a minute, or restart it from Settings.{_needs(got)}",
+            "restarting": True, "blocked": False, "confirmed": False, "needs": _needs(got).strip()}
 
 
 def register(table, base: str, backend, runs) -> None:

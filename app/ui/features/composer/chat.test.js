@@ -234,3 +234,27 @@ test("an answer that ends while the next message is being typed still lands in t
     assert.equal(document.activeElement, last());                                       // and the caret is back in the message being typed
   } finally { down(); }
 });
+
+test("a message that failed comes back above the one being written meanwhile", async () => {
+  setupDom();
+  const off = [];
+  try {
+    let fail;
+    const gate = new Promise((_, no) => { fail = no; });
+    const app = { project: { project: { id: "p", scenes: [] }, pref: (k, d) => d, setPref: () => {} }, lastRun: { n: 0 }, selection: {}, dom: createDom(),
+      pipeline: { slots: () => [{ node: "FunUIEnhancePrompt", inputs: { to_chat: true, engine_model: "a/b" } }], subscribe: () => () => {} },
+      api: { enhancerRuns: async () => ({ runs: [] }), enhancerLive: async () => ({}), enhancerChatStream: async () => gate }, on: () => () => {} };
+    const page = chat(app, (f) => off.push(f));
+    document.body.append(page.node);
+    await new Promise((r) => setTimeout(r, 0));
+    const box = () => page.node.querySelector("textarea[aria-label=Message]");
+    const type = (v) => { box().value = v; box().dispatchEvent(new window.Event("input")); };
+    type("first message");
+    [...page.node.querySelectorAll("button")].find((b) => b.textContent.includes("Send")).click();
+    await new Promise((r) => setTimeout(r, 30));
+    type("second, still being written");
+    fail(new Error("connection lost"));
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(box().value, "first message\n\nsecond, still being written");
+  } finally { off.forEach((f) => f()); teardownDom(); }
+});

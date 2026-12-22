@@ -224,12 +224,18 @@ def register(table, base: str, result_file=None) -> None:
             if path is not None:
                 targets.append((item["id"], path))
         options = {k: body[k] for k in ("general", "character", "characters", "blocked", "limit") if k in body}
-        started = taggers.autotag(tagger, targets, options, lambda p: frames.picture(p))
+        started = taggers.autotag(tagger, targets, options, lambda p: frames.picture(p), name, "replace" if body.get("mode") == "replace" else "add")
         return web.json_response({"started": started, "total": len(targets)})
 
     @table.get(base + "/autotag")
     async def _autotag_state(_req):
         return web.json_response(dict(taggers.job))
+
+    @table.post(base + "/autotag/taken")
+    async def _autotag_taken(_req):
+        """The editor has put the results into the set: a page opened later does not do it again."""
+        taggers.job["taken"] = True
+        return web.json_response({"ok": True})
 
     @table.post(base + "/autotag/cancel")
     async def _autotag_cancel(_req):

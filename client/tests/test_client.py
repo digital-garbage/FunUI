@@ -422,6 +422,26 @@ def test_a_broken_list_of_results_is_an_empty_one_and_it_stays_short(tmp_path, m
     assert got.all() == ["2", "3"] == delivered.Delivered(tmp_path / "d.json").all()
 
 
+def test_a_failed_install_on_the_backend_is_said_after_an_update():
+    from client import code_sync
+    state = {"code": {"branch": "stable", "commit": "a", "running": "a", "repo": "/elsewhere"}}
+
+    class Conn:
+        def health(self):
+            return {"code": dict(state["code"])}
+
+        def _json(self, method, path, body=None, ok=(), timeout=None):
+            state["code"].update(branch="stable", commit="b", running="b")
+            return {"restarting": True, "requirements": {"ran": True, "ok": False, "detail": "\nCould not install: newpkg>=2\nmore"}}
+    got = code_sync.switch(Conn(), "stable", "b", wait=5, poll=0.01)
+    assert "Could not install: newpkg>=2" in got["say"] and "Could not install" in got["needs"]
+    state["code"].update(commit="a", running="a")
+    backend = type("B", (), {"session": type("S", (), {"conn": Conn(), "mode": "ssh"})(), "done_with": lambda self: []})()
+    got = code_sync.follow(backend, "stable", "b", moved=True)
+    assert "Could not install: newpkg>=2" in got["say"] and got["needs"]
+    assert code_sync._needs({"requirements": {"ran": False, "ok": True}}) == "" == code_sync._needs({})
+
+
 def test_backend_switch_restarts_an_old_process_when_checkout_already_matches():
     from client import code_sync
 

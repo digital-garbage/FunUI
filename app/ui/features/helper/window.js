@@ -445,8 +445,8 @@ export function openHelper(app, origin) {
     else if (!err && r && !r.ok) err = new Error(r.status || "the helper could not answer");
     else if (!err && r && r.reply) turn.reply = r.reply;
     if (err) { if (turn.stopped) { turn.reply = ""; turn.status = "Stopped."; } else turn.reply = `No reply: ${(err && err.message) || err}`; }
-    turn.open = false; turn.t1 = Date.now(); remember(p.project.id, turns()); active -= 1; busy = active > 0; if (!busy) { clearInterval(tick); tick = 0; } paint(true);
-    [...(watchers.get(p.project.id) || [])].forEach((f) => f(turn));
+    turn.open = false; turn.t1 = Date.now(); remember(turn.pid, log.get(turn.pid) || []); active -= 1; busy = active > 0; if (!busy) { clearInterval(tick); tick = 0; } paint(true);
+    [...(watchers.get(turn.pid) || [])].forEach((f) => f(turn));          // its own project's: another one may be open by now
   };
   // after a refresh the helper may still be working on the server: follow it, so its writing and its questions show again
   async function attach() {

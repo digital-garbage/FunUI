@@ -157,3 +157,15 @@ test("Update names a package that is installed but older than FunUI needs, inste
   assert.match(document.body.textContent, /Older than FunUI needs: comfy-kitchen 0\.2\.20 \(needs >=0\.2\.32\)/);
   assert.doesNotMatch(document.body.textContent, /all present/);
 });
+
+test("Update tells what became of the requirements of the new code, not of the old one", async () => {
+  const { createMaintenance } = await import("./maintenance.js");
+  const api = { gitFull: async () => ({ ok: true, branch: "stable", branches: ["stable"] }), health: async () => ({}),
+    git: async () => ({ ok: true, restarting: false, updated: true, before: "aaaa", after: "bbbb", requirements: { ran: true, ok: false, detail: "Could not install: newpkg>=2" } }),
+    requirements: async () => ({ ran: false, ok: true, older: [] }) };
+  createMaintenance({ api, flush: async () => {} }).update();
+  await tick(100);
+  [...document.querySelectorAll("button")].filter((b) => /Go ahead/.test(b.textContent)).pop().click();
+  await tick(100);
+  assert.match(document.body.textContent, /Could not install: newpkg>=2/);
+});
