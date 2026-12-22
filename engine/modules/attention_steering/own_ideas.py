@@ -1,7 +1,8 @@
 """Phrases from the user's own prompts, as ideas for this prompt and later ones.
 
-A prompt is cut into short pieces: things ("a paper boat"), actions ("opens the window") and camera moves. What a subject looks like, names and
-spoken lines stay out, because they belong to one video only. The words are kept in a text file in the Taste key's folder; an exported key holds
+A prompt is cut into short pieces: things ("a paper boat"), actions ("opens the window") camera moves and looks ("has round
+glasses", "looks shy"). Sounds come
+from the soundscape. A clause that fits none of these is kept as it is. Names and spoken lines stay out. The words are kept in a text file in the Taste key's folder; an exported key holds
 ratings only.
 """
 import json
@@ -12,7 +13,7 @@ from . import phrases
 
 log = logging.getLogger(__name__)
 
-LIMIT = 400                      # pieces kept, the latest prompts first
+LIMIT = 1000                     # pieces kept, the latest prompts first
 LONGEST = 8                      # words in one piece
 SAID = 48                        # pieces of a clip's own prompt noted beside its rating
 
@@ -20,20 +21,33 @@ QUOTED = re.compile(r"\"[^\"]*\"|“[^”]*”|«[^»]*»|„[^“”]*[“”]"
 SUBJECT = re.compile(r"<\s*[A-Za-z]+\s*\d*\s*>")
 SECTION = re.compile(r"(?:^|(?<=[\s.!?;]))(\[\s*shot[^\]]*\]|(?:shot|scene)\s*\d+|subjects?(?:\s+definitions?)?|characters?|summary|prompt|soundscape|sounds?|audio|music|dialogue|speech|style|camera|setting|location)"
                      r"\s*(?::|(?<=\]))", re.I)
-LOOKS_OR_SOUND = re.compile(r"subject|character|sound|audio|music|dialogue|speech", re.I)
+LOOKS = re.compile(r"subject|character", re.I)
+SOUND = re.compile(r"sound|audio|music", re.I)
+SPEECH = re.compile(r"dialogue|speech", re.I)
 SENTENCE = re.compile(r"[.!?\n]+")
 CLAUSE = re.compile(r"[,;:()|]|\s[-–—]+\s|\b(?:while|as|and|then|but|before|after|until|when|that|who|which|where|so|because|or)\b", re.I)
-CAMERA = re.compile(r"\b(?:camera|close-?up|shot|zoom\w*|focus|angle|lens|slow motion|time-?lapse|point of view|bird'?s-eye|depth of field|push(?:es)?[- ]in|pull(?:s)?[- ]back|dolly|handheld|tracking)\b", re.I)
+CAMERA = re.compile(r"\b(?:camera|close-?ups?|shots?|zoom\w*|focus|angle|lens|slow motion|time-?lapse|point of view|bird'?s-eye|depth of field|push(?:es)?[- ]in|pull(?:s)?[- ]back|dolly|handheld|tracking)\b", re.I)
+SLOW = re.compile(r"\bin (?:extreme )?slow motion\b", re.I)
 TO_CAMERA = re.compile(r"\b(?:to|into|at|towards?|from) the camera\b", re.I)
-LINK = "in on at of to from with without into onto over under above below behind beside near next between through across along around against inside outside toward towards by for off up down out about during past upon".split()
+LINK = "in on at of to from with without into onto over under above below behind beside near next between through across along around against inside outside toward towards by for off up down out about during past upon one some another".split()
 LEADING = re.compile(r"^(?:(?:the|a|an|this|that|another|both|his|her|their)\s+(?:\w+\s+){0,2}?(?:man|woman|person|boy|girl|dog|cat|child|people|friends|subject|character)s?|he|she|they|it|we|i|you|both|everyone|someone)\b\s*", re.I)
 ACTOR = re.compile(r"^(?:an?)\s+((?:(?!(?:of|" + "|".join(LINK) + r")\b)[a-z'-]+\s+){1,3}?)(?=[a-z]+[^su\W]s\b)", re.I)          # "a wizard | opens a book"
 PERSON = re.compile(r"(?:man|woman|person|girl|boy|guy|lady|crowd|couple|group|friend|king|queen|chef|knight|soldier|er|or|ist|ian|naut)$", re.I)
 STATE = re.compile(r"^(?:is|are|was|were|has|have|had|be|been|being|can|will|would|does|do|not|there|seems?|appears?|looks? like|wears?|wearing)\b", re.I)
-VERB = re.compile(r"^(?:slowly |quickly |suddenly |gently |carefully |quietly |softly |calmly )?[a-z]+s\b")
-A_THING = re.compile(r"\b(?:a|an)\s+(?=((?:[a-z][a-z'-]*\s+){0,3}[a-z][a-z'-]*))")
+VERB = re.compile(r"^(?:(?:\w+ly|then|now|just|still|even|also) ){0,2}(?:(?:is|are|starts|begins|stops|keeps|continues|goes|comes)|[a-z]+s\b(?!\s+[a-z]+ing\b))\b")
 LOOSE = {"in", "out", "up", "down", "off", "around", "away"}            # may end an act or a camera move: "looks up", "moves in"
-NOUN = re.compile(r"(?:build|rail|ceil|paint|\br|\bk|str|even|morn|wedd|cloth|lightn|draw|\bw|spr|swimm|land|cross)ing$")
+NOUN = re.compile(r"(?:light|pac|sett|feel|mean|build|rail|ceil|paint|\br|\bk|str|even|morn|wedd|cloth|lightn|draw|\bw|spr|swimm|land|cross)ing$")
+WORN = re.compile(r"\b(?:dress|shirt|t-shirt|coat|jacket|hat|cap|scarf|gloves?|boots?|shoes?|sneakers|sandals|jeans|trousers|pants|shorts|skirt|suit|blouse|blazer|sweater|hoodie|uniform|apron|robe|gown|clothes|outfit|masks?|glasses|sunglasses|necklace|earrings?|bracelet|wristwatch|belt|tie|helmet|armor|crown|cloak"
+                  r"|beard|mustache|hair|braids?|ponytail|bun|tattoos?|freckles|scars?|eyes|lips|lipstick|makeup|nails|skin|stockings|socks|heels|bikini|swimsuit|lingerie|underwear|bra|panties|corset|choker)$")
+PARTS = re.compile(r"([,;:()]|\b(?:and|but|with|in|has|have|wears?|wearing|dressed|carr(?:ies|ying)|holds?|holding|who|that|which|of|around|on|over|under|at)\b)", re.I)
+FILLER = re.compile(r"very|quite|rather|always|slightly|his|her|their|its|the|two|both|also", re.I)
+TRAIT = re.compile(r"\w+(?:ful|ous|ive|less|ent|ant|ish|uine)|tall|short|slim|slender|thin|muscular|athletic|strong|curvy|chubby|fat|pale|tanned|tan|dark-skinned|beautiful|handsome|pretty|cute|elegant|sexy|seductive|shy|calm|quiet|loud|proud|happy|sad|angry|tired|sleepy|bored|nervous|lonely|friendly|kind|gentle|cold|warm|wild|brave|clumsy|lazy|dirty|messy|wet|sweaty|bald|bearded|rich|poor|stern|strict|cheerful|playful|bold|smug|grumpy|moody|scared|worried|relaxed|exhausted|excited|determined|focused|cocky|flirty|cool|busy|weary|heroic|romantic|energetic|charismatic|melancholic", re.I)
+AGE = re.compile(r"young\w*|old\w*|elderly|little|small|tiny|petite|childish|childlike|youthful|innocent|aged|other|same|single|first|second|male|female", re.I)
+OWNERS = ("a", "an", "the", "his", "her", "their", "its", "him", "them", "it", "someone", "someone's", "each", "he", "she", "they")
+SPOTS = set("left right other same end top bottom middle front back first last two three both camera subject viewer frame center distance rest whole morning evening night afternoon day place light memory room world air sky sun".split())
+DOING = re.compile(r"(?:(?P<before>[^\W\d_]+)\s+)?\b(?P<act>(?!(?:during|evening|morning|something|nothing|anything|everything|being|having|wearing|holding on)\b)[a-z]{2,}ing)\b(?=\s*$|\s+(?P<next>[a-z']+))", re.I)
+HELD = re.compile(r"^(?:in|with|on|of|at|from)\s+(?:\w+\s+){1,4}?(?=(?:\w+ly\s+)?[a-z]+[^su\W]s\b)", re.I)       # "the woman | in the red dress | opens"
+SPLIT_TRAITS = re.compile(r"\b(an?|the|his|her|their|with|in)\s+((?:slow|soft|warm|cold|cool|dark|bright|deep|long|low|wide|big|small|old|new|hot|loud|wild|thin|thick|tight|loose|rough|smooth|heavy|round|sharp|white|black|red|blue|green|[a-z-]+(?:y|ful|ous|ive|less|ent|ant|ish|ed|ing|al|ic)))\b,\s+(?!(?:an?|the|his|her|their|and|then|while|he|she|they|it|with|in|on)\b|[a-z]+(?:[^su\W]s|ing|ly)\b)(?=[a-z-]+\s+[a-z])", re.I)
 EMPTY = {"says", "speaks", "cuts", "shows", "becomes", "his", "its", "this", "always", "perhaps", "sometimes"}
 VAGUE = set("moment while second minute bit lot few way time side part kind sort piece number look sense feeling view image video clip scene mood tone atmosphere style blur sad".split())
 YOUNG = re.compile(r"\b(?:child(?:ren|hood)?|kids?|boys?|girls?|bab(?:y|ies)|toddlers?|infants?|teen\w*|minors?|school(?:boy|girl)s?|(?:grand)?(?:son|daughter)s?|(?:[1-9]|1[0-7])[- ]years?[- ]old|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen)[- ]years?[- ]old|(?:about|of) (?:\w+ )?(?:five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen) years)\b", re.I)
@@ -45,12 +59,13 @@ def about_children(text):
 
 
 def _names(text):
-    """Words written with a capital inside a sentence, and the first word of each described subject."""
-    found = set(re.findall(r"(?<=[a-z,] )([A-Z][a-z]+)\b", text))
+    """-> (words written with a capital inside a sentence, the first word of each described subject)."""
+    found, known = set(re.findall(r"(?<=[a-z,] )([A-Z][a-z]+)\b", text)), set()
     for label, part in _sections(text):
-        if LOOKS_OR_SOUND.search(label):
-            found |= {m for m in re.findall(r"(?:^|[.;\n]\s*)([A-Z][a-z]+)(?=\s*[,:(]|\s+is\b)", part.strip())}
-    return found - {"I", "Shot", "Subject"}
+        if LOOKS.search(label):
+            known |= set(re.findall(r"(?:^|[.;\n]\s*|\band\s+)([A-Z][a-z]+)(?=\s*[,:(]|\s+is\b)", part.strip()))
+    known |= set(re.findall(r"\bSubject is ([A-Z][a-z]+)\b", text)) | {n for n in found if re.search(rf"\b{n}\s+(?:\w+ly\s+)?[a-z]+s\b", text)}
+    return found - {"I", "Shot", "Subject"} - known, known - {"Subject", "A", "An", "The", "Shot"}
 
 
 def _sections(text):
@@ -69,11 +84,16 @@ def _clean(words, loose=False):
     return text
 
 
+def _alone(act):
+    """"" for an act that says nothing without its own video ("turns it over")."""
+    return "" if {"it", "them", "its"} & set(act.split()) else act
+
+
 def _action(rest):
     """The act a clause is about, cut before its second detail: "opens the window with one hand" -> "opens the window"."""
     words, out, links = rest.split(), [], 0
     for w in words:
-        if w.lower() in LINK and len(out) > 1:
+        if w.lower() in LINK and w.lower() != "of" and len(out) > 1:
             links += 1
             if links > 1 or len(out) >= 4:
                 break
@@ -83,70 +103,158 @@ def _action(rest):
     return _clean(out, loose=True)
 
 
+def _looks(text, names):
+    """[(kind, phrase)] a description says about its subject: "a tall woman with a red scarf and round glasses" -> looks tall, has a red scarf,
+    has round glasses. A subject that is a thing or an animal is a thing for other videos. Of a child nothing is taken, and age is nobody's trait."""
+    if about_children(text):
+        return []
+    out, owns = [], False                                       # owns: the subject itself is named, what follows belongs to it
+    for i, part in enumerate(PARTS.split(SUBJECT.sub(" ", text))):
+        if i % 2:
+            owns = owns or part.lower() not in (",", ";", ":", "(", ")", "and", "but")
+            continue
+        words = [w for w in part.split() if w not in names and not FILLER.fullmatch(w)]
+        state = bool(words) and words[0].lower() in ("is", "are", "looks", "seems")
+        words = words[1:] if state else words
+        article = bool(words) and words[0].lower() in ("a", "an")
+        core = [w.lower() for w in (words[1:] if article else words)]
+        while len(core) > 1 and core[-1].endswith("ed"):         # "an apron covered (in flour)"
+            core.pop()
+        if not core or len(core) > 5 or not all(re.fullmatch(r"[a-z][a-z'-]*", w) for w in core):
+            continue
+        worn, thing = WORN.search(core[-1]), ("an " if core[0][0] in "aeiou" else "a ") * article + " ".join(core)
+        if worn or article and owns and not PERSON.search(core[-1]):
+            out.append(("look", "has " + thing))
+        elif state or article and PERSON.search(core[-1]):
+            out += [("look", f"looks {w}") for w in (core[:-1] if article else core) if TRAIT.fullmatch(w) and not AGE.fullmatch(w)]
+        elif article and not owns and len(core) > 1:
+            out.append(("scene", thing))
+    return out
+
+
+def _things(text, starts):
+    """[thing] in a clause: with an article ("a paper boat", "the window"), or described after "in", "with" and the like ("messy sheets").
+    starts: the clause has no subject and no act, so its first words are a thing too ("warm golden light")."""
+    words, out, at = text.split(), [], 0
+    while at < len(words):
+        w = words[at].lower()
+        article = w if w in ("a", "an", "the") else ""
+        if not article and not (w in LINK and w not in ("of", "as", "like")) and not (at == 0 and starts):
+            at += 1
+            continue
+        begin = at if at == 0 and starts and not article and w not in LINK else at + 1
+        got, end = [], begin
+        for w in (x.lower().strip("'") for x in words[begin:begin + 6]):
+            after = got[-1:] == ["of"]
+            if w in (*LINK, *OWNERS) and not (w == "of" and got) or w.endswith("ly") or got and not after and w.endswith("ing") and not NOUN.search(w):
+                break
+            many = re.search(r"[^su]s$", w) and got and not after
+            if many and (article in ("a", "an") or article and at == 0):         # "a lamp | swings"
+                break
+            got.append(w)
+            end += 1
+            if many or after or len(got) == 4 and w != "of":
+                break
+        at = max(end, at + 1)
+        while got and (got[-1] in LINK or len(got) > 1 and got[-1] in ("early", "late", "alone")):
+            got.pop()
+        if not got or TRAIT.fullmatch(got[-1]) or {got[0], got[-1]} & VAGUE or not all(re.fullmatch(r"[^\W\d_][^\W\d_'-]*(?:-[^\W\d_]+)*", w) for w in got):
+            continue
+        if article in ("a", "an"):
+            out.append(("an " if got[0][0] in "aeiou" else "a ") + " ".join(got))
+        elif PERSON.search(got[-1]) and len(got) < 3 or got[0] in ("people", "everybody", "everyone", "both", "nothing", "someone", "something", "each", "one", "slow"):
+            continue
+        elif article:
+            if got[-1] not in SPOTS and got[0] not in SPOTS:
+                out.append("the " + " ".join(got))
+        elif len(got) > 1 and not got[-1].endswith("ed"):
+            out.append(" ".join(got))
+    return out
+
+
 def cut(prompt):
     """-> [(kind, phrase)] of one prompt, without doubles."""
     text = QUOTED.sub(". ", prompt or "")
     text = re.sub(r"\[[^\]|]*\|[^\]]*\]", ". ", text)                              # [a|b] swaps, not one idea
-    names = _names(SUBJECT.sub("Subject", text))
-    found = {}
+    names, known = _names(SUBJECT.sub("Subject", text))
+    if known:                                                                      # a described subject may be written by its name
+        text = re.sub(r"\b(?:" + "|".join(sorted(known)) + r")\b", "<Subject 9>", text)
+    found, young = {}, about_children(text)
 
     def keep(kind, phrase):
         words = phrase.split()
-        if not words or len(words) > LONGEST or not re.fullmatch(r"[^\W\d_][^\d_<>\[\]{}|*/\\@#=+]*", phrase) or sum(map(str.isalpha, phrase)) < 4:
+        if kind == "look" and young or not words or len(words) > LONGEST or not re.fullmatch(r"[^\W\d_][^\d_<>\[\]{}|*/\\@#=+]*", phrase) or sum(map(str.isalpha, phrase)) < 4:
             return
-        if any(w.strip("',").removesuffix("'s") in names for w in words) or about_children(phrase):
+        if about_children(phrase):
             return
         found.setdefault(phrase.lower(), kind)
 
     for label, part in _sections(text):
-        if LOOKS_OR_SOUND.search(label):
+        if SPEECH.search(label):
+            continue
+        if SOUND.search(label):
+            for told in re.split(r"[,;:.!?\n()|]|\b(?:and|then|while|but)\b", SUBJECT.sub("someone", part)):
+                words = [w.lower() for w in told.split()]
+                if words and words[0] not in ("no", "without", "none"):
+                    if words[0] in ("the", "his", "her", "their", "its"):
+                        words = words[1:]
+                    keep("sound", _clean(words[:LONGEST]))
             continue
         for sentence in SENTENCE.split(part):
             sentence = re.sub(r"\bat\s+[\d:.]+,?|\([^)]*:[\d.]+\)", " ", sentence, flags=re.I).strip()
-            if re.match(r"<[^>]*>\s*(?:,|is an?\b|has\b|wears\b|are\b)", sentence, re.I):         # what a subject looks like
+            sentence = SPLIT_TRAITS.sub(r"\1 \2 ", sentence)                        # "a slow, soft light" is one thing
+            if LOOKS.search(label) or re.match(r"<[^>]*>\s*(?:,|is an?\b|has\b|wears\b)", sentence, re.I):
+                for told in _looks(sentence, names):
+                    keep(*told)
                 continue
             chain = False                                                        # a second act of the same subject has no subject of its own
             for clause in CLAUSE.split(sentence):
                 clause = " ".join(clause.split())
                 if not clause:
                     continue
+                before_it = len(found)
+                slowed = SLOW.search(clause)
+                if slowed and len(clause.split()) > 4:                            # the clause is about what happens so slowly
+                    keep("camera", "the scene is in slow motion")
+                    clause = " ".join(SLOW.sub(" ", clause).split())
                 if CAMERA.search(TO_CAMERA.sub("", clause)):
                     moved = _clean(SUBJECT.sub("the subject", clause).split(), loose=True)
                     keep("camera", moved[0].lower() + moved[1:] if moved else "")
                     continue
-                own = SUBJECT.match(clause)
-                first = clause.split()[0].removesuffix("'s")
-                lead = own or (re.match(r"\S+\s*", clause) if first in names and not clause.split()[0].endswith("'s") else None) or LEADING.match(clause)
-                actor = None if lead else ACTOR.match(clause)
-                lead = lead or actor
+                lead = SUBJECT.match(clause) or LEADING.match(clause) or ACTOR.match(clause)
+                actor = lead if lead and lead.re is ACTOR and not PERSON.search(lead[1].strip()) else None
                 rest = clause[lead.end():].strip() if lead else clause
-                if SUBJECT.search(rest) or rest.startswith("'s"):
-                    continue
+                owned = rest.startswith("'s")                                    # "her hand | slides", not an act of the subject
+                rest = SUBJECT.sub("someone", HELD.sub("", rest) if lead else rest)
                 rest = re.sub(r"^(?:is|are)\s+(?=\w+ing\b)", "is ", rest)
-                acts = VERB.match(rest) and (re.match(r"is \w+ing\b", rest) or not STATE.match(rest)) and rest.split()[0] not in EMPTY and " of " not in " ".join(rest.split()[:3])
-                if (lead or chain) and acts:
-                    act = _action(rest)
-                    if not {"it", "them", "its"} & set(act.split()):                     # says nothing without its own video
-                        keep("action", act)
+                acts = not owned and VERB.match(rest) and (re.match(r"is \w+ing\b", rest) or not STATE.match(rest)) and rest.split()[0] not in EMPTY and " of " not in " ".join(rest.split()[:3])
+                acts = bool(acts and (lead or chain))
+                if acts:
+                    keep("action", _alone(_action(rest)))
                 chain = bool(chain or lead)
-                if lead and STATE.match(rest) and not rest.startswith("is "):              # "she wears a hat"
+                if lead and not owned and STATE.match(rest) and not re.match(r"is \w+ing\b", rest):          # "she wears a hat", "he is calm"
+                    for told in _looks(rest, names):
+                        keep(*told)
                     continue
-                for thing in A_THING.findall(rest if lead and not (actor and not PERSON.search(actor[1].strip())) else clause[0].lower() + clause[1:]):
-                    words = []
-                    for w in thing.split():
-                        after = words[-1:] == ["of"]
-                        if w in (*LINK, "a", "an", "the", "his", "her", "their") and w != "of" or words and not after and (w.endswith("ly") or w.endswith("ing") and not NOUN.search(w) or re.search(r"[^su]s$", w)):
-                            break
-                        words.append(w)
-                    thing = _clean(words)
-                    if thing and not {thing.split()[0], thing.split()[-1]} & VAGUE:
-                        keep("scene", ("an " if thing[0] in "aeiou" else "a ") + thing)
+                for doing in DOING.finditer(rest):
+                    before, after = (doing["before"] or "").lower(), (doing["next"] or "").lower()
+                    if NOUN.search(doing["act"]) or before in ("a", "an", "the", "is", "are", "of", *OWNERS[3:6]) or after and after not in (*LINK, *OWNERS, "softly", "slowly"):
+                        continue
+                    if before and not after:                                    # "slow pacing"
+                        continue
+                    keep("action", _alone("is " + _action(rest[doing.start("act"):])))
+                whole = clause if actor else rest
+                for thing in _things(SUBJECT.sub("someone", whole), not lead and not acts and len(whole.split()) < 5):
+                    keep(*(("look", "has " + thing.removeprefix("the ")) if WORN.search(thing) and not re.match(r"(?:two|three|four|five|six|many|several)\b", thing) else ("scene", thing)))
+                if len(found) == before_it and len(rest.split()) > (0 if lead else 1) and not rest.startswith("'s") and rest.split()[-1].lower() not in EMPTY and not owned:
+                    whole = _clean(rest.split()[:LONGEST], loose=True)           # nothing known in it: the clause itself is the idea
+                    keep("action" if lead or chain else "scene", _alone(whole[0].lower() + whole[1:] if whole else ""))
     return [(kind, phrase) for phrase, kind in found.items()]
 
 
 def _file(taste):
     from client import taste as store
-    return store._dir(taste.key) / "attention_steering.words.json"
+    return store._dir(taste.key) / "attention_steering.phrases.json"
 
 
 def read(taste):
@@ -168,6 +276,7 @@ def learn(taste, prompt):
         tmp = path.with_suffix(".tmp")
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
+            path.with_name("attention_steering.words.json").unlink(missing_ok=True)          # cut by older rules, some of them half phrases
             tmp.write_text(json.dumps((others + [list(x) for x in own])[-LIMIT:], ensure_ascii=False), encoding="utf-8")
             tmp.replace(path)
         except OSError as exc:                                                 # the run is worth more than its pieces

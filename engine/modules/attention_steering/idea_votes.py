@@ -34,7 +34,7 @@ def vote(row, kind):
         return -1                                          # the ideas got in the prompt's way
     composition = faults.get("composition")
     if kind == "camera" and composition in ("camera", "framing") or kind == "action" and "motion" in faults \
-            or kind == "scene" and composition in ("placement", "wrong"):
+            or kind in ("scene", "look") and composition in ("placement", "wrong"):
         return -1
     if set(faults) <= {"variability", "quality"}:
         return 0

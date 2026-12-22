@@ -25,7 +25,7 @@ def logit_limit(prompt, temporal):
 
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Attention steering",
-                "hint": "Adds a few things, actions and camera moves that belong with your prompt, and learns from your ratings which kinds to bring back and which to leave out. "
+                "hint": "Adds things, actions, camera moves, looks and sounds that belong with your prompt, and learns from your ratings which kinds to bring back and which to leave out. "
                         "Ideas come only from pieces of your own prompts, so different prompts bring more. Your prompt stays as it is, and the log names what was added. Uses up to 2,000 ratings of the model file or Taste key and gives more weight to similar scenes. "
                         "Variability feedback adjusts how widely it explores. Experimental."},
     "force": {"type": "bool", "default": False, "label": "Forced strength",

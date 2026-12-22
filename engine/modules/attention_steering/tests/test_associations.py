@@ -93,8 +93,8 @@ def test_a_likely_idea_follows_the_votes(reader):
     key = phrases.KEYS[target]
     def share(votes):
         return np.mean([target in [i for i, *_ in associations.draw(links, held, prompt, votes, s, ALL)] for s in range(300)])
-    assert .8 > share({key: (6., 6.)}) > .25 > .05 > share({}) >= share({key: (-6., 6.)})
-    assert share({key: (99., 99.)}) < .8                                       # never a sure thing
+    assert .95 > share({key: (6., 6.)}) > .25 > .05 > share({}) >= share({key: (-6., 6.)})
+    assert share({key: (99., 99.)}) < .95                                       # never a sure thing
     links["scene"][7] = 3.
     assert share({key: (-6., 6.)}) < .05 < .2 < share({})                      # dislikes beat a strong link
 
@@ -166,7 +166,7 @@ def test_strong_and_liked_ideas_bring_more_of_them(reader):
     def count(links, votes={}):
         return [len(associations.draw(links, held, "", votes, s, ALL, rated=99)) for s in range(200)]
     a, b, c = count(weak), count(strong), count(weak, liked)
-    assert max(a) <= 5 and max(b) > 5 and max(c) > 5 and max(b + c) <= idea_votes.ROOM
+    assert max(a) <= 7 and max(b) > 7 and max(c) > 7 and max(b + c) <= idea_votes.ROOM
     assert np.mean(b) > 1.5 * np.mean(a) and np.mean(c) > 1.5 * np.mean(a)
 
 
@@ -215,6 +215,13 @@ def test_what_the_prompt_says_is_not_drawn_again():
     assert associations._said("She was wiping her tears away", "tears")
     assert not associations._said("A woman holds a letter.", "a suitcase")
     assert not associations._said("A person looks into the camera", "the camera zooms in on the face")
+
+
+def test_a_look_does_not_contradict_the_prompt():
+    prompt = "Subjects: Ann, a woman with short red hair and a green coat."
+    assert associations._against(prompt, "has long black hair") and associations._against(prompt, "has a white coat")
+    assert not associations._against(prompt, "has red hair") and not associations._against(prompt, "has round glasses")
+    assert not associations._against(prompt, "looks shy") and not associations._against("A person waits.", "has long black hair")
 
 
 def test_no_reader_or_swapped_prompts_add_nothing(reader):

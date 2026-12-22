@@ -28,16 +28,35 @@ def test_a_full_prompt_gives_things_actions_and_camera_moves():
 
 
 def test_a_thing_is_cut_whole():
-    assert [p for _, p in own_ideas.cut("There is a gull on a rusty railing. There is a lamp shining on a glass of water.")] == ["a gull", "a rusty railing", "a lamp", "a glass of water"]
+    assert [p for _, p in own_ideas.cut("There is a gull on a rusty railing. There is a lamp shining on a glass of water.")] == ["a gull", "a rusty railing", "is shining on a glass of water", "a lamp", "a glass of water"]
 
 
-def test_looks_names_speech_and_sound_stay_out():
+def test_looks_are_ideas_of_their_own():
+    assert [p for k, p in own_ideas.cut(FULL) if k == "look"] == ["looks tall", "has a red scarf", "has a grey coat"]
+    def looks(text):
+        return [p for k, p in own_ideas.cut(text) if k == "look"]
+    assert looks("She is shy and wears a green hat. He walks across a street in a black suit.") == ["looks shy", "has a green hat", "has a black suit"]
+    assert looks("Characters: Ann, a young woman with long silver hair, tired eyes and a tattoo. Shot 1: She waits.") == ["has long silver hair", "has tired eyes", "has a tattoo"]
+    assert looks("<Subject 1> is a girl with braids. She wears a blue dress.") == []
+    assert ("scene", "a small orange cat") in own_ideas.cut("Subjects: A small orange cat. Summary: It sleeps.")
+
+
+def test_sounds_and_everything_else_are_kept():
+    got = own_ideas.cut(FULL + " A clock, no music.")
+    assert [p for k, p in got if k == "sound"] == ["a ship's horn", "waves", "a clock"]
+    got = own_ideas.cut("<Subject 1> is lying on messy sheets with a naughty, playful smile. <Subject 1> kisses <Subject 2> while warm light falls through the window. People look at them.")
+    assert {("action", "is lying on messy sheets"), ("scene", "a naughty playful smile"), ("action", "kisses someone"), ("scene", "the window")} <= set(got)
+    assert own_ideas.cut("Она открывает окно, на улице дождь.") == [("scene", "она открывает окно"), ("scene", "на улице дождь")]
+    assert ("camera", "the scene is in slow motion") in own_ideas.cut("A dancer spins in slow motion under a glowing neon sign.")
+
+
+def test_names_and_speech_stay_out():
     text = " ".join(p for _, p in own_ideas.cut(FULL)).lower()
-    for word in ("scarf", "coat", "marco", "key", "cave", "horn", "waves", "subject 1", "<", "says"):
+    for word in ("marco", "key", "cave", "subject 1", "<", "says"):
         assert word not in text
 
 
-@pytest.mark.parametrize("prompt", ["", "[a red car|a blue car]", "<Subject 1>", "\"Hello\"", "50% {x} // 3:2", "...", "Она открывает окно."])
+@pytest.mark.parametrize("prompt", ["", "[a red car|a blue car]", "<Subject 1>", "\"Hello\"", "50% {x} // 3:2", "..."])
 def test_odd_prompts_give_nothing(prompt):
     assert own_ideas.cut(prompt) == []
 

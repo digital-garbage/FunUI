@@ -18,7 +18,7 @@ from . import idea_votes, own_ideas, phrases, usual
 DEPTHS = (.6, .8, 1.)            # how deep in the reader the states are compared
 TEMPERATURE = .4                 # 0 would take the strongest link every time
 WORDS = 4                        # a phrase is compared with this many of the prompt's nearest words, so one odd word does not decide
-SLOTS = (("scene", 2), ("action", 1), ("camera", 1))
+SLOTS = (("scene", 2), ("action", 1), ("camera", 1), ("look", 1), ("sound", 1))
 MORE = .7                        # each idea beyond those is this much less likely than the one before; only strong links and likes get that far
 ENOUGH = 1.5                     # links this strong are added about every second time; the first thing is always added
 RARELY, MOSTLY = .5, .95         # how often at least and at most
@@ -31,7 +31,8 @@ TOP = .6                         # an idea never gets more of a draw than this, 
 FAR = .25                        # one idea of every clip is a probe: likes are left out and links count only this much, so every path gets its try
 NEAR = .35                       # two phrases less alike than this teach nothing about each other
 CURIOUS = .4                     # chance that a further idea is a probe too, before any clip of this prompt is rated
-SETTLES = 6                      # rated clips of this prompt after which that chance is half
+EAGER = .85                      # chance of adding an idea at all, before any clip of this prompt is rated, whatever its link
+SETTLES = 6                      # rated clips of this prompt after which both chances are half
 SETTLED = .4                     # a wish this clear is a favourite: its kind is not probed further
 BATCH = 256
 
@@ -101,7 +102,7 @@ class Memory:
 
     def know(self, encoder, tokenizer, own):
         """Read further phrases, [(kind, phrase)], those not read yet. -> the numbers of all of them in this memory."""
-        if len(self.names) > self.base + 4 * own_ideas.LIMIT:                 # phrases of prompts long gone
+        if len(self.names) > self.base + 2 * own_ideas.LIMIT:                 # phrases of prompts long gone
             self._forget()
         have = {(k, p): i for i, (k, p) in enumerate(zip(self.kinds, self.names))}
         new = [x for x in dict.fromkeys(own) if x not in have]
@@ -166,10 +167,16 @@ def memory(encoder, tokenizer):
 
 def _said(prompt, phrase):
     """Whether the prompt already asks for this, or for half of it."""
-    skip = set("the camera subject background something someone slowly quickly with from into its over through whole place wall down away".split())
+    skip = set("has looks the camera subject background something someone slowly quickly with from into its over through whole place wall down away".split())
     stems = {w[:5] for w in _words(prompt)}
     own = [w[:5] for w in _words(phrase) if w not in skip]
     return bool(own) and 2 * sum(w in stems for w in own) >= len(own)
+
+
+def _against(prompt, look):
+    """Whether the prompt describes this part of its subject in another way: black hair where it says red hair."""
+    stems, own = {w[:5] for w in _words(prompt)}, [w[:5] for w in _words(look)[1:]]
+    return look.startswith("has ") and bool(own) and own[-1] in stems and not all(w in stems for w in own)
 
 
 def _words(text):
@@ -194,11 +201,12 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0):
     rng = random.Random(seed)
     out = []
     slots = [(kind, turn) for kind, count in SLOTS for turn in range(count)]
-    free = {kind: [i in own for i in held.members[kind]] for kind in phrases.KINDS}
+    free = {kind: [i in own and not (kind == "look" and _against(prompt, held.names[i])) for i in held.members[kind]] for kind in phrases.KINDS}
     slots = [s for s in slots if any(free[s[0]])]
     if not slots:
         return []
     probed = rng.choice(slots)
+    early = SETTLES / (SETTLES + rated)
     for kind in phrases.KINDS:
         m = held.members[kind]
         link = STRONG * torch.tanh(links[kind] / STRONG)
@@ -217,11 +225,11 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0):
             if not there:
                 break
             settled = float(wish[there].max()) >= SETTLED * REACH
-            probe = slot == probed or further < 1 and rng.random() < CURIOUS * SETTLES / (SETTLES + rated) and not settled
+            probe = slot == probed or further < 1 and rng.random() < CURIOUS * early and not settled
             score = (FAR * link + wish.clamp_max(0) if probe else link + wish) - rest
             # Whether to add anything comes first. Otherwise many weak candidates together would outweigh adding nothing.
             best = float(score[there].topk(min(3, len(there))).values.mean())
-            often = 1 / (1 + math.exp(-2 * (best - ENOUGH)))
+            often = max(1 / (1 + math.exp(-2 * (best - ENOUGH))), EAGER * early)
             if further > 0:
                 if rng.random() >= often * MORE ** further:
                     break
@@ -296,7 +304,7 @@ def add(run):
         held, chosen = got
         used.update({held.keys[i]: held.kinds[i] for i, *_ in chosen})
         run.capture("ideas_v2", idea_votes.record(list(used.items())))
-        what = {"scene": "thing", "action": "action", "camera": "camera move"}
+        what = {"scene": "thing", "action": "action", "camera": "camera move", "look": "look", "sound": "sound"}
         run.note(f"Ideas added, {clips} rated clips with ideas so far: " + ", ".join(
             f"{what[held.kinds[i]]} ({_strength(link)} link{', probe' if probe else ''})" for i, link, probe in chosen))
         # The words are the user's own, so they stand on a line of their own: the one above can be shared without them.

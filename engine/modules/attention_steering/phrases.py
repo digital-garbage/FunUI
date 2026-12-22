@@ -41,9 +41,22 @@ the camera shakes in the hand, the camera looks up from the ground, the camera l
 the focus shifts from the front to the back, the background is blurred, a wide shot of the whole place, an extreme close-up, a view through the eyes of the subject, a cut to another angle, the scene is in slow motion, a silhouette against the light, a shot in a mirror
 """)
 
-KINDS = ("scene", "action", "camera")
-LEAD = {"scene": "A photo of", "action": "The subject", "camera": "In this shot"}      # read with the phrase, then left out
-ALL = tuple((kind, phrase) for kind, phrases in zip(KINDS, (SCENE, ACTION, CAMERA)) for phrase in dict.fromkeys(phrases))
+LOOK = _list("""
+has a red dress, has a white shirt, has a leather jacket, has a long coat, has a dark suit, has blue jeans, has a knitted sweater, has a short skirt, has a straw hat, has a baseball cap, has a wool scarf, has leather gloves, has heavy boots, has high heels, has a uniform, has an apron, has a silk robe, has a swimsuit
+has round glasses, has dark sunglasses, has a gold necklace, has silver earrings, has a wrist watch, has a small backpack, has a leather bag, has an umbrella, has a mask, has a helmet, has shining armor
+has long black hair, has short blond hair, has curly red hair, has grey hair, has a ponytail, has a thick beard, has a mustache, has green eyes, has tired eyes, has freckles, has a scar, has a tattoo, has red lipstick, has dirty hands
+looks muscular, looks slim, looks tall, looks elegant, looks shy, looks confident, looks nervous, looks cheerful, looks sad, looks angry, looks exhausted, looks calm, looks mysterious, looks proud
+""")
+
+SOUND = _list("""
+distant thunder, heavy rain, strong wind, a light breeze, ocean waves, a crackling fire, rustling leaves, birds singing, a barking dog, a purring cat, buzzing insects, dripping water, splashing water
+footsteps on wood, footsteps on gravel, a creaking door, a slamming door, a ticking clock, a ringing phone, a church bell, breaking glass, clinking glasses, rustling paper, a humming machine, distant traffic, a passing car, a roaring engine, a passing train, a siren
+quiet breathing, heavy breathing, a deep sigh, soft laughter, loud laughter, quiet sobbing, a whisper, a heartbeat, voices of a crowd, applause, cheering, soft piano music, slow jazz, a guitar, a violin, electronic music, drums, an orchestra, a soft melody, silence
+""")
+
+KINDS = ("scene", "action", "camera", "look", "sound")
+LEAD = {"scene": "A photo of", "action": "The subject", "camera": "In this shot", "look": "The subject", "sound": "The sound of"}      # read with the phrase, then left out
+ALL = tuple((kind, phrase) for kind, phrases in zip(KINDS, (SCENE, ACTION, CAMERA, LOOK, SOUND)) for phrase in dict.fromkeys(phrases))
 
 def key(phrase):
     """A stable number for a phrase, kept beside a rated clip instead of the words."""
