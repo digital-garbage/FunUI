@@ -16,6 +16,7 @@ from core import log_policy
 import importlib
 import logging
 import pkgutil
+import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List
 
@@ -197,8 +198,11 @@ class Stations:
                             values=values.get("values") if values.get("values") is not None else {},
                             sink=lambda text, title=title: self.notes.append(f"{title}: {text}"),
                             learned=dict(self.learned.get(module_id) or {}), captures=self.captures)
+            began = time.monotonic()
             try:
                 fn(run)
+                if time.monotonic() - began > 2:
+                    log.info("%s: took %.0f s (%s)", title, time.monotonic() - began, station)
             except (ValueError, FileNotFoundError) as exc:
                 import logging
                 from .jobs import JobFailed

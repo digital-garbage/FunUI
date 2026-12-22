@@ -12,6 +12,7 @@ manager first frees every other part and tries once more.
 """
 
 import contextlib
+import gc
 import logging
 import threading
 import time
@@ -213,7 +214,17 @@ class Memory:
         if free is not None and free - needed < self.reserve and self.device.type == "cuda":
             torch.cuda.empty_cache()
             free = self.free_bytes(self.device)
+            if free - needed < self.reserve:                 # what finished runs left tied up in loops of references goes too: a moment here, a minute or more for a model that would have to move
+                gc.collect()
+                torch.cuda.empty_cache()
+                free = self.free_bytes(self.device)
         return free
+
+    @staticmethod
+    def _to_move(parts, short: int):
+        """Which settled part goes when `short` bytes are missing: the smallest that is enough alone, else the largest."""
+        enough = [p for p in parts if p.bytes >= short]
+        return min(enough, key=lambda p: (p.bytes, p.last_used)) if enough else max(parts, key=lambda p: p.bytes)
 
     def _room_for(self, needed: int, keep: str = "") -> None:
         """After the parts have gone home, whoever else holds the card gives way when `needed` still does not fit."""
@@ -316,7 +327,7 @@ class Memory:
     # --- inside ---------------------------------------------------------------------------------
 
     def _short(self, part: Part, working_bytes: int) -> bool:
-        free = self.free_bytes(self.device)
+        free = self._free_for(working_bytes - part.working_bytes)
         return free is not None and free - self.reserve < working_bytes - part.working_bytes
 
     def _bring(self, part: Part) -> None:
@@ -420,56 +431,45 @@ class Memory:
         log.info("%s moved to host memory to make room on the card: %.0f GB in %.0f s", part.name, part.bytes / 2**30, time.perf_counter() - began)
 
     def unsettle_idle(self, needed: int = 0, keep: str = "") -> bool:
-        """Settled parts that nobody is using go back to the host, least recently used first, until `needed` bytes (and the reserve) are
+        """Settled parts that nobody is using go back to the host, as little as is enough, until `needed` bytes (and the reserve) are
         free. needed=0 with no limit lets every one of them go. -> whether a part was moved."""
         moved = False
-        free = self.free_bytes(self.device)
-        for part in sorted((p for p in self.parts.values() if p.settled and not p.users and p.name != keep), key=lambda p: p.last_used):
+        free = self._free_for(needed) if needed else self.free_bytes(self.device)
+        while idle := [p for p in self.parts.values() if p.settled and not p.users and p.name != keep]:
             if needed and free is not None and free - needed >= self.reserve:
                 break
-            self.unsettle(part)
+            self.unsettle(self._to_move(idle, needed + self.reserve - free if needed and free is not None else 0))
             moved = True
             free = self.free_bytes(self.device)
         return moved
 
     def room_for_outside(self, needed: int) -> None:
-        """Someone outside the manager (a clip tool) needs `needed` bytes of the card: settled parts go back to the host, least recently used first,
+        """Someone outside the manager (a clip tool) needs `needed` bytes of the card: settled parts go back to the host, as little as is enough,
         only while the room is still short."""
-        free = self.free_bytes(self.device)
-        if free is None:
-            return
-        for part in sorted((p for p in self.parts.values() if p.settled and not p.users), key=lambda p: p.last_used):
-            if free - self.reserve >= needed:
-                break
-            self.unsettle(part)
+        free = self._free_for(needed)
+        while free is not None and free - self.reserve < needed and (idle := [p for p in self.parts.values() if p.settled and not p.users]):
+            self.unsettle(self._to_move(idle, needed + self.reserve - free))
             free = self.free_bytes(self.device)
 
     def _total_bytes(self, device: torch.device) -> int:
         return torch.cuda.get_device_properties(device).total_memory
 
     def _make_room(self, needed: int, keep: str) -> None:
-        free, asked = self._free_for(needed), False
+        free = self._free_for(needed)
         if free is None:
             return
-        for victim in sorted((p for p in self.parts.values() if p.on_device and not p.users and p.name != keep),
-                             key=lambda p: (p.settled, p.last_used)):
+        idle = [p for p in self.parts.values() if p.on_device and not p.users and p.name != keep]
+        for victim in sorted((p for p in idle if not p.settled), key=lambda p: p.last_used):
             if free - needed >= self.reserve:
-                break
-            if victim.settled:
-                # Its only copy is on the card, so moving it takes long. The enhancer goes first.
-                if not asked:
-                    asked = True
-                    if self._yield():
-                        free = self.free_bytes(self.device)
-                        if free - needed >= self.reserve:
-                            break
-                self.unsettle(victim)
-                free = self.free_bytes(self.device)
-                continue
+                return
             self._send_home(victim)
             if self.device.type == "cuda":
                 torch.cuda.empty_cache()
             free = self.free_bytes(self.device)
+        # The only copy of a settled part is on the card, so moving it takes long. The enhancer goes first.
+        if free - needed < self.reserve and any(p.settled for p in idle):
+            self._yield()
+            self.unsettle_idle(needed, keep)
 
     def _send_home(self, part: Part, force: bool = False) -> None:
         if not force and (not part.on_device or (part.home == self.device and not self.force_moves)):

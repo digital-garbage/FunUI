@@ -44,6 +44,8 @@ def prepare(run) -> None:
     nodes.SEND = send
     run.values["_pictures"] = None
     settings = {k: v for k, v in settings.items() if k not in ("use_comfy", "encoder_family", "revision_prompt")}       # older projects saved these; they no longer exist
+    if settings.get("enabled"):
+        log.info("Prompt enhancer: rewriting the prompt")
     try:
         out, status = enhance_prompt(text, **settings, image=_pictures(run) if settings.get("enabled") and settings.get("use_image", True) else None, markup=_reads_markup(run))
     except Exception as exc:                                      # noqa: BLE001 -- the prompt must still go through

@@ -282,3 +282,24 @@ def test_the_enhancer_goes_before_a_part_whose_only_copy_is_on_the_card(gives):
     with mem.use("text", working_bytes=size):
         pass
     assert asked and part.settled is gives
+
+
+def test_as_little_as_is_enough_leaves_the_card():
+    small, large, work = torch.nn.Linear(4, 4), torch.nn.Linear(64, 64), Net()
+    free = {"bytes": 0}
+    mem = Memory(device="cpu", reserve_bytes=0, force_moves=True, free_bytes=lambda d: free["bytes"])
+    for name, module in (("large", large), ("small", small), ("work", work)):
+        mem.register(name, module)
+    for name in ("large", "small"):
+        mem.parts[name].settled, mem.parts[name].on_device = True, True
+    mem.parts["small"].last_used = 9.                        # used last, and still the one to go: it is enough
+    real = mem.unsettle
+
+    def unsettle(part):
+        real(part)
+        free["bytes"] += part.bytes
+    mem.unsettle = unsettle
+    mem._make_room(mem.parts["small"].bytes, keep="work")
+    assert mem.parts["large"].settled and not mem.parts["small"].settled
+    mem._make_room(mem.parts["small"].bytes + 1, keep="work")
+    assert not mem.parts["large"].settled

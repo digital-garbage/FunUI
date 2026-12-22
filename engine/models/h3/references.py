@@ -6,6 +6,7 @@ to 17k + 5 frames and the text encoder sees a clip at 2 frames a second.
 """
 
 import math
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -94,8 +95,17 @@ def load_audio(path) -> Optional[torch.Tensor]:
     return wave.T.unsqueeze(0).contiguous()
 
 
-def load_video(path, max_frames: int) -> torch.Tensor:
-    """The clip at 24 frames a second as [N, H, W, 3] in 0..1, at most `max_frames` frames."""
+def clip_size(w: int, h: int):
+    """The size a reference clip is used at: the model's canvas for its shape, never larger than the clip itself."""
+    cw, ch = adapt_canvas(w, h)
+    if w * h < cw * ch:
+        cw, ch = max(CANVAS_MULTIPLE, round(w / CANVAS_MULTIPLE) * CANVAS_MULTIPLE), max(CANVAS_MULTIPLE, round(h / CANVAS_MULTIPLE) * CANVAS_MULTIPLE)
+    return cw, ch
+
+
+def load_video(path, max_frames: int, fit=None) -> torch.Tensor:
+    """The clip at 24 frames a second as [N, H, W, 3] in 0..1, at most `max_frames` frames. `fit(width, height)` gives the size to bring each
+    frame to while the clip is read, so a large clip never lies in memory at its full size."""
     probe = subprocess.run([shutil.which("ffprobe") or "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
                             "stream=width,height:stream_side_data=rotation", "-of", "json", str(path)], capture_output=True, text=True)
     try:
@@ -107,12 +117,41 @@ def load_video(path, max_frames: int) -> torch.Tensor:
             w, h = h, w                                    # ffmpeg turns a rotated clip upright; the frames come out at the turned size
     except (ValueError, KeyError, IndexError, TypeError):
         raise ValueError(f"{Path(str(path)).name} has no picture that can be read.")
-    run = subprocess.run([_ffmpeg(), "-loglevel", "error", "-i", str(path), "-an", "-vf", f"fps={FPS}", "-frames:v", str(int(max_frames)),
-                          "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True)
-    if run.returncode != 0 or not run.stdout:
+    import tempfile
+    from collections import deque
+    from concurrent.futures import ThreadPoolExecutor
+
+    import numpy as np
+    from PIL import Image
+    size = fit(w, h) if fit else (w, h)
+
+    def frame(raw):
+        im = np.frombuffer(raw, dtype=np.uint8).reshape(h, w, 3)
+        return im if size == (w, h) else np.asarray(Image.fromarray(im).resize(size, Image.LANCZOS))
+    workers = max(1, min(8, os.cpu_count() or 1))
+    out, waiting = [], deque()
+    with tempfile.TemporaryFile() as said, ThreadPoolExecutor(workers, thread_name_prefix="funui-clip") as pool:
+        run = subprocess.Popen([_ffmpeg(), "-loglevel", "error", "-i", str(path), "-an", "-vf", f"fps={FPS}", "-frames:v", str(int(max_frames)),
+                                "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=said)
+        try:
+            while len(raw := run.stdout.read(w * h * 3)) == w * h * 3:
+                waiting.append(pool.submit(frame, raw))
+                if len(waiting) > 2 * workers:                       # a few frames at full size at a time, not the whole clip
+                    out.append(waiting.popleft().result())
+            out += [f.result() for f in waiting]
+            run.stdout.close()
+            code = run.wait()
+        finally:
+            if run.poll() is None:
+                run.kill()
+                run.wait()
+    if code != 0 or not out:
         raise ValueError(f"{Path(str(path)).name} could not be read as a video.")
-    data = torch.frombuffer(bytearray(run.stdout), dtype=torch.uint8)
-    return data.reshape(-1, h, w, 3).float() / 255.0
+    frames = torch.empty(len(out), size[1], size[0], 3)
+    for i, im in enumerate(out):
+        frames[i] = torch.from_numpy(im.copy())
+        out[i] = None
+    return frames.div_(255.0)
 
 
 def plan(items, frame_count: int, width: int, height: int, mode: str = "match", load=None) -> dict:
@@ -135,11 +174,8 @@ def plan(items, frame_count: int, width: int, height: int, mode: str = "match", 
         presented.append({"type": "image", "data": resized})
         blocks.append({"kind": "image", "frames": resized, "latent_h": th // 16, "latent_w": tw // 16})
     for it in videos:
-        frames = (load or load_video)(it["path"], frame_count)
-        vh, vw = frames.shape[1], frames.shape[2]
-        cw, ch = adapt_canvas(vw, vh)
-        if vw * vh < cw * ch:
-            cw, ch = max(CANVAS_MULTIPLE, round(vw / CANVAS_MULTIPLE) * CANVAS_MULTIPLE), max(CANVAS_MULTIPLE, round(vh / CANVAS_MULTIPLE) * CANVAS_MULTIPLE)
+        frames = load(it["path"], frame_count) if load else load_video(it["path"], frame_count, clip_size)
+        cw, ch = clip_size(frames.shape[2], frames.shape[1]) if load else (frames.shape[2], frames.shape[1])
         frames = resize(frames, cw, ch)[:frame_count]
         n = frames.shape[0]
         if n < 5:

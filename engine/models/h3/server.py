@@ -995,7 +995,7 @@ def _run(manifest, ctx) -> dict:
     pictures_in = _pictures(manifest, ctx, width, height)
     prepared = {"prompt": manifest["inputs"]["prompt"], "seconds": frames_out / FPS, "frames": frames_out, "fps": FPS, "width": width, "height": height,
                 "media": (manifest.get("inputs") or {}).get("media") or {}}                 # the prompt enhancer may rewrite it here
-    _say(ctx, "preparing the prompt and pictures (the prompt enhancer works here)")
+    _say(ctx, "preparing the prompt and pictures (the prompt enhancer works here)", compact="Preparing the prompt")
     ctx.join("prepare", model=model, values=prepared)
     markup, spoken = None, prepared["prompt"]
     if prepared.get("markup"):                                        # Prompt markup: (word:1.5) and [a|b] come out before the encoder reads the text
@@ -1004,6 +1004,8 @@ def _run(manifest, ctx) -> dict:
         markup = mk.parse(prepared["prompt"], main=alt.get("main", "while"))
         spoken = markup["clean"]
     images_in = [p["image"] for p in pictures_in]
+    if any(str(role).startswith("reference_") and files_in for role, files_in in prepared["media"].items()):
+        _say(ctx, "reading the reference files", compact="Reading reference files")
     ref_plan = _reference_plan(manifest, ctx, width, height, frames_out)
     ref_items = ([{"type": "image", "data": im} for im in images_in] + ref_plan["items"]) if ref_plan["items"] else None
     if ref_items and images_in and "<picture" in spoken.lower():

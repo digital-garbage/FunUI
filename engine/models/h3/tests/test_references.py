@@ -166,3 +166,18 @@ def test_the_first_call_at_a_size_is_timed_part_by_part_in_one_line():
     from engine.models.h3.server import _probe_line
     line = _probe_line({"rows": 5000, "layout": 0.05, "embed": 0.2, "blocks": [4.0, 0.1, 0.1, 0.12, 0.1]})
     assert "5000 rows" in line and "block 0 4.00 s" in line and "typical block 0.100 s" in line and "slowest block 0 4.00 s" in line
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+def test_a_large_clip_is_brought_to_size_while_it_is_read(tmp_path):
+    path = tmp_path / "clip.mp4"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=2048x1152:r=24:d=1", str(path)], check=True)
+    whole = R.load_video(path, 22)
+    fitted = R.load_video(path, 22, R.clip_size)
+    assert whole.shape == (22, 1152, 2048, 3) and fitted.shape == (22, 768, 1344, 3)
+    assert torch.equal(fitted, R.resize(whole, 1344, 768))          # the same pixels, in the same order
+    block = R.plan([{"path": path, "name": "clip.mp4"}], 22, 1344, 768)["blocks"][0]
+    assert torch.equal(block["frames"], fitted)
+    path.write_bytes(b"not a clip")
+    with pytest.raises(ValueError):
+        R.load_video(path, 22, R.clip_size)
