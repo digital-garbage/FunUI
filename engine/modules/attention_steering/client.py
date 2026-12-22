@@ -140,6 +140,9 @@ def choose(rows, cond=None, *, matched=False):
 
 
 def prepare(run):
+    if (getattr(run, "settings", None) or {}).get("force"):
+        run.note("forced strength: your ratings are not used, and nothing is learned from this clip")
+        return {}, {}
     rows = run.taste.rows(KIND)
     from client.rating_context import matching
     local = matching(rows, run.prompt, run.cond)

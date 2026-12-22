@@ -5,10 +5,10 @@ import torch
 
 from . import PHASES, MAX_RANGE, START, logit_limit, trajectory, blend
 from .observe import compare
-from . import context, correction
+from . import context, correction, forced
 
 
-def steer(q, k, layout, prompt, temporal, stats=None):
+def steer(q, k, layout, prompt, temporal, stats=None, limit=None):
     def skip(reason):
         if stats is not None:
             stats["skips"][reason] += 1
@@ -37,7 +37,7 @@ def steer(q, k, layout, prompt, temporal, stats=None):
          - k[:, :, a:b].mean(2, True, dtype=torch.float32)) / scale
     pp = p.square().sum(-1, keepdim=True)
     key_norm = torch.linalg.vector_norm(k, dim=-1, dtype=torch.float32).amax(2, keepdim=True).unsqueeze(-1)
-    cap = logit_limit(prompt, temporal) * scale / key_norm.clamp_min(1e-8)
+    cap = (limit or logit_limit(prompt, temporal)) * scale / key_norm.clamp_min(1e-8)
     out = q.clone()
     # Limit temporary float tensors to about a million elements apiece.
     chunk = max(1, (1 << 20) // (q.shape[0] * q.shape[1] * q.shape[3]))
@@ -75,6 +75,9 @@ def adjust(original, d, p, pp, cap, prompt, temporal, stats=None):
 
 
 def sample(run):
+    pushed = forced.amounts(getattr(run, "settings", None))
+    if pushed:
+        return forced.sample(run, *pushed)
     state = run.hooks.state
     learned = run.learned or {}
     prompt = float(learned.get("prompt", START[0]))

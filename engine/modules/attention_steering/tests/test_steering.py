@@ -22,7 +22,7 @@ def test_toggle_ratings_and_reset(tmp_path, monkeypatch):
             "modules": sorted(modules), "models": [{"name": n, "kind": k, "sha256": c * 64} for n, k, c in
             (("dit", "denoiser", "b"), ("te", "text_encoder", "c"), ("vv", "vae", "d"))]}
     ui = next(m for m in stations.ui_manifest(caps)["modules"] if m["id"] == ID)
-    assert ui["learns"] and ui["category"] == "sampling" and list(ui["settings"]) == ["enabled"]
+    assert ui["learns"] and ui["category"] == "sampling" and list(ui["settings"]) == ["enabled", "force", "force_prompt", "force_previous"]
     key = ui["ratingKeys"]["dit"]
     slots = stations.slots_for("h3", caps)
     slots, _ = stations.apply_inputs(slots, {"prompt": {"text": "test"}})

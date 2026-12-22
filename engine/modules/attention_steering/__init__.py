@@ -26,6 +26,15 @@ SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Attention steering",
                 "hint": "Changes the direction a video takes to match your preferences, learned from the videos you rated. Uses up to 2,000 ratings of the model file or Taste key and gives more weight to similar scenes. "
                         "Variability feedback adjusts how widely it explores. Experimental."},
+    "force": {"type": "bool", "default": False, "label": "Forced strength",
+              "hint": "A test of how far steering can go. Uses the two strengths below instead of what your ratings taught, "
+                      "and learns nothing from the clip.", "when": {"enabled": True}},
+    "force_prompt": {"type": "float", "default": 0., "min": -2., "max": 2., "step": .02, "ui": "slider", "label": "Pull to the prompt",
+                     "hint": "Above 0 follows the prompt more, below 0 less. Learned steering stays between -0.24 and 0.24.",
+                     "when": {"enabled": True, "force": True}},
+    "force_previous": {"type": "float", "default": 0., "min": -2., "max": 2., "step": .02, "ui": "slider", "label": "Pull to the previous frame",
+                       "hint": "Above 0 keeps closer to the frame before, below 0 moves away from it. Learned steering stays between -0.24 and 0.24.",
+                       "when": {"enabled": True, "force": True}},
 }
 
 # Both directions can vary independently. Include single-control trials too.
