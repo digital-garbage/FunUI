@@ -9,7 +9,7 @@ import { RENDER, runJob } from "./job.js";
 export default {
   id: "render-selected",
   mount: "timeline.toolbar",
-  needs: ["project", "selection", "dom"],
+  needs: ["project", "selection", "dom", "api"],
   setup({ host, app }) {
     const p = app.project, sel = app.selection;
     const put = inPlace(host);
@@ -33,9 +33,21 @@ export default {
     const exportIt = run(async () => {
       const media = await join();
       if (!media) return;
-      app.dom.download(viewUrl(media), "");                      // empty: the browser takes the server's hash name, never the project's
+      app.dom.download(viewUrl(media), media.filename);          // the server's hash name, never the project's
     });
+    // the sound picked on an audio lane, or null: a clip and a sound are never picked together
+    const sound = () => {
+      const at = app.timelineSelection?.audio;
+      return (at?.startsWith("t:") && (p.project?.audio_tracks || []).find((t) => t.id === at.slice(2))) || null;
+    };
     const toBin = run(async () => {
+      const lane = sound();
+      if (lane) {
+        const { media: kept } = await app.api.soundToBin(lane.pinned_bin_ref, `${p.project.name || "Project"} ${lane.label || "audio"}.m4a`);
+        app.say("media");
+        c.toast.good({ text: `Saved to the media bin as ${kept.name}.` });
+        return;
+      }
       const media = await join();
       if (!media) return;
       const { media: entry } = await call("POST", `${RENDER}/import-clip`, { clip: media });
@@ -43,9 +55,9 @@ export default {
       c.toast.good({ text: `Saved to the media bin as ${entry.name}.` });
     });
     function draw() {
-      const off = busy || !p.project || !sel.ids.length;
+      const off = busy || !p.project || !sel.ids.length, lane = sound();
       put(c.button.sm({ label: "⤓ Export", tone: "ghost", disabled: off, onClick: exportIt, title: "Join the picked clips and download them (as they are: no effects, transitions or overlays, and a clip whose sound was separated is silent. Render makes the full cut)" }).node,
-        c.iconButton.toolbar({ icon: "archive", label: "Save selected clips to media bin", disabled: off, onClick: toBin }).node,
+        c.iconButton.toolbar({ icon: "archive", label: lane ? "Save selected audio to media bin" : "Save selected clips to media bin", disabled: lane ? busy || !lane.pinned_bin_ref : off, onClick: toBin }).node,
         c.iconButton.toolbar({ icon: "camera", label: "Save the current frame to media bin", disabled: !app.monitor?.canSaveFrame?.(), onClick: () => app.monitor?.saveFrame?.() }).node);
     }
     draw();

@@ -371,7 +371,9 @@ def register(routes, prefix=None):
             entry = media.get(req.match_info["mid"])
             if entry is not None and "subject" in body:
                 entry = media.set_subject(req.match_info["mid"], body.get("subject"))
-            if entry is not None and "name" in body:
+            if entry is not None and body.get("bin") is True:
+                entry = media.to_bin(req.match_info["mid"], body.get("name"))
+            elif entry is not None and "name" in body:
                 entry = media.rename(req.match_info["mid"], body.get("name"))
         except ValueError as exc:
             return web.json_response({"problems": [str(exc)]}, status=400)

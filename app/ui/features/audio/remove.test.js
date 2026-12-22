@@ -42,3 +42,23 @@ test("Separate audio saves the sound of the selected Video clip", async () => {
     teardownDom();
   }
 });
+
+test("Save to media bin keeps the picked sound, not the clips", async () => {
+  const dom = setupDom();
+  try {
+    const { default: selected } = await import("../render/selected.js");
+    const kept = [], said = [], pr = { name: "Trip", scenes: [], audio_tracks: [{ id: "t1", kind: "detached", label: "S1 audio", pinned_bin_ref: "s1" }, { id: "t2", kind: "detached", pinned_media: { filename: "x.mp4" } }] };
+    const app = { project: { project: pr }, selection: { ids: [] }, timelineSelection: { audio: "t:t1" }, dom: {}, on: () => () => {}, say: (w) => said.push(w),
+      api: { soundToBin: async (id, name) => { kept.push(id, name); return { media: { id, name } }; } } };
+    const host = dom.window.document.body, button = () => host.querySelector('[aria-label="Save selected audio to media bin"]');
+    const off = selected.setup({ host, app });
+    button().click();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual([kept, said], [["s1", "Trip S1 audio.m4a"], ["media"]]);
+    if (off) off();
+    host.replaceChildren();
+    app.timelineSelection.audio = "t:t2";
+    selected.setup({ host, app });
+    assert.equal(button().disabled, true, "its sound is not a file of its own yet");
+  } finally { dom.window.close(); teardownDom(); }
+});

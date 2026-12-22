@@ -504,7 +504,27 @@ def test_separated_sound_survives_deleting_the_generated_source(tmp_path, monkey
     assert media.extract_audio(spec)["id"] == item["id"]
     source.unlink()
     assert media.path_for(item["id"]).is_file()
-    assert media.listing()[0]["id"] == item["id"]
+    assert media.listing() == [], "it belongs to the timeline, not to the media bin"
+    media.to_bin(item["id"], "Trip S1 audio.m4a")
+    assert [(m["id"], m["name"]) for m in media.listing()] == [(item["id"], "Trip S1 audio.m4a")]
+    assert media.to_bin(item["id"], "again")["name"] == "Trip S1 audio.m4a", "a file already in the bin keeps its name"
+
+
+def test_a_separated_sound_goes_once_no_project_names_it(store, tmp_path, monkeypatch):
+    import os
+    from core import config
+
+    folder = tmp_path / "saved"
+    folder.mkdir()
+    monkeypatch.setattr(config, "PROJECTS_DIR", folder)
+    ids = {name: media.save_upload(f"{name}.m4a", b"sound", apart=name != "mine")["id"] for name in ("used", "damaged", "unused", "fresh", "mine")}
+    for name, mid in ids.items():
+        if name != "fresh":
+            os.utime(media.path_for(mid), (1, 1))
+    (folder / "a.json").write_text(f'{{"audio_tracks": [{{"pinned_bin_ref": "{ids["used"]}"}}]}}')
+    (folder / "b.json.bad").write_text(f'{{"audio_tracks": [{{"pinned_bin_ref": "{ids["damaged"]}"')
+    assert media.forget_unused_sounds() == 1
+    assert [name for name, mid in ids.items() if media.path_for(mid)] == ["used", "damaged", "fresh", "mine"]
 
 
 def test_a_turned_photo_is_listed_with_the_size_it_is_shown_with(store):

@@ -91,6 +91,7 @@ export const api = {
   setAddon: (id, enabled, options = {}) => call("POST", "/api/addons", { id, enabled, ...options }).then((d) => d.addons || []).then((list) => { kept.set("addons", Promise.resolve(list)); if (!list.length || list.some((a) => a.state === "pending")) kept.delete("addons"); return list; }),
   wireTargets: (node) => call("GET", `/api/wire-targets?node=${encodeURIComponent(node)}`),
   extractAudio: (source) => call("POST", "/api/media/extract-audio", source),
+  soundToBin: (id, name) => call("PATCH", `/api/media/${encodeURIComponent(id)}`, { bin: true, name }),
   setMediaSubject: (id, subject) => call("PATCH", `/api/media/${encodeURIComponent(id)}`, { subject }),
   readiness: () => call("GET", "/api/readiness"),
   kernelSpeed: () => call("GET", "/api/readiness?speed=1"),

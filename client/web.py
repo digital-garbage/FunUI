@@ -518,7 +518,7 @@ def _alone(state: Path) -> bool:
 
 
 def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> web.Application:
-    from core import routes as core_routes
+    from core import media, routes as core_routes
     app = web.Application(client_max_size=1 << 30, middlewares=[who_may(key)])
     table = web.RouteTableDef()
     sockets = set()
@@ -909,6 +909,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
                                 backend._set(None, "", ["The backend stopped answering. Looking again."])
                     await off(gone)
                     asyncio.get_running_loop().run_in_executor(searches, backend.search)
+        asyncio.get_running_loop().run_in_executor(None, media.forget_unused_sounds)
         return web.json_response(await off(backend.public))
 
     @table.post(P + "/api/backend")

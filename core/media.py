@@ -240,7 +240,7 @@ def listing() -> list[dict]:
             if now:                                                        # nothing stored any more: nothing to fill in, and a deleted row must not come back
                 _save_index(list(now.values()))
     forget_cleared_scratch()
-    out = [it for it in items if not it.get("scratch") and (config.MEDIA_DIR / it.get("filename", "")).is_file()]      # scratch files are not the user's: never listed
+    out = [it for it in items if not it.get("scratch") and not it.get("apart") and (config.MEDIA_DIR / it.get("filename", "")).is_file()]      # scratch files, and sounds that only live on a timeline, are not the user's: never listed
     out.sort(key=lambda i: i.get("added", 0), reverse=True)
     return out
 
@@ -251,7 +251,7 @@ def get(mid: str) -> dict | None:
     return next((it for it in _load_index() if it.get("id") == mid), None)
 
 
-def save_upload(orig_name: str, data: bytes, limit=..., mid: str | None = None) -> dict:
+def save_upload(orig_name: str, data: bytes, limit=..., mid: str | None = None, apart: bool = False) -> dict:
     """Write one uploaded file and record it. Raises ValueError for anything
     this store refuses -- an empty upload, an extension not on the allowlist,
     or a file over MAX_BYTES -- so the route can turn that into a 400 naming
@@ -284,6 +284,8 @@ def save_upload(orig_name: str, data: bytes, limit=..., mid: str | None = None) 
         "size": len(data),
         "added": time.time(),
     }
+    if apart:
+        entry["apart"] = True
     if entry["kind"] == "video":
         entry["sound"] = _has_sound(config.MEDIA_DIR / filename)
     if entry["kind"] in ("image", "video"):
@@ -305,7 +307,8 @@ def save_upload(orig_name: str, data: bytes, limit=..., mid: str | None = None) 
 
 
 def extract_audio(source: dict) -> dict | None:
-    """Keep a video's sound in the media bin, independent of the video file's lifetime."""
+    """Keep a video's sound as a file of its own, independent of the video file's lifetime. It belongs to the timeline that
+    plays it: the media bin does not list it until `to_bin`, and `forget_unused_sounds` removes it once no project names it."""
     import hashlib
     import subprocess
     import tempfile
@@ -322,9 +325,8 @@ def extract_audio(source: dict) -> dict | None:
     stat = path.stat()
     stamp = f"{path.resolve()}:{stat.st_size}:{stat.st_mtime_ns}"
     mid = hashlib.sha256(stamp.encode()).hexdigest()[:12]
-    if existing := get(mid):
-        if path_for(mid):
-            return existing
+    if existing := _sound_again(mid):
+        return existing
     if not video_pipe.probe(str(path))[3]:
         return None
     with tempfile.TemporaryDirectory(prefix="funui-audio-") as temp:
@@ -336,10 +338,60 @@ def extract_audio(source: dict) -> dict | None:
             raise ValueError("The sound could not be extracted from this video.")
         data = target.read_bytes()
     with _LOCK:
-        if existing := get(mid):
-            if path_for(mid):
-                return existing
-        return save_upload(f"{path.stem[:MAX_NAME - 10]} audio.m4a", data, limit=None, mid=mid)
+        if existing := _sound_again(mid):
+            return existing
+        return save_upload(f"{path.stem[:MAX_NAME - 10]} audio.m4a", data, limit=None, mid=mid, apart=True)
+
+
+def _sound_again(mid: str) -> dict | None:
+    """The sound already separated from this video, counted as fresh again."""
+    kept = path_for(mid)
+    if not kept:
+        return None
+    try:
+        kept.touch()
+    except OSError:
+        pass
+    return get(mid)
+
+
+def to_bin(mid: str, name="") -> dict | None:
+    """Show a separated sound in the media bin under `name`: from now on it is the user's own file."""
+    with _LOCK:
+        items = _load_index()
+        for it in items:
+            if it.get("id") == mid:
+                if it.pop("apart", None):
+                    it["added"] = time.time()
+                    it["name"] = " ".join(str(name or "").split())[:MAX_NAME] or it["name"]
+                    _save_index(items)
+                return it
+    return None
+
+
+#: A sound no project names is kept this long, so Undo in an open window still finds it.
+SOUND_REST = 24 * 3600
+
+
+def forget_unused_sounds() -> int:
+    """Remove every separated sound that no saved project names any more. A project that cannot be read may still need its
+    sounds, so nothing is removed then. -> how many were removed."""
+    old = []
+    for it in _load_index():
+        try:
+            if it.get("apart") and time.time() - (config.MEDIA_DIR / it["filename"]).stat().st_mtime > SOUND_REST:
+                old.append(it["id"])
+        except (OSError, KeyError):
+            continue
+    if not old:
+        return 0
+    try:
+        for path in Path(config.PROJECTS_DIR).glob("*.json*"):         # damaged copies (.bad) count too
+            text = path.read_text(encoding="utf-8", errors="replace")
+            old = [mid for mid in old if mid not in text]
+    except OSError:
+        return 0
+    return sum(delete(mid) for mid in old)
 
 
 def save_scratch(orig_name: str, data: bytes, folder) -> dict:
