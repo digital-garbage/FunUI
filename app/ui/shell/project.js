@@ -41,6 +41,9 @@ async function json(method, path, body, keepalive) {
   return res.status === 204 ? null : res.json();
 }
 
+import { dropMedia } from "./edits.js";
+import { ownerOf, UNIT_FIELDS } from "./scenes.js";
+
 export const list = () => json("GET", BASE).then((d) => d.projects || []);
 export const create = (name) => json("POST", BASE, { name });
 export const read = (id) => json("GET", `${BASE}/${encodeURIComponent(id)}`);
@@ -293,7 +296,7 @@ export function createProject({ onChange, onError, onOpen, onSaved, keepConsiste
       const mine = ++generation;
       await beforeSwitch(); await saved();
       const imported = await json("POST", `${BASE}/import`, data);
-      const here = await json("GET", "/fun/api/media").then((r) => new Set((r.media || []).map((m) => m.id)), () => new Set());
+      const here = await json("GET", "/fun/api/media").then((r) => new Set((r.media || []).map((m) => m.id)), () => null);       // no answer: nothing is known to be missing
       const go = await settle(mine).catch((err) => { remove(imported.id).catch(() => {}); throw err; });
       if (!go) {
         remove(imported.id).catch(() => {});   // superseded -- see newProject()
@@ -304,10 +307,8 @@ export function createProject({ onChange, onError, onOpen, onSaved, keepConsiste
       recent = [{ id: project.id, name: project.name }, ...recent];
       selected = (project.scenes || [])[0]?.id ?? null;
       // a project file carries no media: a picture it named that is not in this bin is let go
-      const lost = (id) => !here.has(id);
-      const carried = Object.keys(project.fixed_references || {}).some(lost) || (project.scenes || []).some((sc) => (sc.references || []).some(lost));
-      project.fixed_references = Object.fromEntries(Object.entries(project.fixed_references || {}).filter(([id]) => !lost(id)));
-      for (const sc of project.scenes || []) sc.references = (sc.references || []).filter((id) => !lost(id));
+      const lost = (id) => Boolean(here) && !here.has(id);
+      const carried = dropMedia(project, lost);
       forget();
       opened();
       // the cleared state is what the server keeps too (not through the edit timer: a pending edit of the old project must stay pending)
@@ -498,7 +499,7 @@ export function createProject({ onChange, onError, onOpen, onSaved, keepConsiste
     /** One field of one scene. Everything a scene holds but its id goes through
      *  here, so there is one place that saves and one that says it changed. */
     setScene(id, key, value) {
-      const scene = sceneAt(id);
+      const scene = UNIT_FIELDS.includes(key) ? ownerOf(project, sceneAt(id)) : sceneAt(id);
       if (!scene || scene[key] === value) return;
       remember(key === "text" || key === "anchor" ? `${id}|${key}` : "");
       scene[key] = value;

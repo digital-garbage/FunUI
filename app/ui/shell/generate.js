@@ -19,25 +19,24 @@ export function createGenerate({ pipeline }) {
   };
   // The hooks session.js calls on its page.transport. Nothing here draws.
   const transport = {
-    generate: { setDisabled() {} }, draw() {},
     say: (msg) => fire("say", msg), warn: (msg) => fire("warn", msg),
     hold: (msg) => fire("hold", msg), release: (state) => fire("release", state),
   };
 
   // Which scenes/project the next run belongs to, read when it actually queues (and sent as extra_data so a
   // reload mid-run can find it again). `inputs` is {slotId: {input: value}}.
-  let ranFor = null, ranForList = [], ranForProject = null, pendingInputs = null, pendingSlots = null;
+  let ranFor = null, ranForList = [], ranForProject = null, ranAs = null, pendingInputs = null, pendingSlots = null;
 
   const session = wire({
     run, page: { transport }, check, id, queuedFor, finishedFor,
     slots: () => pendingSlots || pipeline.slots(),     // the pipeline as it was at the click, when the caller froze it
     inputs: async () => pendingInputs || {},
     extra: () => (ranForProject && ranFor
-      ? { funui_scene_id: ranFor, funui_scene_ids: ranForList, funui_project_id: ranForProject } : null),
-    onAdopt: (sceneId, projectId, sceneIds) => {
+      ? { funui_scene_id: ranFor, funui_scene_ids: ranForList, funui_project_id: ranForProject, ...(ranAs ? { funui_made: ranAs } : {}) } : null),
+    onAdopt: (sceneId, projectId, sceneIds, made) => {
       ranFor = sceneId; ranForProject = projectId;
       ranForList = (sceneIds && sceneIds.length) ? sceneIds : (sceneId ? [sceneId] : []);
-      fire("adopt", { sceneId, projectId, sceneIds: ranForList });
+      fire("adopt", { sceneId, projectId, sceneIds: ranForList, made: made || undefined });
     },
   });
 
@@ -63,11 +62,12 @@ export function createGenerate({ pipeline }) {
     waitForTerminal: () => waitForTerminal(run),
     ready: session.ready,
     /** Queue one run; resolves true once it is on the backend's queue. */
-    async generate({ sceneId, sceneIds, projectId, inputs, slots } = {}) {
+    async generate({ sceneId, sceneIds, projectId, inputs, slots, made } = {}) {
       pendingSlots = slots || null;
       ranFor = sceneId || null;
       ranForList = (sceneIds && sceneIds.length) ? sceneIds : (sceneId ? [sceneId] : []);
       ranForProject = projectId || null;
+      ranAs = made || null;
       pendingInputs = inputs || null;
       return session.generate();
     },

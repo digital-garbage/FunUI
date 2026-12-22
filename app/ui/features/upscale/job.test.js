@@ -4,9 +4,9 @@ import { keepsSize, qualityLabel, swap, upscale } from "./job.js";
 
 const m = (f, sub = "") => ({ filename: f, subfolder: sub, type: "output" });
 
-test("swap replaces the file under every render and ghost that plays it, and nothing else", () => {
-  const p = { scene_renders: { a: { media: m("x.mp4"), inSec: 1 }, b: { media: m("x.mp4") }, c: { media: m("y.mp4") } }, scene_ghosts: [{ id: "g", media: m("x.mp4") }] };
-  assert.equal(swap(p, m("x.mp4"), m("up.mp4", "funui_upscaled")), 3);
+test("swap replaces the file under every render that plays it, and nothing else", () => {
+  const p = { scene_renders: { a: { media: m("x.mp4"), inSec: 1 }, b: { media: m("x.mp4") }, c: { media: m("y.mp4") } } };
+  assert.equal(swap(p, m("x.mp4"), m("up.mp4", "funui_upscaled")), 2);
   assert.equal(p.scene_renders.a.media.filename, "up.mp4"); assert.equal(p.scene_renders.a.inSec, 1);
   assert.equal(p.scene_renders.c.media.filename, "y.mp4");
 });

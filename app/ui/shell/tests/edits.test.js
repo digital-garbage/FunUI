@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addScene, removeScene, removeFromPlan, restoreToPlan, reorder, resize, trimLeft, slip, split, nudge, dropEmptyGhosts } from "../edits.js";
+import { addScene, removeScene, restoreToPlan, reorder, resize, trimLeft, slip, split, nudge, dropMedia } from "../edits.js";
 import { seconds, segments } from "../scenes.js";
 
 const mk = (extra = {}) => ({
-  num_frames_per_scene: 97, frame_rate: 25, scene_renders: {}, scene_ghosts: [],
+  num_frames_per_scene: 97, frame_rate: 25, scene_renders: {},
   scenes: [{ id: "a", text: "A", source: { type: "empty" } }, { id: "b", text: "B", source: { type: "carry" } }],
   ...extra,
 });
@@ -15,14 +15,13 @@ test("a new scene goes on the end, empty", () => {
   assert.deepEqual([p.scenes.length, sc.text, sc.source.type], [3, "", "carry"]);
 });
 
-test("removing a scene leaves nothing behind: no clip, no render, no ghost", () => {
+test("removing a scene leaves nothing behind: no clip, no render", () => {
   const p = mk({ scene_renders: { b: { media: { filename: "x.mp4" }, inSec: 2 } } });
   removeScene(p, "b");
   assert.deepEqual(p.scenes.map((s) => s.id), ["a"]);
-  assert.deepEqual(p.scene_ghosts, []);
   assert.equal(p.scene_renders.b, undefined);
   removeScene(p, "a");
-  assert.deepEqual(p.scene_ghosts, []);
+  assert.deepEqual([p.scenes, p.scene_renders], [[], {}]);
 });
 
 test("removing the root of a cut hands its prompt and source to the next cut", () => {
@@ -34,14 +33,12 @@ test("removing the root of a cut hands its prompt and source to the next cut", (
   assert.deepEqual([left.cut_offset_frames, left.text, left.source.type], [0, "A", "empty"]);
 });
 
-test("a unit with a render stays on the timeline when taken out of the plan, and can come back", () => {
-  const p = mk({ scene_renders: { a: { media: { filename: "x.mp4" } } } });
-  removeFromPlan(p, "a");
-  assert.deepEqual([p.scenes[0].excluded, p.scenes[0].removed_from_plan], [true, true]);
+test("a scene an earlier build took out of the plan can come back", () => {
+  const p = mk();
+  Object.assign(p.scenes[0], { excluded: true, removed_from_plan: true });
   restoreToPlan(p, "a");
   assert.deepEqual([p.scenes[0].excluded, p.scenes[0].removed_from_plan], [false, false]);
 });
-
 test("reordering the cut pins an order and never touches the plan", () => {
   const p = mk();
   assert.equal(reorder(p, "a", 1, ["a", "b"]), true);
@@ -116,10 +113,24 @@ test("nudge: a clip dropped later leaves a pause before it, dropped back it clos
   assert.equal(nudge(p, "a", 4), false);                    // the first clip has nothing before it to hold a pause
 });
 
-test("ghosts left in a project from before are all swept away", () => {
-  const p = { scene_ghosts: [{ id: "a", media: null, pendingGen: true }, { id: "b", media: { filename: "b.mp4" } }] };
-  assert.equal(dropEmptyGhosts(p), true);
-  assert.deepEqual(p.scene_ghosts, []);
-  assert.equal(dropEmptyGhosts(p), false);
-  assert.equal(dropEmptyGhosts({}), false);
+test("removing the root of a cut hands over the pictures and prefix it has now, not those of the split", () => {
+  const p = mk();
+  Object.assign(p.scenes[0], { references: ["old"], first_frame: "f0", last_frame: "l0", anchor: "old prefix" });
+  const second = split(p, "a", 49);
+  Object.assign(p.scenes[0], { references: ["new"], first_frame: "f1", last_frame: null, source_image: "s1" });
+  delete p.scenes[0].anchor;
+  removeScene(p, "a");
+  const left = p.scenes.find((s) => s.id === second.id);
+  assert.deepEqual([left.references, left.first_frame, left.last_frame, left.source_image, "anchor" in left], [["new"], "f1", null, "s1", false]);
+});
+
+test("media gone from the bin leaves every place the model would be given it from", () => {
+  const p = mk({ fixed_source_image: "x", fixed_references: { x: 1, k: 2 } });
+  Object.assign(p.scenes[0], { source_image: "x", first_frame: "x", last_frame: "k", references: ["k", "x"] });
+  Object.assign(p.scenes[1], { last_frame: "x" });
+  assert.equal(dropMedia(p, (id) => id === "x"), true);
+  assert.deepEqual([p.fixed_source_image, p.fixed_references], [null, { k: 2 }]);
+  assert.deepEqual([p.scenes[0].source_image, p.scenes[0].first_frame, p.scenes[0].last_frame, p.scenes[0].references], ["", null, "k", ["k"]]);
+  assert.equal(p.scenes[1].last_frame, null);
+  assert.equal(dropMedia(p, (id) => id === "x"), false, "nothing left to drop");
 });

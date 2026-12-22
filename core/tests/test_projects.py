@@ -538,9 +538,9 @@ def test_a_v4_project_comes_back_whole():
     raw = _v4()
     back = projects.Project.from_dict(raw).to_dict()
     gone = {k for k in raw if k not in back}
-    assert gone == {"global_prompt"}, gone           # the Story is derived from the scenes now
+    assert gone == {"global_prompt", "scene_ghosts"}, gone           # the Story is derived from the scenes now, and a removed scene leaves nothing behind
     for key in raw:
-        if key in ("global_prompt", "id", "updated_at", "scenes", "editor_settings"):
+        if key in ("global_prompt", "scene_ghosts", "id", "updated_at", "scenes", "editor_settings"):
             continue
         assert back[key] == raw[key], key
     assert back["editor_settings"] == raw["editor_settings"]

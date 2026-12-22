@@ -28,12 +28,11 @@ test("the cut follows the plan until a person orders it, then keeps their order 
   assert.deepEqual(orderedScenes(p).map((s) => s.id), ["c", "a", "b"]);
 });
 
-test("segments lay scenes, ghosts and pauses end to end", () => {
-  const p = { ...P, scene_ghosts: [{ id: "g", afterSceneId: "a", durationSec: 2 }] };
-  const segs = segments(p);
-  assert.deepEqual(segs.map((s) => s.id), ["a", "ghost:g", "b", "c", "gap:c"]);
-  assert.equal(segs[2].start, 97 / 25 + 2);
-  assert.equal(totalSeconds(p), 3 * (97 / 25) + 2 + 1);
+test("segments lay scenes and pauses end to end", () => {
+  const segs = segments(P);
+  assert.deepEqual(segs.map((s) => s.id), ["a", "b", "c", "gap:c"]);
+  assert.equal(segs[1].start, 97 / 25);
+  assert.equal(totalSeconds(P), 3 * (97 / 25) + 1);
 });
 
 test("a gen unit is its own id unless a cut says otherwise", () => {

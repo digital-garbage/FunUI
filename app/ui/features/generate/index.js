@@ -1,6 +1,7 @@
 // Generate / Selected / Stop: queue generated units one after another and put each result on its clips.
 import { composer as c } from "../../composer/composer.js";
 import { isGenerative, isVideoClip, genUnitId, unitRoot, effFrames, effFps } from "../../shell/scenes.js";
+import { dropMedia } from "../../shell/edits.js";
 import { QUEUED, RUNNING } from "../../shell/run.js";
 import { jobsRunning, onJobs, stopJobs } from "../../shell/renders.js";
 import { inPlace } from "../../shell/place.js";
@@ -103,19 +104,8 @@ export default {
         const snap = structuredClone(p.project);
         // A picture deleted from the bin (in another project, or on another machine) is still named by id here: it would fail the run in the backend.
         const bin = await Promise.resolve().then(() => app.api.media()).then((r) => new Set((r.media || []).map((m) => m.id)), () => null);
-        const dead = (id) => bin && id && !bin.has(id);
-        const prune = (pr) => {
-          if (dead(pr.fixed_source_image)) pr.fixed_source_image = null;
-          const fx = pr.fixed_references || {}, deadFx = Object.keys(fx).filter(dead);      // a fixed slot whose picture is gone goes too, or every scene sends it
-          for (const id of deadFx) delete fx[id];
-          if (deadFx.length) pr.fixed_references = fx;
-          return pr.scenes.reduce((hit, s) => {
-            const had = dead(s.source_image) || (s.references || []).some(dead);
-            if (dead(s.source_image)) s.source_image = "";
-            if (had) s.references = (s.references || []).filter((r) => !dead(r));
-            return hit || had;
-          }, deadFx.length > 0);
-        };
+        const dead = (id) => Boolean(bin) && !bin.has(id);
+        const prune = (pr) => dropMedia(pr, dead);
         if (prune(snap)) { tell("Some pictures this project used are no longer in the media bin; they were removed from their scenes."); p.edit(prune); }
         const fixedSeed = times === 1 && p.pref("random_seed", true) === false;        // takes are compared across seeds: always fresh ones
         const drawn = new Map();
@@ -157,7 +147,7 @@ export default {
           const done = g.waitForTerminal();             // listening before the run starts, so a fast one is not missed
           said = false;
           current = snap.scenes.findIndex((s) => s.id === root.id) + 1;
-          const queued = await g.generate({ sceneId: root.id, projectId: pid, inputs, slots: frozen });
+          const queued = await g.generate({ sceneId: root.id, projectId: pid, inputs, slots: frozen, made: { frames, rate: modelRate(frozen) || undefined, text: root.text || "", expandedText } });
           current = 0;
           if (once.onQueued) await once.onQueued();
           if (!queued) {
@@ -275,13 +265,13 @@ export default {
       put(go.node, stop.node, ...(why && !cardShows() ? [c.text.sm({ text: why }).node] : []));
     }
     // A run found after a reload belongs to this page's last session: its result still goes on its clips.
-    const claim = ({ sceneId, projectId }) => {
+    const claim = ({ sceneId, projectId, made = {} }) => {
       const sc = p.project && p.project.id === projectId && p.project.scenes.find((s) => s.id === sceneId);
       if (!sc) return false;
       const unit = genUnitId(sc);
       const finish = (end) => {
         const im = g.run.state.images;
-        if ((end === g.DONE || end === g.FAILED) && im.length) record(projectId, unit, im[im.length - 1], undefined, g.run.state.promptId, undefined, undefined, modelRate(app.pipeline.slots()));
+        if ((end === g.DONE || end === g.FAILED) && im.length) record(projectId, unit, im[im.length - 1], made.frames, g.run.state.promptId, made.text, made.expandedText, made.rate || modelRate(app.pipeline.slots()));
         if (end === g.DONE && im.length) { /* on its clips */ }
         else if (end === g.FAILED) tell((g.run.state.error && g.run.state.error.message) || "A run from before the reload failed.");
         else if (end !== g.CANCELLED) tell("A run from before the reload ended without a result that could be attached. Generate again.");
@@ -305,7 +295,7 @@ export default {
         if ((phase === g.DONE || phase === g.FAILED) && images.length) {
           over();
           if (phase === g.FAILED) tell((error && error.message) || "A run from before the reload failed.");
-          Promise.resolve(record(a.projectId, (pr) => { const s = pr.scenes.find((x) => x.id === a.sceneId); return s ? genUnitId(s) : null; }, images[images.length - 1], undefined, promptId)).then((kept) => {
+          Promise.resolve(record(a.projectId, (pr) => { const s = pr.scenes.find((x) => x.id === a.sceneId); return s ? genUnitId(s) : null; }, images[images.length - 1], (a.made || {}).frames, promptId, (a.made || {}).text, (a.made || {}).expandedText, (a.made || {}).rate)).then((kept) => {
             if (kept === true) c.toast.info({ text: phase === g.DONE ? "A run from before the reload finished. Its result is in its own project." : "The part of the video finished before the failure is in its own project." });
             else if (kept === false) tell("A run from before the reload finished, but its scene was removed. The result is in the results folder.");
           });

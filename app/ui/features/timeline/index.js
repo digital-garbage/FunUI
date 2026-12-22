@@ -62,28 +62,18 @@ const stage = {
         edit((pr) => edge === "out" ? edits.resize(pr, id, dur + d, TRIM_GRID) : d > 0 && edits.trimLeft(pr, id, d, TRIM_GRID));   // the left edge only cuts in
       },
       onNudge: (id, sec) => edit((pr) => edits.nudge(pr, id, sec)),
-      onReorder: (id, index) => edit((pr) => {      // the stage counts ghosts and pauses too; the cut counts scenes
+      onReorder: (id, index) => edit((pr) => {      // the stage counts pauses too; the cut counts scenes
         const all = segments(pr).filter((s) => s.id !== id);
         return edits.reorder(pr, id, all.slice(0, index).filter((s) => s.kind === "scene").length, sceneIds(pr));
       }),
     });
     const clipActions = (sc) => [{ label: "Remove", title: "Remove this clip", onClick: () => edit((pr) => edits.removeScene(pr, sc.id)) }];
-    const ghostActions = (g) => [{ label: "✕", title: "Remove from the timeline",
-      onClick: () => edit((pr) => { pr.scene_ghosts = (pr.scene_ghosts || []).filter((x) => x.id !== g.id); return true; }) }];
-
-    // A removed scene leaves no ghost; any left in a project from before are gone at once.
-    const sweep = () => {
-      const open = p.project;
-      if (!open) return;
-      if ((open.scene_ghosts || []).length) edit((pr) => edits.dropEmptyGhosts(pr));
-    };
     const draw = () => {
-      sweep();
       const open = p.project, { audio, overlay } = app.timelineSelection;
       if (!open) return view.setLanes([]);
       const picked = audio || overlay ? [] : sel.ids;
       const focus = picked.includes(sel.focus) ? sel.focus : null;
-      view.setLanes([videoLane(open, picked, focus, clipActions, ghostActions, (sc) => (app.clipTags || []).flatMap((f) => { try { return f(sc); } catch { return []; } })),
+      view.setLanes([videoLane(open, picked, focus, clipActions, (sc) => (app.clipTags || []).flatMap((f) => { try { return f(sc); } catch { return []; } })),
         ...extra.flatMap((e) => { try { return e.lanes(open); } catch { return []; } })].filter(Boolean));
     };
     const setZoom = (z) => { zoom = Math.min(ZOOM.length - 1, Math.max(0, z)); view.setZoom(ZOOM[zoom]); };

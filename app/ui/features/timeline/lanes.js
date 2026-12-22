@@ -9,13 +9,12 @@ const stillOf = (m, run) => `/fun/api/m/render/poster?filename=${encodeURICompon
 
 const first = (t) => { const line = (t || "").split("\n")[0] || ""; return line.length > 200 ? `${line.slice(0, 200)}…` : line; };
 
-export function videoLane(p, picked, focus, actions = () => [], ghostActions = () => [], tags = () => []) {
+export function videoLane(p, picked, focus, actions = () => [], tags = () => []) {
   const renders = p.scene_renders || {};
   return {
     id: "video", label: "Video", kind: "video", reorder: true, nudge: true, slip: true,
     clips: segments(p).map((seg) => {
       if (seg.kind === "gap") return { id: seg.id, start: seg.start, dur: seg.dur, title: "pause", ghost: true };
-      if (seg.kind === "ghost") return { id: seg.id, start: seg.start, dur: seg.dur, title: first(seg.ghost.text) || "removed", ghost: true, actions: ghostActions(seg.ghost) };
       const sc = seg.scene;
       const rendered = Boolean(renders[sc.id]);
       return {

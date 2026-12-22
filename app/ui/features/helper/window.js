@@ -1,7 +1,7 @@
 // The helper: ask the model to act on the project. It sees a sheet of the scenes and proposes changes; each one is a card with Allow and
 // Disallow, and an allowed change is made here, in the open project (so it can be undone like any other edit).
 import { composer as c } from "../../composer/composer.js";
-import { effFps, effFrames, genUnitId, snapFrames } from "../../shell/scenes.js";
+import { effFps, effFrames, genUnitId, ownerOf, snapFrames } from "../../shell/scenes.js";
 import { gridOf } from "../../shell/frame_grid.js";
 import { addScene, split } from "../../shell/edits.js";
 import { applyStory, shownStory } from "../../shell/story.js";
@@ -74,7 +74,7 @@ const actionsLine = (app) => {
 /** The project as the model reads it: one line per scene, numbered from 1, with its length and prompt. */
 export function sheetOf(project) {
   if (!project) return "";
-  const fps = Number(project.frame_rate) || 25, units = (project.scenes || []).map(genUnitId), lines = (project.scenes || []).map((s, i) => `Scene ${i + 1} (${(effFrames(s, project) / effFps(s, project)).toFixed(2)} s${s.excluded ? ", left out" : ""}${refsOf(s, project.fixed_references)}${typeof s.anchor === "string" ? `, own prefix: ${s.anchor.trim() || "(none)"}` : ""}${units.filter((u) => u === units[i]).length > 1 ? `, one clip with scenes ${units.map((u, j) => (u === units[i] ? j + 1 : 0)).filter(Boolean).join(" and ")}` : ""}): ${(s.text || "").trim() || "(empty)"}`);
+  const fps = Number(project.frame_rate) || 25, units = (project.scenes || []).map(genUnitId), lines = (project.scenes || []).map((s, i) => `Scene ${i + 1} (${(effFrames(s, project) / effFps(s, project)).toFixed(2)} s${s.excluded ? ", left out" : ""}${refsOf(ownerOf(project, s), project.fixed_references)}${typeof s.anchor === "string" ? `, own prefix: ${s.anchor.trim() || "(none)"}` : ""}${units.filter((u) => u === units[i]).length > 1 ? `, one clip with scenes ${units.map((u, j) => (u === units[i] ? j + 1 : 0)).filter(Boolean).join(" and ")}` : ""}): ${(s.text || "").trim() || "(empty)"}`);
   const vars = (project.variables || []).map((v) => `$${v.name} = ${String(v.value).slice(0, 200)}`);
   return [`Anchor (also called prefix, put in front of every scene prompt): ${(project.anchor || "").trim() || "(empty)"}`, `Postfix (${project.postfix_enabled === false ? "switched off" : "on"}): ${(project.postfix || "").trim() || "(empty)"}`, `Negative prompt: ${(project.negative || "").trim() || "(empty)"}`,
     `Variables: ${vars.length ? "" : "(none)"}`, ...vars, `Default clip length: ${((project.num_frames_per_scene || 97) / fps).toFixed(2)} seconds at ${fps} fps.`, ...lines].join("\n");
@@ -131,9 +131,10 @@ export function applyAction(project, ev, ps, api, app) {
     if (!(at >= 0 && at < n)) return "no such scene";
     project.edit((pr) => {
       const sc = pr.scenes[at];
-      if (typeof a.text === "string" && a.text.trim()) sc.text = a.text.trim();
-      if (typeof a.prefix === "string") sc.anchor = a.prefix.trim();
-      else if (a.project_prefix === true) delete sc.anchor;
+      const own = ownerOf(pr, sc);        // a cut's prompt and prefix are the whole uncut scene's
+      if (typeof a.text === "string" && a.text.trim()) own.text = a.text.trim();
+      if (typeof a.prefix === "string") own.anchor = a.prefix.trim();
+      else if (a.project_prefix === true) delete own.anchor;
       if (typeof a.seconds === "number" && a.seconds > 0) { sc.frames = secs(pr, sc, a.seconds); sc.frames_mode = "custom"; }
       return true;
     });
@@ -158,7 +159,7 @@ export function applyAction(project, ev, ps, api, app) {
   if (ev.tool === "copy_reference") {
     const to = Number(a.scene) - 1, from = Number(a.from_scene) - 1;
     if (!(to >= 0 && to < n && from >= 0 && from < n && to !== from)) return "no such scene";
-    project.edit((pr) => { const src = pr.scenes[from], dst = pr.scenes[to]; dst.references = [...(src.references || [])]; if (src.source_image) dst.source_image = src.source_image; else delete dst.source_image; return true; });
+    project.edit((pr) => { const src = ownerOf(pr, pr.scenes[from]), dst = ownerOf(pr, pr.scenes[to]); dst.references = [...(src.references || [])]; if (src.source_image) dst.source_image = src.source_image; else delete dst.source_image; return true; });
     if (app && app.selection) app.selection.pick(project.project.scenes[to].id);        // the media bin shows the references of the picked scene
     return `Scene ${to + 1} uses the references of scene ${from + 1}`;
   }
@@ -184,9 +185,9 @@ export function applyAction(project, ev, ps, api, app) {
     if (!(from >= 0 && from < n)) return "no such scene";
     let given = 0;
     project.edit((pr) => {
-      const src = pr.scenes[from], fx = pr.fixed_references || {};
+      const src = ownerOf(pr, pr.scenes[from]), fx = pr.fixed_references || {};
       for (const sc of pr.scenes) {
-        if (sc === src) continue;
+        if (sc === src || ownerOf(pr, sc) !== sc) continue;
         const plan = sceneReferences(sc, fx), add = (src.references || []).filter((id) => !plan.ids.includes(id));
         if (add.length && plan.ids.length + add.length <= MAX_REFERENCES) { sc.references = [...(sc.references || []), ...add]; given += 1; }
       }

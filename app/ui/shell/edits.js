@@ -1,10 +1,10 @@
 // Changes to a project's scenes, as plain functions on the open project: `project.edit((p) => addScene(p))`.
 // Each mutates in place and answers truthy when it changed something. They know what a scene IS (gen units,
-// ghosts, the cut order) and nothing about the screen.
+// the cut order) and nothing about the screen.
 import { trackFor } from "./audio.js";
 import { segments } from "./scenes.js";
 import {
-  genUnitId, isVideoClip, isSubclip, effFps, effFrames, seconds, snapFrames, LTX_GRID,
+  UNIT_FIELDS, genUnitId, isVideoClip, isSubclip, effFps, effFrames, seconds, snapFrames, LTX_GRID,
 } from "./scenes.js";
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -31,23 +31,23 @@ export function clearReferences(p) {
   return n;
 }
 
-// A removed scene leaves nothing on the timeline: no clip, and no ghost of its prompt either (a ghost with no scene behind it is a stale thing to look at).
-function ghostOrDrop(p, sc) {
-  const renders = p.scene_renders || (p.scene_renders = {});
-  delete renders[sc.id];
-  p.scene_ghosts = (p.scene_ghosts || []).filter((g) => g.id !== sc.id);
+/** Let go of every picture, clip and sound the project gives the model that `gone(id)` says is no longer in the media bin. -> whether anything went. */
+export function dropMedia(p, gone) {
+  let hit = false;
+  const lost = (id) => Boolean(id) && gone(id);
+  if (lost(p.fixed_source_image)) { p.fixed_source_image = null; hit = true; }
+  const fixed = Object.entries(p.fixed_references || {}), kept = fixed.filter(([id]) => !lost(id));
+  if (kept.length < fixed.length) { p.fixed_references = Object.fromEntries(kept); hit = true; }
+  for (const s of p.scenes || []) {
+    if (lost(s.source_image)) { s.source_image = ""; hit = true; }
+    for (const key of ["first_frame", "last_frame"]) if (lost(s[key])) { s[key] = null; hit = true; }
+    if ((s.references || []).some(lost)) { s.references = s.references.filter((id) => !lost(id)); hit = true; }
+  }
+  return hit;
 }
 
-/** Ghosts left in a project from before (or by anything else) are no clip at all: they all go. -> whether any went. */
-export function dropEmptyGhosts(p) {
-  const before = (p.scene_ghosts || []).length;
-  if (!before) return false;
-  p.scene_ghosts = [];
-  return true;
-}
-
-/** Remove one scene. A root that owned a cut unit hands its prompt, source and offset to the next cut. */
-export function removeScene(p, id, { pending = false } = {}) {
+/** Remove one scene. A root that owned a cut unit hands its prompt, pictures, source and offset to the next cut. */
+export function removeScene(p, id) {
   const at = index(p, id);
   if (at < 0) return false;
   const sc = p.scenes[at];
@@ -56,7 +56,7 @@ export function removeScene(p, id, { pending = false } = {}) {
   if (!isSubclip(sc) && mates.length > 1) {
     const next = mates.find((s) => s.id !== id);
     next.cut_offset_frames = 0;
-    next.text = sc.text || next.text;
+    for (const key of UNIT_FIELDS) { if (sc[key] === undefined) delete next[key]; else next[key] = clone(sc[key]); }
     if (sc.rating) { next.rating = sc.rating; next.rated = sc.rated || {}; }
     next.source = clone(sc.source || next.source || {});
     if (p.scene_variants && p.scene_variants[id]) { p.scene_variants[next.id] = p.scene_variants[id]; delete p.scene_variants[id]; }       // the takes follow the unit's new root
@@ -65,25 +65,13 @@ export function removeScene(p, id, { pending = false } = {}) {
       .forEach((s) => { s.cut_offset_frames = Math.max(0, s.cut_offset_frames - removedFrames); });
   }
   p.audio_tracks = (p.audio_tracks || []).filter((t) => !(t.kind === "separated" && t.scene_id === id));       // its sound goes with it: a lane with no clip could not be reached
-  const anchor = at > 0 ? p.scenes[at - 1].id : null;
-  p.scene_ghosts = (p.scene_ghosts || []).map((g) => (g.afterSceneId === id ? { ...g, afterSceneId: anchor } : g));
-  ghostOrDrop(p, sc);
+  if (p.scene_renders) delete p.scene_renders[id];
   p.scenes = p.scenes.filter((s) => s.id !== id);
   if (p.timeline_order) p.timeline_order = p.timeline_order.filter((x) => x !== id);
   return true;
 }
 
-/** Out of the plan but still on the timeline: a unit that has a render is kept, excluded from generation. */
-export function removeFromPlan(p, id) {
-  const sc = p.scenes.find((s) => s.id === id);
-  if (!sc) return false;
-  const unit = p.scenes.filter((s) => genUnitId(s) === genUnitId(sc));
-  const rendered = isVideoClip(sc) || unit.some((s) => p.scene_renders && p.scene_renders[s.id] && p.scene_renders[s.id].media);
-  if (!rendered) return removeScene(p, id);
-  unit.forEach((s) => { s.excluded = true; s.removed_from_plan = true; });
-  return true;
-}
-
+/** Back into the plan: a unit an earlier build took out of it but kept on the timeline. */
 export function restoreToPlan(p, id) {
   const sc = p.scenes.find((s) => s.id === id);
   if (!sc) return false;
@@ -112,7 +100,7 @@ export function nudge(p, id, startSec) {
   if (at < 0) return false;
   let i = at - 1;
   while (i >= 0 && segs[i].kind === "gap") i--;                // the pause already in front of it
-  const held = i >= 0 ? segs.slice(0, i + 1).reverse().find((s) => s.kind === "scene") : null;       // the pause lives on the last scene before it (ghosts sit between)
+  const held = i >= 0 ? segs.slice(0, i + 1).reverse().find((s) => s.kind === "scene") : null;       // the pause lives on the last scene before it
   if (!held) return false;
   const before = segs[at - 1] && segs[at - 1].kind === "gap" ? segs[at - 1].dur : 0;
   const ends = segs[at].start - before;

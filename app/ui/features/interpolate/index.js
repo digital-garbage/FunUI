@@ -65,16 +65,18 @@ export default {
     onGaveUp((media, step) => { if (step === "upscale" && p.pref("interpolateMode", "never") === "always") run(media); });
 
     // "Always": a render that appears after the project was opened is interpolated. What was there on open is left alone.
+    // Nor is a file that is already on a clip or among the takes: a split, or stepping to another take, makes no video.
     let seen = null, obj = null;
+    const files = (pr) => new Set([...Object.values(pr.scene_renders || {}), ...Object.values(pr.scene_variants || {}).flat()].filter((r) => r && r.media).map((r) => keyOf(r.media)));
     const watch = () => {
       const open = p.project;
       if (!open) { seen = null; obj = null; return; }
-      const now = new Map(Object.entries(open.scene_renders || {}).filter(([, r]) => r && r.media).map(([id, r]) => [id, keyOf(r.media)]));
+      const now = files(open);
       if (open !== obj || !seen) { obj = open; seen = now; return; }       // another project, or undo/redo put an older copy back: not a new render
       if (p.pref("interpolateMode", "never") === "always") {
-        const fresh = new Map([...now].filter(([id, k]) => seen.get(id) !== k));
+        const fresh = new Map(Object.values(open.scene_renders || {}).filter((r) => r && r.media && !seen.has(keyOf(r.media))).map((r) => [keyOf(r.media), r.media]));
         const pending = (m) => p.pref("upscaleMode", "never") === "always" && !wentThrough(m, "upscale");   // Upscale goes first; its result comes back as a new render
-        for (const media of new Map([...fresh.keys()].map((id) => [fresh.get(id), open.scene_renders[id].media])).values()) if (!pending(media)) run(media);
+        for (const media of fresh.values()) if (!pending(media)) run(media);
       }
       seen = now;
     };

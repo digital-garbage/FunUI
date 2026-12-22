@@ -19,6 +19,10 @@ export function unitRoot(p, unit) {
   const group = (p.scenes || []).filter((s) => genUnitId(s) === unit);
   return group.find((s) => !isSubclip(s)) || group[0] || null;
 }
+
+/** What the model is given for a unit is held by its root: a cut shows and changes the root's, since the whole uncut scene is made at once. */
+export const UNIT_FIELDS = ["text", "anchor", "source_image", "first_frame", "last_frame", "references"];
+export const ownerOf = (p, sc) => (isSubclip(sc) && unitRoot(p, genUnitId(sc))) || sc;
 export const unitSceneIds = (p, unit) => (p.scenes || []).filter((s) => genUnitId(s) === unit && !s.excluded).map((s) => s.id);
 
 /** Frame counts a model can make: `base + k * step`. LTX is 8k+1; a family says its own (see the probe). */
@@ -69,34 +73,14 @@ export function orderedScenes(p) {
   return out;
 }
 
-const ghostSeconds = (g, p) => g.durationSec != null ? g.durationSec
-  : ((g.frames_mode !== "project" && g.frames != null ? g.frames : p.num_frames_per_scene) || 1)
-    / ((g.fps_mode !== "project" && g.fps != null ? g.fps : p.frame_rate) || 25);
-
-/** What the timeline plays, in order, with where each part starts: scenes, the ghosts of removed scenes that
- *  still have a clip, and the pauses between. -> [{ kind, id, scene?, ghost?, start, dur }] */
+/** What the timeline plays, in order, with where each part starts: scenes and the pauses between. -> [{ kind, id, scene?, start, dur }] */
 export function segments(p) {
-  const ghosts = p.scene_ghosts || [];
-  const after = new Map();
-  for (const g of ghosts) {
-    const key = g.afterSceneId || "";
-    if (!after.has(key)) after.set(key, []);
-    after.get(key).push(g);
-  }
-  const placed = new Set();
   const flat = [];
-  const addGhosts = (key) => (after.get(key) || []).forEach((g) => {
-    if (!placed.has(g.id)) { placed.add(g.id); flat.push({ kind: "ghost", id: `ghost:${g.id}`, ghost: g, dur: ghostSeconds(g, p) }); }
-  });
-  addGhosts("");
   for (const sc of orderedScenes(p)) {
     flat.push({ kind: "scene", id: sc.id, scene: sc, dur: seconds(sc, p) });
-    addGhosts(sc.id);
     const gap = Math.max(0, +sc.gap_after_sec || 0);
     if (gap > 0.001) flat.push({ kind: "gap", id: `gap:${sc.id}`, dur: gap });
   }
-  for (const g of ghosts) addGhosts(g.afterSceneId || "");        // orphans (stale anchor) still show, after the rest
-  for (const g of ghosts) if (!placed.has(g.id)) { placed.add(g.id); flat.push({ kind: "ghost", id: `ghost:${g.id}`, ghost: g, dur: ghostSeconds(g, p) }); }
   let at = 0;
   return flat.map((seg) => { const out = { ...seg, start: at }; at += seg.dur; return out; });
 }

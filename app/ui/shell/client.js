@@ -63,7 +63,7 @@ export async function queuedFor(id, { fetch: doFetch = globalThis.fetch, base = 
       const extra = item.extra || {};
       return { promptId: item.id, running, sceneId: extra.funui_scene_id || null,
                sceneIds: Array.isArray(extra.funui_scene_ids) ? extra.funui_scene_ids : [],
-               projectId: extra.funui_project_id || null };
+               projectId: extra.funui_project_id || null, ...(extra.funui_made ? { made: extra.funui_made } : {}) };
     }
   }
   return null;

@@ -497,6 +497,19 @@ test("changing a project setting tells whoever draws from it", async () => {
 
 // --- undo ---------------------------------------------------------------
 
+test("what a cut is given goes to the whole uncut scene; its own length stays its own", async () => {
+  server();
+  const p = createProject({});
+  await p.start();
+  p.addScene();
+  const id = p.selectedId;
+  p.edit((pr) => { pr.scenes.push({ id: "cut", gen_unit_id: id, cut_offset_frames: 49, references: ["old"] }); return true; });
+  p.setScene("cut", "references", ["new"]);
+  p.setScene("cut", "excluded", true);
+  const root = p.scenes.find((s) => s.id === id), cut = p.scenes.find((s) => s.id === "cut");
+  assert.deepEqual([root.references, cut.references, Boolean(root.excluded), cut.excluded], [["new"], ["old"], false, true]);
+});
+
 test("an edit can be taken back, and put back again", async () => {
   server();
   const p = createProject({});

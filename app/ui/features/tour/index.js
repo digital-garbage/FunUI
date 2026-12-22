@@ -6,10 +6,10 @@ import { composer as c } from "../../composer/composer.js";
 const STEPS = [
   { at: "menubar", side: "bottom", title: "Everything starts here", text: "The menu bar above has File, Edit, View and Help. Settings, next to Help, holds the models and pipeline, the backend and the updates." },
   { at: "zone:0", side: "right", title: "Assets", text: "Your projects and the media bin. Drop images, clips and audio here; right-click a tile to use it as a reference, rename or delete it." },
-  { at: "zone:1", side: "left", title: "Preview", text: "The monitor plays the cut wherever the playhead is. Save frame puts the current picture in the media bin." },
+  { at: "zone:1", side: "left", title: "Preview", text: "The monitor plays the cut wherever the playhead is. The camera button above the timeline puts the current picture in the media bin." },
   { at: "zone:2", side: "left", title: "Properties", text: "Project settings (size, length, postfix) and the picked scene's prompt, source, references and length." },
   { at: "zone:3", side: "top", title: "Timeline", text: "One clip per scene. Drag the edges to trim, press S to split, Space to play. Lanes below carry separated sound." },
-  { at: "#funui-generate", side: "top", title: "Generate", text: "Makes every scene that is not left out (video clips stay as they are); earlier renders stay as takes. Beside it: Selected and Takes ×N (new seeds)." },
+  { at: "#funui-generate", side: "top", title: "Generate", text: "Makes every scene that is not left out (video clips stay as they are); earlier renders stay as takes. Right-click it for the selected scenes only; Takes ×N makes variations with new seeds." },
   { at: "button:Sampler", side: "top", title: "Sampler", text: "Steps, sampler, scheduler, seed and the common switches, one click from the timeline. While a run goes, the step count shows to its left." },
   { at: "button:Composer", side: "top", title: "Composer", text: "Write the whole global prompt in one box, cut at the cut word; use $variables and shortcuts; chat with the prompt enhancer." },
   { at: "button:=Add", side: "top", title: "Add and edit", text: "Add opens one menu: a scene, a clip, an effect, a transition or an overlay. Press S to split a clip at the playhead." },

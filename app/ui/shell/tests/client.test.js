@@ -100,3 +100,9 @@ test("a record with nothing in it is skipped, not trusted", async () => {
 test("no server to ask is not an error", async () => {
   assert.equal(await finishedFor("c1", ["p1"], { fetch: async () => { throw new TypeError("down"); } }), null);
 });
+
+test("a queued run comes back with what it was queued as", async () => {
+  const made = { frames: 97, rate: 24, text: "x" };
+  const got = await queuedFor("c1", { fetch: answering({ running: [item("p1", "c1", { funui_scene_id: "s1", funui_made: made })] }) });
+  assert.deepEqual(got.made, made);
+});

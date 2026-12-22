@@ -3,7 +3,8 @@ import { composer as c } from "../../composer/composer.js";
 import { learn } from "../../shell/bin.js";
 import { MAX_REFERENCES, referenceNumbers, sceneReferences } from "../../shell/reference_wiring.js";
 import { MEDIA_DRAG } from "../../shell/dnd.js";
-import { allReferences, clearReferences } from "../../shell/edits.js";
+import { allReferences, clearReferences, dropMedia } from "../../shell/edits.js";
+import { ownerOf } from "../../shell/scenes.js";
 
 const base = (id) => `/fun/api/media/${encodeURIComponent(id)}`;
 
@@ -31,6 +32,7 @@ export default {
     let selecting = false;
     const chosen = new Set();
     const peek = (it) => { const item = items.find((m) => m.id === it.id); if (!item) return; app.mediaPeek.item = item; app.say("media.peek"); };       // a click looks at it on the monitor
+    const picked = () => p.selected && ownerOf(p.project, p.selected);        // a cut's pictures are the whole uncut scene's
     const pick = (it) => {                                  // an image becomes the selected scene's aspect ratio source
       const sc = p.selected, item = items.find((m) => m.id === it.id);
       if (!sc || !item) return tell("Select a scene first.");
@@ -71,7 +73,7 @@ export default {
     };
     /** The slot number this picture holds in the selected scene, and whether it is pinned there: null when it is not one of its references. */
     const slotOf = (id) => {
-      const sc = p.selected;
+      const sc = picked();
       if (!sc) return null;
       const plan = sceneReferences(sc, (p.project || {}).fixed_references), i = plan.ids.indexOf(id);
       if (i < 0) return null;
@@ -81,11 +83,11 @@ export default {
     const pinItem = (it) => { const s = slotOf(it.id); return s && s.n <= 16 ? [{ id: "pinref", label: s.pinned ? `Unpin reference from slot R${s.ord}` : `Pin reference to slot R${s.ord}` }] : []; };
     const extras = (it) => (app.mediaMenu || []).flatMap((f) => { try { return f(it, items.find((m) => m.id === it.id)) || []; } catch { return []; } });       // entries other features add to a tile's menu: { id, label, run }
     const context = (it, e) => c.menu.context({ x: e.clientX, y: e.clientY, onPick: (id) => (act[id] ? act[id](it) : extras(it).find((x) => x.id === id)?.run()),
-      items: [{ id: "look", label: "Look at it on the monitor" }, ...(p.selected && p.selected.source_image === it.id ? [{ id: "unres", label: "Stop using as the selected scene's aspect ratio source" }]
+      items: [{ id: "look", label: "Look at it on the monitor" }, ...(p.selected && picked().source_image === it.id ? [{ id: "unres", label: "Stop using as the selected scene's aspect ratio source" }]
           : [{ id: "res", label: "Use as the selected scene's aspect ratio source", disabled: !p.selected || it.kind === "audio" || !items.some((m) => m.id === it.id && m.kind === "image") }]),
         { id: "resall", label: (p.project || {}).fixed_source_image === it.id ? "Unpin as the aspect ratio source for all scenes" : "Pin as the aspect ratio source for all scenes", disabled: !items.some((m) => m.id === it.id && m.kind === "image") },
         { id: "refall", label: "Use as a reference for all scenes" },
-        p.selected && (p.selected.references || []).includes(it.id) ? { id: "unref", label: "Stop using as a reference for the selected scene" }
+        p.selected && (picked().references || []).includes(it.id) ? { id: "unref", label: "Stop using as a reference for the selected scene" }
           : { id: "ref", label: "Use as a reference for the selected scene", disabled: !p.selected || !!(slotOf(it.id) || {}).pinned }, ...pinItem(it), { id: "rename", label: "Rename…" },
         { id: "export", label: "Save to your computer", disabled: !items.some((m) => m.id === it.id && m.kind !== "audio") }, ...extras(it).map(({ id, label, disabled }) => ({ id, label, disabled })), { separator: true }, { id: "delete", label: "Delete from the bin", danger: true }] });
     /** What the dialog adds when clips, sounds or pictures on this project's timeline play from these files. */
@@ -110,29 +112,19 @@ export default {
         for (const id of ids) { await api.deleteMedia(id); dead.add(id); }
       } catch (err) { tell(`${err.message}${dead.size ? ` (${dead.size} of ${ids.length} were deleted)` : ""}`); }
       try {
-        p.edit((pr) => {
-          if (dead.has(pr.fixed_source_image)) pr.fixed_source_image = null;
-          const fx = pr.fixed_references || {}, stale = Object.keys(fx).filter((id) => dead.has(id));
-          if (stale.length) pr.fixed_references = Object.fromEntries(Object.entries(fx).filter(([id]) => !dead.has(id)));
-          return stale.length > 0 | pr.scenes.reduce((hit, s) => {
-          const had = dead.has(s.source_image) || (s.references || []).some((r) => dead.has(r));
-          if (dead.has(s.source_image)) s.source_image = "";
-          if (had) s.references = (s.references || []).filter((r) => !dead.has(r));
-          return hit || had;
-        }, false);
-        });
+        p.edit((pr) => dropMedia(pr, (id) => dead.has(id)));
         ids.forEach((id) => chosen.delete(id));
       } catch (err) { tell(err.message); }
       await refresh();
     }
     const act = {
       look: (it) => peek(it), res: (it) => pick(it), resall: resAll, refall: refAll,
-      ref: (it) => p.setScene(p.selected.id, "references", [...(p.selected.references || []), it.id]),
+      ref: (it) => p.setScene(p.selected.id, "references", [...(picked().references || []), it.id]),
       pinref: (it) => {                                  // pin at the number it holds now, for every scene, or take the pin off
         const s = slotOf(it.id);
         if (s) p.edit((pr) => { const next = { ...(pr.fixed_references || {}) }; if (s.pinned) delete next[it.id]; else next[it.id] = s.n; pr.fixed_references = next; return true; });
       },
-      unref: (it) => p.setScene(p.selected.id, "references", (p.selected.references || []).filter((r) => r !== it.id)),
+      unref: (it) => p.setScene(p.selected.id, "references", (picked().references || []).filter((r) => r !== it.id)),
       unres: () => p.setScene(p.selected.id, "source_image", ""),
       rename: async (it) => {
         const name = await c.modal.prompt({ title: "Rename media", label: "Name", value: (items.find((m) => m.id === it.id) || {}).name || "", confirmLabel: "Rename" }).result;
@@ -199,7 +191,7 @@ export default {
     }
     function draw(force) {
       if (adopt()) force = true;
-      const sc = p.selected, plan = sc ? sceneReferences(sc, (p.project || {}).fixed_references) : { ids: [], pins: {} }, refs = plan.ids, nums = referenceNumbers(refs, plan.pins);
+      const sc = picked(), plan = sc ? sceneReferences(sc, (p.project || {}).fixed_references) : { ids: [], pins: {} }, refs = plan.ids, nums = referenceNumbers(refs, plan.pins);
       const key = `${allReferences(p.project || {}).size}|${(sc || {}).source_image}|${refs}|${nums}|${JSON.stringify(plan.pins)}|${items.map((m) => m.id)}|${selecting}|${[...chosen]}|${show.filter}`;
       if (!force && key === drawn) return;           // typing elsewhere must not rebuild the thumbnails
       drawn = key;

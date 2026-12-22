@@ -196,3 +196,17 @@ test("first and last frame can be cleared independently from Pictures", () => {
     host.remove();
   }
 });
+
+test("a cut shows and changes the pictures of the whole uncut scene, which is what Generate uses", async () => {
+  const { sceneRows } = await import("./scene.js");
+  const { ownerOf } = await import("../../shell/scenes.js");
+  const root = { id: "a", first_frame: "now", references: ["r1", "r2"] }, cut = { id: "b", gen_unit_id: "a", cut_offset_frames: 49, first_frame: "stale", references: [] };
+  const doc = { id: "P", scenes: [root, cut] }, set = [];
+  const p = { project: doc, scenes: doc.scenes, selected: cut, setScene: (id, key, value) => { set.push(id); ownerOf(doc, doc.scenes.find((s) => s.id === id))[key] = value; } };
+  const host = document.createElement("div");
+  const rows = sceneRows(p, { say() {}, api: { media: async () => ({ media: [] }) }, pipeline: { slots: () => [{ roles: [{ at: "assets.first_frame" }] }] } });
+  host.append(...rows.filter(Boolean).map((r) => r.node));
+  assert.match(host.textContent, /3 set/);
+  host.querySelector('button[aria-label="Clear first frame"]').click();
+  assert.deepEqual([root.first_frame, cut.first_frame, set], [null, "stale", ["a"]]);
+});

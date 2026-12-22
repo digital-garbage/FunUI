@@ -494,3 +494,23 @@ test("a run reported lost that comes back with its result still lands on its sce
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(doc.scene_renders[doc.scenes[0].id].media.filename, "back.mp4");
 });
+
+test("a run found after a reload keeps the length, rate and prompt it was queued with", async () => {
+  const { handlers, doc } = rig("done");
+  doc.num_frames_per_scene = 193; doc.scenes[0].text = "edited since";
+  handlers.adopt({ sceneId: "a", projectId: "P", made: { frames: 97, rate: 24, text: "as queued", expandedText: "longer" } });
+  await new Promise((r) => setTimeout(r, 0));
+  const take = doc.scene_variants.a.at(-1);
+  assert.ok(Math.abs(take.secs - 97 / 24) < 1e-6, String(take.secs));
+  assert.deepEqual([take.text, take.expandedText], ["as queued", "longer"]);
+});
+
+test("a first or last frame deleted from the bin is let go before anything is made", async () => {
+  const sent = [];
+  const { app, doc } = rig("idle", { generate: async (x) => { sent.push(x); return true; } }, { media: async () => ({ media: [{ id: "here" }] }) });
+  Object.assign(doc.scenes[0], { first_frame: "gone", last_frame: "here" });
+  await app.runner.units(["a"]);
+  assert.deepEqual([doc.scenes[0].first_frame, doc.scenes[0].last_frame], [null, "here"]);
+  assert.equal(sent[0].made.text, "x");
+  assert.ok(sent[0].made.frames > 0);
+});

@@ -2,6 +2,8 @@ import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import { setupDom, teardownDom } from "../../composer/tests/_dom.js";
 import { createDom } from "../../shell/dom.js";
+import { split } from "../../shell/edits.js";
+import { stepTake } from "../../shell/takes.js";
 
 let hub;
 test.before(async () => { setupDom(); hub = (await import("./index.js")).default; });
@@ -46,4 +48,31 @@ test("the settings page says why RTX cannot run, or that the backend does not an
   };
   assert.match(await page({ models: [], rtx: null, rtx_offered: true, why: "This server has no NVIDIA card." }), /has no NVIDIA card/);
   assert.match(await page({ models: [], rtx: null, rtx_offered: false, why: "" }), /does not answer/);
+});
+
+/** The hub on "Always", with the files it was asked to upscale. */
+function always(doc) {
+  const asked = [], heard = [];
+  const project = { project: doc, get scenes() { return doc.scenes; }, selected: doc.scenes[0], edit: (fn) => fn(doc), editFor: async (_id, fn) => fn(doc), pref: (k, d) => doc.editor_settings[k] ?? d, setPref() {} };
+  const app = { dom: createDom(), project, selection: { focus: "a", ids: ["a"] }, has: new Set(), editorSettings: [], openSettings() {}, on: (fn) => { heard.push(fn); return () => {}; },
+    api: { upscaleModels: async () => ({ models: ["m"], rtx: null }), upscale: async (media) => { asked.push(media.filename); return { job_id: "j" }; }, upscaleJob: () => new Promise(() => {}), stopJob() {} } };
+  hub.setup({ host: document.createElement("div"), app });
+  return { asked, change: async () => { heard.forEach((f) => f("change")); await new Promise((r) => setTimeout(r, 10)); } };
+}
+
+test("Always upscales a finished render, not a clip that was split or a take stepped back to", async () => {
+  const file = (filename) => ({ filename, subfolder: "", type: "temp" });
+  const doc = { id: "P", frame_rate: 24, num_frames_per_scene: 97, editor_settings: { upscaleMode: "always", upscaleModel: "m" }, scenes: [{ id: "a", text: "x" }],
+    scene_renders: { a: { media: file("t2.mp4"), promptId: "p2" } }, scene_variants: { a: [{ media: file("t1.mp4"), promptId: "p1" }, { media: file("t2.mp4"), promptId: "p2" }] } };
+  const { asked, change } = always(doc);
+  await change();
+  split(doc, "a", 49, { step: 8, base: 1 });
+  await change();
+  stepTake(doc, doc.scenes[0], -1);
+  await change();
+  assert.deepEqual(asked, []);
+  doc.scene_renders.a = { media: file("new.mp4"), promptId: "p3" };
+  doc.scene_variants.a.push({ media: file("new.mp4"), promptId: "p3" });
+  await change(); await change();
+  assert.deepEqual(asked, ["new.mp4"]);
 });

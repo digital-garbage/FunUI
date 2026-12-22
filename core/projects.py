@@ -490,7 +490,6 @@ class Project:
     #: Ratings of renders whose files are gone (generated files do not outlive a the backend restart): [{rating, rated: {text, at}, promptId}].
     #: A rating is about the prompt it was given to, so it is kept without the video.
     past_ratings: list = field(default_factory=list)
-    scene_ghosts: list = field(default_factory=list)
     #: Cut order (scene ids in TIMELINE order), empty = follow the plan; True once reordered by hand.
     timeline_order: list = field(default_factory=list)
     timeline_manually_ordered: bool = False
@@ -574,7 +573,6 @@ class Project:
             scene_renders=_blob(d.get("scene_renders"), dict),
             scene_variants=_blob(d.get("scene_variants"), dict),
             past_ratings=_dicts(d.get("past_ratings")),
-            scene_ghosts=_dicts(d.get("scene_ghosts")),
             timeline_order=[i for i in _blob(d.get("timeline_order"), list) if is_token(i)],
             timeline_manually_ordered=_bool(d.get("timeline_manually_ordered")),
         )

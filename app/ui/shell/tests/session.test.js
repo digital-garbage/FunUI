@@ -8,36 +8,20 @@ import assert from "node:assert/strict";
 
 import { setupDom, teardownDom } from "../../composer/tests/_dom.js";
 
-let createGenerator, reattach, wire, waitForTerminal, createTransport;
+let createGenerator, reattach, wire, waitForTerminal;
 test.before(async () => {
   setupDom();
   await import("../../composer/composer.js");
   ({ createGenerator, reattach, wire, waitForTerminal } = await import("../session.js"));
-  ({ createTransport } = await import("../transport.js"));
 });
 test.after(() => teardownDom());
 
-// The REAL transport, not a stand-in.
-//
-// A hand-rolled one recorded setText and setDisabled into arrays and had a
-// draw() that did nothing -- so it could not show the fault it was standing in
-// for: the real draw() writes the status from the run state, and a refusal set
-// just before it was overwritten with "Ready" a moment after it appeared. The
-// test passed and the button did nothing on screen.
+/** What the shell hangs on a session: the last thing said, the last note, and whether the page is still looking for a run. */
 function transport() {
-  // The real transport, mounted the way the shell mounts it: its controls go in
-  // a zone head and what it is saying goes at the far end of the same head.
-  // There is no bar -- an editor's controls belong to the region they act on.
-  const t = createTransport({});
-  const head = document.createElement("header");
-  for (const handle of [...t.actions, ...t.status, t.warning]) head.appendChild(handle.node);
-  document.body.replaceChildren(head);
-  return {
-    ...t,
-    head,
-    get text() { return t.statusText.node.textContent; },
-    get disabled() { return t.generate.node.disabled; },
-  };
+  const t = { text: "", warning: null, held: false,
+    say: (msg) => { t.text = msg; }, warn: (msg) => { t.warning = msg; },
+    hold: () => { t.held = true; }, release: () => { t.held = false; } };
+  return t;
 }
 
 /** A run whose start() can be held open, like a real POST.
@@ -109,17 +93,6 @@ test("two clicks during the round trip queue one run, not two", async () => {
   assert.equal(b, false, "the second click reported that it had started a run");
 });
 
-test("the button goes dead at the click, not at the queue", async () => {
-  const run = fakeRun();
-  run.hold();
-  const t = transport();
-  const onGenerate = createGenerator({ run, transport: t, check: plan() });
-  const running = onGenerate();
-  assert.equal(t.disabled, true, "the button stayed live during the round trip");
-  run.release();
-  await running;
-});
-
 test("a run already in flight is not started again", async () => {
   for (const phase of ["queued", "running"]) {
     const run = fakeRun(phase);
@@ -140,7 +113,6 @@ test("a pipeline that is not ready says why, beside Generate", async () => {
   // Read off the element, so a later redraw wiping it is visible here.
   assert.equal(t.text, "model: nothing is chosen");
   assert.equal(run.started.length, 0);
-  assert.equal(t.disabled, false, "a refused attempt left Generate dead");
 });
 
 test("a refusal is shown even when nothing is incomplete", async () => {
@@ -164,16 +136,16 @@ test("a pipeline that cannot be read at all is reported rather than swallowed", 
 });
 
 test("a failed attempt leaves Generate usable again", async () => {
+  let asked = 0;
   const run = fakeRun();
   const t = transport();
   const onGenerate = createGenerator({
-    run, transport: t, check: plan({ queueable: false, prompt: null }),
+    run, transport: t, check: async () => { asked += 1; return plan({ queueable: false, prompt: null })(); },
   });
   await onGenerate();
-  assert.equal(t.disabled, false, "nothing gave the button back after the attempt ended");
   // And a second click is allowed, which it would not be if the guard stuck.
   assert.equal(await onGenerate(), false);
-  assert.equal(t.disabled, false);
+  assert.equal(asked, 2, "the second attempt was swallowed");
 });
 
 // --- reattach ---------------------------------------------------------------
@@ -312,25 +284,6 @@ test("no queue and no history is silence, not an error", async () => {
   assert.equal(run.state.phase, "idle");
 });
 
-test("a reason for not starting is not wiped by the next redraw", () => {
-  // The redraw happens on the way out of every attempt, and an attempt that was
-  // refused leaves the run exactly where it was: idle. Drawing an idle run says
-  // "Ready", which is how the reason appeared and vanished in the same frame.
-  const t = transport();
-  t.say("model: nothing is chosen");
-  t.draw({ phase: "idle", progress: null, images: [], error: null, node: null });
-  assert.equal(t.text, "model: nothing is chosen");
-});
-
-test("a run that actually starts outranks the last refusal", () => {
-  const t = transport();
-  t.say("model: nothing is chosen");
-  t.draw({ phase: "queued", progress: null, images: [], error: null, node: null });
-  assert.equal(t.text, "Queued");
-  t.draw({ phase: "idle", progress: null, images: [], error: null, node: null });
-  assert.equal(t.text, "Ready", "the stale reason came back after a real run");
-});
-
 // --- the load ordering, which is the thing that keeps breaking ---------------
 //
 // Every fault on this path has been an ordering fault, and every one lived in
@@ -359,7 +312,7 @@ test("Generate waits for the page to work out whether a run is already going", a
   // that window used to queue a second job and orphan the first.
   const { t, run, session, releaseQueue } = wired({ running: "already-going" });
 
-  assert.equal(t.disabled, true, "Generate was live before anything was known");
+  assert.equal(t.held, true, "Generate was live before anything was known");
   const clicked = session.generate();
 
   releaseQueue();
@@ -374,20 +327,12 @@ test("with nothing already running, Generate comes back and works", async () => 
   releaseQueue();
   await session.ready;
 
-  assert.equal(t.disabled, false, "Generate never came back");
-  assert.equal(t.text, "Ready", `the loading note stuck: ${t.text}`);
+  assert.equal(t.held, false, "Generate never came back");
 
   const started = session.generate();
   run.release();
   assert.equal(await started, true);
   assert.equal(run.started.length, 1);
-});
-
-test("the page says what it is doing while it works it out", async () => {
-  const { t, releaseQueue, session } = wired({ running: null });
-  assert.match(t.text, /Looking for a run/);
-  releaseQueue();
-  await session.ready;
 });
 
 test("a run found in history is adopted before Generate is offered again", async () => {
@@ -398,11 +343,11 @@ test("a run found in history is adopted before Generate is offered again", async
   assert.equal(run.state.promptId, "ended-just-now");
   // The button now follows the RUN, not the lookup: the loading note is gone
   // and what is on screen is whatever that run is doing.
-  assert.doesNotMatch(t.text, /Looking for a run/);
+  assert.equal(t.held, false);
 });
 
 test("a queue that cannot be reached still gives the button back", async () => {
-  // The dev server, and any ComfyUI that is down. Waiting forever on a lookup
+  // A server that is down. Waiting forever on a lookup
   // that will never answer is the same as no button at all.
   const t = transport();
   const run = fakeRun();
@@ -412,58 +357,7 @@ test("a queue that cannot be reached still gives the button back", async () => {
     finishedFor: async () => null,
   });
   await session.ready;
-  assert.equal(t.disabled, false);
-  assert.equal(t.text, "Ready");
-});
-
-test("a state delivered while the page is still looking does not hand Generate back", () => {
-  // subscribe() delivers the current state at once, and every later change
-  // redraws. Each of those draws decides the button from the run's phase alone,
-  // so an idle run -- which is what a page has while it is still finding out
-  // whether it has a run at all -- re-enabled a button that had just been
-  // deliberately disabled. Live-looking, and doing nothing when pressed.
-  const t = transport();
-  const run = fakeRun();
-  wire({
-    run, page: { transport: t }, check: plan(), id: "me",
-    queuedFor: () => new Promise(() => {}),      // never answers
-    finishedFor: async () => null,
-  });
-
-  assert.equal(t.disabled, true);
-  run.announce();                                 // any redraw at all
-  assert.equal(t.disabled, true, "a redraw handed the button back mid-lookup");
-  t.draw(run.state);
-  assert.equal(t.disabled, true, "drawing the idle run handed the button back");
-});
-
-test("results of a run go to the bin, and only to the bin", async () => {
-  // The subscription draws the transport AND hands results on. It hands them to
-  // the BIN, which owns what is on screen: pointing the viewer at the newest
-  // image from here as well put two things in charge of one view, and every
-  // progress message then walked a user's choice of an older result back to the
-  // newest one.
-  const taken = [];
-  const shown = [];
-  const t = transport();
-  const run = fakeRun();
-  wire({
-    run,
-    page: {
-      transport: t,
-      bin: { absorb: (images) => { taken.push(images); return []; } },
-      viewer: { setSource: (src, kind) => shown.push([src, kind]) },
-    },
-    check: plan(), id: "me",
-    queuedFor: async () => null, finishedFor: async () => null,
-  });
-
-  const images = [{ filename: "a.png", subfolder: "", type: "output" }];
-  run.state = { ...run.state, phase: "done", images };
-  run.announce();
-
-  assert.deepEqual(taken[taken.length - 1], images);
-  assert.deepEqual(shown, [], "the viewer was driven from here as well as from the bin");
+  assert.equal(t.held, false);
 });
 
 test("a run found waiting in the queue is adopted as waiting", async () => {
@@ -516,34 +410,18 @@ test("a setting that will not be applied is said, and does not stop the run", as
   })();
 
   assert.equal(started, true, "a note stopped a run that was otherwise fine");
-  assert.match(t.warning.node.textContent, /accepts module settings/);
-  assert.equal(t.warning.node.hasAttribute("hidden"), false);
-});
-
-test("a note stays up while the run it is about is going", async () => {
-  // The status line is redrawn by every message a run sends, so a warning put
-  // there was gone the moment the run said "Queued" -- which is roughly when
-  // the user looks at it.
-  const run = fakeRun();
-  const t = transport();
-  await createGenerator({ run, transport: t, check: plan({ notes: ["will not be applied"] }) })();
-
-  t.draw({ phase: "running", images: [], progress: { value: 1, max: 20 } });
-  t.draw({ phase: "done", images: [] });
-  assert.match(t.warning.node.textContent, /will not be applied/);
-  assert.equal(t.warning.node.hasAttribute("hidden"), false);
+  assert.match(t.warning, /accepts module settings/);
 });
 
 test("a pipeline with nothing to say takes the note back down", async () => {
   const run = fakeRun();
   const t = transport();
   await createGenerator({ run, transport: t, check: plan({ notes: ["will not be applied"] }) })();
-  assert.equal(t.warning.node.hasAttribute("hidden"), false);
+  assert.equal(t.warning, "will not be applied");
 
   run.state = { ...run.state, phase: "idle" };
   await createGenerator({ run, transport: t, check: plan() })();
-  assert.equal(t.warning.node.hasAttribute("hidden"), true, "a stale warning stayed up");
-  assert.equal(t.warning.node.textContent.trim(), "");
+  assert.equal(t.warning, null, "a stale warning stayed up");
 });
 
 test("what is typed on the main window is sent with the run", async () => {

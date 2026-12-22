@@ -36,7 +36,7 @@ test("a file that went through a step is never offered it again, whichever order
 });
 
 test("the interpolated file replaces the render everywhere it played", () => {
-  const p = { scene_renders: { a: { media: m("x.mp4") } }, scene_ghosts: [] };
+  const p = { scene_renders: { a: { media: m("x.mp4") } } };
   assert.equal(swap(p, m("x.mp4"), m("fi.mp4", "funui_interpolated")), 1);
 });
 
