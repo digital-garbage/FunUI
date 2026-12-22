@@ -512,13 +512,14 @@ def install_requirements(timeout: int = 900) -> dict:
                       + "\n".join(f"  {n}: have {h}, wants {sp}"
                                    for n, h, sp in status["below_floor"])
                       + f"\n\nTo do it yourself:\n  {sys.executable} -m pip install -r {req}")
-        print(f"[FunUI update] {floor_note}")
+        from . import log
+        log.warning("Update", floor_note)
     # The spaCy model is a package the metadata can see even when it does not load (a half-finished
     # install, a model built for another spaCy). Presence is judged by loading it, when spaCy is here.
     model_broken = ("en_core_web_sm" in status["present"] and _installed_version("spacy") is not None
                     and not _spacy_model_loads())
     if not status["missing"] and not model_broken:
-        return {"ran": False, "ok": True, "changed": [],
+        return {"ran": False, "ok": True, "changed": [], "older": status["below_floor"],
                 "detail": ("Nothing to install - every requirement is already present."
                            + (f"\n\n{floor_note}" if floor_note else ""))}
 
@@ -530,10 +531,10 @@ def install_requirements(timeout: int = 900) -> dict:
     # with nothing under it is not installed, it is broken. The freeze diff says whether anything
     # already present moved as a result.
     if not before:
-        return {"ran": False, "ok": False,
+        return {"ran": False, "ok": False, "older": status["below_floor"],
                 "detail": "Could not read the installed packages, so nothing is installed (an install could move them). "
                           f"Run it yourself: {sys.executable} -m pip install <the missing packages>"}
-    return _constrained(before, lambda path: _install_each(status, path, before, floor_note, timeout, model_broken))
+    return {**_constrained(before, lambda path: _install_each(status, path, before, floor_note, timeout, model_broken)), "older": status["below_floor"]}
 
 
 def _constrained(before, run):

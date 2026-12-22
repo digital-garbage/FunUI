@@ -132,3 +132,15 @@ test("Switch branch lists the branches and sends the one picked", async () => {
   await tick(100);
   assert.deepEqual(sent[0], ["checkout", { branch: "milestone" }]);
 });
+
+test("Update names a package that is installed but older than FunUI needs, instead of saying all is present", async () => {
+  const { createMaintenance } = await import("./maintenance.js");
+  const api = { gitFull: async () => ({ ok: true, branch: "stable", branches: ["stable"] }), git: async () => ({ ok: true, restarting: false, updated: false }),
+    requirements: async () => ({ ran: false, ok: true, older: [["comfy-kitchen", "0.2.20", ">=0.2.32"]] }), health: async () => ({}) };
+  createMaintenance({ api, flush: async () => {} }).update();
+  await tick(100);
+  [...document.querySelectorAll("button")].filter((b) => /Go ahead/.test(b.textContent)).pop().click();
+  await tick(100);
+  assert.match(document.body.textContent, /Older than FunUI needs: comfy-kitchen 0\.2\.20 \(needs >=0\.2\.32\)/);
+  assert.doesNotMatch(document.body.textContent, /all present/);
+});

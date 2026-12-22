@@ -104,8 +104,9 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
   const deps = (res) => {
     const q = res && res.requirements;
     if (!q) return "";
-    if (!q.ran) return q.ok === false ? ` Requirements could not be checked: ${String(q.detail || "").split("\n")[0]}` : " Requirements: all present.";
-    return q.ok ? " Requirements installed." : ` Requirement install FAILED: ${String(q.detail || "").split("\n").slice(0, 2).join(" ")}`;
+    const older = (q.older || []).length ? ` Older than FunUI needs: ${q.older.map(([name, has, wants]) => `${name} ${has} (needs ${wants})`).join(", ")}. It was left alone; the Log has the command that updates it.` : "";
+    if (!q.ran) return q.ok === false ? ` Requirements could not be checked: ${String(q.detail || "").split("\n")[0]}` : older || " Requirements: all present.";
+    return q.ok ? ` Requirements installed.${older}` : ` Requirement install FAILED: ${String(q.detail || "").split("\n").slice(0, 2).join(" ")}`;
   };
 
   const far = (r) => `${r && r.stopped_runs ? ` ${r.stopped_runs} running or waiting job(s) were stopped.` : ""}${r && r.backend && r.backend.say ? ` ${r.backend.say}` : ""}`;

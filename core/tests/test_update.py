@@ -315,6 +315,14 @@ def test_an_install_pins_every_installed_package_so_nothing_already_here_moves(r
     assert "numpy==1.26.4" in seen["constraints"] and "torch==2.9.0" in seen["constraints"]
 
 
+def test_a_package_older_than_asked_for_is_named_and_left_alone(repo, monkeypatch):
+    (repo / "requirements.txt").write_text("zz_old_pkg>=2.0\n")
+    monkeypatch.setattr(update, "_installed_version", lambda n: "1.0")
+    monkeypatch.setattr(update.subprocess, "run", lambda *a, **k: pytest.fail("nothing is installed"))
+    out = update.install_requirements()
+    assert out["ok"] and not out["ran"] and [tuple(x) for x in out["older"]] == [("zz_old_pkg", "1.0", ">=2.0")]
+
+
 def test_an_unreadable_installed_list_installs_nothing(repo, monkeypatch):
     (repo / "requirements.txt").write_text("zz_new_pkg\n")
     monkeypatch.setattr(update, "_installed_version", lambda n: None)
