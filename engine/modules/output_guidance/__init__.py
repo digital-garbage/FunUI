@@ -22,7 +22,7 @@ SWITCH = "enabled"
 
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Taste guidance",
-                "hint": "After 10+ rated clips (some liked, some disliked), nudges the finish of each clip toward what you rated up."},
+                "hint": "Acts in the second half of the steps, on look and finish. Nudges each clip toward what you rated up, after 10+ rated clips (some liked, some disliked)."},
     "strength": {"type": "float", "default": 0.02, "min": 0.0, "max": 0.2, "step": 0.005, "label": "Strength", "ui": "slider",
                  "hint": "0 = only learn. 0.02 is a gentle start.", "when": {"enabled": True}},
 }

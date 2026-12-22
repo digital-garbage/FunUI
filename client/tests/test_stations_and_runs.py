@@ -1146,15 +1146,16 @@ def test_h3_unavailable_controls_follow_real_compiler_requirements_even_offline(
     for caps in ({}, {"families": families}):
         cards = {m["id"]: m for m in stations.ui_manifest(caps)["modules"]}
         hidden = {i for i, m in cards.items() if "h3" in m.get("unavailable_for", [])}
-        assert hidden == {"sharpen", "block_repeat"}
+        assert hidden == {"block_repeat"}
         assert {"sharpness", "echoshift"} <= cards.keys()
-        assert "sd15" not in cards["sharpen"]["unavailable_for"]
+        assert "sd15" not in cards["block_repeat"]["unavailable_for"]
+        assert cards.keys().isdisjoint(stations.HIDDEN_MODIFIERS)
 
 
 def test_only_unproven_modifiers_are_hidden():
     for shown in ():
         assert shown not in stations.HIDDEN_MODIFIERS
-    for hidden in ("prompt_markup", "alg", "attention_temperature", "token_merge", "momentum", "velocity_bias", "stas", "dynashift", "run_meter", "attention_bandit"):
+    for hidden in ("prompt_markup", "alg", "attention_temperature", "token_merge", "momentum", "velocity_bias", "stas", "dynashift", "run_meter", "attention_bandit", "turbo_sampler", "noise_merge", "sharpen"):
         assert hidden in stations.HIDDEN_MODIFIERS
 
 

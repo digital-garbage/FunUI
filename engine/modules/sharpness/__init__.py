@@ -18,7 +18,7 @@ SWITCH = "enabled"
 
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Restore fine detail",
-                "hint": "Wins back detail late in the run. No extra model calls."},
+                "hint": "Acts while the picture forms, over the last steps of the run (Last part of the run sets how many). Wins back fine detail. No extra model calls. Clarity sharpens the finished frames instead."},
     "method": {"type": "enum", "default": "classic", "label": "Method",
                "options": [{"value": "classic", "label": "Classic"}, {"value": "advanced", "label": "Advanced"}],
                "hint": "Classic boosts the whole change between predictions. Advanced targets spatial detail and backs off when the change reverses.",

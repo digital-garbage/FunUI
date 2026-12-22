@@ -22,7 +22,7 @@ SWITCH = "enabled"
 
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Early taste guidance",
-                "hint": "After 10+ rated clips (some liked, some disliked), nudges motion and layout too, not just the finish."},
+                "hint": "Acts from the first step on, when motion and layout are decided, and through the rest of the run. Nudges each clip toward what you rated up, after 10+ rated clips (some liked, some disliked). Taste guidance acts only in the second half."},
     "strength": {"type": "float", "default": 0.02, "min": 0.0, "max": 0.2, "step": 0.005, "label": "Strength", "ui": "slider",
                  "hint": "0 = only learn. Bites harder than Taste guidance at the same number; start at 0.02.", "when": {"enabled": True}},
 }

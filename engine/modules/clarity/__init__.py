@@ -17,7 +17,7 @@ SWITCH = "enabled"
 SETTINGS = {
     "enabled": {
         "type": "bool", "default": False, "label": "Clarity",
-        "hint": "Sharpens soft edges and texture after decoding. Replaces edge smoothing while on. Adds no sampling steps.",
+        "hint": "Acts on the finished frames, after all steps are done, before the video is saved. Sharpens soft edges and texture. Replaces edge smoothing while on. Sharpness acts earlier, while the picture forms.",
     },
     "edges": {
         "type": "float", "default": 0.35, "min": 0.0, "max": 1.0, "step": 0.05, "ui": "slider",
