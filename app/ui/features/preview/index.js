@@ -100,10 +100,12 @@ export default {
       if (key === shown) return;
       shown = key;
       viewer.node.hidden = !src; empty.node.hidden = Boolean(src);
-      if (frameReady !== Boolean(src)) { frameReady = Boolean(src); app.say("preview.frame"); }
+      const turned = frameReady !== Boolean(src);
+      frameReady = Boolean(src);
       if (retry.key !== key) { retry = { key, n: 0 }; retryButton.node.hidden = true; clearTimeout(retryTimer); }
       const again = retry.n ? `${src && src.url.includes("?") ? "&" : "?"}try=${retry.n}` : "";      // a new address, so the browser asks again
       viewer.setSource(src ? (src.picture ? src.url + again : `${src.url}${again}#t=${src.from}`) : null, src && src.picture ? "image" : "video");
+      if (turned) app.say("preview.frame");          // after the picture is changed: the last clip's video must not be read as this one's clock
       const v = viewer.element;
       if (v) v.addEventListener(src && src.picture ? "load" : "loadedmetadata", () => { if (v === viewer.element) app.say("preview.frame"); });          // its size is known now
       if (v) v.addEventListener(src && src.picture ? "load" : "loadeddata", () => { retryButton.node.hidden = true; retryButton.setLabel("Retry preview"); });

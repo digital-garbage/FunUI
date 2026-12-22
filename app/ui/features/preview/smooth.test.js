@@ -87,3 +87,17 @@ test("no layer of the page is mixed with what lies under it: that makes the brow
   assert.ok(sheets.length > 10);
   assert.deepEqual(sheets.filter((f) => /mix-blend-mode/.test(readFileSync(root + f, "utf8"))), []);
 });
+
+test("a clip without a video of its own is played through, not jumped over", () => {
+  const Video = window.HTMLVideoElement.prototype, frames = [];
+  Video.requestVideoFrameCallback = function each(fn) { frames.push(fn); };
+  const host = document.createElement("div"), app = makeApp(); document.body.append(host);
+  app.project.project = { ...project, num_frames_per_scene: 50, scenes: [{ id: "a", text: "x" }, { id: "b", text: "not made yet" }, { id: "c", text: "y" }] };
+  const stop = preview.setup({ host, app });
+  try {
+    const v = host.querySelector("video"); let at = 0, paused = true;
+    Object.defineProperties(v, { currentTime: { configurable: true, get: () => at, set: (s) => { at = s; } }, paused: { configurable: true, get: () => paused }, play: { value: () => { paused = false; return Promise.resolve(); } }, pause: { value: () => { paused = true; } } });
+    app.say("play.start"); at = 1.99; frames.pop()();
+    assert.equal(app.playhead.at, 2, "the second clip starts at its own beginning");
+  } finally { stop(); delete Video.requestVideoFrameCallback; host.remove(); }
+});
