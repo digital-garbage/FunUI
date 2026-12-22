@@ -14,21 +14,29 @@ import { claimFor } from "../internals/zlayer.js";
 
 const LONG = 180;               // characters; more than this (or a line break) is shown clamped, with View
 const entries = new Map();      // id -> handle
-let card = null, list = null, count = null, layer = null, getRect = null, frame = 0;
+let card = null, list = null, count = null, layer = null, getRect = null, timer = 0, at = "";
 let counter = 0;
 
-const raf = (fn) => (globalThis.requestAnimationFrame || ((f) => setTimeout(f, 16)))(fn);
-const caf = (id) => (globalThis.cancelAnimationFrame || clearTimeout)(id);
-
+// The card stays where its anchor is. Looked at four times a second, and at once while the window or a splitter is moved: measuring on every
+// redraw makes the browser lay the page out again beside a playing video.
 function place() {
-  if (!card) return;
-  const r = getRect ? getRect() : null;
-  if (r && r.width) {
-    card.style.right = `${Math.max(0, Math.min(window.innerWidth - r.right, window.innerWidth - card.offsetWidth))}px`;       // on a narrow window it moves right rather than off the left edge
-    card.style.bottom = `${Math.max(0, window.innerHeight - r.top)}px`;
-    card.style.maxBlockSize = `min(320px, calc(${Math.max(0, r.top)}px - 2 * var(--menubar-h) - var(--sp-4)))`;          // never taller than the room above what it sits on
-  } else { card.style.right = ""; card.style.bottom = ""; card.style.maxBlockSize = ""; }
-  frame = raf(place);
+  if (!card || typeof window === "undefined") return;
+  const r = getRect ? getRect() : null, held = r && r.width;
+  const right = held ? `${Math.max(0, Math.min(window.innerWidth - r.right, window.innerWidth - card.offsetWidth))}px` : "";       // on a narrow window it moves right rather than off the left edge
+  const bottom = held ? `${Math.max(0, window.innerHeight - r.top)}px` : "";
+  const tall = held ? `min(320px, calc(${Math.max(0, r.top)}px - 2 * var(--menubar-h) - var(--sp-4)))` : "";          // never taller than the room above what it sits on
+  if (at === right + bottom + tall) return;
+  at = right + bottom + tall;
+  card.style.right = right; card.style.bottom = bottom; card.style.maxBlockSize = tall;
+}
+const dragged = (e) => { if (e.buttons) place(); };
+function follow(on) {
+  clearInterval(timer);
+  const page = globalThis.window;
+  if (!page) return;
+  if (on) timer = setInterval(place, 250);
+  const set = (on ? page.addEventListener : page.removeEventListener).bind(page);
+  set("resize", place); set("pointermove", dragged);
 }
 
 function cardNode() {
@@ -41,13 +49,13 @@ function cardNode() {
   layer = claimFor("notices", card);
   card.style.pointerEvents = "auto";
   portal().appendChild(card);
-  frame = raf(place);
+  at = ""; follow(true); queueMicrotask(place);          // after its first row is in it
   return card;
 }
 
 function release() {
   if (!card) return;
-  if (!entries.size) { caf(frame); layer.release(); card.remove(); card = null; return; }
+  if (!entries.size) { follow(false); layer.release(); card.remove(); card = null; return; }
   count.textContent = String(entries.size);
   if (entries.size === 1) [...entries.values()][0].open(true);          // one entry left: read it without a click
 }

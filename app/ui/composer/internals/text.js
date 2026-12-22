@@ -23,7 +23,10 @@ export function asText(value) {
 
 /** Replace a node's content with `value`, rendered as text. The same text again touches nothing: this runs many times a second while a video plays. */
 export function setText(node, value) {
-  if (SCALAR.has(typeof value) && node.childNodes.length === 1 && node.firstChild.nodeType === 3 && node.firstChild.data === String(value)) return node;
+  if (SCALAR.has(typeof value) && node.childNodes.length === 1 && node.firstChild.nodeType === 3) {
+    if (node.firstChild.data !== String(value)) node.firstChild.data = String(value);          // no node comes or goes, so nothing that watches the page for that is woken
+    return node;
+  }
   while (node.firstChild) node.removeChild(node.firstChild);
   node.appendChild(asText(value));
   return node;

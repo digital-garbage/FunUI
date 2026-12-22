@@ -1,4 +1,4 @@
-"""Playing a clip in the browser: serving the file, and the trimmed preview segments.
+"""Playing a clip in the browser: serving the file, and the clips that play backwards.
 
 Two rules this layer exists to keep (each cost a release in v4):
 
@@ -120,6 +120,30 @@ async def playable(path: str) -> str:
         raise web.HTTPBadGateway(reason="Video could not be prepared for playback (remux failed).")
 
 
+async def for_player(path: str) -> str:
+    """The file the monitor plays for a render: the render itself wherever browsers can play it (no encode, whatever window of it is
+    shown), else one H.264 copy of the whole of it, made once."""
+    try:
+        sig = files.signature(path)
+        if files.is_isobmff(path) and files.moov_position(path) == "none":
+            raise _unavailable("Video file is still being written.")
+        if await asyncio.to_thread(files.plays_in_browsers, path, sig):
+            return await playable(path)
+        key = ("h264", path)
+        async with _lock(key):
+            hit = _remuxed.get(key)
+            if not (hit and hit[0] == sig and os.path.isfile(hit[1])):
+                out = files.temp_file("funui_preview_" + hashlib.md5(f"{path}|{sig[0]}|{sig[1]}".encode()).hexdigest()[:16] + ".mp4")
+                await asyncio.to_thread(files.trim, path, out, fast=True)
+                hit = (sig, out)
+                _remuxed.put(key, hit)
+            return hit[1]
+    except OSError:
+        raise web.HTTPNotFound()
+    except files.ClipError as exc:
+        raise web.HTTPBadGateway(reason=str(exc).splitlines()[-1][:120] if str(exc) else "The video could not be prepared for playback.")
+
+
 def cache_headers(q, seconds: int) -> dict:
     """How long a browser may keep an answer without asking again.
 
@@ -136,7 +160,7 @@ def saved_name(identity, ext="") -> str:
 
 
 async def result(request) -> "web.StreamResponse":
-    """GET/HEAD a render by (filename, subfolder, type), seekable and Range-served."""
+    """GET/HEAD a render by (filename, subfolder, type), seekable and Range-served. `play`: for the monitor, in a format every browser plays."""
     q = request.query
     path = files.comfy_path(q.get("filename", ""), q.get("subfolder", ""), q.get("type", "output"))
     if not path or not os.path.isfile(path):
@@ -150,7 +174,7 @@ async def result(request) -> "web.StreamResponse":
     ctype = mimetypes.guess_type(path)[0] or "application/octet-stream"
     name = saved_name(path)
     if ctype.startswith("video/"):
-        path = await playable(path)
+        path = await (for_player if q.get("play") else playable)(path)
     return web.FileResponse(path, headers={"Content-Type": ctype, **cache_headers(q, 3600),
                                            "Content-Disposition": f'inline; filename="{name}"'})
 
@@ -193,11 +217,11 @@ def gone(media_list) -> dict:
     return {"known": True, "gone": out}
 
 
-# --- preview segments ---------------------------------------------------------
+# --- clips that play backwards --------------------------------------------------
 
 
 def scene_clip(project, scene_id: str, render: dict | None = None, window: dict | None = None) -> dict:
-    """The trim a scene's preview segment must show: the same window the export uses.
+    """The window of its render that a scene shows: the same one the export uses.
 
     `window` ({dur, src_in} from the URL) wins over the saved project: the editor autosaves
     seconds after a trim, and a segment is cached for an hour under its URL, so the bytes
@@ -401,6 +425,7 @@ def _carry_file(media, files, cmd, dst, name, out, key):
 
 
 async def segment(request, project) -> "web.StreamResponse":
+    """A clip played backwards, which no browser can do by itself: its window, cut and turned round."""
     q = request.query
     scene_id = request.match_info["scene_id"]
     try:
@@ -418,15 +443,13 @@ async def segment(request, project) -> "web.StreamResponse":
         return web.json_response({"detail": str(exc)}, status=503)
     if files.is_isobmff(src) and files.moov_position(src) == "none":
         return web.json_response({"detail": "Source video is still being written."}, status=503, headers=RETRY_AFTER)
-    reverse = str(q.get("rev") or "") in ("1", "true", "yes")
-    if reverse:
-        refusal = effects.reverse_refusal(clip.get("dur"), files.rate(src) or clip.get("fps") or 24, files.dimensions(src))          # the file's own frames are what is held
-        if refusal:
-            return web.json_response({"detail": refusal}, status=400)
+    refusal = effects.reverse_refusal(clip.get("dur"), files.rate(src) or clip.get("fps") or 24, files.dimensions(src))          # the file's own frames are what is held
+    if refusal:
+        return web.json_response({"detail": refusal}, status=400)
     # Everything that changes the bytes is in the key (the source's signature too: a clip
     # re-rendered at the same path must not keep serving the old encode).
     key = (f"{project.id}:{scene_id}:{clip['filename']}:{clip['subfolder']}:{clip['type']}:"
-           f"{clip['in']}:{clip['dur']}:{'rev' if reverse else ''}:{sig[0]}:{sig[1]}")
+           f"{clip['in']}:{clip['dur']}:{sig[0]}:{sig[1]}")
     async with _lock(key):
         headers = {**cache_headers(q, 3600),
                    "Content-Disposition": f'inline; filename="{saved_name(key, ".mp4")}"'}
@@ -437,7 +460,7 @@ async def segment(request, project) -> "web.StreamResponse":
             out = files.temp_file(f"funui_preview_{projects.safe_part(project.id)[:8]}_"
                                   f"{projects.safe_part(scene_id)}_{int(time.time() * 1000)}.mp4")
             await asyncio.to_thread(files.trim, src, out, clip.get("in"), clip.get("dur"),
-                                    fast=True, reverse=reverse)
+                                    fast=True, reverse=True)
             got = files.duration(out)
             if got is not None and got <= 0:           # a window past the end trims to a file with no picture
                 os.remove(out)

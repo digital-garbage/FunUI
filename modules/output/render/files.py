@@ -16,6 +16,7 @@ different bytes under a browser that is mid-stream.
 from __future__ import annotations
 
 import contextlib
+import functools
 import hashlib
 import json
 import os
@@ -26,13 +27,13 @@ import tempfile
 import threading
 from pathlib import Path
 
-from shared.video import COLOURS
+from shared.video import COLOURS, KEYFRAMES
 
 from ..._core import media, video_pipe
 
 ISOBMFF = (".mp4", ".m4v", ".mov")          # containers where moov/mdat order applies
 
-REENCODE_CRF = "16"                         # re-encodes of a finished clip (preview window, trim, stitch): visually clean, not libx264's 23
+REENCODE_CRF = "16"                         # re-encodes of a finished clip (preview, trim, stitch): visually clean, not libx264's 23
 AUDIO_RATE = 48000                          # every exported part is made at this rate, so parts can be joined
 
 ClipError, FFMPEG_MISSING, ffmpeg = video_pipe.ClipError, video_pipe.FFMPEG_MISSING, video_pipe.ffmpeg
@@ -57,7 +58,7 @@ def is_picture(path: str) -> bool:
 def still_clip(path: str, seconds: float) -> str:
     """A picture file played as a clip: the picture held for `seconds`, made once and kept in the temp folder.
 
-    Everything after a render (preview segments, trims, the last frame, export) reads clips, so a picture render becomes one
+    Everything after a render (the monitor, trims, the last frame, export) reads clips, so a picture render becomes one
     here, at the one place they all ask for a file. Without sound; the sides are made even for H.264."""
     seconds = max(0.1, round(float(seconds or 0), 2))
     sig = signature(path)
@@ -176,12 +177,26 @@ def remux_faststart(src: str, out: str) -> None:
     run([ffmpeg(), "-y", "-i", src, "-c", "copy", "-movflags", "+faststart", out])
 
 
+@functools.lru_cache(maxsize=512)
+def plays_in_browsers(path: str, sig: tuple) -> bool:
+    """Whether every browser plays the pictures and the sound of `path` as they are (H.264 with 8-bit 4:2:0 colour; AAC, MP3 or no sound).
+    `sig`: the file's signature, so another file at the same path is looked at again."""
+    said = subprocess.run([ffmpeg(), "-hide_banner", "-i", path], capture_output=True, text=True, errors="replace").stderr or ""
+    video, audio = re.search(r"Video: (.*)", said), re.search(r"Audio: (\w+)", said)
+    return bool(video and re.match(r"h264\b.*\byuvj?420p(?!\d)", video[1])) and (audio is None or audio[1] in ("aac", "mp3"))
+
+
+def _gently() -> list[str]:
+    """In front of an encode made while a person watches or edits: it takes only what the computer has left over."""
+    nice = shutil.which("nice")
+    return [nice, "-n", "10"] if nice else []
+
+
 def trim(src: str, out: str, start=None, dur=None, *, fast=False, reverse=False, fps=None, volume=1.0) -> None:
     """Cut [start, start+dur) out of `src` into a seekable h264/aac mp4.
 
-    `fast` is for previews, where the latency of a scrub across a clip boundary matters
-    more than a few percent of bitrate."""
-    cmd = [ffmpeg(), "-y"]
+    `fast` is for the monitor: quicker at a few percent more bitrate, on half of the processor and behind everything else."""
+    cmd = [*(_gently() if fast else []), ffmpeg(), "-y"]
     if start is not None and float(start) > 0:
         cmd += ["-ss", f"{float(start):.3f}"]
     if dur is not None:
@@ -196,7 +211,7 @@ def trim(src: str, out: str, start=None, dur=None, *, fast=False, reverse=False,
     # A re-encode of a generation: libx264's own default (crf 23) would stack a second lossy pass on the first.
     cmd += ["-c:v", "libx264", "-crf", REENCODE_CRF, "-pix_fmt", "yuv420p"]
     if fast:
-        cmd += ["-preset", "veryfast", "-g", "48"]          # a whole picture every 48 frames: Play or a seek in the middle starts at once
+        cmd += ["-preset", "veryfast", *KEYFRAMES, "-threads", str(max(1, (os.cpu_count() or 2) // 2))]
     cmd += ["-c:a", "aac", "-b:a", "192k", "-ar", str(AUDIO_RATE), "-ac", "2", "-movflags", "+faststart", out]
     run(cmd)
 

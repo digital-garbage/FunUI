@@ -981,7 +981,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
         await asyncio.get_running_loop().run_in_executor(searches, backend.search)
         return web.json_response(await off(backend.public))
 
-    # Render (preview segment, poster, last frame, export) works on this computer alone, without a backend.
+    # Render (the monitor, poster, last frame, export) works on this computer alone, without a backend.
     render = web.RouteTableDef()
     try:
         from modules.output.render import routes as render_routes

@@ -161,11 +161,6 @@
   --shadow-ink: rgba(0, 0, 0, .85);
   --backdrop: rgba(6, 5, 4, .66);
 
-  /* Film grain. `overlay` over a dark surface lifts it slightly and breaks up
-     the flatness of a large area of one colour, which is most of this app. */
-  --grain-opacity: .035;
-  --grain-blend: overlay;
-
   /* A filled accent control, at rest and under the pointer.
      Dark's accent is amber carrying near-black text: it can go as bright as it
      likes, so the button sits at the accent and LIGHTENS when pressed towards.
@@ -217,11 +212,6 @@
   --on-media: #ffffff;
   --shadow-ink: rgba(24, 34, 48, .30);
   --backdrop: rgba(24, 34, 48, .34);
-
-  /* The same grain over a light surface with `overlay` reads as dirt, so light
-     multiplies a much fainter one. v4 landed on the same two numbers. */
-  --grain-opacity: .015;
-  --grain-blend: multiply;
 
   /* Light's accent carries WHITE text, which caps how bright the fill can be:
      past the accent itself the label starts disappearing into it. So the button

@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { setupDom, teardownDom } from "../../composer/tests/_dom.js";
 import { createPlayhead } from "../../shell/playhead.js";
 
@@ -52,4 +54,36 @@ test("the playhead line moves without being laid out again", () => {
   assert.equal(head.style.transform, "translateX(123.5px)");
   assert.equal(head.style.insetInlineStart || "", "");
   stage.destroy();
+});
+
+test("two clips of one render play on in the same video, and a trimmed clip ends before the next picture of its file", async () => {
+  const Video = window.HTMLVideoElement.prototype, frames = [];
+  Video.requestVideoFrameCallback = function each(fn) { frames.push(fn); };
+  const host = document.createElement("div"), app = makeApp(); document.body.append(host);
+  const media = { filename: "a.mp4", subfolder: "", type: "output" };
+  app.project.project = { id: "p", frame_rate: 25, num_frames_per_scene: 50, scenes: [{ id: "a", text: "x" }, { id: "b", text: "x", source_in: 2 }, { id: "c", text: "x", source_in: 7 }], scene_renders: { a: { media }, b: { media }, c: { media } } };
+  const stop = preview.setup({ host, app });
+  try {
+    const v = host.querySelector("video"); let at = 0, paused = true; const seeks = [];
+    Object.defineProperties(v, { currentTime: { configurable: true, get: () => at, set: (s) => { seeks.push(s); at = s; } }, paused: { configurable: true, get: () => paused }, play: { value: () => { paused = false; return Promise.resolve(); } }, pause: { value: () => { paused = true; } } });
+    app.say("play.start");
+    at = 1.965; frames.pop()(0, { mediaTime: 1.96 });          // the last picture of the first clip
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(app.playhead.at, 2);
+    assert.equal(host.querySelector("video"), v, "the same video plays on");
+    assert.deepEqual(seeks, [], "the second clip goes on where the first one ends");
+    at = 1.99; frames.pop()(0, { mediaTime: 1.96 });
+    assert.equal(app.playhead.at, 2, "never back into the clip before");
+    at = 3.965; frames.pop()(0, { mediaTime: 3.96 });
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(app.playhead.at, 4);
+    assert.deepEqual(seeks, [7], "the third one starts elsewhere in the file");
+  } finally { stop(); delete Video.requestVideoFrameCallback; host.remove(); }
+});
+
+test("no layer of the page is mixed with what lies under it: that makes the browser draw the whole window again for every picture of a video", () => {
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+  const sheets = readdirSync(root, { recursive: true }).filter((f) => f.endsWith(".css"));
+  assert.ok(sheets.length > 10);
+  assert.deepEqual(sheets.filter((f) => /mix-blend-mode/.test(readFileSync(root + f, "utf8"))), []);
 });

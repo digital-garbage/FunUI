@@ -362,15 +362,6 @@
 /* The page frame. The one place a definite height is established, so everything
    below can fill instead of each pane guessing at a percentage of nothing. */
 .cx-frame { display: flex; flex-direction: column; block-size: 100%; min-block-size: 0; }
-/* Film grain over the app, and only over the app: no z-index, so anything that
-   opens above the frame -- a modal, a popover -- paints over it and stays
-   crisp. Fixed, so it does not scroll and cannot be captured by a scroller's
-   own stacking context. */
-.cx-frame::after {
-  content: ""; position: fixed; inset: 0; pointer-events: none;
-  opacity: var(--grain-opacity); mix-blend-mode: var(--grain-blend);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-}
 .cx-frame-main { flex: 1 1 auto; min-block-size: 0; min-inline-size: 0; display: flex; }
 .cx-frame-main > * { flex: 1 1 auto; min-inline-size: 0; }
 .cx-frame-head, .cx-frame-foot { flex: 0 0 auto; }

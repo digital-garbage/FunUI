@@ -25,7 +25,7 @@ import torch
 from backend import weights
 from backend import gguf_weights
 from backend.quant import install_quantized
-from shared.video import COLOURS
+from shared.video import COLOURS, KEYFRAMES
 
 from . import dit, motion_context
 from . import sampling as S
@@ -1366,6 +1366,10 @@ QUALITY = {"gpu": {"standard": "23", "high": "16", "maximum": "10"}, "cpu": {"st
 
 def video_codec_args(codec: str, gpu: bool, quality: str) -> list:
     """ffmpeg's video encoder arguments for a codec on the GPU (NVENC) or the CPU, at a quality."""
+    return [*_encoder_args(codec, gpu, quality), *KEYFRAMES]
+
+
+def _encoder_args(codec: str, gpu: bool, quality: str) -> list:
     if codec == "av1":                    # about half an H.264 file at the same look: a result reaches a far computer sooner
         level = AV1_QUALITY["gpu" if gpu else "cpu"].get(quality, AV1_QUALITY["gpu" if gpu else "cpu"]["high"])
         if gpu:

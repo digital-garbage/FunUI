@@ -1,7 +1,7 @@
 """Render: playing, previewing, exporting and finishing the clips on the timeline.
 
 Everything between "a clip was generated" and "a file you can keep": serving a render
-so a browser can seek in it, the trimmed preview segment each timeline clip plays,
+so a browser can seek in it, the cut and turned copy of a clip that plays backwards,
 exporting a selection, and the final stitch with its seams, effects, audio and
 overlays. It runs inside the app on the files the backend sent; the ffmpeg parts are tested against real ffmpeg.
 """

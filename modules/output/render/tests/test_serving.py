@@ -104,7 +104,38 @@ def test_a_non_video_file_is_served_as_it_is(comfy, server):
     assert (status, headers["Content-Type"], body) == (200, "image/png", b"\x89PNG")
 
 
-# --- preview segments ---------------------------------------------------------------
+# --- what the monitor plays -----------------------------------------------------------
+
+
+@needs_ffmpeg
+def test_the_monitor_plays_a_render_as_it_is_and_encodes_only_what_browsers_cannot_play(comfy, server, monkeypatch):
+    calls, real = [], files.trim
+    monkeypatch.setattr(files, "trim", lambda *a, **k: (calls.append(a), real(*a, **k))[1])
+    make_clip(comfy.output / "a.mp4", 2.0)
+    files.remux_faststart(str(comfy.output / "a.mp4"), str(comfy.output / "front.mp4"))
+    assert get(server, f"{BASE}/result?filename=front.mp4&play=1")[2] == (comfy.output / "front.mp4").read_bytes(), "the file itself"
+    moov_at_end(comfy.output / "end.mp4", 2.0)
+    status, headers, body = get(server, f"{BASE}/result?filename=end.mp4&play=1&v=r1")
+    assert status == 200 and headers["Cache-Control"] == "private, max-age=3600" and not calls, "its index is moved, nothing is encoded"
+    for name, args in (("mpeg4.mp4", ["-c:v", "mpeg4"]), ("deep.mp4", ["-c:v", "libx264", "-pix_fmt", "yuv444p"])):
+        files.run([files.ffmpeg(), "-y", "-i", str(comfy.output / "a.mp4"), *args, str(comfy.output / name)])
+        calls.clear()
+        status, _h, body = get(server, f"{BASE}/result?filename={name}&play=1")
+        assert status == 200 and get(server, f"{BASE}/result?filename={name}&play=1")[2] == body and len(calls) == 1, "made once"
+        (comfy.root / name).write_bytes(body)
+        assert files.plays_in_browsers(str(comfy.root / name), files.signature(str(comfy.root / name)))
+        assert probe(comfy.root / name)[0] == pytest.approx(2.0, abs=0.1), "the whole of it, whatever part a clip shows"
+        assert get(server, f"{BASE}/result?filename={name}")[2] != body, "a download is the render as it was saved"
+
+
+@needs_ffmpeg
+def test_the_monitor_waits_for_a_file_still_being_written(comfy, server):
+    full = moov_at_end(comfy.output / "full.mp4").read_bytes()
+    (comfy.output / "partial.mp4").write_bytes(full[:len(full) // 3])
+    assert get(server, f"{BASE}/result?filename=partial.mp4&play=1")[0] == 503
+
+
+# --- clips that play backwards --------------------------------------------------------
 
 
 def _project(comfy, **scene):
@@ -143,14 +174,10 @@ def test_a_ghost_has_no_scene_so_the_window_comes_from_the_query(comfy, server):
 
 
 @needs_ffmpeg
-def test_reverse_is_part_of_the_segments_identity_and_a_long_one_is_refused(comfy, server):
+def test_a_long_reversed_clip_is_refused(comfy, server):
     make_clip(comfy.output / "a.mp4", 2.0)
-    proj = _project(comfy, source_dur=1.0)
-    fwd = get(server, f"{BASE}/projects/{proj.id}/preview-segment/s1")[2]
-    rev = get(server, f"{BASE}/projects/{proj.id}/preview-segment/s1?rev=1")[2]
-    assert fwd != rev
     long = _project(comfy, source_dur=90.0)
-    status, _h, body = get(server, f"{BASE}/projects/{long.id}/preview-segment/s1?rev=1")
+    status, _h, body = get(server, f"{BASE}/projects/{long.id}/preview-segment/s1")
     assert status == 400 and b"every frame in memory" in body
 
 

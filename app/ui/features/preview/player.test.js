@@ -7,16 +7,21 @@ test("timecode is hours:minutes:seconds:frames at the project rate", () => {
   assert.equal(timecode(3725.5, 25), "01:02:05:12");
 });
 
-test("a clip's picture: a generated clip comes from the server's trimmed segment, a bin clip by its ref, nothing when not made yet", () => {
+test("a clip's picture: a generated clip comes from its whole render, a reversed one cut and turned by the server, a bin clip by its ref, nothing when not made yet", () => {
   const open = { id: "p 1", scene_renders: { a: { media: { filename: "a.mp4", subfolder: "", type: "output" }, inSec: 1 } } };
   const got = sourceOf({ id: "a", source_in: 0.5, effects: { reverse: true } }, open, 3);
   assert.equal(got.from, 0);
   const u = new URL(got.url, "http://x");
   assert.equal(u.pathname, "/fun/api/m/render/projects/p%201/preview-segment/a");
-  assert.deepEqual(Object.fromEntries(u.searchParams), { filename: "a.mp4", subfolder: "", type: "output", render_in: "1", src_in: "0.5", dur: "3", rev: "1" });
+  assert.deepEqual(Object.fromEntries(u.searchParams), { filename: "a.mp4", subfolder: "", type: "output", render_in: "1", src_in: "0.5", dur: "3" });
+  const whole = sourceOf({ id: "a", source_in: 0.5 }, open, 3), w = new URL(whole.url, "http://x");
+  assert.equal(w.pathname, "/fun/api/m/render/result");
+  assert.deepEqual(Object.fromEntries(w.searchParams), { filename: "a.mp4", subfolder: "", type: "output", play: "1" });
+  assert.equal(whole.from, 1.5);
+  assert.equal(sourceOf({ id: "a", source_in: 2 }, open, 1).url, whole.url, "a trim or a split asks for no new file");
   assert.deepEqual(sourceOf({ id: "v", source: { type: "video", media_ref: "m 1" }, source_in: 2 }, open, 3), { url: "/fun/api/media/m%201/file", from: 2 });
   const back = new URL(sourceOf({ id: "v", source: { type: "video", media_ref: "m1" }, source_in: 2, effects: { reverse: true } }, open, 3).url, "http://x");
-  assert.deepEqual(Object.fromEntries(back.searchParams), { bin: "m1", src_in: "2", dur: "3", rev: "1" });
+  assert.deepEqual(Object.fromEntries(back.searchParams), { bin: "m1", src_in: "2", dur: "3" });
   assert.equal(sourceOf({ id: "b" }, open, 3), null);
   assert.equal(sourceOf({ id: "v", source: { type: "video" } }, open, 3), null);
 });

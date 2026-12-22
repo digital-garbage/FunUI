@@ -19,11 +19,11 @@ export function resumeAt(video) {
 }
 
 /** Where a clip's picture comes from: {url, from} (`from` = seconds into the file), or null when there is none yet.
- *  A generated clip is played from the server's own trimmed copy, never the raw render: the backend's saver writes the index at
- *  the END of the file, which a browser cannot seek in (a deep seek stalls or blacks the monitor). */
+ *  A generated clip is played from its whole render, with the clip's window as the start and the end: nothing is encoded for it and a
+ *  trim or a split asks for no new file. The server moves the file's index to the front first, or a browser could not seek in it. */
 export function sourceOf(sc, open, dur) {
   if (isVideoClip(sc) && sc.source && sc.source.media_ref && sc.effects && sc.effects.reverse) {          // a browser cannot play backwards: the server cuts and turns it
-    const q = new URLSearchParams({ bin: sc.source.media_ref, src_in: String(sc.source_in || 0), dur: String(dur), rev: "1" });
+    const q = new URLSearchParams({ bin: sc.source.media_ref, src_in: String(sc.source_in || 0), dur: String(dur) });
     return { url: `/fun/api/m/render/projects/${encodeURIComponent(open.id)}/preview-segment/${encodeURIComponent(sc.id)}?${q}`, from: 0 };
   }
   if (isVideoClip(sc)) return sc.source && sc.source.media_ref ? { url: `/fun/api/media/${encodeURIComponent(sc.source.media_ref)}/file`, from: sc.source_in || 0 } : null;
@@ -32,9 +32,10 @@ export function sourceOf(sc, open, dur) {
   // `v` names the run that made the file: a file name alone can come to mean another video (an emptied folder starts numbering again),
   // and an address that did not change is neither loaded again by the player nor asked for again by the browser.
   if (isPicture(r.media.filename)) return { url: viewUrl(r.media) + (r.promptId ? `&v=${encodeURIComponent(r.promptId)}` : ""), from: 0, picture: true };          // a picture file is shown as it is, never cut as a clip
-  const q = new URLSearchParams({ filename: r.media.filename || "", subfolder: r.media.subfolder || "", type: r.media.type || "output", render_in: String(r.inSec || 0), src_in: String(sc.source_in || 0), dur: String(dur) });
-  if (sc.effects && sc.effects.reverse) q.set("rev", "1");
+  const q = new URLSearchParams({ filename: r.media.filename || "", subfolder: r.media.subfolder || "", type: r.media.type || "output" });
   if (r.promptId) q.set("v", r.promptId);
+  if (!(sc.effects && sc.effects.reverse)) { q.set("play", "1"); return { url: `/fun/api/m/render/result?${q}`, from: (r.inSec || 0) + (sc.source_in || 0) }; }
+  for (const [k, v] of [["render_in", r.inSec || 0], ["src_in", sc.source_in || 0], ["dur", dur]]) q.set(k, String(v));
   return { url: `/fun/api/m/render/projects/${encodeURIComponent(open.id)}/preview-segment/${encodeURIComponent(sc.id)}?${q}`, from: 0 };
 }
 
@@ -83,6 +84,7 @@ export default {
     const time = c.text.sm({ text: timecode(0, 25) });
     host.append(viewer.node, empty.node, retryButton.node, scrub.node, c.toolbar.default({ items: [stop, play, time] }).node);
     let framed = 0;          // when the last picture of the video was announced
+    let cut = null, moved = false;          // the timer for the end of a clip's window; the same file is on screen for another clip
     let playing = false, shown = null, seg = null, from = 0, quiet = false, frameReady = false;
     let live = null;          // a streaming run's growing video, shown here with this monitor's own transport while the run goes on
     const open = () => p.project;
@@ -92,8 +94,9 @@ export default {
 
     function show(next) {
       const src = next && sourceOf(next.scene, open(), next.dur);
-      const key = src ? `${next.id}|${src.url}` : "";
-      from = src ? src.from : 0;                         // a cut-in moved on the clip on screen: the same file, another start
+      const key = src ? src.url : "";
+      moved = Boolean(src) && from !== src.from;
+      from = src ? src.from : 0;                         // another clip of the same render, or its start was moved: the same file from another place
       if (key === shown) return;
       shown = key;
       viewer.node.hidden = !src; empty.node.hidden = Boolean(src);
@@ -104,15 +107,22 @@ export default {
       const v = viewer.element;
       if (v) v.addEventListener(src && src.picture ? "load" : "loadeddata", () => { retryButton.node.hidden = true; retryButton.setLabel("Retry preview"); });
       if (!v || v.tagName !== "VIDEO") return;           // a picture has no clock of its own: the playhead's does the timing
-      const each = () => { if (v !== viewer.element) return; framed = performance.now(); onTime(v); v.requestVideoFrameCallback(each); };
+      v.addEventListener("loadedmetadata", () => { if (v === viewer.element && from && from >= v.duration) c.toast.warn({ text: "This clip starts past the end of its video. Generate it again." }); });
+      const each = (_now, at) => { if (v !== viewer.element) return; framed = performance.now(); onTime(v); lastOf(at); v.requestVideoFrameCallback(each); };
       if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(each);          // the playhead moves together with a new picture: extra redraws between two pictures cost the video frames
       else v.addEventListener("timeupdate", () => onTime(v));
       v.addEventListener("ended", () => { if (playing && seg) head.set(seg.start + seg.dur); });
       if (playing) v.play().catch(() => {});
     }
+    // The last picture of a clip's window is on screen: the clip ends before the next one of the file would come up.
+    function lastOf(at) {
+      const now = seg, frame = 1 / ((open() || {}).frame_rate || 25);
+      if (!playing || !now || !at || at.mediaTime + 1.5 * frame < from + now.dur) return;
+      clearTimeout(cut); cut = setTimeout(() => { if (playing && seg && seg.id === now.id) head.set(now.start + now.dur); }, 600 * frame);
+    }
     function onTime(v) {
       if (!playing || !seg || v !== viewer.element) return;
-      const at = seg.start + v.currentTime - from;
+      const at = Math.max(seg.start, seg.start + v.currentTime - from);
       quiet = true; head.set(Math.min(at, seg.start + seg.dur)); quiet = false;
       if (at >= seg.start + seg.dur - 0.02) head.set(seg.start + seg.dur);     // this clip is done: the next one takes over
     }
@@ -129,7 +139,8 @@ export default {
       }
       if (v && seg && !quiet) {
         const want = from + head.at - seg.start;
-        if (Math.abs(v.currentTime - want) > (playing ? 0.25 : 0.01)) v.currentTime = want;
+        if (Math.abs(v.currentTime - want) > (!playing ? 0.01 : moved ? 0.05 : 0.25)) v.currentTime = want;
+        moved = false;
       }
       scrub.setMax(total() || 1);
       scrub.setValue(head.at);
@@ -212,6 +223,6 @@ export default {
       else if (what === "open") { pause(); head.set(0); }          // another project: nothing carries over
       else { const v = video(); if (playing && seg && v && !v.paused) onTime(v); sync(); }       // the video is the clock while it plays: a playhead left behind on a busy computer would pull it back
     })];
-    return () => { clearTimeout(retryTimer); clearInterval(walk); off.forEach((f) => f()); delete app.monitor.look; delete app.monitor.live; delete app.monitor.saveFrame; delete app.monitor.canSaveFrame; viewer.destroy(); };
+    return () => { clearTimeout(retryTimer); clearTimeout(cut); clearInterval(walk); off.forEach((f) => f()); delete app.monitor.look; delete app.monitor.live; delete app.monitor.saveFrame; delete app.monitor.canSaveFrame; viewer.destroy(); };
   },
 };
