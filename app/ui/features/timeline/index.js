@@ -112,15 +112,17 @@ const tools = {
         ...groups.flatMap((g) => [{ separator: true }, ...g])];
       c.menu.dropdown({ anchor: addButton, items, onPick: (id) => { const hit = items.find((i) => i.id === id); if (hit && hit.run) hit.run(); } });
     } });
+    const time = c.hint.default({ text: "" });
+    const tick = () => time.setText(`${clock(head.at)} / ${clock(p.project ? totalSeconds(p.project) : 0)}`);
     const draw = () => {
       const open = p.project;
       if (addButton.setDisabled) addButton.setDisabled(!open);
       splitButton.setDisabled(!open);
-      put(c.hint.default({ text: `${clock(head.at)} / ${clock(open ? totalSeconds(open) : 0)}` }).node,
-        addButton.node, splitButton.node);
+      tick();
+      put(time.node, addButton.node, splitButton.node);
     };
     draw();
-    const off = [app.on((what) => (what === "split" ? split() : draw())), head.on(draw)];
+    const off = [app.on((what) => (what === "split" ? split() : draw())), head.on(tick)];
     return () => off.forEach((f) => f());
   },
 };

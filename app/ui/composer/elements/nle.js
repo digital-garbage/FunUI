@@ -166,7 +166,7 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
       const row = el("div", { cls: ["cx-nle-lane", `cx-nle-lane-${lane.kind}`], attrs: { role: "listbox", "aria-label": lane.label }, children: lane.clips.map((c) => clipNode(lane, c)) });
       laneBox.append(row);
     }
-    head.style.insetInlineStart = `${Math.max(0, playhead) * px}px`;
+    head.style.transform = `translateX(${Math.max(0, playhead) * px}px)`;
   }
 
   // Drag the ruler or the head to scrub. Clip gestures remain independent.
@@ -193,8 +193,10 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
     setZoom(next) { px = Math.max(4, next); draw(); },
     /** `follow`: scroll along when the playhead leaves the visible part (while playing). */
     setPlayhead(seconds, follow = false) {
-      playhead = seconds; head.style.insetInlineStart = `${Math.max(0, seconds) * px}px`;
-      if (follow) { const x = Math.max(0, seconds) * px + gutter.offsetWidth, w = node.clientWidth; if (x > node.scrollLeft + w - 24 || x < node.scrollLeft + gutter.offsetWidth) node.scrollLeft = Math.max(0, x - w * 0.2); }
+      playhead = seconds;
+      if (follow) { const g = gutter.offsetWidth, x = Math.max(0, seconds) * px + g, w = node.clientWidth, at = node.scrollLeft; if (x > at + w - 24 || x < at + g) node.scrollLeft = Math.max(0, x - w * 0.2); }          // read before anything is written
+      const to = `translateX(${Math.round(Math.max(0, seconds) * px * 2) / 2}px)`;
+      if (head.style.transform !== to) head.style.transform = to;
     },
     destroy() { stopRuler(); stopGrip(); disposers.forEach((d) => d()); if (observer) observer.disconnect(); node.remove(); },
   };

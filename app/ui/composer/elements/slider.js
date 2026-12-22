@@ -22,7 +22,7 @@ function makeRange({ value, min, max, step, disabled, label, describedBy }) {
   const paint = () => input.style.setProperty("--fill", `${pct(Number(input.value), min, top)}%`);
   paint();
   input.addEventListener("input", paint);
-  return { input, paint, setMax(next) { top = next; input.max = String(next); paint(); } };
+  return { input, paint, setMax(next) { if (next === top) return; top = next; input.max = String(next); paint(); } };
 }
 
 function sliderBase(cls, { value = 0, min = 0, max = 1, step = 0.01, onChange, onCommit, disabled, label } = {}) {

@@ -4,6 +4,7 @@ export function inPlace(host) {
   const mark = host.ownerDocument.createComment("");       // keeps the spot while there is nothing to show
   host.append(mark);
   return (...next) => {
+    if (mine.length === next.length && mine.length && mine.every((n, i) => n === next[i] && n.parentNode === host)) return;          // the same row again
     if (mine.length === next.length && mine.length) mine.forEach((n, i) => n.replaceWith(next[i]));
     else {
       if (mark.parentNode !== host) host.append(mark);

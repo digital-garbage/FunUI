@@ -27,6 +27,7 @@ What is new in each version, in plain words. Newest first.
 - The Taste key is back in Settings ▸ Models & Pipeline ▸ System. With a key typed, Attention steering and Shot memory learn under that name; without one they learn for each model file. **Freeze learning** stops both.
 - Codec pruning needs no extra download any more and runs on every system: FunUI has its own code for it.
 - A scene starts from the last frame of the clip before it even when it was added a moment before **Generate**.
+- The preview plays without dropping frames in its first seconds: the video is read ahead, and the timeline costs the browser far less while it plays.
 - The names of the timeline's tracks stay in view however far you scroll, and Render is easier to read in the light theme.
 - Roll back names the version, branch and commit it goes back to.
 - A module that fails a run is switched off for the next runs and shows "Failed while generating" with a **Turn back on** button.

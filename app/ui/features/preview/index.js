@@ -82,6 +82,7 @@ export default {
     const play = c.iconButton.toolbar({ icon: "play", label: "Play", onClick: () => (playing ? pause() : start()) });
     const time = c.text.sm({ text: timecode(0, 25) });
     host.append(viewer.node, empty.node, retryButton.node, scrub.node, c.toolbar.default({ items: [stop, play, time] }).node);
+    let framed = 0;          // when the last picture of the video was announced
     let playing = false, shown = null, seg = null, from = 0, quiet = false, frameReady = false;
     let live = null;          // a streaming run's growing video, shown here with this monitor's own transport while the run goes on
     const open = () => p.project;
@@ -103,7 +104,9 @@ export default {
       const v = viewer.element;
       if (v) v.addEventListener(src && src.picture ? "load" : "loadeddata", () => { retryButton.node.hidden = true; retryButton.setLabel("Retry preview"); });
       if (!v || v.tagName !== "VIDEO") return;           // a picture has no clock of its own: the playhead's does the timing
-      v.addEventListener("timeupdate", () => onTime(v));
+      const each = () => { if (v !== viewer.element) return; framed = performance.now(); onTime(v); v.requestVideoFrameCallback(each); };
+      if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(each);          // the playhead moves together with a new picture: extra redraws between two pictures cost the video frames
+      else v.addEventListener("timeupdate", () => onTime(v));
       v.addEventListener("ended", () => { if (playing && seg) head.set(seg.start + seg.dur); });
       if (playing) v.play().catch(() => {});
     }
@@ -113,6 +116,7 @@ export default {
       quiet = true; head.set(Math.min(at, seg.start + seg.dur)); quiet = false;
       if (at >= seg.start + seg.dur - 0.02) head.set(seg.start + seg.dur);     // this clip is done: the next one takes over
     }
+    const drawPlay = () => { const say = playing ? "Pause" : "Play"; if (play.node.title === say) return; play.setIcon(playing ? "pause" : "play"); play.node.title = say; };
     function sync() {
       if (live) return liveTick();
       seg = segAt(head.at);
@@ -130,7 +134,7 @@ export default {
       scrub.setMax(total() || 1);
       scrub.setValue(head.at);
       time.setText(timecode(head.at, open() && open().frame_rate));
-      play.setIcon(playing ? "pause" : "play"); play.node.title = playing ? "Pause" : "Play";
+      drawPlay();
       if (playing && video()) video().paused && video().play().catch(() => {});
       if (!playing && video()) video().pause();
     }
@@ -139,7 +143,7 @@ export default {
       if (live) return liveTick();
       if (!playing) return;
       const v = video();
-      if (seg && v && !v.paused) onTime(v);                        // timeupdate is too slow to catch a short clip's end
+      if (seg && v && !v.paused) { if (performance.now() - framed > 150) onTime(v); }       // no picture for a while (a hidden tab), or a browser that does not announce them: timeupdate is too slow to catch a short clip's end
       else head.set(head.at + 0.04);
       if (head.at >= total()) { head.set(Math.min(head.at, total())); pause(); }       // back on the end first: past it there is no clip, and the picture would drop and reload
     }, 40);
@@ -172,7 +176,7 @@ export default {
       scrub.setMax(d || 1);
       scrub.setValue(t);
       time.setText(`${timecode(t, open() && open().frame_rate)} · live, ${live.frames} of ${live.total} frames`);
-      play.setIcon(playing ? "pause" : "play"); play.node.title = playing ? "Pause" : "Play";
+      drawPlay();
     }
     app.monitor.live = (next) => {
       if (!next) {
@@ -206,7 +210,7 @@ export default {
       else if (what === "play.pause") pause();
       else if (what === "preview.refresh") { shown = ""; sync(); }       // show the clip again from its file
       else if (what === "open") { pause(); head.set(0); }          // another project: nothing carries over
-      else sync();
+      else { const v = video(); if (playing && seg && v && !v.paused) onTime(v); sync(); }       // the video is the clock while it plays: a playhead left behind on a busy computer would pull it back
     })];
     return () => { clearTimeout(retryTimer); clearInterval(walk); off.forEach((f) => f()); delete app.monitor.look; delete app.monitor.live; delete app.monitor.saveFrame; delete app.monitor.canSaveFrame; viewer.destroy(); };
   },

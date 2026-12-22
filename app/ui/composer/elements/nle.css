@@ -54,18 +54,15 @@
 .cx-nle-trim:hover { background: var(--accent-soft); }
 
 .cx-nle-playhead {
-  position: absolute; inset-block: 0; inline-size: 0; z-index: 4; pointer-events: none;
+  position: absolute; inset-block: 0; inset-inline-start: 0; inline-size: 0; z-index: 4; pointer-events: none;
   border-inline-start: var(--bw-2) solid var(--accent-hi);
-  transition: inset-inline-start 40ms linear;
+  will-change: transform;          /* moved many times a second beside a playing video: no transition and no clip-path here, Firefox then drops frames of the video */
 }
-.cx-nle-scrubbing .cx-nle-playhead { transition: none; }
 .cx-nle-playhead-grip {
   position: absolute; pointer-events: auto; cursor: ew-resize; touch-action: none;
   inset-block-start: 0; inset-inline-start: calc(-1 * var(--sp-3)); width: var(--sp-6); height: var(--sp-7);
-  background: var(--accent-hi); border-radius: var(--r-2) var(--r-2) var(--r-1) var(--r-1);
-  clip-path: polygon(0 0, 100% 0, 100% 65%, 50% 100%, 0 65%);
+  background: var(--accent-hi); border-radius: var(--r-2) var(--r-2) var(--r-5) var(--r-5);
 }
-@media (prefers-reduced-motion: reduce) { .cx-nle-playhead { transition: none; } }
 
 /* A clip with a picture: the picture first, then its words beside it (several lines, cut at the end). */
 .cx-nle-clip-row { display: flex; flex: 1 1 auto; min-block-size: 0; gap: var(--sp-2); overflow: hidden; }

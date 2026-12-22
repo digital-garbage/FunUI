@@ -349,6 +349,7 @@ define("viewer", "media", ({ src, kind = "image", empty = "Nothing yet", onError
     mediaEl.style.opacity = l.opacity == null ? "" : String(l.opacity);
   }
 
+  // `preload: auto`: Firefox otherwise reads only the start of the file until Play, then drops frames in the first seconds while it catches up.
   function show(next, nextKind = kind, file = null) {
     current = next || null;
     currentKind = nextKind;
@@ -361,7 +362,7 @@ define("viewer", "media", ({ src, kind = "image", empty = "Nothing yet", onError
       return;
     }
     const media = nextKind === "video"
-      ? el("video", { cls: "cx-viewer-media", attrs: { src: current, controls: controls ? "" : undefined, loop: loop ? "" : undefined, playsinline: "" } })
+      ? el("video", { cls: "cx-viewer-media", attrs: { src: current, preload: "auto", controls: controls ? "" : undefined, loop: loop ? "" : undefined, playsinline: "" } })
       : el("img", { cls: "cx-viewer-media", attrs: { src: current, alt: "" } });
     mediaEl = media;
     // A failed load is reported rather than left as a broken icon: the file is

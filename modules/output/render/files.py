@@ -196,7 +196,7 @@ def trim(src: str, out: str, start=None, dur=None, *, fast=False, reverse=False,
     # A re-encode of a generation: libx264's own default (crf 23) would stack a second lossy pass on the first.
     cmd += ["-c:v", "libx264", "-crf", REENCODE_CRF, "-pix_fmt", "yuv420p"]
     if fast:
-        cmd += ["-preset", "veryfast"]
+        cmd += ["-preset", "veryfast", "-g", "48"]          # a whole picture every 48 frames: Play or a seek in the middle starts at once
     cmd += ["-c:a", "aac", "-b:a", "192k", "-ar", str(AUDIO_RATE), "-ac", "2", "-movflags", "+faststart", out]
     run(cmd)
 
