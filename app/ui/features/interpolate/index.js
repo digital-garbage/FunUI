@@ -85,18 +85,18 @@ export default {
       const page = c.region.stack({ gap: "md" });
       const set = (k, v) => { p.setPref("interpolateOpts", { ...opts(), [k]: v }); draw(); };
       const paint = (r) => {
-        const o = opts();
+        const o = opts(), never = p.pref("interpolateMode", "never") === "never", noCard = Boolean(r && !r.rtx && /no NVIDIA card/.test(r.why || ""));
         page.set([
           c.label.section({ text: "Interpolate finished renders" }),
           c.hint.default({ text: "Adds in-between frames to a finished video and replaces the render with the result. The length and the sound stay, the frame rate goes up." }),
-          c.settingsRow.default({ label: "Interpolate", hint: "Never, with a button beside the rating, or on every new render.", control: c.select.md({ label: "Interpolate", value: p.pref("interpolateMode", "never"),
-            options: [{ value: "never", label: "Never" }, { value: "button", label: "When I press Interpolate" }, { value: "always", label: "Always, when a render finishes" }], onChange: (v) => { p.setPref("interpolateMode", v); draw(); } }) }),
+          c.settingsRow.default({ label: "Interpolate", hint: noCard ? "Needs an NVIDIA RTX card, and this backend has none." : "Never, with a button beside the rating, or on every new render.", control: c.select.md({ label: "Interpolate", disabled: noCard, value: noCard ? "never" : p.pref("interpolateMode", "never"),
+            options: [{ value: "never", label: "Never" }, { value: "button", label: "When I press Interpolate" }, { value: "always", label: "Always, when a render finishes" }], onChange: (v) => { p.setPref("interpolateMode", v); draw(); paint(r); } }) }),
           ...(r && r.rtx ? [
-            c.settingsRow.default({ label: "Frames", hint: "2 times turns 24 fps into 48 fps.", control: c.select.md({ label: "Frames", value: String(o.multiplier), onChange: (v) => set("multiplier", Number(v)),
+            c.settingsRow.default({ label: "Frames", hint: "2 times turns 24 fps into 48 fps.", control: c.select.md({ label: "Frames", disabled: never, value: String(o.multiplier), onChange: (v) => set("multiplier", Number(v)),
               options: Array.from({ length: r.rtx.max_multiplier - 1 }, (_, i) => ({ value: String(i + 2), label: `${i + 2} times` })) }) }),
-            c.settingsRow.default({ label: "Quality", hint: "Fast is for a quick look, Best for the final video.", control: c.select.md({ label: "Quality", value: o.mode, onChange: (v) => set("mode", v),
+            c.settingsRow.default({ label: "Quality", hint: "Fast is for a quick look, Best for the final video.", control: c.select.md({ label: "Quality", disabled: never, value: o.mode, onChange: (v) => set("mode", v),
               options: r.rtx.modes.map((m) => ({ value: m, label: modeLabel(m) })) }) }),
-            c.toggle.default({ label: "10-bit processing", hint: "More precise colour inside the interpolation. The saved video stays 8-bit.", checked: o.tenbit, onChange: (v) => set("tenbit", v) }),
+            c.toggle.default({ label: "10-bit processing", hint: "More precise colour inside the interpolation. The saved video stays 8-bit.", checked: o.tenbit, disabled: never, onChange: (v) => set("tenbit", v) }),
           ] : r === null ? [] : [c.banner.warn({ text: !r.rtx_offered ? `The backend does not answer, so whether ${RTX} runs there is not known. Open this page again once it is connected.` : r.why || `${RTX} is not installed or is switched off: switch it on in Settings ▸ Models & Pipeline and restart the backend.` })]),
         ]);
       };

@@ -57,7 +57,7 @@ Variants are listed after the group. Props shown are the ones every use needs; t
 | `text` | `lg`, `md`, `sm`, `xs` | `text`. Has `setText`. |
 | `hint` | `default` | `text` |
 | `label` | `field`, `section` | `text`, `for` |
-| `code` | `inline`, `block` | `text`, `label` (block) |
+| `code` | `inline`, `block` | `text`, `label` (block), `tall` (block: a fixed height, so text that arrives moves nothing) |
 | `bubble` | `you`, `model` | One chat message: `you` sits to the right, `model` to the left. `text` (wraps, keeps line breaks), `who` (small name above it). Has `setText`. Put them in a `region.stack`. |
 | `brand` | `default` | `name` |
 
@@ -81,10 +81,10 @@ Variants are listed after the group. Props shown are the ones every use needs; t
 | `stepper` | `md` | `value`, `min`, `max`, `step`, `label` |
 | `slider` | `md`, `sm`, `readout`, `macro` | `value`, `min`, `max`, `step`, `label`, `onChange`, `onCommit`. `.setMax(n)` changes the top and redraws the fill. |
 | `range` | `md` | `from`, `to`, `min`, `max`, `step`, `label` |
-| `toggle` | `default` | `label`, `hint`, `checked`, `onChange` |
+| `toggle` | `default` | `label`, `hint`, `checked`, `disabled`, `under`, `onChange` |
 | `checkbox` | `default` | `checked`, `label` |
 | `checkboxRow` | `default` | `label`, `hint`, `checked` |
-| `checklist` | `default` | `label`, `values`, `items` |
+| `checklist` | `default` | `label`, `values`, `items` (each with an optional `hint`) |
 | `radioGroup` | `default` | `label`, `value`, `options` |
 | `segmented` | `md`, `sm` | `label`, `value`, `options`, `onChange` |
 | `select` | `md`, `sm` | `label`, `value`, `options`, `onChange` |
@@ -106,8 +106,8 @@ Variants are listed after the group. Props shown are the ones every use needs; t
 | `region` | `stack` | `children`, `gap`, `label`, `fill`. `.set(children)` replaces them. |
 | `panel` | `default`, `zone` | A titled card. |
 | `group` | `default` | A quiet sub-block. |
-| `field` | `default`, `row` | A label, a control and a hint. |
-| `settingsRow` | `default` | The row the Settings window uses. `.setHint(text)` changes its hint later. |
+| `field` | `default`, `row` | A label, a control and a hint. `under: true` marks it as part of the option above it: no line between them. |
+| `settingsRow` | `default` | The row the Settings window uses. Takes `under` like `field`. `.setHint(text)` changes its hint later. |
 | `card` | `default` | `children`. Related fields on one rounded card (a `region.stack` with a background). |
 | `grid` | `pair`, `cards` | `children`. Tiles in two columns, or as many columns as fit (at least 190 wide). |
 | `tile` | `action`, `node`, `add` | `title`, `sub`, `onClick`. `node` also takes `state` (`ready`, `needs`, `skipped`) and draws a dot. `add` is the dashed empty slot. |

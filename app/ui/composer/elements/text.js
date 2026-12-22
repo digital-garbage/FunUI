@@ -58,9 +58,9 @@ define("code", "inline", ({ text } = {}) =>
 
 const LINE_TONES = new Set(["warn", "error", "add", "del"]);       // add / del: the two sides of a diff
 
-define("code", "block", ({ text, label } = {}) => {
+define("code", "block", ({ text, label, tall = false } = {}) => {
   const id = uid("code");
-  const pre = el("pre", { cls: "cx-code-block", text, attrs: { id, "aria-label": label } });
+  const pre = el("pre", { cls: ["cx-code-block", tall ? "cx-code-tall" : null], text, attrs: { id, "aria-label": label } });
   return {
     ...handle(pre),
     /** A log: plain lines, with colour only on the ones that ask for a look.

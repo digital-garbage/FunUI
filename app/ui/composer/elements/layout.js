@@ -24,14 +24,15 @@ function nodeOf(control, where) {
 }
 
 /** Label above a control, with an optional hint and error beneath. */
-define("field", "default", ({ label, hint, control, error } = {}) => {
+// `under`: this field belongs to the switch right above it, so no line is drawn between the two.
+define("field", "default", ({ label, hint, control, error, under = false } = {}) => {
   const id = uid("field");
   const hintId = hint ? uid("hint") : null;
   const inner = nodeOf(control, "field.default");
   if (inner && !inner.id) inner.id = id;
   if (inner && hintId) inner.setAttribute("aria-describedby", hintId);
 
-  const node = el("div", { cls: "cx-field", children: [
+  const node = el("div", { cls: ["cx-field", under ? "cx-under" : null], children: [
     label ? el("label", { cls: "cx-label", text: label, attrs: { for: inner ? inner.id : undefined } }) : null,
     inner,
     hint ? el("p", { cls: "cx-hint", text: hint, attrs: { id: hintId } }) : null,
@@ -46,12 +47,12 @@ define("field", "row", ({ fields = [] } = {}) =>
      destroy() { this.node.remove(); } }));
 
 /** Title and hint on the left, control on the right. The settings-window row. */
-define("settingsRow", "default", ({ label, hint, control, danger } = {}) => {
+define("settingsRow", "default", ({ label, hint, control, danger, under = false } = {}) => {
   const inner = nodeOf(control, "settingsRow.default");
   const hintId = hint ? uid("hint") : null;
   if (inner && hintId) inner.setAttribute("aria-describedby", hintId);
 
-  const node = el("div", { cls: ["cx-settings-row", danger ? "cx-danger" : null], children: [
+  const node = el("div", { cls: ["cx-settings-row", danger ? "cx-danger" : null, under ? "cx-under" : null], children: [
     el("div", { cls: "cx-settings-text", children: [
       el("div", { cls: "cx-settings-label", text: label }),
       hint ? el("p", { cls: "cx-hint", text: hint, attrs: { id: hintId } }) : null,

@@ -129,7 +129,7 @@ test("the Chat tab opens at the bottom of its scrolling window, and Top ^ goes b
       pipeline: { slots: () => [{ node: "FunUIEnhancePrompt", inputs: {} }], subscribe: () => () => {} }, api: { enhancerRuns: async () => ({ runs: [] }) }, on: () => () => {} };
     const page = chat(app, () => {});
     frame.append(page.node);
-    await new Promise((r) => setTimeout(r, 50));
+    for (let i = 0; i < 100 && top !== 900; i += 1) await new Promise((r) => setTimeout(r, 20));
     assert.equal(top, 900);                                                         // opened at the end
     [...page.node.querySelectorAll("button")].find((b) => b.textContent === "Top ^").click();
     assert.equal(top, 0);

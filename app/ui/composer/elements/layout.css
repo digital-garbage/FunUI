@@ -266,7 +266,18 @@
    read as the label belonging to the divider rather than to what is under it.
    Narrower at the sides than at the top: this is the third box a setting's text
    is nested inside, and each level of padding comes out of the words. */
-.cx-collapsible-body { padding: var(--sp-7) var(--sp-6) var(--sp-6); }
+.cx-collapsible-body { padding: var(--sp-6); }
+/* What a fold holds: every setting keeps the same distance, a line parts two settings, and text keeps off the buttons under it. */
+.cx-collapsible-body > .cx-stack { gap: var(--sp-5); }
+.cx-collapsible-body > .cx-stack:has(> :is(.cx-toggle-row, .cx-field, .cx-settings-row)) { gap: 0; --cx-gap: 0px; }
+.cx-collapsible-body > .cx-stack:has(> :is(.cx-toggle-row, .cx-field, .cx-settings-row)) > * { padding-block: var(--sp-5); border-block-end: 0; }
+.cx-collapsible-body > .cx-stack > * + :is(.cx-toggle-row, .cx-field, .cx-settings-row):not(.cx-under) { border-block-start: var(--bw) solid var(--line); }
+.cx-collapsible-body > .cx-stack:has(> :is(.cx-toggle-row, .cx-field, .cx-settings-row)) > * + :is(.cx-under, .cx-hint, .cx-toolbar, .cx-stack) { padding-block-start: 0; }
+.cx-collapsible-body > .cx-stack > .cx-toggle-row > .cx-toggle-face { padding-block: 0; }
+.cx-collapsible-body > .cx-stack:has(> :is(.cx-toggle-row, .cx-field, .cx-settings-row)) > :first-child { padding-block-start: 0; }
+.cx-collapsible-body > .cx-stack:has(> :is(.cx-toggle-row, .cx-field, .cx-settings-row)) > :last-child { padding-block-end: 0; }
+/* The name of a field that cannot be changed now is as quiet as the field. */
+:is(.cx-field, .cx-settings-row):has(:is(input, select, textarea):disabled):not(:has(:is(input, select, textarea):enabled)) :is(.cx-label, .cx-settings-label) { opacity: var(--disabled-opacity); }
 
 .cx-rail { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-2); }
 .cx-rail-item {

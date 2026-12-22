@@ -2,7 +2,7 @@
 // Disallow, and an allowed change is made here, in the open project (so it can be undone like any other edit).
 import { composer as c } from "../../composer/composer.js";
 import { effFps, effFrames, genUnitId, ownerOf, snapFrames } from "../../shell/scenes.js";
-import { gridOf } from "../../shell/frame_grid.js";
+import { familyOf, gridOf } from "../../shell/frame_grid.js";
 import { addScene, split } from "../../shell/edits.js";
 import { applyStory, shownStory } from "../../shell/story.js";
 import { MAX_REFERENCES, sceneReferences } from "../../shell/reference_wiring.js";
@@ -98,7 +98,7 @@ export function catalogOf(ps) {
 export async function inputsOf(app) {
   const ps = app.pipeline, slots = (ps && ps.slots && ps.slots()) || [];
   if (!slots.length || !app.api.describeNodes) return [];
-  const specs = ((await app.api.describeNodes([...new Set(slots.map((s) => s.node))]).catch(() => null)) || {}).nodes || {};
+  const specs = ((await app.api.describeNodes([...new Set(slots.map((s) => s.node))], false, familyOf(slots)).catch(() => null)) || {}).nodes || {};
   return slots.flatMap((s) => ((specs[s.node] || {}).widgets || []).filter((w) => !Array.isArray((s.inputs || {})[w.name]))
     .map((w) => ({ slot: s.id, node: s.node, group: s.group || "", name: w.name, label: w.name, type: w.type, min: w.min, max: w.max, choices: w.type === "COMBO" ? (w.choices || []).slice(0, 200) : undefined, now: (s.inputs || {})[w.name] ?? w.default })));
 }

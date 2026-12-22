@@ -8,9 +8,13 @@
   background: var(--elev-2); border-radius: var(--r-5);
   --row-pad: var(--sp-6); padding-inline: var(--row-pad); container-type: inline-size; min-inline-size: 0;
 }
-.cx-inset-rows > :is(.cx-settings-row, .cx-toggle-row) { padding-block: var(--sp-5); border-bottom: var(--bw) solid var(--line); }
-.cx-inset-rows > :is(.cx-settings-row, .cx-toggle-row):last-child { border-bottom: 0; }
-.cx-inset-rows > :not(.cx-settings-row, .cx-toggle-row) { padding: var(--sp-4) 0; }       /* fields, hints and buttons that are not settings rows keep their distance from the seam and the edge */
+.cx-inset-rows > :is(.cx-settings-row, .cx-toggle-row) { padding-block: var(--sp-5); border-bottom: 0; }
+/* A line parts two options, never an option and what belongs to it. */
+.cx-inset-rows > * + :is(.cx-field, .cx-field-row, .cx-settings-row, .cx-toggle-row, .cx-checkrow):not(.cx-under) { border-block-start: var(--bw) solid var(--line); }
+.cx-inset-rows > :is(.cx-settings-row, .cx-toggle-row):has(+ .cx-under) { padding-block-end: 0; }
+.cx-inset-rows > :is(.cx-textarea, .cx-input, .cx-select) { margin-block: var(--sp-5); }          /* a box straight in the card keeps off the lines and the edges: its padding is inside it */
+.cx-inset-rows > :not(.cx-settings-row, .cx-toggle-row, .cx-textarea, .cx-input, .cx-select) { padding: var(--sp-5) 0; }
+.cx-inset-rows > .cx-toggle-row > .cx-toggle-face { padding-block: 0; }       /* fields, hints and buttons that are not settings rows keep their distance from the seam and the edge */
 .cx-inset-rows .cx-settings-text .cx-hint { color: var(--muted); font-size: var(--fs-5); line-height: var(--lh-5); }
 .cx-inset-foot { padding-inline: var(--sp-2); color: var(--muted); }
 
@@ -60,9 +64,6 @@
 .cx-inset-rows .cx-field .cx-toolbar { flex-wrap: nowrap; }
 .cx-inset-rows .cx-field .cx-toolbar > .cx-t { flex: 1 1 0; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cx-inset-rows .cx-field .cx-toolbar-trailing { flex: none; }
-
-/* A row's label stands out from its note and its value. */
-.cx-inset-rows .cx-settings-label { font-weight: var(--fw-semibold); color: var(--text); }
 
 /* link: a row that opens a page. Same seams as every other row of the card. */
 .cx-inset-rows > .cx-link.cx-link { padding-block: var(--sp-3); padding-inline: 0; }

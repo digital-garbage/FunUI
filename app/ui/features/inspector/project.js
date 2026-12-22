@@ -101,7 +101,7 @@ function frameCarry(app, slots) {
   const rows = homedSettings(ps)
     .filter(([m, name, spec]) => (motion || m.id !== "continuity" || !["motion", "motion_sound"].includes(name)) && whenSatisfied(values, m.id, spec.when))
     .map(([m, name, spec]) => {
-      const control = m.id === "continuity" && name === "motion_sound" ? { ...spec, disabled: values.continuity?.motion !== true } : spec;
+      const control = m.id === "continuity" && name === "motion_sound" ? { ...spec, under: true, disabled: values.continuity?.motion !== true } : name === "tail_frames" ? { ...spec, under: true } : spec;          // the length in frames is the same setting as the one in seconds
       return settingRow(m.id, name, control, values, (id, n, v) => {
         ps.setModuleValue(id, n, v);
         const other = linked(spec, v, (app.project?.project || {}).frame_rate);
@@ -136,7 +136,7 @@ export function projectRows(p, slots, api, app = {}) {
     fold("project-prompt", "Prompt", [c.field.default({ label: "Prefix", hint: "Put in front of every scene's prompt.", control: c.textarea.md({ label: "Prefix", value: p.anchor, rows: 2, onInput: (v) => p.setAnchor(v) }) }),
       negative ? c.field.default({ label: "Negative prompt", hint: "What to steer away from.", control: c.textarea.md({ label: "Negative prompt", value: p.negative, rows: 2, onInput: (v) => p.setNegative(v) }) }) : null,
       c.toggle.default({ label: "Postfix", hint: "Appended to every scene (a style or quality tag, say).", checked: open.postfix_enabled !== false, onChange: (v) => p.setField("postfix_enabled", v) }),
-      c.textarea.md({ label: "Postfix", value: p.postfix, rows: 2, disabled: open.postfix_enabled === false, onInput: (v) => p.setPostfix(v) }),
+      c.field.default({ under: true, label: "Postfix text", control: c.textarea.md({ label: "Postfix", value: p.postfix, rows: 2, disabled: open.postfix_enabled === false, onInput: (v) => p.setPostfix(v) }) }),
       c.toggle.default({ label: "Number shots", hint: "Write sh on its own between shots, such as \"MPOV sh WALKIN sh GREET\": each sh becomes the next [Shot 1], [Shot 2] and so on when the prompt is sent.", checked: (((p.project || {}).editor_settings || {}).shot_numbers === true), onChange: (v) => p.setPref && p.setPref("shot_numbers", v) })], [p.anchor, negative && p.negative, p.postfix].filter(Boolean).length ? "set" : "empty", true),
     fold("project-export", "Final render size", [c.field.default({ label: "Final render size", hint: "The size of the exported video: the first clip's, the project's, or any rendered clip's own.", control: c.select.md({ label: "Final render size", options: sizes(open), value: open.export_size_from || "",
       onChange: (v) => p.setField("export_size_from", v) }) })]),

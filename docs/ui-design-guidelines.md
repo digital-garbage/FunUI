@@ -98,6 +98,10 @@ The kit is built the way a grid system is: you pick a step from a scale, and the
 - Build layout with `region.stack`, `splitPane`, `panel`, `toolbar`, `group` and `workspace`, not with ad hoc CSS.
 - Align on the spacing scale. Related things sit close (`--sp-1`, `--sp-2`), separate groups sit apart (`--sp-4` and up).
 - Media grids use `gallery` and its density control (`internals/density.js`, 0 to 4 columns, remembered per gallery id in `localStorage` as `cx.density.<id>`, always wrapped in try/catch because storage can be blocked).
+- **Order.** Controls that serve one purpose sit together. First the choice that decides what the feature does, then the settings of that choice, then the settings that apply whatever was chosen, most important first.
+- **Lines.** A line goes under a group's title and between two options, never between an option and its own field. Pass `under: true` to a field, row or toggle that belongs to the option above it.
+- **Greyed, not gone.** A setting whose switch is off stays in its place with `disabled: true`. A setting of another mode is left out.
+- A field has a visible label. Anything whose purpose is not plain at first sight has a `hint`.
 - Text never forces the layout wider. Long names truncate with the full name in the title. Numbers that change use tabular figures.
 - Support narrow windows: a panel scrolls inside itself, the page does not scroll sideways.
 

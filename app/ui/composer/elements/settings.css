@@ -11,6 +11,7 @@
   min-inline-size: 0; inline-size: auto; position: static; overflow: hidden;
   background: var(--elev-2); border-inline-end: var(--bw) solid var(--line);
   padding: var(--sp-6) var(--sp-5); gap: var(--sp-5);
+  border-end-start-radius: var(--r-5);
 }
 .cx-settings-rail .cx-search { inline-size: 100%; }
 .cx-settings-rail .cx-filter-list { gap: var(--sp-1); }
@@ -95,7 +96,7 @@
 }
 :is(.cx-settings-modal, .cx-modal-sheet) .cx-inset-rows > .cx-toggle-row > label { padding-block: 0; min-block-size: 0; inline-size: 100%; }
 :is(.cx-settings-modal, .cx-modal-sheet) .cx-inset .cx-inset-rows > * { border-bottom: 0; }
-:is(.cx-settings-modal, .cx-modal-sheet) .cx-inset .cx-inset-rows > * + * { border-top: var(--bw) solid var(--seam); }
+:is(.cx-settings-modal, .cx-modal-sheet) .cx-inset .cx-inset-rows > * + :not(.cx-under, .cx-hint) { border-top: var(--bw) solid var(--seam); }
 :is(.cx-settings-modal, .cx-modal-sheet) :is(.cx-input, .cx-textarea, .cx-select),
 :is(.cx-settings-modal, .cx-modal-sheet) .cx-settings-row :is(.cx-input, .cx-textarea, .cx-select),
 :is(.cx-settings-modal, .cx-modal-sheet) .cx-fieldcard :is(.cx-input, .cx-textarea, .cx-select) { background: var(--card-field); border-color: var(--line); }
@@ -106,6 +107,6 @@
 .cx-settings-content .cx-stack > :is(.cx-settings-row, .cx-toggle-row) {
   background-color: var(--card-fill); padding: var(--sp-3) var(--sp-8); min-block-size: calc(var(--ctl-h-xl) + var(--sp-6)); box-sizing: border-box;
 }
-.cx-settings-content .cx-stack > :is(.cx-settings-row, .cx-toggle-row) + :is(.cx-settings-row, .cx-toggle-row) {
+.cx-settings-content .cx-stack > :is(.cx-settings-row, .cx-toggle-row) + :is(.cx-settings-row, .cx-toggle-row):not(.cx-under) {
   background-image: linear-gradient(var(--seam), var(--seam)); background-size: calc(100% - 2 * var(--sp-8)) 1px;
 }

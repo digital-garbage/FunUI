@@ -37,9 +37,9 @@ test("the wheel's settings are saved with the project and come back on a fresh b
     // change it through the real settings panel
     const handle = app.editorSettings[0]();
     document.body.appendChild(handle.node); const panel = handle.node;
-    const half = [...panel.querySelectorAll("button,[role=radio]")].find((b) => b.textContent.trim() === "Half wheel");
-    const left = [...panel.querySelectorAll("button,[role=radio]")].find((b) => b.textContent.trim() === "Left");
-    half.click(); left.click();
+    const pick = (label, value) => { const box = panel.querySelector(`select[aria-label="${label}"]`); assert.equal(box.disabled, false, label); box.value = value; box.dispatchEvent(new window.Event("change", { bubbles: true })); };
+    assert.equal(panel.querySelector('select[aria-label="A half wheel opens"]').disabled, true, "the side counts for a half wheel only");
+    pick("Shape", "half"); pick("A half wheel opens", "left");
     await project.flush();
     assert.deepEqual(readPrefs(app), { shape: "half", side: "left", enabled: null });
 

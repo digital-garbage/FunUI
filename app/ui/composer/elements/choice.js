@@ -83,10 +83,11 @@ define("checklist", "default", ({ items = [], values = [], onChange, label } = {
     node.append(el("div", { cls: "cx-check-row", children: [
       input,
       el("label", { cls: "cx-check-face", attrs: { for: id }, children: [
-        box, ...(item.icon ? [glyphNode(item.icon, "cx-check-icon")] : []), el("span", { cls: "cx-check-label", text: item.label }),
+        box, ...(item.icon ? [glyphNode(item.icon, "cx-check-icon")] : []), el("span", { cls: "cx-check-text", children: [el("span", { cls: "cx-check-label", text: item.label }), item.hint ? el("span", { cls: "cx-hint", text: item.hint }) : null].filter(Boolean) }),
       ] }),
     ] }));
   }
+  foldHints(node);
   return {
     node,
     get value() { return [...chosen]; },
@@ -200,14 +201,14 @@ for (const size of ["md", "sm"]) {
   });
 }
 
-define("toggle", "default", ({ label, hint, checked, disabled, onChange } = {}) => {
+define("toggle", "default", ({ label, hint, checked, disabled, onChange, under = false } = {}) => {
   const id = uid("toggle");
   const input = el("input", { cls: "cx-toggle-input",
     attrs: { type: "checkbox", id, disabled, role: "switch" } });
   input.checked = Boolean(checked);
   if (onChange) input.addEventListener("change", () => onChange(input.checked));
 
-  const node = el("div", { cls: "cx-toggle-row", children: [
+  const node = el("div", { cls: ["cx-toggle-row", under ? "cx-under" : null], children: [
     input,
     el("label", { cls: "cx-check-face cx-toggle-face", attrs: { for: id }, children: [
       el("span", { cls: "cx-check-text", children: [

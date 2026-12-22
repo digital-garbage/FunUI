@@ -52,6 +52,8 @@ function valueField(base, props, format) {
              disabled: props.disabled },
   });
   out.value = format(base.value);
+  // wide enough for its longest value with the unit, so it never cuts one off nor changes size as the slider moves
+  out.style.inlineSize = `${Math.max(8, ...[base.input.min, base.input.max, base.value].map((v) => format(Number(v)).length + 2))}ch`;
   const apply = () => {
     const typed = parseFloat(plainNumber(out.value, Number(base.input.max) >= 1000));
     if (!Number.isFinite(typed)) { out.value = format(base.value); return; }

@@ -66,9 +66,9 @@ body { -webkit-font-smoothing: antialiased; letter-spacing: -.003em; }
 .cx-zone .cx-toolbar .cx-hint, .cx-zone .cx-toolbar .cx-t { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .cx-zone .cx-toolbar .cx-hint { padding-inline: var(--sp-3); }
 
-/* form fields: the label is the quiet half */
+/* one look for the name of a setting, whatever kind of row it is and with or without a "?" beside it */
 .cx-field { gap: var(--sp-3); }
-.cx-field > .cx-label, .cx-field > label { color: var(--muted); font-size: var(--fs-5); font-weight: var(--fw-regular); }
+:is(.cx-field > .cx-label, .cx-field > label, .cx-field > .cx-hintline > .cx-label, .cx-settings-label, .cx-toggle-row .cx-check-label) { color: var(--text); font-size: var(--fs-4); line-height: var(--lh-4); font-weight: var(--fw-medium); }
 .cx-eyebrow { color: var(--muted); font-weight: var(--fw-semibold); }
 .cx-banner { border-radius: var(--r-4); }
 .cx-chip { border-color: transparent; }

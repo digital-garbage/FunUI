@@ -95,6 +95,7 @@
 /* a popover that holds a long read, such as the backend log */
 .cx-popover.cx-popover-narrow { --inset-min-w: 0; inline-size: min(90vw, var(--popover-narrow-w)); }
 .cx-popover.cx-popover-wide { inline-size: min(92vw, var(--popover-wide-w)); max-inline-size: min(92vw, var(--popover-wide-w)); max-height: 80vh; }
+.cx-popover-wide .cx-code-tall { block-size: 55vh; }          /* text that comes and goes does not move what is under it */
 .cx-popover-wide .cx-code-block { max-block-size: 55vh; overflow-y: auto; overflow-x: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* a popover holding a panel (settings, fields), not a list of items, needs room to the sides */
 .cx-popover[role="dialog"] { padding: var(--sp-5) var(--sp-6); }
