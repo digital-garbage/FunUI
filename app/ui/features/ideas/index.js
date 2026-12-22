@@ -7,6 +7,7 @@ import { analyze, byHabit, drawn, liking, presentIn, shuffled } from "../../shel
 
 const BOXES = new Set(["Global prompt", "Prompt"]);
 const first = (sc) => String((sc.triggers || [])[0] || "").trim();
+const cut = (text) => (text.length > 40 ? `${text.slice(0, 39)}…` : text);
 
 export default {
   id: "ideas",
@@ -33,19 +34,20 @@ export default {
       let library = [], stats = null;
       try { library = (await app.api.shortcuts()).shortcuts || []; } catch (err) { return c.toast.warn({ text: err.message }); }
       try { stats = await app.api.suggestionStats(); } catch { /* habits are optional */ }
+      if (!box) return;                                 // the box went away while the library was read
       const text = box.value, { used, missing } = analyze(library, text), here = presentIn(library, text), hereNames = new Set(here.map((s) => s.name)), weight = liking(stats, hereNames);
       const body = c.region.stack({ gap: "xs" });
-      const row = (sc, why) => c.button.sm({ label: `${first(sc)}${(sc.replacements || [])[0] ? ` - ${sc.replacements[0].slice(0, 40)}` : ""}${why ? `  (${why})` : ""}`, tone: "ghost", onClick: () => { insert(first(sc)); pop && pop.close(); } });
+      const row = (sc, why) => c.button.sm({ label: `${cut(first(sc))}${(sc.replacements || [])[0] ? ` - ${cut(sc.replacements[0])}` : ""}${why ? `  (${why})` : ""}`, title: first(sc), tone: "ghost", onClick: () => { insert(first(sc)); pop && pop.close(); } });
       const draw = () => {
         const parts = [];
         if (stats && hereNames.size) {
           const pairs = byHabit(library, stats.pairs || [], hereNames, hereNames, { both: true, weight });
-          if (pairs.length) parts.push(c.label.section({ text: "You've paired these before" }), ...pairs.map((i) => row(i.sc, `with ${first(i.with)} ×${i.n}`)));
+          if (pairs.length) parts.push(c.label.section({ text: "You've paired these before" }), ...pairs.map((i) => row(i.sc, `with ${cut(first(i.with))} ×${i.n}`)));
         }
         const prev = new Set(presentIn(library, prevText()).map((s) => s.name));
         if (stats && prev.size) {
           const next = byHabit(library, stats.follows || [], prev, hereNames, { weight });
-          if (next.length) parts.push(c.label.section({ text: "Your usual next shot" }), ...next.map((i) => row(i.sc, `after ${first(i.with)} ×${i.n}`)));
+          if (next.length) parts.push(c.label.section({ text: "Your usual next shot" }), ...next.map((i) => row(i.sc, `after ${cut(first(i.with))} ×${i.n}`)));
         }
         const more = used.map((g) => ({ cat: g.cat, items: g.items.filter((s) => !hereNames.has(s.name)) })).filter((g) => g.items.length);
         if (more.length) parts.push(c.label.section({ text: "Continue the thread" }), ...shuffled(more).slice(0, 3).flatMap((g) => [c.hint.default({ text: `more ${g.cat}` }), ...drawn(g.items, weight).slice(0, 2).map((s) => row(s))]));
@@ -54,7 +56,7 @@ export default {
         body.set([c.toolbar.default({ items: [c.label.section({ text: "Ideas" })], trailing: [c.button.sm({ label: "⟳", tone: "ghost", title: "Shuffle the samples", onClick: draw })] }), ...parts]);
       };
       draw();
-      pop = c.popover.anchored({ anchor: bulb, body, side: "bottom", align: "end", onClose: () => { pop = null; settle(); } });
+      pop = c.popover.anchored({ anchor: bulb, body, keepFocus: true, side: "bottom", align: "end", onClose: () => { pop = null; settle(); } });
     }
 
     function show(target) {

@@ -210,7 +210,7 @@ export default {
       // what the selected scene uses is marked on its tile, so a reference can be told from the rest
       const flags = (m) => [sc && sc.source_image === m.id ? { text: "◐", title: "The selected scene's aspect ratio source" } : null,
         refs.includes(m.id) ? { text: `R${ordinal(m.id)}${plan.pins[m.id] ? " •" : ""}`, title: `${m.kind === "image" ? "Reference" : m.kind[0].toUpperCase() + m.kind.slice(1) + " reference"} ${ordinal(m.id)} for the selected scene${plan.pins[m.id] ? ", pinned to every scene" : ""}` } : null].filter(Boolean);
-      g.setItems([{ id: "__add__", label: "Add files", icon: "plus", pinned: true }, ...shown.map((m) => ({ id: m.id, label: m.name, thumb: m.kind === "audio" ? undefined : `${base(m.id)}/thumb`, badge: m.kind, flags: flags(m), strip: strips[m.filename] }))]);
+      g.setItems([{ id: "__add__", label: "Add files", icon: "plus", pinned: true }, ...shown.map((m) => ({ id: m.id, label: m.name, thumb: m.kind === "audio" ? undefined : `${base(m.id)}/thumb`, icon: m.kind === "audio" ? "audio" : undefined, badge: m.kind, flags: flags(m), strip: strips[m.filename] }))]);
       g.setValue(selecting ? [...chosen] : sc ? [sc.source_image, ...refs].filter(Boolean) : []);
       selectBtn.setLabel(selecting ? "Done" : "");
       selectBtn.node.title = selecting ? "Done selecting" : "Select: pick several files, then delete them together";

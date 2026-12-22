@@ -220,6 +220,7 @@ define("floating", "corner", ({ anchor, label, icon, title, onClick, onGone } = 
   const button = lookup("button", "sm")({ icon, label, tone: "ghost", title, onClick });
   const node = button.node;
   node.style.position = "fixed";
+  node.addEventListener("mousedown", (e) => e.preventDefault());       // it belongs to the box it sits in: the caret stays there
   mount(node);
   const layer = claimFor("popover", node);
   let frame = 0, alive = true;

@@ -17,11 +17,13 @@ function nodeOf(control, where) {
   throw new TypeError(`${where} takes a Composer element handle, not a ${typeof control}.`);
 }
 
-function floatOn(rung, cls, { anchor, side = "bottom", align = "start", gap = 6, onClose, closeOnOutside = true, content, role, label }) {
+function floatOn(rung, cls, { anchor, side = "bottom", align = "start", gap = 6, onClose, closeOnOutside = true, keepFocus = false, content, role, label }) {
   const anchorNode = anchor && anchor.node ? anchor.node : anchor;
   const node = el("div", { cls, attrs: { role, "aria-label": label } });
   const layer = claimFor(rung, node);
   if (content) node.append(content);
+  // For help beside a text box: a click in here leaves the caret where it is.
+  if (keepFocus) node.addEventListener("mousedown", (e) => e.preventDefault());
 
   // Mounted before measuring: a hidden element measures 0x0 and lands in the
   // corner, which is the classic "my menu appears top-left" bug.

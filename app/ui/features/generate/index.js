@@ -4,7 +4,7 @@ import { isGenerative, isVideoClip, genUnitId, unitRoot, effFrames, effFps } fro
 import { dropMedia } from "../../shell/edits.js";
 import { QUEUED, RUNNING } from "../../shell/run.js";
 import { jobsRunning, onJobs, stopJobs } from "../../shell/renders.js";
-import { inPlace } from "../../shell/place.js";
+import { inPlace, noteLast } from "../../shell/place.js";
 import { modelRate } from "../../shell/frame_grid.js";
 import { buildInputs, rolesAt } from "./inputs.js";
 import { offer } from "../../shell/actions.js";
@@ -247,22 +247,21 @@ export default {
       const why = blocked();
       const working = busy || held || jobsRunning() > 0 || tools > 0 || g.state().phase === QUEUED || g.state().phase === RUNNING;     // also a run this page did not start; an Upscale or Interpolate holds the card too, so Generate stays on "Generating…" until it ends or is stopped
       const activity = g.state().phase === QUEUED ? "Queued…" : g.state().phase === RUNNING || busy || held ? "Generating…" : jobsRunning() || tools ? toolKinds.length === 1 && toolKinds[0] === "upscale" ? "Upscaling…" : toolKinds.length === 1 && toolKinds[0] === "interpolate" ? "Interpolating…" : "Processing video…" : "Generate";
-      const go = c.button.sm({ icon: working ? undefined : "play", label: activity, tone: "primary", disabled: working || Boolean(why) || !open, title: why || "Generate every scene on the timeline, except left-out scenes and video clips. An earlier render of a scene stays as a take. Right-click for Generate selected.",
+      const go = c.button.sm({ icon: working ? undefined : "play", label: activity, minChars: 16, tone: "primary", disabled: working || Boolean(why) || !open, title: why || "Generate every scene on the timeline, except left-out scenes and video clips. An earlier render of a scene stays as a take. Right-click for Generate selected.",
         onClick: () => runUnits(unitsOf(p.scenes)) });
       go.node.id = "funui-generate";
       go.node.addEventListener("contextmenu", (event) => {
         event.preventDefault();
         c.menu.dropdown({ anchor: go, items: [{ id: "selected", label: picked > 1 ? `Generate selected (${picked})` : "Generate selected", disabled: working || Boolean(why) || !picked }], onPick: (id) => { if (id === "selected") runUnits(unitsOf(pickedScenes())); } });
       });
-      const stop = c.button.sm({ label: "■ Stop", tone: "danger", title: "Stop the run that is going, and any Upscale or Interpolate in progress. A streamed run ends now and keeps what is finished; double click to discard it instead.", onClick: () => {
+      const stop = c.button.sm({ label: "■ Stop", tone: "danger", disabled: !working, title: !working ? "Nothing is running" : "Stop the run that is going, and any Upscale or Interpolate in progress. A streamed run ends now and keeps what is finished; double click to discard it instead.", onClick: () => {
         stopJobs();
         if (app.api.stopToolJobs) app.api.stopToolJobs().catch(() => {});
         const now = Date.now(), twice = now - lastStop < 500;
         lastStop = now;
         if (working) { stopped = true; g.cancel(twice); }
       } });
-      stop.node.hidden = !working && !jobsRunning() && !tools;
-      put(go.node, stop.node, ...(why && !cardShows() ? [c.text.sm({ text: why }).node] : []));
+      put(go.node, stop.node, ...(why && !cardShows() ? [noteLast(c.text.sm({ text: why }).node)] : []));
     }
     // A run found after a reload belongs to this page's last session: its result still goes on its clips.
     const claim = ({ sceneId, projectId, made = {} }) => {

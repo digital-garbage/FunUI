@@ -65,7 +65,7 @@ Variants are listed after the group. Props shown are the ones every use needs; t
 
 | Element | Variants | Main props |
 |---|---|---|
-| `button` | `xl`, `lg`, `md`, `sm`, `menu` | `label`, `onClick`, `tone` (`neutral`, `primary`, `danger`, `ghost`, `render`), `icon`, `disabled`, `busy`, `type`, `title`, `pressed`. Methods `setBusy`, `setDisabled`, `setPressed`, `setLabel`. |
+| `button` | `xl`, `lg`, `md`, `sm`, `menu` | `label`, `onClick`, `tone` (`neutral`, `primary`, `danger`, `ghost`, `render`), `icon`, `disabled`, `busy`, `type`, `title`, `pressed`, `minChars` (keeps the width while the label changes). Methods `setBusy`, `setDisabled`, `setPressed`, `setLabel`. |
 | `iconButton` | `md`, `sm`, `micro` | `icon`, `label` (required), `onClick`, `tone`, `disabled`, `pressed` |
 | `buttonGroup` | `md` | `label`, `value`, `items` |
 | `splitButton` | `md` | `label`, `items`, `onClick` |
@@ -137,7 +137,7 @@ Variants are listed after the group. Props shown are the ones every use needs; t
 | Element | Variants | Main props |
 |---|---|---|
 | `modal` | `generic`, `stacked`, `dialogue`, `prompt`, `choice` | `generic`: `title`, `subtitle`, `size` (`sm`, `md`, `lg`, `xl`), `body`, `actions`, `onClose`, `closeOnOutside`, `closeOnEsc`. `dialogue`: `title`, `message`, `tone`, `confirmLabel`, `cancelLabel`, `onResult`, and a `.result` promise. |
-| `popover` | `anchored` | Positioned by `internals/anchor.js`, flips at an edge. |
+| `popover` | `anchored` | Positioned by `internals/anchor.js`, flips at an edge. `keepFocus`: a click inside leaves the caret in the text box it helps with. |
 | `menu` | `dropdown`, `context` | A context menu is anchored to a point, not an element. |
 | `tooltip` | `default` | |
 | `floating` | `window`, `corner` | `window` is a draggable window (the Settings and Sampler windows). `corner` is a small button pinned inside the bottom-right corner of `anchor` (a handle or a node); it follows the box and calls `onGone` when the box leaves. |

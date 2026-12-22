@@ -12,7 +12,7 @@ import { roving } from "../internals/focus.js";
 
 const TONES = new Set(["neutral", "primary", "good", "danger", "ghost", "plain", "render"]);
 
-function base(size, { label, onClick, tone = "neutral", icon, disabled = false, busy = false, type = "button", title, pressed, expanded } = {}) {
+function base(size, { label, onClick, tone = "neutral", icon, disabled = false, busy = false, type = "button", title, pressed, expanded, minChars } = {}) {
   if (!TONES.has(tone)) throw new RangeError(`Unknown button tone "${tone}". Known: ${[...TONES].join(", ")}.`);
 
   const node = el("button", {
@@ -24,6 +24,7 @@ function base(size, { label, onClick, tone = "neutral", icon, disabled = false, 
              "aria-pressed": pressed === undefined ? undefined : String(Boolean(pressed)) },
   });
   if (pressed) node.classList.add("cx-on");
+  if (minChars) node.style.minInlineSize = `${minChars}ch`;       // a label that changes does not change the width
 
   const spinner = el("span", { cls: "cx-btn-spin", attrs: { "aria-hidden": "true" } });
   const glyph = icon ? glyphNode(icon, "cx-btn-icon") : null;

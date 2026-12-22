@@ -26,7 +26,7 @@ export function splitAtSelection(project, time, { audio, overlay, ids, grid }) {
   return changed;
 }
 
-const ZOOM = [20, 40, 80, 160, 320];
+const ZOOM = [1, 2, 5, 10, 20, 40, 80, 160, 320];       // pixels a second: the smallest fits a cut of about 20 minutes
 const sceneIds = (p) => segments(p).filter((s) => s.kind === "scene").map((s) => s.id);
 
 const stage = {
@@ -35,7 +35,7 @@ const stage = {
   needs: ["project", "selection", "playhead"],
   setup({ host, app }) {
     const p = app.project, sel = app.selection, head = app.playhead;
-    let zoom = 2;
+    let zoom = ZOOM.indexOf(80);
     const edit = (fn) => p.edit(fn);
     const extra = app.timelineLanes || [];       // lanes other features add: { owns(id), lanes(project), select/move/trim(id, ...) }
     const owner = (id) => extra.find((e) => e.owns(id));
