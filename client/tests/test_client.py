@@ -385,6 +385,41 @@ def test_a_backend_on_another_branch_is_moved_to_the_apps_branch_when_the_person
     state["code"] = {"branch": "stable", "commit": "aaa", "running": "aaa", "dirty": False}
     got = code_sync.switch(Conn(), "milestone", "bbb", wait=5, poll=0.01)
     assert got["restarting"] is True and got["blocked"] is False and "restarted" in got["say"]
+    state["code"] = {"branch": "stable", "commit": "aaa", "running": "aaa", "dirty": False}
+    code_sync.switch(Conn(), "milestone", "bbb", wait=5, poll=0.01, done_with=["f" * 64])
+    assert calls[-1][2]["done_with"] == ["f" * 64]
+
+
+def test_an_update_tells_the_backend_which_results_are_here_but_never_a_file_of_the_bin(tmp_path):
+    from client import code_sync
+    from client.web import Backend
+    backend = Backend(tmp_path, tmp_path / "i.json", finder=lambda *a, **k: None)
+    backend.delivered.add("a" * 64, "b" * 64)
+    backend.delivered.add("a" * 64)
+    backend.sync = type("S", (), {"listing": lambda self: [{"name": "0123456789ab.mp4", "sha256": "b" * 64}, {"name": "", "sha256": "a" * 64}]})()
+    calls = []
+
+    class Conn:
+        def health(self):
+            return {"code": {"branch": "milestone", "commit": "old", "running": "old", "repo": "/elsewhere"}}
+
+        def _json(self, method, path, body=None, ok=(), timeout=None):
+            calls.append((path, body))
+            return {"restarting": True}
+    backend.session = type("Session", (), {"conn": Conn(), "mode": "ssh"})()
+    assert code_sync.follow(backend, "milestone", "new", moved=True)["restarting"]
+    assert calls[0][0] == "/api/update" and calls[0][1]["done_with"] == ["a" * 64]
+    assert Backend(tmp_path, tmp_path / "i.json", finder=lambda *a, **k: None).delivered.all() == ["a" * 64, "b" * 64], "remembered over a restart"
+
+
+def test_a_broken_list_of_results_is_an_empty_one_and_it_stays_short(tmp_path, monkeypatch):
+    from client import delivered
+    (tmp_path / "d.json").write_text('{"no": ')
+    monkeypatch.setattr(delivered, "KEEP", 2)
+    got = delivered.Delivered(tmp_path / "d.json")
+    assert got.all() == []
+    got.add("1", "2", "3")
+    assert got.all() == ["2", "3"] == delivered.Delivered(tmp_path / "d.json").all()
 
 
 def test_backend_switch_restarts_an_old_process_when_checkout_already_matches():
@@ -447,7 +482,47 @@ def test_the_sync_line_reports_its_progress_and_resumes_on_its_own(tmp_path):
     assert again["bytes"] < 4000 and again["total"] == 4000
     for e in sync.entries.values():
         e.where = "both"
-    assert sync.progress() == {"files": 0, "bytes": 0, "total": 0, "failed": 0, "name": ""}
+    assert sync.progress() == {"files": 0, "bytes": 0, "total": 0, "failed": 0, "checking": 0, "name": ""}
+
+
+def test_the_line_counts_only_files_the_backend_was_asked_about_and_never_finished_work(tmp_path):
+    from client.sync import MediaSync
+    there = {hashlib.sha256(b"x" * 1000).hexdigest()}
+
+    class Conn:
+        def has(self, sha):
+            return sha in there, 0
+    folder, quiet = tmp_path / "bin", set()
+    folder.mkdir()
+    (folder / "a.png").write_bytes(b"x" * 1000)
+    (folder / "b.png").write_bytes(b"y" * 3000)
+    (folder / "export.mp4").write_bytes(b"z" * 5000)
+    sync = MediaSync(folder, tmp_path / "state", Conn(), quiet=lambda: quiet)
+    sync.scan()                                                     # the export is not on the list of finished work yet, so it joins the line
+    before = sync.progress()
+    assert (before["files"], before["checking"]) == (0, 3), "nothing is said to need sending before the backend answered"
+    quiet.add("export.mp4")
+    sync.scan()
+    assert len(sync.line) == 2, "finished work leaves the line"
+    sync.check_server()
+    after = sync.progress()
+    assert (after["files"], after["bytes"], after["checking"]) == (1, 3000, 0)
+
+
+def test_an_answer_older_than_a_finished_upload_does_not_put_the_file_back(tmp_path):
+    from client.sync import BOTH, MediaSync
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    (folder / "a.png").write_bytes(b"x" * 1000)
+
+    class Conn:
+        def has(self, sha):
+            sync.entries[sha].where = BOTH                          # it arrives while this answer is on its way
+            return False, 0
+    sync = MediaSync(folder, tmp_path / "state", Conn())
+    sync.scan()
+    sync.check_server()
+    assert [e["where"] for e in sync.listing()] == [BOTH] and not sync.line
 
 
 def test_the_sync_checks_the_server_again_after_it_restarts(tmp_path, monkeypatch):

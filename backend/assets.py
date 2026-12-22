@@ -71,7 +71,7 @@ class Assets:
         return sha
 
     def discard(self, sha: str) -> None:
-        """Drop a stored result the server no longer needs (an earlier, shorter version of a growing video)."""
+        """Drop a stored result the server no longer needs (an earlier, shorter version of a growing video, a result the app has)."""
         try:
             self.path(sha).unlink(missing_ok=True)
         except (AssetError, OSError):
@@ -142,13 +142,17 @@ class Assets:
                 pass                                     # went while it was being counted
         return {"files": files, "bytes": total}
 
-    def clean_store(self) -> dict:
-        """Empty the store. A file a later run needs is sent again. Returns what went and what is left (a file that could not be deleted)."""
+    def clean_store(self, only: Optional[list] = None) -> dict:
+        """Empty the store, or delete the files named in `only`. A file a later run needs is sent again. Returns what went and what is left (a
+        file that could not be deleted)."""
         before = self.usage()
-        with self._lock:
-            for folder in list(self.files.iterdir()):
-                shutil.rmtree(folder, ignore_errors=True)
-            self.files.mkdir(parents=True, exist_ok=True)
+        for sha in only or ():
+            self.discard(sha)
+        if only is None:
+            with self._lock:
+                for folder in list(self.files.iterdir()):
+                    shutil.rmtree(folder, ignore_errors=True)
+                self.files.mkdir(parents=True, exist_ok=True)
         left = self.usage()
         return {"removed": before["files"] - left["files"], "freed": before["bytes"] - left["bytes"], **left}
 

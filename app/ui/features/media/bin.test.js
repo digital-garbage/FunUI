@@ -123,6 +123,24 @@ test("Sync turns while files go up, is off once all are there, and is back for a
   assert.equal(sync.disabled, true, "no backend, nowhere to send");
 });
 
+test("before the backend answered nothing is said to be missing there, and a failed look takes the line of text away", async () => {
+  const line = { files: 1, bytes: 5e6, total: 10e6, failed: 0, name: "m1.png", checking: 0 };
+  let answer = async () => ({ connected: true, progress: { ...line, files: 0, bytes: 0, total: 0, checking: 2 }, files: { "m1.png": { where: "local", asked: false }, "m2.mp4": { where: "both", asked: true } } });
+  const b = await bin({ mediaSync: () => answer() });
+  const sync = [...b.host.querySelectorAll("button")].find((x) => x.title.startsWith("Sync:"));
+  const said = () => [...b.host.querySelectorAll("*")].some((n) => !n.children.length && /Sending to the backend/.test(n.textContent) && !n.closest("[hidden]"));
+  assert.match(sync.title, /asking the backend/);
+  assert.deepEqual([sync.classList.contains("cx-turning"), sync.disabled, said()], [true, true, false]);
+  answer = async () => ({ connected: true, progress: line, files: { "m1.png": { where: "local", asked: true } } });
+  b.say("backend"); await tick();
+  assert.equal(said(), true);
+  answer = async () => { throw new Error("restarting"); };
+  b.say("backend"); await tick();
+  assert.deepEqual([said(), sync.classList.contains("cx-turning")], [false, false]);
+  answer = async () => ({ connected: false, files: {} });
+  b.say("backend"); await tick();                            // nothing is asked again after this
+});
+
 test("Select all picks what is shown, Deselect all nothing, and a pulled rectangle adds to what was picked", async () => {
   const b = await bin();
   const picks = () => [...b.host.querySelectorAll(".cx-cell.cx-on")].map((x) => FILES.find((f) => x.textContent.includes(f.name)).id);

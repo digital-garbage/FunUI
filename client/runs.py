@@ -28,7 +28,10 @@ BIG_LEARNED = 1 << 20          # bytes: what a module drew from the ratings beyo
 
 
 class Runs:
-    def __init__(self, cache: Path, session_of: Callable[[], Optional[object]], on_event: Callable[[dict], None]):
+    def __init__(self, cache: Path, session_of: Callable[[], Optional[object]], on_event: Callable[[dict], None],
+                 on_here: Callable[..., None] = lambda *shas: None):
+        """`on_here(*shas)`: told which results are on this computer now, whole."""
+        self.on_here = on_here
         self.cache = Path(cache).expanduser()
         self.cache.mkdir(parents=True, exist_ok=True)
         self.session_of, self.on_event = session_of, on_event
@@ -405,6 +408,7 @@ class Runs:
                     continue
                 for piece in self.cache.glob(f"{job_id}-part*.mov*"):
                     piece.unlink(missing_ok=True)
+                self.on_here(*shas)
                 from core import video_pipe
                 video_pipe.note_parts(name, list(shas))              # Upscale works on these pieces where the backend holds them
                 outputs["video"].append({"filename": name, "subfolder": "", "type": "temp", "kind": "video"})
@@ -461,6 +465,7 @@ class Runs:
             except (OSError, RuntimeError, ServerError, AttributeError) as exc:
                 _log_notes([f"Continuity: the frames as generated could not be brought to this computer ({exc}). A scene that continues from this one starts from the finished video."])
                 return
+            self.on_here(sha)
             from core import video_pipe
             video_pipe.inherit_raw({"filename": path.name, "subfolder": "", "type": "temp"}, video["filename"])
 

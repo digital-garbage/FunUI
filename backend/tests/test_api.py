@@ -840,3 +840,18 @@ def test_the_kept_files_are_counted_and_emptied_only_when_nothing_runs(tmp_path)
         assert server.assets.has(server.assets.put(b"later"))
 
     run(server, body)
+
+
+def test_only_the_results_the_app_has_go_with_an_update_or_a_restart(tmp_path):
+    server = make(tmp_path)
+    server.restart_fn = lambda mode: None
+    here, away, sent = (server.assets.put(x) for x in (b"on the computer", b"never arrived", b"a picture sent up"))
+
+    async def body(c):
+        assert (await c.post("/api/storage/clean", json={"done_with": "all"})).status == 400
+        assert (await (await c.post("/api/storage/clean", json={"done_with": []})).json())["files"] == 3, "an empty list is not everything"
+        r = await c.post("/api/restart", json={"mode": "keep", "done_with": [here, "../../etc/passwd", 5]})
+        assert r.status == 202, await r.text()
+        assert not server.assets.has(here) and server.assets.has(away) and server.assets.has(sent)
+
+    run(server, body)

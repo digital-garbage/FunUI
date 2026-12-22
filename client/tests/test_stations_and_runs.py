@@ -1484,7 +1484,9 @@ def test_upscale_of_a_streamed_video_uses_the_pieces_the_backend_holds(tmp_path,
     assert not list((tmp_path / "funui_upscaled").glob(".*"))
     assert read(clip_tools.run_tool(backend, "interpolate", media, "", {})) == b"c" and len(uploaded) == 1 and "shas" not in asked[-1]      # needs both pictures at a seam
     holds["pieces"] = False
-    assert read(clip_tools.run_tool(backend, "upscale", media, "m", {})) == b"c" and len(uploaded) == 2
+    here = []
+    assert read(clip_tools.run_tool(backend, "upscale", media, "m", {}, on_here=lambda *shas: here.extend(shas))) == b"c" and len(uploaded) == 2
+    assert here == [uploaded[-1], "c"]                       # the result that went back up, and the one that came of it
 
 
 def test_freeze_without_a_taste_key_does_not_stop_a_run():

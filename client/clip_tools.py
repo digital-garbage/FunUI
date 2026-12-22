@@ -5,6 +5,7 @@ its own that the page polls, one at a time. The new file lands in this app's tem
 """
 
 import asyncio
+import functools
 import os
 import shutil
 import threading
@@ -35,8 +36,9 @@ def _session(backend):
     return session
 
 
-def run_tool(backend, tool, media, model, options, interrupted=lambda: None) -> dict:
-    """Blocking. Send the clip, wait for the backend's job, fetch the result. -> {"media": {filename, subfolder, type}}."""
+def run_tool(backend, tool, media, model, options, interrupted=lambda: None, on_here=lambda *shas: None) -> dict:
+    """Blocking. Send the clip, wait for the backend's job, fetch the result. -> {"media": {filename, subfolder, type}}. `on_here(*shas)`:
+    told what the backend holds and this computer has too."""
     conn = _session(backend).conn
     src = video_pipe.comfy_path(media.get("filename"), media.get("subfolder") or "", media.get("type") or "output")
     if not src or not os.path.isfile(src):
@@ -55,6 +57,8 @@ def run_tool(backend, tool, media, model, options, interrupted=lambda: None) -> 
         sha = file_sha256(Path(src))
         try:
             conn.upload(Path(src), sha, should_stop=lambda: _stopped(interrupted))
+            if media.get("type") == "temp":                 # a result that went back up, not a file of the person's
+                on_here(sha)
             interrupted()
             started = conn._json("POST", "/api/tools/run", {**request, "sha": sha})
         except ServerError as exc:
@@ -98,6 +102,7 @@ def run_tool(backend, tool, media, model, options, interrupted=lambda: None) -> 
             conn.download(one, dest, should_stop=lambda: _stopped(interrupted))
         if made:
             video_pipe.join_files(files, folder / name, folder)
+        on_here(*(made or [result["sha"]]))
     except DownloadStopped:
         raise jobs.Stopped() from None
     except (ServerError, video_pipe.ClipError) as exc:
@@ -117,7 +122,7 @@ def _stopped(interrupted) -> bool:
     return False
 
 
-def register(table, base: str, backend) -> None:
+def register(table, base: str, backend, on_here=lambda *shas: None) -> None:
     def bad(detail, status=400):
         return web.json_response({"detail": detail}, status=status)
 
@@ -139,7 +144,7 @@ def register(table, base: str, backend) -> None:
 
     def start(tool, media, model, options, models: bool):
         job = jobs.new(stoppable=True)
-        task = asyncio.create_task(jobs.run(job, run_tool, backend, tool, media, model, options, error=(ToolFailed, ValueError), stoppable=True, exclusive=True))
+        task = asyncio.create_task(jobs.run(job, functools.partial(run_tool, on_here=on_here), backend, tool, media, model, options, error=(ToolFailed, ValueError), stoppable=True, exclusive=True))
         TOOL_JOBS.add(job)
         TOOL_KINDS[job] = tool
         def finished(_task):

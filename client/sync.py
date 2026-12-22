@@ -28,10 +28,11 @@ class Entry:
     sent: int = 0
     error: str = ""
     quiet: bool = False
+    asked: bool = False                         # whether the server has said if it holds this file: until then nobody knows
 
     def to_public(self) -> dict:
         return {"name": self.path.name if self.path else "", "sha256": self.sha256, "size": self.size,
-                "where": self.where, "sent": self.sent, "error": self.error, "quiet": self.quiet}
+                "where": self.where, "sent": self.sent, "error": self.error, "quiet": self.quiet, "asked": self.asked}
 
 
 class MediaSync:
@@ -119,7 +120,7 @@ class MediaSync:
             for e in found.values():
                 if e.where == LOCAL and e.path is not None and e.sha256 not in self.line and not e.error and not e.quiet:
                     self.line.append(e.sha256)
-            self.line = [x for x in self.line if x in found and found[x].path is not None]
+            self.line = [x for x in self.line if x in found and found[x].path is not None and not found[x].quiet]
             self._lock.notify_all()
         return list(found.values())
 
@@ -132,10 +133,14 @@ class MediaSync:
         for e in entries:
             if e.path is None:
                 continue
+            before = e.where
             try:
                 has, sent = self.conn.has(e.sha256)
             except Exception:
                 continue
+            e.asked = True
+            if not has and before == LOCAL and e.where == BOTH:
+                continue                                   # it went up while the answer was on its way
             e.where, e.sent = (BOTH, e.size) if has else (LOCAL, sent)
             e.error = ""
             self.on_change(e)
@@ -181,7 +186,7 @@ class MediaSync:
                 ok, _ = self.conn.has(sha)
                 if not ok:
                     continue
-                entry.where, entry.error = BOTH, ""
+                entry.where, entry.error, entry.asked = BOTH, "", True
                 failures = 0
             except Exception as exc:                     # never let one file or one bad answer stop the line
                 entry.error = str(exc) or type(exc).__name__
@@ -203,10 +208,11 @@ class MediaSync:
 
     def progress(self) -> dict:
         """The line as a whole: {files, bytes, total, name} for what is still going up (nothing when it is empty). `total` is the size of the
-        batch since the line was last empty, so a bar can show a share."""
+        batch since the line was last empty, so a bar can show a share. A file the server was not asked about yet is counted in `checking`,
+        not as one that has to go up: after connecting, most of them are there already."""
         with self._lock:
-            line = set(self.line)
-            mine = [e for e in self.entries.values() if e.where == LOCAL and (not e.quiet or e.sha256 in line)]
+            local = [e for e in self.entries.values() if e.where == LOCAL and not e.quiet and e.path is not None]
+            mine, checking = [e for e in local if e.asked or e.error], sum(1 for e in local if not e.asked and not e.error)
             todo = [e for e in mine if e.path is not None and not e.error]
             failed = sum(1 for e in mine if e.error)
             left = sum(max(0, e.size - e.sent) for e in todo)
@@ -214,8 +220,8 @@ class MediaSync:
                 self._batch = 0
             self._batch = max(getattr(self, "_batch", 0), left)
             first = self.entries.get(self.line[0]) if self.line else None
-            return {"files": len(todo), "bytes": left, "total": self._batch, "failed": failed,
-                    "name": first.path.name if first is not None and first.path is not None and first.where == LOCAL else ""}
+            return {"files": len(todo), "bytes": left, "total": self._batch, "failed": failed, "checking": checking,
+                    "name": first.path.name if first is not None and first in todo else ""}
 
     def listing(self) -> List[dict]:
         with self._lock:

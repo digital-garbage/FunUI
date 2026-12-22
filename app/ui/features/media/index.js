@@ -216,12 +216,13 @@ export default {
         const a = api.mediaSync ? await api.mediaSync() : null, files = (a && a.files) || {};
         connected = Boolean(a && a.connected);
         // With no backend every file is only on this computer: yellow. Finished work stays here until a job asks for it, so it carries no mark.
-        const next = Object.fromEntries(Object.entries(files).filter(([, f]) => !(f.quiet && f.where === "local")).map(([n, f]) => [n, f.where]));
+        const next = Object.fromEntries(Object.entries(files).filter(([, f]) => !(f.where === "local" && (f.quiet || (connected && f.asked === false)))).map(([n, f]) => [n, f.where]));
         const left = Object.values(next).filter((w) => w === "local").length;
-        const going = connected && Boolean(a.progress && a.progress.files);
+        const checking = (connected && a.progress && a.progress.checking) || 0;          // not known yet: said as a question, not as files to send
+        const going = connected && Boolean((a.progress && a.progress.files) || checking);
         syncBtn.setBusy(going);
         syncBtn.setDisabled(!connected || !left);          // nothing to send: nothing to press
-        syncBtn.node.title = "Sync: " + (!connected ? "no backend is connected, so every file is only on this computer" : going ? `sending ${left} file${left > 1 ? "s" : ""} to the backend`
+        syncBtn.node.title = "Sync: " + (!connected ? "no backend is connected, so every file is only on this computer" : checking ? "asking the backend which files it has" : going ? `sending ${left} file${left > 1 ? "s" : ""} to the backend`
           : left ? `${left} file${left > 1 ? "s" : ""} not on the backend yet: send them now` : "every file is on the backend");
         const changed = JSON.stringify(next) !== JSON.stringify(strips);
         strips = next;
@@ -231,9 +232,13 @@ export default {
           (pr.failed ? `; ${pr.failed} could not be sent yet` : "") : "");
         sending.node.hidden = !(pr && pr.files);
         clearTimeout(poll);
-        if (a && a.connected && Object.values(next).some((w) => w === "local")) poll = setTimeout(async () => { await where(); draw(true); }, 3000);       // files still going up
+        if (going || (connected && left)) poll = setTimeout(async () => { await where(); draw(true); }, 3000);       // files still going up
         return changed;
-      } catch { strips = {}; connected = false; syncBtn.setBusy(false); syncBtn.setDisabled(true); return false; }
+      } catch {          // the app did not answer: nothing is known, so nothing is claimed, and it is asked again
+        strips = {}; connected = false; syncBtn.setBusy(false); syncBtn.setDisabled(true); sending.node.hidden = true;
+        clearTimeout(poll); poll = setTimeout(async () => { await where(); draw(true); }, 10000);
+        return false;
+      }
     }
     async function refresh() {
       try {

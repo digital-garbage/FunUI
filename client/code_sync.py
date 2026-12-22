@@ -28,16 +28,21 @@ def follow(backend, local_branch: str, local_commit: str, moved: bool, force: bo
     except ServerError as exc:
         return {"connected": True, "error": str(exc), "say": f"The backend did not answer, so it was not updated: {exc}"}
     from core import update as u
+    done = {"done_with": backend.done_with()}               # what came to this computer already goes from the backend with an update
     same_folder = session.mode == "local" and code.get("repo") == str(u.REPO_ROOT)
     stale = bool(code.get("running")) and code.get("running") != code.get("commit")      # the folder moved, the server did not restart
     if same_folder:
         if not moved and not stale and not force:
             return {"connected": True, "how": "same folder", "say": "The backend runs from this folder: nothing to change."}
         if getattr(session, "child", None) is not None:
+            try:
+                conn._json("POST", "/api/storage/clean", done)
+            except ServerError:
+                pass                                          # it is at work: they go with the next update
             return {"connected": True, "how": "same folder", "restarting": True,
                     "say": "The backend this app started restarts with it, on the new code."}
         try:
-            conn._json("POST", "/api/restart", {"mode": "keep", "drop_queue": True}, ok=(200, 202))
+            conn._json("POST", "/api/restart", {"mode": "keep", "drop_queue": True, **done}, ok=(200, 202))
             return {"connected": True, "how": "same folder", "restarting": True,
                     "say": "The backend restarts on the new code too."}
         except ServerError as exc:
@@ -50,14 +55,14 @@ def follow(backend, local_branch: str, local_commit: str, moved: bool, force: bo
         if not stale and not force:
             return {"connected": True, "how": "elsewhere", "say": "The backend already runs the same code."}
         try:
-            conn._json("POST", "/api/restart", {"mode": "keep", "drop_queue": True}, ok=(200, 202))
+            conn._json("POST", "/api/restart", {"mode": "keep", "drop_queue": True, **done}, ok=(200, 202))
             return {"connected": True, "how": "elsewhere", "restarting": True,
                     "say": "The backend had the new code on disk but was still running the old one: it restarts now."}
         except ServerError as exc:
             return {"connected": True, "how": "elsewhere", "error": str(exc),
                     "say": f"The backend runs old code and could not restart: {exc}"}
     try:
-        got = conn._json("POST", "/api/update", {"branch": local_branch, "commit": local_commit, "drop_queue": True}, ok=(200, 202), timeout=UPDATE_SECONDS)
+        got = conn._json("POST", "/api/update", {"branch": local_branch, "commit": local_commit, "drop_queue": True, **done}, ok=(200, 202), timeout=UPDATE_SECONDS)
     except ServerError as exc:
         return {"connected": True, "how": "elsewhere", "error": str(exc),
                 "say": f"The backend was not updated: {exc}"}
@@ -90,9 +95,10 @@ def lag(backend, local_branch: str, local_commit: str) -> dict:
     return {"behind": False, "say": ""}
 
 
-def switch(conn, local_branch: str, local_commit: str, wait: float = 240.0, poll=1.5) -> dict:
+def switch(conn, local_branch: str, local_commit: str, wait: float = 240.0, poll=1.5, done_with=()) -> dict:
     """Move a connected backend that runs other code than this app (another branch, or the same one at another commit) to this app's branch and
-    commit, then wait for it to restart. Jobs running there are never dropped: the backend refuses while one runs.
+    commit, then wait for it to restart. Jobs running there are never dropped: the backend refuses while one runs. `done_with`: results
+    that are on this computer, which the backend lets go of.
     -> {"say": a sentence for the person ("" when nothing needed doing), "restarting": whether the backend restarted on the new code,
     "blocked": whether it refused because of a job or because it has local changes}. Never raises: the connection stays whatever happens here."""
     import time
@@ -109,11 +115,12 @@ def switch(conn, local_branch: str, local_commit: str, wait: float = 240.0, poll
     if code.get("dirty"):
         return {"say": f"The backend runs {code.get('branch')} with local changes, so it was left on its own code (this app is on {local_branch}).",
                 "restarting": False, "blocked": True}
+    done = {"done_with": list(done_with)} if done_with else {}
     try:
         if same_checkout:
-            got = conn._json("POST", "/api/restart", {"mode": "keep", "drop_queue": False}, ok=(200, 202))
+            got = conn._json("POST", "/api/restart", {"mode": "keep", "drop_queue": False, **done}, ok=(200, 202))
         else:
-            got = conn._json("POST", "/api/update", {"branch": local_branch, "commit": local_commit, "drop_queue": False}, ok=(200, 202), timeout=UPDATE_SECONDS)
+            got = conn._json("POST", "/api/update", {"branch": local_branch, "commit": local_commit, "drop_queue": False, **done}, ok=(200, 202), timeout=UPDATE_SECONDS)
     except ServerError as exc:
         if same_checkout:
             return {"say": f"The backend could not restart on the current code: {exc}", "restarting": False, "blocked": True}
@@ -204,7 +211,7 @@ def register(table, base: str, backend, runs) -> None:
         session = backend.session
         if session is None or session.conn is None:
             return web.json_response({"restarting": False, "blocked": True, "say": "No backend is connected."})
-        got = await off(switch, session.conn, branch, commit)
+        got = await off(switch, session.conn, branch, commit, done_with=backend.done_with())
         return web.json_response(got)
 
     @table.post(base + "/api/git/update")

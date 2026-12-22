@@ -20,6 +20,7 @@ from aiohttp import web
 from shared import access
 from . import find, launch, stations
 from . import v5 as v5_import
+from .delivered import Delivered
 from .runs import Runs
 
 P = "/fun"
@@ -68,6 +69,7 @@ class Backend:
         self.attempt = None                 # the connection being opened now: {"cancelled": bool}
         self.kept = []                      # backends this app started that were still working when another was connected: left to finish
         self.sync = None                    # the Media bin's line to the connected backend (client.sync.MediaSync)
+        self.delivered = Delivered(self.state / "delivered.json")
 
     def search(self) -> None:
         self.stopped = False
@@ -190,7 +192,7 @@ class Backend:
             return {"connected": False, "files": {e["name"]: {"where": "local", "sent": 0, "size": e["size"], "error": "", "quiet": e["quiet"]} for e in scan.listing() if e["name"]}}
         sync.scan()
         self._ask_again(sync)
-        return {"connected": True, "progress": sync.progress(), "files": {e["name"]: {"where": e["where"], "sent": e["sent"], "size": e["size"], "error": e["error"], "quiet": e["quiet"]}
+        return {"connected": True, "progress": sync.progress(), "files": {e["name"]: {"where": e["where"], "sent": e["sent"], "size": e["size"], "error": e["error"], "quiet": e["quiet"], "asked": e["asked"]}
                                               for e in sync.listing() if e["name"]}}
 
     def _ask_again(self, sync) -> None:
@@ -206,6 +208,12 @@ class Backend:
             finally:
                 sync.asking = False
         threading.Thread(target=work, daemon=True, name="funui-media-check").start()
+
+    def done_with(self) -> list:
+        """The results this computer has, which the backend need not keep; never a file of the media bin, which a run may need there."""
+        sync = self.sync
+        mine = {e["sha256"] for e in sync.listing() if e["name"]} if sync is not None else set()
+        return [sha for sha in self.delivered.all() if sha not in mine]
 
     def media_sync_run(self) -> dict:
         """The Sync button: look at the folder again, forget every file's earlier failure, ask the backend about each file and send what it lacks."""
@@ -548,7 +556,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
             old.unlink() if old.is_file() else shutil.rmtree(old, ignore_errors=True)
         except OSError:
             pass
-    runs = Runs(temp, lambda: backend.session, broadcast)
+    runs = Runs(temp, lambda: backend.session, broadcast, backend.delivered.add)
     from . import taste, taste_routes
     taste.ROOT = backend.state / "taste"
     taste_routes.register(table, P)
@@ -562,7 +570,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
     blockmap_routes.register(table, P)
     from . import refsheet, clip_tools
     refsheet.register(table, P)
-    clip_tools.register(table, P, backend)
+    clip_tools.register(table, P, backend, backend.delivered.add)
     from . import training
     training.register(table, P, runs.file)
     from .training import run as training_run

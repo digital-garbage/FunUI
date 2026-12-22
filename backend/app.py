@@ -606,8 +606,22 @@ class Server:
         """The room the kept results and uploads take."""
         return web.json_response(await asyncio.to_thread(self.assets.usage))
 
+    async def _let_go(self, body) -> dict:
+        """Before a restart: the results the app says it has (`done_with`) go from the store."""
+        done = body.get("done_with") if isinstance(body, dict) else None
+        if not isinstance(done, list) or not done:
+            return {}
+        return {"freed": (await asyncio.to_thread(self.assets.clean_store, done))["freed"]}
+
     async def storage_clean(self, request):
-        """Empty the store. Refused while anything runs or waits: those runs read from it."""
+        """Empty the store, or only what `done_with` names. Refused while anything runs or waits: those runs read from it."""
+        try:
+            body = await request.json() if request.can_read_body else {}
+        except ValueError:
+            body = None
+        only = body.get("done_with") if isinstance(body, dict) else None
+        if body is None or only is not None and not isinstance(only, list):
+            return web.json_response({"error": "Name the files to let go of, or nothing."}, status=400)
         if self.restart_scheduled or self.queue.paused:
             return web.json_response({"error": self.queue.paused or "The backend is restarting."}, status=409)
         self.queue.paused = "The backend's kept files are being deleted. Generate again in a moment."
@@ -615,7 +629,7 @@ class Server:
             busy = self._busy_now()
             if busy["running"] or busy["waiting"]:
                 return web.json_response({"error": "The backend is working. Clean when it has finished.", **busy}, status=409)
-            return web.json_response(await asyncio.to_thread(self.assets.clean_store))
+            return web.json_response(await asyncio.to_thread(self.assets.clean_store, only))
         finally:
             if not self.restart_scheduled:
                 self.queue.paused = ""
@@ -660,6 +674,7 @@ class Server:
             if self.installing:
                 return web.json_response({"error": "An add-on started installing, so the backend did not restart.",
                                           "installing": sorted(self.installing)}, status=409)
+            await self._let_go(body)
             going = True
         except Exception as exc:
             return web.json_response({"error": f"The restart stopped: {type(exc).__name__}: {exc}"}, status=500)
@@ -710,6 +725,7 @@ class Server:
             if (busy["running"] or busy["waiting"]) and not drop:
                 return web.json_response({"error": "A job arrived meanwhile: the code moved, but the server did not "
                                                    "restart. Restart it when the job finishes.", **result, **busy}, status=409)
+            result.update(await self._let_go(body))
             going = True
         except Exception as exc:  # noqa: BLE001 -- a refusal from git names what to do
             return web.json_response({"error": str(exc) or type(exc).__name__}, status=400)
