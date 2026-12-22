@@ -161,7 +161,7 @@ def prepare(run):
         actions = {phrases.key(p) for k, p in offered if k == "action"}
         ideas["order"] = idea_votes.orders(rows, local, actions, own_ideas.order(run.taste))
         ideas["mixes"], ideas["around"] = idea_votes.mixes(rows, local), idea_votes.around(rows, offered)
-        ideas["recipes"], ideas["wanted"] = idea_votes.recipes(local), idea_votes.wanted(local)
+        ideas["wanted"] = idea_votes.wanted(local)
         ideas["typed"] = "" if rewritten else own_ideas.digest(run.prompt)
     lacking = own_ideas.missing(local, correction.get("words", []), run.prompt, own_ideas.cut(run.prompt))
     if lacking:

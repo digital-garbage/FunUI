@@ -43,8 +43,6 @@ WORD = .5                        # what a rating of a phrase counts for others w
 SORTS, SURE = .44, .045          # how deep in the reader phrases are told apart by kind, and how much closer another kind must be
 MIXES = 2.                       # what is known of two ideas together adds to or takes from a link, on the same scale
 BESIDE = 4.                      # what is known of an idea beside words like those of this prompt, on the same scale
-FRESH = 1 / 3                    # how often a clip starts from no liked one at all, whatever the ratings say
-STAYS = .75                      # how likely each idea of the liked clip it started from is to stay
 FOLLOWS = 2.                     # what a known order adds to or takes from the link of an action, on the scale of the links
 MESS = -.3                       # below this an order is taken for a bad one
 ORDERED = 8                      # actions of a clip whose order is kept for its rating
@@ -222,12 +220,23 @@ def memory(encoder, tokenizer):
     return held
 
 
-def _said(prompt, phrase):
-    """Whether the prompt already asks for this, or for half of it."""
+def _overlap(prompt, phrase):
+    """What part of the words of a phrase the prompt has already, 0 to 1."""
     skip = set("has looks the camera subject background something someone slowly quickly with from into its over through whole place wall down away".split())
     stems = {w[:5] for w in _words(prompt)}
     own = [w[:5] for w in _words(phrase) if w not in skip]
-    return bool(own) and 2 * sum(w in stems for w in own) >= len(own)
+    return sum(w in stems for w in own) / len(own) if own else 0.
+
+
+def _said(prompt, phrase):
+    """Whether the prompt already asks for this, or for half of it."""
+    return _overlap(prompt, phrase) >= .5
+
+
+def _repeats(prompt, phrase, kind="scene"):
+    """Whether a phrase would mostly say again what the prompt says: more than half of its words are there, or half of them with the main one."""
+    part, words = _overlap(prompt, phrase), [w for w in _words(phrase) if w not in EMPTY]
+    return part > .5 or part == .5 and _overlap(prompt, words[-1 if kind in ("scene", "look", "style") else 0]) == 1
 
 
 def _against(prompt, phrase, kind="look"):
@@ -304,34 +313,24 @@ def beside(prompt, around, offered):
     return {name: max(-1., min(1., (near - alike * total / n) / (alike + 1))) for name, (total, n, near, alike) in seen.items() if alike}
 
 
-def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), kept=(), order=None, before=(), mixes=None, recipes=(), wanted=(), started=None, context=None):
+def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), kept=(), order=None, before=(), mixes=None, wanted=(), context=None):
     """-> [(number of a drawn phrase in the memory, its link, whether it is the probe)]. The same seed, prompt and ratings give the same ideas.
     own: the numbers of the user's phrases. Only these are drawn; the built-in ones are what links are measured with.
     rated: how many clips of this prompt have a rating. must: the numbers of phrases ratings called missing: they are added whatever the draw says.
     kept: the numbers of phrases an earlier prompt of the clip had; none of their kinds is drawn again.
     order: {(a, b): how well b goes after a}, by phrase numbers as in keys. before: the actions of the prompt itself, which come first.
-    mixes: {(a, b): how two ideas do together}, the smaller number first. recipes: [(numbers of the ideas of a liked clip, likes, dislikes)].
-    One of them may be the start, by chance and by how it did: most of it stays and the rest is drawn from everything. Often none is.
-    wanted: the kinds ratings ask to change: none of them stays, and a new one is always drawn. started: a list that gets the ideas that stayed.
-    context: what beside() says for this prompt."""
+    mixes: {(a, b): how two ideas do together}, the smaller number first.
+    wanted: the kinds ratings ask to change: an idea of them is always drawn. context: what beside() says for this prompt."""
     rng = random.Random(seed)
     out = [(i, STRONG, False) for i in must] + [(i, float(links[held.kinds[i]][held.members[held.kinds[i]].index(i)]), False) for i in kept if i not in must]
     closed = {held.kinds[i] for i in kept}
     names = {held.keys[i] for i, *_ in out}
-    stay, dropped = [], set()
-    if recipes and rng.random() >= FRESH:
-        luck = [rng.betavariate(1 + good, 1 + bad) for _, good, bad in recipes]
-        if max(luck) > rng.random():                                          # a new mixture competes with the best of them
-            recipe = [i for i in dict.fromkeys(recipes[luck.index(max(luck))][0]) if i in own and held.keys[i] not in names
-                      and held.kinds[i] not in closed and not _against(prompt, held.names[i], held.kinds[i])]
-            stay = [i for i in recipe if held.kinds[i] not in wanted and rng.random() < STAYS]
-            dropped = set(recipe) - set(stay)
-            out += [(i, float(links[held.kinds[i]][held.members[held.kinds[i]].index(i)]), False) for i in stay]
-            if started is not None:
-                started += stay
-    counts = {k: max(0, n - sum(held.kinds[i] == k for i in stay)) for k, n in SLOTS}
+    # What the prompt says itself is only emphasized when there is nothing else to add.
+    fresh = {i for i in own if not _repeats(prompt, held.names[i], held.kinds[i]) and not _against(prompt, held.names[i], held.kinds[i])}
+    own = fresh or own
+    counts = dict(SLOTS)
     slots = [(kind, turn) for kind, count in counts.items() for turn in range(count) if kind not in closed]
-    free = {kind: [i in own and i not in must and i not in dropped and not _against(prompt, held.names[i], kind) for i in held.members[kind]] for kind in phrases.KINDS}
+    free = {kind: [i in own and i not in must and not _against(prompt, held.names[i], kind) for i in held.members[kind]] for kind in phrases.KINDS}
     slots = [s for s in slots if any(free[s[0]])]
     if not slots:
         return out
@@ -348,7 +347,7 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), ke
         fits = torch.zeros(len(m))
         if context:
             for j, i in enumerate(m):
-                parts = [context[w] for w in _stems(held.names[i]) if w in context]
+                parts = [context[w] for w in _stems(held.names[i]) - _stems(prompt) if w in context]
                 fits[j] = BESIDE * max(-1., min(1., context.get(held.names[i], 0.) + (WORD * sum(parts) / len(parts) if parts else 0.)))
         wish = REACH * wishes(held.unit[kind], [held.names[i] for i in m], keys, votes, words)
         rest = REST * torch.tensor([sum(.5 ** age for age, had in enumerate(resting) if k in had) for k in keys])
@@ -466,8 +465,6 @@ def add(run):
 
     def rows_for(text):
         """The rows of the ideas for one prompt, None when there are none. A streamed clip asks again for each new prompt."""
-        started = []
-
         def work(encoder, tokenizer):
             if not supported(encoder):
                 return None
@@ -480,10 +477,8 @@ def add(run):
             # A streamed clip keeps the looks and the style it began with, also where its prompt changes. The rest follows the new prompt.
             kept = [i for i in held.know(encoder, tokenizer, begun) if not _against(text, held.names[i], held.kinds[i])] if text != prompt and not own_ideas.about_children(text) else []
             before = [phrases.key(p) for k, p in own_ideas.cut(text) if k == "action"]
-            at = {held.keys[i]: i for i in mine} if text == prompt else {}
             chosen = draw(held.links(encoder, tokenizer, text), held, text, votes, seed, mine | set(kept), resting, rated, sorted(must), sorted(kept), order, before,
-                          mixes, [([at[k] for k in keys if k in at], float(good), float(bad)) for keys, good, bad in plan.get("recipes") or ()] if at else (),
-                          set(plan.get("wanted") or ()) if at else (), started, beside(text, around, sent))
+                          mixes, set(plan.get("wanted") or ()) if text == prompt else (), beside(text, around, sent))
             chosen, acts = arrange(chosen, held, order)
             rows = {i: held.rows[i] for i, *_ in chosen}
             if len(acts) > 1:
@@ -515,8 +510,6 @@ def add(run):
         run.note(f"Ideas added, {clips} rated clips with ideas so far: " + ", ".join(
             f"{what[held.kinds[i]]} ({'was missing' if i in must else _strength(link) + ' link'}{', probe' if probe else ''})" for i, link, probe in chosen)
                  + (f"; {len(acts)} actions as a sequence" + (", in an order you used or liked" if sum(order.get(x, 0.) for x in own_ideas.pairs(acts)) > 0 else "") if len(acts) > 1 else ""))
-        if started:
-            run.note(f"Ideas: {len(started)} come from a clip you liked, {len(chosen) - len(started)} are drawn anew")
         if text == prompt and plan.get("wanted"):
             run.note("Ideas: looking for another " + " and ".join(what[k] for k in plan["wanted"] if k in what) + ", as your ratings ask")
         # The words are the user's own, so they stand on a line of their own: the one above can be shared without them.

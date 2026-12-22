@@ -1,5 +1,3 @@
-from collections import Counter
-
 import numpy as np
 import pytest
 import torch
@@ -122,7 +120,7 @@ def test_only_the_users_phrases_are_drawn(reader):
         run.values["sampling_manifest"] = {"seed": seed}
         seen |= set(associations.add(run))
     mine = [x for x in own_ideas.cut("a boxer sits")]
-    assert seen == {phrases.key(p) for _, p in own[:3] + mine}                 # and those of the prompt itself, as it is now
+    assert seen == {phrases.key(p) for _, p in own[:3]}                        # and nothing the prompt says itself
     held = associations.memory(encoder, words)
     assert held.names[held.base:] == [p for _, p in own[:3] + mine]                   # read once
     assert all(len(held.members[k]) == held.unit[k].shape[1] == held.usual[0][1][k][0].shape[1] for k in phrases.KINDS)
@@ -140,7 +138,7 @@ def test_nothing_to_draw_adds_nothing_and_says_why(reader, prompt, own):
     assert len(run.notes) == 1 and run.notes[0].startswith("Ideas: none added, ")
 
 
-def test_a_prompt_gets_its_own_pieces_without_crowding_out_others(reader):
+def test_a_prompt_gets_its_own_pieces_only_without_others(reader):
     held = associations.memory(*reader)
     held._forget()
     links = {k: torch.zeros(len(m)) for k, m in held.members.items()}
@@ -149,7 +147,8 @@ def test_a_prompt_gets_its_own_pieces_without_crowding_out_others(reader):
     links["scene"][own], links["scene"][other] = 9., 1.5
     a, b = held.members["scene"][own], held.members["scene"][other]
     drawn = [i for s in range(300) for i, *_ in associations.draw(links, held, "A suitcase.", {}, s, {a, b})]
-    assert drawn.count(a) > 50 and drawn.count(b) > 50
+    assert drawn.count(a) == 0 and drawn.count(b) > 50
+    assert any(associations.draw(links, held, "A suitcase.", {}, s, {a}) for s in range(9))
 
 
 def test_a_prompt_about_children_gets_only_its_own_pieces(reader):
@@ -341,7 +340,8 @@ def test_clips_are_counted_not_ideas():
 
 def test_a_rewritten_prompt_gives_its_pieces_in_the_same_run(reader):
     text = "A paper boat drifts past a rusty pier."
-    run = run_for(reader, text, learned={"ideas": {"own": [["scene", "a train"]], "typed": own_ideas.digest("A boat.")}})
+    run = run_for(reader, text, learned={"ideas": {"typed": own_ideas.digest("A boat.")}})
+    run.learned["ideas"]["own"] = []
     seen = {k for s in range(8) if not run.values.update(sampling_manifest={"seed": s}) for k in associations.add(run)}
     assert phrases.key("a paper boat") in seen and bytes(run.captures["prompt_text"].tolist()).decode() == text
     run = run_for(reader, text, learned={"ideas": {"typed": own_ideas.digest(text)}})
@@ -435,28 +435,26 @@ def test_orders_are_learned_from_ratings():
     assert scores([clip([a, 99], 1.)]) == {}                                     # not an action it knows
 
 
-def test_liked_recipes_are_a_start_by_chance_and_never_the_only_one(reader):
+def test_a_complaint_always_draws_an_idea_of_its_kind(reader):
     held = associations.memory(*reader)
-    links = {k: torch.zeros(len(m)) for k, m in held.members.items()}
-    one, two = ([m[j] for m in held.members.values() for j in at] for at in ((2, 9), (4, 11)))
-    def drawn(recipes, own=ALL, **more):
-        out = []
-        for s in range(80):
-            started = []
-            got = [i for i, *_ in associations.draw(links, held, "", {}, s, set(own), recipes=recipes, started=started, **more)]
-            assert set(started) <= set(got) and len(got) == len(set(got)) <= idea_votes.ROOM
-            out.append((started, got))
-        return out
-    got = [s for s, _ in drawn([(one, 1., 0.), (two, 1., 0.)])]
-    from_one, from_two = sum(bool(set(s) & set(one)) for s in got), sum(bool(set(s) & set(two)) for s in got)
-    assert from_one > 10 and from_two > 10 and from_one + from_two < 60           # both are used, and often neither
-    assert sum(len(s) == len(one) for s in got) < 8 and len({tuple(s) for s in got}) > 25    # hardly ever the whole recipe or the same part of it
-    good, bad = (sum(bool(s) for s, _ in drawn([(one, *record)])) for record in ((8., 0.), (1., 8.)))
-    assert good > 40 > 20 > bad                                                    # by how it did
-    for started, got in drawn([(one, 8., 0.)], wanted={"camera"}):
-        kinds = [held.kinds[i] for i in got]
-        assert "camera" not in [held.kinds[i] for i in started] and "camera" in kinds
-    assert {i for _, got in drawn([(one, 8., 0.)], own={one[0]}) for i in got} <= {one[0]}    # never more than this prompt may get
+    links = {k: torch.full((len(m),), -3.) for k, m in held.members.items()}
+    def cameras(**more):
+        return sum(any(held.kinds[i] == "camera" for i, *_ in associations.draw(links, held, "", {}, s, set(ALL), rated=40, **more)) for s in range(40))
+    assert cameras(wanted={"camera"}) == 40 > cameras()
+
+
+def test_words_of_the_prompt_are_only_drawn_when_nothing_else_is_left(reader):
+    held = associations.memory(*reader)
+    prompt = "a suitcase stands in deep snow"
+    own = {i for i in ALL if held.names[i] in ("a suitcase", "deep snow")}
+    links, liked = {k: torch.full((len(m),), 3.) for k, m in held.members.items()}, {held.keys[i]: (20., 20.) for i in own}
+    def drawn(mine):
+        return {i for s in range(40) for i, *_ in associations.draw(links, held, prompt, liked, s, mine)}
+    assert len(own) == 2 and not drawn(set(ALL)) & own                         # however much they are liked
+    assert drawn(own) == own
+    for text, kind, again in (("deep snow", "scene", True), ("heavy snow", "scene", True), ("snow lanterns", "scene", False), ("opens the suitcase", "action", False),
+                              ("stands still", "action", True), ("an umbrella", "scene", False)):
+        assert associations._repeats(prompt, text, kind) is again, text
 
 
 def test_two_ideas_that_ruin_each_other_are_not_mixed(reader):
@@ -468,17 +466,6 @@ def test_two_ideas_that_ruin_each_other_are_not_mixed(reader):
         got = [{i for i, *_ in associations.draw(links, held, "", {held.keys[a]: (20., 20.)}, s, {a, *held.members["style"][:8]}, mixes={pair: score})} for s in range(80)]
         return np.mean([b in x for x in got if a in x])
     assert share(-.9) == 0 < share(0.) < share(.9)
-
-
-def test_recipes_and_mixes_come_from_ratings():
-    keys = {n: phrases.key(n) for n in ("a suitcase", "a train", "an umbrella", "deep snow")}
-    good, bad, blurry = row(["a suitcase", "a train"], 1.), row(["a suitcase", "an umbrella"], -1.), row(["a suitcase", "deep snow"], -1., quality="blurry")
-    assert idea_votes.recipes([]) == [] and idea_votes.recipes([bad]) == []
-    (had, likes, dislikes), = idea_votes.recipes([good, bad, blurry])
-    assert had == sorted((keys["a suitcase"], keys["a train"])) and likes == .9 and dislikes == 1.     # blurry says nothing about ideas
-    other = row(["an umbrella", "deep snow"], 1.)
-    assert len(idea_votes.recipes([good, other, good])) == 2                    # several recipes, none twice
-    assert idea_votes.recipes([good, row(["a suitcase"], -1., variability="repetitive")]) == []
 
 
 def test_a_complaint_asks_for_another_idea_of_its_kind_until_it_is_gone():
@@ -496,18 +483,6 @@ def test_mixes_come_from_ratings():
     got = {frozenset(x[:2]): x[2] for x in idea_votes.mixes(rows, rows)}
     assert got[frozenset((keys["a suitcase"], keys["a train"]))] < -.5            # good apart, bad together
     assert idea_votes.mixes(rows[:1], rows[:1]) == []
-
-
-def test_the_log_says_when_a_liked_clip_was_the_start(reader):
-    base = associations.add(run_for(reader, "a boat"))
-    said = []
-    for seed in range(12):
-        run = run_for(reader, "a boat", learned={"ideas": {"recipes": [[base, 5., 0.]], "wanted": ["camera"], "clips": seed}})
-        associations.add(run)
-        said.append(any("come from a clip you liked" in n for n in run.notes))
-        assert any("looking for another camera move" in n for n in run.notes)
-    assert True in said and False in said
-    associations.memory(*reader)._forget()
 
 
 OFFERED = [("scene", "a tall window"), ("scene", "a sandy beach"), ("scene", "soft rain"), ("look", "red coat"), ("scene", "an old window")]
@@ -545,7 +520,7 @@ def test_rated_clips_are_sent_with_the_words_around_their_ideas():
 
 def test_a_run_uses_the_words_around_rated_ideas(reader):
     at = {p: i for i, (_, p) in enumerate(OWN)}
-    idea = next(p for _, p in OWN if p in KIND and KIND[p] == "scene")
+    idea = "deep snow"
     def often(vote):
         around, hits = [[[0], vote, [[at[idea], float(vote)]]], [[1], -vote, [[at[idea], -float(vote)]]]] * 4, 0
         for clips in range(25):
