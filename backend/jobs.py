@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 import traceback
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -381,6 +381,7 @@ class Queue:
             if asked and time.monotonic() - asked > self.CANCEL_GRACE and self.on_stuck is not None:
                 log.warning("job %s ignored Stop for %.0fs (a hung run): the server restarts to end it.", job.id[:8], self.CANCEL_GRACE)
                 self._cancel_at = None
+                self._save(replace(job, state="cancelled", finished=time.time(), partial=None))          # what the restarted server reads: it was stopped, it did not fail
                 self.on_stuck()
                 return
             if silent and age > self.STUCK_AFTER and told != job.id:

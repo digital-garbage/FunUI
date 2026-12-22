@@ -235,17 +235,21 @@ class H3:
     denoiser's few bf16 layers as float32, the audio decoder); everything big stays file-backed,
     so the system can drop and re-read it when memory is short."""
 
-    def __init__(self, files: Dict[str, Path], dtype=torch.float32, weights: str = "stored", device=None):
+    def __init__(self, files: Dict[str, Path], dtype=torch.float32, weights: str = "stored", device=None, check=lambda: None):
+        """`check` runs between the parts and raises when the run was stopped: a slow disk takes minutes for all four."""
         from .tokenizer import H3Tokenizer
         self.text_encoder = load_text_encoder(files["text_encoder"])
+        check()
         self.tokenizer = H3Tokenizer()
         self.denoiser = load_denoiser(files["denoiser"], dtype)
+        check()
         self.weights_note = (mxfp8_denoiser(self.denoiser, device) if weights == "mxfp8"
                              else int8_denoiser(self.denoiser, device, lazy=True) if weights == "int8"
                              else int8_fp4_denoiser(self.denoiser, device, lazy=True) if weights == "int8_fp4"
                              else fp8_denoiser(self.denoiser) if weights == "fp8"
                              else fp8_rot_denoiser(self.denoiser, device, draft=weights == "fp8_rot_fp4") if weights.startswith("fp8_rot")
                              else fp8_rot_denoiser(self.denoiser, device, rotate=False) if weights == "fp8_fast" else "")
+        check()
         # the video decoder works in float32 on a CPU and fp16 on a GPU, as ComfyUI picks
         self.video_vae, self.video_info = load_video_vae(
             files["video_vae"], torch.float32 if dtype == torch.float32 else torch.float16)
@@ -944,7 +948,7 @@ def _run(manifest, ctx) -> dict:
     if hit is None:
         _say(ctx, f"loading MiniMax H3 ({weights} weights) to {ctx.device}", compact="Loading MiniMax H3")
         dtype = torch.float32 if ctx.device.type == "cpu" else ctx.dtype
-        model = H3({p: ctx.model_file(s) for p, s in shas.items()}, dtype=dtype, weights=weights, device=ctx.device)
+        model = H3({p: ctx.model_file(s) for p, s in shas.items()}, dtype=dtype, weights=weights, device=ctx.device, check=ctx.check_cancel)
         if model.weights_note:
             ctx.note("MiniMax H3", model.weights_note)
         names = ctx.cache.add(key, model, model.parts(), stream={"h3.dit": "blocks", "h3.text": "model.layers"})

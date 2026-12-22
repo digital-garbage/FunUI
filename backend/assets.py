@@ -63,8 +63,11 @@ class Assets:
         if not target.is_file():
             target.parent.mkdir(parents=True, exist_ok=True)
             tmp = target.with_name(f"{sha}.{os.getpid()}.{threading.get_ident()}.tmp")
-            tmp.write_bytes(data)
-            os.replace(tmp, target)
+            try:
+                tmp.write_bytes(data)
+                os.replace(tmp, target)
+            finally:
+                tmp.unlink(missing_ok=True)              # a full disk leaves nothing behind
         return sha
 
     def discard(self, sha: str) -> None:
@@ -88,8 +91,11 @@ class Assets:
         else:
             target.parent.mkdir(parents=True, exist_ok=True)
             tmp = target.with_name(f"{sha}.{os.getpid()}.{threading.get_ident()}.tmp")
-            shutil.move(str(source), tmp)
-            os.replace(tmp, target)
+            try:
+                shutil.move(str(source), tmp)
+                os.replace(tmp, target)
+            finally:
+                tmp.unlink(missing_ok=True)
         return sha
 
     def write_chunk(self, sha: str, offset: int, chunk: bytes, total: int) -> int:

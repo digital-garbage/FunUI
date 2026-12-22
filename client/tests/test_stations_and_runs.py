@@ -2,6 +2,7 @@
 
 import json
 import types
+from pathlib import Path
 import threading
 import time
 
@@ -1158,3 +1159,48 @@ def test_a_chosen_weight_format_stays_in_the_plan_while_the_backend_restarts():
     caps = {"families": {"newmodel": {"weights": ["int8"]}}, "providers": {}}
     assert stations.declared_weights("newmodel", caps) == {"int8"}
     assert stations.weight_choices("newmodel", caps) == ["stored"]            # the menu waits for the backend's answer
+
+
+def test_a_result_that_met_a_full_disk_is_fetched_again_once_there_is_room(tmp_path):
+    import errno
+    import types
+    full = [True]
+
+    class Conn:
+        last_download = None
+
+        def job(self, jid):
+            return {"id": jid, "state": "done", "results": {"video": ["a" * 64]}}
+
+        def download(self, sha, path):
+            if full[0]:
+                raise OSError(errno.ENOSPC, "No space left on device")
+            Path(path).write_bytes(b"clip")
+    session = types.SimpleNamespace(conn=Conn())
+    r = runs_mod.Runs(tmp_path, lambda: session, lambda e: None)
+    r.close()
+    r.FULL_WAIT = 0.0
+    r.jobs["j"] = {"seen": {"state": "running"}, "outputs": None}
+    said = []
+    r._say = lambda jid: said.append(r.jobs[jid]["seen"]["state"])
+    r._beat()
+    assert r.jobs["j"]["seen"]["state"] == "failed" and "Free some room" in r.jobs["j"]["seen"]["error"]["message"]
+    full[0] = False
+    r._beat()
+    assert r.jobs["j"]["seen"]["state"] == "done" and r.jobs["j"]["outputs"]["video"] and said[-1] == "done"
+    assert "fetch_again" not in r.jobs["j"]
+
+
+def test_a_second_app_on_the_same_folder_leaves_the_first_ones_results(tmp_path):
+    import subprocess
+    import sys
+    from client import web
+    (tmp_path / "temp").mkdir()
+    (tmp_path / "temp" / "left.mp4").write_bytes(b"x")
+    web.build_app(web.Backend(tmp_path, tmp_path / "i", finder=lambda *a, **k: None))
+    assert not (tmp_path / "temp" / "left.mp4").exists()                  # alone: yesterday's results go
+    (tmp_path / "temp" / "now.mp4").write_bytes(b"x")
+    code = "import sys; from pathlib import Path; from client import web; p = Path(sys.argv[1]); print(web._alone(p)); web.build_app(web.Backend(p, p / 'i'))"
+    out = subprocess.run([sys.executable, "-c", code, str(tmp_path)], capture_output=True, text=True, cwd=Path(web.__file__).parents[1])
+    assert "False" in out.stdout, out.stderr
+    assert (tmp_path / "temp" / "now.mp4").exists()

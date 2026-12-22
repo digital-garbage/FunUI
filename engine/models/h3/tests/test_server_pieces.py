@@ -64,7 +64,7 @@ def test_run_takes_size_and_length_from_the_manifest(monkeypatch):
         sampling = S.ModelSamplingAV()
         audio_vae = types.SimpleNamespace(sample_rate=32000)
 
-        def __init__(self, files, dtype, weights="stored", device=None):
+        def __init__(self, files, dtype, weights="stored", device=None, check=None):
             self.weights_note = ""
             seen["dtype"] = dtype
 
@@ -161,7 +161,7 @@ def test_a_schedule_hook_a_module_adds_at_the_sample_station_bends_the_run(monke
         sampling = S.ModelSamplingAV()
         audio_vae = types.SimpleNamespace(sample_rate=32000)
 
-        def __init__(self, files, dtype, weights="stored", device=None):
+        def __init__(self, files, dtype, weights="stored", device=None, check=None):
             self.weights_note = ""
 
         def parts(self):
@@ -212,7 +212,7 @@ def test_full_control_lets_a_run_past_the_guards_it_would_otherwise_refuse(monke
         sampling = S.ModelSamplingAV()
         audio_vae = types.SimpleNamespace(sample_rate=32000)
 
-        def __init__(self, files, dtype, weights="stored", device=None):
+        def __init__(self, files, dtype, weights="stored", device=None, check=None):
             self.weights_note = ""
 
         def parts(self):

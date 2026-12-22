@@ -108,7 +108,7 @@ def test_a_run_with_reference_roles_encodes_them_and_hands_them_to_the_model(mon
         sampling = S.ModelSamplingAV()
         audio_vae = types.SimpleNamespace(sample_rate=32000)
 
-        def __init__(self, files, dtype, weights="stored", device=None):
+        def __init__(self, files, dtype, weights="stored", device=None, check=None):
             self.weights_note = ""
 
         def parts(self):

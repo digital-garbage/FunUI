@@ -22,8 +22,8 @@ def _meta_state(tensors: Dict[str, dict]):
 
 def fits(path: Path, kind: str) -> Optional[List[str]]:
     """["family:part", ...] this file can fill, [] when it is none of the known models' parts, None when it cannot be told."""
+    from . import weights
     try:
-        from . import weights
         tensors, meta = weights.header(path)
         names = set(tensors)
         if kind == "checkpoint":
@@ -43,6 +43,9 @@ def fits(path: Path, kind: str) -> Optional[List[str]]:
             cfg = dit.config_from_state_dict(_meta_state(tensors), meta)
             image = cfg.get("image_model") if cfg else None
             return {"minimax_h3": ["h3:denoiser"], "minimax_h3_image": ["h3_image:denoiser"]}.get(image, [])
+    except weights.UnfinishedFile as exc:              # still downloading, or a broken copy: offered once it is whole
+        log.info("%s", exc)
+        return []
     except Exception as exc:  # noqa: BLE001 -- not telling is allowed, refusing a good file is not
         log.info("could not identify %s: %s", Path(path).name, exc)
     return None

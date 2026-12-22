@@ -339,7 +339,7 @@ class Runs:
     def _fetch(self, job_id: str, job: dict) -> None:
         session = self.session_of()
         outputs = {"images": [], "video": [], "audio": []}
-        failed = None
+        failed, full = None, False
         for kind, shas in (job.get("results") or {}).items():
             if kind == "video_parts":                  # a streamed video: the parts it was made in, joined here
                 name = f"{job_id}-whole.mp4"
@@ -354,6 +354,7 @@ class Runs:
                     if self._line_down(exc, job_id):
                         return
                     failed = f"The result could not be brought to this computer: {exc}"
+                    full = full or getattr(exc, "errno", None) in (errno.ENOSPC, errno.EDQUOT)
                     continue
                 for piece in self.cache.glob(f"{job_id}-part*.mov*"):
                     piece.unlink(missing_ok=True)
@@ -385,14 +386,20 @@ class Runs:
                     if self._line_down(exc, job_id):
                         return                         # the result stays on the backend: tried again on the next beat
                     failed = f"The result could not be brought to this computer: {exc}"
+                    full = full or getattr(exc, "errno", None) in (errno.ENOSPC, errno.EDQUOT)
                     continue
                 key = "images" if kind == "picture" else kind
                 outputs[key].append({"filename": name, "subfolder": "", "type": "temp", "kind": kind})
         with self.lock:
             self.jobs[job_id]["outputs"] = outputs
+            self.jobs[job_id].pop("fetch_again", None)
+            if failed and full:                    # room can be made: the backend still has it, so it is asked for again now and then
+                failed += ". Free some room on this computer: the result is then fetched by itself."
+                self.jobs[job_id].update(outputs=None, fetch_again=time.monotonic() + self.FULL_WAIT)
             if failed:
                 self.jobs[job_id]["seen"] = dict(job, state="failed", error={"message": failed})
 
+    FULL_WAIT = 20.0                                    # seconds between tries while this computer's disk is full
     FETCH_TRIES = 300                                   # beats a finished result is waited for while the line is down
 
     def _line_down(self, exc, job_id: str) -> bool:
@@ -426,6 +433,7 @@ class Runs:
         with self.lock:
             live = [jid for jid, j in self.jobs.items() if j["seen"].get("state") in LIVE
                     or (j["seen"].get("state") == "done" and j["outputs"] is None)]
+            live += [jid for jid, j in self.jobs.items() if jid not in live and j.get("fetch_again", float("inf")) <= time.monotonic()]
             elsewhere = [(jid, j["lost_on"]) for jid, j in self.jobs.items() if j.get("lost_on") is not None]
         if not (live or elsewhere):
             return

@@ -240,7 +240,12 @@ def save_upload(orig_name: str, data: bytes, limit=..., mid: str | None = None) 
     mid = mid or uuid.uuid4().hex[:12]          # a given id is a copy of a file another FunUI holds (Remote Instance)
     filename = mid + ext
     _dir()
-    (config.MEDIA_DIR / filename).write_bytes(data)
+    tmp = config.MEDIA_DIR / f"{filename}.{uuid.uuid4().hex[:8]}.tmp"
+    try:
+        tmp.write_bytes(data)
+        tmp.replace(config.MEDIA_DIR / filename)
+    finally:
+        tmp.unlink(missing_ok=True)              # a full disk leaves nothing behind
     entry = {
         "id": mid,
         "name": (Path(orig_name or "").name or filename)[:MAX_NAME],

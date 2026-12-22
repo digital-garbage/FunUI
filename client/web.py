@@ -9,10 +9,11 @@ the app still opens and works, and says where it looked.
 
 import asyncio
 import json
+import os
 import shutil
 import threading
 from pathlib import Path
-from typing import Optional
+from typing import Dict, Optional
 
 from aiohttp import web
 
@@ -467,6 +468,33 @@ async def same_site_only(req, handler):
     return await handler(req)
 
 
+_HELD: Dict[str, object] = {}          # the state folders this process holds, with the open lock file of each
+
+
+def _alone(state: Path) -> bool:
+    """Whether this process is the only FunUI on this state folder. The lock lasts until the process ends, however it ends."""
+    key = str(Path(state).resolve())
+    if key in _HELD:
+        return True
+    try:
+        held = open(Path(state) / "app.lock", "a+")
+    except OSError:
+        return True
+    try:
+        if os.name == "nt":
+            import msvcrt
+            held.seek(0)
+            msvcrt.locking(held.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        held.close()
+        return False
+    _HELD[key] = held
+    return True
+
+
 def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application:
     from core import routes as core_routes
     app = web.Application(client_max_size=1 << 30, middlewares=[same_site_only])
@@ -489,7 +517,8 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
     for folder in (results, temp):
         folder.mkdir(parents=True, exist_ok=True)
     core_config.LOCAL_DIRS.update({"output": results, "temp": temp})
-    for old in temp.iterdir() if temp.is_dir() else ():            # everything generated lives in temp and is gone at the next start
+    alone = _alone(backend.state)                                  # another window's app on the same folder still needs its results
+    for old in temp.iterdir() if alone and temp.is_dir() else ():            # everything generated lives in temp and is gone at the next start
         try:
             old.unlink() if old.is_file() else shutil.rmtree(old, ignore_errors=True)
         except OSError:
@@ -531,6 +560,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
     async def off(fn, *args):
         return await asyncio.get_running_loop().run_in_executor(None, fn, *args)
 
+    searches = __import__("concurrent.futures").futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="funui-search")       # a search can take minutes: never in the way of the rest
     probes = __import__("concurrent.futures").futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="funui-probe")
 
     async def probe(fn, *args):
@@ -598,7 +628,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
                 backend.stopped = True
                 backend._set(None, "", ["The backend was stopped from the app. Start it again with funui-backend, or Look again."], leave_busy=False)
         await off(stopped)                       # closing waits for the process: never on the event loop
-        return web.json_response(backend.public())
+        return web.json_response(await off(backend.public))
 
     @table.post(P + "/api/quit")
     async def _quit(_req):
@@ -830,8 +860,8 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
                             if backend.session is session:
                                 backend._set(None, "", ["The backend stopped answering. Looking again."])
                     await off(gone)
-                    asyncio.get_running_loop().run_in_executor(None, backend.search)
-        return web.json_response(backend.public())
+                    asyncio.get_running_loop().run_in_executor(searches, backend.search)
+        return web.json_response(await off(backend.public))
 
     @table.post(P + "/api/backend")
     async def _connect(req):
@@ -861,7 +891,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
                 {"kind": k.kind, "fingerprint": k.fingerprint} for k in exc.keys]}, status=409)
         except (ValueError, TypeError, RuntimeError, OSError) as exc:
             return web.json_response({"error": str(exc)}, status=400)
-        return web.json_response(backend.public())
+        return web.json_response(await off(backend.public))
 
     @table.post(P + "/api/backend/connect/cancel")
     async def _connect_cancel(_req):
@@ -877,12 +907,12 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
     @table.delete(P + "/api/backend")
     async def _disconnect(_req):
         await asyncio.get_running_loop().run_in_executor(None, backend.disconnect)
-        return web.json_response(backend.public())
+        return web.json_response(await off(backend.public))
 
     @table.post(P + "/api/backend/forget")
     async def _forget(_req):
         await asyncio.get_running_loop().run_in_executor(None, backend.forget)
-        return web.json_response(backend.public())
+        return web.json_response(await off(backend.public))
 
     @table.get(P + "/api/media/sync")
     async def _media_sync(_req):
@@ -894,8 +924,8 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
 
     @table.post(P + "/api/backend/search")
     async def _search(_req):
-        await asyncio.get_running_loop().run_in_executor(None, backend.search)
-        return web.json_response(backend.public())
+        await asyncio.get_running_loop().run_in_executor(searches, backend.search)
+        return web.json_response(await off(backend.public))
 
     # Render (preview segment, poster, last frame, export) is the one v5 module the app still serves: it needs no the backend.
     render = web.RouteTableDef()
@@ -965,7 +995,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None) -> web.Application
 
     async def _start(_app):
         loop_box["loop"] = asyncio.get_running_loop()
-        asyncio.get_running_loop().run_in_executor(None, backend.search)
+        asyncio.get_running_loop().run_in_executor(searches, backend.search)
         loop_box["watch"] = asyncio.ensure_future(_watch())
 
     async def _stop(_app):

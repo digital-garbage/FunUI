@@ -208,6 +208,7 @@ def test_a_run_that_ignores_stop_ends_the_server_process(tmp_path):
         assert started.wait(5)
         q.cancel(a.id)
         assert ended.wait(5), "a Stop ignored for the grace time must end the process"
+        assert Queue(tmp_path, runner, "t").get(a.id).state == "cancelled"          # what the restarted server says of it
     finally:
         release.set()
         q.stop()

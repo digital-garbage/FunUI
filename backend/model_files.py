@@ -230,5 +230,22 @@ class Library:
                 continue
 
     def listing(self) -> List[dict]:
+        """Every file under a name of its own: a second file of the same name carries its folder too, and a second copy of the same bytes is left out."""
         with self._lock:
-            return [f.to_public() for f in sorted(self.files.values(), key=lambda f: (f.kind, f.path.name.lower()))]
+            files = sorted(self.files.values(), key=lambda f: (f.kind, f.path.name.lower()))
+        out, taken, bytes_of = [], set(), {}
+        for f in files:
+            shown = f.to_public()
+            same = bytes_of.setdefault((f.kind, shown["name"]), set())
+            if f.sha256 is not None and f.sha256 in same:
+                continue
+            same.add(f.sha256)
+            if (f.kind, shown["name"]) in taken:
+                folders = list(f.path.parent.parts)
+                name = shown["name"]
+                while folders and (f.kind, name) in taken:
+                    name = f"{folders.pop().strip('/')}/{name}"
+                shown["name"] = name
+            taken.add((f.kind, shown["name"]))
+            out.append(shown)
+        return out

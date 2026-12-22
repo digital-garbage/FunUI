@@ -33,6 +33,10 @@ class WeightsError(ValueError):
     """A model file FunUI will not use, with the reason."""
 
 
+class UnfinishedFile(WeightsError):
+    """A file that ends before its own header says it does."""
+
+
 def header(path) -> Tuple[Dict[str, dict], Dict[str, str]]:
     """(tensors, metadata) from a .safetensors header. Reads only the header."""
     path = Path(path)
@@ -67,7 +71,7 @@ def header(path) -> Tuple[Dict[str, dict], Dict[str, str]]:
     except (TypeError, KeyError, IndexError, ValueError):
         raise WeightsError(f"{path.name} has a damaged safetensors header.") from None
     if os.path.getsize(path) < end:
-        raise WeightsError(f"{path.name} is cut short (an unfinished download?).")
+        raise UnfinishedFile(f"{path.name} is cut short (an unfinished download?).")
     return parsed, meta
 
 

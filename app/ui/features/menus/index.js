@@ -60,8 +60,10 @@ export default {
         }
       },
       quit: async () => {
+        const phase = app.generate && app.generate.state && app.generate.state().phase, going = phase === "queued" || phase === "running";
         if (!(await c.modal.dialogue({ title: "Quit FunUI", confirmLabel: "Quit",
-          message: "Close FunUI? Your project is saved first. A backend FunUI started itself stops with it; one that was already running keeps running." }).result)) return;
+          message: "Close FunUI? Your project is saved first. A backend FunUI started itself stops with it; one that was already running keeps running."
+            + (going ? " A run is still going: it is lost if FunUI started the backend." : "") }).result)) return;
         await p.flush();
         if (p.unsaved && !(await c.modal.dialogue({ title: "Not saved", tone: "danger", confirmLabel: "Quit without saving",
           message: "The project could not be saved. Quitting now loses the changes since the last save." }).result)) return;

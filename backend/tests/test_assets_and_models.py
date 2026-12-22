@@ -227,3 +227,38 @@ def test_a_weight_stored_as_integers_is_not_quietly_cast_to_floats():
     state["weight"] = torch.tensor([[100, -100], [50, 3]], dtype=torch.int8)
     with pytest.raises(weights.WeightsError, match="stored as"):
         weights.assign(module, state, "test")
+
+
+def test_two_files_of_one_name_can_be_told_apart_and_a_copy_is_listed_once(tmp_path):
+    models, other = tmp_path / "models", tmp_path / "other"
+    _safetensors(models / "loras" / "a" / "x.safetensors", 4)
+    _safetensors(models / "loras" / "b" / "x.safetensors", 8)
+    _safetensors(other / "loras" / "a" / "x.safetensors", 16)
+    _safetensors(models / "loras" / "copy" / "x.safetensors", 4)
+    lib = Library(models, tmp_path / "state", guess_comfy=False, also=[other])
+    lib.scan()
+    lib.hash_all()
+    listed = lib.listing()
+    names = [f["name"] for f in listed]
+    assert len(names) == 3 == len(set(names)) and names[0] == "x.safetensors" and all(n.endswith("x.safetensors") for n in names)
+    assert len({f["sha256"] for f in listed}) == 3
+
+
+def test_a_file_cut_short_fits_no_model(tmp_path):
+    from backend import identify
+    path = tmp_path / "m.safetensors"
+    _safetensors(path, 64)
+    path.write_bytes(path.read_bytes()[:-10])
+    assert identify.fits(path, "denoiser") == []
+
+
+def test_a_result_that_cannot_be_stored_leaves_nothing_behind(tmp_path, monkeypatch):
+    import backend.assets as mod
+    a = Assets(tmp_path)
+
+    def full(*_a):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(mod.os, "replace", full)
+    with pytest.raises(OSError):
+        a.put(b"data")
+    assert not list(tmp_path.rglob("*.tmp"))
