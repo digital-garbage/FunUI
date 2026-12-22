@@ -3,7 +3,23 @@ from collections import Counter, defaultdict
 
 import numpy as np
 
+from . import MAX_RANGE
 from .preferences import contrast
+
+
+TIGHTER, LOOSER = .06, .04       # what one clip that missed its prompt adds to the least pull towards it, and what a picture complaint takes back
+
+
+def grip(rows):
+    """The least pull to the prompt these ratings ask for. It stays while clips are liked, so what works is not given up again."""
+    held = 0.
+    for row in rows:
+        faults = row.get("faults") or {}
+        if faults.get("adherence") in ("missing", "both"):
+            held = min(MAX_RANGE, held + TIGHTER)
+        elif "quality" in faults or not (faults or row["reward"] > 0):
+            held = max(0., held - LOOSER)
+    return round(held, 4)
 
 
 def corrections(rows):

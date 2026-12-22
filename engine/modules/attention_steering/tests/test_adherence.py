@@ -160,3 +160,26 @@ def test_ideas_only_sends_only_ideas(tmp_path, monkeypatch):
     run = SimpleNamespace(taste=taste.Handle("k"), prompt="A paper boat waits.", cond=None, note=lambda _: None, settings={"ideas_only": True, "force": True})
     plan, capture = client.prepare(run)
     assert list(plan) == ["ideas"] and "said_v1" in capture
+
+
+def test_missing_ratings_tighten_the_pull_to_the_prompt(tmp_path, monkeypatch):
+    from client import rating_context
+    from engine.modules.attention_steering import MAX_RANGE, client
+    missed, liked, broken = {"reward": -1., "faults": {"adherence": "missing"}}, {"reward": 1.}, {"reward": -1., "faults": {"quality": "artifacts"}}
+    assert adherence.grip([]) == adherence.grip([liked]) == 0
+    assert adherence.grip([missed]) < adherence.grip([missed, missed]) == adherence.grip([missed, missed, liked])
+    assert adherence.grip([missed] * 20) == MAX_RANGE
+    assert adherence.grip([missed, missed, broken]) < adherence.grip([missed, missed])
+    assert adherence.grip([{"reward": -1., "faults": {"adherence": "extra"}}]) == 0
+
+    monkeypatch.setattr(taste, "ROOT", tmp_path)
+    def plan(prompt):
+        return client.prepare(SimpleNamespace(taste=taste.Handle("test"), prompt=prompt, cond=None, note=lambda _: None))[0]
+    for i in range(3):
+        taste.capture("test", ID, {"focus": [-.03, .03], "terms_v1": rating_context.signature("Blue kite")}, prompt_id=str(i))
+        taste.rate(str(i), "disliked", faults={"adherence": "missing"})
+    assert plan("Blue kite")["prompt"] == pytest.approx(.18)
+    assert plan("A train leaves the station")["prompt"] == pytest.approx(.09)
+    for i in range(3):
+        taste.rate(str(i), "liked")                                  # a changed rating takes it back
+    assert plan("Blue kite")["prompt"] < .1

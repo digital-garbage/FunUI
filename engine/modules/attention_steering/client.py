@@ -147,9 +147,10 @@ def prepare(run):
     rows = run.taste.rows(KIND)
     from client.rating_context import matching
     local = matching(rows, run.prompt, run.cond)
-    from .adherence import corrections
+    from .adherence import corrections, grip
     correction = corrections(local)
     counts = len(rows), len(local)
+    least = max(grip(local), .5 * grip(rows[-20:]))                 # clips of this prompt first, then how H3 has been doing lately
     ideas = idea_votes.collect(rows, local)
     # A prompt about to be rewritten gives no ideas: the text that replaces it does, and comes back with the clip.
     rewritten = getattr(run, "rewritten", False)
@@ -178,6 +179,10 @@ def prepare(run):
     approved = {}
     (prompt, temporal), phases, predictive, pairs = policy.select(
         local, (prompt, temporal), gains or [1.]*36, feedback, approved=approved)
+    if least and least > prompt:
+        run.note(f"Clips missed what their prompt asked for: pull to the prompt raised from {prompt:+.4f} to {least:+.4f}")
+        prompt = least
+        approved.clear()                                            # recipes of earlier clips would take part of it back
     run.note(f"Preference predictor {'active' if predictive else 'inactive'}, matched contrasts {pairs}")
     run.note(f"{counts[0]} model ratings, {counts[1]} matching, prompt {prompt:+.4f}, previous frame {temporal:+.4f}")
     plan = {"prompt": prompt, "temporal": temporal}
