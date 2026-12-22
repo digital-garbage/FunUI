@@ -242,13 +242,32 @@ def test_two_files_of_one_name_can_be_told_apart_and_a_copy_is_listed_once(tmp_p
     names = [f["name"] for f in listed]
     assert len(names) == 3 == len(set(names)) and names[0] == "x.safetensors" and all(n.endswith("x.safetensors") for n in names)
     assert len({f["sha256"] for f in listed}) == 3
+    assert all(f.sha256 == shown["sha256"] for f, shown in lib.named())
 
 
 def test_a_file_cut_short_fits_no_model(tmp_path):
     from backend import identify
     path = tmp_path / "m.safetensors"
     _safetensors(path, 64)
-    path.write_bytes(path.read_bytes()[:-10])
+    whole = path.read_bytes()
+    for kept in (len(whole) - 10, 20, 4):                    # cut in the weights, in the header, and in its first bytes
+        path.write_bytes(whole[:kept])
+        assert identify.fits(path, "denoiser") == []
+
+
+def test_a_gguf_cut_short_fits_no_model(tmp_path):
+    gguf = pytest.importorskip("gguf")
+    import numpy as np
+    from backend import identify
+    path = tmp_path / "m.gguf"
+    w = gguf.GGUFWriter(str(path), "test")
+    w.add_tensor("a.weight", np.ones((64, 64), dtype=np.float16))
+    w.add_tensor("b.weight", np.ones((64, 64), dtype=np.float16))
+    w.write_header_to_file()
+    w.write_kv_data_to_file()
+    w.write_tensors_to_file()
+    w.close()
+    path.write_bytes(path.read_bytes()[:-5000])
     assert identify.fits(path, "denoiser") == []
 
 

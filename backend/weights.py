@@ -50,11 +50,13 @@ def header(path) -> Tuple[Dict[str, dict], Dict[str, str]]:
         with open(path, "rb") as f:
             raw = f.read(8)
             if len(raw) != 8:
-                raise WeightsError(f"{path.name} is too short to be a safetensors file.")
+                raise UnfinishedFile(f"{path.name} is too short to be a safetensors file.")
             (size,) = struct.unpack("<Q", raw)
             if size <= 0 or size > MAX_HEADER:
                 raise WeightsError(f"{path.name} does not have a readable safetensors header.")
             body = f.read(size)
+        if len(body) < size:
+            raise UnfinishedFile(f"{path.name} is cut short (an unfinished download?).")
     except OSError as exc:
         raise WeightsError(f"{path.name} cannot be read: {exc.strerror or exc}.") from None
     try:

@@ -15,7 +15,7 @@ needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs 
 
 
 class Lib:
-    files = {}
+    listing = named = staticmethod(lambda: [])
 
 
 def clip(path, size="48x32"):

@@ -184,6 +184,7 @@ class Queue:
             except (OSError, ValueError, TypeError):
                 aside = path.with_name(path.name + f".unreadable-{int(time.time())}")
                 os.replace(path, aside)          # kept for a look, never silently dropped
+                log.warning("The saved run %s could not be read, so it is not run. It is kept as %s.", path.stem[:8], aside.name)
                 continue
             if job.state == "running":
                 job.state, job.finished = "failed", time.time()

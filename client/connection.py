@@ -171,6 +171,14 @@ class Connection:
         return self._json("GET", "/api/capabilities", timeout=timeout)
 
     def submit(self, manifest: dict) -> dict:
+        """The same request always makes the same job, so one whose answer was lost is asked again rather than left running unseen."""
+        for wait in (1.0, 3.0):
+            try:
+                return self._json("POST", "/api/jobs", manifest)
+            except ServerError as exc:
+                if exc.status:
+                    raise
+            time.sleep(wait)
         return self._json("POST", "/api/jobs", manifest)
 
     def job(self, job_id: str) -> dict:

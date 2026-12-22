@@ -9,6 +9,7 @@ once and then served from this computer, so viewing never waits on the network.
 from core import log_policy
 
 import errno
+import os
 import socket
 import threading
 import time
@@ -294,6 +295,9 @@ class Runs:
         try:
             video_pipe.join_files(have, tmp, self.cache)
         except video_pipe.ClipError as exc:
+            for code in (errno.ENOSPC, errno.EDQUOT):           # ffmpeg has only words for it
+                if os.strerror(code) in str(exc):
+                    raise OSError(code, os.strerror(code)) from None
             raise ValueError(str(exc)) from None
         tmp.replace(path)
 

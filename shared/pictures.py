@@ -17,8 +17,8 @@ def upright(im):
     deep = im.mode.startswith("I;16")
     im = ImageOps.exif_transpose(im)
     if im.mode == "F":
-        top = im.getextrema()[1]
-        im = im.point(lambda v: v * (255 if top <= 1 else 1 if top <= 255 else 1 / 257) + 0.5).convert("L")
+        top = im.getextrema()[1]                       # up to 2: a 0 to 1 picture with a few over-bright points, which clip to white
+        im = im.point(lambda v: v * (255 if top <= 2 else 1 if top <= 255 else 1 / 257) + 0.5).convert("L")
     if im.mode.startswith("I"):
         im = im.convert("I")
         if deep or im.getextrema()[1] > 255:           # a file that only says "whole numbers" is judged by its brightest one

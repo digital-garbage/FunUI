@@ -230,6 +230,9 @@ class Library:
                 continue
 
     def listing(self) -> List[dict]:
+        return [shown for _f, shown in self.named()]
+
+    def named(self) -> List[tuple]:
         """Every file under a name of its own: a second file of the same name carries its folder too, and a second copy of the same bytes is left out."""
         with self._lock:
             files = sorted(self.files.values(), key=lambda f: (f.kind, f.path.name.lower()))
@@ -247,5 +250,5 @@ class Library:
                     name = f"{folders.pop().strip('/')}/{name}"
                 shown["name"] = name
             taken.add((f.kind, shown["name"]))
-            out.append(shown)
+            out.append((f, shown))
         return out

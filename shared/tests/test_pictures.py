@@ -28,3 +28,10 @@ def test_16_bit_grey_keeps_its_brightness(tmp_path, value, seen):
     im.save(tmp_path / "g.png")
     with Image.open(tmp_path / "g.png") as got:
         assert pictures.upright(got).getpixel((1, 1)) == (seen,) * 3
+
+
+def test_a_floating_point_picture_with_a_few_over_bright_points_is_not_black():
+    im = Image.new("F", (4, 1), 0.5)
+    im.putpixel((0, 0), 1.2)
+    seen = pictures.upright(im)
+    assert seen.getpixel((1, 0)) == (128, 128, 128) and seen.getpixel((0, 0)) == (255, 255, 255)

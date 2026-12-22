@@ -1204,3 +1204,37 @@ def test_a_second_app_on_the_same_folder_leaves_the_first_ones_results(tmp_path)
     out = subprocess.run([sys.executable, "-c", code, str(tmp_path)], capture_output=True, text=True, cwd=Path(web.__file__).parents[1])
     assert "False" in out.stdout, out.stderr
     assert (tmp_path / "temp" / "now.mp4").exists()
+
+
+def test_a_full_disk_while_joining_a_streamed_video_counts_as_a_full_disk(tmp_path, monkeypatch):
+    import errno
+    import types
+    from core import video_pipe
+
+    def full(*_a):
+        raise video_pipe.ClipError("the video could not be finished here: Error writing trailer: No space left on device")
+    monkeypatch.setattr(video_pipe, "join_files", full)
+    r = runs_mod.Runs(tmp_path, lambda: None, lambda e: None)
+    r.close()
+    session = types.SimpleNamespace(conn=types.SimpleNamespace(download=lambda sha, path: Path(path).write_bytes(b"x")))
+    with pytest.raises(OSError) as got:
+        r._join_parts(session, "j", ["a" * 64], tmp_path / "whole.mp4", tmp_path / "whole.part")
+    assert got.value.errno == errno.ENOSPC
+
+
+def test_a_run_whose_answer_was_lost_is_asked_again(monkeypatch):
+    from client import connection
+    conn = connection.Connection("http://127.0.0.1:1")
+    monkeypatch.setattr(connection.time, "sleep", lambda s: None)
+    answers = [connection.ServerError(0, "cut"), {"job": {"id": "j"}}]
+
+    def answer(*_a, **_k):
+        got = answers.pop(0)
+        if isinstance(got, Exception):
+            raise got
+        return got
+    monkeypatch.setattr(conn, "_json", answer)
+    assert conn.submit({})["job"]["id"] == "j"
+    answers[:] = [connection.ServerError(503, "busy"), {"job": {}}]
+    with pytest.raises(connection.ServerError):              # a real answer is not asked for twice
+        conn.submit({})

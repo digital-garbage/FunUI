@@ -254,7 +254,7 @@ class Tools:
     def info(self) -> dict:
         gap = rtx_gap(VSR_NAME)
         fg_gap = rtx_gap(FG_NAME)
-        models = [f.name for f in self.library.files.values() if f.kind == "upscaler"]
+        models = [f["name"] for f in self.library.listing() if f["kind"] == "upscaler"]
         return {"upscale": {"models": sorted(set(models)), "rtx": None if gap else {"name": VSR_NAME, "qualities": list(VSR_QUALITIES)}, "rtx_why": gap},
                 "interpolate": {"rtx": None if fg_gap else {"name": FG_NAME, "modes": list(FG_MODES), "max_multiplier": FG_MAX}, "rtx_why": fg_gap}}
 
@@ -356,7 +356,7 @@ class Tools:
                 elif model == VSR_NAME:
                     fn, tag, factor = make_rtx(options), "rtx_" + options["quality"].lower(), 1
                 else:
-                    found = next((f for f in self.library.files.values() if f.kind == "upscaler" and f.name == model), None)
+                    found = next((f for f, shown in self.library.named() if f.kind == "upscaler" and shown["name"] == model), None)
                     if found is None:
                         raise ToolError(f"{model} is not among this server's upscale models.")
                     fn, tag, factor = make_model(found.path, self.device, interrupted), Path(model).stem, 1
