@@ -17,8 +17,11 @@ export default {
 
     async function render() {
       const open = p.project, { clips, missing } = clipSpecs(open);
-      if (!clips.length) return tell("Nothing to render: generate at least one clip first.");
-      if (missing) tell(`${missing} scene(s) have no render yet and are left out.`);
+      if (!clips.length) {
+        const laid = (open.overlay_tracks || []).length || (open.audio_tracks || []).some((t) => t.kind !== "separated");
+        if (!laid) return tell("Nothing to render: generate at least one clip first.");
+        if (!(await c.modal.dialogue({ title: "Render without clips?", message: "There is no generated clip to use. The video will have your overlays and sound on a black picture.", confirmLabel: "Render" }).result)) return;
+      } else if (missing) tell(`${missing} scene(s) have no render yet and are left out.`);
       busy = true; status = "Rendering…"; draw();
       try {
         await p.flush();
