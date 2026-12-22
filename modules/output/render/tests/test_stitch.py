@@ -561,3 +561,34 @@ def test_a_see_through_picture_as_a_clip_shows_black_where_it_is_see_through(com
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", files.still_clip(str(comfy.output / "p.png"), 0.5), "-frames:v", "1", str(out)], check=True)
     seen = Image.open(out).convert("RGB")
     assert max(seen.getpixel((8, 32))) < 12 and seen.getpixel((56, 32))[0] > 230 and seen.getpixel((56, 32))[1] < 25
+
+
+@needs_ffmpeg
+def test_a_render_or_export_that_fails_leaves_nothing_in_the_temp_folder(comfy, monkeypatch):
+    make_clip(comfy.output / "a.mp4", 1.0)
+    project = projects.create("p")
+    project.overlay_tracks = [{"id": "t1", "kind": "text", "text": "Hello", "start_sec": 0, "source_dur": 1}]
+    spec = {"filename": "a.mp4", "in": 0, "dur": 1.0}
+    real, drawn = files.run, []
+
+    def full(cmd, *a, **k):
+        drawn.extend(os.listdir(comfy.temp))
+        with open(cmd[-1], "wb") as f:
+            f.write(b"half")
+        raise files.ClipError("No space left on device")
+    monkeypatch.setattr(files, "run", full)
+    with pytest.raises(stitch.RenderError):
+        stitch.render(project, [spec])
+    assert any(n.startswith(overlays.TEXT_PNG) for n in drawn)
+    with pytest.raises(stitch.RenderError):
+        stitch.concat([spec, spec])
+    assert os.listdir(comfy.temp) == []
+    monkeypatch.setattr(files, "run", real)
+    out = stitch.render(project, [spec])["media"]["filename"]
+    assert os.listdir(comfy.temp) == [out]
+
+
+def test_two_renders_at_once_draw_their_texts_in_files_of_their_own(tmp_path):
+    text = [{"id": "t1", "kind": "text", "text": "Hello"}]
+    a, b = (overlays.prepare(text, None, tempdir=str(tmp_path), image_path=lambda ref: None)[1] for _ in range(2))
+    assert a != b

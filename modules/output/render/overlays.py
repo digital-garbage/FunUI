@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import re
 import unicodedata
+import uuid
 from typing import Callable
 
 _FONTS = {
@@ -236,18 +237,21 @@ def _scaled(ov: dict, scale: float) -> dict:
     return ov
 
 
+TEXT_PNG = "funui_text_"
+
+
 def prepare(overlays: list[dict], lanes: list[dict] | None, *, tempdir: str,
             image_path: Callable[[str | None], str | None], scale: float = 1.0) -> tuple[list[dict], list[str]]:
     """(overlays ready to composite, the image files they read -- one per overlay, in order).
 
     `scale`: how many pixels of the render one project pixel is. A text overlay becomes an image overlay at its rendered size; an image overlay whose file is
     gone is left out (the caller says so by comparing counts)."""
-    ready, paths = [], []
+    ready, paths, run = [], [], uuid.uuid4().hex[:8]                  # a name of its own per render: two at once never read each other's text
     for i, ov in enumerate(in_stacking_order(overlays, lanes)):
         kind = ov.get("kind") or "image"
         ov = _scaled(ov, scale)
         if kind == "text":
-            png = os.path.join(tempdir, f"ov_text_{re.sub(r'[^A-Za-z0-9_-]', '', str(ov.get('id') or ''))[:40]}_{i}.png")
+            png = os.path.join(tempdir, f"{TEXT_PNG}{run}_{re.sub(r'[^A-Za-z0-9_-]', '', str(ov.get('id') or ''))[:40]}_{i}.png")
             opacity, ov["opacity"] = ov.get("opacity"), 1.0          # the whole overlay is made see-through once, when it is laid over the picture
             w, h = text_png(ov, png)
             ov["opacity"] = opacity

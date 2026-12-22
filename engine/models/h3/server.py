@@ -24,6 +24,7 @@ import torch
 from backend import weights
 from backend import gguf_weights
 from backend.quant import install_quantized
+from shared.video import COLOURS
 
 from . import dit, motion_context
 from . import sampling as S
@@ -1330,13 +1331,13 @@ def video_codec_args(codec: str, gpu: bool, quality: str) -> list:
     if codec == "av1":                    # about half an H.264 file at the same look: a result reaches a far computer sooner
         level = AV1_QUALITY["gpu" if gpu else "cpu"].get(quality, AV1_QUALITY["gpu" if gpu else "cpu"]["high"])
         if gpu:
-            return ["-c:v", "av1_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", level, "-b:v", "0", "-pix_fmt", "yuv420p"]
-        return ["-c:v", "libsvtav1", "-preset", "8", "-crf", level, "-pix_fmt", "yuv420p", "-svtav1-params", "tune=0"]
+            return ["-c:v", "av1_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", level, "-b:v", "0", "-pix_fmt", "yuv420p", *COLOURS]
+        return ["-c:v", "libsvtav1", "-preset", "8", "-crf", level, "-pix_fmt", "yuv420p", *COLOURS, "-svtav1-params", "tune=0"]
     number = QUALITY["gpu" if gpu else "cpu"].get(quality, QUALITY["gpu" if gpu else "cpu"]["high"])
     if gpu:
         return ["-c:v", "hevc_nvenc" if codec == "h265" else "h264_nvenc", "-preset", "p6", "-rc", "vbr", "-cq", number, "-b:v", "0",
-                "-pix_fmt", "yuv420p"] + (["-tag:v", "hvc1"] if codec == "h265" else [])
-    return ["-c:v", "libx265" if codec == "h265" else "libx264", "-pix_fmt", "yuv420p", "-crf", number] + (["-tag:v", "hvc1"] if codec == "h265" else [])
+                "-pix_fmt", "yuv420p", *COLOURS] + (["-tag:v", "hvc1"] if codec == "h265" else [])
+    return ["-c:v", "libx265" if codec == "h265" else "libx264", "-pix_fmt", "yuv420p", *COLOURS, "-crf", number] + (["-tag:v", "hvc1"] if codec == "h265" else [])
 
 
 _GPU_ENCODER_REFUSED: set = set()        # the codecs the GPU encoder refused to start for in this process (a container without the encoder)

@@ -120,7 +120,7 @@ def routes(table, base, web):
 
     @table.post(base + "/jobs/{job}/stop")
     async def _stop_job(req):
-        """Stop a render or export job (the page's Stop button); only jobs that check for it can be stopped."""
+        """Stop a job that checks for it (Upscale, Interpolate); a render or an export runs to its end."""
         return web.json_response({"stopped": jobs.stop(req.match_info["job"])})
 
     @table.get(base + "/library")

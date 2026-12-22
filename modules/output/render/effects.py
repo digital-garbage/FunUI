@@ -69,6 +69,10 @@ def crop_inset(fx: dict | None) -> float:
     return 0.0 if v <= 0 else min(0.4, v)
 
 
+# Clips can come with BT.709 colours (a camera, another program) or BT.601 (what FunUI writes): all are brought to one before they are joined.
+SAME_COLOURS = "out_color_matrix=smpte170m:out_range=tv"
+
+
 def geometry(fx: dict | None, cw: int, ch: int) -> list[str]:
     """Filters that place one clip into the `cw`x`ch` canvas: flips, crop, then fit.
 
@@ -86,9 +90,9 @@ def geometry(fx: dict | None, cw: int, ch: int) -> list[str]:
         # Even sizes: yuv420p subsamples chroma 2x2 and later filters reject an odd frame.
         out.append(f"crop=trunc(iw*{keep:.6f}/2)*2:trunc(ih*{keep:.6f}/2)*2")
     if fx.get("fit") == "fill":
-        out += [f"scale={cw}:{ch}:force_original_aspect_ratio=increase", f"crop={cw}:{ch}"]
+        out += [f"scale={cw}:{ch}:force_original_aspect_ratio=increase:{SAME_COLOURS}", f"crop={cw}:{ch}"]
     else:
-        out += [f"scale={cw}:{ch}:force_original_aspect_ratio=decrease", f"pad={cw}:{ch}:-1:-1:color=black"]
+        out += [f"scale={cw}:{ch}:force_original_aspect_ratio=decrease:{SAME_COLOURS}", f"pad={cw}:{ch}:-1:-1:color=black"]
     return out
 
 

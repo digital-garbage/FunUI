@@ -391,14 +391,26 @@ def render(project, clips: list[dict], real_fps: bool = False) -> dict:
         cmd += ["-map", "[aout]", "-c:a", "aac", "-b:a", "192k"]
     name = f"funui_final_{_stamp()}.mp4"
     out = os.path.join(tempdir, name)
-    cmd += ["-c:v", "libx264", "-crf", files.REENCODE_CRF, "-pix_fmt", "yuv420p", "-movflags", "+faststart", out]
+    cmd += ["-c:v", "libx264", "-crf", files.REENCODE_CRF, "-pix_fmt", "yuv420p", *files.COLOURS, "-movflags", "+faststart", out]
+    done = False
     try:
         with files.graph_args(";".join(lines)) as picture:
             files.run(head + picture + cmd)
+        done = True
     except files.ClipError as exc:
         raise RenderError(f"ffmpeg could not make the render: {exc}") from exc
+    finally:                                              # half a video and the drawn texts take room nobody can use
+        _remove([p for p in pictures if os.path.basename(p).startswith(overlays.TEXT_PNG)] + ([] if done else [out]))
     return {"media": {"filename": name, "subfolder": "", "type": "temp", "kind": "videos"},
             "clips": len(clips) or 1, "warnings": warnings}
+
+
+def _remove(paths) -> None:
+    for p in paths:
+        try:
+            os.remove(p)
+        except OSError:
+            pass
 
 
 def concat(clips: list[dict]) -> dict:
@@ -408,13 +420,13 @@ def concat(clips: list[dict]) -> dict:
     if not clips:
         raise RenderError("There is nothing to export.")
     stamp = _stamp()
-    parts, lengths = [], []
+    parts, lengths, whole = [], [], None
     try:
         for i, c in enumerate(clips):
             out = files.temp_file(f"funui_seg_{stamp}_{i}.mp4")
             src = files.clip_path(c)
-            files.trim(src, out, c.get("in"), c.get("dur"), volume=_f(c.get("volume"), 1.0))
             parts.append(out)
+            files.trim(src, out, c.get("in"), c.get("dur"), volume=_f(c.get("volume"), 1.0))
             got, want = files.duration(out), _f(c.get("dur"))
             if got is not None and (got <= 0 or (want > 0 and got < want - max(0.5, 0.1 * want))):
                 raise files.ClipError(
@@ -424,7 +436,7 @@ def concat(clips: list[dict]) -> dict:
             lengths.append(want or got or 0.0)
         sound = [files.has_audio(p) for p in parts]
         name = f"funui_export_{stamp}.mp4"
-        out = files.temp_file(name)
+        out = whole = files.temp_file(name)
         if len(parts) == 1:
             os.replace(parts[0], out)
         else:
@@ -438,17 +450,9 @@ def concat(clips: list[dict]) -> dict:
                 cmd += ["-i", p]
             rest = ["-map", "[vbase]"] + (["-map", "[aout]", "-c:a", "aac", "-b:a", "192k"] if has_audio else [])
             with files.graph_args(graph) as picture:
-                files.run(cmd + picture + rest + ["-c:v", "libx264", "-crf", files.REENCODE_CRF, "-pix_fmt", "yuv420p", "-movflags", "+faststart", out])
-            for p in parts:
-                try:
-                    os.remove(p)
-                except OSError:
-                    pass
+                files.run(cmd + picture + rest + ["-c:v", "libx264", "-crf", files.REENCODE_CRF, "-pix_fmt", "yuv420p", *files.COLOURS, "-movflags", "+faststart", out])
+            _remove(parts)
     except files.ClipError as exc:
-        for p in parts:
-            try:
-                os.remove(p)
-            except OSError:
-                pass
+        _remove(parts + ([whole] if whole else []))
         raise RenderError(str(exc)) from exc
     return {"media": {"filename": name, "subfolder": "", "type": "temp", "kind": "videos"}, "clips": len(clips)}

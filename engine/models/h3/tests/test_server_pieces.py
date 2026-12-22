@@ -277,3 +277,10 @@ def test_the_stage_timing_line_names_each_stage_and_the_seconds_per_step():
     marks = [("encoding the prompt", 10.0), ("sampling 8 steps at 960x544, 121 frames", 12.0), ("decoding picture and sound", 28.0), ("saving 121 frames at 24 fps", 31.0)]
     line = timing_line(marks, 32.5)
     assert line == ("encoding the prompt: 2.0 s; sampling 8 steps: 16.0 s (2.00 s per step); decoding picture and sound: 3.0 s; saving 121 frames: 1.5 s")
+
+
+def test_every_saved_video_says_what_its_colours_mean():
+    from shared.video import COLOURS
+    for codec in server.CODECS:
+        for gpu in (True, False):
+            assert " ".join(COLOURS) in " ".join(server.video_codec_args(codec, gpu, "high")), (codec, gpu)

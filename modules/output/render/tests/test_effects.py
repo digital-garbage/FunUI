@@ -13,7 +13,7 @@ def test_geometry_runs_flips_then_crop_then_fit():
 
 def test_fill_crops_to_the_canvas_instead_of_letterboxing():
     assert effects.geometry({"fit": "fill"}, 320, 180)[-2:] == [
-        "scale=320:180:force_original_aspect_ratio=increase", "crop=320:180"]
+        "scale=320:180:force_original_aspect_ratio=increase:out_color_matrix=smpte170m:out_range=tv", "crop=320:180"]
 
 
 def test_crop_is_clamped_and_even():

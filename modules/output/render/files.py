@@ -26,6 +26,8 @@ import tempfile
 import threading
 from pathlib import Path
 
+from shared.video import COLOURS
+
 from ..._core import media, video_pipe
 
 ISOBMFF = (".mp4", ".m4v", ".mov")          # containers where moov/mdat order applies
@@ -64,7 +66,7 @@ def still_clip(path: str, seconds: float) -> str:
         part = f"{out}.{os.getpid()}.{threading.get_ident()}.part.mp4"       # written aside, under a name of its own: a failed or a second encode is never served
         try:
             run([ffmpeg(), "-y", "-loop", "1", "-framerate", str(STILL_FPS), "-i", path, "-t", f"{seconds:.2f}",
-                 "-vf", "format=gbrap,premultiply=inplace=1,scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-crf", REENCODE_CRF, "-pix_fmt", "yuv420p",
+                 "-vf", "format=gbrap,premultiply=inplace=1,scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-crf", REENCODE_CRF, "-pix_fmt", "yuv420p", *COLOURS,
                  "-movflags", "+faststart", part], timeout=120 + 4 * seconds)
             os.replace(part, out)
         finally:

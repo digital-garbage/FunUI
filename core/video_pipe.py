@@ -13,6 +13,8 @@ import subprocess
 import tempfile
 import uuid
 
+from shared.video import COLOURS
+
 CHUNK = 8                # frames per call, at most
 CHUNK_PIXELS = 2_000_000   # ...and at most this many input pixels per call: a big upscale of 1080p is gigabytes per frame
 
@@ -120,7 +122,7 @@ def stream_file(src, dst, upscale, interrupted=lambda: None, fps_factor=1, part=
                 if has_sound:
                     cmd += ["-i", src, "-map", "0:v:0", "-map", "1:a:0", *(["-c:a", "pcm_s16le"] if part else ["-c:a", "aac", "-b:a", "192k"])]
                 cmd += ["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-crf", "16", *(["-bf", "0"] if part else []),
-                        "-pix_fmt", "yuv420p", *(["-f", "mov"] if part else ["-movflags", "+faststart"]), dst]
+                        "-pix_fmt", "yuv420p", *COLOURS, *(["-f", "mov"] if part else ["-movflags", "+faststart"]), dst]
                 enc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
             try:
                 enc.stdin.write(y.tobytes())
