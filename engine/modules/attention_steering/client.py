@@ -150,7 +150,8 @@ def prepare(run):
     correction = corrections(local)
     counts = len(rows), len(local)
     ideas = idea_votes.collect(rows, local)
-    offered, said = own_ideas.learn(run.taste, run.prompt)
+    others, said = own_ideas.learn(run.taste, run.prompt)
+    offered = others + [list(x) for x in said]
     if offered:
         ideas["own"] = offered
 

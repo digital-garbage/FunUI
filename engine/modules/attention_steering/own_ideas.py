@@ -1,8 +1,8 @@
-"""Phrases from the user's own prompts, as ideas for later prompts.
+"""Phrases from the user's own prompts, as ideas for this prompt and later ones.
 
 A prompt is cut into short pieces: things ("a paper boat"), actions ("opens the window") and camera moves. What a subject looks like, names and
 spoken lines stay out, because they belong to one video only. The words are kept in a text file in the Taste key's folder; an exported key holds
-ratings only. A piece is offered to later prompts, never to the one it came from.
+ratings only.
 """
 import json
 import logging

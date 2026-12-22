@@ -2,7 +2,7 @@
 
 The reader turns every word of a prompt into a state. Those states lie closer to things that belong with the prompt (a boxer: a gym)
 than to things that do not, but nothing of that is drawn, because a prompt's rows stay about its own words. Here a few of these
-neighbours, all of them pieces of the user's other prompts (own_ideas.py), are drawn, with a temperature, and their own states are added after the prompt. The prompt's rows are not touched.
+neighbours, all of them pieces of the user's prompts (own_ideas.py), are drawn, with a temperature, and their own states are added after the prompt. The prompt's rows are not touched.
 
 Ratings move the odds: what was in liked clips, and what is close to it, comes up more often, what was in disliked ones less.
 """
@@ -22,6 +22,7 @@ SLOTS = (("scene", 2), ("action", 1), ("camera", 1))
 ENOUGH = 1.5                     # links this strong are added about every second time; the first thing is always added
 RARELY, MOSTLY = .5, .95         # how often at least and at most
 STRONG = 3.                      # links flatten out here, so the middle ones get a chance beside the few a prompt lights up most
+SAME = 1.                        # the most a link counts for what the prompt says itself, or its own pieces would win every draw
 REACH = 5.                       # how far ratings can move a phrase, on the scale of the links: clear likes beat any link
 DOUBT = 3.                       # ratings needed before they count half, so that one like does not settle anything
 REST = 1.                        # what a phrase loses right after a clip that had it; it comes back over the next ones
@@ -192,7 +193,7 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0):
     rng = random.Random(seed)
     out = []
     slots = [(kind, turn) for kind, count in SLOTS for turn in range(count)]
-    free = {kind: [i in own and not _said(prompt, held.names[i]) for i in held.members[kind]] for kind in phrases.KINDS}
+    free = {kind: [i in own for i in held.members[kind]] for kind in phrases.KINDS}
     slots = [s for s in slots if any(free[s[0]])]
     if not slots:
         return []
@@ -200,6 +201,8 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0):
     for kind in phrases.KINDS:
         m = held.members[kind]
         link = STRONG * torch.tanh(links[kind] / STRONG)
+        said = torch.tensor([i in own and _said(prompt, held.names[i]) for i in m])
+        link = torch.where(said, link.clamp_max(SAME), link)
         out_of_reach = ~torch.tensor(free[kind])
         keys = [held.keys[i] for i in m]
         wish = REACH * wishes(held.unit[kind], keys, votes)
@@ -257,30 +260,40 @@ def add(run):
         seed = int.from_bytes(hashlib.blake2b(f"{seed}/{clips}".encode(), digest_size=8).digest(), "big")
     used = {}
 
+    def mine_for(text):
+        """The phrases this prompt may get. One about children gets only its own, nothing from other prompts."""
+        if not own_ideas.about_children(text):
+            return offered
+        own = set(own_ideas.cut(text))
+        return [x for x in offered if x in own]
+
     def rows_for(text):
         """The rows of the ideas for one prompt, None when there are none. A streamed clip asks again for each new prompt."""
         def work(encoder, tokenizer):
             if not supported(encoder):
                 return None
             held = memory(encoder, tokenizer)
-            mine = held.know(encoder, tokenizer, offered)
+            mine = held.know(encoder, tokenizer, mine_for(text))
             return held, draw(held.links(encoder, tokenizer, text), held, text, votes, seed, mine, resting, rated)
 
-        why = "there are no other prompts of yours to take them from yet" if not offered else "a prompt about children gets nothing from other prompts" if own_ideas.about_children(text) else ""
+        why = "" if mine_for(text) else "nothing in your prompts could be used as an idea"
         if not why:
             with torch.no_grad():
                 got = reader(work)
             if got is None:
                 return None
-            why = "" if got[1] else "nothing from your other prompts was drawn for this one"
+            why = "" if got[1] else "nothing was drawn for this prompt"
         if why:
             run.note(f"Ideas: none added, {why}")
             return None
         held, chosen = got
         used.update({held.keys[i]: held.kinds[i] for i, *_ in chosen})
         run.capture("ideas_v2", idea_votes.record(list(used.items())))
-        said = [f"{held.names[i]} ({_strength(link)} link{', probe' if probe else ''})" for i, link, probe in chosen]
-        run.note(f"Ideas added from your other prompts ({clips} rated clips with ideas so far): " + ", ".join(said))
+        what = {"scene": "thing", "action": "action", "camera": "camera move"}
+        run.note(f"Ideas added, {clips} rated clips with ideas so far: " + ", ".join(
+            f"{what[held.kinds[i]]} ({_strength(link)} link{', probe' if probe else ''})" for i, link, probe in chosen))
+        # The words are the user's own, so they stand on a line of their own: the one above can be shared without them.
+        run.note("Idea words from your prompts: " + "; ".join(held.names[i] for i, *_ in chosen))
         return torch.cat([held.rows[i] for i, *_ in chosen])
 
     rows = rows_for(prompt)

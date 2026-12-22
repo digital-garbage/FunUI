@@ -85,12 +85,12 @@ def test_the_words_stay_out_of_an_exported_key_and_go_when_it_is_cleared(store, 
 def test_a_rating_also_counts_for_what_the_prompt_said(store):
     run = SimpleNamespace(taste=store, prompt="There is a small box.", cond=None, note=lambda _: None)
     plan, capture = client.prepare(run)
-    assert capture["said_v1"].shape == (own_ideas.SAID,) and "ideas" not in plan
+    assert capture["said_v1"].shape == (own_ideas.SAID,) and plan["ideas"] == {"own": [["scene", "a small box"]]}      # from the first run on
     taste.capture("key", "attention_steering", {"focus": [.01, .01], **capture}, prompt_id="one")
     taste.rate("one", "disliked")
     run.prompt = "A dog runs on a beach."
     plan, _ = client.prepare(run)
-    assert plan["ideas"]["own"] == [["scene", "a small box"]]
+    assert plan["ideas"]["own"][0] == ["scene", "a small box"] and ["action", "runs on a beach"] in plan["ideas"]["own"]
     total, weight = plan["ideas"]["votes"][str(phrases.key("a small box"))]
     assert total == -weight < 0
     json.dumps(plan["ideas"])

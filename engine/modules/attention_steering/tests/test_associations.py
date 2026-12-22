@@ -65,7 +65,8 @@ def test_ideas_are_added_after_an_untouched_prompt(reader):
     assert run.values["steered_tags"].tolist() == [1] * out.shape[1]
     kept = run.captures["ideas_v2"]
     assert kept.shape == (idea_votes.ROOM, 2) and idea_votes.ideas_of({"rows": {"ideas_v2": kept}}) == [(k, KIND[NAME[k]]) for k in chosen]
-    assert run.notes[0].startswith("Ideas added") and NAME[chosen[0]] in run.notes[0]
+    assert run.notes[0].startswith("Ideas added") and not any(NAME[k] in run.notes[0] for k in chosen)      # can be shared without the words
+    assert run.notes[1].startswith("Idea words") and all(NAME[k] in run.notes[1] for k in chosen)
     again = run_for(reader, "a boxer sits in the corner")
     assert associations.add(again) == chosen                                   # the same seed gives the same ideas
     assert len({tuple(associations.add(run_for(reader, "a boxer sits in the corner", seed=s))) for s in range(6)}) > 1
@@ -128,11 +129,31 @@ def test_only_the_users_phrases_are_drawn(reader):
     assert all(len(held.members[k]) == held.unit[k].shape[1] == held.usual[1][1][k][1].shape[1] for k in phrases.KINDS)
 
 
-@pytest.mark.parametrize("prompt, own", [("a boxer sits", []), ("a child sits on a swing", OWN), ("a paper boat", [["scene", "a paper boat"]])])
+@pytest.mark.parametrize("prompt, own", [("a boxer sits", []), ("a child sits on a swing", OWN)])
 def test_nothing_to_draw_adds_nothing_and_says_why(reader, prompt, own):
     run = run_for(reader, prompt, learned={"ideas": {"own": own}})
     assert associations.add(run) == [] and "steered_prompt" not in run.values
     assert len(run.notes) == 1 and run.notes[0].startswith("Ideas: none added, ")
+
+
+def test_a_prompt_gets_its_own_pieces_without_crowding_out_others(reader):
+    held = associations.memory(*reader)
+    links = {k: torch.zeros(len(m)) for k, m in held.members.items()}
+    names = [phrases.ALL[i][1] for i in held.members["scene"]]
+    own, other = names.index("a suitcase"), names.index("a train")
+    links["scene"][own], links["scene"][other] = 9., 1.5
+    a, b = held.members["scene"][own], held.members["scene"][other]
+    drawn = [i for s in range(300) for i, *_ in associations.draw(links, held, "A suitcase.", {}, s, {a, b})]
+    assert drawn.count(a) > 50 and drawn.count(b) > 50
+
+
+def test_a_prompt_about_children_gets_only_its_own_pieces(reader):
+    own = OWN + [["action", "builds a sandcastle"]]
+    seen = set()
+    for seed in range(12):
+        seen |= set(associations.add(run_for(reader, "A child builds a sandcastle.", seed=seed, learned={"ideas": {"own": own}})))
+    assert seen == {phrases.key("builds a sandcastle")}
+    associations.memory(*reader)._forget()
 
 
 def test_what_a_clip_just_had_comes_back_later(reader):
