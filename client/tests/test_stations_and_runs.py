@@ -449,6 +449,8 @@ def test_a_screens_extra_enhancer_inputs_do_not_rebuild_the_pipeline_and_picture
             s["inputs"] = {**s["inputs"], "image": "m1", "use_image": True}           # what the screen adds from the first reference
     fresh = stations.slots_for("sd15", caps, {s["id"]: s.get("inputs") or {} for s in slots})
     assert not stations.needs_rebuild(fresh, slots)
+    picked = [dict(s, inputs={**s["inputs"], "prepare": "{}", "full": True}) if s["id"] == "reference_1" else s for s in slots]
+    assert picked != slots and not stations.needs_rebuild(fresh, picked), "a video picked for one run brings how it is prepared"
     other = stations.slots_for("sd15", dict(caps, models=caps["models"]))
     assert stations.needs_rebuild([s for s in other if s["id"] != "size"], slots)
     slots, _ = stations.apply_inputs(slots, {"reference_1": {"media_id": "m7"}, "source_image": {"media_id": "m8"}})

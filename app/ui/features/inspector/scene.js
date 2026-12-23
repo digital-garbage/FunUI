@@ -64,7 +64,7 @@ export function sceneRows(p, app) {
       [own.source_image, own.first_frame, own.last_frame].filter(Boolean).length + (own.references || []).length ? `${[own.source_image, own.first_frame, own.last_frame].filter(Boolean).length + (own.references || []).length} set` : "none", true),
     ...(offersLength(slots) ? [fold("scene-length", "Length", [lengthField(p, sc, "Frames", "frames_mode", "frames", effFrames(sc, open), gridOf(slots)),
       lengthField(p, sc, "FPS", "fps_mode", "fps", effFps(sc, open)),
-      drift(sc, open, modelRate(slots))], `${(effFrames(sc, open) / effFps(sc, open)).toFixed(1)} s`)] : []),
+      drift(sc, open, modelRate(slots))], `${seconds(sc, open).toFixed(1)} s`)] : []),
     group("", c.checkboxRow.default({ label: "Exclude from full generation", hint: "Generate and Render leave this scene out.", checked: Boolean(sc.excluded), onChange: (v) => p.setScene(sc.id, "excluded", v) })),
   ];
 }

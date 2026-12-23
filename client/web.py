@@ -731,7 +731,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
         caps = await off(_editor_caps, backend)
         family = stations.default_family(caps)
         slots = stations.slots_for(family, caps) if family else []
-        return web.json_response(_pipeline_answer(slots, caps, backend, scene_prompt=True))
+        return web.json_response(await off(lambda: _pipeline_answer(slots, caps, backend, scene_prompt=True)))
 
     @table.post(P + "/api/pipeline")
     async def _pipeline_post(req):
@@ -760,7 +760,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
                 slots = fresh                         # another model: its own stations, values carried where they fit
             else:                                     # a project saved earlier: what each input is for comes from the model as it is now
                 slots = [dict(s, roles=f["roles"]) if s.get("id") == f["id"] else s for f, s in zip(fresh, slots)]
-        answer = _pipeline_answer(slots, caps, backend, scene_prompt="prompt" not in (body.get("inputs") or {}))
+        answer = await off(lambda: _pipeline_answer(slots, caps, backend, scene_prompt="prompt" not in (body.get("inputs") or {})))          # it may read or prepare whole videos
         answer["refused"] = refused + answer["refused"]
         answer["queueable"] = answer["queueable"] and not refused
         return web.json_response(answer)

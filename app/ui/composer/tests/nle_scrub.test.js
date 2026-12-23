@@ -17,3 +17,10 @@ test("dragging the ruler and head seeks continuously without triggering clip act
   assert.equal(stage.node.classList.contains("cx-nle-scrubbing"), false);
   stage.destroy();
 });
+test("zoomed in, every mark of the ruler has its own label", () => {
+  const stage = c.timeline.stage({ pxPerSecond: 200, lanes: [{ id: "v", label: "Video", kind: "video", clips: [{ id: "a", start: 0, dur: 5 }] }] });
+  const marks = [...stage.node.querySelectorAll(".cx-nle-tick")].map((t) => t.textContent);
+  assert.deepEqual(marks.slice(0, 4), ["00:00", "00:00.5", "00:01", "00:01.5"]);
+  assert.equal(new Set(marks).size, marks.length);
+  stage.destroy();
+});

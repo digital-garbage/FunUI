@@ -21,7 +21,7 @@ const MOVE_THRESHOLD_PX = 12;    // a press that travels less than this is a cli
 const tickEvery = (px) => NICE.find((s) => s * px >= MIN_TICK_PX) || NICE[NICE.length - 1];
 const clock = (s) => {
   const whole = Math.max(0, Math.floor(s));
-  return `${String(Math.floor(whole / 60)).padStart(2, "0")}:${String(whole % 60).padStart(2, "0")}`;
+  return `${String(Math.floor(whole / 60)).padStart(2, "0")}:${String(whole % 60).padStart(2, "0")}${s % 1 >= 0.5 ? ".5" : ""}`;
 };
 
 define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: initial = [], onSeek, onSelect, onTrim, onReorder, onMove, onNudge, onActivate, onClear } = {}) => {

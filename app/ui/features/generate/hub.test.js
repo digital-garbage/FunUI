@@ -5,7 +5,7 @@ import { createDom } from "../../shell/dom.js";
 
 let hub;
 test.before(async () => { setupDom(); hub = (await import("./index.js")).default; });
-test.after(() => teardownDom());
+test.after(async () => { (await import("../../composer/elements/notice.js"))._resetNotices(); teardownDom(); });
 
 const rig = (phase, extra = {}, api = {}) => {
   const handlers = {};
@@ -162,9 +162,15 @@ test("an edit still on its way when Generate is clicked (the Story box splitting
 test("a run that fails while running says which module and the backend's own reason", async () => {
   const { app } = rig("idle", { generate: async () => true, waitForTerminal: () => Object.assign(Promise.resolve("failed"), { cancel() {} }) });
   app.generate.run.state.error = { module: "two_stage", message: "Saving image outside the output folder is not allowed." };
-  const before = document.body.textContent;
   await app.runner.units(["a"]);
-  assert.match(document.body.textContent.replace(before, ""), /failed in two_stage: Saving image outside the output folder/);
+  const note = () => document.querySelector(".cx-notice-danger");
+  assert.match(note().textContent, /^Scene 1: generation failed in two_stageSaving image outside the output folder/);
+  await new Promise((r) => setTimeout(r, 3400));
+  assert.ok(note(), "it stays when the short notes have gone");
+  app.generate.run.state.error = null;
+  app.generate.waitForTerminal = () => Object.assign(Promise.resolve("cancelled"), { cancel() {} });
+  await app.runner.units(["a"]);
+  assert.equal(note(), null, "the next run takes it away");
 });
 
 test("a streamed run that fails late puts the finished part on the scene, and a part that sits out from now on is named", async () => {

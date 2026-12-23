@@ -68,6 +68,12 @@ function room(side, anchor, viewport) {
   }
 }
 
+/** How tall a float may get without covering what it points at: above or below it the larger room, beside it the whole window. */
+export function roomFor(anchor, viewport, { side = "bottom", gap = 6, padding = 8 } = {}) {
+  const beside = side === "left" || side === "right";
+  return Math.max(0, Math.floor(beside ? viewport.height - 2 * padding : Math.max(room("top", anchor, viewport), room("bottom", anchor, viewport)) - gap - padding));
+}
+
 function fits(side, anchor, float, viewport, gap, padding) {
   const needed = (side === "top" || side === "bottom" ? float.height : float.width) + gap + padding;
   return room(side, anchor, viewport) >= needed;
@@ -98,6 +104,7 @@ function position(side, align, anchor, float, gap) {
  */
 export function anchorTo(floatNode, anchorNode, opts = {}) {
   const a = anchorNode.getBoundingClientRect();
+  floatNode.style.setProperty("--room", `${roomFor(a, { width: window.innerWidth, height: window.innerHeight }, opts)}px`);          // before it is measured
   const f = floatNode.getBoundingClientRect();
   const result = place({
     anchor: { x: a.x, y: a.y, width: a.width, height: a.height },

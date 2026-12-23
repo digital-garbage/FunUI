@@ -12,6 +12,7 @@ with the shared compiler, or into the reasons it cannot be one. Pure Python,
 no torch, nothing read from disk: the backend's capabilities come in as a dict.
 """
 
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from shared import compiler
@@ -587,12 +588,15 @@ def apply_inputs(slots: List[dict], edits: Dict[str, Dict[str, Any]]) -> Tuple[L
     return out, refused
 
 
+PAGE_ADDS = {"prepare", "full"}          # what the page puts on a picked video's station for one run (app/ui/features/generate/inputs.js)
+
+
 def needs_rebuild(fresh: List[dict], slots: List[dict]) -> bool:
     """Whether the slots a screen sent are another model's (different stations, or different inputs on the model's own stations).
     A feature's card may carry extra inputs the screens add (the enhancer's picture); that is no reason to start the pipeline over."""
     if [s.get("node") for s in fresh] != [s.get("node") for s in slots]:
         return True
-    return any(set(a.get("inputs", {})) != set(b.get("inputs", {})) for a, b in zip(fresh, slots) if not str(a.get("id", "")).startswith("module."))
+    return any(set(a.get("inputs", {})) != set(b.get("inputs", {})) - PAGE_ADDS for a, b in zip(fresh, slots) if not str(a.get("id", "")).startswith("module."))
 
 
 def shape_to(width, height, ratio: float, basis: str, step: int = 32):
@@ -666,9 +670,25 @@ MEDIA_FILES: Dict[str, str] = {}          # sha256 -> path of a picture this com
 _SHA_CACHE: Dict[tuple, str] = {}
 
 
-def _media_of(slots: List[dict], gone: Optional[list] = None) -> Dict[str, list]:
+def _prepared(path, name: str, settings, problems: Optional[list]):
+    """A reference video as the project's Video input card says, when the page sent its settings along (`settings`: their JSON)."""
+    import json
+    if not settings or path.suffix.lower() not in (".mp4", ".webm", ".mov", ".mkv", ".avi"):
+        return path
+    from core.video_pipe import ClipError
+    from . import videoprep
+    try:
+        options = json.loads(settings) if isinstance(settings, str) else settings
+        return videoprep.ready(path, options if isinstance(options, dict) else {})
+    except (ClipError, OSError, ValueError, KeyError) as exc:
+        if problems is not None:
+            problems.append(f"The reference video {name} cannot be prepared: {str(exc).rstrip('.')}. Change it in Project > Video input.")
+        return path
+
+
+def _media_of(slots: List[dict], gone: Optional[list] = None, problems: Optional[list] = None) -> Dict[str, list]:
     """{role: [{"sha256", "name"}]} for the pictures the stations hold; the role is the one the backend's model reads. Roles whose file is
-    no longer on this computer are added to `gone`."""
+    no longer on this computer are added to `gone`, videos that cannot be prepared are told in `problems`."""
     import hashlib
     from core import media
     out: Dict[str, list] = {}
@@ -684,6 +704,10 @@ def _media_of(slots: List[dict], gone: Optional[list] = None) -> Dict[str, list]
                 if gone is not None:
                     gone.append(at[len("assets."):])
                 continue
+            name = path.name
+            if (slot.get("inputs") or {}).get("prepare"):
+                path = _prepared(path, str((media.get(str(mid)) or {}).get("name") or name), slot["inputs"]["prepare"], problems)
+                name = Path(name).stem + path.suffix
             key = (str(path), path.stat().st_mtime_ns, path.stat().st_size)
             sha = _SHA_CACHE.get(key)
             if sha is None:
@@ -693,7 +717,7 @@ def _media_of(slots: List[dict], gone: Optional[list] = None) -> Dict[str, list]
                         h.update(chunk)
                 sha = _SHA_CACHE[key] = h.hexdigest()
             MEDIA_FILES[sha] = str(path)
-            out.setdefault(at[len("assets."):], []).append({"sha256": sha, "name": path.name})
+            out.setdefault(at[len("assets."):], []).append({"sha256": sha, "name": name})
     return out
 
 
@@ -790,8 +814,8 @@ def plan(slots: List[dict], caps: dict, scene_prompt: bool = False) -> dict:
         project["prompt"] = "scene"
     project["settings"], missing = module_settings(slots, caps)
     waiting = [f"{n} is still being read by the backend (a big file takes a while the first time). Try again in a moment." for n in project.pop("unread", [])]
-    gone = []
-    project["media"] = _media_of(slots, gone)
+    gone, unfit = [], []
+    project["media"] = _media_of(slots, gone, unfit)
     names = {"source_image": "First frame", "last_image": "Last frame"}
     gone = [f"The {names.get(role, role.replace('_', ' '))} this run uses is no longer on this computer. Pick it again, or remove it." for role in dict.fromkeys(gone)]
     fams = families(caps)
@@ -805,8 +829,9 @@ def plan(slots: List[dict], caps: dict, scene_prompt: bool = False) -> dict:
     p.refusals.extend(missing)
     p.notes.extend(_held_back(project["settings"], caps))
     p.refusals.extend(gone)
+    p.refusals.extend(unfit)
     p.refusals.extend(_missing_on_backend(p.inactive, caps))
-    manifest = p.manifest if p.ok and not (missing or gone) else None
+    manifest = p.manifest if p.ok and not (missing or gone or unfit) else None
     if manifest is not None:
         # The baseline-only sampling keys a model takes; others stay out of the frozen request.
         allowed = {"steps", "sampler", "schedule"} | ({"cfg"} if "cfg" in fams[project["model"]["family"]].traits else set()) \

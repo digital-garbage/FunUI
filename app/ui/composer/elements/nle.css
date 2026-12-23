@@ -7,7 +7,7 @@
 }
 .cx-nle-gutter-ruler { block-size: var(--sp-9); border-block-end: var(--bw) solid var(--line); }
 .cx-nle-gutter-lane {
-  display: flex; align-items: center; justify-content: flex-end; padding-inline-end: var(--sp-3);
+  display: flex; align-items: center; justify-content: flex-end; padding-inline-end: var(--sp-3); white-space: nowrap;
   font-size: var(--fs-6); color: var(--faint); border-block-end: var(--bw) solid var(--line);
 }
 .cx-nle-lane-video { block-size: var(--lane-h-video); }

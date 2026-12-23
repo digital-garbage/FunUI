@@ -639,6 +639,13 @@ def test_video_input_is_cleaned_and_survives_a_round_trip():
     assert Project.from_dict({"video_input_from": "x"}).video_input_from == "auto"
 
 
+def test_video_input_values_never_set_start_where_the_page_starts_them():
+    from core.projects import Project
+    assert (lambda v: (v["fps"], v["multiple_of"], v["every_nth"], v["width"]))(Project.from_dict({"video_input": {"on": True, "skip_first": 7}}).video_input) == (24, 32, 1, 0)
+    assert Project.from_dict({"video_input": {"on": False, "fps": 0, "multiple_of": 1}}).video_input["multiple_of"] == 32, "saved while it started at the limits"
+    assert Project.from_dict({"video_input": {"on": True, "multiple_of": 1}}).video_input["multiple_of"] == 1, "chosen"
+
+
 def test_resolution_basis_old_projects_keep_the_pixel_count_rule_and_new_ones_start_on_short_side():
     assert projects.Project.from_dict({"name": "old"}).resolution_basis == "area"
     assert projects.Project.from_dict({"resolution_basis": "weird"}).resolution_basis == "area"

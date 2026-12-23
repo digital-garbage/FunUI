@@ -88,7 +88,7 @@
        compact <=  900px   side zones shrink to their floor
      Everything below the first breakpoint is built to wrap, never to clip. */
   --win-margin: var(--sp-7);          /* the room a window or popover keeps from the viewport edge */
-  --lane-gutter-w: 56px;              /* timeline: label column */
+  --lane-gutter-w: 64px;              /* timeline: label column */
   --lane-h-video: 96px;  --lane-h-audio: 44px;  --lane-h-overlay: 40px;
 
   /* ── component sizes ─────────────────────────────────────────────────

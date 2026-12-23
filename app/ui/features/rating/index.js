@@ -129,7 +129,7 @@ export default {
       } });
       const issues = faultsOf(t.root.rating);
       const now = issues && Object.keys(issues).length > 1 ? `${Object.keys(issues).length} issues` : nameOf(t.root.rating);
-      const button = c.button.sm({ icon: "star", label: now ? `${now}` : "Rate scene…", tone: now ? "neutral" : "ghost", title: "Rate this scene's render: features that learn from ratings use it on the next generation",
+      const button = c.button.sm({ icon: now ? undefined : "star", label: now ? `★ ${now}` : "Rate scene…", tone: now ? "neutral" : "ghost", title: "Rate this scene's render: features that learn from ratings use it on the next generation",
         onClick: async () => {
           const items = [
             ...CHOICES.map((o) => ({ id: o.value, label: o.label, hint: o.hint })),

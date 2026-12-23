@@ -140,7 +140,7 @@ export function projectRows(p, slots, api, app = {}) {
       c.field.default({ under: true, label: "Postfix text", control: c.textarea.md({ label: "Postfix", value: p.postfix, rows: 2, disabled: open.postfix_enabled === false, onInput: (v) => p.setPostfix(v) }) }),
       c.toggle.default({ label: "Number shots", hint: "Replaces \"sh\" in global prompt with \"[Shot N]\", increasing N automatically with each \"sh\" in the prompt.", checked: (((p.project || {}).editor_settings || {}).shot_numbers === true), onChange: (v) => p.setPref && p.setPref("shot_numbers", v) })], words ? words[0].toUpperCase() + words.slice(1) : "Empty"),
     ...frameCarry(app, slots),
-    ...projectVideoInput(p),
+    ...projectVideoInput(p, sizeOf(open, slots, [0, 0])),
     fold("project-export", "Final render size", [c.field.default({ label: "Size taken from", place: "below", hint: "The size of the exported video: the first clip's, the project's, or any rendered clip's own.", control: c.select.md({ label: "Final render size", options: sizes(open, slots), value: open.export_size_from || "",
       onChange: (v) => p.setField("export_size_from", v) }) })], open.export_size_from === "project" ? "The project's" : open.export_size_from ? "A clip's" : "First clip's"),
     fold("project-split", "Split preview", [c.hint.default({ text: "The prompt each shot is generated with." }), splitPreview(p, api)]),

@@ -29,6 +29,8 @@ export default {
     let said = false;
     const modName = (id) => { const m = app.pipeline.modulesById && app.pipeline.modulesById()[id]; return (m && m.title) || id; };          // the name the Settings page shows, not the internal id
     const tell = (text) => { if (!text) return; said = true; c.toast.warn({ text }); };       // no words, no toast: an empty one read as a message gone missing
+    let failure = null;                                 // why the last run ended early: stays in the corner card until it is closed or the next run starts
+    const fail = (title, text) => { said = true; failure = c.notice.post({ id: "generation-failed", tone: "danger", title, text, onClose: () => { failure = null; } }); };
     let late = null;                                    // the last run that was reported lost: its result still goes on its clips if it comes after all
     let current = 0;                                    // the scene being queued: a refusal said meanwhile names it
     g.on("say", (t) => tell(t && (current ? `Scene ${current}: ${t}` : t))); g.on("warn", tell);
@@ -99,6 +101,7 @@ export default {
       const pid = p.project.id;
       let made = 0;
       said = false;
+      if (failure) failure.remove();
       try {
         app.dom.blur();           // a field still being typed in commits first, however Generate was started
         await Promise.all((app.beforeRun || []).map((f) => f().catch(() => {})));      // an edit still on its way (the Story box) lands first
@@ -164,7 +167,7 @@ export default {
           if (!queued) {
             done.cancel();
             const n = snap.scenes.findIndex((s) => s.id === root.id) + 1;          // which clip: in a run of several, the toast alone does not say
-            if (!said) tell(`Scene ${n} was not started: ${(g.run.state.error && g.run.state.error.message) || "could not queue the run. Is a backend connected, and is a run already going?"}`);
+            if (!said) fail(`Scene ${n} was not started`, (g.run.state.error && g.run.state.error.message) || "The run could not be queued. Is a backend connected, and is a run already going?");
             break;
           }
           if (stopped) g.cancel();                      // Stop landed while this one was being queued
@@ -176,7 +179,7 @@ export default {
           if (end !== g.DONE) {                         // the backend's own words: which module, and why
             const e = g.run.state.error;
             late = { promptId: g.run.state.promptId, keep: (image, id) => record(pid, unit, image, frames, id, root.text || "", expandedText, modelRate(frozen), seed) };
-            tell(brief(e && e.message ? `Generation failed${e.module ? ` in ${modName(e.module)}` : ""}: ${e.message}` : "Generation failed. The log has the backend's message."));
+            fail(`Scene ${snap.scenes.findIndex((s) => s.id === root.id) + 1}: generation failed${e && e.module ? ` in ${modName(e.module)}` : ""}`, brief((e && e.message) || "The log has the backend's message."));
             if (e && e.held) tell(`${modName(e.module)} sits out from now on. Turn it back on in Settings > Models & Pipeline.`);
             if (images.length && await record(pid, unit, images[images.length - 1], frames, g.run.state.promptId, root.text || "", expandedText, modelRate(frozen), seed)) tell("The part of the video finished before the failure is on the scene.");
             break;

@@ -135,4 +135,4 @@ define("notice", "post", ({ id, tone = "info", title, summary, text, body, actio
 /** Say what the card sits above: a function returning a rect (null: the bottom right corner). Returns the function that lets go. */
 export function anchorNotices(fn) { getRect = fn; return () => { if (getRect === fn) getRect = null; }; }
 
-export function _resetNotices() { for (const h of [...entries.values()]) h.remove(false); entries.clear(); if (card) { caf(frame); card.remove(); card = null; } }
+export function _resetNotices() { for (const h of [...entries.values()]) h.remove(false); }

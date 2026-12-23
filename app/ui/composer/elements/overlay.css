@@ -67,7 +67,7 @@
   padding: var(--sp-7) var(--sp-9); border-top: var(--bw) solid var(--line);
   background: var(--elev-2);
 }
-.cx-modal-foot-buttons { display: flex; align-items: center; gap: var(--sp-5); margin-left: auto; }
+.cx-modal-foot-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--sp-5); margin-left: auto; }
 .cx-modal-foot-lead { display: flex; align-items: center; gap: var(--sp-5); }
 .cx-modal-foot-lead[hidden] { display: none; }
 
@@ -100,7 +100,7 @@
   overflow-wrap: anywhere;
   animation: cx-pop var(--dur-1) var(--ease-standard);
 }
-.cx-popover-menu { min-width: var(--menu-min-w); }
+.cx-popover-menu { min-width: var(--menu-min-w); max-height: var(--room, 60vh); }          /* a menu takes the room there is beside its button (popover.js) */
 /* a popover that holds a long read, such as the backend log */
 .cx-popover.cx-popover-narrow { --inset-min-w: 0; inline-size: min(90vw, var(--popover-narrow-w)); }
 .cx-popover.cx-popover-wide { inline-size: min(92vw, var(--popover-wide-w)); max-inline-size: min(92vw, var(--popover-wide-w)); max-height: 80vh; }

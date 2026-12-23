@@ -60,12 +60,13 @@ test("the project's Video input card switches on and shows its controls, and the
   assert.ok(!host.textContent.includes("Video input"), "nothing about it on the Scene tab");
   [...host.querySelectorAll("[role=radio]")].find((b) => b.textContent === "Project").click();
   assert.ok(host.textContent.includes("Video input"));
-  assert.ok(!host.textContent.includes("Every Nth frame"));
+  const nth = () => host.querySelector("[aria-label='Every Nth frame']");
+  assert.ok(nth().disabled, "shown, but greyed while the card is off");
   const sw = [...host.querySelectorAll("input[role=switch]")].find((i) => i.closest(".cx-toggle-row").textContent.includes("Prepare video inputs"));
   sw.checked = true; sw.dispatchEvent(new window.Event("change", { bubbles: true }));
   assert.equal(calls[0][0], "video_input");
   assert.equal(calls[0][1].on, true);
-  assert.ok(host.textContent.includes("Every Nth frame") && host.textContent.includes("Skip first") && host.textContent.includes("Cut last"));
+  assert.ok(!nth().disabled && nth().value === "1" && host.textContent.includes("Skip first") && host.textContent.includes("Cut last"));
   host.remove();
 });
 
@@ -153,7 +154,7 @@ test("a pipeline that saves a picture and takes no length offers no Frames or FP
   const host = document.createElement("div");
   document.body.append(host);
   hub.setup({ host, app: { dom: createDom(), project: p, on: (fn) => { fire = fn; return () => {}; }, api: {}, say: () => {}, pipeline: { slots: () => slots } } });
-  const words = () => host.textContent;
+  const words = () => [...host.querySelectorAll("details")].filter((d) => !d.textContent.includes("Prepare video inputs")).map((d) => d.textContent).join(" ");
   assert.ok(!words().includes("Frames") && !words().includes("FPS"), "no Length on the Scene tab");
   [...host.querySelectorAll("[role=radio]")].find((b) => b.textContent === "Project").click();
   assert.ok(!words().includes("Frames") && !words().includes("FPS") && !words().includes("per shot"), "no Frames, FPS or seconds per shot on the Project tab");

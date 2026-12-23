@@ -151,17 +151,20 @@ def _clean_source(raw) -> dict:
 RESOLUTION_BASES = ("short", "long", "area")
 PICTURE_FITS = ("crop", "pad", "stretch")
 VIDEO_INPUT_FITS = ("crop", "pad", "stretch")
-VIDEO_INPUT_LIMITS = {"fps": (0, 1000), "skip_first": (0, 10 ** 6), "cut_last": (0, 10 ** 6), "every_nth": (1, 1000),
+VIDEO_INPUT_LIMITS = {"fps": (1, 1000), "skip_first": (0, 10 ** 6), "cut_last": (0, 10 ** 6), "every_nth": (1, 1000),
                       "frame_cap": (0, 10 ** 6), "width": (0, 16384), "height": (0, 16384), "multiple_of": (1, 256),
                       "crop_left": (0, 90), "crop_right": (0, 90), "crop_top": (0, 90), "crop_bottom": (0, 90)}
+VIDEO_INPUT_START = {"fps": 24, "multiple_of": 32}          # where a value starts that is not at its lower limit (the page's own start values)
 
 
 def _clean_video_input(raw) -> dict:
     d = raw if isinstance(raw, dict) else {}
     out = {"on": _bool(d.get("on")), "fit": d.get("fit") if d.get("fit") in VIDEO_INPUT_FITS else "crop",
            "fps_from": d.get("fps_from") if d.get("fps_from") in ("project", "source", "custom") else "project"}
+    untouched = not out["on"] and all(d.get(key, lo) in (lo, 0) for key, (lo, _hi) in VIDEO_INPUT_LIMITS.items())          # saved while it started at the limits
     for key, (lo, hi) in VIDEO_INPUT_LIMITS.items():
-        out[key] = _int(d.get(key), lo, lo, hi)
+        start = VIDEO_INPUT_START.get(key, lo)
+        out[key] = start if untouched else _int(d.get(key), start, lo, hi)
     return out
 
 

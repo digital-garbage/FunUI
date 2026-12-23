@@ -28,6 +28,7 @@ app/playwright-report/
 # source code for loading media into the graph.
 /projects/
 /media/
+/prepared/
 /training/
 /shortcuts.json
 /markers.json
