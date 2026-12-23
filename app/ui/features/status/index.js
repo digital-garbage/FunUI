@@ -2,6 +2,7 @@
 // finding a backend, red: no backend) and, opened, a small card with the project's saving, the backend, and its live load
 // (CPU, RAM, GPU, VRAM). It replaces the strip that used to sit under the menubar.
 import { composer as c } from "../../composer/composer.js";
+import { createReconnect } from "./reconnect.js";
 
 const LABEL = { running: "Here on this computer", started: "Here on this computer", remote: "Remote backend" };
 const gb = (n) => (n >= 100 ? Math.round(n) : Math.round(n * 10) / 10);
@@ -38,15 +39,25 @@ export default {
       const connected = state.phase === "connected";
       const backend = connected ? row("Backend", LABEL[state.how] || "Connected")
         : state.phase === "searching" ? row("Backend", "Finding…")
+        : state.phase === "reconnecting" ? row("Backend", "Reconnecting…")
         : row("Backend", "None connected");
       body.set([c.inset.group({ label: "Status", rows: [row("Project", app.project.unsaved ? "Not saved yet" : "Saved"), backend],
-        footnote: connected || state.phase === "searching" ? undefined : "Projects and media still work; generating waits for a backend (Settings ▸ Backend)." }),
+        footnote: connected || state.phase !== "none" ? undefined : "Projects and media still work; generating waits for a backend (Settings ▸ Backend)." }),
         ...(connected && loadRows(load).length ? [c.inset.group({ label: "Backend load", rows: loadRows(load).map(([k, v]) => row(k, v)) })] : [])]);
     };
+    const reconnect = createReconnect({ api: app.api, dom: app.dom, onAnswer: (answer) => take(answer) });
+    let soon = null, gone = false;
     const ping = async () => {
-      try { state = await app.api.backend(); } catch { state = { phase: "none" }; }
+      let read; try { read = await app.api.backend(); } catch { read = { phase: "none", lost: state.lost }; }
+      if (!gone) take(read);
+    };
+    const take = (read) => {
+      state = read;
+      reconnect.update(state);
+      clearTimeout(soon);
+      if (state.lost && !state.lost.gave_up) soon = setTimeout(ping, 1000);          // the window counts the tries
       const now = state.phase === "connected" ? state.where : null;
-      if (was && !now) c.toast.warn({ text: "The backend is gone. Projects and media still work; generating waits for a backend (Settings ▸ Backend)." });
+      if (was && !now && !state.lost) c.toast.warn({ text: "The backend is gone. Projects and media still work; generating waits for a backend (Settings ▸ Backend)." });
       const moved = now !== was;
       was = now;
       if (moved && app.api.forgetKept) app.api.forgetKept();
@@ -67,6 +78,6 @@ export default {
     let saved = Boolean(app.project.unsaved);
     const timers = [setInterval(() => { const now = Boolean(app.project.unsaved); if (now !== saved) { saved = now; draw(); } }, 600), setInterval(ping, 5000), setInterval(readLoad, 2000)];
     const off = app.on(() => { saved = Boolean(app.project.unsaved); draw(); });
-    return () => { timers.forEach(clearInterval); off(); if (pop) pop.close(); button.node.remove(); };
+    return () => { gone = true; clearTimeout(soon); reconnect.close(); timers.forEach(clearInterval); off(); if (pop) pop.close(); button.node.remove(); };
   },
 };

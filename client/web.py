@@ -66,14 +66,110 @@ class Backend:
         self.misses = 0                     # checks in a row the backend did not answer
         self.stopped = False                # stopped from the app: not looked for again until asked
         self.attempt = None                 # the connection being opened now: {"cancelled": bool}
+        self.lost = None                    # a remote backend that went silent and is being reached again (see `lose`)
         self.kept = []                      # backends this app started that were still working when another was connected: left to finish
         self.sync = None                    # the Media bin's line to the connected backend (client.sync.MediaSync)
         self.delivered = Delivered(self.state / "delivered.json")
 
-    def search(self) -> None:
-        self.stopped = False
+    def search(self, remote_too: bool = True) -> None:
+        with self.lock:
+            self._drop_lost()
+            self.stopped = False
         with self.looking:
-            self._search()
+            self._search(remote_too)
+
+    def lose(self, session) -> bool:
+        """The connected backend went silent. A remote one is reached again, and nothing else takes its place meanwhile; -> False for one on this
+        computer, which is looked for instead."""
+        remote = None if session.mode == "local" else getattr(session, "remote", None) or self.memory.get().get("last_remote")
+        here = self._one_here() if remote else False
+        with self.lock:
+            if self.session is not session:
+                return True                                  # another connection was made meanwhile
+            if not remote:
+                self._set(None, "", ["The backend stopped answering. Looking again."])
+                return False
+            self._set(None, "", [f"{find.describe(remote)} stopped answering."])
+            self._reach_again(remote, here)
+        return True
+
+    def _one_here(self) -> bool:
+        """Whether this computer has a backend to switch to: running, or installed."""
+        if find.installed_backend(self.install_file) is not None or any(getattr(s, "child", None) is not None and s.child.poll() is None for s in self.kept):
+            return True
+        for port in {find.DEFAULT_PORT, *self.memory.get().get("ports", [])}:
+            found = find._running(port, 0.3)
+            if found is not None:
+                found.close()
+                return True
+        return False
+
+    def _reach_again(self, remote: dict, here: bool) -> None:
+        """Under the lock: start the tries."""
+        self._drop_lost()
+        self.lost = {"remote": remote, "tries": 0, "gave_up": False, "why": "", "here": here, "let_go": threading.Event()}
+        self.phase, self.stopped = "reconnecting", False
+        threading.Thread(target=self._tries, args=(self.lost,), daemon=True, name="funui-reconnect").start()
+
+    def _drop_lost(self) -> None:
+        if self.lost is not None:
+            self.lost["let_go"].set()
+            self.lost = None
+
+    def _tries(self, lost: dict) -> None:
+        name = find.describe(lost["remote"])
+        for n in range(1, RECONNECT_TRIES + 1):
+            with self.lock:
+                if self.lost is not lost:
+                    return
+                lost["tries"] = n
+            try:
+                session = find.reach(lost["remote"], self.state / "known_hosts")
+                session.remote = lost["remote"]
+            except find.NewHost as exc:                      # another machine answers at that address: only the person can accept it, so more tries change nothing
+                lost["why"] = str(exc)
+                break
+            except Exception as exc:  # noqa: BLE001 -- whatever went wrong, it is the reason that is shown
+                lost["why"] = str(exc)
+            else:
+                with self.lock:
+                    wanted = self.lost is lost
+                    if wanted:
+                        self._set(session, "remote", [f"Reconnected to {name}."])
+                if not wanted:
+                    session.close()                          # let go while it was opening
+                else:
+                    self._note_lag(session)
+                return
+            if n < RECONNECT_TRIES and lost["let_go"].wait(RECONNECT_WAIT):
+                return
+        with self.lock:
+            if self.lost is lost:
+                lost["gave_up"] = True
+                self.phase, self.stopped = "none", True
+                self.tried = [f"{name} could not be reached again: {lost['why']}"]
+
+    def let_go(self) -> None:
+        """Cancel: the tries end and nothing starts on its own. The backend stays remembered, for Reconnect and for the next start."""
+        with self.lock:
+            if self.lost is None:
+                return
+            name = find.describe(self.lost["remote"])
+            self._drop_lost()
+            self.phase, self.stopped = "none", True
+            self.tried = [f"Reconnecting to {name} was ended."]
+
+    def try_again(self) -> None:
+        with self.lock:
+            if self.lost is not None and self.lost["gave_up"]:
+                self._reach_again(self.lost["remote"], self.lost["here"])
+
+    def switch_here(self) -> None:
+        """Give the silent remote backend up for the one on this computer. The remote one stays remembered."""
+        with self.lock:
+            self._drop_lost()
+            self.phase = "searching"
+        self.search(remote_too=False)
 
     def _give_up_on_silent(self) -> None:
         """A backend this app started that stays silent for SILENT_LOOKS looks in a row hangs: it is closed, so a new one can take its place."""
@@ -85,7 +181,7 @@ class Backend:
             if held.silent >= SILENT_LOOKS:
                 held.close()
 
-    def _search(self) -> None:
+    def _search(self, remote_too: bool = True) -> None:
         self._give_up_on_silent()
         with self.lock:
             if self.stopped:
@@ -96,7 +192,7 @@ class Backend:
                     self._set(held, "started", ["The backend on this computer is running."])
                     return
         started_with = self.session
-        got = self.finder(self.state, self.install_file, ssh_known_hosts=self.state / "known_hosts")
+        got = self.finder(self.state, self.install_file, ssh_known_hosts=self.state / "known_hosts", remote_too=remote_too)
         with self.lock:
             if self.stopped or self.session is not started_with:             # a connection was made while this looked: that one stays
                 if got.session is not None:
@@ -128,6 +224,8 @@ class Backend:
         self.how = how
         self.tried = [t for t in tried if session is None or not t.startswith("No backend is ")]      # connected: the misses on the way here are not news
         self.phase = "connected" if session is not None else "none"
+        if session is not None:
+            self._drop_lost()
         self.where = session.conn.base if session is not None and session.conn is not None else ""
         if session is not None and session.mode == "local" and self.where.startswith("http://127.0.0.1:"):
             try:
@@ -239,6 +337,7 @@ class Backend:
 
     def connect(self, remote: dict, trust=None, attempt=None) -> None:
         session = find.reach(remote, self.state / "known_hosts", trust)
+        session.remote = remote
         with self.lock:                                      # Cancel and success settle under one lock: exactly one of them wins
             if attempt is not None and attempt.get("cancelled"):
                 session.close()                              # the person pressed Cancel while it was still opening: nothing stays open
@@ -268,12 +367,14 @@ class Backend:
     def disconnect(self) -> None:
         with self.lock:
             here = self.session is not None and self.session.mode == "local"
-            self.stopped = self.stopped or here          # a backend on this computer would be found again within seconds
+            self.stopped = self.stopped or here or self.lost is not None          # a backend on this computer would be found again within seconds
+            self._drop_lost()
             self._set(None, "", ["Disconnected. Look again to go back to the backend on this computer." if here else "Disconnected."])
         self.memory.forget_remote()
 
     def close(self) -> None:
         with self.lock:
+            self._drop_lost()
             if self.session is not None:
                 self.session.close()
             self.session = None
@@ -287,13 +388,17 @@ class Backend:
         with self.lock:
             self.memory.forget_last()
             self.stopped = True
+            if self.lost is not None:
+                self._drop_lost()
+                self.phase = "none"
             self.tried = [t for t in self.tried if "last remote backend" not in t]
 
     def public(self) -> dict:
         data = self.memory.get()
         remote, last = data.get("remote"), data.get("last_remote")
         with self.lock:
-            return {"phase": self.phase, "how": self.how, "where": self.where, "tried": self.tried,
+            lost = self.lost and {"name": find.describe(self.lost["remote"]), "of": RECONNECT_TRIES, **{k: self.lost[k] for k in ("tries", "gave_up", "why", "here")}}
+            return {"lost": lost, "stopped": self.stopped, "phase": self.phase, "how": self.how, "where": self.where, "tried": self.tried,
                     "mode": self.session.mode if self.session else "", "remembered": find.describe(remote) if remote else "",
                     "last": find.describe(last) if last else ""}
 
@@ -325,6 +430,8 @@ def _remote_from(body: dict) -> dict:
 
 SILENT_LOOKS = 3                            # searches in a row a backend this app started may stay silent before it is closed
 MISSES = 3                                  # missed checks in a row before the link is given up
+RECONNECT_TRIES = 10                        # a remote backend that went silent is reached this often before it is given up
+RECONNECT_WAIT = 5                          # seconds between two of those tries
 BUSY_MISSES = 40                            # while a run is on (or its result is on the way back) the backend is busy, not gone: far more patience
 BUSY_WAIT = 30                              # seconds a check may take then
 NO_BACKEND = "No backend is connected. FunUI looked on this computer and for the last remote one; connect one in Settings."
@@ -926,17 +1033,14 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
             try:
                 await asyncio.wait_for(probe(session.conn.health), BUSY_WAIT if busy else 10)
                 backend.misses = 0
-            except Exception:  # noqa: BLE001  any failure means the same thing here: it did not answer
-                backend.misses += 1                      # a busy backend or a slow line misses a check now and then
-                if backend.session is session and backend.misses >= (BUSY_MISSES if busy else MISSES):
+            except Exception as exc:  # noqa: BLE001  any failure means the same thing here: it did not answer
+                restarting = session.mode != "local" and find.STARTING in str(exc)          # its control process says it is on its way up: not silent
+                backend.misses += 0 if restarting else 1                      # a busy backend or a slow line misses a check now and then
+                cut = session.mode != "local" and getattr(exc, "status", None) == 0 and not getattr(exc, "lost", False)       # nothing takes the call: a busy backend still does
+                if backend.session is session and backend.misses >= (BUSY_MISSES if busy and not cut else MISSES):
                     backend.misses = 0
-
-                    def gone():
-                        with backend.lock:
-                            if backend.session is session:
-                                backend._set(None, "", ["The backend stopped answering. Looking again."])
-                    await off(gone)
-                    asyncio.get_running_loop().run_in_executor(searches, backend.search)
+                    if not await off(backend.lose, session):
+                        asyncio.get_running_loop().run_in_executor(searches, backend.search)
         asyncio.get_running_loop().run_in_executor(None, media.forget_unused_sounds)
         return web.json_response(await off(backend.public))
 
@@ -968,6 +1072,22 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
                 {"kind": k.kind, "fingerprint": k.fingerprint} for k in exc.keys]}, status=409)
         except (ValueError, TypeError, RuntimeError, OSError) as exc:
             return web.json_response({"error": str(exc)}, status=400)
+        return web.json_response(await off(backend.public))
+
+    @table.post(P + "/api/backend/lost")
+    async def _lost(req):
+        """What to do about a remote backend that went silent: {"do": "cancel" | "again" | "here"}."""
+        try:
+            body = await req.json()
+        except ValueError:
+            body = None
+        do = body.get("do") if isinstance(body, dict) else None
+        if do == "here":
+            await asyncio.get_running_loop().run_in_executor(searches, backend.switch_here)
+        elif do in ("cancel", "again"):
+            await off(backend.let_go if do == "cancel" else backend.try_again)
+        else:
+            return web.json_response({"error": "Say what to do: cancel, again or here."}, status=400)
         return web.json_response(await off(backend.public))
 
     @table.post(P + "/api/backend/connect/cancel")
@@ -1071,7 +1191,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
         # While none is connected, keep looking on this computer, so a backend started later is picked up on its own.
         while True:
             await asyncio.sleep(5)
-            if backend.session is None and backend.phase != "searching" and not backend.stopped:
+            if backend.session is None and backend.phase not in ("searching", "reconnecting") and not backend.stopped:
                 await off(backend.look_here)
 
     async def _start(_app):

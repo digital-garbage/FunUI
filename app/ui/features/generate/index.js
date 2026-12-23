@@ -77,6 +77,7 @@ export default {
       if (app.api.backend) {
         try {
           const backend = await app.api.backend();
+          if (backend && backend.phase === "reconnecting") { tell("The connection to the backend is being restored. Generate again when it is back."); return false; }
           if (backend && backend.phase === "none") {
             c.notice.post({ id: "connect-backend", tone: "warn", title: "Connect a backend", text: "A backend is needed to generate video. Connect one in Settings.", action: c.button.sm({ label: "Open backend settings", onClick: () => app.openSettings?.("remote") }) }).open(true);
             return false;

@@ -81,6 +81,7 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
     await wait(3500);
     for (;;) {
       try { const h = await api.health(); if (h.ok && h.backend !== "") return hardReload(); } catch { /* still down */ }       // the app answers while only the backend is down: wait for the backend too
+      try { const b = await api.backend(); if (b.phase === "none" && b.stopped) return hardReload(); } catch { /* still down */ }       // reaching it again was cancelled: nothing more to wait for
       if (Date.now() - start > 90000) card.setText("Still waiting on the backend… it may need a manual restart.");
       await wait(2000);
     }

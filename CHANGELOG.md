@@ -13,6 +13,7 @@ What is new in each version, in plain words. Newest first.
 - Every module has one on/off switch. Its settings stay readable, greyed out, while it is off, and they are ordered from the main choice to the details.
 - The triangle on **Render** offers to save only the sound of the timeline, as one audio file.
 - A render is kept in the media bin by the app itself, so nothing is lost when the page is closed or loaded again meanwhile, and the page picks the running render up again.
+- A remote backend that stops answering is reached again, up to ten times, in a window that shows the tries. You can cancel, which starts nothing and keeps the connection remembered, or switch to the backend on this computer when there is one. FunUI no longer switches by itself.
 - The Log also shows what the app itself reported (**App**), such as a project file that could not be read; it opens there by itself while no backend is connected.
 - The installer gets torch and torchvision from the same place, so the torch chosen for your card is no longer replaced during a first install.
 - The page no longer reloads when a backend is connected for the first time, or when another one is connected.

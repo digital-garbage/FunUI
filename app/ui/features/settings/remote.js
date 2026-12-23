@@ -40,6 +40,7 @@ export const remote = (app) => function mount() {
     const head = s.phase === "connected"
       ? c.hint.default({ text: `Connected to ${WHERE[s.how] || "a backend"}${s.where ? ` (${s.where})` : ""}.` })
       : s.phase === "searching" ? c.hint.busy({ text: "Looking for a backend…" })
+      : s.phase === "reconnecting" ? c.hint.busy({ text: "Reconnecting to the last backend…" })
       : c.hint.default({ text: "No backend is connected. Generating needs one; everything else works without it." });
     const tried = (s.tried || []).map((t) => c.hint.default({ text: `· ${t}` }));
     if (s.phase === "connected") {            // a backend is connected: nothing to fill in, only the way to let it go

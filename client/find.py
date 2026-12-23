@@ -129,7 +129,8 @@ def _running(port: int, quick: float, wait: float = 0.0) -> Optional["launch.Ses
 def find(state: Path, install_file: Path, *, quick: float = 0.6, start_wait: float = 120.0,
          ssh_known_hosts: Optional[Path] = None, python: str = sys.executable,
          reach_remote: Optional[Callable[[dict], "launch.Session"]] = None,
-         default_port: int = DEFAULT_PORT) -> Found:
+         default_port: int = DEFAULT_PORT, remote_too: bool = True) -> Found:
+    """`remote_too` off: only this computer is looked at."""
     memory = Memory(state)
     seen = memory.get()
     found = Found()
@@ -156,13 +157,14 @@ def find(state: Path, install_file: Path, *, quick: float = 0.6, start_wait: flo
     else:
         found.tried.append("No backend is installed on this computer.")
 
-    remote = seen.get("remote")
+    remote = seen.get("remote") if remote_too else None
     if remote:
         try:
             session = (reach_remote or (lambda r: reach(r, ssh_known_hosts)))(remote)
         except Exception as exc:  # noqa: BLE001
             found.tried.append(f"The last remote backend ({describe(remote)}) did not answer: {exc}")
         else:
+            session.remote = remote
             found.session, found.how = session, "remote"
             found.tried = [f"Reconnected to {describe(remote)}."]      # the local misses were only how it got here, not news
             return found

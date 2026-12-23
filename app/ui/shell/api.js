@@ -246,6 +246,8 @@ export const api = {
   backendDisconnect: () => { forgetKept(); return call("DELETE", "/api/backend").finally(forgetKept); },
   backendSearch: () => call("POST", "/api/backend/search"),
   backendReconnect: () => { forgetKept(); return call("POST", "/api/backend", { reconnect: true }).finally(forgetKept); },
+  /** `what`: cancel, again or here (switch to the backend on this computer). */
+  backendLost: (what) => { forgetKept(); return call("POST", "/api/backend/lost", { do: what }).finally(forgetKept); },
   backendForget: () => { forgetKept(); return call("POST", "/api/backend/forget"); },
   backendStop: (dropQueue = false) => call("POST", "/api/backend/stop", { drop_queue: dropQueue }),
   quit: () => call("POST", "/api/quit"),
