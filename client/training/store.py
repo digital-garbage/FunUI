@@ -1,20 +1,23 @@
 """Training sets: a named list of pictures and clips with a caption each, kept as one JSON file.
 
-An item points at a file, it never copies it: `{"kind": "bin", "id"}` is a file in the media bin,
-`{"kind": "output", "type", "subfolder", "filename"}` is a result the backend wrote. A set is data the
+An item points at a file: `{"kind": "bin", "id"}` is a file in the media bin,
+`{"kind": "output", "type", "subfolder", "filename"}` is a result the backend wrote. Results live in a folder that is emptied
+when the app starts, so a set keeps its own copy of each result in it (`keep`), under the result's name. A set is data the
 person edits on screen; the screen is the truth, so `save` takes the whole document.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import threading
 import time
 import uuid
 from pathlib import Path
 
-from core import config
+from core import config, log
 from .captions import MAX_CAPTION
 
 IMAGE_EXT = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"})
@@ -169,6 +172,59 @@ def add(name: str, entries) -> tuple[dict, int]:
         doc["items"] = list(doc["items"]) + [e for e in (entries or []) if isinstance(e, dict)]
         merged = save(name, doc)
     return merged, len(merged["items"]) - before
+
+
+def _kept_dir() -> Path:
+    return config.TRAINING_DIR / "results"
+
+
+def kept(src: dict) -> Path | None:
+    """The copy a set keeps of a result, or None."""
+    if src.get("kind") != "output" or src.get("subfolder") or not src.get("filename"):
+        return None
+    path = _kept_dir() / Path(src["filename"]).name
+    return path if path.is_file() else None
+
+
+def keep(items, find) -> None:
+    """Give every result among `items` a copy that outlives the results folder: a second name for the same file where the disk allows it."""
+    for item in items:
+        src = item["src"]
+        if src["kind"] != "output" or src["subfolder"] or kept(src) is not None:
+            continue
+        path = find(src)
+        if path is None:
+            continue
+        folder = _kept_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        target, part = folder / src["filename"], folder / f"{src['filename']}.{uuid.uuid4().hex[:8]}.part"
+        try:
+            try:
+                os.link(path, target)
+            except FileExistsError:
+                continue
+            except OSError:
+                shutil.copyfile(path, part)
+                part.replace(target)
+        except OSError as exc:
+            part.unlink(missing_ok=True)
+            log.warning("FunUI Training", f"{src['filename']} could not be kept for the training set, so it is gone after the next start: {exc}")
+
+
+def forget_unused() -> None:
+    """Copies no set holds any more are deleted. Only at the start of the app: an item taken out of a set can come back by Undo until then."""
+    folder = _kept_dir()
+    if not folder.is_dir():
+        return
+    with _LOCK:
+        found = names()
+        sets = [get(name) for name in found]
+        if any(doc is None for doc in sets):                 # a set that cannot be read now may still hold them
+            return
+        used = {i["src"]["filename"] for doc in sets for i in doc["items"] if i["src"]["kind"] == "output"}
+        for path in folder.iterdir():
+            if path.is_file() and path.name not in used:
+                path.unlink(missing_ok=True)
 
 
 def resolve(src: dict, roots: dict, bin_path) -> Path | None:

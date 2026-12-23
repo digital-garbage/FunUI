@@ -93,6 +93,11 @@ What is new in each version, in plain words. Newest first.
 - A streamed video ends on its **Last frame**: the picture reaches the last chunk, also with overlap, the history cache and Mix Forcing. Auto contrast and Auto brightness also work when Cut opening takes the whole first chunk, and a pi-H3 DWD adapter draws the pictures of each chunk itself.
 - A LoRA set to the first or second stage works in the whole run when Two stages finds nothing to split, and its text encoder weights always count.
 - Classic Sharpness also acts in runs of two or three steps.
+- A LoKr file with both halves stored small acts at its full strength; it was applied too weakly.
+- **Only my own text** of the prompt enhancer works together with Movement infusion, also with a prefix and a postfix.
+- **Stop** ends a run at once while the prompt enhancer downloads its model for the first time. The download goes on, so the next run finds it.
+- Composer ▸ Enhance names the model that writes, also when another one is typed in the field.
+- Results added to a training set stay in it after FunUI starts again.
 - Tags are taken off, and files are deleted, for all the files picked together in the media bin's right-click menu, as tags are added.
 - Reference sheet keeps the pictures and labels of a slot when the grid is made smaller and larger again.
 - Quick A/B says when the prompt or the length was changed after the earlier clip was made, so the enhancements are not blamed for it.

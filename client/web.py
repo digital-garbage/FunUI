@@ -738,12 +738,11 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
 
     @table.get("/view")
     async def _view(req):
-        from core.video_pipe import comfy_path
         q = req.query
         kept = runs.file(q.get("filename", "")) if not q.get("subfolder") else None       # a result copied here from the backend
         if kept is not None:
             return web.FileResponse(kept, headers={"Cache-Control": "private, max-age=31536000, immutable"})
-        path = comfy_path(q.get("filename", ""), q.get("subfolder", ""), q.get("type", "output"))
+        path = training.find({"kind": "output", "filename": q.get("filename", ""), "subfolder": q.get("subfolder", ""), "type": q.get("type", "output")})
         if not path or not Path(path).is_file():
             return web.json_response({"error": "No such file on this computer."}, status=404)
         return web.FileResponse(path)

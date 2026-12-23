@@ -148,11 +148,12 @@ export function enhance(app, own) {
     const count = (name) => String(val(name, "")).split(/\r?\n/).filter((x) => x.trim()).length, some = (n, one) => (n ? `${n} ${one}${n > 1 ? "s" : ""}` : "");
     const thinks = [val("thinking", false) && "rewrites", chat && val("thinking_comments", true) && "comments", chat && val("thinking_chat", true) && "chat", val("thinking_helper", true) && "Helper"].filter(Boolean);
     const own = PROMPTS.filter(([n]) => String(val(n, "")).trim()).length;
-    const modelName = String(val("engine_model", "") || val("encoder_file", "")).replace(/^comfy:/, "").split(/::|@/)[0].split("/").pop();
+    const nameOf = (source) => String(source || "").replace(/^comfy:/, "").split(/::|@/)[0].split("/").pop();
+    const modelName = nameOf(val("engine_model", "") || val("encoder_file", "")), serving = engine.phase === "ready" ? nameOf(engine.source) : "";      // a request uses the loaded model, whatever is typed
     const modelState = engine.download ? "downloading" : engine.loading || engine.phase === "loading" ? "loading" : engine.phase === "ready" ? "ready" : engine.phase === "error" ? "could not load" : "not loaded";
     page.set([
       c.inset.group({ rows: [toggle("Enhance prompt", "A language model rewrites the finished prompt before the video is made. Off or failed, your prompt is used as typed. What stays usable below while this is off also serves the Chat tab and the Helper.", "enabled", false, false)] }),
-      group("model", "Engine model", engineSet ? `${modelName} · ${modelState}` : "None chosen", [
+      group("model", "Engine model", engineSet ? (serving && serving !== modelName ? `${serving} · ready, ${modelName} · not loaded` : `${modelName} · ${modelState}`) : "None chosen", [
       field("Engine model", c.input.sm({ label: "Engine model", value: val("engine_model", ""), placeholder: "owner/name on Hugging Face, or a folder", disabled: free(), onCommit: (x) => { set("engine_model", x.trim()); refreshEngine(); } }),
         "Runs a model from Hugging Face or a folder inside FunUI. The first use downloads it, and a GGUF file writes fastest. Ternary GGUF models also need git and cmake on this machine."),
       field("From the backend's list", c.select.md({ label: "From the backend's list", value: String(val("engine_model", "")).startsWith("comfy:") ? String(val("engine_model", "")).slice(6).split("@")[0] : (String(val("engine_model", "")).trim() ? "" : String(val("encoder_file", ""))), disabled: free(), options: [{ value: "", label: "None" }, ...encoders.files.map((f) => ({ value: f, label: f }))], onChange: (x) => { setMany({ engine_model: x ? `comfy:${x}` : "", encoder_file: "" }).then(refreshEngine); } }),

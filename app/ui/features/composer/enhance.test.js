@@ -334,3 +334,18 @@ test("every system prompt the model may change has a field, and what needs the c
   const text = page.node.textContent, order = ["Pass the rating", "Comment button", "Ask why when I dislike a render", "Summarise long conversations"].map((w) => text.indexOf(w));
   assert.ok(order.every((at, i) => at >= 0 && (!i || at > order[i - 1])), JSON.stringify(order));
 });
+
+test("the closed Engine model group names the model that serves when another one is typed", async () => {
+  const inputs = { enabled: true, engine_model: "o/model-B" };
+  const ps = { slots: () => [{ id: "e", node: "FunUIEnhancePrompt", inputs }], currentValues: () => ({}), ensureLoaded: async () => {}, save: async () => {}, subscribe: () => () => {} };
+  const says = async (engine) => {
+    const api = { enhancerEngine: async () => engine, enhancerEncoders: async () => ({ files: [], families: [] }), enhancerRuns: async () => ({ runs: [] }), enhancerDefaults: async () => ({}) };
+    const page = enhance({ dom: createDom(), pipeline: ps, api }, () => {});
+    document.body.append(page.node);
+    await new Promise((r) => setTimeout(r, 10));
+    return [...page.node.querySelectorAll("details.cx-inset-fold")].find((d) => d.querySelector(".cx-inset-name").textContent === "Engine model").querySelector(".cx-inset-sum").textContent;
+  };
+  assert.equal(await says({ phase: "ready", source: "o/model-A::q8.gguf", message: "x" }), "model-A · ready, model-B · not loaded");
+  assert.equal(await says({ phase: "ready", source: "o/model-B", message: "x" }), "model-B · ready");
+  assert.equal(await says({ phase: "idle", source: "" }), "model-B · not loaded");
+});

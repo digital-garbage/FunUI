@@ -45,6 +45,9 @@ def find(src: dict):
     kept = None if src.get("subfolder") else _result_file(str(src.get("filename") or ""))
     if kept is not None:
         return Path(kept)
+    own = store.kept(src)
+    if own is not None:
+        return own
     from core.video_pipe import comfy_path
     path = comfy_path(src.get("filename"), src.get("subfolder") or "", src.get("type") or "output")
     return Path(path) if path and Path(path).is_file() else None
@@ -78,6 +81,7 @@ def register(table, base: str, result_file=None, on_backend=lambda: None) -> Non
     if result_file is not None:
         _result_file = result_file
     base = base + "/api/m/training_lora"
+    store.forget_unused()
     from core import projects, shortcuts
 
     def expand(t):
@@ -119,7 +123,9 @@ def register(table, base: str, result_file=None, on_backend=lambda: None) -> Non
         if not store.valid_name(name):
             return _bad("That is not a set name.")
         try:
-            return web.json_response(store.save(name, await req.json()))
+            doc = store.save(name, await req.json())
+            await off(store.keep, doc["items"], find)
+            return web.json_response(doc)
         except (ValueError, TypeError) as exc:
             return _bad(str(exc))
 
@@ -137,6 +143,7 @@ def register(table, base: str, result_file=None, on_backend=lambda: None) -> Non
             body = await req.json()
             entries = body.get("entries")
             doc, added = store.add(name, entries)
+            await off(store.keep, doc["items"], find)
         except (ValueError, TypeError, AttributeError) as exc:
             return _bad(str(exc))
         return web.json_response({"set": doc, "added": added})

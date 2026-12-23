@@ -626,7 +626,7 @@ def test_every_switch_that_is_on_reaches_the_model(comfyui, monkeypatch):
             Engineish.asked.append((system, user, rounds))
             return "A fox runs through snow.", "ok"
     monkeypatch.setattr(nodes, "EngineClip", Engineish)
-    monkeypatch.setattr(nodes.ENGINE, "load", lambda s, p="auto": None)
+    monkeypatch.setattr(nodes.ENGINE, "load", lambda s, p="auto", check=None: None)
     nodes.CONVOS.clear()
     rules = "Last output: [[PREVIOUS_MODEL_OUTPUT]] Last comment: [[LAST_USER_COMMENT]] Rating: [[RATING]] Notes: [[NOTES]]"
     run = lambda p, scene, comment="": _exec(            # noqa: E731
@@ -655,7 +655,7 @@ def test_in_own_text_mode_the_model_is_told_what_the_fixed_prefix_and_postfix_sa
             seen.append((system, user))
             return "a red fox runs", "ok"
     monkeypatch.setattr(nodes, "EngineClip", Engineish)
-    monkeypatch.setattr(nodes.ENGINE, "load", lambda s, p="auto": None)
+    monkeypatch.setattr(nodes.ENGINE, "load", lambda s, p="auto", check=None: None)
     out = _exec(None, "cinematic, a fox, 4k", enabled=True, engine_model="m", scope="own", head="cinematic,", tail=", 4k",
                                            instructions="Prefix is [[PROMPT_PREFIX]] and postfix is [[PROMPT_POSTFIX]].")
     system, user = seen[-1]
@@ -1059,3 +1059,33 @@ def test_a_history_file_that_cannot_be_read_is_set_aside_not_written_over(monkey
     history.load(collections.deque(), collections.OrderedDict(), 4)
     assert not history.FILE.exists() and history.FILE.with_name(history.FILE.name + ".unread").exists()
     history.FILE.with_name(history.FILE.name + ".unread").unlink()
+
+
+def test_own_scope_keeps_what_movement_infusion_put_around_the_prefix_and_postfix(node):
+    text = "[Shot 1] Pre. a fox runs. Post. The camera zooms in."
+    (out, _), clip = _run(node, "A red fox sprints.", text, scope="own", head="Pre.", tail="Post.")
+    assert out == "[Shot 1] Pre. A red fox sprints. Post. The camera zooms in."
+    assert clip.seen["text"].endswith("a fox runs.")
+    assert node._around(text, "", "Post.") == ("", "Post. The camera zooms in.")
+    assert node._around("Pre. a fox", "Pre.", "") == ("Pre.", "")
+    assert node._around("Pre.", "Pre.", "Pre.") == (None, None)
+    assert node._around("a fox, 4k The camera zooms in.", "", ", 4k") == ("", ", 4k The camera zooms in.")
+    assert node._around("a fox. Posting", "", "Post") == (None, None)
+
+
+def test_the_camera_and_the_enhancer_work_together_on_the_persons_own_text(node, monkeypatch):
+    """Both modules as a run calls them, with a prefix and a postfix."""
+    from types import SimpleNamespace as NS
+    from core import prompt_build
+    from engine.modules.prompt_enhancer import server as enhancer
+    from engine.modules.shot_camera import server as camera
+    notes, asked = [], []
+    run = lambda settings, values: NS(settings=settings, values=values, learned={}, note=notes.append, capture=lambda *a: None,      # noqa: E731
+                                      ctx=NS(job_id="j", check_cancel=lambda: None, briefing=lambda q: None, stations=NS(steps=())))
+    fixed, scene = {"anchor": "Cinematic photo.", "postfix": "Warm film grain."}, "A red fox walks across a wooden bridge toward the old lighthouse."
+    values = {"prompt": prompt_build.build(scene, **fixed), "seconds": 5.0, "frames": 121, "fps": 24}
+    camera.prepare(run({"camera_moves": True, "camera_moves_chance": 1.0}, values))
+    moved = values["prompt"]
+    monkeypatch.setattr(node.ENGINE, "serve", lambda *a, **kw: asked.append(a) or (_ for _ in ()).throw(ValueError("no model here")))
+    enhancer.prepare(run({"enabled": True, "scope": "own", "engine_model": "x/y", "use_image": False, **prompt_build.build_parts(scene, **fixed)}, values))
+    assert asked, f"the prefix and postfix were not found in: {moved}"

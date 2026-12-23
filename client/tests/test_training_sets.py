@@ -110,3 +110,37 @@ def test_a_long_prefix_and_postfix_are_kept_whole():
     doc = store.clean({"trigger": prefix, "postfix": postfix, "items": []}, "cats")
     assert doc["trigger"] == prefix and len(prefix) > 80
     assert doc["postfix"] == postfix.strip() and len(postfix) > 80
+
+
+def test_a_result_in_a_set_outlives_the_results_folder(tmp_path):
+    results, bin_file = tmp_path / "results", tmp_path / "own.png"
+    results.mkdir()
+    (results / "a.mp4").write_bytes(b"clip")
+    find = lambda src: next((p for p in (results / src["filename"], store.kept(src)) if p and p.is_file()), None)      # noqa: E731
+    doc, _ = store.add("one", [out("a.mp4", label="liked"), {"src": {"kind": "bin", "id": "a" * 12}}, out("never.mp4")])
+    store.keep(doc["items"], find)
+    (results / "a.mp4").unlink()
+    src = doc["items"][0]["src"]
+    assert find(src).read_bytes() == b"clip"
+    store.keep(doc["items"], find)                                          # again: nothing to do
+    store.save("one", {**doc, "items": []})
+    assert store.kept(src), "Undo can still bring the item back"
+    store.save("one", doc)
+    store.forget_unused()
+    assert store.kept(src)
+    (store._dir() / "broken.json").write_text("{", encoding="utf-8")
+    store.save("one", {**doc, "items": []})
+    store.forget_unused()
+    assert store.kept(src), "a set that cannot be read may still hold it"
+    (store._dir() / "broken.json").unlink()
+    store.forget_unused()
+    assert store.kept(src) is None
+    assert store.kept({"kind": "output", "subfolder": "", "filename": "../sets/one.json"}) is None
+
+
+def test_a_result_is_copied_where_the_disk_gives_no_second_name(tmp_path, monkeypatch):
+    (tmp_path / "a.png").write_bytes(b"picture")
+    monkeypatch.setattr(store.os, "link", lambda *a: (_ for _ in ()).throw(OSError("not on this disk")))
+    doc, _ = store.add("one", [out("a.png")])
+    store.keep(doc["items"], lambda src: tmp_path / src["filename"])
+    assert store.kept(doc["items"][0]["src"]).read_bytes() == b"picture"

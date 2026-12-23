@@ -55,6 +55,27 @@ def _stop_if_interrupted():
     CANCEL()
 
 
+def _around(text, head, tail):
+    """What stands before and after the person's own text: the prefix and the postfix with what Movement infusion put around them (a shot
+    marker in front, a camera sentence behind). (None, None) when they are not there."""
+    marker = re.match(r"\s*\[Shot \d+\]\s*", text)
+    if not head or text.startswith(head):
+        start = len(head)
+    elif marker and text.startswith(head, marker.end()):
+        start = marker.end() + len(head)
+    else:
+        return None, None
+    end = len(text)
+    if tail and not text.endswith(tail):
+        found = [m.start() for m in re.finditer(("\\b" if tail[0].isalnum() else "") + re.escape(tail) + ("\\b" if tail[-1].isalnum() else ""), text)]
+        if not found:
+            return None, None
+        end = found[-1]
+    elif tail:
+        end -= len(tail)
+    return (text[:start].strip(), text[end:].strip()) if start <= end else (None, None)
+
+
 def loaded_window(clip) -> int:
     """The context window a loaded GGUF model really has (tokens), 0 for any other model."""
     model = getattr(getattr(clip, "engine", None), "model", None)
@@ -97,7 +118,9 @@ def _chat_reply(conversation, message, *, stop, notes="", prompts=None, comments
     speed = speed or {}
     if engine_model:
         try:
-            ENGINE.serve(engine_model, speed.get("precision", "auto"))
+            ENGINE.serve(engine_model, speed.get("precision", "auto"), check=stop.check)
+        except Interrupted:
+            raise
         except Exception as e:                                      # noqa: BLE001
             return {"ok": False, "reply": "", "status": f"could not load the model {encoder_file or engine_model}: {e}"}
         else:
@@ -406,19 +429,21 @@ def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_le
     pre = post = ""
     body = text
     if scope == "own":              # only what sits between the global prefix and postfix goes to the model
-        pre, post = str(head or "").strip(), str(tail or "").strip()
-        if (pre and not text.startswith(pre)) or (post and not text.endswith(post)) or len(pre) + len(post) > len(text):
+        pre, post = _around(text, str(head or "").strip(), str(tail or "").strip())
+        if pre is None:
             log.warning("FunUI Prompt enhancer", "the global prefix/postfix could not be found in the prompt; the original prompt is used")
             _log({"prompt_id": _prompt_id(), "status": "the prefix/postfix could not be found in the prompt; prompt unchanged",
                          "before": text, "after": text, "thinking": "", "sent": "", "ok": False})
             return (text, "prefix/postfix not found")
-        body = text[len(pre):len(text) - len(post)].strip()
+        body = text.strip()[len(pre):].strip()
+        body = body[:len(body) - len(post)].strip()
     engine_model = str(engine_model or "").strip() or (f"comfy:{encoder_file}" if encoder_file else "")          # a file picked from the backend's list runs on the engine
     if engine_model:
         try:
-            ENGINE.serve(engine_model, precision)
+            ENGINE.serve(engine_model, precision, check=_stop_if_interrupted)
             clip = EngineClip(ENGINE, live="rewrite", cache=prefix_cache, lookup=lookup_tokens, compiled=compile_decode)
         except Exception as e:                                  # noqa: BLE001 -- the prompt must still go through
+            _stop_if_interrupted()                              # a stopped job is not a model that failed
             picked = encoder_file or engine_model
             log.warning("FunUI Prompt enhancer", f"could not load the model {picked}: {e}; the original prompt is used")
             _log({"prompt_id": _prompt_id(), "status": f"could not load the model {picked}: {e}", "before": text,

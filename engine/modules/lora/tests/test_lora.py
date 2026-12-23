@@ -324,3 +324,21 @@ def test_the_text_encoder_half_of_a_lora_for_one_stage_always_counts(tmp_path):
     lora_server.load(run)
     assert [a.stage for items in hooks.additions.by_layer.values() for a in items] == [None], run.notes
     hooks.close()
+
+
+@pytest.mark.parametrize("low", [("w1",), ("w2",), ("w1", "w2")])
+def test_a_lokr_file_counts_its_alpha_once(low):
+    """alpha / rank scales the Kronecker product, whichever halves are stored low-rank."""
+    torch.manual_seed(3)
+    lora, halves = {"lin.alpha": torch.tensor(1.0)}, {}
+    for name in ("w1", "w2"):
+        if name in low:
+            a, b = torch.randn(4, 2), torch.randn(2, 4)
+            lora[f"lin.lokr_{name}_a"], lora[f"lin.lokr_{name}_b"], halves[name] = a, b, a @ b
+        else:
+            lora[f"lin.lokr_{name}"] = halves[name] = torch.randn(4, 4)
+    layer = nn.Linear(16, 16, bias=False)
+    nn.init.zeros_(layer.weight)
+    x = torch.randn(3, 16)
+    got = keys.specs_of(lora)["lin"].addition(1.0, layer).apply(x, layer(x))
+    assert torch.allclose(got, x @ (torch.kron(halves["w1"], halves["w2"]) / 2).T, atol=1e-5)

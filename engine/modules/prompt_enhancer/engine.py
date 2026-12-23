@@ -504,6 +504,7 @@ class Job:
 
     def __init__(self, source):
         self.source, self.dir, self.total, self.message = source, "", 0, ""
+        self.stopped = False               # the request that asked for it was stopped
         self.lenient = False               # a download takes whatever was picked; only a load needs a model file among them
 
 
@@ -685,7 +686,7 @@ class Engine:
         marker = open(os.path.join(target, ".complete")).read().strip()
         return (os.path.join(target, "base"), os.path.join(target, marker)) if marker else (target, "")
 
-    def load(self, source, precision="auto"):
+    def load(self, source, precision="auto", check=None):
         """Make `source` the loaded model (a no-op when it already is). Blocks; raises with the reason.
         `precision` ("auto", "fp8", "bf16") only matters for a single fp8 file; a different one loads it again.
         The model that is loaded keeps serving while the new one's files are fetched; it is unloaded just before the new one is built, so the two never share memory."""
@@ -695,16 +696,42 @@ class Engine:
             raise ValueError("no engine model is set")
         if self.model is not None and same_model(self.source, source) and (self.precision == precision or not self.weights):
             return
-        return self._load(source, precision)
+        return self._load(source, precision, check)
 
-    def serve(self, source, precision="auto"):
+    def serve(self, source, precision="auto", check=None):
         """What a request calls: use the model that is loaded, whatever the setting names now; only with nothing loaded does it load `source`.
-        Switching models is the Load button's job, so a download or a changed pick never swaps the model under a request."""
+        Switching models is the Load button's job, so a download or a changed pick never swaps the model under a request.
+        `check`: raises when the request was stopped. It is asked while the files are fetched, which can take many minutes the first time."""
         if self.model is not None:
             return
-        self.load(source, precision)
+        self.load(source, precision, check) if check else self.load(source, precision)
 
-    def _load(self, source, precision):
+    def _fetch_unless_stopped(self, source, job, check):
+        """`_fetch` for a request that can be stopped. The fetch itself goes on after a stop, so the next request finds the files."""
+        if check is None:
+            return self._fetch(source)
+        got = {}
+
+        def work():
+            self._jobs.job = job
+            try:
+                got["files"] = self._fetch(source)
+            except Exception as exc:                                # noqa: BLE001 -- raised to the request below
+                got["failed"] = exc
+        worker = threading.Thread(target=work, daemon=True, name="funui-engine-fetch")
+        worker.start()
+        while worker.is_alive():
+            worker.join(0.2)
+            try:
+                check()
+            except Exception:
+                job.stopped = True
+                raise
+        if "failed" in got:
+            raise got["failed"]
+        return got["files"]
+
+    def _load(self, source, precision, check=None):
         with self.lock:
             if self.model is not None and same_model(self.source, source) and (self.precision == precision or not self.weights):
                 return
@@ -720,7 +747,7 @@ class Engine:
             job.message = f"looking for {source}"
             _say(f"engine: loading {source} (the first time downloads it)", essential=True)
             try:
-                folder, weights = self._fetch(source)
+                folder, weights = self._fetch_unless_stopped(source, job, check)
                 weighted = bool(weights)
                 self._remember(source, job.dir)                       # what to type to use this download again
                 _say(f"engine: files are in place after {time.time() - started:.0f}s, loading the model")
@@ -776,6 +803,10 @@ class Engine:
                     self.phase, self.message = "ready", f"{label(source)} on {self.device}" + (f", {how}" if how else "")
                 _say(f"engine: {label(source)} is ready on {self.device}" + (f" as {how}" if how else "") + f" ({time.time() - started:.0f}s)")
             except Exception as exc:                                # noqa: BLE001 -- said in the status, raised to the caller
+                if job.stopped:                                     # nothing failed: the person stopped the request that asked for it
+                    if first:
+                        self.phase, self.message = "idle", ""
+                    raise
                 from . import gguf
                 if isinstance(exc, gguf.NeedsInstall):              # asked in the app: nothing is installed until the person says yes
                     self.install_needed = {"what": exc.what, "source": source, "precision": precision}

@@ -80,10 +80,13 @@ class Spec:
         return blocks.ndim == 3 and blocks.shape[0] * blocks.shape[1] == out and blocks.shape[1] == blocks.shape[2]
 
     def lokr_parts(self):
-        """(w1, w2) with every low-rank half built, scaled as the file says."""
+        """(w1, w2) with every low-rank half built. The file's alpha over its rank counts once for the product, however many halves are low-rank."""
         t = self.tensors
-        w1 = t["lokr_w1"] if "lokr_w1" in t else (t["lokr_w1_a"] @ t["lokr_w1_b"]) * (self.alpha / t["lokr_w1_b"].shape[0] if self.alpha else 1.0)
-        w2 = t["lokr_w2"] if "lokr_w2" in t else (t["lokr_w2_a"] @ t["lokr_w2_b"]) * (self.alpha / t["lokr_w2_b"].shape[0] if self.alpha else 1.0)
+        w1 = t["lokr_w1"] if "lokr_w1" in t else t["lokr_w1_a"] @ t["lokr_w1_b"]
+        w2 = t["lokr_w2"] if "lokr_w2" in t else t["lokr_w2_a"] @ t["lokr_w2_b"]
+        low = next((t[k] for k in ("lokr_w2_b", "lokr_w1_b") if k in t), None)
+        if self.alpha and low is not None:
+            w1 = w1 * (self.alpha / low.shape[0])
         return w1, w2.flatten(1)                 # a convolution's kernel sides ride with its inputs
 
     def addition(self, strength: float, layer=None):

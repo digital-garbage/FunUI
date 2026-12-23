@@ -1,5 +1,8 @@
 """The enhancer's own transformers engine: how it reads any model's thinking and tool calls, and that a model streams through it."""
 
+import threading
+import time
+
 import pytest
 
 pytest.importorskip("transformers")
@@ -1896,3 +1899,57 @@ def test_tool_calls_left_when_the_rounds_ran_out_are_said_instead_of_done(tiny, 
     clip = eng.EngineClip(tiny, handler=lambda call: "ok", tools=[{}])
     clip.run("", "hi")
     assert clip.unfinished
+
+
+def test_stop_does_not_wait_for_the_first_download_of_the_model(monkeypatch):
+    e, go, stopped = eng.Engine(), threading.Event(), threading.Event()
+
+    class Stopped(Exception):
+        pass
+
+    def check():
+        if stopped.is_set():
+            raise Stopped()
+    fetched = []
+
+    def fetch(source):
+        assert e._job().source == source                              # the progress still reaches the page
+        go.wait(20)
+        fetched.append(source)
+        raise ValueError("the stand-in holds no model")
+    monkeypatch.setattr(e, "_fetch", fetch)
+    threading.Timer(0.3, stopped.set).start()
+    began = time.time()
+    with pytest.raises(Stopped):
+        e.serve("owner/name", check=check)
+    assert time.time() - began < 5 and not fetched
+    assert e.status()["phase"] == "idle" and e.status()["loading"] is None and not e.lock.locked()
+    go.set()
+    for _ in range(100):
+        if fetched:
+            break
+        time.sleep(0.02)
+    assert fetched == ["owner/name"], "the download goes on, so the next run finds the files"
+    stopped.clear()
+    with pytest.raises(ValueError, match="stand-in"):
+        e.serve("owner/name", check=check)
+    assert e.status()["phase"] == "error"
+
+
+def test_a_job_stopped_during_the_download_ends_as_stopped_and_not_as_a_failed_model(monkeypatch):
+    from backend.jobs import Cancelled
+    from engine.modules.prompt_enhancer import nodes
+
+    def cancelled():
+        raise Cancelled()
+
+    def serve(source, precision="auto", check=None):
+        check()
+    monkeypatch.setattr(nodes.ENGINE, "serve", serve)
+    monkeypatch.setattr(nodes, "CANCEL", cancelled)
+    with pytest.raises(Cancelled):
+        nodes.enhance_prompt("a fox", enabled=True, engine_model="owner/name")
+    stop = nodes.Stop()
+    stop.set()
+    with pytest.raises(nodes.Interrupted):
+        nodes._chat_reply("c", "hello", stop=stop, engine_model="owner/name")
