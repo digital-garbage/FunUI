@@ -152,10 +152,19 @@ def shortlist(history, prompt, clips):
     return [older[(start + i) % len(older)] for i in range(HISTORY_LIMIT - recent)] + history[-recent:]
 
 
-def candidates(history, said, prompt, clips, seed):
+def candidates(history, said, prompt, clips, seed, full=False):
     """One pass over shortcuts before seconds. Rotate overflowing groups across seeds."""
     from collections import deque
     groups = own_ideas.shortcut_groups()
+    if full:
+        seen = {p for _, p in said}
+        result = []
+        for group in [history, *groups]:
+            for kind, phrase in group:
+                if phrase not in seen and len(phrase) <= 120:
+                    seen.add(phrase)
+                    result.append([kind, phrase])
+        return result
     if not groups:
         return shortlist(history, prompt, clips)
     offset = int(own_ideas.digest(f"{prompt}/{seed}"), 16) + clips
@@ -211,7 +220,10 @@ def prepare(run):
     others, said = own_ideas.learn(run.taste, "" if rewritten else run.prompt)
     offered = []
     if rewritten or not own_ideas.about_children(run.prompt):
-        offered = candidates(others, said, run.prompt, ideas.get("clips", 0), getattr(run, "seed", None))
+        full = bool(settings.get("full_dictionary"))
+        offered = candidates(others, said, run.prompt, ideas.get("clips", 0), getattr(run, "seed", None), full)
+        if full:
+            ideas["full_dictionary"] = True
     offered.extend(list(x) for x in said)
     if offered or rewritten:
         ideas["own"] = offered

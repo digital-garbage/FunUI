@@ -19,7 +19,7 @@ NUMERIC = frozenset({"int", "float"})
 
 # Which renderers each type allows, first being the default.
 UI_HINTS: Dict[str, List[str]] = {
-    "bool": ["checkboxRow", "toggle"],
+    "bool": ["checkboxRow", "toggle", "toggleButton"],
     "int": ["number", "slider", "stepper", "macroSlider"],
     "float": ["number", "slider", "stepper", "macroSlider"],
     "enum": ["select", "segmented", "radioGroup", "filterList", "wheel"],
@@ -45,7 +45,7 @@ SCALARS = (str, int, float, bool)
 # Content the UI renders as text. Anything non-scalar here would have to be
 # interpreted to be displayed, and interpreting module-supplied content is the
 # one thing the kit will not do.
-TEXT_KEYS = ("label", "hint", "unit", "placeholder")
+TEXT_KEYS = ("label", "hint", "unit", "placeholder", "on_label", "off_label")
 
 
 def _require_text(value: Any, where: str) -> None:

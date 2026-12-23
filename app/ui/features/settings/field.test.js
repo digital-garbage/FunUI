@@ -88,3 +88,21 @@ test("a setting that needs any one of several switches is greyed out only while 
   const off = (mine) => Boolean(settingsShown({ m: mine }, "m", settings).find(([k]) => k === "c")[1].disabled);
   assert.deepEqual([off({}), off({ a: true }), off({ b: true })], [true, false, false]);
 });
+
+test("the dictionary button displays its saved state and reverses it", async () => {
+  const { setupDom } = await import("../../composer/tests/_dom.js");
+  setupDom();
+  const { settingRow } = await import("./field.js");
+  const spec = { type: "bool", ui: "toggleButton", default: false, label: "Ideas dictionary",
+    off_label: "Read full dictionary", on_label: "Full dictionary on" };
+  const saved = [];
+  for (const value of [false, true]) {
+    const row = settingRow("attention_steering", "full_dictionary", spec,
+      { attention_steering: { full_dictionary: value } }, (...args) => saved.push(args));
+    const button = row.node.querySelector("button");
+    assert.equal(button.getAttribute("aria-pressed"), String(value));
+    assert.equal(button.textContent.trim(), value ? spec.on_label : spec.off_label);
+    button.click();
+  }
+  assert.deepEqual(saved, [["attention_steering", "full_dictionary", true], ["attention_steering", "full_dictionary", false]]);
+});

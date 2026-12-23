@@ -26,11 +26,15 @@ def logit_limit(prompt, temporal):
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Attention steering",
                 "hint": "Adds things, actions, camera moves, looks and sounds that belong with your prompt, and learns from your ratings which kinds to bring back and which to leave out. "
-                        "The worker, including a rented GPU server, receives up to 2,048 readable phrases from earlier prompts and enabled shortcuts, even ones you have never used. The log names the ideas added. Your prompt stays as it is. Uses up to 2,000 ratings of the model file or Taste key and gives more weight to similar scenes. "
+                        "The worker, including a rented GPU server, normally receives up to 2,048 readable phrases from earlier prompts and enabled shortcuts, even ones you have never used. The log names the ideas added. Your prompt stays as it is. Uses up to 2,000 ratings of the model file or Taste key and gives more weight to similar scenes. "
                         "Variability feedback adjusts how widely it explores. Experimental."},
     "ideas_only": {"type": "bool", "default": False, "label": "Ideas only",
                    "hint": "Adds the ideas and nothing else: no pull to the prompt or the previous frame, no change to words or marked regions. "
                            "Ratings still teach which ideas to bring back.", "when": {"enabled": True}},
+    "full_dictionary": {"type": "bool", "default": False, "label": "Ideas dictionary", "ui": "toggleButton",
+                        "on_label": "Full dictionary on", "off_label": "Read full dictionary",
+                        "hint": "From the next generation until switched off, send all eligible phrases from this Taste key and enabled shortcuts to the worker, including a remote one. Wait for all batches before choosing ideas. Large dictionaries take more time and memory.",
+                        "when": {"enabled": True}},
     "force": {"type": "bool", "default": False, "label": "Forced strength",
               "hint": "A test of how far steering can go. Uses the two strengths below instead of what your ratings taught, "
                       "adds no ideas, and learns nothing from the clip.", "when": {"enabled": True, "ideas_only": False}},

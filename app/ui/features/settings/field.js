@@ -56,6 +56,12 @@ export function settingRow(id, name, spec, values, onChange, choose = null) {
   const asOption = (v) => (spec.type === "enum" ? ((spec.options || []).find((o) => String(o.value) === String(v)) || { value: v }).value : v);
   const set = (v) => onChange(id, name, asOption(v));
   let control;
+  if (spec.type === "bool" && spec.ui === "toggleButton") {
+    const button = c.button.sm({ label: (value ? spec.on_label : spec.off_label) || label, disabled: spec.disabled,
+      tone: value ? "primary" : "neutral", onClick: () => set(!value) });
+    button.node.setAttribute("aria-pressed", String(Boolean(value)));
+    return c.settingsRow.default({ label, hint, control: button, under: spec.under });
+  }
   if (spec.type === "bool") return c.toggle.default({ label, hint, checked: Boolean(value), disabled: spec.disabled, under: spec.under, onChange: set });       // a toggle carries its own label and hint
   if (spec.type === "int" || spec.type === "float") {
     // `max_from`: a sibling setting caps this one (a part of a chunk can be no longer than the chunk), so the slider ends there.

@@ -26,19 +26,18 @@ WORDS = 4                        # a phrase is compared with this many of the pr
 SLOTS = (("scene", 2), ("action", 1), ("camera", 1), ("look", 1), ("sound", 1), ("style", 1))
 MORE = .7                        # each idea beyond those is this much less likely than the one before; only strong links and likes get that far
 ENOUGH = 1.5                     # links this strong are added about every second time; the first thing is always added
-RARELY, MOSTLY = .5, .95         # how often at least and at most
+MOSTLY = .95                     # upper limit for optional ideas
 STRONG = 3.                      # links flatten out here, so the middle ones get a chance beside the few a prompt lights up most
+VARIATION = 1.25                 # a new detail about a concept in the prompt
 SAME = 1.                        # the most a link counts for what the prompt says itself, or its own pieces would win every draw
 REACH = 5.                       # how far ratings can move a phrase, on the scale of the links: clear likes beat any link
 DOUBT = 3.                       # ratings needed before they count half, so that one like does not settle anything
 REST = 1.                        # what a phrase loses right after a clip that had it; it comes back over the next ones
-TOP = .6                         # an idea never gets more of a draw than this, however much it was liked
-FAR = .25                        # one idea of every clip is a probe: likes are left out and links count only this much, so every path gets its try
+TOP = .92                        # leave room for alternatives when none is disliked
+FAR = .8                         # one idea of every clip is a probe: likes are left out and links count only this much, so every path gets its try
 NEAR = .35                       # two phrases less alike than this teach nothing about each other
 CURIOUS = .4                     # chance that a further idea is a probe too, before any clip of this prompt is rated
-EAGER = .85                      # chance of adding an idea at all, before any clip of this prompt is rated, whatever its link
-SETTLES = 6                      # rated clips of this prompt after which both chances are half
-KEEPS = .6                       # but the chance of adding an idea never falls below this part of what it was
+SETTLES = 6                      # rated clips after which extra exploration is half as likely
 SETTLED = .4                     # a wish this clear is a favourite: its kind is not probed further
 WORD = .5                        # what a rating of a phrase counts for others with the same word, whatever their kind
 SORTS, SURE = .44, .045          # how deep in the reader phrases are told apart by kind, and how much closer another kind must be
@@ -219,6 +218,17 @@ class Memory:
     def links(self, encoder, tokenizer, prompt):
         """For each kind [phrases]: how much more this prompt lights a phrase up than ordinary prompts of its length do, in their spreads,
         and than it does the other phrases."""
+        excluded = exclusions(prompt)
+        if not excluded:
+            return self._links(encoder, tokenizer, prompt)
+        # Do not feed negated concepts to the positive side of the mapper.
+        # Read them together once, so their semantic neighbours also lose weight.
+        positive = NEGATION.sub(" ", prompt).strip(" ,.;:!?")
+        against = self._links(encoder, tokenizer, "A scene with " + ", ".join(excluded) + ".")
+        base = self._links(encoder, tokenizer, positive) if positive else {}
+        return {k: base.get(k, 0.) - 2 * (x - 1).clamp_min(0.) for k, x in against.items()}      # below 1 it is hardly a link
+
+    def _links(self, encoder, tokenizer, prompt):
         ids = tokenizer.encode_text(prompt)
         near = self._near(_read(encoder, [ids], self.taps)[0].float().cpu(), self.unit)
         (short, a), (full, b) = self.usual
@@ -258,8 +268,37 @@ def _said(prompt, phrase):
     return _overlap(prompt, phrase) >= .5
 
 
+@functools.lru_cache(65536)
+def _concepts(text):
+    """Compare content words across word order, plurals and common verb endings."""
+    result = set()
+    for word in _words(text):
+        if word in EMPTY or word in ("his", "her", "their", "its", "from", "for", "she", "they", "still"):
+            continue
+        root = re.sub(r"(?<=\w{3})(?:ing|ed|s)$", "", word)
+        if root.endswith("e") and len(root) >= 4:
+            root = root[:-1]
+        if len(root) >= 4 and root[-1] == root[-2] and word.endswith(("ing", "ed")):
+            root = root[:-1]
+        result.add(root)
+    return frozenset(result)
+
+
+def _variation(cues, phrase):
+    """A shared concept with new content, including compounds such as hand + shake."""
+    words = _concepts(phrase)
+    if not words - cues:
+        return False
+    if words & cues:
+        return True
+    return any(word[:n] in cues for word in words for n in range(4, len(word) - 2))
+
+
 def _repeats(prompt, phrase, kind="scene"):
     """Whether a phrase would mostly say again what the prompt says: more than half of its words are there, or half of them with the main one."""
+    if kind == "action":
+        words = _concepts(phrase)
+        return bool(words) and words <= _concepts(prompt)
     part, words = _overlap(prompt, phrase), [w for w in _words(phrase) if w not in EMPTY]
     return part > .5 or part == .5 and _overlap(prompt, words[-1 if kind in ("scene", "look", "style") else 0]) == 1
 
@@ -338,6 +377,43 @@ def beside(prompt, around, offered):
     return {name: max(-1., min(1., (near - alike * total / n) / (alike + 1))) for name, (total, n, near, alike) in seen.items() if alike}
 
 
+# Keep the scope local. A following positive clause still supplies its own links. "Never stops smiling" asks for the smile.
+NEGATION = re.compile(
+    r"(?:\b(?:without|no|not|never|avoid|exclude)|n['\u2019]t)\s+"
+    r"(?!(?:only|just|longer|one|matter|stop\w*|end(?:s|ing)?|ceas\w+|los(?:e|es|ing)|leav(?:e|es|ing)|forget\w*|fail\w*|break(?:s|ing)?|interrupt\w*|quite|yet|even|until|too)\b)"
+    r"([^,.;:!?\n]+?)(?=[,.;:!?\n]|\s+(?:but|with|while|then|instead|except|as|because|so|until|when|where|who|which|before|after|since|if|though|although|yet)\b"
+    r"|\s+and\s+(?:yet|a|an|the|his|her|their|its|he|she|they|it)\b|$)", re.I)
+VAGUE = frozenset("come go get be is are been have has had do does did say know see seen want need seem care change happen make take let any anything anyone".split())
+
+
+@functools.lru_cache(256)
+def exclusions(prompt):
+    """What the prompt says is not there, in at most six words each. A negated everyday verb alone ("does not come") names nothing to avoid."""
+    found = (" ".join(text.split()[:6]) for text in NEGATION.findall(prompt))
+    return tuple(text for text in found if set(re.findall(r"[a-z]+", text.lower())) - VAGUE)
+
+
+def _bridges(held, links, allowed, mixes):
+    """Prompt -> strongly activated dictionary phrase -> positively rated partner.
+    One pass over observed pairs. No recursive feedback or dense similarity matrix.
+    """
+    if not mixes:
+        return {}
+    active = {}
+    for kind, members in held.members.items():
+        for i, value in zip(members, links[kind].tolist()):
+            if i in allowed and value > 1.:
+                key = held.keys[i]
+                active[key] = max(active.get(key, 0.), min(1., (value - 1.) / 2))
+    bonus = {}
+    for (a, b), score in mixes.items():
+        if score > 0:
+            for src, dst in ((a, b), (b, a)):
+                if src in active:
+                    bonus[dst] = max(bonus.get(dst, 0.), active[src] * score)
+    return bonus
+
+
 def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), kept=(), order=None, before=(), mixes=None, wanted=(), context=None, local_votes=None):
     """-> [(number of a drawn phrase in the memory, its link, whether it is the probe)]. The same seed, prompt and ratings give the same ideas.
     own: the numbers of the user's phrases. Only these are drawn; the built-in ones are what links are measured with.
@@ -349,23 +425,32 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), ke
     rng = random.Random(seed)
     out = [(i, STRONG, False) for i in must] + [(i, float(links[held.kinds[i]][held.members[held.kinds[i]].index(i)]), False) for i in kept if i not in must]
     closed = {held.kinds[i] for i in kept}
-    names = {held.keys[i] for i, *_ in out}
-    # What the prompt says itself is only emphasized when there is nothing else to add.
-    fresh = {i for i in own if not _repeats(prompt, held.names[i], held.kinds[i]) and not _against(prompt, held.names[i], held.kinds[i])}
-    own = fresh or own
+    allowed = {i for i in own if held.kinds[i] not in closed and not _against(prompt, held.names[i], held.kinds[i])}
+    excluded = exclusions(prompt)
+    negatives = [(text, _concepts(text)) for text in excluded if _concepts(text)]
+    denied = {i for i in allowed if any(terms <= _concepts(held.names[i]) or _said(text, held.names[i])
+                                         for text, terms in negatives)}
+    bridges = _bridges(held, links, allowed - denied, mixes)
+    # An explicit exclusion is a last resort, even behind repeating a prompt phrase.
+    own = allowed - denied or allowed
+    cues = _concepts(NEGATION.sub(" ", prompt) if excluded else prompt)
+    variations = {i for i in own if held.kinds[i] in ("scene", "action") and _variation(cues, held.names[i])}
+    # A new detail can share the main noun or verb. Reordered words alone add nothing.
+    repeated = {i for i in own if _concepts(held.names[i]) and _concepts(held.names[i]) <= cues}
+    fresh = variations | {i for i in own - repeated if not _repeats(prompt, held.names[i], held.kinds[i])}
+    own = fresh or {i for i in own if held.kinds[i] != "action"}
     counts = dict(SLOTS)
-    slots = [(kind, turn) for kind, count in counts.items() for turn in range(count) if kind not in closed]
-    free = {kind: [i in own and i not in must and not _against(prompt, held.names[i], kind) for i in held.members[kind]] for kind in phrases.KINDS}
-    slots = [s for s in slots if any(free[s[0]])]
-    if not slots:
+    free = {k: [i in own and i not in must for i in m] for k, m in held.members.items()}
+    kinds = [k for k in phrases.KINDS if any(free[k])]
+    if not kinds:
         return out
-    probed = rng.choice([s for s in slots if s[0] in wanted] or slots)
     early = 0. if must else SETTLES / (SETTLES + rated)                       # what the prompt lacks comes before new things to try
     words = word_votes(held.names, held.keys, votes)
-    for kind in (k for k in phrases.KINDS if k not in closed):
+    prepared, best = {}, {}
+    for kind in kinds:
         m = held.members[kind]
         link = STRONG * torch.tanh(links[kind] / STRONG)
-        said = torch.tensor([i in own and _said(prompt, held.names[i]) for i in m])
+        said = torch.tensor([i in own and i not in variations and _said(prompt, held.names[i]) for i in m])
         link = torch.where(said, link.clamp_max(SAME), link)
         out_of_reach = ~torch.tensor(free[kind])
         keys = [held.keys[i] for i in m]
@@ -379,14 +464,34 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), ke
         rest = rest.masked_fill(wish < 0, 0)                                  # a dislike already makes it rarer
         if kind == "action" and order:
             link = link + FOLLOWS * torch.tensor([max(-1., min(1., sum(order.get((b, k), 0.) for b in before))) for k in keys])
+        if variations:
+            fits += torch.tensor([VARIATION if i in variations else 0. for i in m])
+        if bridges:
+            fits += torch.tensor([MIXES * bridges.get(k, 0.) for k in keys])
+        if denied:
+            fits -= torch.tensor([REACH if i in denied else 0. for i in m])
+        prepared[kind] = m, keys, link, wish, rest, fits, out_of_reach
+        best[kind] = float((FAR * link + wish.clamp_max(0) - rest + fits)[free[kind]].max())
+
+    # Compare the strongest candidate per kind, so a large category does not win by size.
+    options = [k for k in kinds if k in wanted] or kinds
+    peak = max(best[k] for k in options)
+    first_kind = rng.choices(options, [math.exp((best[k] - peak) / TEMPERATURE) for k in options])[0]
+    kinds.remove(first_kind)
+    kinds.insert(0, first_kind)
+    for pos, kind in enumerate(kinds):
+        m, keys, link, wish, rest, fits, out_of_reach = prepared[kind]
         turn = 0
-        later = sum(phrases.KINDS.index(k) > phrases.KINDS.index(kind) for k, _ in slots)              # places kept for the kinds after this one
+        later = sum(counts[k] for k in kinds[pos + 1:])
         while len(out) < idea_votes.ROOM - (later if turn >= counts[kind] else 0):
-            slot, further = (kind, turn), turn - counts[kind] + 1        # further: how many ideas beyond the usual ones
+            further = turn - counts[kind] + 1
             turn += 1
             had = {held.keys[i] for i, *_ in out}                             # one phrase may stand under two kinds
             told = " ".join(held.names[i] for i, *_ in out)                  # and "packs a suitcase" adds little to "a suitcase"
-            there = [j for j in range(len(m)) if not out_of_reach[j] and keys[j] not in had and not _said(told, held.names[m[j]])]
+            used = _concepts(told)
+            there = [j for j, i in enumerate(m) if not out_of_reach[j] and keys[j] not in had
+                     and (not _said(told, held.names[i]) or i in variations and _variation(used, held.names[i]))
+                     and not (i in variations and _concepts(held.names[i]) <= used)]
             if kind == "action" and order:                                    # two that went badly in both orders are not added together
                 there = [j for j in there if not any(max(order.get((k, keys[j]), 0.), order.get((keys[j], k), 0.)) < MESS for k in had)]
             if not there:
@@ -394,40 +499,39 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), ke
             # The reader caches phrases in arrival order, which can differ after a reload.
             there.sort(key=lambda j: keys[j])
             settled = float(wish[there].max()) >= SETTLED * REACH
-            probe = slot == probed or further < 1 and rng.random() < CURIOUS * early and not settled
+            required = not out or (kind in wanted and turn == 1)
+            probe = (kind == first_kind and turn == 1) or (further < 1 and not settled and rng.random() < CURIOUS * early)
             suits = 0.
             if mixes:
                 pairs = [[mixes.get((min(k, h), max(k, h)), 0.) for h in had] for k in keys]
-                there = [j for j in there if min(pairs[j], default=0.) >= MESS] or there
+                there = [j for j in there if min(pairs[j], default=0.) >= MESS]
+                if not there:
+                    break
                 suits = MIXES * torch.tensor([max(-1., min(1., sum(x))) for x in pairs])
             score = (FAR * link + wish.clamp_max(0) if probe else link + wish) - rest + suits + fits
-            # Whether to add anything comes first. Otherwise many weak candidates together would outweigh adding nothing.
-            best = float(score[there].topk(min(3, len(there))).values.mean())
-            often = max(1 / (1 + math.exp(-2 * (best - ENOUGH))), 0. if must else EAGER * max(early, KEEPS))
-            if further > 0:
-                if rng.random() >= often * MORE ** further:
-                    break
-            elif slot != probed and not (kind in wanted and turn == 1) and rng.random() >= min(MOSTLY, max(RARELY, often)):
-                continue
+            # Weak extras should be rare even when a stronger neighbour is available.
+            # Decide on the actual suggestion below, after sampling it.
             share = torch.softmax(score[there].double() / TEMPERATURE, 0)
             first = int(share.argmax())
-            if share[first] > TOP:                                            # a sure thing leaves room for the others, or for none
+            if len(there) > 1 and share[first] > TOP and wish[there].min() >= 0:
                 left = score[there].double()
                 left[first] = -math.inf
-                share = torch.softmax(left / TEMPERATURE, 0) * (1 - TOP) if len(there) > 1 else torch.zeros_like(share)
+                share = torch.softmax(left / TEMPERATURE, 0) * (1 - TOP)
                 share[first] = TOP
-            pick = rng.random() - torch.cumsum(share, 0)
-            if not bool((pick < 0).any()):
-                continue
-            j = there[int((pick < 0).nonzero()[0])]
-            out_of_reach[j] = True  # a declined offer must not get another try in this clip
-            # Softmax alone cannot downrank a sole candidate. Give even a probe
-            # the option to pass. Unrelated dislikes count less, and a small
-            # chance remains even after repeated complaints in this setting.
+            pick = torch.searchsorted(torch.cumsum(share, 0), rng.random())
+            j = there[min(int(pick), len(there) - 1)]
+            out_of_reach[j] = True
+            if not required:
+                relevance = float(score[j])
+                often = min(MOSTLY, 1 / (1 + math.exp(-2 * (relevance - ENOUGH))))
+                if rng.random() >= often * MORE ** max(0, further):
+                    if further >= 0:
+                        break
+                    continue
             total = votes.get(keys[j], (0., 0.))[0]
             close = (local_votes or {}).get(keys[j], 0.)
             evidence = -close + .1 * max(0., close - total) if close <= 0 else 0.
-            if evidence and rng.random() > .05 + .95 / (1. + evidence):
+            if not required and evidence and rng.random() > .05 + .95 / (1. + evidence):
                 continue
             out.append((m[j], float(links[kind][j]), probe))
     return out
@@ -515,7 +619,11 @@ def add(run):
             if len(held.names) > held.base + 2 * len(offered) + SPARE:            # most of them belong to other keys by now
                 held._forget()
             lacks = lacking(text)
-            mine = held.know(encoder, tokenizer, mine_for(text) + lacks, time.monotonic() + PATIENCE)
+            full = plan.get("full_dictionary") and not own_ideas.about_children(text)
+            until = None if full else time.monotonic() + PATIENCE
+            mine = held.know(encoder, tokenizer, mine_for(text) + lacks, until)
+            if full:
+                run.note(f"Ideas: full dictionary ready, {len(mine)} eligible phrases read or cached")
             later.append(held.waiting)
             must = held.know(encoder, tokenizer, lacks) if lacks else ()
             # A streamed clip keeps the looks and the style it began with, also where its prompt changes. The rest follows the new prompt.

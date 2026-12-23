@@ -250,3 +250,18 @@ def test_one_candidate_per_shortcut_before_more(monkeypatch):
     assert len(set(p for _, p in got)) == len(got) == 256
     assert got == client.candidates(history, [], "A river.", 0, 7)
     assert got != client.candidates(history, [], "A river.", 0, 8)
+
+
+def test_full_dictionary_includes_history_and_all_shortcut_groups(store, monkeypatch):
+    monkeypatch.setattr(client, "HISTORY_LIMIT", 2)
+    groups = [[["scene", "a red kite"], ["scene", "a blue boat"]], [["scene", "a white sail"]]]
+    monkeypatch.setattr(own_ideas, "shortcut_groups", lambda: groups)
+    history = [["scene", p] for p in ("a green hill", "a lighthouse", "a blue boat")]
+    own_ideas._file(store).parent.mkdir(parents=True, exist_ok=True)
+    own_ideas._write(own_ideas._file(store), history)
+    run = SimpleNamespace(taste=store, prompt="Still.", cond=None, note=lambda _: None,
+                          settings={"ideas_only": True, "full_dictionary": True})
+    plan = client.prepare(run)[0]["ideas"]
+    assert plan["full_dictionary"] and plan["own"] == history + [groups[0][0], groups[1][0]]
+    run.prompt = "A child waits."
+    assert not any(p in history + sum(groups, []) for p in client.prepare(run)[0].get("ideas", {}).get("own", []))

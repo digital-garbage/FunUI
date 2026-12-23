@@ -107,7 +107,7 @@ def test_every_clip_has_a_probe_and_a_new_prompt_more(reader):
         return [sum(p for *_, p in associations.draw(links, held, "a boxer", votes, s, ALL, rated=rated)) for s in range(200)]
     new, known, settled = probes({}, 0), probes({}, 40), probes(liked, 0)
     assert min(new) >= 1 and min(known) >= 1 and set(settled) == {1}
-    assert np.mean(new) > 1.3 * np.mean(known)
+    assert np.mean(new) > np.mean(known) and np.mean(new) < 1.3
 
 
 def test_only_the_users_phrases_are_drawn(reader):
@@ -126,7 +126,7 @@ def test_only_the_users_phrases_are_drawn(reader):
     assert all(len(held.members[k]) == held.unit[k].shape[1] == held.usual[0][1][k][0].shape[1] for k in phrases.KINDS)
     links = {k: torch.zeros(len(m)) for k, m in held.members.items()}
     shares = [len(associations.draw(links, held, "a boxer", {phrases.key("a paper boat"): (99., 99.)}, s, {held.base})) for s in range(200)]
-    assert set(shares) == {0, 1} and .7 < np.mean(shares) < .95                # even the only idea there is leaves some clips alone
+    assert set(shares) == {1}  # a sole eligible phrase is always selected
     held._forget()
     assert all(len(held.members[k]) == held.unit[k].shape[1] == held.usual[1][1][k][1].shape[1] for k in phrases.KINDS)
 
@@ -170,7 +170,7 @@ def test_strong_and_liked_ideas_bring_more_of_them(reader):
     def count(links, votes={}):
         return [len(associations.draw(links, held, "", votes, s, ALL, rated=99)) for s in range(200)]
     a, b, c = count(weak), count(strong), count(weak, liked)
-    assert max(b + c) <= idea_votes.ROOM and min(np.mean(b), np.mean(c)) > 1.2 * np.mean(a) > 5
+    assert max(b + c) <= idea_votes.ROOM and min(np.mean(b), np.mean(c)) > 5 > np.mean(a) >= 1
 
 
 def test_what_a_clip_just_had_comes_back_later(reader):
@@ -385,7 +385,10 @@ def test_later_prompts_of_a_clip_keep_its_looks_and_are_rated_too(reader):
     associations.memory(*reader)._forget()
 
 
-def test_added_actions_are_one_sequence_in_the_order_that_works(reader):
+def test_added_actions_are_one_sequence_in_the_order_that_works(reader, monkeypatch):
+    # Both actions are relevant here. Weak links rarely add a second action.
+    monkeypatch.setattr(associations.Memory, "links", lambda self, *args: {
+        k: torch.full((len(m),), 3.) for k, m in self.members.items()})
     held = associations.memory(*reader)
     held._forget()
     own = [["action", "opens a box"], ["action", "waves slowly"]]
@@ -550,21 +553,24 @@ def test_a_long_dictionary_is_read_over_several_runs(reader, monkeypatch):
 
 
 @torch.no_grad()
-def test_lone_disliked_action_can_rest_even_when_probed(reader):
+def test_disliked_action_can_rest_only_with_an_alternative(reader):
     held = associations.memory(*reader)
     links = {k: torch.zeros(len(m)) for k, m in held.members.items()}
     target = phrases.ALL.index(("action", "starts running"))
 
-    def frequency(reward, nearby):
+    links["action"][held.members["action"].index(target)] = 3.  # strong enough to compete despite unrelated complaints
+    def frequency(reward, nearby, alternative=True):
         history = [row(["starts running"], reward) for _ in range(12)]
         plan = idea_votes.collect(history, history if nearby else [])
         votes = {int(k): v for k, v in plan["votes"].items()}
         local = {int(k): v for k, v in plan["local_votes"].items()}
-        return sum(bool(associations.draw(links, held, "A runner waits.", votes, seed, {target},
-                                          rated=plan["here"], local_votes=local)) for seed in range(100))
+        pool = {target, phrases.ALL.index(("scene", "a gym"))} if alternative else {target}
+        return sum(target in {i for i, *_ in associations.draw(links, held, "A runner waits.", votes, seed, pool,
+                                                               rated=plan["here"], local_votes=local)} for seed in range(100))
 
     disliked, elsewhere, liked = frequency(-1, True), frequency(-1, False), frequency(1, True)
-    assert 0 < disliked < 25 < elsewhere < liked
+    assert disliked < elsewhere < liked and disliked < 10
+    assert frequency(-1, True, False) == 100
 
 
 def test_draw_is_independent_of_phrase_cache_order(reader):
@@ -608,3 +614,86 @@ def test_first_ideas_in_timed_prompt_can_be_rated(reader, opening):
     hooks["step_after"](7, None, None)
     assert not run.captures["focus"].any()
     assert not any(k == phrases.key("a paper boat") for k, _ in idea_votes.ideas_of({"rows": run.captures}))
+
+
+def test_only_eligible_phrases_can_bridge_to_a_learned_partner(reader):
+    held = associations.memory(*reader)
+    links = {k: torch.zeros(len(m)) for k, m in held.members.items()}
+    a, b, c = (phrases.ALL.index(("scene", n)) for n in ("a loaf of bread", "a gym", "a piano"))
+    links["scene"][held.members["scene"].index(a)] = 4.
+    pair = tuple(sorted((held.keys[a], held.keys[b])))
+    def share(pool, score):
+        return sum(b in {i for i, *_ in associations.draw(links, held, "A loaf of bread.", {}, seed, pool,
+                                                           mixes={pair: score})} for seed in range(100))
+    assert share({a, b, c}, 1.) > 80 > share({b, c}, 1.) == share({a, b, c}, 0.)
+
+
+def test_negated_words_lose_direct_and_related_links(reader, monkeypatch):
+    held = associations.memory(*reader)
+    seen = []
+    def links(encoder, tokenizer, text):
+        seen.append(text)
+        return {k: torch.full((len(m),), 3. if "storm" in text else 1.) for k, m in held.members.items()}
+    monkeypatch.setattr(held, "_links", links)
+    prompt = "A village without a storm but with music."
+    links = held.links(*reader, prompt)
+    assert "music" in seen[-1] and "storm" not in seen[-1] and links["scene"].max() < 0
+    assert not associations.exclusions("Not only clouds but also rain.")
+    pool = {phrases.ALL.index(("scene", n)) for n in ("a piano", "falling rain")}
+    for seed in range(20):
+        picks = associations.draw(links, held, "No rain.", {}, seed, pool)
+        assert [held.names[i] for i, *_ in picks] == ["a piano"]
+
+
+def test_full_dictionary_finishes_all_batches_even_without_time_left(reader, monkeypatch):
+    held = associations.memory(*reader)
+    held._forget()
+    monkeypatch.setattr(associations, "BATCH", 2)
+    monkeypatch.setattr(associations, "PATIENCE", -1.)
+    own = [["action", "opens the " + n] for n in ("door", "box", "gate", "window", "letter")]
+    run = run_for(reader, "A boat.", learned={"ideas": {"own": own, "full_dictionary": True}})
+    assert associations.add(run)
+    assert not held.waiting and all(p in held.names for _, p in own)
+    assert any("full dictionary ready" in n for n in run.notes)
+    held._forget()
+
+
+def test_an_action_invites_variations_but_not_a_second_copy(reader):
+    held = associations.memory(*reader)
+    held._forget()
+    ideas = [("action", p) for p in ("waves a hand", "hand waving", "hand grab", "waves both hands")]
+    ideas += [("scene", "a handshake"), ("scene", "a piano")]
+    with torch.no_grad():
+        pool = held.know(*reader, ideas)
+    links = {k: torch.zeros(len(m)) for k, m in held.members.items()}
+    def samples(prompt):
+        return [{held.names[i] for i, *_ in associations.draw(links, held, prompt, {}, seed, pool)}
+                for seed in range(120)]
+    hand = samples("A hand.")
+    assert all(hand) and all(not {"waves a hand", "hand waving"} <= row for row in hand)
+    assert {"hand grab", "hand waving", "a handshake"} <= set.union(*hand)
+    assert sum(row == {"a piano"} for row in hand) < 12
+    waving = samples("Someone waves a hand.")
+    assert all(waving) and not set.union(*waving) & {"waves a hand", "hand waving"}
+    assert {"waves both hands", "hand grab", "a handshake"} <= set.union(*waving)
+    held._forget()
+
+
+def test_only_what_the_prompt_rules_out_is_excluded():
+    seen = associations.exclusions
+    assert seen("No music, no dialogue.") == ("music", "dialogue")
+    assert seen("A village without rain or wind and a dog barks.") == ("rain or wind",)
+    assert seen("He stands not moving as the crowd cheers.") == ("moving",)
+    assert seen("She doesn't wear a hat while she walks.") == ("wear a hat",)
+    assert not seen("She never stops smiling. The bus does not come. He runs without losing the ball. No longer afraid.")
+
+
+@torch.no_grad()
+def test_an_idea_beside_a_negation_stays_available(reader):
+    held = associations.memory(*reader)
+    links = {k: torch.zeros(len(m)) for k, m in held.members.items()}
+    pool = {phrases.ALL.index(("scene", n)) for n in ("a piano", "falling rain")}
+    picks = {held.names[i] for seed in range(40) for i, *_ in associations.draw(links, held, "Nobody moves without stopping the falling rain.", {}, seed, pool)}
+    assert "a piano" in picks
+    for seed in range(20):
+        assert [held.names[i] for i, *_ in associations.draw(links, held, "It isn't falling rain and the lamp glows.", {}, seed, pool)] == ["a piano"]
