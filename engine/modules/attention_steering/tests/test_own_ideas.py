@@ -44,8 +44,8 @@ def test_looks_are_ideas_of_their_own():
 def test_sounds_and_everything_else_are_kept():
     got = own_ideas.cut(FULL + " A clock, no music.")
     assert [p for k, p in got if k == "sound"] == ["a ship's horn", "waves", "a clock"]
-    got = own_ideas.cut("<Subject 1> is lying on messy sheets with a naughty, playful smile. <Subject 1> kisses <Subject 2> while warm light falls through the window. People look at them.")
-    assert {("action", "is lying on messy sheets"), ("scene", "a naughty playful smile"), ("action", "kisses someone"), ("scene", "the window")} <= set(got)
+    got = own_ideas.cut("<Subject 1> is sitting on dusty steps with a cheeky, playful smile. <Subject 1> greets <Subject 2> while warm light falls through the window. People look at them.")
+    assert {("action", "is sitting on dusty steps"), ("scene", "a cheeky playful smile"), ("action", "greets someone"), ("scene", "the window")} <= set(got)
     assert own_ideas.cut("Она открывает окно, на улице дождь.") == [("scene", "она открывает окно"), ("scene", "на улице дождь")]
     assert ("camera", "the scene is in slow motion") in own_ideas.cut("A dancer spins in slow motion under a glowing neon sign.")
 

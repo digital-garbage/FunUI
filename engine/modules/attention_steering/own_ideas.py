@@ -143,7 +143,7 @@ def _looks(text, names):
 
 
 def _things(text, starts):
-    """[thing] in a clause: with an article ("a paper boat", "the window"), or described after "in", "with" and the like ("messy sheets").
+    """[thing] in a clause: with an article ("a paper boat", "the window"), or described after "in", "with" and the like ("dusty steps").
     starts: the clause has no subject and no act, so its first words are a thing too ("warm golden light")."""
     words, out, at = text.split(), [], 0
     while at < len(words):
