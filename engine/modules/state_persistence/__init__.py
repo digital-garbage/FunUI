@@ -9,7 +9,7 @@ MOUNT = "generation.sampling"
 CATEGORY = "sampling"
 STATUS = "experimental"
 REQUIRES = ["video_stream", "audio_stream", "flow_shift"]
-HOOKS = ["attention", "step_after"]
+HOOKS = ["step_before", "step_after"]
 BEFORE = ["streaming", "sla"]
 SWITCH = "enabled"
 
