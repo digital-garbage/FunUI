@@ -65,7 +65,7 @@ class Training:
         return x, x * 0
 
     @contextlib.contextmanager
-    def denoiser(self, shapes=None):
+    def denoiser(self, shapes=None, waiting=0):
         with self.ctx.memory.use(self.names["toy.net"]) as module:
             yield module
 
@@ -328,3 +328,12 @@ def test_held_blocks_are_whole_again_for_the_next_user_of_the_model(rig, monkeyp
     assert wait_for(rig, ("done",)) and len(seen) == 1 and isinstance(seen[0], Net)
     rig.start(request(rig, steps=2))
     assert wait_for(rig, ("done",)) and len(seen) == 1
+
+
+def test_the_blocks_kept_in_system_memory_are_named_before_the_model_goes_to_the_card(rig, monkeypatch):
+    asked = []
+    real = Training.denoiser
+    monkeypatch.setattr(Training, "denoiser", lambda self, shapes=None, waiting=0: (asked.append(waiting), real(self, shapes))[1])
+    rig.start(request(rig, steps=2, swap_blocks=1))
+    wait_for(rig, ("done", "error"))
+    assert asked == [1]

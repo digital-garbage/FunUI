@@ -15,7 +15,8 @@ OUTPUTS = ("video", "audio")
 BASELINE = {
     "needs": ["prompt", "size", "length"],
     "defaults": {"width": 1280, "height": 768, "size_grid": [32, 64, 2048], "length": 124, "length_grid": [17, 5], "fps": 24,
-                 "steps": 50, "sampler": "euler", "schedule": "simple", "shift": 0.0, "audio_shift": 0.0},
+                 "steps": 50, "sampler": "euler", "schedule": "simple", "shift": 0.0, "audio_shift": 0.0,
+                 "references": {"image": 9, "video": 3, "audio": 3}},             # the most of each kind it reads in one run
 }
 MODES = {}
 # The weight formats the loader in server.py can make at load (besides the stored ones).

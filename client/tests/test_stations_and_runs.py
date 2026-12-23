@@ -1591,3 +1591,31 @@ def test_a_streamed_run_whose_backend_died_keeps_the_chunks_that_are_here(tmp_pa
     assert r.file(got["outputs"]["video"][0]["filename"]).read_bytes() == b"ab"
     r._update("j1", {"state": "done", "results": {"video": ["d" * 64]}})          # it was only on another backend: the whole of it replaces the part
     assert r.get("j1")["outputs"]["video"][0]["filename"].startswith("d" * 64)
+
+
+def test_the_decode_only_vae_offers_and_takes_only_video_decoders_for_h3():
+    caps = _every_module()
+    files = [("video.safetensors", "1", ["h3:video_vae"]), ("image.safetensors", "2", ["h3_image:video_vae"]), ("sound.safetensors", "3", ["h3:audio_vae"])]
+    caps = {**caps, "models": caps["models"] + [{"name": n, "kind": "vae", "sha256": c * 64, "fits": f} for n, c, f in files]
+            + [{"name": "untold.safetensors", "kind": "vae", "sha256": "4" * 64}]}
+    decl = stations.modules(caps)["decode_vae"]
+    assert [f["name"] for f in stations._model_files("vae", caps, decl.settings["file"]["fits"]) if f["name"].split(".")[0] in ("video", "image", "sound", "untold")] \
+        == ["video.safetensors", "untold.safetensors"]
+    problems = []
+    assert stations._file_value("2" * 64, decl.settings["file"], caps, "decode_vae", decl, problems) == ""
+    assert problems == ["Decode-only VAE: image.safetensors is made for another part or model. Pick another file for Decode-only VAE, or none."]
+
+
+def test_module_pairs_that_cannot_run_are_refused_before_the_run():
+    caps = _every_module()
+    decls = stations.modules(caps)
+    ids = set(decls)
+    for decl in decls.values():
+        for clash in decl.clashes:
+            other = decls[clash["with"]]                                        # a real module, and settings and values it really has
+            for own, when in ((decl, clash.get("when")), (other, clash.get("with_when"))):
+                for key, want in (when or {}).items():
+                    spec = own.settings[key]
+                    if spec["type"] == "enum":
+                        assert want in [o["value"] for o in spec["options"]]
+    assert {c["with"] for c in decls["streaming"].clashes} == {"two_stage", "few_step"} <= ids

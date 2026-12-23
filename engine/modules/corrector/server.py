@@ -69,7 +69,9 @@ def sample(run) -> None:
         out = call(x, sigma, *rest)
         if state.probing or seen["off"]:
             return out
-        text = run.values.get("prompt")
+        text = run.values.get("chunk_prompt")                      # a streamed chunk may be sampled with words of its own
+        if text is None:
+            text = run.values.get("prompt")
         nxt = interval(sigma, state.sigmas)
         if text is None or nxt is None or text.shape[-1] != net.config.text_dim:
             seen["off"] = True

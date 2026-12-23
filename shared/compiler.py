@@ -23,6 +23,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from . import manifest as manifest_mod
 from . import blocks, vocab
 from .contract import ModelDecl, ModuleDecl
+from .kinds import kind_of
 from .settings import _applies, check_values
 
 BASELINE_PROVIDERS = {"attention": "sdpa", "engine": "native", "precision": "bf16"}
@@ -95,6 +96,13 @@ def _floor(project: dict, models: Dict[str, ModelDecl], server: dict, plan: Plan
     media = project.get("media") or {}
     if "picture" in needs and not media.get("source_image"):
         plan.refusals.append(f"{model.title} cannot run without a start picture.")
+    if "references" in model.traits:
+        given = [kind_of(m.get("name") or "") for role, items in media.items() if str(role).startswith("reference_") for m in items]
+        for kind, most in (model.baseline["defaults"].get("references") or {}).items():
+            count, word = given.count(kind), {"image": "picture", "video": "clip", "audio": "sound"}[kind]
+            if count > most:
+                plan.refusals.append(f"{model.title} reads no {word}s as references. Take {'it' if count == 1 else 'them'} out." if not most else
+                                     f"{model.title} reads at most {most} {word}s as references in one scene, and this one has {count}. Take {count - most} out.")
     if mode in model.modes:
         for role in model.modes[mode].adds:
             if not media.get(role):
@@ -191,8 +199,21 @@ def _choose(project: dict, modules: Sequence[ModuleDecl], model: ModelDecl, serv
     return candidates
 
 
+def _matches(when: Optional[dict], values: dict) -> bool:
+    return all(values.get(k) in (v if isinstance(v, list) else [v]) for k, v in (when or {}).items())
+
+
 def _uses_now(decl: ModuleDecl, values: dict) -> bool:
-    return all(values.get(k) in (v if isinstance(v, list) else [v]) for k, v in decl.uses_when.items())
+    return _matches(decl.uses_when, values)
+
+
+def _clashes(decls: List[ModuleDecl], plan: Plan) -> None:
+    """Two taking-part modules that say they cannot run together: refused here, before anything is loaded."""
+    for d in decls:
+        for clash in d.clashes:
+            other = plan.settings.get(clash["with"])
+            if other is not None and _matches(clash.get("when"), plan.settings[d.id]) and _matches(clash.get("with_when"), other):
+                plan.refusals.append(clash["say"])
 
 
 def _order(decls: List[ModuleDecl], plan: Plan) -> List[ModuleDecl]:
@@ -293,6 +314,7 @@ def compile_plan(project: dict, modules: Iterable[ModuleDecl], models: Dict[str,
     if model is None:
         return plan
     chosen = _choose(project, list(modules), model, server, plan)
+    _clashes(chosen, plan)
     ordered = _order(chosen, plan)
     plan.steps = [(d.station, d.id) for d in ordered]
     for d in ordered:

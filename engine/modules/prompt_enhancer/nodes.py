@@ -386,14 +386,6 @@ def _prompt_id():
     return str(JOB() or "")
 
 
-_SECONDS = re.compile(r"([\d.]+)\s*seconds?", re.I)
-
-
-def prepare(text, settings, video_length=""):
-    """Whatever wrote into the prompt before this module ran (Shot camera sits ahead of it) is already in `text`."""
-    return text
-
-
 def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_length=0, greedy=False,
             temperature=0.7, top_p=0.92, top_k=50, min_p=0.05, repetition_penalty=1.3,
             presence_penalty=0.0, seed=0, thinking=False, thinking_comments=True, thinking_chat=True, thinking_helper=True, helper_max_length=0, helper_temperature=0.3, thinking_budget=0, encoder_file="", image=None, markup=True, use_image=True, shortcuts="",
@@ -410,7 +402,7 @@ def enhance_prompt(text, enabled=False, engine_model="", instructions="", max_le
     prompts = {"chat_prompt": chat_prompt, "notes_prompt": notes_prompt, "compact_prompt": compact_prompt,
                "conversation_prompt": conversation_prompt, "turns_prompt": turns_prompt, "marks_prompt": marks_prompt, "fixed_prompt": fixed_prompt, "edit_prompt": edit_prompt, "refine_prompt": refine_prompt,
                "request_prompt": request_prompt, "briefing_prompt": briefing_prompt}
-    text = prepare(str(text or ""), settings, video_length)
+    text = str(text or "")
     pre = post = ""
     body = text
     if scope == "own":              # only what sits between the global prefix and postfix goes to the model

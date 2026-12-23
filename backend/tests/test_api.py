@@ -557,6 +557,10 @@ def test_a_model_file_is_told_by_its_header_not_its_folder(tmp_path):
     assert identify.fits(other, "checkpoint") == [] and identify.fits(other, "text_encoder") == []
     te = write("te.safetensors", {"model.embed_tokens.weight": [1]})
     assert identify.fits(te, "text_encoder") == ["h3:text_encoder", "h3_image:text_encoder"]
+    block = {"decoder.transformer_blocks.0.scale1": [4]}
+    assert identify.fits(write("video.safetensors", {**block, "decoder.proj_out.weight": [3072, 8]}), "vae") == ["h3:video_vae"]
+    assert identify.fits(write("image.safetensors", {**block, "decoder.proj_out.weight": [768, 8]}), "vae") == ["h3_image:video_vae"]
+    assert identify.fits(write("sol.safetensors", {"blocks.0.scale1": [4], "x_embedder.weight": [8, 24]}), "vae") == ["h3:video_vae"]
     assert identify.fits(Path(tmp_path / "missing.safetensors"), "vae") is None            # unreadable: not told, not refused
 
 

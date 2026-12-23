@@ -21,7 +21,7 @@ FIELDS = {
     "station": "STATION", "settings": "SETTINGS", "requires": "REQUIRES", "uses": "USES",
     "uses_when": "USES_WHEN", "provides": "PROVIDES", "reads": "READS", "writes": "WRITES",
     "hooks": "HOOKS", "after": "AFTER", "before": "BEFORE", "category": "CATEGORY", "family": "FAMILY",
-    "status": "STATUS", "roles": "ROLES", "switch": "SWITCH",
+    "status": "STATUS", "roles": "ROLES", "switch": "SWITCH", "clashes": "CLASHES",
 }
 
 CATEGORIES = frozenset({"continuity", "guidance", "conditioning", "sampling", "post", "system", "model"})
@@ -55,6 +55,8 @@ class ModuleDecl:
     roles: Tuple[str, ...] = ()
     # The bool setting that switches the module on. None: on whenever it can act.
     switch: str = None
+    # Other modules it cannot run with: {"with": module id, "when": {own settings}, "with_when": {the other's settings}, "say": what to change}.
+    clashes: Tuple[dict, ...] = ()
     source: str = ""
 
     @property
@@ -73,6 +75,7 @@ class ModuleDecl:
             "reads": list(self.reads), "writes": list(self.writes), "hooks": list(self.hooks),
             "after": list(self.after), "before": list(self.before), "category": self.category, "family": self.family,
             "status": self.status, "roles": list(self.roles), "switch": self.switch,
+            "clashes": [dict(c) for c in self.clashes],
         }
 
 
@@ -184,12 +187,20 @@ def validate(announcement: Dict[str, Any], source: str = "") -> ModuleDecl:
     if uses_when:                                      # {} is what to_public() gives for none
         _validate_when(uses_when, f"module {module_id!r}'s uses_when", raw, "")
 
+    clashes = announcement.get("clashes") or ()
+    for clash in clashes:
+        if not isinstance(clash, dict) or not isinstance(clash.get("say"), str) or not _ID.match(str(clash.get("with") or "")):
+            raise SchemaError(f"module {module_id!r}'s CLASHES need the other module's id (with) and what to change (say).")
+        if clash.get("when"):
+            _validate_when(clash["when"], f"module {module_id!r}'s clash with {clash['with']!r}", raw, "")
+
     return ModuleDecl(
         id=module_id, title=title, side=side, station=station, mount=mount, settings=settings,
         requires=_names(announcement, "requires", module_id), uses=_names(announcement, "uses", module_id),
         uses_when=dict(uses_when or {}), provides=provided, reads=reads, writes=writes, hooks=hooks,
         after=after, before=before, category=category, family=family.strip(), status=status,
         roles=_names(announcement, "roles", module_id), switch=switch, source=source,
+        clashes=tuple(clashes),
     )
 
 

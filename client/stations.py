@@ -56,7 +56,7 @@ def _spec_for_screens(spec: dict, caps: dict) -> dict:
     """One declared setting in the shape the menus draw. A model-file setting is a pick over the backend's files; its value is the file's sha256."""
     out = dict(spec)
     if spec["type"] == "model":
-        files = [f for f in _model_files(spec["kind"], caps) if f.get("sha256")]
+        files = [f for f in _model_files(spec["kind"], caps, spec.get("fits", "")) if f.get("sha256")]
         out = {k: v for k, v in spec.items() if k not in ("kind",)}
         out.update(type="enum", default="", options=[{"value": "", "label": NONE}] + [{"value": f["sha256"], "label": f["name"]} for f in files])
     return out
@@ -208,9 +208,9 @@ def _offers_negative_prompt(model: ModelDecl) -> bool:
     )
 
 
-def _model_files(kind: str, caps: dict) -> List[dict]:
-    """The backend's files of a kind, without those whose header says they are something else."""
-    return [f for f in caps.get("models") or [] if f.get("kind") == kind and f.get("fits") != []]
+def _model_files(kind: str, caps: dict, fits: str = "") -> List[dict]:
+    """The backend's files of a kind, without those whose header says they are something else. `fits` ("h3:video_vae"): only that part."""
+    return [f for f in caps.get("models") or [] if f.get("kind") == kind and f.get("fits") != [] and (not fits or fits in (f.get("fits") or [fits]))]
 
 
 def _form_value(spec: dict):
@@ -437,7 +437,7 @@ def _widget(key: str, spec: dict, caps: dict) -> dict:
     base = {"name": key, "label": spec.get("label", key), "tooltip": spec.get("hint", ""), "required": False}
     kind = spec["type"]
     if kind == "model":
-        out = {**base, "type": "COMBO", "choices": [NONE] + [f["name"] for f in _model_files(spec["kind"], caps)],
+        out = {**base, "type": "COMBO", "choices": [NONE] + [f["name"] for f in _model_files(spec["kind"], caps, spec.get("fits", ""))],
                "default": NONE, "file": True}
     elif kind in ("int", "float"):
         out = {**base, "type": kind.upper(), "default": spec["default"]}
@@ -462,8 +462,12 @@ def _file_value(value, spec, caps, where, decl, problems):
     """A model-file setting's value as the file's sha256 ('' for none). A file name is read as the file it names."""
     if value in (None, "", NONE):
         return ""
-    files = _model_files(spec["kind"], caps)
+    files = _model_files(spec["kind"], caps, spec.get("fits", ""))
     hit = next((f for f in files if f.get("sha256") == value or f.get("name") == value), None)
+    other = None if hit else next((f for f in _model_files(spec["kind"], caps) if f.get("sha256") == value or f.get("name") == value), None)
+    if other is not None:
+        problems.append(f"{decl.title}: {other['name']} is made for another part or model. Pick another file for {spec['label']}, or none.")
+        return ""
     if hit is None or not hit.get("sha256"):
         problems.append(f"{where}: {decl.title}: {value} is not among the backend's files" + ("" if hit is None else " yet (it is still being read)") + ".")
         return ""

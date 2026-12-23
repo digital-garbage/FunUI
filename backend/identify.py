@@ -39,7 +39,10 @@ def fits(path: Path, kind: str) -> Optional[List[str]]:
             from engine.models.h3.vae import is_h3_vae_state_dict
             if AUDIO_VAE_SIGNATURE_KEY in names:
                 return ["h3:audio_vae"]
-            return [f"{f}:video_vae" for f in H3_FAMILIES] if is_h3_vae_state_dict(names) else []
+            if not is_h3_vae_state_dict(names):
+                return []
+            last = tensors.get("decoder.proj_out.weight")                  # a decoder of single pictures paints one frame, the video ones a group
+            return ["h3_image:video_vae"] if last and int(last["shape"][0]) == 768 else ["h3:video_vae"]
         if kind == "denoiser":
             from engine.models.h3 import dit
             cfg = dit.config_from_state_dict(_meta_state(tensors), meta)

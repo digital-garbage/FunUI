@@ -22,7 +22,7 @@ def post(run) -> None:
         if left <= 0:
             return
         total = int(v["pictures"].shape[0])
-        cut = min(left, total if v.get("chunk", 0) > 0 else total - 1)       # the clip keeps its first chunk's last frame at least
+        cut = min(left, total - 1 if v.get("last") else total)               # only the clip's very last frame always stays
         if cut:
             pictures, sound, cut = cut_opening(v["pictures"], v.get("sound"), v["fps"], v.get("sample_rate", 0), cut) if cut < total else \
                 (v["pictures"][:0], None if v.get("sound") is None else v["sound"][..., :0], total)

@@ -279,8 +279,9 @@ class Memory:
     # --- use ------------------------------------------------------------------------------------
 
     @contextlib.contextmanager
-    def use(self, name: str, working_bytes: Optional[int] = None):
-        """The part's module, on the compute device for the duration of the block. `working_bytes` is the room
+    def use(self, name: str, working_bytes: Optional[int] = None, stay=()):
+        """The part's module, on the compute device for the duration of the block, but for the pieces of it in `stay`, which wait at home (the
+        caller brings them over when it needs them, and calls `take_back` in the end). `working_bytes` is the room
         this use needs beyond the weights (activations); it sets how much of the part may stay resident."""
         with self._lock:
             part = self.parts[name]
@@ -288,7 +289,7 @@ class Memory:
                 if part.on_device and not part.users and self._short(part, working_bytes):
                     self._send_home(part)                # re-plan with the new working room
                 part.working_bytes = working_bytes
-            self._bring(part)
+            self._bring(part, stay)
             self._room_for(part.working_bytes, part.name)          # the weights are in: the working room for this use must fit too
             part.users += 1
         try:
@@ -342,15 +343,20 @@ class Memory:
         free = self._free_for(working_bytes - part.working_bytes)
         return free is not None and free - self.reserve < working_bytes - part.working_bytes
 
-    def _bring(self, part: Part) -> None:
+    def _bring(self, part: Part, stay=()) -> None:
         if part.on_device:
+            for piece in stay:
+                _move(piece, part.home)
             return
         start = time.perf_counter()
-        self._make_room(part.bytes + part.working_bytes, keep=part.name)
-        self._room_for(part.bytes + part.working_bytes, part.name)
+        need = part.bytes - sum(size_of(piece) for piece in stay) + part.working_bytes
+        self._make_room(need, keep=part.name)
+        self._room_for(need, part.name)
         free = self.free_bytes(self.device)
         if part.stream and free is not None and free - self.reserve < part.bytes + part.working_bytes:
             self._bring_partial(part, free)
+        elif stay:
+            self._bring_without(part, stay)
         else:
             self._bring_full(part)
         part.on_device = True
@@ -376,6 +382,26 @@ class Memory:
                 _move(part.module, part.home)
                 raise OutOfMemory(f"The {part.name} needs about {part.bytes / 2**30:.1f} GB on {self.device}, "
                                   f"and there is not that much free even with everything else moved out.") from None
+
+    def _bring_without(self, part: Part, stay) -> None:
+        """Everything but the pieces in `stay` goes over."""
+        waiting = {id(piece) for piece in stay}
+
+        def walk(module):
+            for child in module.children():
+                if id(child) in waiting:
+                    continue
+                if any(id(inner) in waiting for inner in child.modules()):
+                    walk(child)
+                else:
+                    _move(child, self.device)
+            _move_direct_tensors(module, self.device)
+        try:
+            walk(part.module)
+        except torch.OutOfMemoryError:
+            _move(part.module, part.home)
+            raise OutOfMemory(f"The {part.name} needs about {(part.bytes - sum(size_of(p) for p in stay)) / 2**30:.1f} GB on {self.device} with "
+                              f"{len(stay)} block(s) kept in system memory, and there is not that much free.") from None
 
     def _bring_partial(self, part: Part, free: int) -> None:
         """Everything but the blocks goes over; then as many blocks as fit stay, and the rest visit in turns."""

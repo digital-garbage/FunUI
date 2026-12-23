@@ -14,22 +14,17 @@ from typing import List, Optional
 
 import torch
 
+from shared.kinds import kind_of
+
+from . import BASELINE
+
 CANVAS_MULTIPLE = 32
 BASE_SHORT_EDGE = 768
 MAX_PIXELS = 768 * 1344
 REF_IMAGE_SHORT_EDGE = 2048
 FPS = 24
 AUDIO_RATE = 32000
-MAX_IMAGES, MAX_VIDEOS, MAX_AUDIOS = 9, 3, 3
-IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
-VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
-AUDIO_SUFFIXES = {".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac", ".opus"}
-
-
-def kind_of(path, default="image"):
-    """image, video or audio, by the file's name (`default` when the name says nothing)."""
-    suffix = Path(str(path)).suffix.lower()
-    return "video" if suffix in VIDEO_SUFFIXES else "audio" if suffix in AUDIO_SUFFIXES else "image" if suffix in IMAGE_SUFFIXES else default
+MAX_IMAGES, MAX_VIDEOS, MAX_AUDIOS = (BASELINE["defaults"]["references"][kind] for kind in ("image", "video", "audio"))
 
 
 def sniff(path) -> str:

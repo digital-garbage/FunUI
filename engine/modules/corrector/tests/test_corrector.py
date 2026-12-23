@@ -90,3 +90,17 @@ def test_the_fast_path_turns_the_big_layers_into_int8_ones_with_nearly_the_same_
         a = plain(latent, velocity, 0.7, 0.5, text)
         b = fast(latent, velocity, 0.7, 0.5, text)
     assert (a - b).abs().max() < 0.1 * a.abs().max().clamp(min=1e-3)
+
+
+def test_a_streamed_chunk_is_corrected_with_the_words_it_was_sampled_with(tmp_path, monkeypatch):
+    read = []
+    real = server.fix
+    monkeypatch.setattr(server, "fix", lambda net, x, guess, sigma, nxt, text, *rest: (read.append(text.clone()), real(net, x, guess, sigma, nxt, text, *rest))[1])
+    _v, _a, run = go(tmp_path, steps=1, file="f")
+    other = torch.ones_like(run.values["prompt"])
+    run.values["chunk_prompt"] = other
+    model = tiny_h3()
+    cond = H3Conditioning(other, torch.tensor([1, 1, 1, 1]))
+    model.denoise(cond, [torch.Size([1, 8, 3, 6, 6]), torch.Size([1, 6, 2, 5])], 3, run.hooks.state.sigmas, steppers.STEPPERS["euler"], run.hooks.stepper(),
+                  torch.device("cpu"), wrap=run.hooks.wrap, state=run.hooks.state, run_hooks=run.hooks)
+    assert torch.equal(read[0], run.values["prompt"]) and torch.equal(read[-1], other)

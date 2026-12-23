@@ -19,6 +19,15 @@ REQUIRES = ["audio_stream"]
 SWITCH = "enabled"
 BEFORE = ["sla"]                  # Mix Forcing's attention rules sit outside the sparse attention, so they always apply
 
+CLASHES = [
+    {"with": "two_stage", "with_when": {"finish_by": "steppe"},
+     "say": "Streaming does not work with the Steppe upscaler of Two stages. Switch one of them off, or pick another way to finish at full size."},
+    {"with": "two_stage", "when": {"mode": "plain", "motion_continuity": True}, "with_when": {"finish_by": "c2s"},
+     "say": "Streaming's Continue motion between chunks does not work with Two stages' Growing picture. Switch one of them off."},
+    {"with": "few_step", "when": {"mode": "spark"},
+     "say": "Few-step and Streaming's SparkStreamer mode each bring their own weights and steps. Switch one of them off, or pick another Streaming mode."},
+]
+
 _ON = {"enabled": True}
 _PLAIN = {"enabled": True, "mode": "plain"}
 _CLASSIC = {**_PLAIN, "motion_continuity": False}
@@ -63,7 +72,7 @@ SETTINGS = {
     "sound": {"type": "enum", "default": "tail", "label": "Sound the new chunk hears", "ui": "segmented", "options": [
         {"value": "tail", "label": "Sound tail"}, {"value": "all", "label": "All past chunks"}, {"value": "none", "label": "None"}],
               "hint": "With the whole sound of the past chunks in view the model tends to play it again. The last half second lets it carry on from "
-                      "where the sound ends. With motion continuity the tail spans the overlap. None leaves sound unconditioned.", "when": _PLAIN},
+                      "where the sound ends. With motion continuity the tail spans the overlap, and All past chunks needs Keep older chunk history. None leaves sound unconditioned.", "when": _PLAIN},
     "continue_wording": {"type": "bool", "default": False, "label": "Continue wording",
                          "hint": "Adds words of its own to the prompt: every chunk after the first reads it with a short lead-in saying the video continues "
                                  "without a cut. Off, the model reads only your prompt (prefixes, global prompt and postfixes). Without the lead-in each chunk "
@@ -88,7 +97,7 @@ SETTINGS = {
                       "each chunk and show seams less often, but each one costs more and the video grows in bigger steps. SparkStreamer and Mix "
                       "Forcing were trained with 5, so other lengths there are an experiment.", "when": _ON},
     "steps": {"type": "int", "default": 8, "min": 0, "max": 60, "label": "Steps per chunk", "ui": "slider",
-              "hint": "Every chunk runs this many steps of the run's own sampler, so a clip costs chunks times that. 0 keeps the sampler's count. Not used with Few-step, which brings its own steps.",
+              "hint": "Every chunk runs this many steps of the run's own sampler, so a clip costs chunks times that. 0 keeps the sampler's count. Not used with Few-step or the first and full size steps of Two stages, which bring their own.",
               "when": _NOT_SPARK},
     "seam": {"type": "enum", "default": "alone", "label": "Picture decoding", "ui": "segmented", "options": [
         {"value": "alone", "label": "Each chunk alone"}, {"value": "joint", "label": "With the chunk before"}],

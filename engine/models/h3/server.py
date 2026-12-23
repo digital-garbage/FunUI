@@ -1139,7 +1139,7 @@ def _run(manifest, ctx) -> dict:
     streaming = sample_values.get("streaming")
     if streaming is None and frames_out != length:
         ctx.note("Length", f"H3 makes {frames_out} frames where {length} were asked: its clips are 5, 22, 39 ... frames long (steps of 17)")
-    offset, total_steps, shown = [0], [0], [0]
+    chunks, shown = [0, 1], [0]                              # a streamed run sets which chunk of how many this is
 
     def before(i, sigma, x):
         ctx.check_cancel()
@@ -1149,9 +1149,10 @@ def _run(manifest, ctx) -> dict:
 
     def after(i, x, denoised):
         if not torch.isfinite(denoised).all():
-            raise FloatingPointError(f"The denoiser returned NaN or infinity at step {offset[0] + i + 1}.")
-        total = total_steps[0] or hooks.state.steps or steps
-        done_now = min(total, max(shown[0], offset[0] + i + 1))             # the bar only moves forward (a stage plan restarts its own step count)
+            raise FloatingPointError(f"The denoiser returned NaN or infinity at step {i + 1}" + (f" of chunk {chunks[0] + 1}." if chunks[1] > 1 else "."))
+        own = hooks.state.steps or steps                                    # the steps that really run: Two stages counts its own
+        total = own * chunks[1]
+        done_now = min(total, max(shown[0], own * chunks[0] + i + 1))             # the bar only moves forward (a stage plan restarts its own step count)
         shown[0] = done_now
         ctx.progress(done_now, total)
 
@@ -1223,7 +1224,7 @@ def _run(manifest, ctx) -> dict:
         from . import stream
         return stream.run(stream.Env(
             ctx=ctx, model=model, names=names, cond=cond, shapes=shapes, sigmas=sigmas, stepper=steppers.STEPPERS[settings["sampler"]], hooks=hooks,
-            before=before, after=after, offset=offset, total_steps=total_steps, keyframes=keyframes, refs=refs, refs_first=refs_first,
+            before=before, after=after, chunks=chunks, keyframes=keyframes, refs=refs, refs_first=refs_first,
             sample_values=sample_values, seed=manifest["seed"], length=length, fps=FPS, config=streaming, prompt=spoken,
             encode=lambda text: _encode_timed(ctx, model, names, text, precision, images_in, ref_items), motion=motion, keep_clean=bool(manifest.get("keep_clean"))))
     _say(ctx, f"sampling {hooks.state.steps} steps at {width}x{height}, {length} frames", compact="Sampling")

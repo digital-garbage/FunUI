@@ -298,3 +298,30 @@ def test_a_required_text_that_is_empty_is_said_before_the_run_only_where_it_appl
     said = lambda **v: compile_plan(project(settings={"x": v}), [m], MODELS, server(["x"])).refusals        # noqa: E731
     assert any("no text is written" in r for r in said(mark="text", words="  "))
     assert not said(mark="off") and not said(mark="text", words="Fox")
+
+
+def test_two_modules_that_cannot_run_together_are_refused_with_the_way_out():
+    mode = {"type": "enum", "default": "a", "label": "Mode", "options": [{"value": "a", "label": "A"}, {"value": "b", "label": "B"}]}
+    on = {"type": "bool", "default": True, "label": "On"}
+    one = module("one", mount="generation.sampling", switch="enabled", settings={"enabled": on, "mode": mode},
+                 clashes=[{"with": "two", "when": {"mode": "b"}, "with_when": {"mode": ["b"]}, "say": "Switch One or Two off."}])
+    two = module("two", mount="generation.sampling", switch="enabled", settings={"enabled": on, "mode": mode})
+    both = [one, two]
+    def said(**settings):  # noqa: E306
+        return compile_plan(project(settings=settings), both, MODELS, server(["one", "two"])).refusals
+    assert said(one={"mode": "b"}, two={"mode": "b"}) == ["Switch One or Two off."]
+    assert not said(one={"mode": "a"}, two={"mode": "b"}) and not said(one={"mode": "b"}, two={"mode": "a"})
+    assert not said(one={"mode": "b"}, two={"mode": "b", "enabled": False}), "switched off, it is in nobody's way"
+    assert validate({"contract": vocab.CONTRACT_VERSION, **one.to_public()}).clashes == one.clashes
+    with pytest.raises(Exception, match="CLASHES"):
+        module("three", clashes=[{"with": "two"}])
+
+
+def test_more_references_than_the_model_reads_are_refused_before_the_run():
+    reader = {"sd15": model(traits=["unet", "references"], baseline={"needs": ["prompt", "size"], "defaults": {"references": {"image": 9, "video": 3, "audio": 0}}})}
+    def said(*names):  # noqa: E306
+        media = {f"reference_{i + 1}": [{"sha256": H, "name": n}] for i, n in enumerate(names)}
+        return compile_plan(project(media=media), [], reader, server()).refusals
+    assert not said("a.mp4", "b.mov", "c.webm", "d.png")
+    assert said("a.mp4", "b.mp4", "c.mp4", "d.mp4") == ["SD 1.5 reads at most 3 clips as references in one scene, and this one has 4. Take 1 out."]
+    assert said("a.wav") == ["SD 1.5 reads no sounds as references. Take it out."]

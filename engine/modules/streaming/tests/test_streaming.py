@@ -630,3 +630,68 @@ def test_steps_per_chunk_leaves_the_levels_of_a_few_step_adapter_alone():
         streaming.sample(run)
         assert len(hooks.schedule(levels)) == expected
         assert any("Steps per chunk (2) is not used" in n for n in run.notes) is few
+
+
+def test_a_first_chunk_that_is_cut_away_whole_leaves_the_rest_of_the_clip(monkeypatch, tmp_path):
+    from engine.modules.cut_opening import server as cutting
+    Ctx, pushed, saved = setup(monkeypatch)
+    c = Ctx()
+    c.stations = types.SimpleNamespace(has=lambda *names: True, busy=lambda *names: True)
+    plain_join = c.join
+
+    def join(station, values=None, **kw):
+        plain_join(station, values=values, **kw)
+        if station == "post":
+            cutting.post(types.SimpleNamespace(settings={"frames": 20}, values=values, note=lambda text: None))
+    c.join = join
+    server.run(manifest(40), c)
+    got = joined([p for p in pushed if p[2]], tmp_path)
+    assert int(got["video"]["nb_read_frames"]) == 31
+
+
+def test_the_bar_counts_the_steps_that_really_run(monkeypatch):
+    Ctx, pushed, saved = setup(monkeypatch)
+    c, bar = Ctx(), []
+    c.progress = lambda d, t, stage="sample": bar.append((d, t))
+    plain = Fake.denoise
+
+    def staged(self, cond, shapes, seed, sigmas, stepper, hooks, device, state=None, **kw):
+        state.steps = 5                                         # Two stages runs steps of its own, whatever the schedule holds
+        for i in range(5):
+            for hook in hooks["step_after"]:
+                hook(i, torch.zeros(1), torch.zeros(1))
+        return plain(self, cond, shapes, seed, sigmas, stepper, hooks, device, state=state, **kw)
+    monkeypatch.setattr(Fake, "denoise", staged)
+    server.run(manifest(40), c)
+    assert [b for b in bar if b[1] == 15] == [(i + 1, 15) for i in range(15)]
+
+
+def test_with_two_stages_the_log_says_that_steps_per_chunk_is_not_used():
+    from backend.hooks import RunHooks
+    from backend.modules import ModuleRun
+    from engine.modules.streaming import server as streaming
+    for stages, said in ((None, "at most 2 steps per chunk"), (types.SimpleNamespace(c2s=False, steppe=None, steps=2, refine=3), "Steps per chunk (2) is not used"),
+                         (types.SimpleNamespace(c2s=True, steppe=None), "at most 2 steps per chunk")):
+        hooks = RunHooks()
+        run = ModuleRun("streaming", {"enabled": True, "steps": 2}, hooks, None)
+        streaming.sample(run)
+        run.values["stages"] = stages
+        hooks.schedule(torch.linspace(1, 0, 9))
+        assert any(said in n for n in run.notes), run.notes
+
+
+def test_every_chunk_tells_the_modules_the_words_it_is_sampled_with(monkeypatch):
+    Ctx, pushed, saved = setup(monkeypatch, extra={"streaming": {"history": 2, "timed": [(0.8, "a lake")]}})
+    monkeypatch.setattr(Fake, "encode", lambda self, prompt, *a, **k: types.SimpleNamespace(embeds=torch.full((1, 3, 2), float(len(prompt))), token_tags=None))
+    seen, plain, c = [], Fake.denoise, Ctx()
+    values = {}
+    plain_join = c.join
+
+    def join(station, values=None, **kw):
+        plain_join(station, values=values, **kw)
+        if station == "sample":
+            c.values = values
+    c.join = join
+    monkeypatch.setattr(Fake, "denoise", lambda self, *a, **k: (seen.append(None if c.values.get("chunk_prompt") is None else float(c.values["chunk_prompt"][0, 0, 0])), plain(self, *a, **k))[1])
+    server.run(manifest(40), c)
+    assert seen == [None, 6.0, 6.0]

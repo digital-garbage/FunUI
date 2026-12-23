@@ -10,14 +10,6 @@ _NO_CANCEL = lambda: None            # noqa: E731
 _NO_JOB = lambda: ""                 # noqa: E731
 
 
-def unavailable():
-    try:
-        import transformers  # noqa: F401
-    except ImportError:
-        pass                     # GGUF and ternary models need no transformers; the engine says what a model lacks
-    return None
-
-
 def routes():
     from . import routes as r
     return r.routes()

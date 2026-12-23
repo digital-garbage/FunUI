@@ -37,8 +37,7 @@ class Env:
     hooks: Any
     before: Any
     after: Any
-    offset: list
-    total_steps: list
+    chunks: list                            # [the chunk being made, how many there are], for the progress bar
     keyframes: list
     refs: list
     refs_first: Any
@@ -187,7 +186,7 @@ def run(env: Env) -> dict:
     lat_h, lat_w = int(env.shapes[0][-2]), int(env.shapes[0][-1])
     a_len = audio_lengths(n, cf)
     steps = len(env.sigmas) - 1
-    env.total_steps[0] = n * steps
+    env.chunks[1] = n
     station = {"video_decoder": None, "video_decoder_part": None}
     ctx.join("decode", model=model, values=station)
     decoder_part = station["video_decoder_part"] or env.names["h3.vae"]
@@ -207,6 +206,7 @@ def run(env: Env) -> dict:
 
     def cond_of(i):
         cond = chunk_cond(i)
+        env.sample_values["chunk_prompt"] = None if cond is env.cond else getattr(cond, "embeds", None)
         env.sample_values["own_prompt"] = cond is env.cond       # a module that found words in the job's prompt must not look for them in another
         return cond
 
@@ -289,7 +289,7 @@ def run(env: Env) -> dict:
                 else:
                     kfs += history_blocks(done, i, history, anchor, cf, sound, first_in, tail)
                 refs_here = env.refs and (i == 0 or mix is not None or bool(cfg.get("refs_each", True)))      # the reference picture stays in view of every chunk
-                env.offset[0] = i * steps
+                env.chunks[0] = i
                 if cfg.get("camera") is not None:
                     cfg["camera"].origin = cf * i
                     cfg["camera"].chunk = lat_n
@@ -367,7 +367,7 @@ def run(env: Env) -> dict:
                 phase["sound"] += time.perf_counter() - t_snd
                 if finishing:
                     post = {"pictures": frames, "sound": heard[-1], "fps": env.fps, "sample_rate": rate, "encode": None,
-                            "chunk": i, "stream": finish_state}
+                            "chunk": i, "last": i == n - 1, "stream": finish_state}
                     if clean is not None:
                         post["keep_clean"] = clean.add
                     ctx.join("post", model=model, values=post)

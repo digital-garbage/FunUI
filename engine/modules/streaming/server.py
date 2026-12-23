@@ -122,10 +122,13 @@ def sample(run) -> None:
                 if run.values.get("few_step"):                       # the adapter was trained for exactly its own noise levels
                     run.note(f"Few-step brings its own {len(sigmas) - 1} steps, so Steps per chunk ({want}) is not used")
                     return None
+                stages = run.values.get("stages")
+                own = stages is not None and not stages.c2s and stages.steppe is None
+                run.note(f"Two stages brings its own {stages.steps} and {stages.refine} steps, so Steps per chunk ({want}) is not used" if own
+                         else f"at most {want} steps per chunk")
                 idx = torch.linspace(0, len(sigmas) - 1, want + 1).round().long()
                 return sigmas[idx]
             run.hooks.add("schedule", fewer)
-            run.note(f"at most {want} steps per chunk")
     motion = mode == "plain" and bool(s.get("motion_continuity", True))
     if motion:
         history = max(1, min(5, int(s.get("older_count", 1)))) if s.get("older_history") else 0

@@ -412,7 +412,7 @@ class Trainer:
         steps, accum, seed = cfg["steps"], cfg["grad_accumulation"], cfg["seed"]
         lora_dtype = L.DTYPES[cfg["lora_dtype"]]
         shapes = [tuple(data[0]["video"].shape), tuple(data[0]["audio"].shape)]
-        with adapter.denoiser([torch.Size(shapes[0]), torch.Size(shapes[1])]) as net:
+        with adapter.denoiser([torch.Size(shapes[0]), torch.Size(shapes[1])], waiting=cfg["swap_blocks"]) as net:
             lora, held = L.make(cfg["algorithm"], adapter.targets(net), cfg["rank"], cfg["rank"], lora_dtype, device, seed), ()
             try:
                 log.info("%s on %d layers, rank %d, %.1fM trainable values", cfg["algorithm"], len(lora.names), cfg["rank"], lora.count() / 1e6)
@@ -428,8 +428,6 @@ class Trainer:
                 if cfg["swap_blocks"]:
                     blocks = adapter.blocks(net)
                     swap, held = L.swap_hook(blocks, cfg["swap_blocks"], device, bool(cfg["gradient_checkpointing"]))
-                    for i in held:
-                        blocks[i].to("cpu")
                     hooks = [swap]
                     log.info("%d blocks wait in system memory and visit the card one at a time", len(held))
                 amp = device.type == "cuda"                                 # on a processor the model runs in float32 as it is

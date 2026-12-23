@@ -329,3 +329,20 @@ def test_room_for_a_language_model_takes_settled_parts_too():
     mem.unsettle = lambda p: (setattr(p, "settled", False), room.__setitem__(0, 100))
     mem.free_for_outside(50)
     assert not part.settled and room[0] == 100
+
+
+def test_pieces_that_stay_home_never_visit_the_card_and_need_no_room_there():
+    net = Net()
+    size = block_size(net)
+    total = sum(p.numel() * p.element_size() for p in net.parameters()) + 4
+    moved = []
+    for i, block in enumerate(net.blocks):
+        block.to = (lambda i, real: lambda *a, **k: (moved.append((i, str(a[0]))), real(*a, **k))[1])(i, block.to)
+    free = {"now": total - 3 * size}
+    mem = Memory(device="meta", reserve_bytes=0, force_moves=True, free_bytes=lambda d: free["now"])
+    mem.register("dit", net)
+    moved.clear()
+    with mem.use("dit", working_bytes=0, stay=net.blocks[:3]) as m:
+        assert [next(b.parameters()).device.type for b in m.blocks] == ["cpu"] * 3 + ["meta"] * 3
+        assert m.inp.weight.device.type == m.scale.device.type == "meta"
+    assert not any(i < 3 and to == "meta" for i, to in moved)

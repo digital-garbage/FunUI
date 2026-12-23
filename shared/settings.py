@@ -92,6 +92,8 @@ def validate_setting(key: str, spec: Any, siblings: Dict[str, dict]) -> dict:
             raise SchemaError(f"{where} picks a model file and must say which kind: one of {', '.join(sorted(MODEL_KINDS))}.")
         if spec["default"] != "":
             raise SchemaError(f"{where} picks a model file; its default must be \"\" (none), since no file is on every server.")
+        if "fits" in spec and (not isinstance(spec["fits"], str) or ":" not in spec["fits"]):
+            raise SchemaError(f"{where}: fits names the model and the part the file must be made for, such as h3:video_vae.")
         if "optional" in spec and not isinstance(spec["optional"], bool):
             raise SchemaError(f"{where}: optional must be true or false.")
     else:

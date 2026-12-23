@@ -101,14 +101,6 @@ class Training:
     def fit(self, available: int) -> int:
         return fit_frames(available)
 
-    def problems(self, cfg: dict) -> list:
-        out = []
-        if cfg.get("algorithm", "LoRA") not in ALGORITHMS:
-            out.append(f"{NAME} trains {', '.join(ALGORITHMS)}; {cfg['algorithm']} is not available for it")
-        if cfg.get("resolution", 512) % STEP:
-            out.append(f"the size must be a multiple of {STEP}")
-        return out
-
     # --- the parts of the data
     def encode_text(self, text: str, precision: str = "fp32"):
         """The caption as conditioning, kept on the processor."""
@@ -141,10 +133,15 @@ class Training:
 
     # --- the learning
     @contextlib.contextmanager
-    def denoiser(self, working_shapes=None):
-        """The denoiser on the card, ready to be trained through."""
+    def denoiser(self, working_shapes=None, waiting: int = 0):
+        """The denoiser on the card, ready to be trained through. The first `waiting` blocks stay in system memory from the start: a card that
+        holds the model only without them never has to hold it whole."""
+        blocks = self.blocks(self.model.denoiser)[:max(0, waiting)]
         working = denoise_working(working_shapes) * 3 if working_shapes else None       # a backward pass keeps about three times a sampling step's room
-        with self.ctx.memory.use(self.names["h3.dit"], working_bytes=working) as module:
+        if blocks:
+            from backend.memory import size_of
+            working = (working or 0) + max(size_of(b) for b in blocks)                 # one of them visits at a time
+        with self.ctx.memory.use(self.names["h3.dit"], working_bytes=working, stay=blocks) as module:
             module.requires_grad_(False)
             yield module
 

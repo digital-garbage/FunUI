@@ -16,7 +16,7 @@ OUTPUTS = ("picture",)
 BASELINE = {
     "needs": ["prompt", "size"],
     "defaults": {"width": 2048, "height": 2048, "size_grid": [16, 16, 16384], "length": 1, "fps": 1,
-                 "steps": 6, "sampler": "euler", "schedule": "simple"},
+                 "steps": 6, "sampler": "euler", "schedule": "simple", "references": {"video": 0, "audio": 0}},
 }
 MODES = {}
 # The weight formats the loader in server.py can make at load (besides the stored ones).
