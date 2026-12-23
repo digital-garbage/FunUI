@@ -164,9 +164,8 @@ export default {
     }
     async function launchRun(resumeId) {
       const from = (resumeId && ui.run.set) || session.name;
-      await session.flush();
       let doc;
-      try { doc = await setOf(from); } catch (err) { setRun({ shown: true, active: false, state: "paused", error: err.message, message: "" }); draw(); return; }
+      try { await session.stored(); doc = await setOf(from); } catch (err) { setRun({ shown: true, active: false, state: resumeId ? "paused" : "error", error: err.message, message: "" }); draw(); return; }
       if (!doc) return;
       const settings = settingsOf(doc);
       delete settings.preview_strength;               // used by the previews only

@@ -634,6 +634,11 @@ export function createProject({ onChange, onError, onOpen, onSaved, onJoined, ke
     get canRedo() { return Boolean(project) && future.length > 0; },
 
     flush,
+    /** For work that reads the saved project on the server: the edits are written, or this says that they could not be. */
+    async stored() {
+      await flush();
+      if (project && gone !== project.id && saveFailed && dirty) throw new Error("The project could not be saved, so this was not started: it would use an older version. Check the connection and try again.");
+    },
     /** The page is going away (reload, close): write what the autosave timer has not yet, in a request that outlives the page. */
     leave() { if (dirty && project) flush(project, true); },
     /** Whether closing the page now could lose the last edit: the project is too big for a request that outlives the page. */

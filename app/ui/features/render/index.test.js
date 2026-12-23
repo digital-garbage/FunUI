@@ -15,7 +15,7 @@ test("the triangle on Render saves only the sound, the button itself the video",
     const host = document.createElement("div"); document.body.append(host);
     const scene = { id: "s", kind: "video", source_image: "m", duration_sec: 2 };
     const open = { id: "p", scenes: [scene], scene_renders: { s: { media: { filename: "a.mp4", type: "output" } } }, audio_tracks: [{ id: "t", kind: "detached" }], frame_rate: 25, num_frames_per_scene: 50 };
-    const app = { project: { project: open, pref: (_k, d) => d, setPref() {}, flush: async () => {} }, editorSettings: [], actions: [], on: () => () => {}, say() {} };
+    const app = { project: { project: open, pref: (_k, d) => d, setPref() {}, stored: async () => {} }, editorSettings: [], actions: [], on: () => () => {}, say() {} };
     feature.setup({ host, app });
     const settle = async (n) => { for (let i = 0; i < 200 && sent.length < n; i += 1) await new Promise((r) => real(r, 5)); await new Promise((r) => real(r, 20)); };
     host.querySelectorAll("button")[0].click(); await settle(1);
@@ -38,7 +38,7 @@ test("a render that was running when the page was loaded again is picked up and 
     const { default: feature } = await import("./index.js");
     const host = document.createElement("div"); document.body.append(host);
     let said = 0, heard = null;
-    const app = { project: { project: null, pref: (_k, d) => d, setPref() {}, flush: async () => {} }, editorSettings: [], actions: [], on: (fn) => { heard = fn; return () => {}; }, say() { said += 1; } };
+    const app = { project: { project: null, pref: (_k, d) => d, setPref() {}, stored: async () => {} }, editorSettings: [], actions: [], on: (fn) => { heard = fn; return () => {}; }, say() { said += 1; } };
     feature.setup({ host, app });
     assert.deepEqual(asked, [], "no project, nothing to ask");
     app.project.project = { id: "p", scenes: [] };

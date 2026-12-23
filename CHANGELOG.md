@@ -14,6 +14,10 @@ What is new in each version, in plain words. Newest first.
 - The triangle on **Render** offers to save only the sound of the timeline, as one audio file.
 - A render is kept in the media bin by the app itself, so nothing is lost when the page is closed or loaded again meanwhile, and the page picks the running render up again.
 - A remote backend that stops answering is reached again, up to ten times, in a window that shows the tries. You can cancel, which starts nothing and keeps the connection remembered, or switch to the backend on this computer when there is one. FunUI no longer switches by itself.
+- Upscale and Interpolate set to **On every render** also take a clip that finished while another project was open.
+- Render, Export and LoRA training do not start from an older copy when the latest edits could not be saved: a message says so. A training set keeps such edits for the next save.
+- A rule change you allow in the enhancer's chat is only saved in the project the message was sent from.
+- A variable keeps its value while its name is empty.
 - **Video input** in the Project tab works again: a reference video is cropped, resized and cut to the chosen frames on this computer, and the run gets the finished clip. Its settings are greyed out while it is off, and offer the size the project really uses.
 - Changing the model in Settings picks that model's own files instead of keeping the last model's.
 - Streaming in SparkStreamer mode without its adapter file is refused before the run, and no longer runs in Plain mode instead.

@@ -70,7 +70,7 @@ function always(doc) {
   const app = { dom: createDom(), project, selection: { focus: "a", ids: ["a"] }, has: new Set(), editorSettings: [], openSettings() {}, on: (fn) => { heard.push(fn); return () => {}; },
     api: { upscaleModels: async () => ({ models: ["m"], rtx: null }), upscale: async (media) => { asked.push(media.filename); return { job_id: "j" }; }, upscaleJob: () => new Promise(() => {}), stopJob() {} } };
   hub.setup({ host: document.createElement("div"), app });
-  return { asked, change: async () => { heard.forEach((f) => f("change")); await new Promise((r) => setTimeout(r, 10)); } };
+  return { asked, open: (pr) => { project.project = pr; }, change: async () => { heard.forEach((f) => f("change")); await new Promise((r) => setTimeout(r, 10)); } };
 }
 
 test("Always upscales a finished render, not a clip that was split or a take stepped back to", async () => {
@@ -88,4 +88,20 @@ test("Always upscales a finished render, not a clip that was split or a take ste
   doc.scene_variants.a.push({ media: file("new.mp4"), promptId: "p3" });
   await change(); await change();
   assert.deepEqual(asked, ["new.mp4"]);
+});
+
+test("Always also upscales a render that finished while another project was open, once, and nothing the project had before", async () => {
+  const file = (filename) => ({ media: { filename, subfolder: "", type: "temp" } });
+  const make = (id, name) => ({ id, frame_rate: 24, num_frames_per_scene: 97, editor_settings: { upscaleMode: "always", upscaleModel: "m" }, scenes: [{ id: "a", text: "x" }], scene_renders: { a: file(name) }, scene_variants: { a: [file(name)] } });
+  const first = make("P", "old.mp4"), other = make("Q", "else.mp4");
+  const { asked, change, open } = always(first);
+  await change();
+  open(other); await change();
+  first.scene_renders.a = file("late.mp4"); first.scene_variants.a.push(file("late.mp4"));          // the run of P ends now
+  await change();
+  assert.deepEqual(asked, []);
+  open(structuredClone(first)); await change(); await change();
+  assert.deepEqual(asked, ["late.mp4"]);
+  open(null); await change(); open(other); await change(); open(first); await change();
+  assert.deepEqual(asked, ["late.mp4"]);
 });

@@ -2,6 +2,22 @@
 // scene that plays it, and remembering which steps a file has been through so two "always" modes can never feed each other forever. Pure of the page.
 export const keyOf = (m) => `${m.type || "output"}/${m.subfolder || ""}/${m.filename}`;
 
+/** For the "always" modes: a function to call at every change of the open project, that answers the media rendered since the last call. What was there
+ *  when a project was first opened is left alone, and so is a file that is already on a clip or among the takes: a split, or stepping to another
+ *  take, makes no video. A render that arrived while another project was open is answered when its project is opened again. */
+export function freshRenders() {
+  const left = new Map();                                      // project id -> the files it had when it was left
+  let seen = null, obj = null, id = "";
+  const files = (pr) => new Set([...Object.values(pr.scene_renders || {}), ...Object.values(pr.scene_variants || {}).flat()].filter((r) => r && r.media).map((r) => keyOf(r.media)));
+  return (open) => {
+    if (seen && (!open || open.id !== id)) { left.set(id, seen); seen = null; }
+    if (!open) { obj = null; id = ""; return []; }
+    const now = files(open), before = open === obj ? seen : open.id !== id ? left.get(open.id) : null;       // undo and redo put an older copy of the same project back: not a new render
+    obj = open; id = open.id; seen = now;
+    return before ? [...new Map(Object.values(open.scene_renders || {}).filter((r) => r && r.media && !before.has(keyOf(r.media))).map((r) => [keyOf(r.media), r.media])).values()] : [];
+  };
+}
+
 const active = new Map();                                      // id -> its stop call, for the Upscale / Interpolate jobs this page is waiting for
 const asked = new Set();                                       // ids Stop was pressed for: whatever ends them afterwards is a stop
 const listeners = [];

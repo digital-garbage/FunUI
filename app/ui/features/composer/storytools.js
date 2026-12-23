@@ -12,7 +12,7 @@ export function variableName(typed, others = []) {
   return out;
 }
 
-/** `$name` → text, filled in at generation. Rows commit on leaving the field; empty names are dropped on save. */
+/** `$name` → text, filled in at generation. Rows commit on leaving the field; a row left with neither a name nor a value is dropped. */
 const varView = new Map();   // "project:row" -> { s, e, top, focus }: each value box's caret and scroll, kept across redraws and tab switches
 export function variablesPanel(app, own) {
   const p = app.project, page = c.region.stack({ gap: "xs" });
@@ -41,8 +41,8 @@ export function variablesPanel(app, own) {
     c.toolbar.default({ items: [c.hint.default({ text: "Write $name in a prompt; it becomes the variable's text when you generate." })],
       trailing: [c.button.sm({ label: "+ Add variable", tone: "ghost", disabled: !p.project, onClick: () => { write([...rows(), { name: freeName(), value: "" }]); draw(); toNew(); } })] }),
     c.list.columns({ columns: ["Name", "Value"], empty: "No variables yet.", onRemove: (_, i) => { write(rows().filter((_v, k) => k !== i)); draw(); },
-      items: rows().map((v, i) => { const name = c.input.sm({ label: "Name", value: v.name, placeholder: "name", onCommit: (x) => { const l = clone(rows()); l[i].name = variableName(x, l.filter((_, k) => k !== i).map((o) => o.name)); const other = l[i].name !== x; write(l); if (other) name.setValue(l[i].name); } });
-        return { label: `$${v.name}`, cells: [name,
+      items: rows().map((v, i) => { const name = c.input.sm({ label: "Name", value: v.name, placeholder: "needs a name", onCommit: (x) => { const l = clone(rows()); l[i].name = variableName(x, l.filter((_, k) => k !== i).map((o) => o.name)); const other = l[i].name !== x; write(l); if (other) name.setValue(l[i].name); } });
+        return { label: v.name ? `$${v.name}` : "a variable without a name", cells: [name,
           c.textarea.md({ fold: true, label: "Value", value: v.value, placeholder: "text", onCommit: (x) => { const l = clone(rows()); l[i].value = x; write(l); } })] }; }) }),
   ]); restore(); };
   draw();

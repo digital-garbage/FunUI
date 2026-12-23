@@ -20,7 +20,7 @@ export default {
       const open = p.project, { clips, missing } = clipSpecs(open, new Set(sel.ids));
       if (!clips.length) return tell("Generate the picked clip(s) first, or pick a video clip that has media."), null;
       if (missing && !(await c.modal.dialogue({ title: "Some clips have no render", message: `${missing} picked clip(s) have no render yet and will be skipped. Continue with ${clips.length}?`, confirmLabel: "Continue" }).result)) return null;
-      await p.flush();
+      await p.stored();
       const state = await runJob(`${RENDER}/projects/${open.id}/export-clips`, { clips });
       return state.state === "done" ? state : (tell(state.detail || "The export failed."), null);
     }

@@ -136,7 +136,7 @@ function autoTag({ app, session, ui }) {
   const bar = running ? c.progress.bar({ value: job.done || 0, max: job.total || 1, label: "Tagging" }) : null;
   const run = c.button.md({ label: running ? "Stop tagging" : "Tag now", tone: running ? "danger" : "primary", disabled: !running && state !== "ready", title: running || state === "ready" ? "" : fetching ? "The tagger is still being downloaded" : "Download the tagger first", onClick: async () => {
     if (running) { try { await app.api.trainAutotagCancel(); } catch (err) { c.toast.warn({ text: `Could not stop tagging: ${err.message}` }); } return; }
-    await session.flush();
+    try { await session.stored(); } catch (err) { c.toast.warn({ text: err.message }); return; }
     const items = session.doc.items;
     const ids = items.filter((i) => (t.scope === "all" ? true : t.scope === "selected" ? ui.selected.has(i.id) : !i.caption.trim())).map((i) => i.id);
     if (!ids.length) { c.toast.info({ text: "No items match that choice." }); return; }

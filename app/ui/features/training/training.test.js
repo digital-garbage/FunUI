@@ -740,3 +740,33 @@ test("a run this tab followed is followed again after a reload, with the window 
   assert.deepEqual(await once("older"), []);
   delete globalThis.sessionStorage;
 });
+
+test("a set that could not be saved keeps its edits for the next save, and nothing that reads the saved set starts", async () => {
+  const { makeSession } = await import("./state.js");
+  const saved = []; let down = true, reads = 0;
+  const api = { trainSets: async () => ({ sets: [] }), trainSet: async (name) => { reads += 1; return { name, trigger: "", items: [] }; }, trainAdd: async () => assert.fail("added to the older set"),
+    trainSaveSet: async (name, d) => { if (down) throw new TypeError("no network"); saved.push([name, d.trigger]); } };
+  const s = makeSession(api);
+  await s.open("cats");
+  s.edit((d) => { d.trigger = "mycat"; });
+  await assert.rejects(s.stored(), /could not be saved/);
+  await assert.rejects(s.add([]), /could not be saved/);
+  await s.open("dogs"); await s.reload();
+  assert.deepEqual([s.name, s.doc.trigger, reads], ["cats", "mycat", 1]);
+  down = false;
+  await s.stored();
+  assert.deepEqual(saved, [["cats", "mycat"]]);
+  await s.open("dogs");
+  assert.equal(s.name, "dogs");
+});
+
+test("an edit the server refused is told once and does not hold the set open", async () => {
+  const { makeSession } = await import("./state.js");
+  const s = makeSession({ trainSet: async (name) => ({ name }), trainSaveSet: async () => { throw Object.assign(new Error("No such set"), { status: 404 }); } });
+  await s.open("cats");
+  s.edit(() => {});
+  await s.flush();
+  assert.match(s.error, /No such set/);
+  await s.open("dogs");
+  assert.equal(s.name, "dogs");
+});

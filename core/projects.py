@@ -300,20 +300,19 @@ def _clean_video(raw) -> dict:
 def _clean_variables(raw) -> list:
     """[{"name": str, "value": str}, ...] -- anything else in a slot is
     dropped rather than guessed at, the same rule every other field reads
-    back out of a project file follows. A name that is empty after stripping
-    the leading `$` is not a variable anyone could ever reference, so it is
-    dropped rather than kept as a row nothing can ever match."""
+    back out of a project file follows. A row without a name is kept while it
+    holds a value (its name is about to be typed again) and dropped when both
+    are empty; nothing can refer to it until it has a name."""
     if not isinstance(raw, list):
         return []
     out = []
     for item in raw:
         if not isinstance(item, dict):
             continue
-        name = str(item.get("name") or "").lstrip("$").strip()
-        if not name:
-            continue
-        value = item.get("value")
-        out.append({"name": name[:MAX_NAME], "value": value if isinstance(value, str) else ""})
+        name = str(item.get("name") or "").strip().lstrip("$").strip()
+        value = item["value"] if isinstance(item.get("value"), str) else ""
+        if name or value:
+            out.append({"name": name[:MAX_NAME], "value": value})
     return out
 
 

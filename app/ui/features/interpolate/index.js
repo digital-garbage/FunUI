@@ -2,7 +2,7 @@
 import { composer as c } from "../../composer/composer.js";
 import { inPlace } from "../../shell/place.js";
 import { genUnitId, isGenerative, unitRoot } from "../../shell/scenes.js";
-import { derived, free, keyOf, onGaveUp, plays, swap, take, wentThrough } from "../../shell/renders.js";
+import { derived, free, freshRenders, keyOf, onGaveUp, plays, swap, take, wentThrough } from "../../shell/renders.js";
 import { DEFAULTS, RTX, interpolate, modeLabel } from "./job.js";
 
 export default {
@@ -65,21 +65,12 @@ export default {
     // Upscale goes first when both are on "always"; when it cannot (no model, no RTX, an error) the render is interpolated as it is
     onGaveUp((media, step) => { if (step === "upscale" && p.pref("interpolateMode", "never") === "always") run(media); });
 
-    // "Always": a render that appears after the project was opened is interpolated. What was there on open is left alone.
-    // Nor is a file that is already on a clip or among the takes: a split, or stepping to another take, makes no video.
-    let seen = null, obj = null;
-    const files = (pr) => new Set([...Object.values(pr.scene_renders || {}), ...Object.values(pr.scene_variants || {}).flat()].filter((r) => r && r.media).map((r) => keyOf(r.media)));
+    const fresh = freshRenders();                        // "Always": every new render is interpolated
     const watch = () => {
-      const open = p.project;
-      if (!open) { seen = null; obj = null; return; }
-      const now = files(open);
-      if (open !== obj || !seen) { obj = open; seen = now; return; }       // another project, or undo/redo put an older copy back: not a new render
-      if (p.pref("interpolateMode", "never") === "always") {
-        const fresh = new Map(Object.values(open.scene_renders || {}).filter((r) => r && r.media && !seen.has(keyOf(r.media))).map((r) => [keyOf(r.media), r.media]));
-        const pending = (m) => p.pref("upscaleMode", "never") === "always" && !wentThrough(m, "upscale");   // Upscale goes first; its result comes back as a new render
-        for (const media of fresh.values()) if (!pending(media)) run(media);
-      }
-      seen = now;
+      const made = fresh(p.project);
+      if (p.pref("interpolateMode", "never") !== "always") return;
+      const pending = (m) => p.pref("upscaleMode", "never") === "always" && !wentThrough(m, "upscale");   // Upscale goes first; its result comes back as a new render
+      made.filter((m) => !pending(m)).forEach((media) => run(media));
     };
 
     app.editorSettings.push(() => {

@@ -26,7 +26,7 @@ export default {
         if (!sound && !(await c.modal.dialogue({ title: "Render without clips?", message: "There is no generated clip to use. The video will have your overlays and sound on a black picture.", confirmLabel: "Render" }).result)) return;
       } else if (missing) tell(`${missing} scene(s) have no render yet and are left out.`);
       await toTheEnd(async (onStatus) => {
-        await p.flush();
+        await p.stored();
         return runJob(`${RENDER}/projects/${open.id}/render`, { clips, size: sizeOf(open, app.pipeline && app.pipeline.slots && app.pipeline.slots()), real_fps: p.pref("renderRealFps", false) === true, sound_only: sound }, onStatus);
       });
     }

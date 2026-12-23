@@ -159,12 +159,14 @@ export function chat(app, own) {
     const comment = () => { if (addComment(app, draft(), last, tail)) { setDraft(""); draw(true); } };
     const eng = engineOf(inp), canChat = inp.to_chat === true && Boolean(inp.encoder_file || eng);
     // The model proposes a change to one of its own rules: the person decides, an allowed text is saved into the project.
-    const proposal = async (ev, sl) => {
+    const proposal = async (ev, sl, sentIn) => {
       const answer = await askEdit(ev);
       if (answer === null) return;                                  // no answer in time: the server tells the model so itself
       let why = "";
       try {
-        if (answer && !(sl && app.pipeline)) why = "the Prompt enhancer is not in the pipeline any more";
+        if (answer && (p.project && p.project.id) !== sentIn) {          // the rule belongs to the project the message was sent from
+          why = "another project was opened"; c.toast.warn({ text: "The change was not made: another project was opened meanwhile." });
+        } else if (answer && !(sl && app.pipeline)) why = "the Prompt enhancer is not in the pipeline any more";
         else if (answer && sl && app.pipeline) {
           await app.pipeline.save({ inputs: { [sl.id]: { [ev.field]: ev.new } } });
           const bad = ((app.pipeline.saveNotes && app.pipeline.saveNotes()) || []).find((n) => /^could not save/i.test(String(n)));       // save() reports a failure as a note, it does not throw
@@ -192,7 +194,7 @@ export function chat(app, own) {
           try {
             r = await app.api.enhancerChatStream(body, (ev) => {
               if (ev.kind === "discard") { live.thinking = dropEnd(live.thinking, ev.thinking); live.answer = dropEnd(live.answer, ev.answer); } else if (ev.kind === "thinking") live.thinking += ev.text; else if (ev.kind === "answer") live.answer += ev.text; else if (ev.kind === "status") live.status = ev.text; else if (ev.kind === "end" && ev.tps) live.tps = ev.tps;
-              else if (ev.kind === "edit_request") proposal(ev, slot);
+              else if (ev.kind === "edit_request") proposal(ev, slot, sentIn);
               show();
             });
           } finally { live = null; }

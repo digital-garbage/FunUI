@@ -763,3 +763,15 @@ test("leaving the page writes an edit the autosave timer has not reached, in a r
   p.leave();                                                                  // nothing new: no second write
   assert.equal(keep.length, 1);
 });
+
+test("stored() writes the edits, and says so when they could not be written", async () => {
+  const { sent } = server(), works = globalThis.fetch;
+  const p = createProject({});
+  await p.start();
+  p.setNegative("blurry");
+  globalThis.fetch = async (path, opts = {}) => { if (opts.method === "PUT") throw new TypeError("no network"); return works(path, opts); };
+  await assert.rejects(p.stored(), /could not be saved/);
+  globalThis.fetch = works;
+  await p.stored();
+  assert.equal(sent.at(-1).negative, "blurry");
+});

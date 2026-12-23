@@ -2,7 +2,7 @@
 import { composer as c } from "../../composer/composer.js";
 import { inPlace } from "../../shell/place.js";
 import { genUnitId, isGenerative, unitRoot } from "../../shell/scenes.js";
-import { derived, free, gaveUp, take, wentThrough } from "../../shell/renders.js";
+import { derived, free, freshRenders, gaveUp, take, wentThrough } from "../../shell/renders.js";
 import { RTX, RTX_DEFAULTS, keepsSize, keyOf, plays, qualityLabel, swap, upscale } from "./job.js";
 
 export default {
@@ -75,21 +75,8 @@ export default {
         title: "Upscale this video with the engine picked in Settings ▸ Editor. The original stays in the takes.", onClick: () => run(media, true) }).node);
     }
 
-    // "Always": a render that appears after the project was opened is upscaled. What was there on open is left alone.
-    // Nor is a file that is already on a clip or among the takes: a split, or stepping to another take, makes no video.
-    let seen = null, obj = null;
-    const files = (pr) => new Set([...Object.values(pr.scene_renders || {}), ...Object.values(pr.scene_variants || {}).flat()].filter((r) => r && r.media).map((r) => keyOf(r.media)));
-    const watch = () => {
-      const open = p.project;
-      if (!open) { seen = null; obj = null; return; }
-      const now = files(open);
-      if (open !== obj || !seen) { obj = open; seen = now; return; }       // another project, or undo/redo put an older copy back: not a new render
-      if (p.pref("upscaleMode", "never") === "always") {
-        const fresh = new Map(Object.values(open.scene_renders || {}).filter((r) => r && r.media && !seen.has(keyOf(r.media))).map((r) => [keyOf(r.media), r.media]));
-        for (const media of fresh.values()) run(media);
-      }
-      seen = now;
-    };
+    const fresh = freshRenders();                        // "Always": every new render is upscaled
+    const watch = () => { const made = fresh(p.project); if (p.pref("upscaleMode", "never") === "always") made.forEach((media) => run(media)); };
 
     app.editorSettings.push(() => {
       const page = c.region.stack({ gap: "md" });

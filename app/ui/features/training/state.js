@@ -34,11 +34,16 @@ export function makeSession(api) {
     queued = null;
     const was = s.error;
     s.saving = true;
-    try { await api.trainSaveSet(name, doc); s.error = ""; } catch (err) { s.error = `Could not save the set: ${err.message}`; }
+    try { await api.trainSaveSet(name, doc); s.error = ""; } catch (err) {
+      s.error = `Could not save the set: ${err.message}`;
+      if (!(err.status >= 400 && err.status < 500)) queued = queued || { name, doc };       // nothing was refused, it only did not arrive: the next save takes it along
+    }
     s.saving = false;
     if (s.error !== was) emit();                    // a saved edit changes nothing on screen; redrawing would take the cursor out of the box being typed in
   }
   s.flush = async () => { clearTimeout(timer); timer = null; await push(); };
+  /** For work that reads the saved set on the server: the edits are written, or this says that they could not be. */
+  s.stored = async () => { await s.flush(); if (queued) throw new Error("The training set could not be saved, so this was not started: it would use an older version. Check the connection and try again."); };
   /** Change the open set in place and save it soon. Does not redraw: the controls on screen already show the edit. */
   s.edit = (change) => {
     if (!s.doc) return;
@@ -60,6 +65,7 @@ export function makeSession(api) {
   };
   s.open = async (name) => {
     await s.flush();
+    if (queued) { emit(); return; }                  // the open set still holds an edit that is saved nowhere: it stays open, and the line above it says why
     s.name = name || "";
     s.doc = null;
     if (name) {
@@ -68,17 +74,17 @@ export function makeSession(api) {
     emit();
   };
   /** Take the server's version of the open set (after it changed there). */
-  s.reload = async () => { await s.flush(); if (s.name) { try { s.doc = await api.trainSet(s.name); } catch (err) { s.error = err.message; } } await s.refresh(); };
+  s.reload = async () => { await s.flush(); if (s.name && !queued) { try { s.doc = await api.trainSet(s.name); } catch (err) { s.error = err.message; } } await s.refresh(); };
   s.add = async (entries) => {
     if (!s.name) throw new Error("Make or pick a set first.");
-    await s.flush();
+    await s.stored();
     const out = await api.trainAdd(s.name, entries);
     s.doc = out.set;
     await s.refresh();
     return out.added;
   };
   s.create = async (name) => { await api.trainCreateSet(name); await s.refresh(); await s.open(name); };
-  s.remove = async () => { if (s.name) { await api.trainDeleteSet(s.name); } await s.open(""); await s.refresh(); };
+  s.remove = async () => { if (s.name) { await api.trainDeleteSet(s.name); } clearTimeout(timer); queued = null; await s.open(""); await s.refresh(); };
   s.counts = () => {
     const out = {};
     for (const item of (s.doc && s.doc.items) || []) out[item.label] = (out[item.label] || 0) + 1;

@@ -497,11 +497,13 @@ def test_a_fresh_project_has_no_variables():
     assert projects.Project().variables == []
 
 
-def test_a_variable_with_no_name_is_dropped():
+def test_a_variable_without_a_name_keeps_its_value_and_changes_no_prompt():
+    from core import shortcuts
     p = projects.Project.from_dict({"variables": [
-        {"name": "", "value": "x"}, {"name": "  ", "value": "y"}, {"name": "ok", "value": "z"},
+        {"name": "", "value": "x"}, {"name": " $ ", "value": ""}, {"value": 5}, {"name": "ok", "value": "z"},
     ]})
-    assert p.variables == [{"name": "ok", "value": "z"}]
+    assert p.variables == [{"name": "", "value": "x"}, {"name": "ok", "value": "z"}]
+    assert shortcuts.resolve_variables("$ok costs $ 5 and $", p.variables) == "z costs $ 5 and $"
 
 
 def test_a_leading_dollar_in_a_saved_variable_name_is_stripped():
