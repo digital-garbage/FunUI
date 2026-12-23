@@ -89,7 +89,7 @@ export const models = (app) => function mount(ctx = {}) {
     const role = projectOwned(slot, name), p = app.project;
     if (!role || !p || !p.project) return fallback;
     const field = role.at === "project.resolution_basis" ? "resolution_basis" : DRIVEN[role.drives];
-    const now = field ? p.project[field] : (p.video || {})[role.input] ?? (p.video || {})[role.was];
+    const now = field ? p.project[field] : (p.video || {})[role.input];
     return now === undefined || now === null ? fallback : now;
   };
   const setProjectOwned = (slot, name) => {

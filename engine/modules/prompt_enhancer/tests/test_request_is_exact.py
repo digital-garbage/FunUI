@@ -132,10 +132,17 @@ def test_every_picture_of_the_scene_is_shown_and_a_clip_among_them_is_left_out(t
     for n in range(1, 10):
         (tmp_path / str(n)).write_bytes(b"\0\0\0\x18ftypmp42 a clip") if n == 3 else Image.new("RGB", (8 + n, 8)).save(tmp_path / str(n), "PNG")
         media[f"reference_{n}"] = [{"sha256": str(n)}]
-    run = SimpleNamespace(values={"media": media}, ctx=SimpleNamespace(assets=SimpleNamespace(path=lambda sha: tmp_path / sha), stations=None))
+    run = SimpleNamespace(values={"media": media}, settings={}, ctx=SimpleNamespace(assets=SimpleNamespace(path=lambda sha: tmp_path / sha), stations=None))
     assert [p.shape[2] for p in server._pictures(run)] == [9, 10, 12, 13, 14, 15, 16, 17]
     run.values["media"] = {"reference_1": [{"sha256": "3"}]}
     assert server._pictures(run) is None
+    run.values["media"] = {"reference_10": [{"sha256": "4"}], "reference_2": [{"sha256": "2"}], "source_image": [{"sha256": "1"}], "last_image": [{"sha256": "5"}]}
+    widths = lambda: [p.shape[2] for p in server._pictures(run)]
+    assert widths() == [9, 13, 10, 12]                                          # the first and the last frame, then every reference
+    run.settings = {"carried_picture": "reference_10", "last_frame": True}         # the last frame of the scene before: first when it is wanted, else not shown
+    assert widths() == [12, 9, 13, 10]
+    run.settings["last_frame"] = False
+    assert widths() == [9, 13, 10]
     assert not server._reads_markup(run)
     run.ctx.stations = SimpleNamespace(steps=[("prepare", "prompt_markup", None, {})])
     assert server._reads_markup(run)

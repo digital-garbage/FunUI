@@ -91,7 +91,7 @@ export function applyStory(p, parts, shown = null, seen = []) {
   const kept = parts.map((_, i) => (owner[i] >= 0 ? roots[owner[i]] : null));
   kept.forEach((r, i) => { if (r && (r.text || "").trim() !== parts[i] && (base[hit[i]].text || "").trim() !== parts[i]) unitOf(r).forEach((s) => { if (!isSubclip(s)) s.text = parts[i]; }); });      // a cut's first piece shares the prompt
   const made = new Map();
-  parts.forEach((text, i) => { if (!kept[i]) made.set(i, { id: newId(), text, transition_to_next: "", source: { type: "carry" }, excluded: false, frames_mode: "project", fps_mode: "project", ...startsWith(p) }); });
+  parts.forEach((text, i) => { if (!kept[i]) made.set(i, { id: newId(), text, source: { type: "carry" }, excluded: false, frames_mode: "project", fps_mode: "project", ...startsWith(p) }); });
   seen.push(...parts.map((text, i) => ({ id: (kept[i] || made.get(i)).id, text })));
   const owned = owner.filter((o) => o >= 0);
   if (owned.some((o, k) => k && o < owned[k - 1])) {                 // the parts were reordered: whole units move, into the slots the story's scenes held

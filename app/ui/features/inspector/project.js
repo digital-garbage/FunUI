@@ -1,7 +1,7 @@
 // The Project tab: what the whole project makes.
 import { composer as c } from "../../composer/composer.js";
 import { anchorOf, DRIVEN, isVideoClip, segments, snapFrames } from "../../shell/scenes.js";
-import { gridOf, modelRate, offersLength, sizeOf } from "../../shell/frame_grid.js";
+import { gridOf, makesPictures, modelRate, sizeOf } from "../../shell/frame_grid.js";
 import { card, group } from "./scene.js";
 import { projectVideoInput } from "./videoinput.js";
 import { fold } from "./fold.js";
@@ -27,7 +27,7 @@ const lengthHint = (open, now, grid) => `How long each scene is, in frames: ${no
 const fpsHint = (slots) => `Frames per second.${modelRate(slots) ? ` This model is made for ${modelRate(slots)}.` : ""} The same length in frames plays shorter at a higher number.`;
 const videoControls = (p, slots, free) => (slots || []).flatMap((slot) => (slot.roles || []).filter((r) => r.at === "project.video" && r.input).map((role) => {
   const field = DRIVEN[role.drives];
-  const now = field ? p.project[field] : p.video[role.input] ?? p.video[role.was] ?? (slot.inputs || {})[role.input];
+  const now = field ? p.project[field] : p.video[role.input] ?? (slot.inputs || {})[role.input];
   if (!Number.isInteger(now)) return null;                  // the project file keeps whole numbers only
   const label = role.label || role.input, grid = role.drives === "frames" ? gridOf(slots) : null, sides = !free && Array.isArray(role.sides) ? role.sides : null;
   // On a model with a frame grid the arrows walk it (H3: 22, 39, 56 …) and a typed number lands on it: what runs is what shows.
@@ -36,7 +36,7 @@ const videoControls = (p, slots, free) => (slots || []).flatMap((slot) => (slot.
       snap: grid ? (v) => snapFrames(v, "round", grid) : sides ? (v) => Math.round(v / sides[0]) * sides[0] : undefined, onChange: (v) => (field ? p.setField(field, v) : p.setVideo(role.input, v)) }) }) };
 }).filter(Boolean)).filter((r, i, all) => all.findIndex((x) => x.key === r.key) === i);
 
-const num = (p, label, key, fallback) => ({ key, label, field: c.field.default({ label, control: c.number.md({ label, min: 1, max: key === "frame_rate" ? 1000 : 16384, step: 1, precision: 0,
+const num = (p, label, key, fallback, hint) => ({ key, label, field: c.field.default({ label, hint, control: c.number.md({ label, min: 1, max: key === "frame_rate" ? 1000 : 16384, step: 1, precision: 0,
   value: p.project[key] || fallback, onChange: (v) => p.setField(key, v) }) }) });
 
 /** What each shot's prompt becomes at generation (anchor + shortcuts + $variables + postfix), asked for on demand. */
@@ -122,20 +122,19 @@ export function projectRows(p, slots, api, app = {}) {
   const free = Boolean(((app.pipeline?.currentValues?.() || {}).full_control || {}).enabled);       // Full control: nothing is put right for the person
   const controls = videoControls(p, slots, free);
   const pick = (...keys) => keys.map((k) => controls.find((x) => x.key === k)).filter(Boolean);
-  const frames = pick("num_frames_per_scene")[0] || num(p, "Frames / scene", "num_frames_per_scene", 97);
+  const frames = pick("num_frames_per_scene")[0] || num(p, "Frames / scene", "num_frames_per_scene", 97, makesPictures(slots) ? "How long each picture stays on the timeline, in frames." : undefined);
   const fps = pick("frame_rate")[0] || num(p, "FPS", "frame_rate", 25);
   const size = controls.filter((x) => x !== frames && x !== fps);
   const per = (open.num_frames_per_scene || 97) / (open.frame_rate || 25);
   const negative = (slots || []).some((s) => (s.roles || []).some((r) => r.at === "project.negative"));
-  const timed = offersLength(slots);               // a pipeline that holds a picture for a fixed time takes no length or rate
   const words = [p.anchor && "prefix", negative && p.negative && "negative", open.postfix_enabled !== false && p.postfix && "postfix"].filter(Boolean).join(", ");
   return [
     group("Project", c.field.default({ label: "Name", place: "beside", control: c.input.md({ label: "Project name", value: open.name || "", onCommit: (v) => p.rename(v) }) })),
-    fold("project-video", "Video", [...(timed ? [frames.field, fps.field] : []), ...size.map((x) => x.field),
+    fold("project-video", "Video", [frames.field, fps.field, ...size.map((x) => x.field),
       flip(p, size),
       basis(p, slots),
       pictureFit(p, slots),
-      ...custom(p, open, frames.label)], [size.map((x) => x.now).join(" × "), timed ? `${per.toFixed(1)} s` : ""].filter(Boolean).join(" · "), true),
+      ...custom(p, open, frames.label)], [size.map((x) => x.now).join(" × "), `${per.toFixed(1)} s`].filter(Boolean).join(" · "), true),
     fold("project-prompt", "Prompt", [c.field.default({ label: "Prefix", hint: "Put in front of every scene's prompt.", control: c.textarea.md({ label: "Prefix", value: p.anchor, rows: 2, onInput: (v) => p.setAnchor(v) }) }),
       negative ? c.field.default({ label: "Negative prompt", hint: "What to steer away from.", control: c.textarea.md({ label: "Negative prompt", value: p.negative, rows: 2, onInput: (v) => p.setNegative(v) }) }) : null,
       c.toggle.default({ label: "Postfix", hint: "Appended to every scene (a style or quality tag, say).", checked: open.postfix_enabled !== false, onChange: (v) => p.setField("postfix_enabled", v) }),

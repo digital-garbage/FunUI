@@ -247,9 +247,9 @@ def test_a_clip_of_an_odd_size_can_be_cut(comfy):
 @needs_ffmpeg
 def test_a_separated_audio_lane_plays_the_clips_own_sound_from_its_file(comfy):
     make_clip(comfy.output / "a.mp4", 2.0)
-    proj = projects.Project(width=160, height=120, keep_original_audio=False, audio_tracks=[
+    proj = projects.Project(width=160, height=120, audio_tracks=[
         {"id": "s", "kind": "separated", "scene_id": "sc1", "start_sec": 0}])
-    out = stitch.render(proj, [clip("a.mp4", dur=2.0, scene_id="sc1")])
+    out = stitch.render(proj, [clip("a.mp4", dur=2.0, scene_id="sc1", volume=0)])          # the clip itself is silent: only its lane is heard
     assert probe(comfy.temp / out["media"]["filename"])[3] is True
 
 

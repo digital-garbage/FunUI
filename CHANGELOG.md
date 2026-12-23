@@ -112,6 +112,9 @@ What is new in each version, in plain words. Newest first.
 - What you write or pick for the enhancer and the Helper is sent whole: long notes, answers, variables and conversations are no longer shortened. Shortcuts picked by name are always sent, and a lorebook gives the entries the prompt mentions.
 - The instructions the language model works by can be read and changed in Composer ▸ Enhance ▸ System prompts, the Helper's too. Only the short reminders in the middle of an answer (such as "call the tool now") are fixed.
 - The enhancer sees every picture of a scene, and a video or sound among the references no longer stops the rewrite.
+- The prompt enhancer sees a scene's First and Last frame also when the scene has no references. Its switch for the previous scene's last frame works: on, that frame is shown first; off, it is not shown.
+- Stable Diffusion 1.5 takes its shape from an Aspect ratio source too. Last frame is no longer offered for MiniMax H3-Image, which makes a picture, and references are greyed out for a model that takes none.
+- For a model that makes pictures, Frames and FPS say that they set how long a picture stays on the timeline.
 - The Helper is told your Notes and its tools once, and no longer gets copies of the enhancer's conversation.
 - The names of the timeline's tracks stay in view however far you scroll, and Render is easier to read in the light theme.
 - Roll back names the version, branch and commit it goes back to.

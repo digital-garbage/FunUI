@@ -3,7 +3,7 @@ import { fold } from "./fold.js";
 import { composer as c } from "../../composer/composer.js";
 import { namesOf, pick } from "./mediapick.js";
 import { effFrames, effFps, genUnitId, isSubclip, isVideoClip, ownerOf, seconds, snapFrames } from "../../shell/scenes.js";
-import { gridOf, modelRate, offersLength } from "../../shell/frame_grid.js";
+import { gridOf, makesPictures, modelRate, takesReferences } from "../../shell/frame_grid.js";
 import { restoreToPlan } from "../../shell/edits.js";
 
 const hasRole = (slots, at) => (slots || []).some((s) => (s.roles || []).some((r) => r.at === at));
@@ -65,15 +65,15 @@ export function sceneRows(p, app) {
       c.field.default({ under: true, label: "Prefix of this scene", control: c.textarea.md({ label: "Prefix of this scene", value: typeof sc.anchor === "string" ? sc.anchor : open.anchor || "", disabled: typeof sc.anchor !== "string", rows: 2, onInput: (v) => p.setScene(sc.id, "anchor", v) }) }))]),
     fold("scene-pictures", "Pictures", [mediaField(app, p, own, { label: "Aspect ratio source", hint: "The scene's picture. Its shape sets the aspect ratio; the project's Width and Height set the size.",
       key: "source_image", multiple: false, kinds: ["image", "video"], empty: "none", clear: true }),
-    ...(hasRole(slots, "assets.first_frame") ? [mediaField(app, p, own, { label: "First frame", hint: "The clip starts with this picture (image to video). Empty: made from the prompt alone.",
+    ...(hasRole(slots, "assets.first_frame") ? [mediaField(app, p, own, { label: "First frame", hint: makesPictures(slots) ? "The picture to edit: the prompt says what changes in it. Empty: made from the prompt alone." : "The clip starts with this picture (image to video). Empty: made from the prompt alone.",
       key: "first_frame", multiple: false, kinds: ["image"], empty: "none", clear: true })] : []),
     ...(hasRole(slots, "assets.last_frame") ? [mediaField(app, p, own, { label: "Last frame", hint: "The clip ends on this picture. Empty: the end is free.",
       key: "last_frame", multiple: false, kinds: ["image"], empty: "none", clear: true })] : []),
-    mediaField(app, p, own, { label: "References", hint: "Pictures, videos and sounds the model takes looks, people or a voice from. In the prompt, <Picture 1> is the first picture, <Picture 2> the second. How many are used depends on the model.", key: "references", multiple: true, kinds: ["image", "video", "audio"], empty: "none", clear: true })],
+    ...(takesReferences(slots) || (own.references || []).length ? [mediaField(app, p, own, { label: "References", hint: "Pictures, videos and sounds the model takes looks, people or a voice from. In the prompt, <Picture 1> is the first picture, <Picture 2> the second. How many are used depends on the model.", key: "references", multiple: true, kinds: ["image", "video", "audio"], empty: "none", clear: true })] : [])],
       [own.source_image, own.first_frame, own.last_frame].filter(Boolean).length + (own.references || []).length ? `${[own.source_image, own.first_frame, own.last_frame].filter(Boolean).length + (own.references || []).length} set` : "none", true),
-    ...(offersLength(slots) ? [fold("scene-length", "Length", [lengthField(p, sc, "Frames", "How long this scene is, in frames. Project default: the length in Project settings. Custom: a length of its own.", "frames_mode", "frames", effFrames(sc, open), gridOf(slots)),
+    fold("scene-length", "Length", [lengthField(p, sc, "Frames", `${makesPictures(slots) ? "How long the picture stays on the timeline" : "How long this scene is"}, in frames. Project default: the length in Project settings. Custom: a length of its own.`, "frames_mode", "frames", effFrames(sc, open), gridOf(slots)),
       lengthField(p, sc, "FPS", "Frames per second of this scene. The same frames at a higher number play shorter.", "fps_mode", "fps", effFps(sc, open)),
-      drift(sc, open, modelRate(slots))], `${seconds(sc, open).toFixed(1)} s`)] : []),
+      drift(sc, open, modelRate(slots))], `${seconds(sc, open).toFixed(1)} s`),
     group("", c.checkboxRow.default({ label: "Exclude from full generation", hint: "Generate and Render leave this scene out.", checked: Boolean(sc.excluded), onChange: (v) => p.setScene(sc.id, "excluded", v) })),
   ];
 }

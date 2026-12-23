@@ -97,39 +97,12 @@ test("the shot camera is told which project this is, whatever roles the saved pi
   assert.equal(inputs.shot_camera.project, "proj1");
 });
 
-test("text-only: a slot that can stand in for the picture is told the size of the slot that shapes it, and a picked picture is sent as is", async () => {
-  const like = { slot: "t", width: "target_width", height: "target_height" };
-  const s = [{ id: "src", roles: [{ at: "assets.source_image", input: "media_id", blank_like: like }] }, { id: "e", inputs: { use_image: true } },
-    { id: "t", inputs: { target_width: 1344, target_height: 768 }, roles: [{ at: "project.video", input: "target_width" }] }];
-  const run = (project, scene) => buildInputs({ project, scene, slots: s, expand: async () => null });
-  const t2v = await run({ video: { target_width: 640 } }, {});
-  assert.deepEqual(t2v.inputs.src, { media_id: "", blank_width: 640, blank_height: 768 });
-  assert.equal(t2v.inputs.e, undefined);                                          // the stand-in never reaches the enhancer: it has no enhancer slot here
-  assert.deepEqual((await run({}, { source_image: "m1" })).inputs.src, { media_id: "m1" });
-  assert.deepEqual((await run({}, {})).inputs.src, { media_id: "", blank_width: 1344, blank_height: 768 });
-});
-
-test("text-only on a pipeline saved before the preset named a stand-in: the resizer slot is enough, no preset change needed", async () => {
-  const s = [{ id: "src", node: "FunUILoadMedia", roles: [{ at: "assets.source_image", input: "media_id" }] }, { id: "e", node: "FunUIEnhancePrompt", inputs: { use_image: true } },
-    { id: "t", node: "ImageTransformKJ", inputs: { target_width: 1344, target_height: 768 }, roles: [{ at: "project.video", input: "target_width" }] }];
-  const { inputs } = await buildInputs({ project: { video: { target_width: 640 } }, scene: {}, slots: s, expand: async () => null });
-  assert.deepEqual(inputs.src, { media_id: "", blank_width: 640, blank_height: 768 });
-  assert.deepEqual(inputs.e, { use_image: false });
-});
-
-test("the prompt enhancer is shown the first picture reference first, never the aspect source", async () => {
+test("the prompt enhancer's picture switch is the person's: a run never turns it off, whatever pictures the scene has", async () => {
   const { learn } = await import("../../shell/bin.js");
-  learn([{ id: "asp", name: "a.png", kind: "image" }, { id: "p1", name: "p1.png", kind: "image" }, { id: "p2", name: "p2.png", kind: "image" }]);
-  const s = [{ id: "src", node: "FunUILoadMedia", roles: [{ at: "assets.source_image", input: "media_id" }] },
-    { id: "e", node: "FunUIEnhancePrompt", inputs: { use_image: true, image: ["src", 0] } },
-    { id: "ref1", node: "Loader", roles: [{ at: "assets.reference_1", input: "media_id" }] },
-    { id: "ref2", node: "Loader", roles: [{ at: "assets.reference_2", input: "media_id" }] },
-    { id: "r2v", node: "Model", inputs: {} }];
-  const run = (scene) => buildInputs({ project: {}, scene, slots: s, expand: async () => null });
-  const withRefs = await run({ source_image: "asp", references: ["p1", "p2"] });
-  assert.deepEqual(withRefs.inputs.e, { image: ["ref1", 0], image_2: ["ref2", 0] });       // the next references go in as the extra pictures
-  assert.equal(withRefs.inputs.src.media_id, "asp");                                 // the aspect source still gives the shape
-  assert.deepEqual((await run({ source_image: "asp", references: [] })).inputs.e, { use_image: false });
+  learn([{ id: "f", name: "f.png", kind: "image" }, { id: "p1", name: "p1.png", kind: "image" }]);
+  const s = [{ id: "first", roles: [{ at: "assets.first_frame", input: "media_id" }] }, { id: "e", node: "FunUIEnhancePrompt", inputs: { use_image: true } },
+    { id: "ref1", roles: [{ at: "assets.reference_1", input: "media_id" }] }];
+  for (const scene of [{}, { first_frame: "f" }, { references: ["p1"] }]) assert.equal((await buildInputs({ project: {}, scene, slots: s, expand: async () => null })).inputs.e, undefined);
   learn([]);
 });
 
@@ -149,141 +122,16 @@ test("a reference video is prepared as the project says, and untouched when it i
   learn([]);
 });
 
-test("a video picked as the start feeds its frames to what the picture fed, when the pipeline says it can", async () => {
-  const { learn } = await import("../../shell/bin.js");
-  learn([{ id: "vid", name: "v.mp4", kind: "video" }, { id: "pic", name: "p.png", kind: "image" }]);
-  const mk = (flag) => [{ id: "src", node: "FunUILoadMedia", roles: [{ at: "assets.source_image", input: "media_id", ...(flag ? { video_frames: true } : {}) }], inputs: {} },
-    { id: "anchor", node: "X", inputs: { image: ["src", 0], other: ["src", 1] } }];
-  const run = (slots, id, project = {}) => buildInputs({ project: { video: {}, frame_rate: 25, ...project }, scene: { text: "x", references: [id] }, slots, expand: async () => null });
-  const on = await run(mk(true), "vid", { video_input: { on: true, skip_first: 3 } });
-  assert.equal(on.inputs.src.full, true);
-  assert.equal(JSON.parse(on.inputs.src.prepare).skip_first, 3);
-  assert.equal((await run(mk(true), "vid")).inputs.src.prepare, undefined);          // no preparation switched on: whole video as before
-  assert.equal((await run(mk(false), "vid")).inputs.src.full, undefined);          // the pipeline did not say: first frame only
-  assert.equal((await run(mk(true), "pic")).inputs.src.full, undefined);          // a picture stays a picture
-  assert.equal((await buildInputs({ project: { video: {} }, scene: { text: "x", source_image: "vid" }, slots: mk(true), expand: async () => null })).inputs.src.media_id, "");          // the scene's own picture is not a reference: it starts nothing here
-  learn([]);
-});
-
-test("a video-in pipeline takes the first video among the references as its start, and says so when there is none", async () => {
-  const { learn } = await import("../../shell/bin.js");
-  learn([{ id: "vid", name: "v.mp4", kind: "video" }, { id: "pic", name: "p.png", kind: "image" }]);
-  const slots = [{ id: "src", node: "FunUILoadMedia", roles: [{ at: "assets.source_image", input: "media_id", video_frames: true, video_only: true }], inputs: {} }, { id: "a", node: "X", inputs: { image: ["src", 0] } }];
-  const run = (scene, project = {}) => buildInputs({ project: { video: {}, frame_rate: 25, ...project }, scene: { text: "x", ...scene }, slots, expand: async () => null });
-  const r = await run({ references: ["pic", "vid"] });
-  assert.equal(r.inputs.src.media_id, "vid");
-  assert.equal(r.inputs.src.full, true);
-  assert.equal((await run({ source_image: "pic", references: ["vid"] })).inputs.src.media_id, "vid");          // a picture on the scene (the aspect source) neither wins over nor blocks the reference
-  assert.ok((await run({ references: ["pic"] })).notes.some((n) => /works from a video/.test(n)));
-  learn([]);
-});
-
-test("the start of a video-in pipeline is the lowest-numbered video, whatever the list order, and the other videos keep their numbers", async () => {
-  const { learn } = await import("../../shell/bin.js");
-  learn([{ id: "va", name: "a.mp4", kind: "video" }, { id: "vb", name: "b.mp4", kind: "video" }]);
-  const slots = [{ id: "src", node: "FunUILoadMedia", roles: [{ at: "assets.source_image", input: "media_id", video_frames: true, video_only: true }], inputs: {} }];
-  const run = (project) => buildInputs({ project: { video: {}, frame_rate: 25, ...project }, scene: { text: "x", references: ["va", "vb"] }, slots, expand: async () => null });
-  assert.equal((await run({})).inputs.src.media_id, "va");
-  assert.equal((await run({ fixed_references: { vb: 1 } })).inputs.src.media_id, "vb");          // pinned to 1, listed first
-  const r = await run({ fixed_references: { vb: 2 } });
-  assert.equal(r.inputs.src.media_id, "va", "va holds number 1 although vb is listed first");
-  assert.match(r.left.find((l) => l.id === "vb").what, /^video 2$/, "the one left over keeps the number the tile shows");
-  learn([]);
-});
-
-test("an LTX image-to-video pipeline starts from the first reference picture when none is picked, and keeps it as a reference", async () => {
-  const { learn } = await import("../../shell/bin.js");
-  learn([{ id: "vid", name: "v.mp4", kind: "video" }, { id: "pic", name: "p.png", kind: "image" }, { id: "pic2", name: "q.png", kind: "image" }]);
-  const slots = [{ id: "src", node: "FunUILoadMedia", roles: [{ at: "assets.source_image", input: "media_id", video_frames: true }], inputs: {} }];
-  const run = (scene, project = {}) => buildInputs({ project: { video: {}, frame_rate: 25, ...project }, scene: { text: "x", ...scene }, slots, expand: async () => null });
-  assert.equal((await run({ references: ["pic", "pic2"] })).inputs.src.media_id, "pic");
-  assert.equal((await run({ references: ["pic", "vid"] })).inputs.src.media_id, "vid");          // a video is the start when there is one
-  assert.equal((await run({ source_image: "pic2", references: ["pic"] })).inputs.src.media_id, "pic");          // the scene's own picture neither wins over nor blocks the references
-  learn([]);
-});
-
-test("a direct video-to-video pipeline saved without the video-only flag is still video-to-video (an encoder is fed by the start slot)", async () => {
-  const { learn } = await import("../../shell/bin.js");
-  learn([{ id: "vid", name: "v.mp4", kind: "video" }, { id: "pic", name: "p.png", kind: "image" }]);
-  const slots = [{ id: "src", node: "FunUILoadMedia", roles: [{ at: "assets.source_image", input: "media_id", video_frames: true }], inputs: {} },
-    { id: "enc", node: "VAEEncode", inputs: { pixels: ["src", 1] } }];
-  const r = await buildInputs({ project: { video: {} }, scene: { text: "x", references: ["pic", "vid"] }, slots, expand: async () => null });
-  assert.equal(r.inputs.src.media_id, "vid");
-  assert.equal(r.inputs.src.full, true);
-  learn([]);
-});
-
-const LTX = {
-  refs: [
-    { id: "aspect_source", node: "FunUILoadMedia", roles: [{ at: "assets.source_image", input: "media_id", blank_like: { slot: "aspect", width: "width", height: "height" } }], inputs: { media_id: "", blank_width: 0, blank_height: 0 } },
-    { id: "aspect", node: "FunUIAspectSize", roles: [{ at: "project.video", input: "width" }, { at: "project.video", input: "height" }], inputs: { width: 768, height: 512 } },
-    { id: "source_image", node: "FunUILoadMedia", roles: [{ at: "assets.reference_1", input: "media_id", text_fallback: { set: [{ slot: "anchor", input: "bypass", value: true }], size: { slot: "aspect", width: "width", height: "height" } } }], inputs: { media_id: "" } },
-    { id: "anchor", node: "LTXVImgToVideoInplace", inputs: { bypass: false } },
-    { id: "positive", node: "CLIPTextEncode", roles: [{ at: "generation.prompt", input: "text" }], inputs: { text: "" } },
-  ],
-  direct: [
-    { id: "source_image", node: "FunUILoadMedia", roles: [{ at: "assets.source_image", input: "media_id", video_frames: true, video_only: true, text_fallback: { set: [{ slot: "sigmas", input: "sigmas", value: "1.0, 0.0" }], round_size: 32, round_frames: 8 } },
-      { at: "project.video", input: "blank_width" }, { at: "project.video", input: "blank_height" }, { at: "project.video", input: "blank_frames", drives: "frames" }], inputs: { media_id: "", blank_width: 770, blank_height: 500 } },
-    { id: "sigmas", node: "ManualSigmas", inputs: { sigmas: "0.9, 0.0" } },
-    { id: "positive", node: "CLIPTextEncode", roles: [{ at: "generation.prompt", input: "text" }], inputs: { text: "" } },
-  ],
-};
-const run = (slots, scene, project = {}) => buildInputs({ project: { id: "P", video: { width: 770, height: 500 }, num_frames_per_scene: 100, ...project }, scene: { id: "s", text: "hi", ...scene }, slots, expand: async (x) => ({ text: x.text }), frames: 100 });
-
-test("image to video from references: a picture in References is the start and the timeline picture gives the shape; with neither the anchor is bypassed and a plain picture stands in", async () => {
-  kinds.set("pic", "image");
-  let r = await run(LTX.refs, { references: ["pic"] });
-  assert.equal(r.inputs.source_image.media_id, "pic");
-  assert.equal(r.inputs.anchor, undefined);
-  r = await run(LTX.refs, { source_image: "pic" });                       // the timeline picture is the ASPECT source here, not the start
-  assert.equal(r.inputs.aspect_source.media_id, "pic");
-  assert.ok(!(r.inputs.source_image || {}).media_id);
-  assert.deepEqual(r.left, []);
-  r = await run(LTX.refs, {});
-  assert.equal(r.inputs.anchor.bypass, true);
-  assert.equal(r.inputs.source_image.blank_width, 770);          // the bypassed anchor never looks at this picture
-  assert.equal(r.inputs.aspect_source.blank_width, 770);        // with no aspect picture a plain one of the project's size stands in
-  assert.ok(r.notes.some((n) => /text to video/.test(n)));
-});
-
-test("video to video, direct: with no video the whole schedule runs over a grey clip of the project's size, rounded for the model", async () => {
-  kinds.set("vid", "video");
-  let r = await run(LTX.direct, { references: ["vid"] });
-  assert.equal(r.inputs.source_image.media_id, "vid");
-  assert.equal(r.inputs.sigmas, undefined);
-  r = await run(LTX.direct, {});
-  assert.equal(r.inputs.sigmas.sigmas, "1.0, 0.0");
-  assert.deepEqual([r.inputs.source_image.blank_width, r.inputs.source_image.blank_height, r.inputs.source_image.blank_frames], [768, 480, 97]);
-  assert.ok(!r.notes.some((n) => /works from a video/.test(n)));
-});
-
-test("video to video, direct: the scene's own picture is named as unused, not dropped; a video as the start leaves nothing to name", async () => {
-  kinds.set("pic", "image");
-  kinds.set("vid", "video");
-  let r = await run(LTX.direct, { source_image: "pic" });
-  assert.ok(!r.inputs.source_image.media_id);
-  assert.deepEqual(r.left, [{ id: "pic", at: "assets.source_image", why: "this pipeline starts from a video, not a picture" }]);
-  assert.equal(r.unusedPicture, "pic");
-  r = await run(LTX.direct, { source_image: "pic", references: ["vid"] });
-  assert.equal(r.inputs.source_image.media_id, "vid");
-  assert.deepEqual(r.left.map((x) => x.id), ["pic"]);
-  assert.equal(r.unusedPicture, "pic");              // handed to Generate, which says so instead of dropping the picture quietly
-  r = await run(LTX.direct, { references: ["vid"] });
-  assert.deepEqual(r.left, []);
-});
-
 test("the project's start picture fit reaches the fit slot", async () => {
   const s = [{ id: "f", node: "FunUIFitPicture", roles: [{ at: "project.picture_fit", input: "fit" }], inputs: { fit: "crop" } }];
   const run = (project) => buildInputs({ project, scene: {}, slots: s, expand: async () => null });
   assert.deepEqual((await run({ picture_fit: "pad", video: {} })).inputs.f, { fit: "pad" });
 });
 
-test("the project's Short side / Long side choice reaches the aspect slot, and a size saved under an older name still counts", async () => {
-  const s = [{ id: "a", node: "FunUIAspectSize", roles: [{ at: "project.video", input: "width", was: "target_width" }, { at: "project.video", input: "height", was: "target_height" }, { at: "project.resolution_basis", input: "basis" }], inputs: { width: 1344, height: 768, basis: "short" } }];
+test("the project's Short side / Long side choice reaches the aspect slot", async () => {
+  const s = [{ id: "a", node: "FunUIAspectSize", roles: [{ at: "project.video", input: "width" }, { at: "project.video", input: "height" }, { at: "project.resolution_basis", input: "basis" }], inputs: { width: 1344, height: 768, basis: "short" } }];
   const run = (project) => buildInputs({ project, scene: {}, slots: s, expand: async () => null });
   assert.deepEqual((await run({ resolution_basis: "long", video: { width: 1024, height: 1024 } })).inputs.a, { width: 1024, height: 1024, basis: "long" });
-  assert.deepEqual((await run({ resolution_basis: "area", video: { target_width: 1280, target_height: 720 } })).inputs.a, { width: 1280, height: 720, basis: "area" });
-  assert.deepEqual((await run({ resolution_basis: "short", video: { width: 640, target_width: 1280, height: 480 } })).inputs.a, { width: 640, height: 480, basis: "short" });      // the new number wins over a stale one
 });
 
 test("a hook's carried frame takes the next free reference slot, after the scene's own, and is said when no slot is left", async () => {
@@ -305,7 +153,7 @@ test("a picture on the scene (the aspect source) never changes what the referenc
   const wired = (n) => ({ id: `r${n}`, node: "Loader", roles: [{ at: `assets.reference_${n}`, input: "media_id" }] });
   const sets = {
     h3: [{ id: "m", node: "Model" }, { id: "src", node: "FunUILoadMedia", roles: [{ at: "assets.source_image", input: "media_id" }] }, wired(1), wired(2)],
-    video_in: [{ id: "src", node: "FunUILoadMedia", roles: [{ at: "assets.source_image", input: "media_id", video_frames: true, video_only: true }] }],
+    sd: [{ id: "src", node: "FunUILoadMedia", roles: [{ at: "assets.source_image", input: "media_id" }] }],
   };
   const carry = [async () => ({ references: ["frame"] })];
   for (const [name, slots] of Object.entries(sets)) {
@@ -346,29 +194,19 @@ test("a carried picture with no reference number left is counted and said, and m
   assert.equal(r.left.find((l) => l.id === "frame").what, "a carried picture");
 });
 
-test("a ComfyUI saver's file name is this run's alone; FunUI Save Video names its own files", async () => {
-  const savers = [{ id: "img", node: "SaveImage", inputs: { filename_prefix: "FunUI" } }, { id: "vid", node: "FunUISaveVideo", inputs: { filename_prefix: "FunUI" } }, { id: "x", node: "Other", inputs: {} }];
-  const one = (await buildInputs({ project: {}, scene: {}, slots: savers, expand: async () => null })).inputs;
-  const two = (await buildInputs({ project: {}, scene: {}, slots: savers, expand: async () => null })).inputs;
-  assert.match(one.img.filename_prefix, /^FunUI_[0-9a-f]{8}$/);
-  assert.notEqual(one.img.filename_prefix, two.img.filename_prefix, "an emptied output folder cannot hand a new picture a deleted one's name");
-  assert.equal(one.vid, undefined);
-  assert.equal(one.x, undefined);
-});
-
 test("the enhancer in own-text mode is told where the global prefix and postfix sit; in whole mode nothing extra is asked or sent", async () => {
   const mk = (scope) => [{ id: "p", node: "Prompt", roles: [{ at: "generation.prompt", input: "text" }] }, { id: "e", node: "FunUIEnhancePrompt", inputs: { scope } }];
   const asked = [];
   const expand = async (b) => { asked.push(b); return { text: "Pre. a fox. Post.", parts: b.parts ? { head: "Pre.", tail: "Post." } : undefined }; };
   const own = await buildInputs({ project: { anchor: "Pre.", postfix: "Post.", postfix_enabled: true }, scene: { text: "a fox." }, slots: mk("own"), expand });
   assert.equal(asked[0].parts, true);
-  assert.deepEqual(own.inputs.e, { use_image: false, head: "Pre.", tail: "Post." });
+  assert.deepEqual(own.inputs.e, { head: "Pre.", tail: "Post." });
   assert.equal(own.inputs.p.text, "Pre. a fox. Post.");
   const whole = await buildInputs({ project: {}, scene: { text: "a fox." }, slots: mk("whole"), expand });
   assert.equal(asked[1].parts, undefined);
-  assert.deepEqual(whole.inputs.e, { use_image: false });
+  assert.equal(whole.inputs.e, undefined);
   const lost = await buildInputs({ project: {}, scene: { text: "a fox." }, slots: mk("own"), expand: async () => ({ text: "x", parts: null }) });
-  assert.deepEqual(lost.inputs.e, { use_image: false, enabled: false });
+  assert.deepEqual(lost.inputs.e, { enabled: false });
   assert.ok(lost.notes.some((n) => /enhancer was skipped/.test(n)));
 });
 
@@ -383,25 +221,18 @@ test("own-text mode in a multi-scene run: each scene's run gets its own prefix a
   assert.ok(runs.every((r) => r.inputs.e.tail === "No text."));
 });
 
-test("the enhancer's picture: the first reference by default, the previous scene's carried last frame when its toggle is on, the first reference with a note when none is carried", async () => {
+test("the enhancer is told which reference is the previous scene's carried last frame, and a switch with nothing carried is said", async () => {
   const { learn } = await import("../../shell/bin.js");
   learn([{ id: "binpic", name: "b.png", kind: "image" }]);
-  const wired = (n) => ({ id: `r${n}`, node: "Loader", roles: [{ at: `assets.reference_${n}`, input: "media_id" }] });
-  const slots = (last_frame) => [{ id: "m", node: "Model" }, wired(1), wired(2), { id: "e", node: "FunUIEnhancePrompt", inputs: { use_image: true, ...(last_frame === undefined ? {} : { last_frame }) } }];
-  const run = (last_frame, carried, scene = { text: "x", references: ["binpic"] }) => buildInputs({ project: {}, scene, slots: slots(last_frame), expand: async ({ text }) => ({ text }), hooks: carried ? [async () => ({ references: ["frame9"] })] : [] });
-  const seen = (r) => r.inputs[r.inputs.e.image[0]].media_id;
-  const said = (r) => r.notes.some((n) => /last frame.*first reference/.test(n));
-  assert.equal(seen(await run(undefined, true)), "binpic");                       // toggle never set: unchanged
-  assert.equal(seen(await run(false, true)), "binpic");                           // continuity carries, toggle off: the bin's reference
-  assert.equal(seen(await run(true, false)), "binpic");                           // toggle on, nothing carried (continuity off): the bin's reference
-  const both = await run(true, true);
-  assert.equal(seen(both), "frame9");                                              // both on: the carried frame
-  assert.equal(said(both), false);
-  assert.equal(said(await run(false, false)), false);                              // toggle off: never a note
-  const first = await run(true, false);                                            // first scene: fall back, and say so
-  assert.ok(said(first));
-  const alone = await run(true, false, { text: "x" });                             // no reference at all: no picture
-  assert.equal(alone.inputs.e.use_image, false);
+  const wired = (n) => ({ id: `slot${n}`, node: "Loader", roles: [{ at: `assets.reference_${n}`, input: "media_id" }] });
+  const slots = (last_frame) => [wired(1), wired(2), { id: "e", node: "FunUIEnhancePrompt", inputs: { use_image: true, last_frame } }];
+  const run = (last_frame, carried) => buildInputs({ project: {}, scene: { text: "x", references: ["binpic"] }, slots: slots(last_frame), expand: async ({ text }) => ({ text }), hooks: carried ? [async () => ({ references: ["frame9"] })] : [] });
+  const said = (r) => r.notes.some((n) => /last frame.*own pictures/.test(n));
+  for (const on of [true, false]) {
+    const r = await run(on, true);
+    assert.deepEqual([r.inputs.e, r.inputs.slot2.media_id, said(r)], [{ carried_picture: "reference_2" }, "frame9", false]);
+  }
+  assert.deepEqual([(await run(false, false)).inputs.e, said(await run(false, false)), said(await run(true, false))], [undefined, false, true]);
   learn([]);
 });
 
@@ -419,9 +250,9 @@ test("Send everything into chat names the project's conversation, and Reset star
   const go = (on, epoch) => buildInputs({ project: { id: "p1", scenes: [], editor_settings: { enhance_chat_epoch: epoch } }, scene: { id: "s", text: "x" }, slots: [{ id: "e", node: "FunUIEnhancePrompt", inputs: { to_chat: on } }], expand: async ({ text }) => ({ text }) });
   assert.equal((await go(true, 2)).inputs.e.conversation, "p1:2");
   assert.equal((await go(true, undefined)).inputs.e.conversation, "p1:0");
-  assert.equal((await go(false, 2)).inputs.e.conversation, undefined);
+  assert.equal((await go(false, 2)).inputs.e?.conversation, undefined);
   assert.equal((await go(true, 2)).inputs.e.scene, "s");          // a label onlyn
-  assert.equal((await go(false, 2)).inputs.e.scene, undefined);
+  assert.equal((await go(false, 2)).inputs.e?.scene, undefined);
 });
 
 test("the rating line takes a custom opening", async () => {
@@ -433,7 +264,7 @@ test("the rating line takes a custom opening", async () => {
 test("Pass the rating sends nothing while Send everything into chat is off", async () => {
   const scenes = [{ id: "a", text: "a", rating: "10" }, { id: "b", text: "b" }];
   const r = await buildInputs({ project: { scenes, editor_settings: { rating_comment: "slow" } }, scene: scenes[1], slots: [{ id: "e", node: "FunUIEnhancePrompt", inputs: { pass_rating: true, to_chat: false } }], expand: async ({ text }) => ({ text }) });
-  assert.equal(r.inputs.e.rating_line, undefined);
+  assert.equal(r.inputs.e?.rating_line, undefined);
 });
 
 test("a first and a last frame go to their own slots, apart from the aspect source", async () => {

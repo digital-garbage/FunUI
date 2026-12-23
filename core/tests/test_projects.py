@@ -380,26 +380,17 @@ def test_a_project_with_no_settings_has_an_empty_one(store):
     assert projects.create("Fresh").video == {}
 
 
-def test_a_scene_keeps_a_crop_and_a_rating(store):
+def test_a_scene_keeps_a_rating(store):
     made = projects.create("Rated")
-    made.scenes = [projects.Scene(text="a cat", length=48, rating="liked")]
+    made.scenes = [projects.Scene(text="a cat", rating="liked")]
     projects.save(made)
 
     back = projects.get(made.id).scenes[0]
-    assert back.length == 48
     assert back.rating == "liked"
 
 
 def test_a_scene_field_read_back_is_never_trusted():
-    scene = projects.Scene.from_dict({
-        "length": "48",           # a number that arrived as text
-        "rating": 7,              # not a label
-    })
-    assert scene.length == 48
-    assert scene.rating == ""
-
-    for junk in (0, -4, True, None, "soon", 999_999):
-        assert projects.Scene.from_dict({"length": junk}).length is None, junk
+    assert projects.Scene.from_dict({"rating": 7}).rating == ""              # not a label
 
 
 def test_a_scenes_source_image_and_references_survive_a_round_trip(store):
@@ -555,19 +546,28 @@ def _v4():
 
 
 def test_a_v4_project_comes_back_whole():
-    """Every field v4 wrote -- timeline edits, audio and overlay lanes, renders, the pipeline --
+    """What a person made in v4 -- timeline edits, audio and overlay lanes, renders, the pipeline --
     survives a save and a read. A dropped field would be the editor silently losing work."""
+    # settings of v4 that nothing in the app reads, the Story (derived from the scenes now), and removed scenes, which leave nothing behind
+    unread = {"global_prompt", "scene_ghosts", "created_at", "seed", "max_scenes", "intro_transition", "negative_prompt", "conditioning_slot", "sampler_slot",
+              "generation_mode", "studio_inputs", "sampler_inputs", "h3_references", "refinement_key", "keep_original_audio", "guide_settings",
+              "continuity_settings", "generation_meta"}
+    unread_scene = {"transition_to_next", "width", "height", "guides", "scene_archive"}
     raw = _v4()
     back = projects.Project.from_dict(raw).to_dict()
     gone = {k for k in raw if k not in back}
-    assert gone == {"global_prompt", "scene_ghosts"}, gone           # the Story is derived from the scenes now, and a removed scene leaves nothing behind
+    assert gone <= unread, gone - unread
     for key in raw:
-        if key in ("global_prompt", "scene_ghosts", "id", "updated_at", "scenes", "editor_settings"):
+        if key in gone or key in ("id", "updated_at", "scenes", "editor_settings"):
             continue
         assert back[key] == raw[key], key
     assert back["editor_settings"] == raw["editor_settings"]
     for mine, theirs in zip(back["scenes"], raw["scenes"]):
         for key, want in theirs.items():
+            if key == "source":
+                want = {k: want.get(k) for k in ("type", "media_ref")}
+            elif key in unread_scene:
+                continue
             assert mine[key] == want, (theirs["id"], key)
 
 
@@ -588,14 +588,13 @@ def test_timeline_fields_are_checked_not_trusted():
         "audio_volume": "loud", "frames": -3, "fps": 0, "frames_mode": "sideways", "source_in": -1,
         "source_dur": float("nan"), "gap_after_sec": True, "transition_frames": 1.5e9,
         "effects": {"blur": 0.2, "x" * 99: 1, "nested": {"a": 1}, "ok": "fill"},
-        "source": {"type": "nope", "guide_strength": 7, "media_ref": ["x"]},
-        "guides": ["a", {"k": 1}, 3], "gen_unit_id": "../x", "excluded": "yes"})
+        "source": {"type": "nope", "media_ref": ["x"]},
+        "gen_unit_id": "../x", "excluded": "yes"})
     assert (s.audio_volume, s.frames, s.fps, s.frames_mode) == (1.0, None, None, "project")
     assert (s.source_in, s.source_dur, s.gap_after_sec, s.transition_frames) == (0.0, None, 0.0, None)
     assert s.effects == {"blur": 0.2, "ok": "fill"}
-    assert s.source == {"type": "carry", "media_ref": None, "target": None, "frame_ref": None,
-                        "guide_strength": None}
-    assert s.guides == [{"k": 1}] and s.gen_unit_id is None and s.excluded is False
+    assert s.source == {"type": "carry", "media_ref": None}
+    assert s.gen_unit_id is None and s.excluded is False
 
 
 def test_a_reused_copy_stays_reused_through_a_save():
@@ -610,10 +609,10 @@ def test_free_form_project_fields_must_be_the_right_shape_and_size(monkeypatch):
     p = projects.Project.from_dict({
         "audio_tracks": [{"id": "a"}, "x", 3], "overlay_tracks": "nope", "models": [1],
         "scene_renders": {"s": "x" * 5000}, "timeline_order": ["a", "../b", 4],
-        "num_frames_per_scene": 0, "width": "wide", "generation_mode": "weird", "references": ["m1", "", 7]})
+        "num_frames_per_scene": 0, "width": "wide", "references": ["m1", "", 7]})
     assert p.audio_tracks == [{"id": "a"}] and p.overlay_tracks == []
     assert p.models == {"slots": []} and p.scene_renders == {} and p.timeline_order == ["a"]
-    assert (p.num_frames_per_scene, p.width, p.generation_mode, p.references) == (97, 768, "i2v", ["m1"])
+    assert (p.num_frames_per_scene, p.width, p.references) == (97, 768, ["m1"])
 
 
 def test_every_take_of_a_long_project_is_kept():
@@ -810,3 +809,20 @@ def test_a_project_file_that_cannot_be_read_is_said_when_the_list_leaves_it_out(
     said = [r["message"] for r in log.history()[before:]]
     assert len(said) == 2 and all("could not be read" in m for m in said), "each once, however often the list is shown"
     assert (projects._dir() / "aaaaaaaaaaaa.json.bad").read_text(encoding="utf-8") == "{broken"
+
+
+#: Prompts saved by an older version: nothing shows them, and they are kept so that saving the project does not delete what a person wrote.
+KEPT_UNSHOWN = {"prompt_templates", "active_prompt_template"}
+
+
+def test_every_field_of_a_project_and_a_scene_is_used_by_the_app():
+    """A field that nothing outside this store reads or writes is a setting that reaches nothing."""
+    import dataclasses
+    import re
+    from pathlib import Path
+    root = Path(projects.__file__).resolve().parents[1]
+    files = [f for d, kind in (("app/ui", "*.js"), ("client", "*.py"), ("core", "*.py"), ("modules", "*.py")) for f in (root / d).rglob(kind)
+             if "test" not in f.name and not {"tests", "catalogue", "node_modules"} & set(f.parts) and f.name not in ("projects.py", "legacy.py")]
+    words = set(re.findall(r"\w+", "\n".join(f.read_text(encoding="utf-8") for f in files)))
+    unused = {f.name for kind in (projects.Project, projects.Scene) for f in dataclasses.fields(kind)} - words
+    assert unused == KEPT_UNSHOWN

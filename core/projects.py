@@ -50,18 +50,6 @@ def _clean_name(raw, fallback="Untitled") -> str:
 MAX_SETTING = 16384
 
 
-def _whole(value) -> int | None:
-    """A whole positive number, or nothing. Everything read back out of a
-    project file goes through here: the file outlives the code that wrote it."""
-    if isinstance(value, bool) or value is None:
-        return None
-    try:
-        number = int(value)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    return number if 1 <= number <= MAX_SETTING else None
-
-
 _TOKEN = re.compile(r"\A[A-Za-z0-9_-]{1,64}\Z")
 #: What a free-form field (effects, tracks, pipeline settings) may weigh once it is JSON.
 MAX_BLOB = 256 * 1024 * 1024       # far above what 100 scenes with all their takes hold: a field over it is dropped
@@ -138,11 +126,7 @@ def _clean_effects(raw) -> dict:
 def _clean_source(raw) -> dict:
     d = raw if isinstance(raw, dict) else {}
     out = {"type": d.get("type") if d.get("type") in SOURCE_TYPES else "carry"}
-    for key in ("media_ref", "target"):
-        out[key] = _str(d.get(key), None, 200) or None
-    ref = d.get("frame_ref")
-    out["frame_ref"] = _blob(ref, dict) or None
-    out["guide_strength"] = _num(d.get("guide_strength"), None, 0, 1)
+    out["media_ref"] = _str(d.get("media_ref"), None, 200) or None
     return out
 
 
@@ -187,13 +171,6 @@ MAX_RATING = 80
 class Scene:
     id: str = field(default_factory=_new_id)
     text: str = ""
-    #: The asset this scene last produced, so a reload shows the timeline the
-    #: user left rather than an empty one they have to regenerate.
-    result: str | None = None
-    #: How long this clip RUNS on the timeline -- a crop, made here. It is not
-    #: what a regenerate uses: that reads the project, because the crop was a
-    #: timeline decision and a regenerate is a new scene.
-    length: int | None = None
     rating: str = ""
     #: This scene's own prefix. None: the project's anchor goes in front of the prompt; any text, even an empty one, replaces the anchor for this scene.
     anchor: str | None = None
@@ -212,9 +189,7 @@ class Scene:
     #: for the same reason source_image is: a reference is about THIS shot.
     references: list[str] = field(default_factory=list)
     #: {media id: slot number}: a reference pinned to its reference slot (R2 stays R2 when R1 is switched off).
-    #: A prompt trigger at the seam AFTER this scene, and the post-decode pixel
-    #: transition there (length in frames): a crossfade never re-encodes to latent.
-    transition_to_next: str = ""
+    #: The pixel transition at the seam AFTER this scene (length in frames), made from the finished pictures.
     transition_frames: int | None = None
     video_transition: str = ""
     #: Per-clip pixel effects, flat: blur, fades, zoom, flips, crop, fit, reverse.
@@ -222,13 +197,11 @@ class Scene:
     #: Gain on this clip's own sound; separated = its sound lives on an audio track.
     audio_volume: float = 1.0
     audio_separated: bool = False
-    #: Length/fps/size, used only in the "timeline"/"custom" modes; "project" follows the project.
+    #: Length and fps, used only in the "timeline"/"custom" modes; "project" follows the project.
     frames: int | None = None
     fps: int | None = None
     frames_mode: str = "project"
     fps_mode: str = "project"
-    width: int | None = None
-    height: int | None = None
     #: How the scene's latent is born (carry / image / video clip / ...).
     source: dict = field(default_factory=lambda: _clean_source(None))
     #: How this scene's reference videos are prepared; used when the project says "scene" (or "auto" and its own is off).
@@ -240,12 +213,9 @@ class Scene:
     cut_offset_frames: int = 0
     #: A copy of already-rendered media (copies made by an older version's Auto Montage, still loaded from saved projects): never generated, never part of another clip's unit.
     reused: bool = False
-    guides: list = field(default_factory=list)
     #: Slip edit: where in the generated media this clip starts and how long it runs.
     source_in: float = 0.0
     source_dur: float | None = None
-    #: The generative state a clip had before it was locked to a video clip.
-    scene_archive: dict | None = None
     gap_after_sec: float = 0.0
     #: Gone from the plan but its generated clip stays on the timeline.
     removed_from_plan: bool = False
@@ -266,18 +236,14 @@ class Scene:
     def from_dict(d) -> "Scene":
         d = d if isinstance(d, dict) else {}
         sid = d.get("id")
-        result = d.get("result")
         rating = d.get("rating")
         source_image = d.get("source_image")
         first_frame, last_frame = d.get("first_frame"), d.get("last_frame")
         raw_refs = d.get("references")
         guide = d.get("gen_unit_id")
-        archive = _blob(d.get("scene_archive"), dict)
         return Scene(
             id=sid if is_token(sid) else _new_id(),
             text=_str(d.get("text")),
-            result=result if isinstance(result, str) else None,
-            length=_whole(d.get("length")),
             anchor=_str(d.get("anchor")) if isinstance(d.get("anchor"), str) else None,
             rating=_str(rating, "", MAX_RATING),
             rated=_blob(d.get("rated"), dict),
@@ -285,7 +251,6 @@ class Scene:
             first_frame=first_frame if media.is_id(first_frame) else None,
             last_frame=last_frame if media.is_id(last_frame) else None,
             references=[r for r in raw_refs if media.is_id(r)] if isinstance(raw_refs, list) else [],
-            transition_to_next=_str(d.get("transition_to_next"), "", 200),
             transition_frames=_int(d.get("transition_frames"), None, 0, MAX_SETTING),
             video_transition=_str(d.get("video_transition"), "", 40),
             effects=_clean_effects(d.get("effects")),
@@ -295,18 +260,14 @@ class Scene:
             fps=_int(d.get("fps"), None, 1, 1000),
             frames_mode=d.get("frames_mode") if d.get("frames_mode") in FRAME_MODES else "project",
             fps_mode=d.get("fps_mode") if d.get("fps_mode") in FRAME_MODES else "project",
-            width=_int(d.get("width"), None, 1, MAX_SETTING),
-            height=_int(d.get("height"), None, 1, MAX_SETTING),
             source=_clean_source(d.get("source")),
             video_input=_clean_video_input(d.get("video_input")),
             excluded=_bool(d.get("excluded")),
             gen_unit_id=guide if is_token(guide) else None,
             cut_offset_frames=_int(d.get("cut_offset_frames"), 0, 0, 10 ** 7),
             reused=_bool(d.get("reused")),
-            guides=_dicts(d.get("guides")),
             source_in=_num(d.get("source_in"), 0.0, 0.0, 10 ** 6),
             source_dur=_num(d.get("source_dur"), None, 0.0, 10 ** 6),
-            scene_archive=archive or None,
             gap_after_sec=_num(d.get("gap_after_sec"), 0.0, 0.0, 10 ** 5),
             removed_from_plan=_bool(d.get("removed_from_plan")),
         )
@@ -437,11 +398,10 @@ class Project:
     active_prompt_template: str = ""
     editor_settings: dict = field(default_factory=dict)
     updated_at: float = 0.0
-    created_at: float = 0.0
     #: What every scene is generated at unless trimmed on the timeline.
-    seed: int = 1
     num_frames_per_scene: int = 124
     frame_rate: int = 24
+    #: The picture's width that sizes and places of overlays are counted in. The size clips are generated at is in `video`.
     width: int = 768
     height: int = 512
     #: What Width and Height mean for a model that fits a picture's shape to them: "short" and "long" make the shorter /
@@ -450,22 +410,8 @@ class Project:
     resolution_basis: str = "short"
     #: How a start picture of another shape meets the clip: cut what overflows, pad the gap, or stretch.
     picture_fit: str = "crop"
-    max_scenes: int = 8
-    #: The pre-roll marker between the anchor and the first scene, and the negative the editor edits.
-    intro_transition: str = ""
-    negative_prompt: str = ""
-    conditioning_slot: str = "funui"
-    sampler_slot: str = "funui"
-    #: "i2v" or "t2v": decides what is EXPECTED (an anchor picture), never what is allowed.
-    generation_mode: str = "i2v"
-    studio_inputs: dict = field(default_factory=dict)
-    sampler_inputs: dict = field(default_factory=dict)
-    h3_references: list = field(default_factory=list)
     #: Media ids marked "R", in mark order (R1, R2, ...): the order IS the identity.
     references: list = field(default_factory=list)
-    refinement_key: str = "default"
-    #: Audio: keep each clip's own sound, plus lanes mixed over the montage.
-    keep_original_audio: bool = True
     #: Which clip's own resolution the final render takes: "" = the first clip on the timeline,
     #: "project" = the project's Width x Height, otherwise a scene id.
     export_size_from: str = ""
@@ -474,8 +420,6 @@ class Project:
     overlay_tracks: list = field(default_factory=list)
     #: The pipeline the person configured (loader slots and linked inputs).
     models: dict = field(default_factory=lambda: {"slots": []})
-    guide_settings: dict = field(default_factory=dict)
-    continuity_settings: dict = field(default_factory=dict)
     #: Media ids pinned to a slot for every scene: { media id: slot number 1-16 }.
     fixed_references: dict = field(default_factory=dict)
     #: A picture pinned as the aspect ratio source for every scene; a scene added later starts with it.
@@ -488,7 +432,6 @@ class Project:
     #: otherwise the scene's; "project" / "scene" = that one only.
     video_input: dict = field(default_factory=lambda: _clean_video_input(None))
     video_input_from: str = "auto"
-    generation_meta: dict = field(default_factory=dict)
     #: What each scene last rendered ({media, inSec, promptId}) and the removed scenes whose
     #: clip still previews: a reload shows the timeline the person left.
     scene_renders: dict = field(default_factory=dict)
@@ -545,39 +488,23 @@ class Project:
             active_prompt_template=str(d.get("active_prompt_template") or "")[:MAX_NAME],
             editor_settings=_clean_editor_settings(d.get("editor_settings")),
             updated_at=float(_num(d.get("updated_at"), 0.0, 0.0)),
-            created_at=_num(d.get("created_at"), 0.0, 0.0),
-            seed=_int(d.get("seed"), 1, 0, 2 ** 63 - 1),
             num_frames_per_scene=_int(d.get("num_frames_per_scene"), 97, 1, MAX_SETTING),
             frame_rate=_int(d.get("frame_rate"), 25, 1, 1000),
             width=_int(d.get("width"), 768, 1, MAX_SETTING),
             height=_int(d.get("height"), 512, 1, MAX_SETTING),
             resolution_basis=d.get("resolution_basis") if d.get("resolution_basis") in RESOLUTION_BASES else "area",
             picture_fit=d.get("picture_fit") if d.get("picture_fit") in PICTURE_FITS else "crop",
-            max_scenes=_int(d.get("max_scenes"), 8, 1, 10 ** 4),
-            intro_transition=_str(d.get("intro_transition"), "", 200),
-            negative_prompt=_str(d.get("negative_prompt")),
-            conditioning_slot=_str(d.get("conditioning_slot"), "funui", 120) or "funui",
-            sampler_slot=_str(d.get("sampler_slot"), "funui", 120) or "funui",
-            generation_mode="t2v" if d.get("generation_mode") == "t2v" else "i2v",
-            studio_inputs=_blob(d.get("studio_inputs"), dict),
-            sampler_inputs=_blob(d.get("sampler_inputs"), dict),
-            h3_references=_dicts(d.get("h3_references")),
             references=[r for r in _blob(d.get("references"), list) if isinstance(r, str) and r][:256],
-            refinement_key=_str(d.get("refinement_key"), "default", 64) or "default",
-            keep_original_audio=_bool(d.get("keep_original_audio"), True),
             export_size_from=_str(d.get("export_size_from"), "", 128),
             audio_tracks=_dicts(d.get("audio_tracks")),
             overlay_lanes=_dicts(d.get("overlay_lanes")),
             overlay_tracks=_dicts(d.get("overlay_tracks")),
             models=_blob(d.get("models"), dict) or {"slots": []},
-            guide_settings=_blob(d.get("guide_settings"), dict),
-            continuity_settings=_blob(d.get("continuity_settings"), dict),
             fixed_references=_pins(d.get("fixed_references")),
             **{key: d.get(key) if media.is_id(d.get(key)) else None for key in ("fixed_source_image", "fixed_first_frame", "fixed_last_frame")},
             every_references=list(dict.fromkeys(r for r in _blob(d.get("every_references"), list) if media.is_id(r)))[:16],
             video_input=_clean_video_input(d.get("video_input")),
             video_input_from=d.get("video_input_from") if d.get("video_input_from") in ("auto", "project", "scene") else "auto",
-            generation_meta=_blob(d.get("generation_meta"), dict),
             scene_renders=_blob(d.get("scene_renders"), dict),
             scene_variants=_blob(d.get("scene_variants"), dict),
             past_ratings=_dicts(d.get("past_ratings")),

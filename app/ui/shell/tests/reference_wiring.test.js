@@ -120,9 +120,3 @@ test("a reference slot takes a picture, a clip or a sound as it is", () => {
   assert.deepEqual(overrides.reference_2, { media_id: "pic" });
   assert.deepEqual(overrides.reference_3, { media_id: "snd", full: true });
 });
-
-test("the start video of a video-in run is numbered but not sent: the other videos keep their number", () => {
-  const { overrides, unwired } = wireReferences(["va", "vb"], [refSlot(1), refSlot(2)], [], {}, () => "video", new Set(["va"]));
-  assert.equal(unwired, 0);
-  assert.deepEqual(overrides, { ref_source_2: { media_id: "vb", full: true } });
-});

@@ -137,7 +137,7 @@ export default {
       head.playing = playing;
       const v = video();
       if (v && seg) {       // the clip's own sound: its volume, nothing when moved to a lane of its own or dropped by the project
-        const sc = seg.scene, vol = sc.audio_separated || (open() || {}).keep_original_audio === false ? 0 : Math.max(0, Math.min(1, sc.audio_volume != null ? +sc.audio_volume : 1));
+        const sc = seg.scene, vol = sc.audio_separated ? 0 : Math.max(0, Math.min(1, sc.audio_volume != null ? +sc.audio_volume : 1));
         if (Number.isFinite(vol) && v.volume !== vol) v.volume = vol;
       }
       if (v && seg && !quiet) {

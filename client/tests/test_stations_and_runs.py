@@ -40,7 +40,7 @@ def test_the_model_with_every_file_is_picked_first():
 
 def test_stations_make_a_frozen_request():
     slots = stations.slots_for("sd15", CAPS)
-    assert [s["id"] for s in slots if not s.get("hidden") and not s["id"].startswith("module.")] == ["model", "prompt", "size", "sampling"]
+    assert [s["id"] for s in slots if not s.get("hidden") and not s["id"].startswith("module.")] == ["model", "prompt", "size", "sampling", "source_image"]
     slots, refused = stations.apply_inputs(slots, {"prompt": {"text": "an apple"}, "sampling": {"seed": 5, "steps": 4}})
     answer = stations.plan(slots, CAPS)
     assert not refused and answer["queueable"], answer["incomplete"]
@@ -297,7 +297,7 @@ def test_old_saved_groups_never_win_over_the_four_groups():
     slots = stations.slots_for("sd15", CAPS)
     old = [dict(s, group="Model" if s["id"] == "model" else "Sampling Old") for s in slots]
     out = stations.regroup(old, CAPS)
-    assert [s["group"] for s in out if not s.get("hidden") and not s["id"].startswith("module.")] == ["Loaders", "Preparation", "Preparation", "Sampling"]
+    assert [s["group"] for s in out if not s.get("hidden") and not s["id"].startswith("module.")] == ["Loaders", "Preparation", "Preparation", "Sampling", "Preparation"]
 
 
 def test_a_finished_result_is_fetched_again_after_the_line_comes_back(tmp_path, monkeypatch):
@@ -549,8 +549,20 @@ def test_a_first_and_a_last_frame_reach_the_model_as_its_start_and_end_pictures(
     last.unlink()
     answer = stations.plan(slots, caps)
     assert not answer["queueable"] and any("Last frame" in r and "no longer on this computer" in r for r in answer["incomplete"])
-    plain = stations.slots_for("sd15", CAPS)                         # a model with no start picture has neither slot
-    assert not [s for s in plain if s["id"] in ("first_frame", "last_frame")]
+    plain = stations.slots_for("sd15", CAPS)                         # a model with no start picture has neither slot, and still takes its shape from a picture
+    assert [s["id"] for s in plain if s["id"] in ("first_frame", "last_frame", "source_image")] == ["source_image"]
+    edits = {**caps, "families": {**caps["families"], "h3": {**caps["families"]["h3"], "traits": ["start_picture", "references"]}}}
+    still = stations.slots_for("h3", edits)                          # a picture has no end: only the picture to start from
+    assert [s["id"] for s in still if s["id"] in ("first_frame", "last_frame")] == ["first_frame"]
+
+
+def test_a_picture_shapes_the_size_of_every_model(monkeypatch):
+    from core import media
+    monkeypatch.setattr(media, "get", lambda mid: {"width": 200, "height": 100} if mid == "w" else None)
+    slots = stations.slots_for("sd15", CAPS)
+    slots, _ = stations.apply_inputs(slots, {"prompt": {"text": "a lamp"}, "size": {"width": 512, "height": 512}, "source_image": {"media_id": "w"}})
+    sent = stations.plan(slots, CAPS)["prompt"]
+    assert 1.9 < sent["size"]["width"] / sent["size"]["height"] < 2.1 and not (sent["inputs"].get("media") or {}).get("source_image")
 
 
 def test_the_stage_of_a_lora_counts_only_while_two_stages_runs():

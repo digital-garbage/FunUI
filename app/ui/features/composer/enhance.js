@@ -200,9 +200,9 @@ export function enhance(app, own) {
         toggle("Enable thinking in Helper", "The Helper reasons first before it acts. Off: it acts straight away, which is faster.", "thinking_helper", true, free(engineSet)),
         num("Thinking budget", val("thinking_budget", 0), 0, 16384, 64, "thinking_budget", "Most tokens a model may think before the app closes the thought and makes it answer. 0 means no limit; 512 to 1024 is short.", free(engineSet)),
       ]),
-      group("pic", "Picture", !pic ? "Off" : cont && val("last_frame", false) ? "Last frame of the previous scene" : "Every picture of the scene", [
-        toggle("Use the picture", "Sends the scene's pictures (the aspect ratio source and every reference picture) to the model along with the prompt.", "use_image", true, off()),
-        toggle("Pass the last frame of previous scene as enhancer input", "Shows the model the previous scene's last frame instead of the first reference. The first scene uses the first reference. Needs Continuity on.", "last_frame", false, off(pic, cont), true),
+      group("pic", "Picture", !pic ? "Off" : cont && val("last_frame", false) ? "The scene's, and the last frame before it" : "Every picture of the scene", [
+        toggle("Use the picture", "Sends the scene's pictures (First frame, Last frame and every reference picture) to the model along with the prompt.", "use_image", true, off()),
+        toggle("Pass the last frame of previous scene as enhancer input", "Shows the model the previous scene's last frame, before the scene's own pictures. Off: the model is not shown it. The first scene has none. Needs Continuity on.", "last_frame", false, off(pic, cont), true),
       ]),
       group("ref", "Reference", [some(count("shortcuts"), "shortcut"), some(count("lorebooks"), "file")].filter(Boolean).join(", ") || "None", [
         field("Shortcuts to show the model", c.textarea.md({ label: "Shortcuts to show the model", rows: 2, disabled: off(), value: val("shortcuts", ""), placeholder: "one shortcut name per line", onCommit: (x) => set("shortcuts", x) }), "Names from your shortcut library. All of them are sent with every prompt. An entry that is also in a file below is sent once."),

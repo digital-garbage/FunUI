@@ -2,6 +2,7 @@
 import { composer as c } from "../../composer/composer.js";
 import { FOR_ALL, referenceForAll, useForAll } from "../../shell/edits.js";
 import { MAX_REFERENCES, sceneReferences } from "../../shell/reference_wiring.js";
+import { takesReferences } from "../../shell/frame_grid.js";
 import { allTags } from "./find.js";
 
 const PICTURES = [["first_frame", "First frame"], ["last_frame", "Last frame"], ["source_image", "Aspect ratio source"]];
@@ -15,12 +16,15 @@ export function mediaMenu({ app, items, picked, slotOf, say, warn, redraw, refre
   const p = app.project, project = () => p.project || {};
   const takes = (at) => (app.pipeline && app.pipeline.slots ? app.pipeline.slots() || [] : []).some((s) => (s.roles || []).some((r) => r.at === at));
 
+  const takesRefs = () => { const all = (app.pipeline && app.pipeline.slots && app.pipeline.slots()) || []; return !all.length || takesReferences(all); };        // no pipeline read yet: not judged
+
   function useAs(item) {
     const sc = picked(), slot = slotOf(item.id), own = Boolean(sc && (sc.references || []).includes(item.id)), noScene = sc ? "" : "Select a scene first.";
+    const everywhere = (project().every_references || []).includes(item.id), noRefs = takesRefs() ? "" : "The current model takes no references.";
     const row = (id, label, checked, why = "") => ({ id, label, checked, disabled: Boolean(why), title: why || undefined });
     return [
-      row("ref", "Reference (selected scene)", own || Boolean(slot), noScene || (!own && slot ? "It is pinned for every scene: unpin it first." : "")),
-      row("refall", "Reference (all scenes)", (project().every_references || []).includes(item.id)),
+      row("ref", "Reference (selected scene)", own || Boolean(slot), noScene || (!own && slot ? "It is pinned for every scene: unpin it first." : own ? "" : noRefs)),
+      row("refall", "Reference (all scenes)", everywhere, everywhere ? "" : noRefs),
       ...PICTURES.flatMap(([key, label]) => {
         const why = item.kind !== "image" ? "Only a picture can be used as this." : key !== "source_image" && !takes(`assets.${key}`) ? `The current model takes no ${label.toLowerCase()}.` : "";
         const one = Boolean(sc && sc[key] === item.id), all = project()[FOR_ALL[key]] === item.id;

@@ -380,3 +380,24 @@ test("deleting a file the timeline plays from says so before it is gone", async 
     [...box.querySelectorAll("button")].find((b) => b.textContent.trim() === "Cancel").click();
   }
 });
+
+test("a reference is greyed with the reason while the model takes none, and one that is set can still be taken off", async () => {
+  const doc = { scenes: [{ id: "s1" }] }, slots = [{ id: "size", roles: [{ at: "project.video", input: "width" }] }];
+  const project = { selected: doc.scenes[0], project: doc, setScene: () => {}, edit: (fn) => fn(doc) }, host = document.createElement("div");
+  hub.setup({ host, app: { project, api: { media: async () => ({ media: cat }) }, pipeline: { slots: () => slots }, mediaPeek: {}, say: () => {}, on: () => () => {} } });
+  await new Promise((r) => setTimeout(r, 10));
+  const look = (label) => {
+    document.querySelectorAll(".cx-popover, .cx-toast").forEach((n) => n.remove());
+    [...host.querySelectorAll(".cx-cell:not(.cx-cell-add)")].find((x) => x.textContent.includes("cat.png")).dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    const row = useAs(label);
+    return [row.disabled || row.getAttribute("aria-disabled") === "true", row.title];
+  };
+  for (const label of ["Reference (selected scene)", "Reference (all scenes)"]) assert.deepEqual(look(label), [true, "The current model takes no references."]);
+  doc.scenes[0].references = ["m1"];
+  doc.every_references = ["m1"];
+  for (const label of ["Reference (selected scene)", "Reference (all scenes)"]) assert.equal(look(label)[0], false, label);
+  Object.assign(doc, { scenes: [{ id: "s1" }], every_references: [] });
+  project.selected = doc.scenes[0];
+  slots.push({ id: "ref", roles: [{ at: "assets.reference_1", input: "media_id" }] });
+  assert.equal(look("Reference (all scenes)")[0], false);
+});

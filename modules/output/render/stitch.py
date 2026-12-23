@@ -401,7 +401,7 @@ def render(project, clips: list[dict], real_fps: bool = False, sound_only: bool 
     by_scene = {c["scene_id"]: c for c in clips if c.get("scene_id")}
     stretch = _on_the_cut(clips, _starts(clips))
     tracks = _audio_tracks(project, by_scene, files.clip_path, _clip_starts(clips), stretch) if clips or project.audio_tracks else []
-    keep = bool(project.keep_original_audio) and not blank
+    keep = not blank
 
     if sound_only and not tracks and not (keep and any(c["has_audio"] and _f(c.get("volume"), 1.0) > 0 for c in clips)):
         raise RenderError("There is no sound on the timeline to save.")

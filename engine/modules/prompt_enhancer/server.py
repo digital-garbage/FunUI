@@ -1,6 +1,7 @@
 """The prompt enhancer on the backend: the rewrite at the prepare station, and the module's screen calls."""
 
 import logging
+import re
 
 from . import nodes
 
@@ -35,7 +36,7 @@ def prepare(run) -> None:
             run.ctx.briefing(None)
     nodes.SEND = send
     run.values["_pictures"] = None
-    settings = {k: v for k, v in settings.items() if k not in ("use_comfy", "encoder_family", "revision_prompt")}       # older projects saved these; they no longer exist
+    settings = {k: v for k, v in settings.items() if k not in ("use_comfy", "encoder_family", "revision_prompt", "carried_picture")}       # the first three: older projects saved them; the last is read by _pictures
     if settings.get("enabled"):
         log.info("Prompt enhancer: rewriting the prompt")
     try:
@@ -80,13 +81,20 @@ def _reads_markup(run) -> bool:
 
 
 def _pictures(run) -> list:
-    """Every picture the job carries, for a model that sees them; clips and sounds are left out. None when there is no picture."""
+    """Every picture the job carries, for a model that sees them; clips and sounds are left out. None when there is no picture.
+    The previous scene's last frame comes first when the person wants it shown, and is left out when not."""
     from PIL import UnidentifiedImageError
 
     from backend import pictures
     media = run.values.get("media") or {}
     out = []
-    for item in [m for role in ("source_image", *[f"reference_{n}" for n in range(1, 10)]) for m in (media.get(role) or [])[:1]]:
+    roles = ["source_image", "last_image", *sorted((r for r in media if re.fullmatch(r"reference_\d+", r)), key=lambda r: int(r.rsplit("_", 1)[1]))]
+    carried = str(run.settings.get("carried_picture") or "")
+    if carried in roles:
+        roles.remove(carried)
+        if run.settings.get("last_frame") is True:
+            roles.insert(0, carried)
+    for item in [m for role in roles for m in (media.get(role) or [])[:1]]:
         try:
             out.append(pictures.load(run.ctx.assets.path(item["sha256"])))
         except UnidentifiedImageError:                        # a clip or a sound

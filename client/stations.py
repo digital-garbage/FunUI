@@ -319,12 +319,14 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
         extra.append({"id": slot_id, "group": GROUPS.get(decl.station, "Sampling"), "node": NODE_NAMES.get(module_id, MODULE + module_id), "station": True, "module": module_id,
                       "inputs": kept(slot_id, {k: _form_value(spec) for k, spec in decl.settings.items()}), "roles": []})
 
-    if "start_picture" in model.traits:
-        extra.insert(0, {"id": "source_image", "group": "Preparation", "node": START, "station": True,
-                         "inputs": kept("source_image", {"media_id": ""}), "roles": [{"at": "assets.source_image", "input": "media_id", "label": "Aspect ratio source"}]})
+    # The aspect ratio source only shapes Width and Height, on this computer: every model can have it.
+    extra.insert(0, {"id": "source_image", "group": "Preparation", "node": START, "station": True,
+                     "inputs": kept("source_image", {"media_id": ""}), "roles": [{"at": "assets.source_image", "input": "media_id", "label": "Aspect ratio source"}]})
 
     if "start_picture" in model.traits:
         for place, (sid, node, role, label) in enumerate((("first_frame", FIRST, "assets.first_frame", "First frame"), ("last_frame", LAST, "assets.last_frame", "Last frame")), 1):
+            if sid == "last_frame" and "video_stream" not in model.traits:
+                continue                                       # a picture has no end: its model reads the first one, as the picture to edit
             extra.insert(place, {"id": sid, "group": "Preparation", "node": node, "station": True,
                              "inputs": kept(sid, {"media_id": ""}), "roles": [{"at": role, "input": "media_id", "label": label}]})
 
@@ -782,7 +784,7 @@ def regroup(slots: List[dict], caps: dict) -> List[dict]:
         group = None
         if node == MODEL:
             group = "Loaders"
-        elif node in (PROMPT, SIZE):
+        elif node in (PROMPT, SIZE, START, FIRST, LAST):
             group = "Preparation"
         elif node in (SAMPLING, SETTINGS):
             group = "Sampling"

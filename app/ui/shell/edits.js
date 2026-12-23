@@ -51,7 +51,7 @@ export function referenceForAll(p, id, { has, room }) {
 
 /** A fresh, empty scene on the end of the plan. */
 export function addScene(p, sourceType = "carry") {
-  const sc = { id: newId(), text: "", transition_to_next: "", source: { type: sourceType }, excluded: false, frames_mode: "project", fps_mode: "project", ...startsWith(p) };
+  const sc = { id: newId(), text: "", source: { type: sourceType }, excluded: false, frames_mode: "project", fps_mode: "project", ...startsWith(p) };
   p.scenes.push(sc);
   return sc;
 }
@@ -244,7 +244,7 @@ export function split(p, id, atFrames, grid = LTX_GRID) {
   sc.gen_unit_id = unit;
   // The seam between the halves is an internal hard cut: the outgoing edge now belongs to the second half.
   sc.frames = cut;
-  sc.transition_to_next = ""; sc.transition_frames = null; sc.video_transition = "";
+  sc.transition_frames = null; sc.video_transition = "";
   if (sc.gap_after_sec) sc.gap_after_sec = 0;            // so does the pause after the clip
   // The clip still fades once: in at its start, out at its end. Zoom, reverse and the looks go with each half.
   if (sc.effects) { sc.effects = { ...sc.effects }; delete sc.effects.fade_out; }

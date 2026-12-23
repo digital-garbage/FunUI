@@ -40,7 +40,7 @@ export function sizeOf(project, slots, unknown = [768, 512]) {
   const side = (name) => {
     for (const s of slots || []) for (const r of s.roles || []) {
       if (r.at !== "project.video" || !r.input || !new RegExp(name, "i").test(r.input)) continue;
-      const v = (open.video || {})[r.input] ?? (open.video || {})[r.was] ?? (s.inputs || {})[r.input];
+      const v = (open.video || {})[r.input] ?? (s.inputs || {})[r.input];
       if (Number.isInteger(v) && v > 0) return v;
     }
     return null;
@@ -49,6 +49,9 @@ export function sizeOf(project, slots, unknown = [768, 512]) {
   return w && h ? [w, h] : [open.width || unknown[0], open.height || unknown[1]];
 }
 
-/** Whether Length and FPS mean anything for the pipeline. A pipeline that saves a picture and takes no length or rate
- *  has no clip to time, so they are not offered. Any other pipeline, and one not known yet, offers them. */
-export const offersLength = (slots) => !(slots && slots.length) || slots.some((s) => (s.roles || []).some((r) => r.drives === "frames" || r.drives === "fps")) || !slots.some((s) => s.node === "FunUISavePicture" || s.node === "SaveImage");
+/** Whether the model on the page makes pictures, not clips: its parts take no length and no rate. False while they are not known yet.
+ *  Frames and FPS then say how long a picture stays on the timeline. */
+export const makesPictures = (slots) => Boolean(slots && slots.length) && !slots.some((s) => (s.roles || []).some((r) => r.drives === "frames" || r.drives === "fps"));
+
+/** Whether the model on the page takes reference pictures, clips or sounds: one of its parts has a place for them. */
+export const takesReferences = (slots) => (slots || []).some((s) => (s.roles || []).some((r) => /^assets\.reference_/.test(r.at || "")));

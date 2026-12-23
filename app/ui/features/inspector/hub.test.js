@@ -127,11 +127,11 @@ test("the Video input card flips its width and height", async () => {
 
 test("the Project tab offers Short side / Long side only when the pipeline fits a picture's shape to the size, and saves the choice", async () => {
   let fire;
-  const doc = { id: "P", frame_rate: 25, num_frames_per_scene: 49, resolution_basis: "area", video: { target_width: 1344, target_height: 768 }, scenes: [{ id: "a", text: "x" }], scene_renders: {} };
+  const doc = { id: "P", frame_rate: 25, num_frames_per_scene: 49, resolution_basis: "area", video: { width: 1344, height: 768 }, scenes: [{ id: "a", text: "x" }], scene_renders: {} };
   const set = [];
   const p = { project: doc, video: doc.video, get scenes() { return doc.scenes; }, get selected() { return doc.scenes[0]; }, selectedId: "a",
     setText: () => {}, setScene: () => {}, setField: (k, v) => { set.push([k, v]); doc[k] = v; fire("change"); }, setVideo: () => {}, edit: (fn) => fn(doc) };
-  const size = [{ at: "project.video", input: "width", label: "Width", was: "target_width" }, { at: "project.video", input: "height", label: "Height", was: "target_height" }];
+  const size = [{ at: "project.video", input: "width", label: "Width" }, { at: "project.video", input: "height", label: "Height" }];
   let slots = [{ roles: size, inputs: { width: 768, height: 512 } }];
   const host = document.createElement("div");
   document.body.append(host);
@@ -144,7 +144,7 @@ test("the Project tab offers Short side / Long side only when the pipeline fits 
   tab();
   assert.ok(host.textContent.includes("Fit size to") && host.textContent.includes("Pixel count"), "the choice is on the Project tab");
   const shown = [...host.querySelectorAll("input")].map((i) => i.value);
-  assert.ok(shown.includes("1344") && shown.includes("768"), "the size saved under the old name shows");
+  assert.ok(shown.includes("1344") && shown.includes("768"), "the project's own size shows");
   host.remove();
 });
 
@@ -166,24 +166,25 @@ test("a group opened in the panel stays open when the panel redraws", async () =
   host.remove();
 });
 
-test("a pipeline that saves a picture and takes no length offers no Frames or FPS, on the Project tab or the Scene tab", async () => {
+test("for a model that makes pictures, Frames say how long a picture stays, and First frame is the picture to edit", async () => {
   let fire;
   const doc = { id: "P", frame_rate: 1, num_frames_per_scene: 1, video: { width: 768, height: 512 }, scenes: [{ id: "a", text: "x" }], scene_renders: {} };
   const p = { project: doc, video: doc.video, get scenes() { return doc.scenes; }, get selected() { return doc.scenes[0]; }, selectedId: "a",
     setText: () => {}, setScene: () => {}, setField: () => {}, setVideo: () => {}, edit: (fn) => fn(doc) };
   const size = { id: "a", roles: [{ at: "project.video", input: "width", label: "Width" }], inputs: { width: 768 } };
-  let slots = [size, { id: "save", node: "SaveImage" }];
+  let slots = [size, { id: "first", roles: [{ at: "assets.first_frame", input: "media_id" }] }];
   const host = document.createElement("div");
   document.body.append(host);
   hub.setup({ host, app: { dom: createDom(), project: p, on: (fn) => { fire = fn; return () => {}; }, api: {}, say: () => {}, pipeline: { slots: () => slots } } });
   const words = () => [...host.querySelectorAll("details")].filter((d) => !d.textContent.includes("Prepare video inputs")).map((d) => d.textContent).join(" ");
-  assert.ok(!words().includes("Frames") && !words().includes("FPS"), "no Length on the Scene tab");
+  assert.match(words(), /How long the picture stays on the timeline/);
+  assert.match(words(), /The picture to edit/);
   [...host.querySelectorAll("[role=radio]")].find((b) => b.textContent === "Project").click();
-  assert.ok(!words().includes("Frames") && !words().includes("FPS") && !words().includes("per shot"), "no Frames, FPS or seconds per shot on the Project tab");
+  assert.match(words(), /How long each picture stays on the timeline/);
   assert.ok(words().includes("Width"), "the size is still there");
-  slots = [size, { id: "save", node: "FunUISaveVideo" }];                  // a clip pipeline offers them
+  slots = [size, { id: "size", roles: [{ at: "project.video", input: "length", drives: "frames" }] }];
   fire("change");
-  assert.ok(words().includes("FPS"));
+  assert.doesNotMatch(words(), /picture stays/);
   host.remove();
 });
 
