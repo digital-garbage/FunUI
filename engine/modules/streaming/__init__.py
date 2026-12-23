@@ -88,7 +88,7 @@ SETTINGS = {
                       "each chunk and show seams less often, but each one costs more and the video grows in bigger steps. SparkStreamer and Mix "
                       "Forcing were trained with 5, so other lengths there are an experiment.", "when": _ON},
     "steps": {"type": "int", "default": 8, "min": 0, "max": 60, "label": "Steps per chunk", "ui": "slider",
-              "hint": "Every chunk runs this many steps of the run's own sampler, so a clip costs chunks times that. 0 keeps the sampler's count.",
+              "hint": "Every chunk runs this many steps of the run's own sampler, so a clip costs chunks times that. 0 keeps the sampler's count. Not used with Few-step, which brings its own steps.",
               "when": _NOT_SPARK},
     "seam": {"type": "enum", "default": "alone", "label": "Picture decoding", "ui": "segmented", "options": [
         {"value": "alone", "label": "Each chunk alone"}, {"value": "joint", "label": "With the chunk before"}],

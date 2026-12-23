@@ -440,12 +440,15 @@ def _commit(env, cache, done, nxt, history, anchor, lat_h, lat_w, a_len, S, cond
     from backend.sampling import steppers
     ctx = env.ctx
     shapes = [torch.Size([1, 24, lat_n, lat_h, lat_w]), torch.Size([env.shapes[1][0], env.shapes[1][1], env.shapes[1][2], a_len])]
+    steps = env.hooks.stepper()
+    steps["step_before"], steps["step_after"] = steps["step_before"][:1], []          # the answer is thrown away: only the run's own step count follows it
     cache.capturing = True
     try:
         with ctx.memory.use(env.names["h3.dit"], working_bytes=S.denoise_working(shapes)):
             env.model.denoise(cond, shapes, env.seed + 104729 * nxt, torch.tensor([1.0, 0.0]), steppers.STEPPERS["euler"],
-                              env.hooks.stepper(), ctx.device, state=env.hooks.state, run_hooks=env.hooks,
-                              keyframes=history_blocks(done, nxt, history, anchor, cf, sound, first_in, tail), sampling=env.sample_values.get("sampling"))
+                              steps, ctx.device, state=env.hooks.state, run_hooks=env.hooks,
+                              keyframes=history_blocks(done, nxt, history, anchor, cf, sound, first_in, tail), sampling=env.sample_values.get("sampling"),
+                              learn=False)
     finally:
         cache.capturing = False
 

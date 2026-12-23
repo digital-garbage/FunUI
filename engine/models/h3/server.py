@@ -340,8 +340,9 @@ class H3:
 
     def denoise(self, cond, shapes, seed: int, sigmas: torch.Tensor, stepper, hooks, device, wrap=None, state=None,
                 run_hooks=None, stages=None, note=None, keyframes=None, noise_edit=None, seed_search=None, stepper_wrap=None, refs=None, refs_first=None, sampling=None, layout_extra=None,
-                cancel=None, motion=None):
-        """`cancel`: a callable that raises when the run is stopped, called between two blocks of the model."""
+                cancel=None, motion=None, learn=True):
+        """`cancel`: a callable that raises when the run is stopped, called between two blocks of the model.
+        `learn`: False when the answer is thrown away, so nothing is measured on it."""
         self.denoiser.cancel_check = cancel
         try:
             v, a = self._denoise(cond, shapes, seed, sigmas, stepper, hooks, device, wrap=wrap, state=state, run_hooks=run_hooks, stages=stages, note=note,
@@ -349,7 +350,7 @@ class H3:
                                  sampling=sampling, layout_extra=layout_extra, motion=motion)
         finally:
             self.denoiser.cancel_check = None
-        if not getattr(stages, "c2s", False):
+        if learn and not getattr(stages, "c2s", False):
             _learn_spectrum(v)                                 # never from Gradual detail's own output: its errors would steer its next plan
         return v, a
 

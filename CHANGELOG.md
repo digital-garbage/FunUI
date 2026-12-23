@@ -44,6 +44,8 @@ What is new in each version, in plain words. Newest first.
 - Automatic tagging puts its tags into the set it was started for and treats existing captions as chosen at the start, also when the window was closed or another set is open.
 - After an update FunUI says when a requirement of the new version could not be installed, here or on the backend.
 - With **Send everything into chat** off, the enhancer gets each prompt alone: no earlier rewrites, comments, ratings or answers given for another prompt. Comments are kept and count again once it is on.
+- Movement infusion names whole things also without its add-on, leaves a shot alone that says the camera is still or already moves, and keeps every name as you wrote it.
+- With Few-step on, Streaming runs all the steps the adapter brings, whatever Steps per chunk says.
 - Tags are taken off, and files are deleted, for all the files picked together in the media bin's right-click menu, as tags are added.
 - Reference sheet keeps the pictures and labels of a slot when the grid is made smaller and larger again.
 - Quick A/B says when the prompt or the length was changed after the earlier clip was made, so the enhancements are not blamed for it.

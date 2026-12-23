@@ -120,10 +120,13 @@ def sample(run) -> None:
             def fewer(sigmas, want=want):
                 if len(sigmas) - 1 <= want:
                     return None
+                if run.values.get("few_step"):                       # the adapter was trained for exactly its own noise levels
+                    run.note(f"Few-step brings its own {len(sigmas) - 1} steps, so Steps per chunk ({want}) is not used")
+                    return None
                 idx = torch.linspace(0, len(sigmas) - 1, want + 1).round().long()
                 return sigmas[idx]
             run.hooks.add("schedule", fewer)
-            run.note(f"{want} steps per chunk")
+            run.note(f"at most {want} steps per chunk")
     motion = mode == "plain" and bool(s.get("motion_continuity", True))
     if motion:
         history = max(1, min(5, int(s.get("older_count", 1)))) if s.get("older_history") else 0

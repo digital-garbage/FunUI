@@ -45,7 +45,7 @@ export const seedMode = (p, redraw) => {
 
 /** Few-step brings its own steps and sampler: said where those are set. */
 export const stepsNote = (ps) => (ps.activeModules?.() || []).some((m) => m.id === "few_step") && !ps.allOff?.() && (ps.currentValues().few_step || {}).enabled
-  ? c.banner.info({ text: "Few-step is on and uses its own steps and sampler: Steps, Sampler and Schedule here are not used." }) : null;
+  ? c.banner.info({ text: "Few-step is on and uses its own steps and sampler: Steps, Sampler, Schedule and Streaming's Steps per chunk are not used." }) : null;
 
 export function settingRow(id, name, spec, values, onChange, choose = null) {
   const label = spec.label || name;

@@ -1,6 +1,8 @@
 """The module as the backend runs it: declaration, station function, and the routes the screens call."""
 import types
 
+import pytest
+
 from backend import modules
 from backend.modules import ModuleRun
 from engine.modules.shot_camera import server
@@ -152,3 +154,46 @@ def test_cached_spacy_failure_visible_on_every_run(monkeypatch):
         r = run({"camera_moves": True}, {"prompt": "A cyclist passes the lighthouse."})
         server.prepare(r)
         assert "word rules (spaCy load failed: OSError)" in r.notes[0]
+
+
+def moved(monkeypatch, text):
+    """What Camera moves adds to `text` with the word rules, which work without the camera add-on."""
+    monkeypatch.setattr(server.engine.addons, "enabled", lambda _: False)
+    source = "[Shot 1] " + text
+    out, _ = server.engine.add_camera_moves(source)
+    assert out.startswith(source)
+    return out[len(source):].strip()
+
+
+@pytest.mark.parametrize("text, aims", [
+    ("A woman opens the door and walks into the kitchen.", ["woman", "door", "kitchen"]),
+    ("The man sits on a small red sofa while the dog runs.", ["man", "small red sofa", "dog"]),
+    ("Waves hit the rocks while a gull circles the old lighthouse.", ["rocks", "gull", "old lighthouse"]),
+    ("The city glows. A rusty gate opens slowly.", ["city", "rusty gate"]),
+    ("A coffee cup stands beside a glass of water on the wooden table.", ["coffee cup", "glass of water", "wooden table"]),
+    ("Anna lifts the lantern near the base of the tower.", ["lantern", "base of the tower"]),
+])
+def test_the_word_rules_name_things_and_never_a_verb_or_a_dangling_word(monkeypatch, text, aims):
+    monkeypatch.setattr(server.engine.addons, "enabled", lambda _: False)
+    assert [c[1] for c in server.engine.candidates(text)] == aims
+
+
+@pytest.mark.parametrize("opening", [
+    "The camera is static.", "Static camera.", "The camera is slowly panning left.", "The camera does not move.", "The camera doesn't move.",
+    "Fixed camera.", "Locked-off shot.", "Slow pan across the room.", "The camera stays still.", "The camera remains fixed on a tripod.",
+])
+def test_a_shot_that_says_what_the_camera_does_gets_no_second_move(monkeypatch, opening):
+    assert moved(monkeypatch, opening + " A man holds a red cup.") == ""
+
+
+def test_a_shot_that_only_mentions_a_camera_still_gets_a_move(monkeypatch):
+    assert moved(monkeypatch, "A cat looks at the camera and jumps on the rug.") == "The camera zooms in on the cat."
+
+
+def test_a_name_in_the_prompt_never_becomes_a_subject_tag(monkeypatch):
+    names = server.engine.NAMES
+    for name in names:
+        assert "<Subject" not in moved(monkeypatch, f"{name} lifts the lantern. A child watches {name}'s hand.")
+    # beside real tags: the tag keeps its number and the name stays a name
+    out = moved(monkeypatch, f"<Subject 1>'s hand rests on the rail while {names[0]} waits.")
+    assert "<Subject 1>'s hand" in out and names[0] not in out

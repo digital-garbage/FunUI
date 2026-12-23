@@ -37,7 +37,7 @@ class Fake:
         return "enc:" + prompt
 
     def denoise(self, cond, shapes, seed, sigmas, stepper, hooks, device, wrap=None, state=None, run_hooks=None, keyframes=None, **kw):
-        Fake.seen.append({"cond": cond, "shapes": [tuple(s) for s in shapes], "seed": seed, "refs": kw.get("refs"), "blocks": [(k["index"], k["latent"].shape[2], k.get("audio_latent") is not None) for k in (keyframes or []) if k.get("latent") is not None],
+        Fake.seen.append({"cond": cond, "shapes": [tuple(s) for s in shapes], "seed": seed, "refs": kw.get("refs"), "learn": kw.get("learn", True), "after": len(hooks["step_after"]), "blocks": [(k["index"], k["latent"].shape[2], k.get("audio_latent") is not None) for k in (keyframes or []) if k.get("latent") is not None],
                      "tails": [k["audio_latent"].shape[-1] for k in (keyframes or []) if k.get("latent") is None]})
         g = torch.Generator().manual_seed(seed)
         return torch.randn(shapes[0], generator=g), torch.randn(shapes[1], generator=g)
@@ -276,6 +276,8 @@ def test_with_the_cache_each_chunk_leaves_the_history_out_and_one_commit_follows
     steps = [s["blocks"] for s in Fake.seen]
     # chunk 0, commit for chunk 1, chunk 1, commit for chunk 2, chunk 2
     assert steps == [[], [(-17, 5, True)], [], [(-34, 5, True), (-17, 5, True)], []]
+    assert [s["learn"] for s in Fake.seen] == [True, False, True, False, True], "nothing is measured on a call whose answer is thrown away"
+    assert [s["after"] > 0 for s in Fake.seen] == [True, False, True, False, True], "and no step hook takes it for a step of the clip"
     assert not cache.blocks and not cache.live and not cache.capturing, "the cache is emptied when the run ends"
     assert any("a chunk on average" in n for k, n in saved if k == "note")
 
@@ -613,3 +615,18 @@ def test_stream_supplies_only_real_chunk_boundaries_and_clears_them(monkeypatch,
     server.run(manifest(51), instance)
     assert seen == [(0, 0, 5), (1, 5 if motion else 0, 5), (2, 5 if motion else 0, 5)]
     assert finished == [True] and "finish_persistence" not in instance.values
+
+
+def test_steps_per_chunk_leaves_the_levels_of_a_few_step_adapter_alone():
+    from backend.hooks import RunHooks
+    from backend.modules import ModuleRun
+    from engine.modules.streaming import server as streaming
+    levels = torch.tensor([1.0, 0.968, 0.9, 0.667, 0.0])
+    for few, expected in ((False, 3), (True, 5)):
+        hooks = RunHooks()
+        run = ModuleRun("streaming", {"enabled": True, "steps": 2}, hooks, None)
+        if few:
+            run.values["few_step"] = True
+        streaming.sample(run)
+        assert len(hooks.schedule(levels)) == expected
+        assert any("Steps per chunk (2) is not used" in n for n in run.notes) is few

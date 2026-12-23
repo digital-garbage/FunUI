@@ -629,6 +629,8 @@ def test_with_no_backend_the_editor_still_builds_the_stations_and_keeps_every_se
             old = [dict(x, roles=[]) if x["id"] == "size" else x for x in got["slots"]]          # saved by an earlier version
             again = await (await client.post("/fun/api/pipeline", json={"slots": old})).json()
             assert [x["roles"] for x in again["slots"]] == [x["roles"] for x in got["slots"]]
+            foreign = await (await client.post("/fun/api/pipeline", json={"slots": [{"id": "model", "node": "SomeLoader", "inputs": {}}]})).json()
+            assert foreign["slots"] == got["slots"], "nodes that are not this app's stations: the standard pipeline"
             posted = await (await client.post("/fun/api/pipeline", json={"slots": got["slots"], "inputs": {"settings": {"settings": json.dumps(tree)}}})).json()
             return got, posted
     got, posted = asyncio.run(go())

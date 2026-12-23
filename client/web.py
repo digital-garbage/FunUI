@@ -19,7 +19,6 @@ from aiohttp import web
 
 from shared import access
 from . import find, launch, stations
-from . import v5 as v5_import
 from .delivered import Delivered
 from .runs import Runs
 
@@ -622,12 +621,9 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
                                       "queueable": False}, status=400)
         caps = await off(_editor_caps, backend)
         slots = body.get("slots") if isinstance(body.get("slots"), list) and all(isinstance(s, dict) for s in body["slots"]) else None
-        if caps and not slots:
+        if caps and not any(s.get("node") == stations.MODEL for s in slots or []):       # nothing saved yet, or not this app's stations
             family = stations.default_family(caps)
             slots = stations.slots_for(family, caps) if family else []
-        carried = []
-        if caps and slots and v5_import.is_v5(slots):
-            slots, carried = v5_import.from_v5(slots, caps)           # a project saved by v5: its values, laid into this model's stations
         slots, refused = stations.apply_inputs(slots or [], body.get("inputs") or {})
         picked = next((s["inputs"].get("family") for s in slots if s.get("id") == "model"), None)
         if caps and picked and picked in stations.families(caps):
@@ -639,7 +635,6 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
                 slots = [dict(s, roles=f["roles"]) if s.get("id") == f["id"] else s for f, s in zip(fresh, slots)]
         answer = _pipeline_answer(slots, caps, backend, scene_prompt="prompt" not in (body.get("inputs") or {}))
         answer["refused"] = refused + answer["refused"]
-        answer["notes"] = list(carried) + list(answer.get("notes") or [])
         answer["queueable"] = answer["queueable"] and not refused
         return web.json_response(answer)
 
