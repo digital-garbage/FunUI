@@ -693,3 +693,47 @@ def test_a_quiet_file_does_not_go_up_by_itself(served, tmp_path):
     (folder / "copy.mp4").write_bytes(b"r" * 1000)            # the same file brought in by the person as well
     sync.scan()
     assert sync.entries[render].quiet is False
+
+
+def test_the_app_does_not_restart_or_quit_while_its_own_backend_installs(tmp_path, monkeypatch):
+    import asyncio
+    import os
+    from aiohttp.test_utils import TestClient, TestServer
+    from client.connection import ServerError
+    from client.web import Backend, _started_and_busy, build_app
+    from core import update
+    state = {"held": "An add-on is installing on the backend."}
+
+    class Conn:
+        base = "http://127.0.0.1:1"
+
+        def health(self):
+            return dict(state)
+
+        def _json(self, method, path, body=None, ok=(), timeout=None):
+            if path == "/api/stop":
+                raise ServerError(409, "Not now.")
+            return dict(state)
+    child = type("Child", (), {"poll": lambda self: None})()
+    session = type("Session", (), {"conn": Conn(), "mode": "local", "child": child, "close": lambda self: None})()
+    backend = Backend(tmp_path / "state", tmp_path / "none.json", finder=lambda *a, **k: None)
+    touched, killed = [], []
+    monkeypatch.setattr(update, "pull", lambda *a, **k: touched.append(1) or {})
+    monkeypatch.setattr(os, "kill", lambda *a: killed.append(a))
+    assert _started_and_busy(session), "nor is it closed when another one is connected"
+
+    async def go():
+        backend.session, backend.how = session, "started"
+        async with TestClient(TestServer(build_app(backend, tmp_path / "cache"))) as client:
+            backend.session, backend.how = session, "started"
+            for path, field in (("/fun/api/git/update", "detail"), ("/fun/api/quit", "error")):
+                got = await client.post(path, json={})
+                assert got.status == 409 and "installing" in (await got.json())[field], path
+            for held in (state["held"], ""):
+                state["held"], state["refuse"] = held, True
+                got = await client.post("/fun/api/backend/stop", json={})
+                assert got.status == 409 and (await got.json())["busy"] is (not held), "only jobs can be dropped to stop it"
+            assert (await client.post("/fun/api/quit")).status == 200
+            backend.session = None
+    asyncio.run(go())
+    assert not touched

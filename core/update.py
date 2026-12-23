@@ -578,6 +578,21 @@ def install_lines(lines, timeout: int = 900, upgrade=(), on_line=None) -> dict:
     return _constrained(held, lambda path: _install_each(status, path, before, "", timeout, False, *([on_line] if on_line else [])))
 
 
+def raw_progress() -> list:
+    """pip's option that prints byte counts a program can read, or nothing for a pip too old to know it (before 24.1)."""
+    have = [int(x) for x in re.findall(r"\d+", _installed_version("pip") or "")[:2]]
+    return ["--progress-bar", "raw"] if have >= [24, 1] else []
+
+
+def pip_reason(output: str) -> str:
+    """The one line of pip's output that says why it failed."""
+    lines = [l.strip() for l in str(output or "").splitlines() if l.strip()]
+    if re.search(r"NewConnectionError|NameResolutionError|ConnectTimeoutError|Failed to establish a new connection|Network is unreachable", str(output or "")):
+        return "the package site could not be reached. Check the internet connection of the machine the backend runs on, then try again"
+    said = [l for l in lines if re.search(r"\berror\b", l, re.I)] or [l for l in lines if not l.startswith("[notice]")]
+    return re.sub(r"^ERROR:\s*", "", said[-1])[:300] if said else "pip gave no reason"
+
+
 def _pip_run(cmd, timeout, on_line):
     """subprocess.run(capture_output) that also hands every output line to `on_line` as it comes."""
     if on_line is None:
@@ -616,21 +631,24 @@ def _torch_index(installed) -> list:
 
 
 def _install_each(status, constraints_path, before, floor_note, timeout, model_broken, on_line=None):
-    failed, done = [], []
+    failed, done, why = [], [], []
     for line in status.get("install", []):
         cmd = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "-c", constraints_path, *_torch_index(before), line]
         if on_line is not None:
-            cmd[5:5] = ["--progress-bar", "raw"]                 # byte counts on a pipe: the page shows the file and its speed
+            cmd[5:5] = raw_progress()                 # byte counts on a pipe: the page shows the file and its speed
         try:
             proc = _pip_run(cmd, timeout, on_line)
         except subprocess.TimeoutExpired:
             failed.append((line, f"pip did not finish within {timeout}s"))
+            why.append(failed[-1][1])
             continue
         except OSError as e:
             failed.append((line, f"could not run pip: {e}"))
+            why.append(failed[-1][1])
             continue
         if proc.returncode != 0:
             failed.append((line, ((proc.stderr or proc.stdout or "").strip() or "pip failed")[-400:]))
+            why.append(pip_reason(proc.stderr or proc.stdout))
         else:
             done.append(line)
     if model_broken:
@@ -648,7 +666,7 @@ def _install_each(status, constraints_path, before, floor_note, timeout, model_b
     if changed:
         print("[FunUI update] pip changed these packages: " + ", ".join(changed))
     if failed:
-        return {"ran": True, "ok": False, "changed": changed,
+        return {"ran": True, "ok": False, "changed": changed, "reason": "; ".join(dict.fromkeys(why)),
                 "detail": ("Could not install: " + ", ".join(line for line, _ in failed) + ".\n"
                            + "\n".join(f"{line}:\n{tail}" for line, tail in failed)
                            + "\n\nTo do it yourself:\n"

@@ -185,6 +185,9 @@ def register(table, base: str, backend, runs) -> None:
         if lock.locked():
             return web.json_response({"detail": "An update is already running."}, status=409)
         async with lock:
+            why = await off(backend.held)
+            if why:
+                return web.json_response({"detail": why}, status=409)
             live = runs.queue()
             from core import jobs
             lost = len(live["running"]) + len(live["pending"]) + jobs.busy()      # an update restarts anyway: these are stopped with it

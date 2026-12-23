@@ -108,12 +108,16 @@ def installed_backend(install_file: Path, python: str = sys.executable) -> Optio
 STARTING = "starting or restarting"           # what the backend's control process answers until its worker is up
 
 
-def _running(port: int, quick: float, wait: float = 0.0) -> Optional["launch.Session"]:
+def _running(port: int, quick: float, wait: float = 0.0, locked: Optional[list] = None) -> Optional["launch.Session"]:
     """The backend on this port, or None. One that says it is still starting is given `wait` more seconds: it is there, and a second one
-    over the same folder would take its jobs."""
+    over the same folder would take its jobs. The port of one that asks for its key goes into `locked`."""
     conn = Connection(f"http://127.0.0.1:{port}")
     try:
         health = launch.wait_healthy(conn, quick)
+    except launch.KeyNeeded:
+        if locked is not None:
+            locked.append(port)
+        return None
     except RuntimeError as exc:
         if not wait or STARTING not in str(exc):
             return None
@@ -135,17 +139,22 @@ def find(state: Path, install_file: Path, *, quick: float = 0.6, start_wait: flo
     seen = memory.get()
     found = Found()
 
-    ports = [default_port] + [p for p in seen.get("ports", []) if p != default_port]
+    ports, locked = [default_port] + [p for p in seen.get("ports", []) if p != default_port], []
     for port in ports:
-        session = _running(port, quick, start_wait)
+        session = _running(port, quick, start_wait, locked)
         if session is not None:
             found.session, found.how = session, "running"
             found.tried.append(f"Found a backend running on this computer (port {port}).")
             return found
-    found.tried.append("No backend is running on this computer.")
-
     here = installed_backend(install_file, python)
-    if here is not None:
+    if locked:
+        found.tried.append(f"A backend runs on this computer (port {locked[0]}) and asks for its key. Paste the link it printed into Settings ▸ Backend.")
+    else:
+        found.tried.append("No backend is running on this computer.")
+
+    if locked:
+        pass                                     # a second one could take the jobs of the one that is there
+    elif here is not None:
         try:
             session = launch.local(Path(here["root"]).expanduser(), python=here["python"], wait=start_wait)
         except Exception as exc:  # noqa: BLE001  any failure here is a line for the person, not a crash

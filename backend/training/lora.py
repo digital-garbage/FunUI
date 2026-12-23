@@ -206,6 +206,22 @@ def swap_hook(blocks, count: int, device, checkpointed: bool = True):
     return hook, held
 
 
+MADE_WITH = ("algorithm", "rank", "optimizer")           # the settings a saved state belongs to
+
+
+def carry_on(optimizer, resume: dict, name: str, lr: float) -> bool:
+    """Give the optimizer its memory of a paused run back; the learning rate stays the one asked for now. False when the state is of another
+    kind of optimizer: this one starts without a memory."""
+    saved = resume["optimizer"]
+    was = (resume.get("made") or {}).get("optimizer")
+    if was != name if was else set(saved["param_groups"][0]) != set(optimizer.state_dict()["param_groups"][0]):
+        return False
+    optimizer.load_state_dict(saved)
+    for group in optimizer.param_groups:
+        group["lr"] = lr
+    return True
+
+
 def optimizer_for(name: str, params, lr: float):
     if name not in OPTIMIZERS:
         raise ValueError(f"The optimizer is one of {', '.join(OPTIMIZERS)}, not {name!r}.")
@@ -226,12 +242,12 @@ def checkpoint_file(folder: Path, run: str) -> Path:
     return Path(folder) / f"{run}.pt"
 
 
-def save_checkpoint(folder: Path, run: str, lora: Lora, optimizer, step: int, loss: list, times: list, seconds: float) -> None:
+def save_checkpoint(folder: Path, run: str, lora: Lora, optimizer, step: int, loss: list, times: list, seconds: float, made: dict | None = None) -> None:
     """Everything a resumed run needs besides the data: the LoRA, the optimizer's memory, the loss so far and where it stopped."""
     target = checkpoint_file(folder, run)
     part = target.with_name(target.name + ".part")                  # written aside and renamed: an interrupted save never cuts the one good copy short
     torch.save({"lora": {n: tuple(p.detach().cpu() for p in pair) for n, pair in lora.pairs.items()}, "optimizer": optimizer.state_dict(),
-                "step": int(step), "loss": list(loss), "times": list(times), "seconds": float(seconds)}, part)
+                "step": int(step), "loss": list(loss), "times": list(times), "seconds": float(seconds), "made": dict(made or {})}, part)
     part.replace(target)
 
 
@@ -262,16 +278,36 @@ def safe_stem(name: str) -> str:
     return "".join(c for c in str(name) if c.isalnum() or c in "-_ .").strip() or "funui_lora"
 
 
-def save_lora(folder: Path, state: dict, name: str, meta: dict, replace: bool = False) -> str:
-    """Into `folder` as <name>.safetensors, or <name>_2 and so on rather than over an earlier one. `replace`: take that name over (the preview)."""
+def previews_of(folder: Path, run: str) -> list:
+    """The preview files that run left in the loras folder. They are known by what is written inside: a file that is only named like one is
+    somebody's own."""
+    from safetensors import safe_open
+    out = []
+    try:
+        named = sorted(p for p in Path(folder).iterdir() if "_preview" in p.name and p.suffix == ".safetensors")
+    except OSError:
+        return []
+    for path in named:
+        try:
+            with safe_open(str(path), framework="pt") as f:
+                if run and (f.metadata() or {}).get("preview_of") == run:
+                    out.append(path)
+        except Exception:                                            # noqa: BLE001 -- not a readable file, so not one of ours
+            continue
+    return out
+
+
+def save_lora(folder: Path, state: dict, name: str, meta: dict, over: Path | None = None) -> str:
+    """Into `folder` as <name>.safetensors, or <name>_2 and so on rather than over an earlier one. `over`: replace that file instead."""
     from safetensors.torch import save_file
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     stem = safe_stem(name)
     n, path = 1, folder / f"{stem}.safetensors"
-    while path.exists() and not replace:
+    while path.exists():
         n += 1
         path = folder / f"{stem}_{n}.safetensors"
+    path = over or path
     tmp = path.with_suffix(".part")
     save_file(state, str(tmp), metadata={k: str(v) for k, v in meta.items()})
     tmp.replace(path)

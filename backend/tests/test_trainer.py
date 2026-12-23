@@ -386,3 +386,59 @@ def test_the_blocks_kept_in_system_memory_are_named_before_the_model_goes_to_the
     rig.start(request(rig, steps=2, swap_blocks=1))
     wait_for(rig, ("done", "error"))
     assert asked == [1]
+
+
+def test_a_lora_whose_name_looks_like_a_preview_is_never_removed_or_written_over(rig):
+    own = rig.loras / "mine_preview.safetensors"
+    rig.loras.mkdir(parents=True, exist_ok=True)
+    own.write_bytes(b"somebody's own")
+    rig.start(request(rig))
+    assert wait_for(rig, ("done",))["lora"] == "mine.safetensors" and own.read_bytes() == b"somebody's own"
+    rig.start(request(rig, name="anime_preview"))
+    assert wait_for(rig, ("done",))["lora"] == "anime_preview.safetensors" and (rig.loras / "anime_preview.safetensors").is_file()
+    rig.start(request(rig, steps=40, preview_every=2))                      # its own preview goes beside the other file, and only that one is replaced and removed
+    snap = wait_for(rig, ("paused",))
+    assert snap["paused"]["preview"] == "mine_preview_2.safetensors" and own.read_bytes() == b"somebody's own"
+    rig.start(request(rig, steps=40, preview_every=2, resume=snap["run"]))
+    assert wait_for(rig, ("paused",))["paused"]["preview"] == "mine_preview_2.safetensors"
+    assert rig.stop() and not (rig.loras / "mine_preview_2.safetensors").exists() and own.read_bytes() == b"somebody's own"
+
+
+def test_a_training_is_carried_on_with_the_settings_of_now(rig, monkeypatch):
+    used = []
+    real = L.optimizer_for
+
+    def spy(name, params, lr):
+        used.append(real(name, params, lr))
+        return used[-1]
+    monkeypatch.setattr(L, "optimizer_for", spy)
+    rig.start(request(rig, steps=40, preview_every=2, learning_rate=0.02))
+    run = wait_for(rig, ("paused",))["run"]
+    rig.start(request(rig, steps=40, preview_every=2, learning_rate=1e-7, resume=run))
+    assert wait_for(rig, ("paused",))["step"] == 4 and used[-1].param_groups[0]["lr"] == 1e-7
+    assert used[-1].state, "the same kind of optimizer keeps its memory"
+    rig.start(request(rig, steps=40, preview_every=2, optimizer="SGD", resume=run))
+    snap = wait_for(rig, ("paused", "error"))
+    assert snap["state"] == "paused" and snap["step"] == 6, snap["error"]
+    loaded = len(used)
+    with pytest.raises(T.TrainError, match="begun with LoRA, rank 4"):
+        rig.start(request(rig, steps=40, preview_every=2, rank=8, resume=run))
+    assert rig.book.state() == "paused" and len(used) == loaded, "refused before anything is loaded, and still paused"
+    rig.stop()
+
+
+def test_a_server_that_is_cut_off_finds_the_training_paused_at_its_last_copy(rig, tmp_path):
+    rig.start(request(rig, steps=100000, save_every=5))
+    end = time.time() + 20
+    while not rig.book.waiting.is_file() and time.time() < end:
+        time.sleep(0.02)
+    saved = tmp_path / "cut"
+    import shutil
+    with rig.book.lock:
+        shutil.copytree(rig.root / "runs", saved)
+    rig.stop()
+    wait_for(rig, ("stopped",))
+    snap = T.RunBook(saved).snapshot()
+    assert snap["state"] == "paused" and snap["paused"]["step"] % 5 == 0 and snap["paused"]["step"] == snap["step"] == len(snap["loss"])
+    assert (rig.loras / snap["paused"]["preview"]).is_file()
+    assert not rig.book.waiting.is_file(), "a stopped run is not offered again"

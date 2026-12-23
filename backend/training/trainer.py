@@ -220,6 +220,10 @@ class Trainer:
                     if now["run"] == cfg["resume"] and now["state"] in ("done", "training"):
                         return cfg["resume"]                 # a second request to carry on a run that already went on: the first one stands
                     raise TrainError(str(exc)) from None
+                made = resume.get("made") or {}
+                if any(k in made and made[k] != cfg[k] for k in ("algorithm", "rank")):       # known now, not after the models are loaded
+                    raise TrainError(f"This training was begun with {made.get('algorithm')}, rank {made.get('rank')}, and can only be carried on with the same. "
+                                     "Set them back in the Train step, or stop this training and start a new one.")
             run = self.book.begin(str(request.get("set") or ""), cfg["name"], cfg["steps"], cfg,
                                   {"run": cfg["resume"], "loss": resume["loss"], "times": resume.get("times"), "seconds": resume.get("seconds")} if resume else None)
             self.thread = threading.Thread(target=self._work, args=(module, request, cfg, items, run, resume), daemon=True, name="funui-train")
@@ -247,16 +251,17 @@ class Trainer:
         now = self.book.snapshot()
         stopped = self.book.request_stop()
         if stopped and was_paused:
-            self.discard(now["run"], now["name"])
+            self.discard(now["run"])
         return stopped
 
-    def discard(self, run: str, name: str) -> None:
+    def discard(self, run: str) -> None:
         """A run that is over keeps neither its saved state nor its preview file."""
         L.forget_checkpoint(self.checkpoints, run)
-        try:
-            (self.loras / f"{L.safe_stem(str(name).removesuffix('_preview'))}_preview.safetensors").unlink()
-        except OSError:
-            pass
+        for path in L.previews_of(self.loras, run):
+            try:
+                path.unlink()
+            except OSError:
+                pass
         self._rescan()
 
     def forget(self, run: str) -> bool:
@@ -278,7 +283,8 @@ class Trainer:
         final = (record or {}).get("lora") or ""
         if final and (self.loras / final).is_file():
             found.add(final)
-        order = lambda f: (0, 0, f) if f == final else ((2, 0, f) if "_preview" in f else (1, int(re.search(r"_step(\d+)", f).group(1)), f))
+        step = lambda f: pattern.fullmatch(f).group(2)
+        order = lambda f: (0, 0, f) if f == final else (1, int(step(f)), f) if step(f) else (2, 0, f)
         return sorted(found, key=order)
 
     def lora_path(self, name: str):
@@ -292,9 +298,11 @@ class Trainer:
         except Exception:                                      # noqa: BLE001 -- the file is there either way; the list catches up on the next look
             log.exception("could not look at the model folders after saving a LoRA")
 
-    def _save(self, state: dict, name: str, cfg: dict, set_name: str, replace: bool = False) -> str:
+    def _save(self, state: dict, name: str, cfg: dict, set_name: str, preview_of: str = "") -> str:
         meta = {"software": "FunUI", "training_set": set_name, "algorithm": cfg["algorithm"], "rank": cfg["rank"], "steps": cfg["steps"], "trigger": cfg["trigger"]}
-        file = L.save_lora(self.loras, state, name, meta, replace=replace)
+        if preview_of:
+            meta["preview_of"] = preview_of
+        file = L.save_lora(self.loras, state, name, meta, over=next(iter(L.previews_of(self.loras, preview_of)), None))
         self._rescan()
         return file
 
@@ -309,7 +317,7 @@ class Trainer:
                 self.runner.exclusive.release()
         except Stopped:
             book.finish("stopped")
-            self.discard(book.snapshot()["run"], cfg["name"])
+            self.discard(run)
         except Paused:
             pass                                               # the state is on disk; the record says paused
         except torch.OutOfMemoryError:
@@ -417,12 +425,12 @@ class Trainer:
         say("Training", "training")
         state, paused = self._learn(adapter, data, cfg, run, set_name, resume)
         if paused is not None:
-            preview = self._save(state, f"{cfg['name']}_preview", cfg, set_name, replace=True)
+            preview = self._save(state, f"{cfg['name']}_preview", cfg, set_name, preview_of=run)
             book.paused(paused.reason, paused.step, preview)
             log.info("paused at step %d (%s); the LoRA so far is %s", paused.step, paused.reason, preview)
             raise paused
         file = self._save(state, cfg["name"], cfg, set_name)
-        self.discard(run, cfg["name"])
+        self.discard(run)
         book.finish("done", lora=file)
 
     def _learn(self, adapter, data, cfg, run, set_name, resume):
@@ -441,7 +449,8 @@ class Trainer:
                 first = 0
                 if resume:
                     lora.restore(resume["lora"])
-                    optimizer.load_state_dict(resume["optimizer"])
+                    if not L.carry_on(optimizer, resume, cfg["optimizer"], cfg["learning_rate"]):
+                        log.info("the optimizer is another one now: %s begins without what the earlier one remembered", cfg["optimizer"])
                     first = int(resume["step"])
                     log.info("carrying on from step %d", first)
                 hooks = [L.checkpoint_hook()] if cfg["gradient_checkpointing"] else None
@@ -453,6 +462,11 @@ class Trainer:
                 amp = device.type == "cuda"                                 # on a processor the model runs in float32 as it is
                 save_every = int(cfg["save_every"])
                 preview_every = int(cfg["preview_every"])
+                made = {k: cfg[k] for k in L.MADE_WITH}
+
+                def keep(done):
+                    L.save_checkpoint(self.checkpoints, run, lora, optimizer, done, book.losses(), book.times(), book.spent(), made)
+
                 for step in range(first, steps):
                     began = time.perf_counter()
                     total = 0.0
@@ -479,13 +493,15 @@ class Trainer:
                         if save_every and done % save_every == 0:
                             name = self._save(lora.state(), f"{cfg['name']}_step{done}", cfg, set_name)
                             log.info("saved %s at step %d", name, done)
+                            keep(done)
+                            book.bank(done, name)          # a server that is cut off from here on finds this training paused at this step
                         paused = None
                         if book.pause_requested():
                             paused = Paused("user", done)
                         elif preview_every and done % preview_every == 0:
                             paused = Paused("preview", done)
                         if paused is not None:
-                            L.save_checkpoint(self.checkpoints, run, lora, optimizer, done, book.losses(), book.times(), book.spent())
+                            keep(done)
                             return lora.state(), paused
                 return lora.state(), None
             finally:

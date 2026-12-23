@@ -310,6 +310,8 @@ examples:
         print("FunUI on this computer finds it by itself.", flush=True)               # the control process printed the link for other machines
     elif a.address:
         print(f"To use it from another computer, open FunUI there and connect in Settings > Backend with this link: https://{a.address}/fun/?key={key}", flush=True)
+    elif a.always_key:
+        print(f"It asks for its key on this machine too. Connect in Settings > Backend of FunUI with this link: http://127.0.0.1:{port}/fun/?key={key}", flush=True)
     else:
         print("FunUI on this computer finds it by itself.", flush=True)
         print("To use it from another computer, open FunUI there and connect in Settings > Backend with this machine's SSH address.", flush=True)

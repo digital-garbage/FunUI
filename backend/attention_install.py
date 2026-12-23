@@ -65,9 +65,9 @@ def install(name, allow_source, on_line):
         raise RuntimeError("Could not read the backend's installed packages.")
 
     def install_with(constraints):
-        binary = ("install", "--progress-bar", "raw", "--only-binary=:all:", "-c", constraints)
+        binary = ("install", *update.raw_progress(), "--only-binary=:all:", "-c", constraints)
         with TemporaryDirectory(prefix="funui-attention-") as temp:
-            code, detail = run("download", "--progress-bar", "raw", "--only-binary=:all:", "--no-deps", "--dest", temp, requirement)
+            code, detail = run("download", *update.raw_progress(), "--only-binary=:all:", "--no-deps", "--dest", temp, requirement)
             if not code:
                 wheel, = Path(temp).glob("*.whl")
                 checked(*binary, str(wheel))

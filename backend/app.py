@@ -98,6 +98,7 @@ class Server:
         self._maint_msg = ""                  # the refusal text this install set on the queue (cleared only if it is still the one set)
         self.boot = __import__("uuid").uuid4().hex     # names this run of the process: a page that sees it change knows the server restarted
         self.addon_restart = False            # an add-on changed: a restart makes it count
+        self.changing = ""                    # what is changing this backend's packages or code right now: the start of a sentence
         self.restart_scheduled = False         # closes the install window before the delayed process restart
         self.restart_fn = restart_fn          # replaces this process with a fresh one; set by __main__
         self.sockets: Set[web.WebSocketResponse] = set()
@@ -190,7 +191,7 @@ class Server:
                                   "python": platform.python_version(), "torch": torch.__version__,
                                   "device": str(self.runner.device), "busy": self._at_work(),
                                   "maintenance": dict(self.maint),
-                                  "addon_restart": self.addon_restart,
+                                  "addon_restart": self.addon_restart, "held": self._cannot_leave(),
                                   "code": code_state()})
 
     async def capabilities(self, request):
@@ -405,12 +406,13 @@ class Server:
                 importlib.invalidate_caches()
                 landed = addons._present(a) or bool(result.get("ran") and result.get("ok"))       # pip finished: the next process sees it, even if this one cannot yet
                 if not landed:
-                    log.warning("The add-on %s could not be installed: %s", a["title"], (result.get("detail") or "the install did not finish")[-400:])
-                    failure = f"{a['title']} could not be installed: {((result.get('detail') or 'the install did not finish').strip().splitlines() or [''])[-1][:300]}"
+                    log.warning("The add-on %s could not be installed: %s", a["title"], result.get("detail") or "the install did not finish")
+                    reason = result.get("reason") or (str(result.get("detail") or "").strip().splitlines() or ["the install did not finish"])[0][:300]
+                    failure = f"{a['title']} could not be installed: {reason}"
                     with addons._lock:
                         data = addons._read()
                         failed = dict((data or {}).get("failed") or {})
-                        failed[aid] = (result.get("detail") or "the install did not finish")[-400:]
+                        failed[aid] = reason
                         addons._write({"wanted": sorted(addons._wanted(data)), "failed": failed})
                     self.installing.discard(aid)
                     self.maint["errors"].append(failure)
@@ -446,12 +448,21 @@ class Server:
             return "An add-on is still installing. Switch torch when it has finished."
         if self.restart_scheduled:
             return "The backend is already updating or restarting."
-        self.restart_scheduled = True
+        self.restart_scheduled, self.changing = True, "Torch is being switched"
         self.queue.paused = "Torch is being switched on the backend, which restarts afterwards. Generate when it is back."
+        return ""
+
+    def _cannot_leave(self) -> str:
+        """Why this process must not end now: pip is changing its Python packages, and half a change can leave a backend that does not start. Or ""."""
+        if self.installing:
+            return "An add-on is installing on the backend. Stopping it now would cut the install in half: wait for it to finish."
+        if self.changing:
+            return f"{self.changing} on the backend. Stopping it now would cut that in half: wait for it to finish."
         return ""
 
     def _finish_swap(self, restart: bool) -> None:
         import time
+        self.changing = ""
         if not restart:
             self.restart_scheduled = False
             self.queue.paused = ""
@@ -712,7 +723,7 @@ class Server:
         if (busy["running"] or busy["waiting"]) and not drop:
             return web.json_response({"error": f"{self._what_runs(busy)} on the server. Update it when that has finished.",
                                       **busy}, status=409)
-        self.restart_scheduled = True
+        self.restart_scheduled, self.changing = True, "The new version is being installed"
         self.queue.paused = "The server is updating. Send the job again in a moment."
         going = False
         try:
@@ -730,6 +741,7 @@ class Server:
         except Exception as exc:  # noqa: BLE001 -- a refusal from git names what to do
             return web.json_response({"error": str(exc) or type(exc).__name__}, status=400)
         finally:
+            self.changing = ""
             if not going:
                 self.restart_scheduled = False
                 self.queue.paused = ""
@@ -744,9 +756,9 @@ class Server:
         except ValueError:
             body = None
         drop = isinstance(body, dict) and body.get("drop_queue") is True
-        if self.installing:
-            return web.json_response({"error": "An add-on is installing. Stopping now would cut it in half: wait for it to finish.",
-                                      "installing": sorted(self.installing)}, status=409)
+        held = self._cannot_leave()
+        if held:
+            return web.json_response({"error": held, "installing": sorted(self.installing)}, status=409)
         busy = self._busy_now()
         if (busy["running"] or busy["waiting"]) and not drop:
             return web.json_response({"error": f"{self._what_runs(busy)}. Wait until that has finished, or choose to stop it.",

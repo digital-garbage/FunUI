@@ -40,12 +40,14 @@ def _answers(session) -> bool:
 
 
 def _started_and_busy(session) -> bool:
-    """Whether this is a backend the app started itself, with a run going or waiting: closing it would lose the run."""
+    """Whether this is a backend the app started itself, with a run going or waiting, or pip changing its packages: closing it would lose the
+    run, or leave a backend that does not start."""
     child = getattr(session, "child", None)
     if child is None or child.poll() is not None:
         return False
     try:
-        return bool(session.conn._json("GET", "/api/health", timeout=3).get("busy"))
+        said = session.conn._json("GET", "/api/health", timeout=3)
+        return bool(said.get("busy") or said.get("held"))
     except Exception:  # noqa: BLE001 -- alive but not answering: it may be deep in a step
         return True
 
@@ -306,6 +308,20 @@ class Backend:
             finally:
                 sync.asking = False
         threading.Thread(target=work, daemon=True, name="funui-media-check").start()
+
+    def held(self) -> str:
+        """Why the app must not close or restart now: a backend it started, which ends with it, is changing its Python packages. Or ""."""
+        for session in [self.session, *self.kept]:
+            child = getattr(session, "child", None)
+            if child is None or child.poll() is not None:
+                continue
+            try:
+                why = str(session.conn._json("GET", "/api/health", timeout=3).get("held") or "")
+            except Exception:  # noqa: BLE001 -- it does not answer: nothing is known that speaks against it
+                continue
+            if why:
+                return why
+        return ""
 
     def done_with(self) -> list:
         """The results this computer has, which the backend need not keep; never a file of the media bin, which a run may need there."""
@@ -813,7 +829,13 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
         try:
             await off(lambda: session.conn._json("POST", "/api/stop", {"drop_queue": drop}, ok=(200, 202)))
         except Exception as exc:  # noqa: BLE001  the backend's own sentence is the answer
-            return web.json_response({"error": str(exc), "busy": getattr(exc, "status", 0) == 409}, status=409)
+            busy = False
+            if getattr(exc, "status", 0) == 409:           # jobs can be dropped to stop it; an install under way cannot
+                try:
+                    busy = not (await off(session.conn._json, "GET", "/api/health")).get("held")
+                except Exception:  # noqa: BLE001
+                    busy = True
+            return web.json_response({"error": str(exc), "busy": busy}, status=409)
         def stopped():
             with backend.lock:
                 backend.stopped = True
@@ -826,6 +848,9 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
         """Quit FunUI: the app closes, and a backend it started itself stops with it. A backend found running stays."""
         import os
         import signal
+        why = await off(backend.held)
+        if why:
+            return web.json_response({"error": why}, status=409)
         # As Ctrl+C in its terminal would: the server closes cleanly, and closing stops a backend it started.
         asyncio.get_running_loop().call_later(0.5, os.kill, os.getpid(), signal.SIGINT)
         return web.json_response({"quitting": True, "backend_stays": backend.session is not None and backend.how != "started"})

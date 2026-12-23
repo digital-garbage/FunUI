@@ -30,6 +30,8 @@ fi
 
 DIR="${FUNUI_DIR:-$HOME/FunUI}"
 DATA="${FUNUI_DATA:-$DIR}"
+case "$DIR" in /*) ;; *) DIR="$PWD/$DIR" ;; esac       # the launchers run from anywhere, so they need whole paths
+case "$DATA" in /*) ;; *) DATA="$PWD/$DATA" ;; esac
 BRANCH="${FUNUI_BRANCH:-milestone}"          # this copy of the script belongs to the milestone branch; stable has its own default
 REPO="${FUNUI_REPO:-https://github.com/digital-garbage/FunUI.git}"
 BIN="$HOME/.local/bin"
@@ -122,10 +124,14 @@ fi
 
 # --- its own Python environment --------------------------------------------------------------------------
 VENV="$DIR/.venv"
-FIRST_RUN=1; [ -x "$VENV/bin/python" ] && FIRST_RUN=""
-[ -x "$VENV/bin/python" ] || "$PY" -m venv "$VENV"
 VPY="$VENV/bin/python"
-if [ -n "$FIRST_RUN" ] || [ -n "${FUNUI_UPGRADE:-}" ]; then "$VPY" -m pip install --quiet --upgrade pip; fi
+has_pip() { [ -x "$VPY" ] && "$VPY" -m pip --version >/dev/null 2>&1; }
+FIRST_RUN=1; has_pip && FIRST_RUN=""
+has_pip || "$PY" -m venv "$VENV"             # also finishes one that an earlier run was cut off in; what is in it stays
+has_pip || fail "The Python environment in $VENV has no working pip. Move that folder away, then run this again."
+OLD_PIP="$("$VPY" -c 'import re, importlib.metadata as m; print("" if [int(x) for x in re.findall(r"\d+", m.version("pip"))[:2]] >= [24, 1] else "old")' 2>/dev/null || true)"
+if [ -n "$FIRST_RUN" ] || [ -n "${FUNUI_UPGRADE:-}" ]; then "$VPY" -m pip install --quiet --upgrade pip
+elif [ -n "$OLD_PIP" ]; then "$VPY" -m pip install --quiet --upgrade pip || say "Note: pip could not be brought up to date."; fi
 # pip install with a line per package: "Package 3 of 41 (torch 2.9.0, 812 MB): 37% ready, 54.2 MB/s" (plain pip if the helper is missing)
 pip_with_progress() {
   if [ -f "$DIR/tools/pip_progress.py" ]; then "$VPY" "$DIR/tools/pip_progress.py" "$@"; else "$VPY" -m pip install --quiet "$@"; fi

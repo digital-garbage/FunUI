@@ -1,0 +1,44 @@
+"""The installer, run for real against a small repository on this disk: no network, nothing outside the test's folder."""
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[2] / "install.sh"
+pytestmark = pytest.mark.skipif(os.name == "nt" or not all(shutil.which(t) for t in ("bash", "git", "ffmpeg", "ssh")), reason="needs bash, git, ffmpeg and ssh")
+
+
+@pytest.fixture
+def machine(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "requirements").mkdir(parents=True)
+    (repo / "requirements" / "ui.txt").write_text("# nothing\n")
+    (repo / ".gitignore").write_text(".venv/\n*.sh\n")
+    (repo / "client").mkdir()
+    (repo / "client" / "__main__.py").write_text("print('the app runs')\n")
+    git = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *a], cwd=repo, check=True, capture_output=True)
+    git("init", "-q", "-b", "trunk"), git("add", "-A"), git("commit", "-qm", "one")
+    home = tmp_path / "home"
+    home.mkdir()
+
+    def run(**env):
+        clean = {k: v for k, v in os.environ.items() if not k.startswith(("FUNUI_", "PYTHONPATH"))}
+        return subprocess.run(["bash", str(SCRIPT), "ui"], cwd=tmp_path, capture_output=True, text=True, timeout=300,
+                              env={**clean, "HOME": str(home), "FUNUI_REPO": str(repo), "FUNUI_BRANCH": "trunk", "FUNUI_YES": "1", "PIP_NO_INDEX": "1", **env})
+    return tmp_path, home, run
+
+
+def test_an_install_that_was_cut_off_is_finished_by_running_it_again_and_a_folder_may_be_named_from_here(machine):
+    where, home, run = machine
+    subprocess.run(["git", "clone", "-q", "--branch", "trunk", str(where / "repo"), str(where / "My FunUI")], check=True)
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(where / "My FunUI" / ".venv")], check=True)          # cut off before pip came
+    got = run(FUNUI_DIR="My FunUI")
+    assert got.returncode == 0, got.stdout + got.stderr
+    said = subprocess.run([str(home / ".local" / "bin" / "funui")], cwd="/", capture_output=True, text=True, timeout=60)
+    assert "the app runs" in said.stdout, said.stderr
+    again = run(FUNUI_DIR="My FunUI")
+    assert again.returncode == 0 and "Updating FunUI" in again.stdout, again.stdout + again.stderr

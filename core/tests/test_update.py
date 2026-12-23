@@ -541,3 +541,17 @@ def test_packages_installed_from_downloaded_files_are_read_with_their_versions(m
                                               ({"torch": "2.11.0"}, None), ({}, None), ({"torch": "2.11.0+cu128", "torchvision": "0.26.0+cu128"}, None)])
 def test_a_missing_torchvision_is_looked_for_where_the_torch_came_from(installed, index):
     assert update._torch_index(installed) == (["--extra-index-url", f"https://download.pytorch.org/whl/{index}"] if index else [])
+
+
+def test_the_reason_of_a_failed_install_is_the_line_pip_gave_for_it():
+    said = "Collecting zz\nERROR: Could not find a version that satisfies the requirement zz (from versions: none)\nERROR: No matching distribution found for zz\n[notice] A new release of pip is available"
+    assert update.pip_reason(said) == "No matching distribution found for zz"
+    assert "could not be reached" in update.pip_reason("WARNING: Retrying ... NewConnectionError('...')\n" + said)
+    assert update.pip_reason("Usage: pip\n\noption --progress-bar: invalid choice: 'raw'") == "option --progress-bar: invalid choice: 'raw'"
+    assert update.pip_reason("") == "pip gave no reason"
+
+
+@pytest.mark.parametrize("version, known", [("24.0", False), ("23.3.2", False), ("24.1", True), ("26.0b1", True), (None, False)])
+def test_an_old_pip_is_not_asked_for_a_progress_it_does_not_know(monkeypatch, version, known):
+    monkeypatch.setattr(update, "_installed_version", lambda n: version)
+    assert bool(update.raw_progress()) is known

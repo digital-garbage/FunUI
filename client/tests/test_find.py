@@ -137,3 +137,30 @@ def test_a_backend_that_is_still_starting_is_waited_for_and_no_second_one_is_sta
     finally:
         srv.shutdown()
     assert got.how == "running"
+
+
+def test_a_backend_that_asks_for_its_key_is_said_and_no_second_one_is_started(tmp_path, monkeypatch):
+    class H(BaseHTTPRequestHandler):
+        says = "This server needs its key. Open the link the server printed."
+
+        def do_GET(self):
+            data = json.dumps({"error": self.says}).encode()
+            self.send_response(401)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *a):
+            pass
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    started = []
+    monkeypatch.setattr(find, "installed_backend", lambda *a, **k: {"python": "py", "root": str(tmp_path)})
+    monkeypatch.setattr(launch, "local", lambda *a, **k: started.append(1) or launch.Session(None, "local"))
+    try:
+        got = find.find(tmp_path, tmp_path / "install.json", default_port=srv.server_address[1])
+        assert got.session is None and not started and "asks for its key" in got.tried[0]
+        H.says = "Log in first."                       # another program on that port
+        assert find.find(tmp_path, tmp_path / "install.json", default_port=srv.server_address[1]).session is not None and started
+    finally:
+        srv.shutdown()

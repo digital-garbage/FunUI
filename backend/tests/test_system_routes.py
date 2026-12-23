@@ -107,3 +107,53 @@ def test_the_restart_after_a_torch_switch_waits_for_an_upscale(tmp_path, monkeyp
     monkeypatch.setattr(time, "sleep", lambda s: None)
     server._finish_swap(True)
     assert order == ["asked", "asked", "asked", "restart"]
+
+
+def test_the_backend_is_not_stopped_while_its_packages_change(tmp_path, monkeypatch):
+    from backend.tests.test_api import make
+    server = make(tmp_path / "srv")
+    monkeypatch.setattr(server, "_do_stop", lambda: None)
+    assert _ask(server, "GET", "/api/health")[1]["held"] == ""
+    assert server._begin_swap() == ""
+    status, got = _ask(server, "POST", "/api/stop", {"drop_queue": True})
+    assert status == 409 and "Torch is being switched" in got["error"] and _ask(server, "GET", "/api/health")[1]["held"] == got["error"]
+    server._finish_swap(False)
+    server.installing.add("x")
+    assert "add-on" in _ask(server, "GET", "/api/health")[1]["held"]
+    server.installing.clear()
+    assert _ask(server, "POST", "/api/stop", {})[0] == 202
+
+
+def test_an_update_of_the_code_is_not_cut_by_stop(tmp_path, monkeypatch):
+    from backend import app as backend_app
+    from backend.tests.test_api import make
+    server = make(tmp_path / "srv")
+    server.restart_fn = lambda: None
+    seen = []
+
+    def move(branch, commit):
+        seen.append(server._cannot_leave())
+        return {"moved": False}
+    monkeypatch.setattr(backend_app, "move_code", move)
+    _ask(server, "POST", "/api/update", {"branch": "stable"})
+    assert "new version" in seen[0] and server._cannot_leave() == ""
+
+
+def test_a_failed_addon_says_what_pip_said(tmp_path, monkeypatch):
+    from core import addons, update
+    from backend.tests.test_api import make
+    server = make(tmp_path / "srv")
+    monkeypatch.setattr(addons, "STATE_FILE", tmp_path / "addons.json", raising=False)
+    monkeypatch.setattr(addons, "_present", lambda a: False)
+    wrote = []
+    monkeypatch.setattr(addons, "_read", lambda: {})
+    monkeypatch.setattr(addons, "_write", lambda d: wrote.append(d) or True)
+    monkeypatch.setattr(update, "install_lines", lambda *a, **k: {"ran": True, "ok": False, "reason": "No matching distribution found for spacy",
+                                                                    "detail": "Could not install: spacy.\n\nTo do it yourself:\n  python -m pip install spacy"})
+    aid = addons.ADDONS[0]["id"]
+    server._install_addon(aid)
+    end = time.time() + 10
+    while server.installing and time.time() < end:
+        time.sleep(0.02)
+    assert server.maint["error"].endswith("could not be installed: No matching distribution found for spacy")
+    assert wrote[-1]["failed"][aid] == "No matching distribution found for spacy"

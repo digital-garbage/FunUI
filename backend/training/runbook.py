@@ -2,7 +2,7 @@
 
 One run at a time. The trainer reports each step here; the page polls `snapshot(since)` for the loss curve. A finished run is written to
 `<folder>/<id>.json` so its curve can be looked at, and compared, later. A paused one is kept in `<folder>/paused.json`, so it can be carried on
-after the server restarted; a run that was carried on and then cut off goes back to that pause.
+after the server restarted; a run that is cut off goes back to its last pause, or to the last copy it saved on the way.
 """
 
 from __future__ import annotations
@@ -142,13 +142,26 @@ class RunBook:
                 return
             self.now.update(banked=self._spent(), state="paused", message="",
                             paused={"reason": reason, "step": int(step), "preview": preview, "checkpoint": bool(checkpoint)})
-            tmp = self.waiting.with_suffix(".tmp")
-            try:
-                tmp.write_text(json.dumps({"now": self.now, "loss": self.loss, "times": self.secs}), encoding="utf-8")
-                tmp.replace(self.waiting)
+            if self._note(self.now):
                 self.mark.unlink(missing_ok=True)
-            except OSError as exc:
-                log.warning("the paused training could not be noted, so it cannot be carried on after a restart: %s", exc)
+
+    def _note(self, now: dict) -> bool:
+        """Under the lock: write the pause down for the next start of the server."""
+        tmp = self.waiting.with_suffix(".tmp")
+        try:
+            tmp.write_text(json.dumps({"now": now, "loss": self.loss, "times": self.secs}), encoding="utf-8")
+            tmp.replace(self.waiting)
+            return True
+        except OSError as exc:
+            log.warning("the paused training could not be noted, so it cannot be carried on after a restart: %s", exc)
+            return False
+
+    def bank(self, step: int, lora: str) -> None:
+        """The training goes on, and its state at this step is on disk: a server that is cut off later starts with this training paused here."""
+        with self.lock:
+            if self.now["state"] == "training":
+                self._note({**self.now, "banked": self._spent(), "state": "paused", "message": "",
+                            "paused": {"reason": "user", "step": int(step), "preview": lora, "checkpoint": True}})
 
     def request_pause(self) -> bool:
         with self.lock:

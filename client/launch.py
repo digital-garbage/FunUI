@@ -65,6 +65,10 @@ class Session:
                 self.child.kill()
 
 
+class KeyNeeded(RuntimeError):
+    """A FunUI backend is there, and asks for its key (it was started with --always-key)."""
+
+
 def wait_healthy(conn: Connection, seconds: float, child: Optional[subprocess.Popen] = None,
                  key_file: Optional[Path] = None) -> dict:
     end = time.monotonic() + seconds
@@ -78,6 +82,8 @@ def wait_healthy(conn: Connection, seconds: float, child: Optional[subprocess.Po
             return conn.health()
         except (OSError, ServerError) as exc:
             last = str(exc)
+            if getattr(exc, "status", 0) == 401 and key_file is None and "needs its key" in last:
+                raise KeyNeeded(last) from None
         time.sleep(0.2)
     raise RuntimeError(f"The FunUI server did not answer within {seconds:.0f} seconds ({last}).")
 
@@ -133,6 +139,10 @@ def ssh(target: Target, known_hosts: Path, confirm=None, wait: float = 30.0) -> 
     conn = Connection(url)
     try:
         wait_healthy(conn, wait)
+    except KeyNeeded:
+        tunnel.close()
+        raise RuntimeError(f"The backend on {target.host} asks for its key, because it was started with --always-key. Start it there without "
+                           "--always-key to connect over SSH, or start it with --remote and paste the link it prints.") from None
     except Exception:
         tunnel.close()
         raise RuntimeError(f"The tunnel to {target.host} is open, but no FunUI server answers on its port "

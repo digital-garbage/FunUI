@@ -18,6 +18,11 @@ What is new in each version, in plain words. Newest first.
 - Render, Export and LoRA training do not start from an older copy when the latest edits could not be saved: a message says so. A training set keeps such edits for the next save.
 - A rule change you allow in the enhancer's chat is only saved in the project the message was sent from.
 - A variable keeps its value while its name is empty.
+- LoRA training: a LoRA of your own whose name ends in "_preview" is never removed or written over. A paused training carries on with the learning rate and optimizer that are set now, and says at once when the rank or algorithm has changed. With **Save a copy every** set, a training that was cut off carries on from the last copy.
+- Update, Roll back, Switch branch, Quit and Stop backend wait for a running install of an add-on, or a switch of torch, instead of cutting it in half.
+- An add-on that could not be installed says why, and installs also work with an older pip.
+- The installer finishes an installation that was cut off, and `FUNUI_DIR` may be a relative path.
+- A backend started with `--always-key` is recognised: the app asks for its link and starts no second one beside it.
 - **Video input** in the Project tab works again: a reference video is cropped, resized and cut to the chosen frames on this computer, and the run gets the finished clip. Its settings are greyed out while it is off, and offer the size the project really uses.
 - Changing the model in Settings picks that model's own files instead of keeping the last model's.
 - Streaming in SparkStreamer mode without its adapter file is refused before the run, and no longer runs in Plain mode instead.
