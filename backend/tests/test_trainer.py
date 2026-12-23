@@ -49,10 +49,12 @@ class Training:
         self.names = ctx.cache.add(key, self.net, {"toy.net": self.net})
         Training.loaded.append(files)
 
-    def frames(self, n):
+    @staticmethod
+    def frames(n):
         return max(5, n)
 
-    def fit(self, available):
+    @staticmethod
+    def fit(available):
         return available
 
     def encode_text(self, text, precision="fp32"):
@@ -140,6 +142,53 @@ def test_a_second_request_while_one_runs_is_refused_by_name(rig):
     finally:
         rig.runner.exclusive.release()
     assert wait_for(rig, ("done",))["state"] == "done"
+
+
+def test_stop_is_heard_while_the_run_waits_for_the_card(rig):
+    before = len(Training.loaded)
+    rig.runner.exclusive.acquire()
+    try:
+        rig.start(request(rig))
+        assert rig.stop()
+        assert wait_for(rig, ("stopped",), seconds=5)["state"] == "stopped"
+        assert len(Training.loaded) == before, "nothing is loaded for a run that was stopped"
+    finally:
+        rig.runner.exclusive.release()
+
+
+def test_a_run_waiting_to_be_carried_on_can_be_paused_again(rig):
+    rig.start(request(rig, steps=40, preview_every=3))
+    snap = wait_for(rig, ("paused",))
+    rig.thread.join(10)
+    rig.runner.exclusive.acquire()
+    try:
+        rig.start(request(rig, steps=40, resume=snap["run"]))
+        assert rig.pause()
+        again = wait_for(rig, ("paused",), seconds=5)
+        assert again["run"] == snap["run"] and again["loss"] == snap["loss"] and again["paused"] == snap["paused"]
+    finally:
+        rig.runner.exclusive.release()
+    rig.start(request(rig, steps=5, resume=snap["run"]))
+    assert wait_for(rig, ("done", "error"))["state"] == "done"
+
+
+def test_a_paused_run_is_not_lost_to_a_new_one(rig):
+    rig.start(request(rig, steps=40, preview_every=3))
+    snap = wait_for(rig, ("paused",))
+    with pytest.raises(T.TrainError, match="mine is paused at step 3"):
+        rig.start(request(rig))
+    assert rig.book.snapshot()["run"] == snap["run"]
+    rig.stop()
+    rig.start(request(rig))
+    assert wait_for(rig, ("done", "error"))["state"] == "done"
+
+
+def test_an_unreadable_item_is_named_before_the_model_loads(rig):
+    before = len(Training.loaded)
+    rig.assets_made.append(rig.assets.put(b"not a picture"))
+    rig.start(request(rig))
+    snap = wait_for(rig, ("done", "error"))
+    assert "3.png cannot be read" in snap["error"] and len(Training.loaded) == before
 
 
 def test_pause_keeps_the_state_and_carrying_on_continues_the_same_run(rig):

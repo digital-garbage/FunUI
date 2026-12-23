@@ -245,6 +245,25 @@ def test_to_fp8_rot_and_to_mxfp8_take_int8_layers():
     assert not isinstance(net[1], Int8RotLinear)
 
 
+def test_a_file_of_mxfp8_layers_is_read_from_disk(tmp_path):
+    from safetensors.torch import save_file
+
+    from backend import weights
+    from backend.quant import to_mxfp8
+    net = torch.nn.Sequential(_layer())
+    to_mxfp8(net, ["0"])
+    state = {k: v.contiguous() for k, v in net.state_dict().items()}
+    assert torch.float8_e8m0fnu in {v.dtype for v in state.values()}
+    try:
+        save_file(state, str(tmp_path / "m.safetensors"))
+    except (KeyError, ValueError):
+        pytest.skip("this safetensors cannot write the scales")
+    back = weights.mapped(tmp_path / "m.safetensors")
+    back = back[0] if isinstance(back, tuple) else back
+    for k, v in state.items():
+        assert back[k].dtype == v.dtype and torch.equal(back[k].view(torch.uint8), v.view(torch.uint8))
+
+
 def test_int8_layers_take_a_plain_fp4_copy_only_inside_the_draft_stage():
     from backend import quant as Q
     lin = _layer(outlier=False)

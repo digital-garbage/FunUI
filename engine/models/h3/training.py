@@ -95,10 +95,12 @@ class Training:
         self.model, self.names = model, names
 
     # --- what a run is made of
-    def frames(self, n: int) -> int:
+    @staticmethod
+    def frames(n: int) -> int:
         return frames_for(n)
 
-    def fit(self, available: int) -> int:
+    @staticmethod
+    def fit(available: int) -> int:
         return fit_frames(available)
 
     # --- the parts of the data

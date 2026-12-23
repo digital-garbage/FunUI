@@ -69,6 +69,16 @@ class RunBook:
         except (OSError, ValueError, KeyError, TypeError):
             self.waiting.unlink(missing_ok=True)
 
+    def back_to_pause(self) -> bool:
+        """A run being carried on that has not learned anything new goes back to the pause it came from. False when there is none."""
+        with self.lock:
+            run = self.now["run"]
+            self._take_back(lambda kept: kept == run)
+            if self.now["state"] != "paused":
+                return False
+            self.mark.unlink(missing_ok=True)
+            return True
+
     # --- a run
     def begin(self, set_name: str, name: str, total: int, settings: dict, resume: dict | None = None) -> str:
         """Start a record. `resume` ({"run", "loss", "times", "seconds"}) carries on a paused run: same record, same curve, the steps and the time counting on."""

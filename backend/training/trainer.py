@@ -208,6 +208,9 @@ class Trainer:
                 raise TrainError("A training run is going on already. Wait for it, or stop it first.")
             if self.book.state() in ("training", "previewing"):
                 raise TrainError("A training run is going on already. Wait for it, or stop it first.")
+            now = self.book.snapshot()
+            if now["state"] == "paused" and now["run"] != cfg["resume"]:
+                raise TrainError(f"The training of {now['name']} is paused at step {now['step']}. Carry it on or stop it first.")
             resume = None
             if cfg["resume"]:
                 try:
@@ -299,9 +302,11 @@ class Trainer:
         book = self.book
         set_name = str(request.get("set") or "")
         try:
-            book.say("Waiting for the running job to finish")
-            with self.runner.exclusive:
+            self._take_the_card(resume)
+            try:
                 self._run(module, request, cfg, items, run, resume, set_name)
+            finally:
+                self.runner.exclusive.release()
         except Stopped:
             book.finish("stopped")
             self.discard(book.snapshot()["run"], cfg["name"])
@@ -316,6 +321,17 @@ class Trainer:
             gc.collect()
             if self.runner.device.type == "cuda":
                 torch.cuda.empty_cache()
+
+    def _take_the_card(self, resume) -> None:
+        """Wait for the card in short turns, so Stop still works; a run being carried on can be paused again as well."""
+        if self.runner.exclusive.acquire(blocking=False):
+            return
+        self.book.say("Waiting for the running job to finish")
+        while not self.runner.exclusive.acquire(timeout=0.5):
+            if self.book.stop_requested():
+                raise Stopped()
+            if resume and self.book.pause_requested() and self.book.back_to_pause():
+                raise Paused("user", int(resume["step"]))
 
     def _context(self, run: str):
         from ..hooks import RunHooks
@@ -347,12 +363,17 @@ class Trainer:
     def _run(self, module, request, cfg, items, run, resume, set_name):
         book = self.book
         ctx = self._context(run)
-        say = book.say
+
+        def say(message, state=None):
+            if book.stop_requested():
+                raise Stopped()
+            book.say(message, state)
+
         files = request["model"]["files"]
         weights_kind = request["model"].get("weights", "stored")
         precision = cfg["text_precision"] or ("fp32" if ctx.device.type == "cpu" else "bf16")
-        adapter = module.Training(ctx, files, weights_kind, say=say)
-        # -- the data
+        # -- the data, looked at before the models load
+        family = module.Training
         paths = [self.assets.path(i["asset"]) for i in items]
         say(f"Reading {len(items)} items")
         sizes = []
@@ -361,24 +382,23 @@ class Trainer:
                 sizes.append(media.size_of(path, item["kind"]))
             except Exception as exc:                           # noqa: BLE001
                 raise TrainError(f"{item['name'] or item['asset'][:8]} cannot be read: {exc}") from exc
-        buckets = media.buckets_for([w / h for w, h in sizes], cfg["resolution"], adapter.step)
-        frames, rate = adapter.frames(cfg["frames"]), cfg["fps"] or adapter.fps
+        buckets = media.buckets_for([w / h for w, h in sizes], cfg["resolution"], family.step)
+        frames, rate = family.frames(cfg["frames"]), cfg["fps"] or family.fps
         clips = [p for p, i in zip(paths, items) if i["kind"] == "video"]
         if clips:
             shortest = min(media.frames_at(p, rate) for p in clips)
             if shortest < frames:
-                fit = adapter.fit(shortest)
+                fit = family.fit(shortest)
                 if fit < 1:
                     raise TrainError(f"the shortest clip has only {shortest} frames at {rate:g} fps: too short to train on")
                 book.say(f"the shortest clip gives {shortest} frames at {rate:g} fps, so every clip is read for {fit} frames and not {frames}")
                 frames = fit
+        adapter = family(ctx, files, weights_kind, say=say)
         texts = [with_parts(i["caption"], cfg["trigger"], cfg["postfix"]) for i in items]
         vae_ids = (files["video_vae"]["sha256"], files["audio_vae"]["sha256"])
         data, hits = [], 0
         with torch.no_grad():
             for number, (item, path, size, text) in enumerate(zip(items, paths, buckets, texts), 1):
-                if book.stop_requested():
-                    raise Stopped()
                 say(f"Preparing {number} of {len(items)}")
                 shape = [item["asset"], item["kind"], list(size), frames, rate, cfg["start"], adapter.family, media.READS, *vae_ids]
                 (video, audio), hit = self._cached("latent", shape, lambda: tuple(t.clone() for t in adapter.encode_item(path, item["kind"], size, frames, rate, cfg["start"], media)))
