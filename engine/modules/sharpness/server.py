@@ -44,6 +44,7 @@ def sample(run) -> None:
     state = run.hooks.state
     advanced = run.settings.get("method") == "advanced"
     previous = prior = previous_step = None
+    told = []
 
     def model_call(call, x, sigma, *rest):
         nonlocal previous, prior, previous_step
@@ -51,6 +52,9 @@ def sample(run) -> None:
         if state.probing:                              # a trial start of the seed search is not part of this run
             return out
         step, total = state.step, max(1, state.steps)
+        if total == 1 and not told:
+            told.append(True)
+            run.note("the run has one step, so there is no earlier prediction to compare with: nothing is sharpened")
         if advanced:
             start = max(1, total - math.ceil(total * last))
             # Only the primary prediction of a step advances the history. Corrector
@@ -70,7 +74,7 @@ def sample(run) -> None:
                 video = _advanced(video, detail, prior, amount)
             prior = detail.detach() if detail is not None else None
         else:
-            edited = same and step >= previous_step and step >= total * (1.0 - last)
+            edited = same and step >= previous_step and step >= min(total - 1, total * (1.0 - last))       # the last step always counts, so a run of few steps is not skipped
             if edited:
                 video = video + 0.5 * amount * (video - previous.to(video.dtype))
             previous = video.detach()

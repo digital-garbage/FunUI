@@ -85,3 +85,20 @@ def test_a_picture_chosen_in_settings_is_read_from_the_kept_media(tmp_path, monk
     assert "picture" in got
     run = learning.PrepareRun("output_save", {"watermark": "picture", "watermark_picture": "media:" + "0" * 12}, None)
     assert part.prepare(run) == ({}, {}) and "choose it again" in run.notes[0]
+
+
+def test_a_streamed_look_is_measured_on_the_first_chunk_that_has_frames():
+    import types
+    from engine.modules.output_save import server as save
+    values = {"auto_contrast": True, "auto_brightness": False}
+    state, dull = {}, torch.linspace(0.4, 0.6, 4 * 16 * 16 * 3).reshape(4, 16, 16, 3)
+    run = lambda pictures, chunk: types.SimpleNamespace(settings=values, note=lambda text: None, ctx=None, learned=None,      # noqa: E731
+                                                        values={"pictures": pictures, "chunk": chunk, "stream": state, "fps": 24})
+    save.post(run(dull[:0], 0))                                 # Cut opening took all of it
+    assert not state.get("look")
+    second = run(dull, 1)
+    save.post(second)
+    assert state["look"]["lo"] > 0.1 and float(second.values["pictures"].max()) > float(dull.max()) + 0.02
+    kept = state["look"]
+    save.post(run(torch.rand(4, 16, 16, 3), 2))
+    assert state["look"] is kept

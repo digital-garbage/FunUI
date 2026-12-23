@@ -120,8 +120,9 @@ def post(run) -> None:
         keep(run.values["pictures"])
     look = None
     if state is not None:
-        look = state.get("look") or clip_look(run.values["pictures"], values)
-        state["look"] = look
+        look = state.get("look")
+        if look is None and len(run.values["pictures"]):         # Cut opening may take a whole chunk: the look is measured on the first one with frames
+            look = state["look"] = clip_look(run.values["pictures"], values)
     run.values["pictures"] = apply(run.values["pictures"], values, picture, look)
     if state is not None and run.values.get("chunk", 0) > 0:
         return

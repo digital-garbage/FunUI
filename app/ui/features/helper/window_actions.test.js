@@ -239,3 +239,9 @@ test("saving over a shortcut keeps where it stands in the library and that it is
   await applyAction({ project: { scenes: [] } }, { tool: "save_shortcut", args: { name: "dawn", triggers: ["d"], replacements: ["x"], existing: false } }, null, api);
   assert.deepEqual(saved[1], [{ name: "dawn", triggers: ["d"], replacements: ["x"], enabled: true, category: "", sub_category: "" }, undefined]);
 });
+
+test("the helper is told when the model in use reads no negative prompt", () => {
+  const project = { negative: "rain", scenes: [] };
+  assert.match(sheetOf(project), /Negative prompt: rain/);
+  assert.match(sheetOf(project, false), /Negative prompt: \(the model in use does not read one\)/);
+});

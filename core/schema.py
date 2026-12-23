@@ -6,7 +6,7 @@ That is the same rule the UI follows: absent, not approximate.
 """
 
 import math
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict
 
 from .contract import CATEGORIES, NUMERIC, STAGES, TYPES, UI_HINTS, ModuleSpec
 
@@ -190,118 +190,6 @@ def validate_provides(value: Any, module_id: str) -> dict:
             raise SchemaError(
                 f"module {module_id!r}'s {name!r} capability is not callable.")
     return dict(value)
-
-
-def check_values(spec, values: Any, keep_bad: bool = False) -> Tuple[Dict[str, Any], List[str]]:
-    """One module's live values, checked against its own declaration.
-
-    Returns (values, problems). Anything missing falls back to the declared
-    default, so a partial payload is fine; anything WRONG is reported rather than
-    coerced.
-
-    `keep_bad` is full control: the problem is still reported, but the value is
-    passed through instead of being replaced by the default. Reporting a
-    complaint and then quietly using the default would be the worst of both --
-    the user asked for 999 and would get 0.4 with a warning about 999.
-
-    A key NO module declares is never kept, whatever the setting: nothing reads
-    it, so keeping it cannot honour the request, only disguise the typo. v4 carried these as JSON in a string widget that nothing validated,
-    which is why it needed a hand-maintained mirror of every default and a list of
-    keys that no longer meant anything.
-    """
-    problems: List[str] = []
-    if values is None:
-        return spec.defaults(), problems
-    if not isinstance(values, dict):
-        return spec.defaults(), [f"{spec.id}: settings must be an object, got {type(values).__name__}."]
-
-    clean = spec.defaults()
-    for key, value in values.items():
-        declared = spec.settings.get(key)
-        if declared is None:
-            # A key nobody declares is a leftover (a setting that was removed or renamed) or a typo. Refusing the run would
-            # break every project saved before the change, so it is skipped -- and said, once per run.
-            from . import log
-            log.once(f"stale_setting:{spec.id}.{key}", log.WARNING, "FunUI settings",
-                     f"{spec.id}: saved setting {key!r} ignored: this module has no such setting")
-            continue
-        if isinstance(value, str):
-            value = (declared.get("renamed_options") or {}).get(value, value)
-        problem = _value_problem(declared, key, value, spec.id)
-        if problem and declared.get("keep_missing") and declared["type"] == "enum" and isinstance(value, str) and value:
-            # The list is read from a folder or the media bin and the saved choice is gone from it: the module has its own
-            # answer for a missing file (it says so in the Log and carries on), so the run is not refused.
-            from . import log
-            log.once(f"missing_choice:{spec.id}.{key}:{value}", log.WARNING, "FunUI settings",
-                     f"{spec.id}: {declared.get('label', key)} {value!r} is no longer in the list (removed?)")
-            clean[key] = value
-            continue
-        if problem and not _applies(declared, {**spec.defaults(), **values}):
-            continue                    # a setting that is hidden by another one's choice cannot act, so it cannot stop the run: its default stands
-        if problem and declared["type"] == "enum" and not keep_bad:
-            # A saved choice that is no longer among the options (the option was removed or renamed) never stops a run:
-            # the setting uses its default, and the Log says which value was replaced. Other wrong values (a typed
-            # number out of range, the wrong kind of value) are still refused: those were asked for, not left behind.
-            from . import log
-            log.once(f"gone_option:{spec.id}.{key}:{value!r}", log.WARNING, "FunUI settings",
-                     f"{spec.id}: {declared.get('label', key)} {value!r} is no longer an option; its default ({spec.defaults().get(key)!r}) is used")
-            continue
-        if problem:
-            problems.append(problem)
-            if not keep_bad:
-                continue
-        clean[key] = value
-    return clean, problems
-
-
-def _applies(declared: dict, merged: dict) -> bool:
-    """Whether a setting's `when` holds with these values (a setting with none always applies)."""
-    return all(merged.get(other) in (expected if isinstance(expected, list) else [expected])
-               for other, expected in (declared.get("when") or {}).items())
-
-
-def _value_problem(declared: dict, key: str, value: Any, module_id: str):
-    kind = declared["type"]
-    where = f"{module_id}.{key}"
-
-    if kind == "bool":
-        if not isinstance(value, bool):
-            return f"{where} is a bool, got {value!r}."
-        return None
-
-    if kind == "enum":
-        allowed = [option["value"] for option in declared["options"]]
-        if value not in allowed:
-            return f"{where} must be one of {allowed}, got {value!r}."
-        return None
-
-    if kind == "color":
-        try:
-            _validate_colour(value, where)
-        except SchemaError as exc:
-            return str(exc)
-        return None
-
-    if kind in NUMERIC:
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            return f"{where} is a {kind}, got {value!r}."
-        # NaN and the infinities compare False against BOTH bounds, so a range
-        # check alone lets them through -- and json.loads accepts all three by
-        # default. A NaN strength reaches sampling and poisons it silently.
-        if not math.isfinite(value):
-            return f"{where} must be a finite number, got {value!r}."
-        if kind == "int" and not isinstance(value, int):
-            return f"{where} is an int, got {value!r}."
-        low, high = declared.get("min"), declared.get("max")
-        if low is not None and value < low:
-            return f"{where} is below its minimum {low}: {value}."
-        if high is not None and value > high:
-            return f"{where} is above its maximum {high}: {value}."
-        return None
-
-    if not isinstance(value, str):
-        return f"{where} is a {kind}, got {value!r}."
-    return None
 
 
 def validate(announcement: Dict[str, Any], source: str = "") -> ModuleSpec:

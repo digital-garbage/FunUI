@@ -360,6 +360,7 @@ class H3:
 
         `stages` (from the Two stages module): the first steps on a smaller grid, the clean guess enlarged, the rest at
         the full size. The step hooks and the run state count the steps of both stages as one run."""
+        from backend.hooks import UNSPLIT
         ms = sampling or self.sampling                         # a module may bring its own flow shifts (pi-H3)
         wrap_stepper = stepper_wrap or (lambda fn: fn)         # a module may replace or wrap the step loop (Turbo sampler)
         scale = ms.audio_scale
@@ -438,6 +439,8 @@ class H3:
                 if note:
                     note(f"Two stages not used this time: {plan}")
                 plan = None
+            if plan is None and note and run_hooks is not None and any(a.stage for items in run_hooks.additions.by_layer.values() for a in items):
+                note("the run is not split, so a LoRA set to one stage works in the whole run")
         depth, (h1, w1) = (plan.get("first_t", shapes[0][2]), plan["grid"]) if plan else (shapes[0][2], shapes[0][-2:])
         drawn = {}
 
@@ -463,8 +466,8 @@ class H3:
                     state.probing = True
                     step_was, state.step = state.step, 0
                 stage_was = run_hooks.additions.current if run_hooks is not None else None
-                if plan and run_hooks is not None:
-                    run_hooks.additions.current = 1              # judged with the LoRAs of the stage that will use the noise
+                if run_hooks is not None:
+                    run_hooks.additions.current = 1 if plan else UNSPLIT              # judged with the LoRAs of the stage that will use the noise
                 try:
                     with torch.no_grad():
                         xv, xa = S.unpack_latents(xs, shp0)
@@ -493,7 +496,13 @@ class H3:
         if plan is None:
             noise_p, _ = S.pack_latents(start)
             x = ms.noise_scaling(sigmas[:1], noise_p, torch.zeros_like(noise_p)).to(device)
-            x = run_stage(shapes, x, sigmas, wrap_stepper(stepper), {**(hooks or {}), "stage": (0, len(sigmas) - 1, True)})
+            if run_hooks is not None:
+                run_hooks.additions.current = UNSPLIT
+            try:
+                x = run_stage(shapes, x, sigmas, wrap_stepper(stepper), {**(hooks or {}), "stage": (0, len(sigmas) - 1, True)})
+            finally:
+                if run_hooks is not None:
+                    run_hooks.additions.current = None
             v, a = S.unpack_latents(x.cpu(), shapes)
             return v, S.scale_audio(a, 1.0 / scale)
 

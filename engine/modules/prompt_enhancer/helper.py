@@ -227,7 +227,8 @@ def describe(name, args) -> str:
 class Actions:
     """Answers the model's tool calls for one helper request. `scenes`: how many scenes the project has."""
 
-    def __init__(self, scenes, on_event, wait=rules.WAIT, settings=(), variables=(), shortcuts=(), inputs=(), actions=(), rules_given=None, chat_log=None):
+    def __init__(self, scenes, on_event, wait=rules.WAIT, settings=(), variables=(), shortcuts=(), inputs=(), actions=(), rules_given=None, chat_log=None, negative=True):
+        self.negative = negative                           # whether the picked model reads a negative prompt
         self.chat_log = chat_log
         self.scenes, self.on_event, self.wait = int(scenes or 0), on_event, wait
         self.editor = rules.Editor(rules_given, on_event, wait) if rules_given else None
@@ -440,6 +441,8 @@ class Actions:
                     return "Error: for postfix_enabled the text is true or false."
                 args["text"] = on
                 return None
+            if args["field"] == "negative" and not self.negative:
+                return "Error: the model in use does not read a negative prompt. Say so, and offer to put the wish into the prompt in other words."
             return None if args.get("field") in TEXTS and text(args.get("text")) else f"Error: field is one of {', '.join(TEXTS)} and text is at most {MAX_TEXT} characters."
         if name in ("set_variable", "remove_variable"):
             if not isinstance(args.get("name"), str) or not re.fullmatch(r"[A-Za-z0-9_]{1,40}", args["name"].lstrip("$")):

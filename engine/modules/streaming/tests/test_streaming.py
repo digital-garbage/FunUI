@@ -695,3 +695,76 @@ def test_every_chunk_tells_the_modules_the_words_it_is_sampled_with(monkeypatch)
     monkeypatch.setattr(Fake, "denoise", lambda self, *a, **k: (seen.append(None if c.values.get("chunk_prompt") is None else float(c.values["chunk_prompt"][0, 0, 0])), plain(self, *a, **k))[1])
     server.run(manifest(40), c)
     assert seen == [None, 6.0, 6.0]
+
+
+PINS = [{"index": 0, "latent": torch.zeros(1, 24, 1, 4, 6)}, {"index": 39, "latent": torch.ones(1, 24, 1, 4, 6)}]
+
+
+def test_a_start_picture_opens_the_first_chunk_and_an_end_picture_closes_the_last():
+    where = lambda i, n, before=0: [k["index"] for k in stream.pinned_here(PINS, i, n, 17, before)]      # noqa: E731
+    assert [where(i, 3) for i in range(3)] == [[0], [], [16]]
+    assert [where(i, 3, 17) for i in range(3)] == [[17], [], [33]]         # overlap frames laid in front of the chunk
+    assert where(0, 1) == [0, 16]
+
+
+@pytest.mark.parametrize("config, wanted", [
+    ({"history": 1, "anchor": False}, [[0], [-17], [16, -17]]),
+    ({"motion_continuity": True}, [[0], [], [33]]),
+    ({"history": 1, "anchor": False, "cache": "on"}, [[0], [], [16]])])
+def test_the_end_picture_reaches_the_model_in_the_last_chunk(monkeypatch, config, wanted):
+    from engine.models.h3.spark.cache import HistoryCache
+    Ctx, pushed, saved = setup(monkeypatch, extra={"streaming": {**config, **({"cache": HistoryCache()} if "cache" in config else {})}})
+    seen = []
+    plain = Fake.denoise
+
+    def denoise(self, cond, shapes, seed, sigmas, stepper, hooks, device, keyframes=None, **kw):
+        cache = config.get("cache") and Ctx.cached
+        if cache and cache.capturing:
+            cache.blocks[0] = (torch.zeros(1), torch.zeros(1))
+        else:
+            seen.append([k["index"] for k in keyframes or []])
+        return plain(self, cond, shapes, seed, sigmas, stepper, hooks, device, keyframes=keyframes, **kw)
+    monkeypatch.setattr(Fake, "denoise", denoise)
+    monkeypatch.setattr(Fake, "encode_picture", lambda self, image, device: torch.zeros(1, 24, 1, 4, 6), raising=False)
+    monkeypatch.setattr(server, "_pictures", lambda *a: [{"index": 0, "image": None}, {"index": -1, "image": None}])
+    real = stream.run
+
+    def run(env):
+        Ctx.cached = env.config.get("cache")
+        return real(env)
+    monkeypatch.setattr(stream, "run", run)
+    server.run(manifest(40), Ctx())
+    assert seen == wanted
+
+
+def test_an_adapter_that_writes_the_pictures_itself_gives_each_chunk_its_own(monkeypatch):
+    Ctx, pushed, saved = setup(monkeypatch)
+    c, shown = Ctx(), []
+    c.hooks.state.dwd = True
+    plain = Fake.denoise
+
+    def denoise(self, *a, state=None, **kw):
+        assert state.pixels is None, "a chunk must not be shown with the pictures of the one before"
+        state.pixels = torch.full((17, 32, 48, 3), 0.1 * (1 + len(Fake.seen)))
+        return plain(self, *a, state=state, **kw)
+
+    def decode_video(self, z, decoder=None, pixels=None):
+        assert pixels is not None, "the video VAE has nothing to do here"
+        shown.append(round(float(pixels.mean()), 1))
+        return pixels
+    monkeypatch.setattr(Fake, "denoise", denoise)
+    monkeypatch.setattr(Fake, "decode_video", decode_video)
+    server.run(manifest(40), c)
+    assert shown == [0.1, 0.2, 0.3]
+
+    monkeypatch.setattr(Fake, "denoise", plain)
+    c.hooks.state.pixels = None
+    with pytest.raises(ValueError, match="never reached"):
+        server.run(manifest(40), c)
+
+
+def test_rereading_a_finished_chunk_writes_no_pictures():
+    state = types.SimpleNamespace(dwd=True)
+    with stream._only_reading(state):
+        assert state.dwd is False
+    assert state.dwd is True

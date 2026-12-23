@@ -90,6 +90,9 @@ What is new in each version, in plain words. Newest first.
 - With **Send everything into chat** off, the enhancer gets each prompt alone: no earlier rewrites, comments, ratings or answers given for another prompt. Comments are kept and count again once it is on.
 - Movement infusion names whole things also without its add-on, leaves a shot alone that says the camera is still or already moves, and keeps every name as you wrote it.
 - With Few-step on, Streaming runs all the steps the adapter brings, whatever Steps per chunk says.
+- A streamed video ends on its **Last frame**: the picture reaches the last chunk, also with overlap, the history cache and Mix Forcing. Auto contrast and Auto brightness also work when Cut opening takes the whole first chunk, and a pi-H3 DWD adapter draws the pictures of each chunk itself.
+- A LoRA set to the first or second stage works in the whole run when Two stages finds nothing to split, and its text encoder weights always count.
+- Classic Sharpness also acts in runs of two or three steps.
 - Tags are taken off, and files are deleted, for all the files picked together in the media bin's right-click menu, as tags are added.
 - Reference sheet keeps the pictures and labels of a slot when the grid is made smaller and larger again.
 - Quick A/B says when the prompt or the length was changed after the earlier clip was made, so the enhancements are not blamed for it.

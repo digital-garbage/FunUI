@@ -136,3 +136,11 @@ def test_classic_is_the_same_after_trial_passes():
         hooks.state.step = 0
         got.append(fn(edge(0.2), None))
     assert torch.equal(got[0], got[1])
+
+
+def test_classic_acts_on_the_last_step_of_a_run_of_few_steps():
+    for steps in (2, 3):
+        hooks, _ = install(amount=1, last_part=0.05)
+        answers = [edge(0.1 * (i + 1)) for i in range(steps)]
+        got = calls(hooks, answers, steps=steps)
+        assert all(torch.equal(g, a) for g, a in zip(got[:-1], answers)) and not torch.equal(got[-1], answers[-1])

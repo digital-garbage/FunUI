@@ -68,14 +68,14 @@ def load(run) -> None:
                 continue
             if isinstance(pair, Spec):
                 made = pair.addition(strength, layers[component][layer_name])
-                made.stage = stage
+                made.stage = stage if component == "denoiser" else None
                 run.hooks.additions.add(layers[component][layer_name], made)
                 applied[component] += 1
                 continue
             alpha = pair.alpha if pair.alpha is not None else file_alpha
             scale = strength * (alpha / max(pair.down.shape[0], 1) if alpha is not None else 1.0)
             layer = layers[component][layer_name]
-            made = _addition(layer, pair, scale, stage)
+            made = _addition(layer, pair, scale, stage if component == "denoiser" else None)      # the prompt is read once, before the stages
             if span is not None and component == "denoiser":
                 made.seq = span                                 # only the reference rows: never merged into the weights
                 run.hooks.additions.add(layer, made)
@@ -101,7 +101,8 @@ def load(run) -> None:
         if span is not None:
             parts.append("a CodecOPSD file: it acts on the reference tokens only and is meant for Codec pruning")
         if stage:
-            parts.append(f"only in the {'first' if stage == 1 else 'second'} stage of Two stages")
+            parts.append(f"set to the {'first' if stage == 1 else 'second'} stage of Two stages"
+                         + (", its text encoder weights to the whole run" if applied["text_encoder"] else ""))
         run.note(f"{name} applied ({'; '.join(parts)})")
     if not picked:
         run.note("no LoRA picked")

@@ -51,11 +51,11 @@ SETTINGS = {
     "refine_steps": {"type": "int", "default": 3, "min": 1, "max": 100, "step": 1, "label": "Steps at the full size",
                      "hint": "The steps run at the full size, after the first stage.", "when": _SAMPLING},
     "sampler2": {"type": "enum", "default": "", "options": _choices(H3_SAMPLERS),
-        "label": "Sampler for the full size", "hint": "Another sampler for the last steps.", "when": _SAMPLING},
+        "label": "Sampler for the full size", "hint": "Another sampler for the last steps. Not used with Few-step, which brings its own.", "when": _SAMPLING},
     "scheduler2": {"type": "enum", "default": "", "options": _choices(H3_SCHEDULERS),
         "label": "Scheduler for the full size",
         "hint": "Another scheduler for the last steps. If it cannot join the hand-over, the first stage's is used and "
-                "the Log says so.", "when": _SAMPLING},
+                "the Log says so. Not used with Few-step, which brings its own.", "when": _SAMPLING},
     "resize": {"type": "enum", "default": "spectral", "options": [
         {"value": "bicubic", "label": "Bicubic"}, {"value": "mitchell", "label": "Mitchell"},
         {"value": "catmull-rom", "label": "Catmull-Rom"}, {"value": "lanczos", "label": "Lanczos"},
@@ -65,7 +65,8 @@ SETTINGS = {
         "label": "How the hand-over is enlarged",
         "hint": "Plain methods are free. Latent upscaler adds learned detail instead of blur, for one small extra pass. Spectral grows the "
                 "noisy picture itself: its frequencies stay, the new finer ones start as noise at the same level, and the full size starts "
-                "at the matching noise level (Noise added at the hand-over and Start the full size at noise level are then not used).",
+                "at the matching noise level (Noise added at the hand-over and Start the full size at noise level are then not used). With Finish the video in "
+                "the first stage there is no noise left to grow, so Bicubic is used.",
         "when": _SAMPLING},
     "upscaler": {"type": "model", "kind": "upscaler", "default": "", "label": "Latent upscaler file",
                  "hint": "MiniMax H3's latent upscaler (latent_upscale_models).",

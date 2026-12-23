@@ -10,6 +10,7 @@ trained to continue a clip this way, and the adapter made for it (SparkStreamer)
 Stopping a streamed run keeps what is finished: the chunk being made is dropped and the video so far is the result.
 """
 
+import contextlib
 from dataclasses import dataclass, field
 import math
 import time
@@ -17,7 +18,7 @@ from typing import Any
 
 import torch
 
-from . import dit, live, motion_context
+from . import live, motion_context
 from .sampling import FRAME_RESCALE
 
 CHUNK_LATENTS = 5
@@ -146,6 +147,17 @@ def history_blocks(done, i, history, anchor, frames=CHUNK_FRAMES, sound="all", f
     return blocks
 
 
+def pinned_here(keyframes, i, n, frames=CHUNK_FRAMES, before=0):
+    """The pictures the clip was asked to start and end on that belong to chunk `i` of `n`, at their frame in that chunk: a start picture
+    opens the first chunk, an end picture closes the last. `before`: the frames of overlap laid in front of the chunk."""
+    out = []
+    for k in keyframes or ():
+        at_start = k["index"] <= 0
+        if i == (0 if at_start else n - 1):
+            out.append({**k, "index": before + (0 if at_start else frames - 1)})
+    return out
+
+
 def window_frames(model, previous, current, decoder, per_chunk=None, held_frames=None):
     """The pixel frames of `current` (5 latents). With the chunk before it as context the seam is not a fresh start: the window is decoded
     and only the last `per_chunk` frames (what one chunk decodes to on its own) are kept. Returns (frames, per_chunk)."""
@@ -268,9 +280,7 @@ def run(env: Env) -> dict:
                 if soft is not None and soft.is_set() and done:
                     stopped = True
                     break
-                kfs = list(env.keyframes) if i == 0 else []
-                if opening is not None:
-                    kfs = [{**k, "index": k["index"] + motion_context.FRAMES} for k in kfs]
+                kfs = pinned_here(env.keyframes, i, n, cf, overlap_frames)
                 began = time.perf_counter()
                 extra = None
                 if mix is not None:
@@ -278,6 +288,7 @@ def run(env: Env) -> dict:
                     mix.ready_for(i)
                     mix.live = bool(mix.at)
                     extra = {"target_shift": place(i, mix.keep, cf), "fix_t": True}
+                    kfs = [{**k, "index": k["index"] + extra["target_shift"]} for k in kfs]      # this mode counts frames from the oldest kept chunk
                 elif motion:
                     if history and i > 1:
                         # The previous chunk already supplies the clean prefix. Older
@@ -293,7 +304,7 @@ def run(env: Env) -> dict:
                 if cfg.get("camera") is not None:
                     cfg["camera"].origin = cf * i
                     cfg["camera"].chunk = lat_n
-                env.hooks.state.step, env.hooks.state.steps = 0, steps
+                env.hooks.state.step, env.hooks.state.steps, env.hooks.state.pixels = 0, steps, None
                 env.sample_values["stream_chunk"] = (i, prefix_v, lat_n)
                 with ctx.memory.use(env.names["h3.dit"], working_bytes=S.denoise_working(shapes)):
                     v, a = env.model.denoise(
@@ -320,10 +331,17 @@ def run(env: Env) -> dict:
                     a = a[..., prefix_a:]
                     per_chunk = cf
                 t_dec = time.perf_counter()
-                with ctx.memory.use(decoder_part):
-                    frames, per_chunk = window_frames(
-                        model, previous_video, v, station["video_decoder"], per_chunk,
-                        held_frames=overlap_frames if opening is not None else None)
+                made = env.hooks.state.pixels
+                if made is not None:                                 # the last step wrote the pictures itself: no video VAE
+                    frames = model.decode_video(v, pixels=made)
+                    per_chunk = frames.shape[0]
+                elif getattr(env.hooks.state, "dwd", False):
+                    raise ValueError("The picture comes from the pi-H3 DWD adapter's last step, which was never reached.")
+                else:
+                    with ctx.memory.use(decoder_part):
+                        frames, per_chunk = window_frames(
+                            model, previous_video, v, station["video_decoder"], per_chunk,
+                            held_frames=overlap_frames if opening is not None else None)
                 phase["decode"] += time.perf_counter() - t_dec
                 if frames.shape[0] > 1:
                     # How far the first picture of this chunk is from the last one of the chunk before, against how far neighbouring pictures
@@ -346,7 +364,7 @@ def run(env: Env) -> dict:
                         t_commit = time.perf_counter()
                         mix.capturing = True
                         try:
-                            with ctx.memory.use(env.names["h3.dit"], working_bytes=S.denoise_working(shapes)):
+                            with ctx.memory.use(env.names["h3.dit"], working_bytes=S.denoise_working(shapes)), _only_reading(env.hooks.state):
                                 model.read_clean(cond_of(i), v, a, ctx.device, run_hooks=env.hooks, state=env.hooks.state, refs=env.refs,
                                                  sampling=env.sample_values.get("sampling"), layout_extra=extra)
                         finally:
@@ -435,6 +453,16 @@ def run(env: Env) -> dict:
             clean.close()
 
 
+@contextlib.contextmanager
+def _only_reading(state):
+    """A finished chunk is read again for the cache: an adapter that writes the pictures itself has none to write here."""
+    was, state.dwd = getattr(state, "dwd", False), False
+    try:
+        yield
+    finally:
+        state.dwd = was
+
+
 def _commit(env, cache, done, nxt, history, anchor, lat_h, lat_w, a_len, S, cond, lat_n=CHUNK_LATENTS, cf=CHUNK_FRAMES, sound="all", first_in=True, tail=0):
     """One forward over the blocks chunk `nxt` will see (laid as they are in an ordinary step), keeping every block's keys and values of those rows."""
     from backend.sampling import steppers
@@ -444,7 +472,7 @@ def _commit(env, cache, done, nxt, history, anchor, lat_h, lat_w, a_len, S, cond
     steps["step_before"], steps["step_after"] = steps["step_before"][:1], []          # the answer is thrown away: only the run's own step count follows it
     cache.capturing = True
     try:
-        with ctx.memory.use(env.names["h3.dit"], working_bytes=S.denoise_working(shapes)):
+        with ctx.memory.use(env.names["h3.dit"], working_bytes=S.denoise_working(shapes)), _only_reading(env.hooks.state):
             env.model.denoise(cond, shapes, env.seed + 104729 * nxt, torch.tensor([1.0, 0.0]), steppers.STEPPERS["euler"],
                               steps, ctx.device, state=env.hooks.state, run_hooks=env.hooks,
                               keyframes=history_blocks(done, nxt, history, anchor, cf, sound, first_in, tail), sampling=env.sample_values.get("sampling"),

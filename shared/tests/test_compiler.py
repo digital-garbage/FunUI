@@ -325,3 +325,20 @@ def test_more_references_than_the_model_reads_are_refused_before_the_run():
     assert not said("a.mp4", "b.mov", "c.webm", "d.png")
     assert said("a.mp4", "b.mp4", "c.mp4", "d.mp4") == ["SD 1.5 reads at most 3 clips as references in one scene, and this one has 4. Take 1 out."]
     assert said("a.wav") == ["SD 1.5 reads no sounds as references. Take it out."]
+
+
+def test_saved_values_that_no_longer_fit_never_stop_a_run_and_typed_ones_do():
+    from shared.settings import check_values
+    options = lambda *names: [{"value": n, "label": n} for n in names]      # noqa: E731
+    settings = {"method": {"type": "enum", "default": "plain", "options": options("plain", "file"), "renamed_options": {"old": "file"}},
+                "file": {"type": "enum", "default": "a.pth", "options": options("a.pth"), "when": {"method": "file"}},
+                "kept": {"type": "enum", "default": "", "keep_missing": True, "options": options("")},
+                "amount": {"type": "float", "default": 0.5, "min": 0.0, "max": 1.0}}
+    assert check_values("m", settings, {"method": "plain", "file": "gone.pth"})[0]["file"] == "a.pth"      # hidden by the other choice: said nowhere
+    clean, problems, notes = check_values("m", settings, {"method": "file", "file": "gone.pth"})
+    assert (clean["file"], problems, len(notes)) == ("a.pth", [], 1)
+    assert check_values("m", settings, {"method": "old"})[0]["method"] == "file"
+    clean, problems, notes = check_values("m", settings, {"kept": "gone.png"})
+    assert (clean["kept"], problems, len(notes)) == ("gone.png", [], 1)
+    clean, problems, notes = check_values("m", settings, {"amount": 9})
+    assert clean["amount"] == 0.5 and len(problems) == 1

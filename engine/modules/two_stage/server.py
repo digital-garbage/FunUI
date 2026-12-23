@@ -69,7 +69,9 @@ class Stages:
             total = len(sigmas) - 1
             cut = min(max(1, round(total * self.steps / max(1, self.steps + self.refine))), max(1, total - 1))
             self.note(f"Few-step is on: its {total} step(s) are split into {cut} at the small size and {total - cut} at the full size. "
-                      "The schedule is cut by these settings and is not the one the adapter was trained for.")
+                      "The schedule is cut by these settings and is not the one the adapter was trained for."
+                      + (" The sampler and scheduler set for the full size are not used: Few-step brings its own."
+                         if self.sampler2 or self.scheduler2 else ""))
         elif self.refine:
             # Keep the split tied to the module's requested counts, regardless of the incoming scheduler's length.
             count = self.steps + self.refine
@@ -93,14 +95,15 @@ class Stages:
                       + (f"a level below it cannot take noise away and the full size starts at {float(second[0]):.2f}"
                          if self.start <= stop else f"the full size starts at {float(second[0]):.2f}, just short of "
                                                     f"the previous step's own level"))
-        balanced_tail = balanced if not self.scheduler2 else self.scheduler2 == "h3_balanced" and sampling is not None
+        scheduler2 = "" if follows else self.scheduler2
+        balanced_tail = balanced if not scheduler2 else scheduler2 == "h3_balanced" and sampling is not None
         if balanced_tail:
             second = schedules.h3_balanced(sampling, len(second) - 1, float(second[0]))
-        elif self.scheduler2 and sampling is not None:
-            own = R.whole_range(schedules.SCHEDULES[self.scheduler2](sampling, total), total)[cut:]
+        elif scheduler2 and sampling is not None:
+            own = R.whole_range(schedules.SCHEDULES[scheduler2](sampling, total), total)[cut:]
             got = R.joined(own, second)
             if got is None:
-                self.note(f"the full size's scheduler {self.scheduler2} cannot join the hand-over, so the first "
+                self.note(f"the full size's scheduler {scheduler2} cannot join the hand-over, so the first "
                           f"stage's is used")
             else:
                 second = got
@@ -271,8 +274,13 @@ def sample(run) -> None:
                  + "), grids grow by the spectral hand-over"
                  + (f", attention window by eta {stages.eta:g}" if stages.windowed else ", full attention"))
         return
-    how = f"enlarged by {Path(run.ctx.model_file(s['upscaler'])).name}" if upscaler is not None else f"enlarged by {stages.method}"
-    run.note(f"{'the whole schedule in ' if stages.finish else 'first '}{stages.steps} step(s) at {stages.size:.0%} of "
+    if run.values.get("few_step"):                    # its steps are split when the run starts, and the note is written then
+        return
+    finished = stages.finish and stages.refine
+    how = (f"enlarged by {Path(run.ctx.model_file(s['upscaler'])).name}" if upscaler is not None
+           else "enlarged by bicubic (Spectral grows the noise of an unfinished picture, and this one is finished)" if finished and stages.method == "spectral"
+           else f"enlarged by {stages.method}")
+    run.note(f"{'the whole schedule in ' if finished else 'first '}{stages.steps} step(s) at {stages.size:.0%} of "
              f"the size, then {stages.refine} at the full size, {how}"
              + (f", full size by {'/'.join(x for x in (stages.sampler2, stages.scheduler2) if x)}"
                 if stages.sampler2 or stages.scheduler2 else ""))

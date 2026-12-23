@@ -87,7 +87,7 @@ def install_head(run, adapter, denoiser) -> None:
 
     def hook(i, x, inner):
         h = inner(x)
-        if state.probing or state.step < state.steps - 1:
+        if state.probing or not state.dwd or state.step < state.steps - 1:         # `dwd` is off while a streamed run only rereads a finished chunk
             return h
         bs = getattr(denoiser, "block_state", None)
         if bs is None:

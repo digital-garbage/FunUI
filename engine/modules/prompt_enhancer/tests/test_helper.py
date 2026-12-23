@@ -675,3 +675,10 @@ def test_a_tool_block_cut_off_in_the_middle_is_not_run():
     assert text == "Sure." and "cut off" in calls[0]["error"] and calls[0]["args"] == {}
     whole = helper.parse_calls('TOOL: edit_scene\n{"scene": 1, "text": "a red fox"}')[1][0]          # only the closing word is missing
     assert "error" not in whole and whole["args"]["text"] == "a red fox"
+
+
+def test_a_model_without_a_negative_prompt_gets_none_from_the_helper():
+    call = {"name": "set_project_text", "args": {"field": "negative_prompt", "text": "rain", "reason": "r"}}
+    seen = []
+    assert "does not read a negative prompt" in helper.Actions(1, seen.append, wait=1, negative=False)(call)
+    assert not [ev for ev in seen if ev.get("kind") == "action_request"], "the person is not asked about a change that would do nothing"

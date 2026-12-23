@@ -270,3 +270,57 @@ def test_a_shorter_model_says_which_blocks_it_was_made_without():
     from engine.models.h3 import dit
     assert dit.dropped_blocks({"h3tiny": '{"dropped_blocks": [6, 7, 15], "blocks": 42}'}) == [6, 7, 15]
     assert dit.dropped_blocks({}) == dit.dropped_blocks(None) == dit.dropped_blocks({"h3tiny": "x"}) == []
+
+
+def test_a_lora_for_one_stage_works_in_the_whole_run_when_the_run_is_not_split():
+    """Two stages may find nothing to split (Growing picture at the full size, Steppe for the frame rate alone): the LoRA is not lost."""
+    from backend.sampling import steppers
+    from engine.models.h3 import sampling as S, server as h3
+    from engine.modules.two_stage.server import Stages
+
+    class Denoiser(nn.Module):
+        dtype = torch.float32
+
+        def __init__(self):
+            super().__init__()
+            self.lin, self.told = nn.Linear(24, 24, bias=False), []
+            nn.init.zeros_(self.lin.weight)
+
+        def preprocess_text_embeds(self, e):
+            return e
+
+        def forward(self, video, audio, *a, **kw):
+            self.told.append(bool(self.lin(torch.ones(1, 24)).abs().sum()))
+            return torch.zeros_like(video), torch.zeros_like(audio)
+
+    def used(settings, stage, steppe=None):
+        model = h3.H3.__new__(h3.H3)
+        model.denoiser, model.sampling = Denoiser(), S.ModelSamplingAV()
+        hooks, notes = RunHooks(), []
+        hooks.additions.add(model.denoiser.lin, lora_server._addition(model.denoiser.lin, keys.Pair(torch.ones(24, 1), torch.ones(1, 24), alpha=1.0), 1.0, stage=stage))
+        cond = type("C", (), {"embeds": torch.zeros(1, 3, 8), "token_tags": torch.zeros(1, 3)})()
+        model._denoise(cond, [torch.Size([1, 24, 2, 8, 8]), torch.Size([1, 32, 2, 8])], 1, torch.linspace(1, 0, 5), steppers.STEPPERS["euler"], hooks.stepper(),
+                       torch.device("cpu"), state=hooks.state, run_hooks=hooks, stages=Stages(settings, notes.append, steppe=steppe), note=notes.append)
+        assert hooks.additions.current is None
+        return model.denoiser.told, " ".join(notes)
+
+    for settings, steppe in (({"finish_by": "c2s", "c2s_size": 1.0}, None), ({"finish_by": "steppe", "steppe_size": False, "steppe_frames": True}, (None, None))):
+        for stage in (1, 2):
+            told, notes = used(settings, stage, steppe)
+            assert told and all(told) and "works in the whole run" in notes
+    assert used({"steps": 2, "refine_steps": 2, "resize": "bicubic"}, 2)[0] == [False, False, True, True]
+
+
+def test_the_text_encoder_half_of_a_lora_for_one_stage_always_counts(tmp_path):
+    from safetensors.torch import save_file
+    model, hooks = FakeModel(), RunHooks()
+    encoder = nn.Module()
+    encoder.layers = nn.ModuleList([nn.Linear(8, 8)])
+    model.components = lambda: {"denoiser": model.dit, "text_encoder": encoder}
+    up, down = pair(8, 8)
+    save_file({"text_encoder.layers.0.lora_B.weight": up.contiguous(), "text_encoder.layers.0.lora_A.weight": down.contiguous()}, str(tmp_path / "t.safetensors"))
+    ctx = type("C", (), {"model_file": staticmethod(lambda sha: tmp_path / "t.safetensors")})()
+    run = ModuleRun("lora", {"file_1": "x", "strength_1": 1.0, "text_strength_1": 1.0, "stage_1": "Second"}, hooks, ctx, model=model)
+    lora_server.load(run)
+    assert [a.stage for items in hooks.additions.by_layer.values() for a in items] == [None], run.notes
+    hooks.close()

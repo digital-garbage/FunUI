@@ -339,3 +339,21 @@ def test_the_latent_upscaler_is_loaded_only_where_it_is_used(monkeypatch):
                               ctx=types.SimpleNamespace(model_file=lambda sha: asked.append(sha) or "x"))
         T.sample(run)
     assert asked == [] and run.values["stages"].c2s
+
+
+def test_the_log_names_what_enlarges_a_finished_first_stage_and_what_few_step_leaves_unused():
+    from backend.hooks import RunHooks
+    from backend.modules import ModuleRun
+    from engine.modules.two_stage import server as two
+
+    def noted(few=False, **settings):
+        run = ModuleRun("two_stage", {"steps": 2, "refine_steps": 3, "resize": "spectral", **settings}, RunHooks(), None)
+        run.values.update({"few_step": True} if few else {})
+        two.sample(run)
+        plan = run.values["stages"].plan(torch.linspace(1, 0, 5), 32, 32, S.ModelSamplingAV())
+        return " ".join(run.notes), plan
+    assert "enlarged by bicubic" in noted(finish_first=True)[0]
+    assert "enlarged by spectral" in noted()[0]
+    text, plan = noted(few=True, sampler2="euler", scheduler2="h3_balanced")
+    assert "not used: Few-step brings its own" in text and "full size by" not in text
+    assert torch.allclose(plan["second"][1:], torch.linspace(1, 0, 5)[plan["cut"] + 1:])      # the adapter's own levels

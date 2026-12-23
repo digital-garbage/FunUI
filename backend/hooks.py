@@ -46,7 +46,7 @@ class RunState:
     pinned: bool = False             # a module forces which words the model reads for this call (Step merging's simultaneous actions): nothing else swaps them
     probing: bool = False            # an extra model call a measuring feature makes on its own: other measurements and nudges stand aside
     sigmas: Any = None               # the run's final noise levels, after every schedule hook
-    dwd: bool = False                # a module makes the picture itself: the VAE decode must find `pixels`
+    dwd: bool = False                # a module makes the picture itself, from the last step: the VAE decode must find `pixels`
     pixels: Any = None               # [F, H, W, 3] in 0..1 a module made from the last step in place of the VAE decode (DWD pi-H3)
     block_map: Any = None            # the saved block map of this model (Block map), for features that act block by block
 
@@ -204,6 +204,9 @@ def _chain(hooks, inner: Callable, *lead) -> Callable:
 
 # --- weight additions ----------------------------------------------------------------------------------------
 
+UNSPLIT = 0                         # the stage of a run made in one piece: an addition meant for either stage acts in all of it
+
+
 @dataclass
 class Addition:
     """out += scale * up(down(x)) on a layer, optionally only on rows [start, start + length) of its output."""
@@ -257,7 +260,7 @@ class WeightAdditions:
     def __init__(self):
         self.by_layer: Dict[torch.nn.Module, List[Addition]] = {}
         self.handles = []
-        self.current: Optional[int] = None     # the stage of Two stages that is running (1 or 2); None for a plain run
+        self.current: Optional[int] = None     # the stage of Two stages that is running (1 or 2), UNSPLIT for a run made in one piece; None outside a run
 
     def add(self, layer: torch.nn.Module, addition: Addition) -> None:
         if layer not in self.by_layer:
@@ -301,7 +304,7 @@ def _make_hook(layer, additions: List[Addition], owner=None):
         x = args[0]
         for a in additions:
             only = getattr(a, "stage", None)
-            if only is not None and (owner is None or owner.current != only):
+            if only is not None and (owner is None or owner.current not in (only, UNSPLIT)):
                 continue                                  # meant for the other stage of Two stages (or for a staged run only)
             if hasattr(a, "apply"):                 # a LoHa, LoKr or OFT: it works on the output itself
                 out = a.apply(x, out, layer.bias) if getattr(a, "needs_bias", False) else a.apply(x, out)

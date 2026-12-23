@@ -200,18 +200,12 @@ def _validate_when(when: Any, where: str, siblings: Dict[str, dict], key: str) -
                     raise SchemaError(f"{where}'s when value {value!r} for {other!r} is not one of its options.")
 
 
-def check_values(module_id: str, settings: Dict[str, dict], values: Any,
-                 keep_bad: bool = False) -> Tuple[Dict[str, Any], List[str], List[str]]:
+def check_values(module_id: str, settings: Dict[str, dict], values: Any) -> Tuple[Dict[str, Any], List[str], List[str]]:
     """One module's live values, checked against its own declaration.
 
     Returns (values, problems, notes). Anything missing falls back to the declared
     default, so a partial payload is fine; anything WRONG is reported rather than
     coerced.
-
-    `keep_bad` is full control: the problem is still reported, but the value is
-    passed through instead of being replaced by the default. Reporting a
-    complaint and then quietly using the default would be the worst of both --
-    the user asked for 999 and would get 0.4 with a warning about 999.
 
     A key NO module declares is never kept, whatever the setting: nothing reads
     it, so keeping it cannot honour the request, only disguise the typo.
@@ -245,7 +239,7 @@ def check_values(module_id: str, settings: Dict[str, dict], values: Any,
             continue
         if problem and not _applies(declared, {**defaults(settings), **values}):
             continue                    # a setting that is hidden by another one's choice cannot act, so it cannot stop the run: its default stands
-        if problem and declared["type"] == "enum" and not keep_bad:
+        if problem and declared["type"] == "enum":
             # A saved choice that is no longer among the options (the option was removed or renamed) never stops a run:
             # the setting uses its default, and the Log says which value was replaced. Other wrong values (a typed
             # number out of range, the wrong kind of value) are still refused: those were asked for, not left behind.
@@ -253,8 +247,7 @@ def check_values(module_id: str, settings: Dict[str, dict], values: Any,
             continue
         if problem:
             problems.append(problem)
-            if not keep_bad:
-                continue
+            continue
         clean[key] = value
     return clean, problems, notes
 

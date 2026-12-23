@@ -28,7 +28,7 @@ def _slot(n):
                                "hint": "How strongly it changes the text encoder, for LoRAs that train it too.", **extra},
         f"stage_{n}": {"type": "enum", "default": "Both", "label": "Applies to",
                        "options": [{"value": v, "label": v} for v in ("Both", "First", "Second")],
-                       "hint": "Counts only while Two stages is on. First = only the smaller picture, Second = only the full-size steps (a refine LoRA). Both = the whole run, as it is without Two stages.",
+                       "hint": "Counts only while Two stages is on. First = only the smaller picture, Second = only the full-size steps (a refine LoRA). Both = the whole run, as it is without Two stages. Weights for the text encoder always count, because the prompt is read once.",
                        "only_with": "two_stage", **extra},
     }
 
