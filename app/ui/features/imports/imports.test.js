@@ -70,3 +70,19 @@ test("what was dropped or picked does not land in a project opened meanwhile, no
   assert.equal(doc.scenes.length, 0);
   stop();
 });
+
+test("files picked together all stay in the project they were picked for", async () => {
+  const other = { id: "Q", frame_rate: 24, scenes: [{ id: "z", text: "" }] };
+  document.body.innerHTML = "";
+  const { app, stop } = stand([]);
+  app.project.edit = (fn) => fn(app.project.project);
+  app.addMenu[0].items()[0].run();
+  await wait();
+  const boxes = [...document.querySelectorAll('.cx-modal input[type="checkbox"]')], add = [...document.querySelectorAll(".cx-modal button")].find((b) => b.textContent === "Add");
+  boxes.forEach((b) => b.click());
+  add.click();
+  app.project.project = other;
+  await wait();
+  assert.equal(other.scenes.length, 1);
+  stop();
+});

@@ -36,7 +36,7 @@ def prepare(run) -> None:
             run.ctx.briefing(None)
     nodes.SEND = send
     run.values["_pictures"] = None
-    settings = {k: v for k, v in settings.items() if k not in ("use_comfy", "encoder_family", "revision_prompt", "carried_picture")}       # the first three: older projects saved them; the last is read by _pictures
+    settings = {k: v for k, v in settings.items() if k not in ("use_comfy", "encoder_family", "revision_prompt")}       # older projects saved them
     if settings.get("enabled"):
         log.info("Prompt enhancer: rewriting the prompt")
     try:
@@ -84,14 +84,13 @@ def _pictures(run) -> list:
     """The pictures the job carries, for a model that sees them; clips and sounds are left out. None when there is no picture.
     Reference pictures go before a first and a last frame: a clip that has any is described from those alone, numbered as its prompt numbers them.
     A model that makes pictures counts the picture to edit as its first one, so there all of them are shown.
-    The previous scene's last frame comes first when the person wants it shown, and is left out when not."""
+    The previous scene's last frame comes after the scene's own when the person wants it shown, as the video model counts it, and is left out when not."""
     from PIL import UnidentifiedImageError
 
     from backend import pictures
     media = run.values.get("media") or {}
     frames, references = ["source_image", "last_image"], sorted((r for r in media if re.fullmatch(r"reference_\d+", r)), key=lambda r: int(r.rsplit("_", 1)[1]))
-    carried = str(run.settings.get("carried_picture") or "")
-    before = [carried] if carried in references and run.settings.get("last_frame") is True else []
+    carried = [r for r in references if (media.get(r) or [{}])[0].get("carried") is True]
 
     def load(roles):
         out = []
@@ -101,5 +100,5 @@ def _pictures(run) -> list:
             except UnidentifiedImageError:                    # a clip or a sound
                 continue
         return out
-    own = load([r for r in references if r != carried])
-    return load(before) + (load(frames) if not own or not run.values.get("frames") else []) + own or None
+    own = load([r for r in references if r not in carried])
+    return (load(frames) if not own or not run.values.get("frames") else []) + own + (load(carried) if run.settings.get("last_frame") is True else []) or None

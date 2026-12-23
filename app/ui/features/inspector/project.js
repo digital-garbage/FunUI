@@ -19,7 +19,7 @@ const basis = (p, slots) => (slots || []).some((s) => (s.roles || []).some((r) =
 // What the pipeline lets the project decide (width, length, rate...): one whole-number control per slot input
 // that declares the role. A role that `drives` length or rate edits the number the timeline draws.
 const lengthHint = (open, now, grid) => `How long each scene is, in frames: ${now} frames at ${open.frame_rate || 25} FPS are ${(now / (open.frame_rate || 25)).toFixed(1)} seconds.${grid ? " The model makes only some lengths: the arrows step through them, and a typed number moves to the nearest." : ""}`;
-const fpsHint = (slots) => `Frames per second.${modelRate(slots) ? ` This model is made for ${modelRate(slots)}.` : ""} The same length in frames plays shorter at a higher number.`;
+const fpsHint = (slots) => makesPictures(slots) ? "Frames per second. The same length in frames keeps a picture on the timeline for a shorter time at a higher number." : `Frames per second.${modelRate(slots) ? ` This model is made for ${modelRate(slots)}.` : ""} The same length in frames plays shorter at a higher number.`;
 const videoControls = (p, slots, free) => (slots || []).flatMap((slot) => (slot.roles || []).filter((r) => r.at === "project.video" && r.input).map((role) => {
   const field = DRIVEN[role.drives];
   const now = field ? p.project[field] : p.video[role.input] ?? (slot.inputs || {})[role.input];

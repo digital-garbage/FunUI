@@ -68,17 +68,18 @@ export async function buildInputs({ project, scene, slots, expand, frames, words
   }
   let { overrides, unwired, left } = wireReferences(plan.ids, slots, source ? [source.slot.id] : [], plan.pins, (id) => kinds.get(id));
   for (const [id, fields] of Object.entries(overrides)) raw[id] = { ...raw[id], ...fields };
-  // The backend shows the prompt enhancer every picture of the run. The previous scene's last frame, when Continuity carried one in, is named to it:
-  // the enhancer is shown that one first, or not at all, as its "last frame" switch says.
+  // The previous scene's last frame, when Continuity carried one in, is marked: it never takes the number of a picture the person picked,
+  // and the prompt enhancer is shown it only when its "last frame" switch says so.
   const lastFrame = carried.find((id) => kinds.get(id) === "image" && !noRoom.includes(id));
   const placeOf = (id) => {
     const slotId = Object.keys(overrides).find((k) => overrides[k].media_id === id), role = ((slots || []).find((x) => x.id === slotId)?.roles || []).find((r) => /^assets\.reference_\d+$/.test(r.at || ""));
     return role ? role.at.slice("assets.".length) : "";
   };
   let noLastFrame = false;
+  const lastFrameAt = lastFrame && Object.keys(overrides).find((k) => overrides[k].media_id === lastFrame);
+  if (lastFrameAt) raw[lastFrameAt].carried = true;
   for (const e of (slots || []).filter((s) => s.node === "FunUIEnhancePrompt")) {
-    if (lastFrame) put(e, "carried_picture", placeOf(lastFrame));
-    else if (((raw[e.id] || {}).last_frame ?? (e.inputs || {}).last_frame) === true) noLastFrame = true;
+    if (!lastFrame && ((raw[e.id] || {}).last_frame ?? (e.inputs || {}).last_frame) === true) noLastFrame = true;
     // "Send everything into chat": the conversation is the project's, and Reset in the Chat tab starts a new one.
     // The scene goes along only as a label: running it again is a new turn like any other, nothing is removed.
     if (((raw[e.id] || {}).to_chat ?? (e.inputs || {}).to_chat) === true) { put(e, "conversation", `${project.id || ""}:${(project.editor_settings || {}).enhance_chat_epoch || 0}`); if (scene && scene.id) put(e, "scene", String(scene.id)); }

@@ -40,7 +40,7 @@ async function json(method, path, body, keepalive) {
   if (!res.ok) {
     let said = null;
     try { said = await res.json(); } catch { /* not JSON */ }
-    throw Object.assign(new Error(((said && said.problems) || [])[0] || `HTTP ${res.status}`), { status: res.status, newer: said && said.project });
+    throw Object.assign(new Error(((said && said.problems) || [])[0] || (said && said.error) || `HTTP ${res.status}`), { status: res.status, newer: said && said.project });
   }
   return res.status === 204 ? null : res.json();
 }

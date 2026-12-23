@@ -63,8 +63,10 @@ def test_a_request_that_fails_is_answered_with_a_sentence(tmp_path, path, body, 
         async with TestClient(TestServer(make(tmp_path))) as tc:
             answer = await tc.post(path, data=body, headers={"Content-Type": "application/json"})
             return answer.status, str(await answer.json())
+    from core import log
     got, text = asyncio.run(go())
     assert got == status and words in text
+    assert any(path.split("?")[0] in str(entry) for entry in log.history()) == (status == 500)
 
 
 def test_an_answer_that_already_began_is_not_replaced(tmp_path):
@@ -77,7 +79,7 @@ def test_an_answer_that_already_began_is_not_replaced(tmp_path):
             await out.prepare(req)
             await out.write(b"first")
             raise RuntimeError("later")
-        app = aio.Application(middlewares=[answers.in_words])
+        app = aio.Application(middlewares=[answers.middleware()])
         app.on_response_prepare.append(answers.mark_started)
         app.router.add_get("/half", half)
         async with TestClient(TestServer(app)) as tc:

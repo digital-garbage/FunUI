@@ -22,15 +22,15 @@ export default {
       let bin;
       try { const all = (await app.api.media()).media || []; learn(all); bin = all.filter((m) => m.kind === kind); } catch (err) { return c.toast.warn({ text: `Could not read the media bin: ${err.message}` }); }
       if (!here()) return;
-      const chosen = [], put = c.button.md({ label: "Add", tone: "primary", disabled: true, onClick: async () => { win.close("done"); for (const id of chosen) await add(bin.find((m) => m.id === id)); } });
+      const chosen = [], put = c.button.md({ label: "Add", tone: "primary", disabled: true, onClick: async () => { win.close("done"); for (const id of chosen) await add(bin.find((m) => m.id === id), here); } });
       const win = c.modal.generic({ title: kind === "video" ? "Add video clips" : "Add audio tracks", size: "sm", actions: bin.length ? [c.button.md({ label: "Cancel", tone: "ghost", onClick: () => win.close("cancelled") }), put] : undefined, body: c.region.stack({ gap: "sm", children: [
         c.hint.default({ text: kind === "video" ? "Pick one or more, in the order they should play. Video clips play as they are and are skipped by Generate." : "Pick one or more. Each gets a track of its own that starts at the playhead." }),
         bin.length ? c.checklist.default({ label: "Media", items: bin.map((m) => ({ value: m.id, label: m.name })), values: [], onChange: (v) => { chosen.splice(0, chosen.length, ...v); put.setDisabled(!chosen.length); } })
           : c.hint.default({ text: `The media bin has no ${kind} yet: drop one onto the Assets panel first.` })] }) });
     }
 
-    async function add(asset) {
-      const here = staying(), at = app.playhead.at, seconds = await lengthOf(asset);
+    async function add(asset, here = staying()) {
+      const at = app.playhead.at, seconds = await lengthOf(asset);
       if (!here()) return;
       const made = p.edit((pr) => (asset.kind === "video" ? addVideoClip(pr, asset, seconds) : addAudioTrack(pr, asset, at, seconds)));
       if (!made) return c.toast.warn({ text: "Could not add that." });
@@ -52,7 +52,7 @@ export default {
         const here = staying(), a = await asset(item);
         if (!a || !here()) return;
         const id = where.clipId;
-        if (a.kind === "video") return add(a);
+        if (a.kind === "video") return add(a, here);
         if (a.kind !== "image") return c.toast.warn({ text: "A sound goes on an audio lane." });
         const hit = id && p.scenes.find((s) => s.id === id);
         if (id && !hit) return;                    // the clip it was dropped on was removed meanwhile

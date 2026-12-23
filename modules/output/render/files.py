@@ -165,7 +165,9 @@ def run(cmd: list[str], timeout: float = 3600) -> None:
 
 
 def _damaged(cmd: list[str]) -> str:
-    """Which file a failed command could not read, in words, or "" when every one opens."""
+    """Which file a failed command could not read, in words, or "" when every one opens or nothing here can tell."""
+    if not shutil.which("ffprobe"):
+        return ""
     for flag, path in zip(cmd, cmd[1:]):
         if flag == "-i" and os.path.isfile(path) and dimensions(path) is None and not has_audio(path):
             known = media.get(Path(path).stem) if media.is_id(Path(path).stem) else None

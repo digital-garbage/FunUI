@@ -1008,9 +1008,8 @@ def _run(manifest, ctx) -> dict:
     if any(str(role).startswith("reference_") and files_in for role, files_in in prepared["media"].items()):
         _say(ctx, "reading the reference files", compact="Reading reference files")
     ref_plan = _reference_plan(manifest, ctx, width, height, frames_out)
-    ref_items = _numbered(ref_plan["items"], images_in)
+    ref_items, shown = _numbered(ref_plan["items"], images_in, ref_plan.get("carried", False))
     if ref_items and images_in and "<picture" in spoken.lower():
-        shown = sum(i["type"] == "image" for i in ref_plan["items"])
         told = " and ".join(f"the {'first' if p['index'] == 0 else 'last'} frame is <Picture {shown + n}>" for n, p in enumerate(pictures_in, 1))
         ctx.note("Pictures", f"<Picture 1> in the prompt is the first reference picture; {told}" if shown else f"in the prompt, {told}")
     # Pictures, clips and sounds first: everything the text model does for this run then follows in one go, and nothing pushes it off the card in between.
@@ -1313,13 +1312,16 @@ def _pictures(manifest, ctx, width: int, height: int) -> list:
     return out
 
 
-def _numbered(items: list, frames: list):
-    """What the text model reads, in the order the prompt counts it: the reference pictures, then the first and the last frame, then clips and sounds.
-    <Picture 1> is so the first reference with and without a first frame. None without references: the frames then go in on their own."""
+def _numbered(items: list, frames: list, carried: bool = False):
+    """(what the text model reads, in the order the prompt counts it; how many pictures stand before the frames): the scene's reference pictures, then
+    its first and last frame, then clips and sounds. <Picture 1> is so the first reference with and without a first frame. The last frame of the
+    scene before (`carried`, the last picture of `items`) is nothing the person picked, so it never takes the number of something they did pick:
+    it goes after the scene's references, and after the frames of a scene that has none. (None, 0) without references: the frames go in on their own."""
     if not items:
-        return None
+        return None, 0
     pictures = [i for i in items if i["type"] == "image"]
-    return [*pictures, *({"type": "image", "data": im} for im in frames), *(i for i in items if i["type"] != "image")]
+    at = 0 if carried and len(pictures) == 1 else len(pictures)
+    return [*pictures[:at], *({"type": "image", "data": im} for im in frames), *pictures[at:], *(i for i in items if i["type"] != "image")], at
 
 
 def _probe_line(p) -> str:
@@ -1353,19 +1355,20 @@ def _reference_plan(manifest, ctx, width: int, height: int, frames_out: int) -> 
     """The job's reference_1, reference_2, ... files (pictures, clips, sound) ready to encode: {"items", "blocks"}."""
     from . import references
     media = (manifest.get("inputs") or {}).get("media") or {}
-    found = []
+    found, carried = [], False                    # the last frame of the scene before is the last of the pictures, whatever its number
     for role in media:
         tail = str(role).rsplit("_", 1)[-1]
         if str(role).startswith("reference_") and tail.isdigit():
             for item in (media[role] or [])[:1]:
                 path = ctx.assets.path(item["sha256"])
-                found.append((int(tail), {"path": path, "name": item.get("name") if references.kind_of(item.get("name") or "", None) else None}))
+                carried = carried or item.get("carried") is True
+                found.append((int(tail) + (1000 if item.get("carried") is True else 0), {"path": path, "name": item.get("name") if references.kind_of(item.get("name") or "", None) else None}))
     if not found:
-        return {"items": [], "blocks": []}
+        return {"items": [], "blocks": [], "carried": False}
     mode = ((manifest.get("model") or {}).get("reference_size")) or "match"
     if mode not in ("match", "max"):
         raise ValueError("The reference picture size is 'match' or 'max'.")
-    return references.plan([it for _, it in sorted(found, key=lambda t: t[0])], frames_out, width, height, mode)
+    return {**references.plan([it for _, it in sorted(found, key=lambda t: t[0])], frames_out, width, height, mode), "carried": carried}
 
 
 def _host_memory() -> int:

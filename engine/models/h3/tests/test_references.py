@@ -169,6 +169,15 @@ def test_a_run_with_reference_roles_encodes_them_and_hands_them_to_the_model(mon
     assert len(seen["refs"]) == 2 and [p["index"] for p in seen["pins"]] == [0, 21]
     assert any("<Picture 1> in the prompt is the first reference picture; the first frame is <Picture 3> and the last frame is <Picture 4>" in t for t in told)
 
+    # The last frame of the scene before never takes the number of a picture the person picked, whatever its own number is.
+    look = lambda: [round(float(i["data"].mean()) * 255) for i in seen["items"]]
+    m["inputs"]["media"]["reference_1"][0]["carried"] = True
+    server.run(m, Ctx())
+    assert look() == [150, 200, 100, 50]
+    del m["inputs"]["media"]["reference_2"]
+    server.run(m, Ctx())
+    assert look() == [100, 50, 200] and any(t == "in the prompt, the first frame is <Picture 1> and the last frame is <Picture 2>" for t in told)
+
 
 def test_a_clips_soundtrack_is_cut_to_the_frames_kept_and_the_store_names_are_sniffed(tmp_path, monkeypatch):
     monkeypatch.setattr(R, "load_audio", lambda p: torch.zeros(1, 2, 32000 * 60))

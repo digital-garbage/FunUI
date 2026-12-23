@@ -55,7 +55,7 @@ export async function check({ fetch: doFetch = globalThis.fetch, slots, values, 
     // unfinished pipeline.
     return {
       slots: payload.slots || [],
-      refused: payload.problems || payload.refused || [`the pipeline could not be read (${response.status})`],
+      refused: payload.problems || payload.refused || [payload.error || `the pipeline could not be read (${response.status})`],
       incomplete: [],
       notes: [],
       queueable: false,

@@ -786,7 +786,7 @@ class Server:
         return web.Response(text=PAGE, content_type="text/html")
 
     def app(self) -> web.Application:
-        app = web.Application(middlewares=[self.guard, answers.in_words], client_max_size=MAX_CHUNK + 1024)
+        app = web.Application(middlewares=[self.guard, answers.middleware()], client_max_size=MAX_CHUNK + 1024)
         app.on_response_prepare.append(answers.mark_started)
         r = app.router
         r.add_get("/api/health", self.health)

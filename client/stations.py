@@ -598,7 +598,7 @@ def apply_inputs(slots: List[dict], edits: Dict[str, Dict[str, Any]]) -> Tuple[L
     return out, refused
 
 
-PAGE_ADDS = {"prepare", "full"}          # what the page puts on a picked video's station for one run (app/ui/features/generate/inputs.js)
+PAGE_ADDS = {"prepare", "full", "carried"}          # what the page puts on a picked file's station for one run (app/ui/features/generate/inputs.js)
 
 
 def needs_rebuild(fresh: List[dict], slots: List[dict]) -> bool:
@@ -697,7 +697,7 @@ def _prepared(path, name: str, settings, problems: Optional[list]):
 
 
 def _media_of(slots: List[dict], gone: Optional[list] = None, problems: Optional[list] = None) -> Dict[str, list]:
-    """{role: [{"sha256", "name"}]} for the pictures the stations hold; the role is the one the backend's model reads. Roles whose file is
+    """{role: [{"sha256", "name"}]} (and "carried" on the last frame of the scene before) for the pictures the stations hold; the role is the one the backend's model reads. Roles whose file is
     no longer on this computer are added to `gone`, videos that cannot be prepared are told in `problems`."""
     import hashlib
     from core import media
@@ -727,7 +727,7 @@ def _media_of(slots: List[dict], gone: Optional[list] = None, problems: Optional
                         h.update(chunk)
                 sha = _SHA_CACHE[key] = h.hexdigest()
             MEDIA_FILES[sha] = str(path)
-            out.setdefault(at[len("assets."):], []).append({"sha256": sha, "name": name})
+            out.setdefault(at[len("assets."):], []).append({"sha256": sha, "name": name, **({"carried": True} if (slot.get("inputs") or {}).get("carried") is True else {})})
     return out
 
 

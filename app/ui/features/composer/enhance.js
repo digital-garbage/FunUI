@@ -201,8 +201,8 @@ export function enhance(app, own) {
         num("Thinking budget", val("thinking_budget", 0), 0, 16384, 64, "thinking_budget", "Most tokens a model may think before the app closes the thought and makes it answer. 0 means no limit; 512 to 1024 is short.", free(engineSet)),
       ]),
       group("pic", "Picture", !pic ? "Off" : cont && val("last_frame", false) ? "The scene's, and the last frame before it" : "The scene's references, else its frames", [
-        toggle("Use the picture", "Sends the scene's pictures to the model along with the prompt: its reference pictures, or its First and Last frame when it has no references. A scene with both sends only the references.", "use_image", true, off()),
-        toggle("Pass the last frame of previous scene as enhancer input", "Shows the model the previous scene's last frame, before the scene's own pictures. Off: the model is not shown it. The first scene has none. Needs Continuity on.", "last_frame", false, off(pic, cont), true),
+        toggle("Use the picture", "Sends the scene's pictures to the model along with the prompt: its reference pictures, or its First and Last frame when it has no references. A scene with both sends only the references; a model that makes pictures is shown all of them.", "use_image", true, off()),
+        toggle("Pass the last frame of previous scene as enhancer input", "Shows the model the previous scene's last frame, after the scene's own pictures. Off: the model is not shown it. The first scene has none. Needs Continuity on.", "last_frame", false, off(pic, cont), true),
       ]),
       group("ref", "Reference", [some(count("shortcuts"), "shortcut"), some(count("lorebooks"), "file")].filter(Boolean).join(", ") || "None", [
         field("Shortcuts to show the model", c.textarea.md({ label: "Shortcuts to show the model", rows: 2, disabled: off(), value: val("shortcuts", ""), placeholder: "one shortcut name per line", onCommit: (x) => set("shortcuts", x) }), "Names from your shortcut library. All of them are sent with every prompt. An entry that is also in a file below is sent once."),

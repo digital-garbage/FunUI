@@ -139,21 +139,20 @@ def test_every_picture_of_the_scene_is_shown_and_a_clip_among_them_is_left_out(t
     run.values["media"] = {"reference_10": [{"sha256": "4"}], "reference_2": [{"sha256": "2"}], "source_image": [{"sha256": "1"}], "last_image": [{"sha256": "5"}]}
     widths = lambda: [p.shape[2] for p in server._pictures(run)]
     assert widths() == [9, 13, 10, 12]                                          # a model that makes pictures: the one to edit is its <Picture 1>, so all are shown
-    run.settings = {"carried_picture": "reference_10", "last_frame": True}         # the last frame of the scene before: first when it is wanted, else not shown
-    assert widths() == [12, 9, 13, 10]
-    run.settings["last_frame"] = False
+    media = run.values["media"]
+    media["reference_10"][0]["carried"] = True                                   # the last frame of the scene before: last when it is wanted, else not shown
     assert widths() == [9, 13, 10]
+    run.settings = {"last_frame": True}
+    assert widths() == [9, 13, 10, 12]
     run.values["frames"] = 121                                                   # a clip: its references go before a first and a last frame
-    assert widths() == [10]
-    run.settings["last_frame"] = True
-    assert widths() == [12, 10]
-    run.settings = {}
     assert widths() == [10, 12]
-    run.values["media"].pop("reference_2")
-    run.settings = {"carried_picture": "reference_10", "last_frame": True}         # the last frame of the scene before is no reference of this scene
-    assert widths() == [12, 9, 13]
-    run.values["media"]["reference_1"] = [{"sha256": "3"}]                       # nor is a clip a picture the model could be shown instead
-    assert widths() == [12, 9, 13]
+    run.settings = {}
+    assert widths() == [10]
+    del media["reference_2"]                                                     # the carried frame is no reference of this scene
+    assert widths() == [9, 13]
+    media["reference_1"] = [{"sha256": "3"}]                                     # nor is a clip a picture the model could be shown instead
+    run.settings = {"last_frame": True}
+    assert widths() == [9, 13, 12]
     assert not server._reads_markup(run)
     run.ctx.stations = SimpleNamespace(steps=[("prepare", "prompt_markup", None, {})])
     assert server._reads_markup(run)

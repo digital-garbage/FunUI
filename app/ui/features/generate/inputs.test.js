@@ -215,7 +215,7 @@ test("own-text mode in a multi-scene run: each scene's run gets its own prefix a
   assert.ok(runs.every((r) => r.inputs.e.tail === "No text."));
 });
 
-test("the enhancer is told which reference is the previous scene's carried last frame, and a switch with nothing carried is said", async () => {
+test("the run says which reference is the previous scene's carried last frame, and a switch with nothing carried is said", async () => {
   const { learn } = await import("../../shell/bin.js");
   learn([{ id: "binpic", name: "b.png", kind: "image" }]);
   const wired = (n) => ({ id: `slot${n}`, node: "Loader", roles: [{ at: `assets.reference_${n}`, input: "media_id" }] });
@@ -224,7 +224,7 @@ test("the enhancer is told which reference is the previous scene's carried last 
   const said = (r) => r.notes.some((n) => /last frame.*own pictures/.test(n));
   for (const on of [true, false]) {
     const r = await run(on, true);
-    assert.deepEqual([r.inputs.e, r.inputs.slot2.media_id, said(r)], [{ carried_picture: "reference_2" }, "frame9", false]);
+    assert.deepEqual([r.inputs.e, r.inputs.slot1.carried, r.inputs.slot2.carried, r.inputs.slot2.media_id, said(r)], [undefined, undefined, true, "frame9", false]);
   }
   assert.deepEqual([(await run(false, false)).inputs.e, said(await run(false, false)), said(await run(true, false))], [undefined, false, true]);
   learn([]);

@@ -1631,3 +1631,18 @@ def test_module_pairs_that_cannot_run_are_refused_before_the_run():
                     if spec["type"] == "enum":
                         assert want in [o["value"] for o in spec["options"]]
     assert {c["with"] for c in decls["streaming"].clashes} == {"two_stage", "few_step"} <= ids
+
+
+def test_the_carried_last_frame_is_marked_in_the_job(tmp_path, monkeypatch):
+    from core import media
+    file = tmp_path / "frame.png"
+    file.write_bytes(b"a picture")
+    monkeypatch.setattr(media, "path_for", lambda mid: file)
+    caps = {**CAPS, "families": {**CAPS["families"], "h3": {**CAPS["families"]["h3"], "traits": ["video_stream", "audio_stream", "start_picture", "references"]}},
+            "models": CAPS["models"] + [{"name": n, "kind": k, "sha256": c * 64} for n, k, c in
+                                        (("dit", "denoiser", "b"), ("te", "text_encoder", "c"), ("vv", "vae", "d"), ("av", "vae", "e"))]}
+    fresh = stations.slots_for("h3", caps)
+    slots, _ = stations.apply_inputs(fresh, {"prompt": {"text": "a lamp"}, "reference_1": {"media_id": "a"}, "reference_2": {"media_id": "b", "carried": True}})
+    sent = stations.plan(slots, caps)["prompt"]["inputs"]["media"]
+    assert "carried" not in sent["reference_1"][0] and sent["reference_2"][0]["carried"] is True
+    assert not stations.needs_rebuild(fresh, slots)

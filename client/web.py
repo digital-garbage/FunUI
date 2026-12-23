@@ -669,9 +669,14 @@ def _alone(state: Path) -> bool:
     return True
 
 
+def _say_broke(what: str, exc: BaseException) -> None:
+    from core import log
+    log.broke(what, exc, doing="answering the page")
+
+
 def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> web.Application:
     from core import media, routes as core_routes
-    app = web.Application(client_max_size=1 << 30, middlewares=[who_may(key), answers.in_words])
+    app = web.Application(client_max_size=1 << 30, middlewares=[who_may(key), answers.middleware(_say_broke)])
     app.on_response_prepare.append(answers.mark_started)
     table = web.RouteTableDef()
     sockets = set()

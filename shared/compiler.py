@@ -335,7 +335,7 @@ def compile_plan(project: dict, modules: Iterable[ModuleDecl], models: Dict[str,
                   **({"text_precision": picked["text_precision"]} if picked.get("text_precision") else {}),
                   **({"weights": picked["weights"]} if picked.get("weights") not in (None, "", "stored") else {})},
         "inputs": {"prompt": project.get("prompt") or "", "negative": project.get("negative") or "",
-                   "media": {role: [{"sha256": m["sha256"], "name": m.get("name", "")} for m in items]
+                   "media": {role: [{"sha256": m["sha256"], "name": m.get("name", ""), **({"carried": True} if m.get("carried") is True else {})} for m in items]
                              for role, items in sorted((project.get("media") or {}).items()) if items}},
         "size": {"width": size["width"], "height": size["height"], "length": size["length"],
                  "fps": size.get("fps", model.baseline["defaults"].get("fps", 24))},
