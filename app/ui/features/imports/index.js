@@ -6,7 +6,6 @@ import { onMediaDrop } from "../../shell/dnd.js";
 import { addScene } from "../../shell/edits.js";
 import { isVideoClip, isSubclip } from "../../shell/scenes.js";
 
-
 export default {
   id: "imports",
   mount: "timeline.toolbar",
@@ -18,14 +17,15 @@ export default {
     async function choose(kind) {
       let bin;
       try { const all = (await app.api.media()).media || []; learn(all); bin = all.filter((m) => m.kind === kind); } catch (err) { return c.toast.warn({ text: `Could not read the media bin: ${err.message}` }); }
-      const win = c.modal.generic({ title: kind === "video" ? "Add video clip" : "Add audio track", size: "sm", body: c.region.stack({ gap: "sm", children: [
-        c.hint.default({ text: kind === "video" ? "Video clips play as they are and are skipped by Generate." : "The sound starts at the playhead." }),
-        bin.length ? c.checklist.default({ label: "Media", items: bin.map((m) => ({ value: m.id, label: m.name })), values: [], onChange: (v) => { const id = v[v.length - 1]; if (id) { win.close("done"); add(bin.find((m) => m.id === id)); } } })
+      const chosen = [], put = c.button.md({ label: "Add", tone: "primary", disabled: true, onClick: async () => { win.close("done"); for (const id of chosen) await add(bin.find((m) => m.id === id)); } });
+      const win = c.modal.generic({ title: kind === "video" ? "Add video clips" : "Add audio tracks", size: "sm", actions: bin.length ? [c.button.md({ label: "Cancel", tone: "ghost", onClick: () => win.close("cancelled") }), put] : undefined, body: c.region.stack({ gap: "sm", children: [
+        c.hint.default({ text: kind === "video" ? "Pick one or more, in the order they should play. Video clips play as they are and are skipped by Generate." : "Pick one or more. Each gets a track of its own that starts at the playhead." }),
+        bin.length ? c.checklist.default({ label: "Media", items: bin.map((m) => ({ value: m.id, label: m.name })), values: [], onChange: (v) => { chosen.splice(0, chosen.length, ...v); put.setDisabled(!chosen.length); } })
           : c.hint.default({ text: `The media bin has no ${kind} yet: drop one onto the Assets panel first.` })] }) });
     }
 
     async function add(asset) {
-      const seconds = await lengthOf(asset), at = app.playhead.at;
+      const at = app.playhead.at, seconds = await lengthOf(asset);
       if (!p.project) return;
       const made = p.edit((pr) => (asset.kind === "video" ? addVideoClip(pr, asset, seconds) : addAudioTrack(pr, asset, at, seconds)));
       if (!made) return c.toast.warn({ text: "Could not add that." });
@@ -33,10 +33,13 @@ export default {
       if (seconds == null) c.toast.warn({ text: asset.kind === "video" ? "The file's length could not be read; the clip uses the project's length." : "The file's length could not be read: the lane cannot be trimmed, and plays to the end of the file." });
     }
 
-    const entry = { order: 10, items: () => [{ id: "bin-video", label: "Video clip from bin…", disabled: !p.project, run: () => choose("video") }, { id: "bin-audio", label: "Audio track from bin…", disabled: !p.project, run: () => choose("audio") }] };
+    const entry = { order: 10, items: () => [{ id: "bin-video", label: "Video clip from bin…", disabled: !p.project, title: p.project ? undefined : "Open a project first.", run: () => choose("video") }, { id: "bin-audio", label: "Audio track from bin…", disabled: !p.project, title: p.project ? undefined : "Open a project first.", run: () => choose("audio") }] };
     app.addMenu.push(entry);           // listed under the timeline's "＋ Add"
 
-    // Dropping a bin tile on the timeline: a video makes a clip, a sound a lane, a picture a scene's anchor (on a clip) or a new scene (beside them).
+    // Dropping a bin tile on the timeline: a video makes a clip, a sound a lane, a picture the start of a scene (on a clip) or of a new one (beside them).
+    // Where the model takes a first frame, the picture is that too; everywhere it sets the scene's shape.
+    const starts = () => ((app.pipeline && (app.pipeline.view || app.pipeline.slots)()) || []).some((s) => (s.roles || []).some((r) => r.at === "assets.first_frame"));
+    const startFrom = (sc, id) => { sc.source_image = id; if (starts()) sc.first_frame = id; };
     const at = (e) => (app.timelineView && app.timelineView.timeAt ? app.timelineView.timeAt(e.clientX) : app.playhead.at);
     const asset = async (item) => { let list = []; try { list = (await app.api.media()).media || []; } catch { /* the drop does nothing */ } return list.find((m) => m.id === item.id); };
     const offs = [
@@ -49,10 +52,10 @@ export default {
         const hit = id && p.scenes.find((s) => s.id === id);
         if (hit) {
           if (isVideoClip(hit) || isSubclip(hit)) return c.toast.warn({ text: "Only a generated scene can start from a picture (not a video clip or a cut part)." });
-          p.setScene(id, "source_image", a.id);
-          return c.toast.good({ text: "Set as that clip's starting picture." });
+          p.edit((pr) => { startFrom(pr.scenes.find((s) => s.id === id), a.id); return true; });
+          return c.toast.good({ text: starts() ? "Set as that scene's first frame and aspect ratio source." : "Set as that scene's aspect ratio source: the current model takes no first frame." });
         }
-        const made = p.edit((pr) => { const sc = addScene(pr); sc.source_image = a.id; return sc; });
+        const made = p.edit((pr) => { const sc = addScene(pr); startFrom(sc, a.id); return sc; });
         if (made) p.select(made.id);
       }),
       onMediaDrop("lane:audio", async (item, lane, e) => {

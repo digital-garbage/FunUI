@@ -1,0 +1,53 @@
+// Bringing pictures, videos and sounds from the media bin onto the timeline.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
+
+const dom = new JSDOM("<!doctype html><body></body>", { pretendToBeVisual: true, url: "http://localhost/" });
+Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, Node: dom.window.Node, localStorage: dom.window.localStorage, requestAnimationFrame: (f) => setTimeout(f, 0) });
+
+const { default: feature } = await import("./index.js");
+const { MEDIA_DRAG } = await import("../../shell/dnd.js");
+const wait = () => new Promise((r) => setTimeout(r, 20));
+const media = [{ id: "p1", name: "fox.png", kind: "image" }, { id: "v1", name: "a.mp4", kind: "video" }, { id: "v2", name: "b.mp4", kind: "video" }];
+
+function stand(slots) {
+  const doc = { id: "P", frame_rate: 24, scenes: [{ id: "a", text: "x" }] };
+  const app = { addMenu: [], playhead: { at: 0 }, api: { media: async () => ({ media }) }, dom: { length: async () => 2 }, pipeline: { slots: () => slots },
+    project: { project: doc, get scenes() { return doc.scenes; }, select() {}, edit: (fn) => fn(doc) } };
+  return { doc, app, stop: feature.setup({ host: document.createElement("div"), app }) };
+}
+
+test("several videos picked together are all added, in the order they were picked", async () => {
+  const { doc, app, stop } = stand([]);
+  app.addMenu[0].items()[0].run();
+  await wait();
+  const boxes = [...document.querySelectorAll('.cx-modal input[type="checkbox"]')], add = [...document.querySelectorAll(".cx-modal button")].find((b) => b.textContent === "Add");
+  assert.equal(add.disabled, true);
+  boxes[1].click(); boxes[0].click();
+  add.click();
+  await wait();
+  assert.deepEqual(doc.scenes.slice(1).map((s) => s.source.media_ref), ["v2", "v1"]);
+  stop();
+});
+
+function drop(clipId, item) {
+  document.body.innerHTML = '<div class="cx-nle-lane cx-nle-lane-video"><div class="cx-nle-clip" data-id="a"></div></div>';
+  const e = new window.Event("drop", { bubbles: true, cancelable: true });
+  e.dataTransfer = { types: [MEDIA_DRAG], getData: () => JSON.stringify(item) };
+  document.querySelector(clipId ? ".cx-nle-clip" : ".cx-nle-lane").dispatchEvent(e);
+}
+
+test("a picture dropped on a scene is its first frame where the model takes one, and says so when it does not", async () => {
+  for (const [slots, first, says] of [[[{ roles: [{ at: "assets.first_frame" }] }], "p1", /first frame and aspect ratio source/], [[], undefined, /takes no first frame/]]) {
+    const { doc, stop } = stand(slots);
+    drop("a", { id: "p1", kind: "image" });
+    await wait();
+    assert.deepEqual([doc.scenes[0].source_image, doc.scenes[0].first_frame], ["p1", first]);
+    assert.match(document.body.textContent, says);
+    drop(null, { id: "p1", kind: "image" });
+    await wait();
+    assert.deepEqual([doc.scenes[1].source_image, doc.scenes[1].first_frame || undefined], ["p1", first]);
+    stop();
+  }
+});

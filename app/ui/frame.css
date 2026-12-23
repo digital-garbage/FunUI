@@ -1,5 +1,5 @@
 /* The frame's proportions, as v4 had them: fixed side columns and a fixed-height timeline across the bottom. */
-:root { --media-w: clamp(180px, 20vw, 280px); --properties-w: clamp(270px, 28vw, 360px); --timeline-h: clamp(340px, 42vh, 380px); --pad: 10px; --pgap: 10px; --split: 7px; --pane-min-h: 200px; --peek-fallback: 64px; --strip-h: 26px; }
+:root { --media-w: clamp(min(180px, 24vw), 20vw, 280px); --properties-w: clamp(min(270px, 36vw), 28vw, 360px); --timeline-h: clamp(340px, 42vh, 380px); --pad: 10px; --pgap: 10px; --split: 7px; --pane-min-h: 200px; --peek-fallback: 64px; --strip-h: 26px; }
 .fp-main { flex-direction: column; padding: var(--pad); gap: var(--pgap); }
 /* Narrower windows wrap the timeline's header and toolbar onto more rows, so its fixed height gets more room for the lanes. */
 @media (max-width: 1250px) { :root { --timeline-h: clamp(380px, 44vh, 440px); } }
@@ -19,6 +19,7 @@
 [hidden] { display: none !important; }
 /* An empty zone says so in the middle of it, with the controls kept at its foot. */
 .cx-zone .cx-stack-fill > .cx-empty { flex: 1 1 auto; justify-content: center; }
+.fp-row > :nth-child(2) .cx-stack-fill > .cx-empty { flex: 1 1 0; min-block-size: 0; overflow: hidden; }          /* the player's buttons stay in sight in a short window */
 
 /* Splitters: thin hit areas straddling the zone borders. */
 .fp-main, .fp-row { position: relative; }   /* side bars live in the row, so they stop above the timeline */

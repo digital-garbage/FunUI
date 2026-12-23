@@ -29,9 +29,9 @@ export default {
       const selectedAudio = app.timelineSelection.audio;
       const lane = open && selectedAudio?.startsWith("t:") ? (open.audio_tracks || []).find((t) => t.id === selectedAudio.slice(2)) : null;
 
-      put(c.iconButton.toolbar({ icon: "audio", label: "Separate audio into its own track", disabled: separating || !hasEmbeddedAudio(sc, open),
+      put(c.iconButton.toolbar({ icon: "audio", label: "Separate audio into its own track", title: separating ? "Separating…" : !sc ? "Pick a clip on the timeline to separate its sound." : hasEmbeddedAudio(sc, open) ? undefined : "This clip has no sound to separate.", disabled: separating || !hasEmbeddedAudio(sc, open),
           onClick: () => detach(open, sc.id) }).node,
-        c.iconButton.toolbar({ icon: "trash", label: "Remove selected audio", tone: "danger", disabled: !lane,
+        c.iconButton.toolbar({ icon: "trash", label: "Remove selected audio", title: lane ? undefined : "Pick an audio track on the timeline to remove it.", tone: "danger", disabled: !lane,
           onClick: () => { p.edit((pr) => removeTrack(pr, selectedAudio.slice(2))); app.timelineSelection.audio = null; app.say("timeline.audio.select"); } }).node,
         c.chip.neutral({ label: app.timelineSelection.audio ? "Audio selected" : app.timelineSelection.overlay ? "Overlay selected" : sel.ids.length ? `${sel.ids.length} clip${sel.ids.length > 1 ? "s" : ""} selected` : "no clip selected" }).node);
     };

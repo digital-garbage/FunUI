@@ -17,6 +17,19 @@ test("the picker shows previews of the media of the asked kinds and a click pick
   assert.deepEqual(await got, ["v1"]);
 });
 
+test("the picker finds files by name, format and tag, and keeps what was picked before the search", async () => {
+  const tagged = { media: async () => ({ media: [{ id: "a1", name: "fox.png", kind: "image", tags: ["forest"] }, { id: "a2", name: "cat.jpg", kind: "image" }] }) };
+  const got = pick(tagged, { title: "References", kinds: ["image"], multiple: true });
+  await new Promise((r) => setTimeout(r, 20));
+  document.querySelectorAll(".cx-cell")[1].click();
+  const search = document.querySelector('.cx-modal input[type="search"]');
+  search.value = "forest"; search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  assert.equal(document.querySelectorAll(".cx-cell").length, 1);
+  document.querySelector(".cx-cell").click();
+  document.querySelector(".cx-modal button.cx-btn-primary, .cx-modal [class*=primary]").click();
+  assert.deepEqual(await got, ["a2", "a1"]);
+});
+
 test("several: clicks toggle in the order picked, Done confirms, and a sound gets no thumbnail request", async () => {
   const got = pick(api, { title: "References", kinds: ["image", "video", "audio"], multiple: true });
   await new Promise((r) => setTimeout(r, 20));

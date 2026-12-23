@@ -37,11 +37,12 @@ export default {
         } })] });
     }
 
+    const why = (ok, says) => (!p.selected ? "Pick a clip first." : ok ? undefined : says);
     const entry = { order: 20, items: () => [
-      { id: "fx", label: "Effect…", disabled: !p.selected, run: () => ask("effects") }, { id: "tr", label: "Transition…", disabled: !p.selected, run: () => ask("video_transitions") },
-      { id: "fx-off", label: "Remove effects", danger: true, disabled: !p.selected || !Object.keys(p.selected.effects || {}).length,
+      { id: "fx", label: "Effect…", disabled: !p.selected, title: why(true), run: () => ask("effects") }, { id: "tr", label: "Transition…", disabled: !p.selected, title: why(true), run: () => ask("video_transitions") },
+      { id: "fx-off", label: "Remove effects", danger: true, disabled: !p.selected || !Object.keys(p.selected.effects || {}).length, title: why(Object.keys((p.selected || {}).effects || {}).length, "This clip has no effects."),
         run: () => p.edit((pr) => { const s = pr.scenes.find((x) => x.id === p.selectedId); if (!s) return false; applyEffect(s, "reset"); return true; }) },
-      { id: "tr-off", label: "Remove transition", danger: true, disabled: !p.selected || !p.selected.video_transition,
+      { id: "tr-off", label: "Remove transition", danger: true, disabled: !p.selected || !p.selected.video_transition, title: why((p.selected || {}).video_transition, "This clip has no transition."),
         run: () => p.edit((pr) => { const s = pr.scenes.find((x) => x.id === p.selectedId); return s && clearTransition(s); }) }] };
     app.addMenu.push(entry);           // listed under the timeline's "＋ Add"
 

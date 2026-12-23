@@ -55,10 +55,10 @@ export default {
       if (done) told(done.kept);
     });
     function draw() {
-      const off = busy || !p.project || !sel.ids.length, lane = sound();
-      put(c.button.sm({ label: "⤓ Export", tone: "ghost", disabled: off, onClick: exportIt, title: "Join the picked clips and download them (as they are: no effects, transitions or overlays, and a clip whose sound was separated is silent. Render makes the full cut)" }).node,
-        c.iconButton.toolbar({ icon: "archive", label: lane ? "Keep the selected audio in the media bin, under Exports" : "Keep the selected clips in the media bin, under Exports", disabled: lane ? busy || !lane.pinned_bin_ref : off, onClick: toBin }).node,
-        c.iconButton.toolbar({ icon: "camera", label: "Save the current frame to media bin", disabled: !app.monitor?.canSaveFrame?.(), onClick: () => app.monitor?.saveFrame?.() }).node);
+      const off = busy || !p.project || !sel.ids.length, lane = sound(), why = busy ? "Working on the last one…" : !p.project ? "Open a project first." : !sel.ids.length ? "Pick a clip on the timeline first." : undefined;
+      put(c.button.sm({ label: "⤓ Export", tone: "ghost", disabled: off, onClick: exportIt, title: why || "Join the picked clips and download them (as they are: no effects, transitions or overlays, and a clip whose sound was separated is silent. Render makes the full cut)" }).node,
+        c.iconButton.toolbar({ icon: "archive", label: lane ? "Keep the selected audio in the media bin, under Exports" : "Keep the selected clips in the media bin, under Exports", title: lane ? (lane.pinned_bin_ref ? undefined : "This track has no sound file of its own to keep.") : why, disabled: lane ? busy || !lane.pinned_bin_ref : off, onClick: toBin }).node,
+        c.iconButton.toolbar({ icon: "camera", label: "Save the current frame to media bin", title: app.monitor?.canSaveFrame?.() ? undefined : "There is no picture in the preview to save.", disabled: !app.monitor?.canSaveFrame?.(), onClick: () => app.monitor?.saveFrame?.() }).node);
     }
     draw();
     return app.on(draw);

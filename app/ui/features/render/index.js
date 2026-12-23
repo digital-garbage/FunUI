@@ -37,7 +37,7 @@ export default {
         if (state.state !== "done") return tell(state.detail || "The render failed.");
         if (app.say) app.say("media");                   // the bin shows it now
         (state.warnings || []).forEach(tell);
-        c.toast.good({ text: `Rendered: kept in the media bin under Exports as ${state.kept.name}.` });
+        c.toast.good({ text: `Rendered: kept in the media bin under Exports as ${state.kept.name}. To save it to your computer, right-click it there.` });
       } catch (err) { tell(err.message); } finally { busy = false; draw(); }
     }
     /** A render that was running when the page was loaded again goes on in the app: show it and tell when it is done. */

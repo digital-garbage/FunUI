@@ -73,7 +73,7 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
     const parts = [];
     if (clip.head || clip.actions) {
       parts.push(el("div", { cls: "cx-nle-clip-head", children: [
-        ...(clip.head || []).map((t) => el("span", { cls: "cx-nle-clip-tag", text: t })),
+        ...(clip.head || []).map((t) => el("span", { cls: "cx-nle-clip-tag", text: t.text || t, attrs: { title: t.title } })),       // a tag is words, or a sign with a hint: { text, title }
         el("span", { cls: "cx-nle-clip-actions", children: (clip.actions || []).map((a) => el("button", {
           cls: ["cx-nle-clip-action", "cx-focusable"], text: a.label,
           attrs: { type: "button", title: a.title, "data-action": "" },

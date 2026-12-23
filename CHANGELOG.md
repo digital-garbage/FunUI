@@ -24,6 +24,13 @@ What is new in each version, in plain words. Newest first.
 - **Comment button** and **Ask why when I dislike a render** stand in Composer ▸ Enhance ▸ Conversation, under the switch they need.
 - Buttons keep their name and size while they work: Send, Upscale, Interpolate and **Ask helper**, which reads **Interrupt** while the Helper is busy.
 - A step of LoRA training opens at its top.
+- A picture dropped on a scene in the timeline is now its first frame too, where the model takes one. Before, it only set the shape.
+- Video clips from the media bin are named by their file and show a still. Their panel shows the file and its sound, not the settings of generated scenes.
+- Several videos or sounds from the media bin can be added to the timeline at once.
+- The windows that pick a picture or reference can be searched by name, format and tag.
+- In a short or narrow window the preview keeps its place and its play buttons.
+- Greyed buttons above the timeline and in its Add menu say why, and the signs on a clip say what they mean.
+- Length and FPS explain themselves in seconds and frames per second.
 - The Project tab shows a name, prefix, negative prompt or postfix that the Helper or another window changed. A clip that fades and is split fades in on its first half and out on its second, not at the cut. A training preview still running when the page is reloaded no longer lands on a clip.
 - One project open in two windows, also in two browsers or on two machines: a save joins the changes of both instead of putting an older copy back. A project deleted in another window says so, and a project that cannot be written says why.
 - Sound that starts later than its picture stays in its place in renders, prepared reference videos and training, a clip cut past the end of its sound renders silent instead of failing the render, and a render that fails gives ffmpeg's reason.

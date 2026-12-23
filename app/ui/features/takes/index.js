@@ -19,7 +19,7 @@ export default {
       onClick: async () => {
         const sc = p.selected;
         if (!sc || !isGenerative(sc)) return c.toast.warn({ text: "Pick a generated scene first." });
-        const n = await c.modal.choice({ title: "How many takes?", items: COUNTS.map((k) => ({ id: String(k), label: `${k} takes`, hint: k > 4 ? "Takes a while." : "" })) }).result;
+        const n = await c.modal.choice({ title: "How many takes?", subtitle: `Of “${(sc.text || "").trim().split("\n")[0].slice(0, 60) || "the picked scene, which has no prompt yet"}”`, items: COUNTS.map((k) => ({ id: String(k), label: `${k} takes`, hint: k > 4 ? "Takes a while." : "" })) }).result;
         if (n) app.runner.units([genUnitId(sc)], Number(n));
       } });
     host.append(many.node);

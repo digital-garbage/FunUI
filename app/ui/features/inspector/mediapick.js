@@ -2,6 +2,7 @@
 import { composer as c } from "../../composer/composer.js";
 
 import { bin, learn, names } from "../../shell/bin.js";
+import { matchesText } from "../media/find.js";
 
 let asked = false;
 
@@ -23,20 +24,21 @@ export async function pick(api, { title, kinds, multiple, current = [] }) {
   const found = (await look(api)).filter((m) => kinds.includes(m.kind));
   if (!found.length) { c.toast.warn({ text: `Nothing to pick: the media bin has no ${kinds.join(" or ")} yet.` }); return null; }
   const thumb = (m) => (m.kind === "audio" ? undefined : `/fun/api/media/${encodeURIComponent(m.id)}/thumb`);
-  const items = found.map((m) => ({ id: m.id, label: m.name, thumb: thumb(m), badge: m.kind, icon: m.kind === "audio" ? "audio" : undefined }));
+  const tiles = (list) => list.map((m) => ({ id: m.id, label: m.name, thumb: thumb(m), badge: m.kind, icon: m.kind === "audio" ? "audio" : undefined })), items = tiles(found);
   return new Promise((resolve) => {
     let chosen = multiple ? current.filter((id) => names.has(id)) : [];
     let done = false;
     const finish = (value) => { if (!done) { done = true; resolve(value); } };
     let win;
     // Previews, as in the media bin itself: one click picks (single), clicks toggle and Done confirms (several).
-    const gallery = c.gallery.adaptive({ id: "mediapick", items, selection: chosen, cols: 4, empty: "",
+    const gallery = c.gallery.adaptive({ id: "mediapick", items, selection: chosen, cols: 4, empty: "No file has all these words in its name, format or tags.",
       onActivate: (it) => {
         if (!multiple) { chosen = [it.id]; win.close("done"); return; }
         chosen = chosen.includes(it.id) ? chosen.filter((id) => id !== it.id) : [...chosen, it.id];
         gallery.setValue(chosen);
       } });
-    win = c.modal.generic({ title, size: "lg", body: gallery, closeOnOutside: !multiple, onClose: (why) => finish(why === "done" ? chosen : null) });
+    const search = c.search.md({ label: "Search", placeholder: "Search by name, format or tag", onInput: (text) => gallery.setItems(tiles(found.filter((m) => matchesText(m, text)))) });
+    win = c.modal.generic({ title, size: "lg", body: c.region.stack({ gap: "sm", children: [search, gallery] }), closeOnOutside: !multiple, onClose: (why) => finish(why === "done" ? chosen : null) });
     if (multiple) win.setFooter({ actions: [c.button.sm({ label: "Done", tone: "primary", onClick: () => win.close("done") })] });
   });
 }

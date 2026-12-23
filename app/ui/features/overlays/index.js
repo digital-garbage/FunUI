@@ -57,7 +57,7 @@ export default {
       { id: "ov-text", label: "Text overlay…", disabled: !p.project, run: () => open("text") },
       { id: "ov-image", label: "Picture overlay…", disabled: !p.project, run: () => open("image") },
       { id: "ov-lane", label: "New overlay lane on top", disabled: !p.project, run: () => edit((pr) => ov.addLane(pr)) },
-      { id: "ov-unlane", label: "Remove top overlay lane", danger: true, disabled: !p.project || !ov.lanesOf(p.project).length, run: removeTop }] };
+      { id: "ov-unlane", label: "Remove top overlay lane", danger: true, disabled: !p.project || !ov.lanesOf(p.project).length, title: p.project && ov.lanesOf(p.project).length ? undefined : "There is no overlay lane.", run: removeTop }] };
     app.addMenu.push(addEntry);        // listed under the timeline's "＋ Add"
     const offDrop = onMediaDrop("lane:overlay", async (item, lane, e, where) => {       // a picture dropped on an overlay lane becomes an overlay there
       if (item.kind !== "image" || !p.project) return c.toast.warn({ text: "Only a picture can be laid over the cut." });

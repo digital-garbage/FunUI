@@ -95,12 +95,12 @@ for (const size of ["xl", "lg", "md", "sm", "menu"]) define("button", size, (pro
 // Icon-only controls take `label` as their accessible name, not as decoration.
 // Making it required is the cheapest way to stop a toolbar of unlabelled glyphs.
 for (const size of ["md", "sm", "micro", "toolbar"]) {
-  define("iconButton", size, ({ icon, label, onClick, tone = "ghost", disabled, pressed } = {}) => {
+  define("iconButton", size, ({ icon, label, title, onClick, tone = "ghost", disabled, pressed } = {}) => {
     if (!label) throw new TypeError("iconButton needs a label: it is the accessible name and the tooltip.");
     const node = el("button", {
       cls: ["cx-icon-btn", `cx-icon-btn-${size}`, `cx-btn-${tone}`, "cx-focusable"],
       attrs: {
-        type: "button", disabled, title: label, "aria-label": label,
+        type: "button", disabled, title: title || label, "aria-label": label,          // `title`: a longer hint, such as why it is greyed out
         "aria-pressed": pressed === undefined ? undefined : String(Boolean(pressed)),
       },
       children: glyphNode(icon, "cx-btn-icon"),

@@ -76,12 +76,12 @@ export function mediaMenu({ app, items, picked, slotOf, say, warn, redraw, refre
   /** A small window for new tags; the ones other files have are offered while typing. `ids`: every file that gets them. */
   function addTag(ids) {
     const have = ids.map(tagsOf), others = allTags(items()).filter((t) => !have.every((l) => l.includes(t)));
-    const editor = c.tags.editor({ label: "New tags", placeholder: "Type a tag, then Enter", suggestions: others });
+    const editor = c.tags.editor({ label: "New tags", placeholder: "Type a tag", suggestions: others });
     // A tag other files have is written the way they have it: "Dog" and "dog" would never be found together.
     const known = (t) => allTags(items()).find((x) => x.toLowerCase() === t.toLowerCase()) || t;
     const add = () => { const fresh = editor.flush().map(known); win.close("done"); if (fresh.length) save(ids.map((id) => [id, [...tagsOf(id), ...fresh]])); };
     const win = c.modal.generic({ title: ids.length > 1 ? `Add tags to ${ids.length} files` : "Add tag", size: "sm",
-      body: c.region.stack({ gap: "sm", children: [editor, ...(others.length ? [c.label.section({ text: "Used on other files" }), c.tags.cloud({ label: "Used on other files", items: others.map((tag) => ({ tag, count: items().filter((m) => (m.tags || []).includes(tag)).length })), onPick: (tag) => editor.add(tag) })] : [])] }),
+      body: c.region.stack({ gap: "sm", children: [c.field.default({ label: ids.length > 1 ? "Tags to add" : "New tags", hint: "Press Enter after each one.", control: editor }), ...(others.length ? [c.label.section({ text: "Used on other files" }), c.tags.cloud({ label: "Used on other files", items: others.map((tag) => ({ tag, count: items().filter((m) => (m.tags || []).includes(tag)).length })), onPick: (tag) => editor.add(tag) })] : [])] }),
       actions: [c.button.md({ label: "Cancel", tone: "ghost", onClick: () => win.close("cancelled") }), c.button.md({ label: "Add", tone: "primary", onClick: add })] });
     editor.focus();
   }

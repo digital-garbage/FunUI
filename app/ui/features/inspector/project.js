@@ -1,7 +1,7 @@
 // The Project tab: what the whole project makes.
 import { composer as c } from "../../composer/composer.js";
 import { anchorOf, DRIVEN, isVideoClip, segments, snapFrames } from "../../shell/scenes.js";
-import { gridOf, offersLength, sizeOf } from "../../shell/frame_grid.js";
+import { gridOf, modelRate, offersLength, sizeOf } from "../../shell/frame_grid.js";
 import { card, group } from "./scene.js";
 import { projectVideoInput } from "./videoinput.js";
 import { fold } from "./fold.js";
@@ -23,13 +23,15 @@ const pictureFit = (p, slots) => (slots || []).some((s) => (s.roles || []).some(
 
 // What the pipeline lets the project decide (width, length, rate...): one whole-number control per slot input
 // that declares the role. A role that `drives` length or rate edits the number the timeline draws.
+const lengthHint = (open, now, grid) => `How long each scene is, in frames: ${now} frames at ${open.frame_rate || 25} FPS are ${(now / (open.frame_rate || 25)).toFixed(1)} seconds.${grid ? " The model makes only some lengths: the arrows step through them, and a typed number moves to the nearest." : ""}`;
+const fpsHint = (slots) => `Frames per second.${modelRate(slots) ? ` This model is made for ${modelRate(slots)}.` : ""} The same length in frames plays shorter at a higher number.`;
 const videoControls = (p, slots, free) => (slots || []).flatMap((slot) => (slot.roles || []).filter((r) => r.at === "project.video" && r.input).map((role) => {
   const field = DRIVEN[role.drives];
   const now = field ? p.project[field] : p.video[role.input] ?? p.video[role.was] ?? (slot.inputs || {})[role.input];
   if (!Number.isInteger(now)) return null;                  // the project file keeps whole numbers only
   const label = role.label || role.input, grid = role.drives === "frames" ? gridOf(slots) : null, sides = !free && Array.isArray(role.sides) ? role.sides : null;
   // On a model with a frame grid the arrows walk it (H3: 22, 39, 56 …) and a typed number lands on it: what runs is what shows.
-  return { key: field || role.input, label, now, field: c.field.default({ label, hint: grid ? `This model makes ${grid.step}k+${grid.base} frames; other numbers snap to the nearest.` : sides ? `This model takes multiples of ${sides[0]} from ${sides[1]} to ${sides[2]}; other numbers snap to the nearest.` : undefined,
+  return { key: field || role.input, label, now, field: c.field.default({ label, hint: role.drives === "frames" ? lengthHint(p.project, now, grid) : role.drives === "fps" ? fpsHint(slots) : sides ? `This model takes multiples of ${sides[0]} from ${sides[1]} to ${sides[2]}; other numbers snap to the nearest.` : undefined,
     control: c.number.md({ label, min: grid ? grid.step + grid.base : sides ? sides[1] : 1, max: sides ? sides[2] : role.drives === "fps" ? 1000 : 16384, step: grid ? grid.step : sides ? sides[0] : 1, precision: 0, value: now,
       snap: grid ? (v) => snapFrames(v, "round", grid) : sides ? (v) => Math.round(v / sides[0]) * sides[0] : undefined, onChange: (v) => (field ? p.setField(field, v) : p.setVideo(role.input, v)) }) }) };
 }).filter(Boolean)).filter((r, i, all) => all.findIndex((x) => x.key === r.key) === i);
@@ -60,11 +62,11 @@ function sizes(open, slots) {
   return list;
 }
 
-/** Shots set to Custom length ignore the project's Frames: say so, and offer to put them back. */
-function custom(p, open) {
+/** Scenes set to Custom length ignore the project's length: say so, and offer to put them back. */
+function custom(p, open, name) {
   const gen = open.scenes.filter((s) => !isVideoClip(s)), over = gen.filter((s) => s.frames_mode === "custom");
   if (!over.length) return [];
-  return [c.banner.warn({ text: over.length >= gen.length ? `Frames doesn't reach any shot - all ${over.length} are set to Custom.` : `Frames doesn't reach ${over.length} of ${gen.length} shots - they're set to Custom.`,
+  return [c.banner.warn({ text: over.length >= gen.length ? `${name} changes no scene: ${over.length === 1 ? "the only one has" : `all ${over.length} have`} a custom length.` : `${name} does not change ${over.length} of ${gen.length} scenes: they have a custom length.`,
     action: { label: "Use project length everywhere", onClick: () => p.edit((pr) => { let hit = false; for (const s of pr.scenes) if (!isVideoClip(s) && s.frames_mode === "custom") { s.frames_mode = "project"; hit = true; } return hit; }) } })];
 }
 
@@ -133,7 +135,7 @@ export function projectRows(p, slots, api, app = {}) {
       flip(p, size),
       basis(p, slots),
       pictureFit(p, slots),
-      ...custom(p, open)], [size.map((x) => x.now).join(" × "), timed ? `${per.toFixed(1)} s` : ""].filter(Boolean).join(" · "), true),
+      ...custom(p, open, frames.label)], [size.map((x) => x.now).join(" × "), timed ? `${per.toFixed(1)} s` : ""].filter(Boolean).join(" · "), true),
     fold("project-prompt", "Prompt", [c.field.default({ label: "Prefix", hint: "Put in front of every scene's prompt.", control: c.textarea.md({ label: "Prefix", value: p.anchor, rows: 2, onInput: (v) => p.setAnchor(v) }) }),
       negative ? c.field.default({ label: "Negative prompt", hint: "What to steer away from.", control: c.textarea.md({ label: "Negative prompt", value: p.negative, rows: 2, onInput: (v) => p.setNegative(v) }) }) : null,
       c.toggle.default({ label: "Postfix", hint: "Appended to every scene (a style or quality tag, say).", checked: open.postfix_enabled !== false, onChange: (v) => p.setField("postfix_enabled", v) }),

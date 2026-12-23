@@ -210,10 +210,10 @@ test("first and last frame can be cleared independently from Pictures", () => {
     clear("first").click();
     assert.equal(scene.first_frame, null);
     assert.equal(scene.last_frame, "end");
-    assert.equal(clear("first"), null);
+    assert.equal(clear("first").disabled, true);          // it keeps its place, so nothing beside it moves
     clear("last").click();
     assert.equal(scene.last_frame, null);
-    assert.equal(clear("last"), null);
+    assert.equal(clear("last").disabled, true);
   } finally {
     stop();
     host.remove();
@@ -253,6 +253,15 @@ test("a scene with several takes shows them in the panel", async () => {
   off(); host.remove();
 });
 
+test("a video clip shows its file instead of settings that only generated scenes have", () => {
+  const { host, start } = panel({ id: "P", frame_rate: 25, num_frames_per_scene: 49, scenes: [{ id: "v", text: "", source: { type: "video", media_ref: "m9" } }], scene_renders: {} });
+  start();
+  assert.match(host.textContent, /Video clip/);
+  assert.equal(host.querySelector("textarea"), null);
+  assert.equal([...host.querySelectorAll("summary")].some((s) => /Pictures|Length/.test(s.textContent)), false);
+  host.remove();
+});
+
 test("every picture of a scene can be taken off again where it was picked", () => {
   const doc = { id: "P", frame_rate: 25, num_frames_per_scene: 49, scenes: [{ id: "a", text: "x", source_image: "m1", references: ["m1", "m2"] }], scene_renders: {} };
   const { host, start } = panel(doc);
@@ -261,7 +270,7 @@ test("every picture of a scene can be taken off again where it was picked", () =
   press("Clear aspect ratio source");
   press("Clear references");
   assert.deepEqual([doc.scenes[0].source_image, doc.scenes[0].references], [null, []]);
-  assert.equal(host.querySelector('button[aria-label^="Clear"]'), null);
+  assert.equal([...host.querySelectorAll('button[aria-label^="Clear"]')].every((b) => b.disabled), true);
   host.remove();
 });
 

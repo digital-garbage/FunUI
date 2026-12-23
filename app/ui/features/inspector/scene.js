@@ -2,7 +2,7 @@
 import { fold } from "./fold.js";
 import { composer as c } from "../../composer/composer.js";
 import { namesOf, pick } from "./mediapick.js";
-import { effFrames, effFps, genUnitId, isSubclip, ownerOf, seconds, snapFrames } from "../../shell/scenes.js";
+import { effFrames, effFps, genUnitId, isSubclip, isVideoClip, ownerOf, seconds, snapFrames } from "../../shell/scenes.js";
 import { gridOf, modelRate, offersLength } from "../../shell/frame_grid.js";
 import { restoreToPlan } from "../../shell/edits.js";
 
@@ -20,14 +20,14 @@ const mediaField = (app, p, sc, { label, hint, key, multiple, kinds, empty, clea
     items: [shownNames],
     trailing: [
       c.button.sm({ label: "Select", tone: "ghost", onClick: async () => { const got = await pick(app.api, { title: label, kinds, multiple, current: ids }); if (got) set(got); } }),
-      clear && ids.length ? c.iconButton.sm({ icon: "close", label: `Clear ${label.toLowerCase()}`, onClick: () => set([]) }) : null,
+      clear ? c.iconButton.sm({ icon: "close", label: `Clear ${label.toLowerCase()}`, title: ids.length ? undefined : "Nothing is chosen here.", disabled: !ids.length, onClick: () => set([]) }) : null,
     ].filter(Boolean) }) });
 };
 
 /** A number-or-mode pair: "Project default / Custom", and the number only when Custom. "Timeline trim" stands there once an edge was pulled on the timeline. */
-const lengthField = (p, sc, label, modeKey, valueKey, shown, grid) => {
+const lengthField = (p, sc, label, hint, modeKey, valueKey, shown, grid) => {
   const trims = modeKey === "frames_mode", mode = !trims && sc[modeKey] === "timeline" ? "custom" : sc[modeKey] || "project";       // the timeline sets lengths, never a rate
-  return [c.field.default({ label, control: c.select.md({ label, options: MODES.filter((m) => m.value !== "timeline" || mode === "timeline"), value: mode, onChange: (v) => p.setScene(sc.id, modeKey, v) }) }),
+  return [c.field.default({ label, hint, control: c.select.md({ label, options: MODES.filter((m) => m.value !== "timeline" || mode === "timeline"), value: mode, onChange: (v) => p.setScene(sc.id, modeKey, v) }) }),
     mode === "custom" ? c.field.default({ under: true, label: `${label} of this scene`, control: c.number.md({ label: `${label} (custom)`, min: grid ? grid.step + grid.base : 1, max: 16384, step: grid ? grid.step : 1, precision: 0, value: sc[valueKey] ?? shown,
       snap: grid ? (v) => snapFrames(v, "round", grid) : undefined, onChange: (v) => p.setScene(sc.id, valueKey, v) }) }) : null];
 };
@@ -39,6 +39,14 @@ function drift(sc, open, rate) {
   return c.hint.default({ text: Math.abs(shown - plan) > 0.05 ? `Rendered ≈ ${shown.toFixed(2)}s · plan ${plan.toFixed(2)}s - Regenerate to apply` : `Duration ≈ ${plan.toFixed(2)}s · trim on the timeline` });
 }
 
+/** What a video from the bin shows: which file it is. It has no prompt, pictures or length of its own to set. */
+const videoRows = (p, app, sc) => [
+  group("Video clip", c.field.default({ label: "File", hint: "It plays as it is: Generate skips it. Trim it by its edges on the timeline.",
+    control: c.text.sm({ text: sc.source.media_ref ? namesOf([sc.source.media_ref], app.api, () => app.say("bin"))[0] : "(no file)" }) }),
+    c.hint.default({ text: `Plays ${seconds(sc, p.project).toFixed(2)} s` })),
+  group("", c.checkboxRow.default({ label: "Exclude from the render", hint: "Render leaves this clip out.", checked: Boolean(sc.excluded), onChange: (v) => p.setScene(sc.id, "excluded", v) })),
+];
+
 /** A group of fields on one inset card, with its title above when it has one. */
 export const card = (...children) => c.inset.group({ rows: children.flat().filter(Boolean) });
 export const group = (label, ...children) => c.inset.group({ label, rows: children.flat().filter(Boolean) });
@@ -46,6 +54,7 @@ export const group = (label, ...children) => c.inset.group({ label, rows: childr
 export function sceneRows(p, app) {
   const sc = p.selected, open = p.project, own = sc && ownerOf(open, sc), slots = app.pipeline && (app.pipeline.view || app.pipeline.slots)();
   if (!sc) return [c.emptyState.default({ icon: "film", title: "No scene", hint: "Add one on the timeline." })];
+  if (isVideoClip(sc)) return videoRows(p, app, sc);
   const cuts = p.scenes.filter((s) => genUnitId(s) === genUnitId(sc)).length > 1;
   return [
     ...(sc.removed_from_plan ? [c.banner.info({ text: "Removed from plan - its generated clip stays on the timeline.", action: { label: "Restore to plan", onClick: () => p.edit((pr) => restoreToPlan(pr, sc.id)) } })] : []),
@@ -62,8 +71,8 @@ export function sceneRows(p, app) {
       key: "last_frame", multiple: false, kinds: ["image"], empty: "none", clear: true })] : []),
     mediaField(app, p, own, { label: "References", hint: "Pictures, videos and sounds the model takes looks, people or a voice from. In the prompt, <Picture 1> is the first picture, <Picture 2> the second. How many are used depends on the model.", key: "references", multiple: true, kinds: ["image", "video", "audio"], empty: "none", clear: true })],
       [own.source_image, own.first_frame, own.last_frame].filter(Boolean).length + (own.references || []).length ? `${[own.source_image, own.first_frame, own.last_frame].filter(Boolean).length + (own.references || []).length} set` : "none", true),
-    ...(offersLength(slots) ? [fold("scene-length", "Length", [lengthField(p, sc, "Frames", "frames_mode", "frames", effFrames(sc, open), gridOf(slots)),
-      lengthField(p, sc, "FPS", "fps_mode", "fps", effFps(sc, open)),
+    ...(offersLength(slots) ? [fold("scene-length", "Length", [lengthField(p, sc, "Frames", "How long this scene is, in frames. Project default: the length in Project settings. Custom: a length of its own.", "frames_mode", "frames", effFrames(sc, open), gridOf(slots)),
+      lengthField(p, sc, "FPS", "Frames per second of this scene. The same frames at a higher number play shorter.", "fps_mode", "fps", effFps(sc, open)),
       drift(sc, open, modelRate(slots))], `${seconds(sc, open).toFixed(1)} s`)] : []),
     group("", c.checkboxRow.default({ label: "Exclude from full generation", hint: "Generate and Render leave this scene out.", checked: Boolean(sc.excluded), onChange: (v) => p.setScene(sc.id, "excluded", v) })),
   ];
