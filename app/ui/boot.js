@@ -41,8 +41,16 @@ const heard = new Set();
 const say = (what) => heard.forEach((fn) => { try { fn(what); } catch (err) { console.error(err); } });
 const on = (fn) => { heard.add(fn); return () => heard.delete(fn); };
 const windows = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("funui-project");          // the app's other windows in this browser
-const project = createProject({ keepConsistent: syncSeparated, onSaved: (id) => windows && windows.postMessage(id), onChange: () => say("change"), onOpen: () => say("open"), onError: (err) => console.warn(err), beforeSwitch: () => pipeline.settled() });
-if (windows) windows.onmessage = (e) => project.catchUp(e.data).then((moved) => moved && link.adopt()).catch(() => {});          // its pipeline too
+function notSaved(err, first) {
+  console.warn(err);
+  if (err.status === 404) c.toast.warn({ text: "This project was deleted in another window, so it is no longer saved here. Open another one, or make a new one." });
+  else if (first && err.status) c.toast.warn({ text: `The project could not be saved: ${err.message} FunUI keeps trying.` });
+}
+const project = createProject({ keepConsistent: syncSeparated, onSaved: (id) => windows && windows.postMessage(id), onChange: () => say("change"), onOpen: () => say("open"), onJoined: () => link.adopt(), onError: notSaved, beforeSwitch: () => pipeline.settled() });
+const catchUp = (id) => project.catchUp(id).then((moved) => moved && link.adopt()).catch(() => {});          // its pipeline too
+if (windows) windows.onmessage = (e) => catchUp(e.data);
+// A window of another browser or another machine cannot be heard: coming back to this one looks whether the project moved on.
+window.addEventListener("focus", () => { if (project.project) catchUp(project.project.id); });
 const pipeline = createPipelineState(api);
 const generate = createGenerate({ pipeline });
 const link = linkPipeline({ project, pipeline, onOpen: (fn) => on((what) => { if (what === "open") fn(); }), say: (text) => c.toast.warn({ text }) });

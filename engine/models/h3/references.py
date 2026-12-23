@@ -82,7 +82,7 @@ def _ffmpeg() -> str:
 
 def load_audio(path) -> Optional[torch.Tensor]:
     """The file's sound as [1, 2, L] stereo at 32 kHz in -1..1, or None when it has none."""
-    run = subprocess.run([_ffmpeg(), "-loglevel", "error", "-i", str(path), "-vn", "-ac", "2", "-ar", str(AUDIO_RATE), "-f", "f32le", "-"],
+    run = subprocess.run([_ffmpeg(), "-loglevel", "error", "-i", str(path), "-vn", "-af", "aresample=first_pts=0", "-ac", "2", "-ar", str(AUDIO_RATE), "-f", "f32le", "-"],
                          capture_output=True)
     if run.returncode != 0 or not run.stdout:
         return None

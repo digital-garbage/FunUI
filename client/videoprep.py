@@ -90,7 +90,7 @@ def _filters(info: dict, o: dict):
                     "crop": [f"scale={tw}:{th}:force_original_aspect_ratio=increase:flags=lanczos", f"crop={tw}:{th}"],
                     "pad": [f"scale={tw}:{th}:force_original_aspect_ratio=decrease:flags=lanczos", f"pad={tw}:{th}:(ow-iw)/2:(oh-ih)/2"]}[fit]
     picture.append("setsar=1")
-    return ",".join(picture), f"atrim=start={first / rate:.6f}:end={end / rate:.6f},asetpts=PTS-STARTPTS"
+    return ",".join(picture), f"aresample=first_pts=0,atrim=start={first / rate:.6f}:end={end / rate:.6f},asetpts=PTS-STARTPTS"
 
 
 def _folder() -> Path:

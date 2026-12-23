@@ -60,7 +60,9 @@ export default {
     const button = c.button.sm({ icon: "graduation", label: "Training", tone: "neutral", title: "Make a LoRA from your media and rated results", onClick: () => (win ? win.close() : open()) });
     button.node.hidden = true;
     host.append(button.node);
-    api.trainState().then((s) => { button.node.hidden = !(s && s.enabled); }).catch(() => {});
+    const offered = () => api.trainState().then((s) => { if (!removed) button.node.hidden = !(s && s.enabled); }).catch(() => {});
+    offered();
+    const offBackend = app.on((what) => { if (what === "backend" || what === "installs") offered(); });       // the add-on is the backend's: another one may have it, or not
 
     const peek = (item) => {
       const s = item.src;
@@ -166,6 +168,13 @@ export default {
       ui.staleStarted = 0;
       try {
         const last = await api.trainRun(0);
+        if (!resumeId && (last.state === "paused" || last.state === "training")) {      // begun in another window: this one takes it over instead of sending a set that would be refused
+          setRun({ shown: false, active: false, state: "idle", message: "" });
+          await resume();
+          draw();
+          c.toast.warn({ text: last.state === "paused" ? "Another training is paused. Carry it on, or stop it before a new one starts." : "A training is going on already. Wait for it, or stop it first." });
+          return;
+        }
         if (resumeId) ui.staleStarted = last.started || 0;      // a failed or stopped run being restored still shows as the current record until the new one begins
         else before = last.run || "";
       } catch { /* first run */ }
@@ -350,6 +359,6 @@ export default {
     }
     const offOpen = session.on(() => { try { if (session.name) localStorage.setItem("fp.training.set", session.name); } catch { /* private mode */ } });
 
-    return () => { removed = true; ui.run.active = false; clearTimeout(tagPoll); clearTimeout(runPoll); clearTimeout(syncPoll); timers.forEach(clearTimeout); if (offSession) offSession(); offOpen(); if (win) win.close(); };
+    return () => { removed = true; ui.run.active = false; clearTimeout(tagPoll); clearTimeout(runPoll); clearTimeout(syncPoll); timers.forEach(clearTimeout); if (offSession) offSession(); offOpen(); offBackend(); if (win) win.close(); };
   },
 };

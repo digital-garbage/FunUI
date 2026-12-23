@@ -43,7 +43,7 @@ export default {
         if (!(await c.modal.dialogue({ title: "Delete project", message: `Delete "${open.name}" for good?`, tone: "danger", confirmLabel: "Delete" }).result)) return;
         await p.flush();
         const next = (await list()).find((r) => r.id !== open.id);     // asked before deleting, so a failure leaves the project alone
-        await remove(open.id);
+        if (!p.gone) await remove(open.id);
         if (p.project === open) p.dropEdits();
         if (next) await p.open(next.id); else await p.newProject("Untitled");
       },

@@ -6,7 +6,7 @@ import subprocess
 
 import pytest
 
-from modules.output.render.tests.clips import comfy, make_clip, needs_ffmpeg, probe  # noqa: F401
+from modules.output.render.tests.clips import comfy, heard, make_clip, make_sound_window, needs_ffmpeg, probe  # noqa: F401
 from core import projects
 from modules.output.render import files, overlays, stitch
 
@@ -49,7 +49,32 @@ def test_audio_is_resampled_so_clips_of_different_rates_can_be_joined():
 
 def test_reversed_clip_reverses_its_sound_too_and_volume_applies():
     g, _ = stitch.build_filter([clip("a.mp4", fx={"reverse": True}, volume=0.5)])
-    assert "areverse,volume=0.500" in g
+    assert "areverse,asetpts=N/SR/TB,volume=0.500" in g
+
+
+@needs_ffmpeg
+def test_a_sound_that_starts_late_stays_with_its_picture(comfy):
+    make_sound_window(comfy.output / "late.mp4", 1.0, 3.0)
+    make_sound_window(comfy.output / "early.mp4", 0.0, 1.0)
+    out = stitch.render(projects.Project(width=160, height=120),
+                        [clip("late.mp4", dur=3.0), clip("early.mp4", dur=3.0), clip("late.mp4", dur=3.0, fx={"reverse": True}), clip("early.mp4", dur=3.0, fx={"reverse": True})])
+    want = [(1.0, 4.0), (6.0, 8.0), (11.0, 12.0)]
+    got = heard(comfy.temp / out["media"]["filename"])
+    assert len(got) == 3 and all(a == pytest.approx(b, abs=0.12) for x, y in zip(got, want) for a, b in zip(x, y)), got
+
+
+@needs_ffmpeg
+def test_a_window_cut_past_the_end_of_the_sound_renders_silent(comfy):
+    make_sound_window(comfy.output / "early.mp4", 0.0, 1.0)
+    out = stitch.render(projects.Project(width=160, height=120), [clip("early.mp4", **{"in": 1.6}, dur=1.2), clip("early.mp4", dur=2.0)])
+    [(a, b)] = heard(comfy.temp / out["media"]["filename"])
+    assert (a, b) == (pytest.approx(1.2, abs=0.12), pytest.approx(2.2, abs=0.12))
+
+
+def test_what_ffmpeg_says_is_the_reason_and_not_its_statistics(tmp_path):
+    with pytest.raises(files.ClipError) as got:
+        files.run([files.ffmpeg(), "-y", "-i", str(tmp_path / "gone.mp4"), str(tmp_path / "out.mp4")])
+    assert "No such file" in str(got.value) and "configuration:" not in str(got.value)
 
 
 def test_keep_original_off_drops_the_clips_sound_and_extra_tracks_still_mix():

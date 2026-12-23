@@ -24,6 +24,10 @@ What is new in each version, in plain words. Newest first.
 - **Comment button** and **Ask why when I dislike a render** stand in Composer ▸ Enhance ▸ Conversation, under the switch they need.
 - Buttons keep their name and size while they work: Send, Upscale, Interpolate and **Ask helper**, which reads **Interrupt** while the Helper is busy.
 - A step of LoRA training opens at its top.
+- One project open in two windows, also in two browsers or on two machines: a save joins the changes of both instead of putting an older copy back. A project deleted in another window says so, and a project that cannot be written says why.
+- Sound that starts later than its picture stays in its place in renders, prepared reference videos and training, a clip cut past the end of its sound renders silent instead of failing the render, and a render that fails gives ffmpeg's reason.
+- The Training button follows the add-on of the connected backend, also when that is another computer. The first tagger download brings the package that runs it.
+- Update, switch and roll back say when a render, an export or a clip tool is still being made. A video or picture nothing can be read from is said when it is added.
 - What cannot run is said before the run instead of after the wait: Streaming with the Steppe upscaler, SparkStreamer with Few-step, Continue motion with a growing picture, more than 3 reference clips or sounds for MiniMax H3, and a file that is no video decoder in Decode-only VAE.
 - **Blocks kept in system memory** lets a card train a model that does not fit on it whole.
 - A Streaming run with **Cut opening** no longer keeps a stray frame in front, its progress bar counts the steps that really run, and the H3 corrector follows the words of each chunk.

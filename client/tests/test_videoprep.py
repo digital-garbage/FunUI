@@ -113,3 +113,11 @@ def test_only_the_last_used_clips_are_kept(folder, monkeypatch):
     assert videoprep.ready(src, {**BLANK, "skip_first": 1}) == first
     videoprep.ready(src, {**BLANK, "skip_first": 3})
     assert first.is_file() and len(list(first.parent.glob("*"))) == 2
+
+
+@needs_ffmpeg
+def test_a_sound_that_starts_after_the_picture_keeps_its_place(folder):
+    from modules.output.render.tests.clips import heard, make_sound_window
+    src = make_sound_window(folder / "late.mp4", 1.0, 3.0)
+    [(begins, _ends)] = heard(videoprep.ready(src, {**BLANK, "skip_first": 12}))          # 12 of 25 frames a second
+    assert abs(begins - 0.52) < 0.12

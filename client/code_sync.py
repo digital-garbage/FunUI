@@ -186,7 +186,8 @@ def register(table, base: str, backend, runs) -> None:
             return web.json_response({"detail": "An update is already running."}, status=409)
         async with lock:
             live = runs.queue()
-            lost = len(live["running"]) + len(live["pending"])      # an update restarts anyway: these are stopped with it
+            from core import jobs
+            lost = len(live["running"]) + len(live["pending"]) + jobs.busy()      # an update restarts anyway: these are stopped with it
             try:
                 head = await off(u._current_commit)
                 result = await off(u.serialised, action, **kw) or {}

@@ -7,7 +7,7 @@ thin adapters over pure functions in `serve`.
 import asyncio
 import json
 
-from . import (config, graph as graph_mod, log, media,
+from . import (config, graph as graph_mod, jobs, log, media,
                projects,
                prompt_build,
                settings_card,
@@ -142,6 +142,7 @@ def register(routes, prefix=None):
         # nothing to do with either fetch's own branch.
         remote = req.query.get("remote", "1") not in ("0", "false", "no")
         payload = await asyncio.to_thread(update_mod.serialised, update_mod.status, remote=remote)
+        payload["making"] = jobs.busy()                                  # lost with the restart an update ends in
         return web.json_response(payload)
 
 
@@ -184,6 +185,12 @@ def register(routes, prefix=None):
             return None
         return data if isinstance(data, dict) else None
 
+    def _unwritten(exc, name):
+        """The disk refused a project: the reason goes to the page and into the Log."""
+        why = f"{exc.strerror or exc}."
+        log.warning("projects", f"{name} could not be written: {why}")
+        return web.json_response({"problems": [why]}, status=500)
+
     @routes.get(P + "/api/projects")
     async def _projects_list(_req):
         return web.json_response({"projects": projects.listing()})
@@ -191,7 +198,10 @@ def register(routes, prefix=None):
     @routes.post(P + "/api/projects")
     async def _projects_create(req):
         body = await _body(req) or {}
-        return web.json_response(projects.create(body.get("name")).to_dict())
+        try:
+            return web.json_response(projects.create(body.get("name")).to_dict())
+        except OSError as exc:
+            return _unwritten(exc, body.get("name") or "the new project")
 
     @routes.get(P + "/api/projects/{pid}")
     async def _projects_get(req):
@@ -209,9 +219,15 @@ def register(routes, prefix=None):
         before = projects.get(pid)
         if before is None:
             return web.json_response({"problems": ["no such project"]}, status=404)
+        # Another window saved since this page read the project: it gets that newer copy, joins its own changes and saves again.
+        if "updated_at" in body and body["updated_at"] != before.updated_at:
+            return web.json_response({"problems": ["Another window saved this project meanwhile."], "project": before.to_dict()}, status=409)
         # The id comes from the URL, never the body: a PUT that names its own
         # target is a PUT that can write over a different project.
-        saved = projects.save(projects.Project.from_dict({**body, "id": pid}))
+        try:
+            saved = projects.save(projects.Project.from_dict({**body, "id": pid}))
+        except OSError as exc:
+            return _unwritten(exc, body.get("name") or pid)
         if saved.num_frames_per_scene != before.num_frames_per_scene:           # the Log keeps it: a length that changed on its own can be placed beside what else was going on
             log.info("projects", f"{saved.name or pid}: length changed from {before.num_frames_per_scene} to {saved.num_frames_per_scene} frames (saved from the page)")
         return web.json_response(saved.to_dict())
@@ -292,6 +308,8 @@ def register(routes, prefix=None):
             try:
                 # to_thread: writing a big clip must not stall the app server's one event loop
                 saved.append(await asyncio.to_thread(media.save_upload, part.filename, data))
+                if saved[-1]["kind"] in ("image", "video") and not saved[-1]["width"]:
+                    problems.append(f"{part.filename} was added, but no picture could be read from it: it may be cut off, or something else under this name.")
             except ValueError as exc:
                 problems.append(f"{part.filename}: {exc}")
             except OSError as exc:                 # a full or read-only disk

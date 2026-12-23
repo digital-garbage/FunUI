@@ -345,7 +345,7 @@ def extract_audio(source: dict) -> dict | None:
     with tempfile.TemporaryDirectory(prefix="funui-audio-") as temp:
         target = Path(temp) / "audio.m4a"
         result = subprocess.run([video_pipe.ffmpeg(), "-nostdin", "-v", "error", "-i", str(path), "-map", "0:a:0",
-                                 "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", str(target)],
+                                 "-af", "aresample=first_pts=0", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", str(target)],
                                 capture_output=True, timeout=300)
         if result.returncode or not target.is_file():
             raise ValueError("The sound could not be extracted from this video.")

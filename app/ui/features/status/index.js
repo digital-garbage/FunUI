@@ -41,7 +41,7 @@ export default {
         : state.phase === "searching" ? row("Backend", "Finding…")
         : state.phase === "reconnecting" ? row("Backend", "Reconnecting…")
         : row("Backend", "None connected");
-      body.set([c.inset.group({ label: "Status", rows: [row("Project", app.project.unsaved ? "Not saved yet" : "Saved"), backend],
+      body.set([c.inset.group({ label: "Status", rows: [row("Project", app.project.gone ? "Deleted in another window" : app.project.unsaved ? "Not saved yet" : "Saved"), backend],
         footnote: connected || state.phase !== "none" ? undefined : "Projects and media still work; generating waits for a backend (Settings ▸ Backend)." }),
         ...(connected && loadRows(load).length ? [c.inset.group({ label: "Backend load", rows: loadRows(load).map(([k, v]) => row(k, v)) })] : [])]);
     };

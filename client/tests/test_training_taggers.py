@@ -75,3 +75,24 @@ def test_download_goes_through_part_files(monkeypatch):
         time.sleep(0.05)
     assert taggers.ready("wd_vit_v3") and not list(taggers.folder("wd_vit_v3").glob("*.part"))
     assert taggers.remove("wd_vit_v3") and not taggers.ready("wd_vit_v3")
+
+
+def test_the_first_download_brings_the_package_that_runs_taggers(monkeypatch):
+    here, asked, fetched = [], [], []
+    monkeypatch.setattr(taggers, "_runs_here", lambda: bool(here))
+
+    def install(lines):
+        asked.extend(lines)
+        here.append(1)
+        return {"ok": True}
+    monkeypatch.setattr(taggers.update, "install_lines", install)
+
+    def fetch(url, dest, progress):
+        fetched.append(url)
+        dest.write_bytes(b"data")
+    assert taggers.download("wd_vit_v3", fetch=fetch)
+    for _ in range(100):
+        if taggers.ready("wd_vit_v3"):
+            break
+        time.sleep(0.05)
+    assert taggers.ready("wd_vit_v3") and len(asked) == 1 and asked[0].startswith("onnxruntime") and len(fetched) == 2

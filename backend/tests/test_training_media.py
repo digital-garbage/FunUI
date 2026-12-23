@@ -55,3 +55,13 @@ def test_the_sound_is_taken_from_where_the_frames_are(clip):
     assert loud(begins)[:3200].mean() > 0.01, "the frames begin where the sound is on"
     assert loud(0.0)[:3200].mean() < 1e-3
     assert media_io.clip_frames(clip, 39, 24, "start", 64, 32)[1] == 0.0
+
+
+def test_a_sound_that_starts_after_the_picture_keeps_its_place(tmp_path):
+    import subprocess
+    path = tmp_path / "late.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=duration=3:size=64x64:rate=24", "-itsoffset", "1", "-f", "lavfi",
+                    "-i", "sine=frequency=440:duration=2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(path)], check=True)
+    wave, rate = media_io.read_audio(path, 3.0)
+    level = lambda a, b: float(wave[0, 0, int(a * rate):int(b * rate)].abs().max())  # noqa: E731
+    assert level(0, 0.9) < 0.01 < level(1.1, 1.3)

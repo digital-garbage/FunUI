@@ -138,6 +138,11 @@ def enabled(addon_id: str) -> bool:
     return bool(a) and a["offered"]() and addon_id in _wanted(_read()) and _present(a)
 
 
+def packages(addon_id: str) -> tuple:
+    """What pip installs for the add-on."""
+    return _BY_ID[addon_id]["requires"]
+
+
 def listing() -> list[dict]:
     """[{id, title, hint, state, failed}] for every add-on this machine can run."""
     data = _read()

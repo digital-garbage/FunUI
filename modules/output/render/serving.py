@@ -395,13 +395,13 @@ def tail(project, scene_id: str, render: dict | None = None, window: dict | None
         if filters:
             cmd += ["-vf", ",".join(filters)]
         if video_sound and reverse:
-            cmd += ["-af", "areverse"]
+            cmd += ["-af", files.backwards(span)]
         cmd += (["-c:a", "aac", "-b:a", "192k"] if video_sound else ["-an"]) + ["-movflags", "+faststart", dst]
         _carry_file(media, files, cmd, dst, f"tail_{stem}.mp4", out, "video_id")
         out["sound"] = video_sound and files.has_audio(str(media.path_for(out["video_id"])))      # the sound may end before this part starts
     if audio and has_sound:
         dst = files.temp_file(f"funui_tail_{stem}_{int(time.time() * 1000)}.wav")
-        cmd = [files.ffmpeg(), *base, "-vn"] + (["-af", "areverse"] if reverse else []) + ["-c:a", "pcm_s16le", dst]
+        cmd = [files.ffmpeg(), *base, "-vn"] + ["-af", files.backwards(span) if reverse else files.IN_PLACE] + ["-c:a", "pcm_s16le", dst]
         _carry_file(media, files, cmd, dst, f"tail_{stem}.wav", out, "audio_id")
     log_policy.detail(log, "Continuity", f"took the last {count} frame(s) ({span:.2f} s at {fps:g} fps) of scene {stem} from {'the file as generated' if raw else 'the render'}"
              + (", with sound" if out["video_id"] and out["sound"] else "") + (", sound alone" if out["audio_id"] else ""))

@@ -143,7 +143,7 @@ def build_filter(clips: list[dict], tracks: list[dict] | None = None, *, keep_or
     mix = [audio] if audio else []
     for j, t in enumerate(tracks):
         ms = int(max(0.0, _f(t.get("start_sec"))) * 1000)
-        chain = (f"[{base_input + j}:a:0]{STEREO},volume={max(0.0, _f(t.get('volume'), 1.0)):.3f}"
+        chain = (f"[{base_input + j}:a:0]{STEREO},{files.IN_PLACE},volume={max(0.0, _f(t.get('volume'), 1.0)):.3f}"
                  + (f",adelay={ms}|{ms}" if ms > 0 else ""))
         parts.append(f"{chain}[at{j}]")
         mix.append(f"[at{j}]")
@@ -164,15 +164,19 @@ def _clip_audio(i: int, clip: dict, dur: float) -> str:
     if not clip.get("has_audio", True):
         return f"anullsrc=r={RATE}:cl=stereo:d={max(dur, 0.04):.3f},{STEREO}[a{i}]"
     fx = clip.get("fx") or {}
-    af = STEREO
+    after = ""
     if fx.get("reverse"):
-        af += ",areverse"                  # a reversed picture must not play its soundtrack forwards
+        after += f",{files.REVERSED}"      # a reversed picture must not play its soundtrack forwards
     vol = _f(clip.get("volume"), 1.0)
     if abs(vol - 1.0) > 1e-3:
-        af += f",volume={max(0.0, vol):.3f}"
-    if dur > 0:                            # exactly the picture's length: a short sound must not pull later clips early
-        af += f",apad,atrim=0:{dur:.3f},asetpts=PTS-STARTPTS"
-    return f"[{i}:a:0]{af}[a{i}]"
+        after += f",volume={max(0.0, vol):.3f}"
+    own = f"[{i}:a:0]{STEREO},{files.IN_PLACE}"
+    if dur <= 0:
+        return f"{own}{after}[a{i}]"
+    # Exactly the picture's length: a short sound must not pull later clips early. Silence is joined on behind it rather than padded: a window
+    # cut past the end of the sound holds no samples at all, and the filter that pads needs one to begin with.
+    return (f"{own}[ao{i}];anullsrc=r={RATE}:cl=stereo:d={dur:.3f},{STEREO}[as{i}];"
+            f"[ao{i}][as{i}]concat=n=2:v=0:a=1,atrim=0:{dur:.3f},asetpts=PTS-STARTPTS{after}[a{i}]")
 
 
 def _live_tracks(project, clips_by_scene: dict) -> list[dict]:
@@ -292,7 +296,7 @@ def _file_seconds(t: dict):
     """The length of a lane's own file, for a lane whose editor never recorded one."""
     ref = t.get("media_ref")
     found = media.path_for(ref) if isinstance(ref, str) and media.is_id(ref) else None
-    return files.duration(str(found)) if found else None
+    return files.duration(str(found), sound=True) if found else None
 
 
 def _track_end(t: dict, probed=None) -> float:

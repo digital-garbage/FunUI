@@ -37,6 +37,64 @@ test("a second window takes what the first one saved, and its own edits are not 
   } finally { globalThis.fetch = real; }
 });
 
+/** A server that keeps one project and refuses a save made from an older copy, as core/routes.py does. */
+function strict(stored) {
+  const state = { stored, puts: 0 };
+  globalThis.fetch = async (path, init = {}) => {
+    const answer = (status, body) => ({ ok: status < 400, status, json: async () => copy(body) });
+    if (path.endsWith("/projects")) return answer(200, { projects: [{ id: "a" }] });
+    if (!state.stored) return answer(404, { problems: ["no such project"] });
+    if (init.method !== "PUT") return answer(200, state.stored);
+    const body = JSON.parse(init.body);
+    state.puts += 1;
+    if (body.updated_at !== state.stored.updated_at) return answer(409, { problems: ["meanwhile"], project: state.stored });
+    state.stored = { ...body, updated_at: body.updated_at + 1 };
+    return answer(200, state.stored);
+  };
+  return state;
+}
+
+test("a window that heard nothing of the other one joins its edit to the newer project", async () => {
+  const real = globalThis.fetch;
+  const server = strict({ id: "a", name: "A", scenes: [{ id: "s1", text: "" }], editor_settings: {}, updated_at: 1 });
+  try {
+    let joined = 0;
+    const one = createProject({}), old = createProject({ onJoined: () => { joined += 1; } });
+    await one.start(); await old.start();
+    one.setScene("s1", "text", "a lake"); one.addScene();
+    await one.flush();
+    old.setPref("view", "list");
+    await old.flush();
+    assert.deepEqual(server.stored.scenes.map((s) => s.text), ["a lake", ""]);
+    assert.equal(server.stored.editor_settings.view, "list");
+    assert.deepEqual([old.scenes.length, old.unsaved, joined], [2, false, 1]);
+    one.setScene("s1", "text", "a lake at night");           // and the first window finds the other's change the same way
+    await one.flush();
+    assert.deepEqual([server.stored.scenes[0].text, server.stored.editor_settings.view], ["a lake at night", "list"]);
+    one.setScene("s1", "text", "a lake at noon"); await one.flush();
+    const puts = server.puts;
+    one.undo(); await one.flush();                           // a step back is saved like any edit, not taken for an older copy
+    assert.deepEqual([server.puts, server.stored.scenes[0].text], [puts + 1, "a lake at night"]);
+  } finally { globalThis.fetch = real; }
+});
+
+test("a project deleted in another window is said once and lets go of this one", async () => {
+  const real = globalThis.fetch;
+  const server = strict({ id: "a", name: "A", scenes: [{ id: "s1", text: "" }], updated_at: 1 });
+  try {
+    const said = [];
+    const p = createProject({ onError: (err) => said.push(err.status) });
+    await p.start();
+    server.stored = null;
+    p.setScene("s1", "text", "one"); await p.flush();
+    p.setScene("s1", "text", "two"); await p.flush();
+    assert.deepEqual([said, p.gone, p.unsaved], [[404], true, false]);
+    server.stored = { id: "b", name: "B", scenes: [], updated_at: 5 };
+    await p.open("b");
+    assert.deepEqual([p.project.id, p.gone], ["b", false]);
+  } finally { globalThis.fetch = real; }
+});
+
 test("a project of wide letters over the keep-alive limit asks before the page closes", async () => {
   const real = globalThis.fetch;
   globalThis.fetch = async (path) => ({ ok: true, status: 200, json: async () => (path.endsWith("/projects") ? { projects: [{ id: "a" }] } : { id: "a", scenes: [{ id: "s", text: "" }] }) });

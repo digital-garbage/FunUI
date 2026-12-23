@@ -1,17 +1,20 @@
 """Automatic tagging with ONNX taggers (the WD family: a model.onnx and a selected_tags.csv).
 
-Downloaded on request from huggingface.co into the pack's training folder, run with onnxruntime
-(the add-on's package), and never loaded until a set is tagged. A tagger answers with tags only;
+Downloaded on request from huggingface.co into the training folder, and never loaded until a set is tagged.
+They run on this computer with onnxruntime, which comes with the first download when it is not here yet: the
+add-on's install puts it on the backend's computer, which can be another one. A tagger answers with tags only;
 what to do with them (append, replace, fill empty captions) is the editor's choice.
 """
 
 from __future__ import annotations
 
 import csv
+import importlib
+import importlib.util
 import re
 import threading
 
-from core import config, fetch, log
+from core import addons, config, fetch, log, update
 
 SOURCE = "FunUI LoRA training"
 FILES = ("model.onnx", "selected_tags.csv")
@@ -47,7 +50,22 @@ def folder(tagger_id: str):
     return config.TRAINING_DIR / "taggers" / tagger_id.replace("/", "__")
 
 
+def _runs_here() -> bool:
+    return importlib.util.find_spec("onnxruntime") is not None
+
+
+def _install_runtime() -> None:
+    got = update.install_lines(addons.packages("lora_training"))
+    importlib.invalidate_caches()
+    if not _runs_here():
+        raise RuntimeError(f"onnxruntime, which runs the tagger, could not be installed: {got.get('detail') or 'pip gave no reason'}")
+
+
 def ready(tagger_id: str) -> bool:
+    return _runs_here() and _here(tagger_id)
+
+
+def _here(tagger_id: str) -> bool:
     return all((folder(tagger_id) / f).is_file() and (folder(tagger_id) / f).stat().st_size > 0 for f in FILES)
 
 
@@ -78,6 +96,11 @@ def download(tagger_id: str, fetch=None) -> bool:
 
     def work():
         try:
+            if not _runs_here():
+                _install_runtime()
+            if _here(tagger_id):                               # only the package was missing
+                _state[tagger_id] = {"state": "ready", "done": 0, "total": 0, "error": ""}
+                return
             target = folder(tagger_id)
             target.mkdir(parents=True, exist_ok=True)
             base = 0
@@ -125,7 +148,7 @@ def session(tagger_id: str):
     try:
         import onnxruntime as ort
     except ImportError as exc:
-        raise ValueError("onnxruntime is not installed: open the LoRA training add-on in Settings > Models & Pipeline, press Install; FunUI asks before restarting when it is finished") from exc
+        raise ValueError("onnxruntime, which runs the tagger, does not load on this computer. The Log has the reason.") from exc
     wanted = [p for p in ("CUDAExecutionProvider", "CPUExecutionProvider") if p in ort.get_available_providers()]
     sess = ort.InferenceSession(str(folder(tagger_id) / "model.onnx"), providers=wanted)
     shape = sess.get_inputs()[0].shape

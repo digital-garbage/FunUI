@@ -138,7 +138,24 @@ def signature(path: str) -> tuple:
     return (st.st_mtime_ns, st.st_size)
 
 
+# A sound that starts later than the picture keeps its place: silence is put in front of it.
+IN_PLACE = "aresample=first_pts=0"
+
+
+# areverse gives the frames their old times in turn; frames of different lengths would then overlap, so the samples are counted anew.
+REVERSED = "areverse,asetpts=N/SR/TB"
+
+
+def backwards(dur=None) -> str:
+    """The filter that plays a sound backwards with its picture: a sound shorter than the `dur` seconds of picture then starts later."""
+    return f"{IN_PLACE},{f'apad=whole_dur={float(dur):.4f},' if dur else ''}{REVERSED}"
+
+
 def run(cmd: list[str], timeout: float = 3600) -> None:
+    """Runs an ffmpeg command. It reports only errors, so the message holds the reason and not its statistics."""
+    at = next((i for i, part in enumerate(cmd) if part == "-y"), None)
+    if at is not None:
+        cmd = [*cmd[:at + 1], "-v", "error", *cmd[at + 1:]]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -203,7 +220,7 @@ def trim(src: str, out: str, start=None, dur=None, *, fast=False, reverse=False,
         cmd += ["-t", f"{float(dur):.3f}"]
     cmd += ["-i", src]
     even = "crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0"         # yuv420p cannot be encoded at an odd size
-    cmd += ["-vf", f"{even},format=yuv420p,reverse", "-af", "areverse"] if reverse else ["-vf", even]     # after the trim: only the clip is buffered
+    cmd += ["-vf", f"{even},format=yuv420p,reverse", "-af", backwards(dur)] if reverse else ["-vf", even]     # after the trim: only the clip is buffered
     if volume != 1.0 and not reverse:
         cmd += ["-af", f"volume={max(0.0, float(volume)):g}"]
     if fps:
@@ -265,18 +282,21 @@ def has_audio(path: str) -> bool:
     return "Audio:" in (proc.stderr or "")
 
 
-def duration(path: str) -> float | None:
-    """Seconds of picture in `path`, or None when it has none (a window past the end of the source
+def duration(path: str, *, sound: bool = False) -> float | None:
+    """Seconds of picture in `path` (of the whole file with `sound`, which needs no picture), or None when it has none (a window past the end of the source
     trims to a file with no streams at all) or ffprobe is not here to ask."""
     probe = shutil.which("ffprobe")
     if not probe:
         return None
     proc = subprocess.run([probe, "-v", "error", "-select_streams", "v:0", "-show_entries",
-                           "stream=duration:format=duration", "-of", "default=nw=1:nk=1", path],
+                           "stream=index,duration:format=duration", "-of", "default=nw=1", path] if not sound else
+                          [probe, "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1", path],
                           capture_output=True, text=True)
+    if not sound and "index=" not in proc.stdout:                       # no picture, though there may be sound
+        return 0.0 if proc.returncode == 0 else None
     for line in proc.stdout.split():
         try:
-            return float(line)
+            return float(line.removeprefix("duration="))
         except ValueError:
             continue
     return 0.0 if proc.returncode == 0 else None

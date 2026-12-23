@@ -122,8 +122,10 @@ def read_audio(path, seconds: float, start_seconds: float = 0.0):
             return None
         s = box.streams.audio[0]
         rate = int(s.rate or s.codec_context.sample_rate)
-        chunks = []
+        chunks, late = [], 0.0
         for frame in box.decode(s):
+            if not chunks and frame.time:
+                late = max(0.0, frame.time - (box.start_time or 0) / av.time_base)          # the sound starts after the picture does
             arr = frame.to_ndarray()
             arr = arr.astype(np.float32) / (32768.0 if arr.dtype.kind == "i" else 1.0)
             if frame.format.is_planar:
@@ -133,6 +135,8 @@ def read_audio(path, seconds: float, start_seconds: float = 0.0):
     if not chunks:
         return None
     wave = np.concatenate(chunks, axis=1)
+    if late:
+        wave = np.pad(wave, ((0, 0), (round(late * rate), 0)))
     a, b = int(start_seconds * rate), int((start_seconds + seconds) * rate)
     wave = wave[:, a:b]
     if wave.shape[1] < int(seconds * rate):

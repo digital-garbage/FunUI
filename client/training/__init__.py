@@ -72,7 +72,8 @@ def _bad(why, status=400):
     return web.json_response({"why": why}, status=status)
 
 
-def register(table, base: str, result_file=None) -> None:
+def register(table, base: str, result_file=None, on_backend=lambda: None) -> None:
+    """`on_backend()`: whether the connected backend has the add-on; None when that is not known."""
     global _result_file
     if result_file is not None:
         _result_file = result_file
@@ -88,7 +89,8 @@ def register(table, base: str, result_file=None) -> None:
     @table.get(base + "/state")
     async def _state(_req):
         from core import addons
-        return web.json_response({"enabled": addons.enabled("lora_training"), "uses": USES, "algorithms": list(ALGORITHMS),
+        there = await off(on_backend)                          # the training runs there, so that is where the add-on has to be
+        return web.json_response({"enabled": addons.enabled("lora_training") if there is None else there, "uses": USES, "algorithms": list(ALGORITHMS),
                                   "labels": list(store.LABELS), "rated_labels": rated.LABEL_TITLES})
 
     @table.get(base + "/sets")

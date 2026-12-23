@@ -698,7 +698,18 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
     refsheet.register(table, P)
     clip_tools.register(table, P, backend, backend.delivered.add)
     from . import training
-    training.register(table, P, runs.file)
+
+    def trains():
+        session = backend.session
+        if session is None:
+            return None
+        try:
+            found = session.conn._json("GET", "/api/addons", timeout=10).get("addons") or []
+        except Exception:  # noqa: BLE001 -- an older backend, or one that does not answer now
+            return None
+        return any(a.get("id") == "lora_training" and a.get("state") == "installed" for a in found)
+
+    training.register(table, P, runs.file, trains)
     from .training import run as training_run
     training_run.register(table, P, backend, _caps)
     from . import code_sync

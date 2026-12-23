@@ -213,6 +213,28 @@ def test_a_put_cannot_rename_its_own_target(server):
     assert target["name"] == "Overwritten"
 
 
+def test_a_save_from_an_older_copy_gets_the_newer_project_back_instead(server):
+    _, made = _request(server, "POST", "/fun/api/projects", {"name": "Two windows"})
+    url = f"/fun/api/projects/{made['id']}"
+    status, newer = _request(server, "PUT", url, {**made, "name": "Renamed"})
+    assert status == 200
+    status, said = _request(server, "PUT", url, {**made, "negative": "blur"})
+    assert status == 409 and said["project"] == newer
+    assert _request(server, "GET", url)[1] == newer, "nothing was written over it"
+    assert _request(server, "PUT", url, {**said["project"], "negative": "blur"})[1]["name"] == "Renamed"
+
+
+def test_a_full_disk_is_said_in_words(server, monkeypatch):
+    _, made = _request(server, "POST", "/fun/api/projects", {"name": "Full"})
+
+    def full(_project):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(projects, "save", full)
+    for method, path, body in (("PUT", f"/fun/api/projects/{made['id']}", made), ("POST", "/fun/api/projects", {"name": "Another"})):
+        status, said = _request(server, method, path, body)
+        assert (status, said["problems"]) == (500, ["No space left on device."])
+
+
 def test_a_body_that_is_not_an_object_is_refused(server):
     _, made = _request(server, "POST", "/fun/api/projects", {"name": "Shape"})
     for body in ([], "text", 7):
