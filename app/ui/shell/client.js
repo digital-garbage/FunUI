@@ -37,6 +37,23 @@ export function connect(id) {
   return openSocket(`${scheme}//${window.location.host}/fun/api/run/events?clientId=${encodeURIComponent(id)}`);
 }
 
+/** A run entry of the server, in the words the page reattaches with. */
+const found = (item, running) => {
+  const extra = item.extra || {};
+  return { promptId: item.id, running, sceneId: extra.funui_scene_id || null,
+           sceneIds: Array.isArray(extra.funui_scene_ids) ? extra.funui_scene_ids : [],
+           projectId: extra.funui_project_id || null, ...(extra.funui_made ? { made: extra.funui_made } : {}) };
+};
+
+/** A run whose page was closed, going on or finished meanwhile: it is this page's from here on, so its result still reaches its clip. Or null. */
+export async function leftFor(id, { fetch: doFetch = globalThis.fetch, base = "" } = {}) {
+  try {
+    const response = await doFetch(`${base}/fun/api/run/left`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ client: id }) });
+    const item = response.ok ? await response.json() : null;
+    return item && item.id ? found(item, item.state !== "queued") : null;
+  } catch { return null; }
+}
+
 /**
  * What this browser already has in the queue: {promptId, running}, or null.
  *
@@ -60,10 +77,7 @@ export async function queuedFor(id, { fetch: doFetch = globalThis.fetch, base = 
   for (const [half, running] of [[body.running, true], [body.pending, false]]) {
     for (const item of half || []) {
       if (!item || item.client !== id || !item.id) continue;
-      const extra = item.extra || {};
-      return { promptId: item.id, running, sceneId: extra.funui_scene_id || null,
-               sceneIds: Array.isArray(extra.funui_scene_ids) ? extra.funui_scene_ids : [],
-               projectId: extra.funui_project_id || null, ...(extra.funui_made ? { made: extra.funui_made } : {}) };
+      return found(item, running);
     }
   }
   return null;

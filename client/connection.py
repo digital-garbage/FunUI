@@ -149,7 +149,9 @@ class Connection:
         except http.client.HTTPException as exc:          # a connection cut mid-answer is not an OSError
             raise ServerError(0, f"The connection broke during the answer ({type(exc).__name__}).", lost=True) from None
         except urllib.error.URLError as exc:
-            raise ServerError(0, f"The server cannot be reached: {exc.reason}.") from None
+            gone = ServerError(0, f"The server cannot be reached: {exc.reason}.")
+            gone.refused = isinstance(exc.reason, ConnectionRefusedError)          # the machine answers, and nothing listens on that port
+            raise gone from None
         except OSError as exc:                            # a read that timed out or a socket that broke is not a URLError
             raise ServerError(0, f"The server did not answer in time ({type(exc).__name__}).", lost=True) from None
 

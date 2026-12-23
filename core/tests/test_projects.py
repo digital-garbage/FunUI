@@ -830,3 +830,10 @@ def test_every_field_of_a_project_and_a_scene_is_used_by_the_app():
     words = set(re.findall(r"\w+", "\n".join(f.read_text(encoding="utf-8") for f in files)))
     unused = {f.name for kind in (projects.Project, projects.Scene) for f in dataclasses.fields(kind)} - words
     assert unused == KEPT_UNSHOWN
+
+
+def test_what_scenes_had_before_a_picture_for_all_is_kept_through_a_save():
+    before = {"first_frame": {"s1": "m", "s2": None}, "references": {"m": ["s1"]}}
+    p = projects.Project.from_dict({"before_all": {**before, "junk": 3}})
+    assert p.before_all == before and projects.Project.from_dict(p.to_dict()).before_all == before
+    assert projects.Project.from_dict({"before_all": "x"}).before_all == {}

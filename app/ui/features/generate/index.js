@@ -39,7 +39,7 @@ export default {
     let busy = false, checking = false, stopped = false, held = false, lastStop = 0, tools = 0, toolKinds = [];          // tools: Upscale and Interpolate jobs the backend side still runs, also for a page that was reloaded meanwhile
     const blocked = () => (app.backendHold && app.backendHold.text) || "";       // the backend installs an add-on or restarts: nothing new starts
 
-    const record = (pid, unit, image, frames, promptId, text, expandedText, rate, seed) => { app.lastRun.n += 1; return p.editFor(pid, (pr) => {
+    const record = (pid, unit, image, frames, promptId, text, expandedText, rate, seed) => { app.lastRun.n += 1; return p.addMadeTo(pid, (pr, copy) => {
       const of = typeof unit === "function" ? unit(pr) : unit;
       const group = pr.scenes.filter((s) => genUnitId(s) === of);
       if (!group.length) return false;
@@ -52,7 +52,7 @@ export default {
       if (old) Object.assign(old, { rating: head.rating || "", rated: head.rated || {} });
       else if (was && was.media) takes.push({ media: was.media, ...(was.promptId ? { promptId: was.promptId } : {}), ...(Number.isInteger(was.seed) ? { seed: was.seed } : {}), rating: head.rating || "", rated: head.rated || {}, ...(was.durationSec ? { secs: was.durationSec } : {}), ...(was.expandedText !== undefined ? { expandedText: was.expandedText } : {}), ...(was.text !== undefined ? { text: was.text } : {}) });       // a render from before takes is a take too
       const again = takes.find((t) => sameTake(t, { media, promptId }));          // the same request as an earlier take: the backend gave that take's video, so it is not a new one
-      if (again) tell(`Nothing new was made: the seed and all settings are the same as for Take ${takesOf(pr, head).list.indexOf(again) + 1}, so that take is on the clip.`);
+      if (again) { if (!copy) tell(`Nothing new was made: the seed and all settings are the same as for Take ${takesOf(pr, head).list.indexOf(again) + 1}, so that take is on the clip.`); }
       else takes.push({ media, ...(promptId ? { promptId } : {}), ...(Number.isInteger(seed) ? { seed } : {}), rating: "", secs, ...(typeof text === "string" ? { text } : {}), ...(typeof expandedText === "string" ? { expandedText } : {}) });       // the prompt that made it: what a rating of it is about
       while (takes.length > MAX_TAKES) { const at = takes.findIndex((t) => !t.rating); takes.splice(at < 0 || at === takes.length - 1 ? 0 : at, 1); }       // the oldest unrated goes first; a rated take stays as long as anything else can go
       group.forEach((s) => {

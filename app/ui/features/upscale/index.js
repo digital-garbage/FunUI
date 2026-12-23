@@ -57,7 +57,7 @@ export default {
         const out = await upscale(app.api, media, model, undefined, rtxOn() ? rtxOpts() : undefined);
         derived(media, out, "upscale");
         let shown = false;
-        const swapped = await p.editFor(pid, (pr) => { const n = swap(pr, media, out); shown = plays(pr, out); return n > 0; });
+        const swapped = await p.addMadeTo(pid, (pr, copy) => { const n = swap(pr, media, out); if (!copy) shown = plays(pr, out); return n > 0; });
         if (!swapped) c.toast.warn({ text: "Upscaled, but that render was replaced meanwhile, so nothing was swapped." });
         else c.toast.good({ text: shown ? "Upscaled: the render now plays the larger video." : "Upscaled: the larger video is in Takes. The clip plays another take now." });
       } catch (err) {

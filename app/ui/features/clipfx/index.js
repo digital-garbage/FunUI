@@ -1,7 +1,7 @@
 // Clip effects and seam transitions: "＋ Effect" on the timeline toolbar, the tags on a clip saying what is on it, and the
 // original-sound volume under the scene's fields. The render reads scene.effects / video_transition / audio_volume.
 import { composer as c } from "../../composer/composer.js";
-import { applyEffect, applyTransition, clearTransition, tags } from "../../shell/clipfx.js";
+import { applyEffect, applyTransition, clearTransition, hasNext, tags } from "../../shell/clipfx.js";
 
 export default {
   id: "clipfx",
@@ -39,21 +39,22 @@ export default {
 
     const why = (ok, says) => (!p.selected ? "Pick a clip first." : ok ? undefined : says);
     const entry = { order: 20, items: () => [
-      { id: "fx", label: "Effect…", disabled: !p.selected, title: why(true), run: () => ask("effects") }, { id: "tr", label: "Transition…", disabled: !p.selected, title: why(true), run: () => ask("video_transitions") },
+      { id: "fx", label: "Effect…", disabled: !p.selected, title: why(true), run: () => ask("effects") }, { id: "tr", label: "Transition…", disabled: !p.selected || !hasNext(p.project, p.selected), title: why(p.selected && hasNext(p.project, p.selected), "No clip comes after this one to blend into."), run: () => ask("video_transitions") },
       { id: "fx-off", label: "Remove effects", danger: true, disabled: !p.selected || !Object.keys(p.selected.effects || {}).length, title: why(Object.keys((p.selected || {}).effects || {}).length, "This clip has no effects."),
         run: () => p.edit((pr) => { const s = pr.scenes.find((x) => x.id === p.selectedId); if (!s) return false; applyEffect(s, "reset"); return true; }) },
       { id: "tr-off", label: "Remove transition", danger: true, disabled: !p.selected || !p.selected.video_transition, title: why((p.selected || {}).video_transition, "This clip has no transition."),
         run: () => p.edit((pr) => { const s = pr.scenes.find((x) => x.id === p.selectedId); return s && clearTransition(s); }) }] };
     app.addMenu.push(entry);           // listed under the timeline's "＋ Add"
 
-    app.clipTags.push(tags);
+    const tagsOf = (sc) => tags(sc, p.project);
+    app.clipTags.push(tagsOf);
     const section = { key: (sc) => `${sc.audio_volume}|${sc.audio_separated}`, rows: (sc) => [
       c.label.section({ text: "Sound" }),
       c.card.default({ children: [c.field.default({ label: "Original sound volume", hint: sc.audio_separated ? "This clip's sound is on its own audio track: set the volume there." : sc.audio_volume === 0 ? "Silent. Raise it to hear this clip's own sound. Leave it at 0 while that sound is on an audio track, or it plays twice." : "How loud this clip's own sound is in the render.",
         control: c.slider.readout({ label: "Original sound volume", value: sc.audio_volume != null ? sc.audio_volume : 1, min: 0, max: 1, step: 0.05, precision: 2, disabled: Boolean(sc.audio_separated), onCommit: (v) => p.setScene(sc.id, "audio_volume", v) }) })] })] };
     app.sceneSections.push(section);
     return () => {
-      for (const [list, x] of [[app.clipTags, tags], [app.sceneSections, section]]) { const i = list.indexOf(x); if (i >= 0) list.splice(i, 1); }
+      for (const [list, x] of [[app.clipTags, tagsOf], [app.sceneSections, section]]) { const i = list.indexOf(x); if (i >= 0) list.splice(i, 1); }
       const k = app.addMenu.indexOf(entry); if (k >= 0) app.addMenu.splice(k, 1);
     };
   },

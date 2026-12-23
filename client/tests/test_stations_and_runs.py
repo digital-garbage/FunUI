@@ -125,6 +125,28 @@ def test_a_run_is_followed_and_its_result_kept_here(tmp_path, monkeypatch):
     assert r.file("../etc/passwd") is None
 
 
+def test_a_run_whose_page_was_closed_goes_to_the_next_page_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(runs_mod, "POLL", 0.02)
+    session = FakeSession()
+    r = runs_mod.Runs(tmp_path, lambda: session, lambda event: None)
+    try:
+        jid = r.submit({"x": 1}, "closed", {"funui_scene_id": "s", "funui_project_id": "p"})
+        assert r.left("new", {"closed", "new"}) is None, "its own page is open"
+        r.told(jid)                                              # not over yet: this is not its end
+        r.wait(jid, 5)
+        got = r.left("new", {"new"})
+        assert (got["id"], got["client"], got["state"]) == (jid, "new", "done") and got["outputs"]
+        assert r.left("third", set()) is None, "once"
+        for extra, told in (({}, False), ({"funui_project_id": "p"}, True), ({"funui_project_id": "p", "funui_made": {"preview": True}}, False)):
+            jid = r.submit({"x": 1}, "closed", extra)
+            r.wait(jid, 5)
+            if told:
+                r.told(jid)
+            assert r.left("new", set()) is None, extra
+    finally:
+        r.close()
+
+
 def test_a_run_whose_pictures_are_being_sent_counts_as_work(tmp_path, monkeypatch):
     seen = []
     session = FakeSession()

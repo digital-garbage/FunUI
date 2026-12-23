@@ -14,7 +14,7 @@ const rig = (phase, extra = {}, api = {}) => {
     state() { return this.run.state; }, on: (k, fn) => { handlers[k] = fn; }, subscribe: () => () => {}, cancel() {},
     waitForTerminal: () => Object.assign(Promise.resolve("done"), { cancel() {} }), ...extra };
   const project = { project: doc, get scenes() { return doc.scenes; }, selected: null,
-    edit: (fn) => fn(doc), editFor: async (_id, fn) => fn(doc), pref: (k, d) => ((doc.editor_settings || {})[k] ?? d) };
+    edit: (fn) => fn(doc), addMadeTo: async (_id, fn) => fn(doc), pref: (k, d) => ((doc.editor_settings || {})[k] ?? d) };
   const app = { dom: createDom(), project, selection: { ids: [] }, lastRun: { n: 0 }, runner: {}, pipeline: { slots: () => [{ id: "s", roles: [{ at: "generation.seed", input: "seed" }], inputs: {} }] }, generate: g, api: { newTasteGeneration: () => Promise.resolve({}), ...api }, on: () => () => {} };
   const host = document.createElement("div");
   hub.setup({ host, app });
@@ -44,7 +44,7 @@ test("a run from before the reload goes to its own project while another one is 
   const { handlers, app } = rig("running", { subscribe: (fn) => { look = fn; return () => {}; } });
   const other = { id: "Q", frame_rate: 25, scenes: [{ id: "z", text: "y" }] };
   const asked = [];
-  app.project.editFor = async (id, fn) => { asked.push(id); return fn(other); };
+  app.project.addMadeTo = async (id, fn) => { asked.push(id); return fn(other); };
   handlers.adopt({ sceneId: "z", projectId: "Q" });
   assert.deepEqual(asked, []);
   app.generate.run.state.phase = "done";
@@ -232,7 +232,7 @@ test("a refusal said while a shot is being queued names the scene", async () => 
 
 test("a scene removed while it was being made: the result is not dropped in silence, it says where the file is", async () => {
   const { app, doc } = rig("idle", { generate: async () => { doc.scenes.splice(0, 2); return true; } });
-  app.project.editFor = async (_id, fn) => fn(doc);
+  app.project.addMadeTo = async (_id, fn) => fn(doc);
   const before = document.body.textContent;
   await app.runner.units(["a"]);
   assert.match(document.body.textContent.replace(before, ""), /was removed while it was being made.*a\.mp4/);

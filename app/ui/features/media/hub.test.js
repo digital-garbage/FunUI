@@ -268,7 +268,7 @@ for (const [key, label] of [["first_frame", "First frame"], ["last_frame", "Last
     menu();
     assert.equal(useAs(`${label} (all scenes)`).disabled, false, "what is on can be taken off under any model");
     rowOf(`${label} (all scenes)`).click();
-    assert.deepEqual([doc.scenes.map((s) => s[key]), doc[`fixed_${key}`]], [[null, null], null]);
+    assert.deepEqual([doc.scenes.map((s) => s[key]), doc[`fixed_${key}`]], [[null, "m9"], null], "the second scene has its own back");
   });
 }
 

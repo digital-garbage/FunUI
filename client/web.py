@@ -133,7 +133,7 @@ class Backend:
                 lost["why"] = str(exc)
                 break
             except Exception as exc:  # noqa: BLE001 -- whatever went wrong, it is the reason that is shown
-                lost["why"] = str(exc)
+                lost["why"] = _plain_failure(exc)
             else:
                 with self.lock:
                     wanted = self.lost is lost
@@ -447,15 +447,23 @@ def _remote_from(body: dict) -> dict:
     raise ValueError("Pick SSH or a link.")
 
 
+def _is_cut(session, exc: Exception) -> bool:
+    """Whether a check failed because nothing takes the call: a busy backend is slow, but still takes it."""
+    if session.mode != "local":
+        return getattr(exc, "status", None) == 0 and not getattr(exc, "lost", False)
+    child = getattr(session, "child", None)                    # one here is gone when its port is closed; one the app started may be on its way up again
+    return getattr(exc, "refused", False) and (child is None or child.poll() not in (None, launch.RESTART_CODE))
+
+
 def _plain_failure(exc: Exception) -> str:
     """Why a connection did not open, with what to do about it."""
     why = str(exc)
     if "refused" in why.lower():
-        return f"Nothing answers at that address and port. Check that the backend is running there and that the port is right. ({why})"
+        return "Nothing answers at that address and port. Check that the backend is running there and that the port is right."
     if "not known" in why or "getaddrinfo" in why or "No address" in why:
-        return f"No machine is known by that name. Check the address. ({why})"
+        return "No machine is known by that name. Check the address."
     if "timed out" in why.lower():
-        return f"The machine did not answer in time. Check the address, and that its port is open to this computer. ({why})"
+        return "The machine did not answer in time. Check the address, and that its port is open to this computer."
     return why
 
 
@@ -695,7 +703,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
     app = web.Application(client_max_size=1 << 30, middlewares=[who_may(key), answers.middleware(_say_broke)])
     app.on_response_prepare.append(answers.mark_started)
     table = web.RouteTableDef()
-    sockets = set()
+    sockets = {}                                   # each open page's line, with the id the page gave itself
     loop_box = {}
 
     def broadcast(event: dict) -> None:
@@ -704,6 +712,9 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
             return
         import json as _json
         text = _json.dumps(event)
+        data = event.get("data") or {}
+        if event.get("type") == "run" and data.get("client") in sockets.values():
+            runs.told(data.get("id"))
         for ws in list(sockets):
             loop.call_soon_threadsafe(asyncio.ensure_future, ws.send_str(text))
 
@@ -1039,17 +1050,24 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
     async def _run_queue(_req):
         return web.json_response(runs.queue())
 
+    @table.post(P + "/api/run/left")
+    async def _run_left(req):
+        """A page that has just opened asks for a run whose own page was closed: {client: its id} -> the run, or {}."""
+        body = await req.json()
+        client = str(body.get("client") or "") if isinstance(body, dict) else ""
+        return web.json_response((runs.left(client, set(sockets.values()) - {""}) if client else None) or {})
+
     @table.get(P + "/api/run/events")
     async def _run_events(req):
         ws = web.WebSocketResponse(heartbeat=25.0)
         await ws.prepare(req)
         loop_box["loop"] = asyncio.get_running_loop()
-        sockets.add(ws)
+        sockets[ws] = str(req.query.get("clientId") or "")
         try:
             async for _msg in ws:
                 pass
         finally:
-            sockets.discard(ws)
+            sockets.pop(ws, None)
         return ws
 
     @table.get(P + "/api/run/file/{name}")
@@ -1064,6 +1082,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
         got = runs.get(req.match_info["id"])
         if got is None:
             return web.json_response({"error": "No such run."}, status=404)
+        runs.told(got["id"])
         return web.json_response(got)
 
     @table.post(P + "/api/run/{id}/cancel")
@@ -1098,7 +1117,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
             except Exception as exc:  # noqa: BLE001  any failure means the same thing here: it did not answer
                 restarting = session.mode != "local" and find.STARTING in str(exc)          # its control process says it is on its way up: not silent
                 backend.misses += 0 if restarting else 1                      # a busy backend or a slow line misses a check now and then
-                cut = session.mode != "local" and getattr(exc, "status", None) == 0 and not getattr(exc, "lost", False)       # nothing takes the call: a busy backend still does
+                cut = _is_cut(session, exc)
                 if backend.session is session and backend.misses >= (BUSY_MISSES if busy and not cut else MISSES):
                     backend.misses = 0
                     if not await off(backend.lose, session):

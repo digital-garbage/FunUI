@@ -165,3 +165,30 @@ def test_the_page_loses_it_after_three_silent_checks_and_drives_the_rest(setup, 
             assert done["phase"] == "none" and done["lost"] is None
     asyncio.run(go())
     assert setup.looked == []
+
+
+def test_a_backend_here_that_closed_its_port_is_gone_at_once_and_a_restarting_one_is_not(tmp_path):
+    gone = ServerError(0, "The server cannot be reached: refused.")
+    gone.refused = True
+    child = lambda code: types.SimpleNamespace(poll=lambda: code)  # noqa: E731
+    for exc, own, cut in ((gone, None, True), (gone, child(-9), True), (gone, child(None), False), (gone, child(75), False), (GONE, None, False)):
+        session = Session("local")
+        session.child = own
+        assert web._is_cut(session, exc) is cut, (exc, own)
+    assert web._is_cut(Session("ssh"), GONE)
+
+
+def test_a_closed_port_is_told_from_a_slow_answer():
+    import socket
+    from client.connection import Connection
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    with pytest.raises(ServerError) as got:
+        Connection(f"http://127.0.0.1:{port}")._json("GET", "/api/health", timeout=2)
+    assert got.value.refused is True
+
+
+def test_the_reason_of_a_failed_try_is_said_in_plain_words():
+    said = web._plain_failure(RuntimeError("The server cannot be reached: [Errno 111] Connection refused."))
+    assert "Errno" not in said and said.startswith("Nothing answers")

@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { queuedFor, finishedFor } from "../client.js";
+import { queuedFor, finishedFor, leftFor } from "../client.js";
 
 const answering = (body, ok = true) => async () => ({
   ok, status: ok ? 200 : 500, json: async () => body,
@@ -105,4 +105,15 @@ test("a queued run comes back with what it was queued as", async () => {
   const made = { frames: 97, rate: 24, text: "x" };
   const got = await queuedFor("c1", { fetch: answering({ running: [item("p1", "c1", { funui_scene_id: "s1", funui_made: made })] }) });
   assert.deepEqual(got.made, made);
+});
+
+test("a run whose page was closed is taken over with what it belongs to; no answer is no run", async () => {
+  const asked = [];
+  const fetch = async (path, opts) => { asked.push([path, JSON.parse(opts.body)]); return { ok: true, json: async () => ({ ...item("p9", "me", { funui_scene_id: "s", funui_project_id: "pr" }), state: "done" }) }; };
+  const got = await leftFor("me", { fetch });
+  assert.deepEqual([got.promptId, got.running, got.sceneId, got.projectId], ["p9", true, "s", "pr"]);
+  assert.deepEqual(asked, [["/fun/api/run/left", { client: "me" }]]);
+  assert.equal(await leftFor("me", { fetch: answering({}) }), null);
+  assert.equal(await leftFor("me", { fetch: answering({}, false) }), null);
+  assert.equal(await leftFor("me", { fetch: async () => { throw new TypeError("down"); } }), null);
 });

@@ -2,7 +2,7 @@
 // one real queue per run, each taken to a terminal state before the next starts. Nothing here knows what a
 // scene is -- the caller says which scenes a run covers and what inputs it sends.
 import { createRun, viewUrl, DONE, FAILED, CANCELLED } from "./run.js";
-import { clientId, connect, queuedFor, finishedFor } from "./client.js";
+import { clientId, connect, queuedFor, finishedFor, leftFor } from "./client.js";
 import { wire, waitForTerminal } from "./session.js";
 import { check } from "./pipeline.js";
 import { wireReferences } from "./reference_wiring.js";
@@ -28,7 +28,8 @@ export function createGenerate({ pipeline }) {
   let ranFor = null, ranForList = [], ranForProject = null, ranAs = null, pendingInputs = null, pendingSlots = null;
 
   const session = wire({
-    run, page: { transport }, check, id, queuedFor, finishedFor,
+    run, page: { transport }, check, id, finishedFor,
+    queuedFor: async (me) => (await leftFor(me)) || queuedFor(me),
     slots: () => pendingSlots || pipeline.slots(),     // the pipeline as it was at the click, when the caller froze it
     inputs: async () => pendingInputs || {},
     extra: () => (ranForProject && ranFor

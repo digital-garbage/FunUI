@@ -37,10 +37,16 @@ const LABELS = [
   ["fade_in", (v) => (v > 0 ? `fade in ${v}s` : null)], ["fade_out", (v) => (v > 0 ? `fade out ${v}s` : null)],
 ];
 
-/** What is on this clip, as short tags (so a switch can be seen to be on). */
-export function tags(sc) {
+/** Whether the render has a clip after this one, for a transition to blend into. */
+export function hasNext(p, sc) {
+  const at = p.scenes.indexOf(sc);
+  return p.scenes.slice(at + 1).some((s) => !s.excluded || s.removed_from_plan);
+}
+
+/** What is on this clip, as short tags (so a switch can be seen to be on). A transition with no clip after it does nothing, so it is not shown. */
+export function tags(sc, p = null) {
   const fx = sc.effects || {}, out = [];
   for (const [key, fmt] of LABELS) { const raw = fx[key]; if (raw !== undefined && raw !== null && raw !== false && raw !== "") { const t = fmt(raw); if (t) out.push(t); } }
-  if (sc.video_transition) out.push(`→ ${sc.video_transition}`);
+  if (sc.video_transition && (!p || hasNext(p, sc))) out.push(`→ ${sc.video_transition}`);
   return out;
 }

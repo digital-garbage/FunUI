@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyEffect, applyTransition, tags } from "../clipfx.js";
+import { applyEffect, applyTransition, hasNext, tags } from "../clipfx.js";
 
 test("switches toggle, values set, reset clears; unknown ids change nothing", () => {
   const sc = {};
@@ -19,4 +19,10 @@ test("zoom keeps the ramp settings it already has; a transition names the seam a
   assert.deepEqual([sc.effects.zoom, sc.effects.zoom_ratio, sc.effects.zoom_frames], ["in", 0.3, 25]);
   applyTransition(sc, { id: "x", type: "wipeleft", param: { default: 8 } });
   assert.deepEqual([sc.video_transition, sc.transition_frames, tags(sc).pop()], ["wipeleft", 8, "→ wipeleft"]);
+});
+
+test("a transition needs a playing clip after it: on the last one it is not shown", () => {
+  const p = { scenes: [{ id: "a", video_transition: "fade" }, { id: "b", video_transition: "fade" }, { id: "c", excluded: true }] };
+  assert.deepEqual(p.scenes.map((s) => hasNext(p, s)), [true, false, false]);
+  assert.deepEqual([tags(p.scenes[0], p), tags(p.scenes[1], p)], [["→ fade"], []]);
 });

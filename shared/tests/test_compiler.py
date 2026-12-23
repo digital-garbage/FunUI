@@ -342,3 +342,9 @@ def test_saved_values_that_no_longer_fit_never_stop_a_run_and_typed_ones_do():
     assert (clean["kept"], problems, len(notes)) == ("gone.png", [], 1)
     clean, problems, notes = check_values("m", settings, {"amount": 9})
     assert clean["amount"] == 0.5 and len(problems) == 1
+
+
+@pytest.mark.parametrize("role, runs", [("source_image", True), ("last_image", True), ("motion_context", True), ("reference_2", True), ("other", False)])
+def test_a_shot_with_a_picture_needs_no_text(role, runs):
+    plan = compile_plan(project(prompt="", media={role: [{"sha256": "a" * 64, "name": "p.png"}]}), [], MODELS, server())
+    assert ("The prompt is empty." not in plan.refusals) == runs

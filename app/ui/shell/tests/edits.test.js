@@ -139,7 +139,7 @@ test("what is set for all scenes is what a new scene starts with, wherever it is
   const { useForAll, referenceForAll, clearReferences } = await import("../edits.js");
   const { applyStory } = await import("../story.js");
   const p = mk();
-  assert.deepEqual(useForAll(p, "first_frame", "x"), { on: true, n: 2 });
+  assert.deepEqual(useForAll(p, "first_frame", "x"), { on: true, n: 2, back: 0 });
   useForAll(p, "source_image", "y");
   referenceForAll(p, "r", { has: () => false, room: () => true });
   const sc = addScene(p);
@@ -166,4 +166,33 @@ test("a split keeps the length of a clip made before the project's length was ch
     const total = (p.scenes[0].frames + second.frames) / 24;
     assert.ok(Math.abs(total - 121 / 24) < 0.1, `5 s stay 5 s, got ${total}`);
   }
+});
+
+test("a picture taken off all scenes gives each scene back what it had, through a change of picture and a save", async () => {
+  const { useForAll, referenceForAll } = await import("../edits.js");
+  for (const key of ["first_frame", "last_frame", "source_image"]) {
+    let p = { scenes: [{ id: "a", [key]: "own" }, { id: "b" }, { id: "c", [key]: "x" }] };
+    useForAll(p, key, "x");
+    p = JSON.parse(JSON.stringify(p));
+    useForAll(p, key, "y");                                   // another one for all, before the first was taken off
+    p.scenes[1][key] = "late";                                // picked by hand since
+    p.scenes.push({ id: "d", [key]: "y" });                   // added since
+    const r = useForAll(p, key, "y");
+    assert.deepEqual([r.on, r.back, ...p.scenes.map((s) => s[key] || null)], [false, 2, "own", "late", "x", null], key);
+  }
+  const p = { scenes: [{ id: "a", references: ["r", "z"] }, { id: "b" }] };
+  const on = { has: (s) => (s.references || []).includes("r"), room: () => true };
+  referenceForAll(p, "r", on);
+  assert.deepEqual(p.scenes.map((s) => s.references), [["r", "z"], ["r"]]);
+  assert.equal(referenceForAll(p, "r", on).n, 1);
+  assert.deepEqual(p.scenes.map((s) => s.references), [["r", "z"], []], "a scene's own pick stays");
+});
+
+test("a picture that left the media bin is not given back to a scene", async () => {
+  const { useForAll } = await import("../edits.js");
+  const p = { scenes: [{ id: "a", first_frame: "gone" }] };
+  useForAll(p, "first_frame", "x");
+  dropMedia(p, (id) => id === "gone");
+  useForAll(p, "first_frame", "x");
+  assert.equal(p.scenes[0].first_frame, null);
 });

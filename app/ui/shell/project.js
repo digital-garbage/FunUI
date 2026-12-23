@@ -604,8 +604,24 @@ export function createProject({ onChange, onError, onOpen, onSaved, onJoined, ke
       }
     },
 
-    /** `edit(fn)` on a project that may not be the open one: a run finishes for the project it was started in,
-     *  whatever is open by then. The open project takes the normal edit; another is read, changed and saved. */
+    /** What a run or a tool made goes into the open project. It is no step of Undo: every version one can step back or forward to gets it too,
+     *  so taking back an edit never takes a finished video away. `fn(project, copy)`: `copy` is true for those other versions. */
+    addMade(fn) {
+      if (!project || !fn(project, false)) return false;
+      for (const at of [...past, ...future]) fn(at.project, true);
+      typed = { key: "", at: 0 };
+      scheduleSave();
+      changed();
+      return true;
+    },
+
+    /** The same for a project that may not be the open one: a run finishes for the project it was started in, whatever is open by then. */
+    async addMadeTo(projectId, fn) {
+      if (project && project.id === projectId) return this.addMade(fn);
+      return this.editFor(projectId, fn);
+    },
+
+    /** `edit(fn)` on a project that may not be the open one. The open project takes the normal edit; another is read, changed and saved. */
     async editFor(projectId, fn) {
       if (project && project.id === projectId) return this.edit(fn);
       if (!(await elsewhere(projectId, fn))) return false;

@@ -65,7 +65,7 @@ export function mediaMenu({ app, items, picked, slotOf, say, warn, redraw, refre
       let r = null;
       p.edit((pr) => { r = useForAll(pr, key, item.id); return true; });
       if (!r) return;
-      say(r.on ? `${label} of every scene now (${scenes(r.n)} changed). New scenes start with it.` : `Taken off ${scenes(r.n)}. New scenes start without it.`);
+      say(r.on ? `${label} of every scene now (${scenes(r.n)} changed). New scenes start with it.` : `Taken off ${scenes(r.n)}.${r.back ? ` ${r.back} ${r.back === 1 ? "has its" : "have their"} own picture back.` : ""} New scenes start without it.`);
       redraw();
     };
   }

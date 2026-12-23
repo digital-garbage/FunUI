@@ -47,7 +47,7 @@ export default {
         const out = await interpolate(app.api, media, opts());
         derived(media, out, "interpolate");
         let shown = false;
-        const swapped = await p.editFor(pid, (pr) => { const n = swap(pr, media, out); shown = plays(pr, out); return n > 0; });
+        const swapped = await p.addMadeTo(pid, (pr, copy) => { const n = swap(pr, media, out); if (!copy) shown = plays(pr, out); return n > 0; });
         if (!swapped) c.toast.warn({ text: "Interpolated, but that render was replaced meanwhile, so nothing was swapped." });
         else c.toast.good({ text: shown ? `Interpolated: the render now plays at ${opts().multiplier} times the frames.` : `Interpolated: the version with ${opts().multiplier} times the frames is in Takes. The clip plays another take now.` });
       } catch (err) { c.toast[err.stopped ? "info" : "warn"]({ text: err.stopped ? "Interpolate stopped. The render stays as it was." : `Interpolate failed: ${err.message}` }); }

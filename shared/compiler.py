@@ -26,6 +26,8 @@ from .contract import ModelDecl, ModuleDecl
 from .kinds import kind_of
 from .settings import _applies, check_values
 
+#: Media that shows the model something, so a shot with one of them needs no text (references count too).
+SHOWS = ("source_image", "last_image", "motion_context")
 BASELINE_PROVIDERS = {"attention": "sdpa", "engine": "native", "precision": "bf16"}
 
 
@@ -87,7 +89,8 @@ def _floor(project: dict, models: Dict[str, ModelDecl], server: dict, plan: Plan
 
     needs = model.baseline["needs"]
     prompt = project.get("prompt")
-    if "prompt" in needs and (not isinstance(prompt, str) or not prompt.strip()):
+    looks_at = any(items for role, items in (project.get("media") or {}).items() if role in SHOWS or str(role).startswith("reference_"))
+    if "prompt" in needs and (not isinstance(prompt, str) or not prompt.strip()) and not looks_at:       # a picture alone may be the point
         plan.refusals.append("The prompt is empty.")
     size = project.get("size") or {}
     for key in ("width", "height", "length"):

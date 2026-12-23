@@ -533,6 +533,29 @@ test("an edit can be taken back, and put back again", async () => {
   assert.equal(p.selected.text, "a cat");
 });
 
+test("a finished video is no undo step: every version one can go back or forward to has it", async () => {
+  server();
+  const p = createProject({});
+  await p.start();
+  p.addScene();
+  const id = p.selectedId;
+  p.setAnchor("one");
+  p.setStory?.("");
+  p.undo();                                                  // something to redo
+  const copies = [];
+  const put = (pr, copy) => { copies.push(copy); pr.scene_renders = { ...pr.scene_renders, [id]: { media: { filename: "v.mp4" } } }; return true; };
+  assert.equal(await p.addMadeTo(p.project.id, put), true);
+  assert.equal(copies.filter((c) => !c).length, 1, "said once");
+  const has = () => p.project.scene_renders[id].media.filename === "v.mp4";
+  assert.equal(p.redo(), true);
+  assert.deepEqual([p.anchor, has()], ["one", true]);
+  p.undo();
+  assert.deepEqual([p.anchor, has()], ["", true]);
+  p.undo();
+  assert.ok(has() && !p.scenes.some((s) => s.id === id), "the scene's own removal is undone, the video is kept for its return");
+  assert.equal(p.addMade(() => false), false);
+});
+
 test("letters typed without a pause are one undo step, so typing never pushes a removal out of reach", async () => {
   server();
   const p = createProject({});

@@ -13,7 +13,7 @@ test.after(() => teardownDom());
 function rig(model, upscaleJob) {
   const media = { filename: "a.mp4", subfolder: "", type: "output" };
   const doc = { id: "P", scenes: [{ id: "a", text: "x" }], scene_renders: { a: { media } }, editor_settings: { upscaleMode: "button", upscaleModel: model } };
-  const project = { project: doc, get scenes() { return doc.scenes; }, selected: doc.scenes[0], edit: (fn) => fn(doc), editFor: async (_id, fn) => fn(doc),
+  const project = { project: doc, get scenes() { return doc.scenes; }, selected: doc.scenes[0], edit: (fn) => fn(doc), addMadeTo: async (_id, fn) => fn(doc),
     pref: (k, d) => (doc.editor_settings[k] ?? d), setPref() {}, onChange: () => () => {}, subscribe: () => () => {} };
   const has = new Set();
   const app = { dom: createDom(), project, selection: { focus: "a", ids: ["a"] }, has, api: { upscaleModels: async () => ({ models: [model], rtx: null }), upscale: async () => ({ job_id: "j" }), upscaleJob: upscaleJob, stopJob() {} },
@@ -66,7 +66,7 @@ test("the settings page says why RTX cannot run, or that the backend does not an
 /** The hub on "Always", with the files it was asked to upscale. */
 function always(doc) {
   const asked = [], heard = [];
-  const project = { project: doc, get scenes() { return doc.scenes; }, selected: doc.scenes[0], edit: (fn) => fn(doc), editFor: async (_id, fn) => fn(doc), pref: (k, d) => doc.editor_settings[k] ?? d, setPref() {} };
+  const project = { project: doc, get scenes() { return doc.scenes; }, selected: doc.scenes[0], edit: (fn) => fn(doc), addMadeTo: async (_id, fn) => fn(doc), pref: (k, d) => doc.editor_settings[k] ?? d, setPref() {} };
   const app = { dom: createDom(), project, selection: { focus: "a", ids: ["a"] }, has: new Set(), editorSettings: [], openSettings() {}, on: (fn) => { heard.push(fn); return () => {}; },
     api: { upscaleModels: async () => ({ models: ["m"], rtx: null }), upscale: async (media) => { asked.push(media.filename); return { job_id: "j" }; }, upscaleJob: () => new Promise(() => {}), stopJob() {} } };
   hub.setup({ host: document.createElement("div"), app });

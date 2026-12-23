@@ -135,12 +135,6 @@ export async function buildInputs({ project, scene, slots, expand, frames, words
     for (const [id, fields] of Object.entries(out.inputs || {})) raw[id] = { ...raw[id], ...fields };
     notes.push(...(out.notes || []));
   }
-  // Not refused (a picture alone may be the point), but a shot with nothing to go on is said, not silently made.
-  // Judged on what is SENT (a carried frame counts; a picture this pipeline has no input for does not).
-  // An aspect ratio source gives the shape and nothing to look at, so it does not count either.
-  const held = (at) => rolesAt(slots, at).some(({ slot, role }) => (raw[slot.id] || {})[role.input || "media_id"]);
-  const picture = held("assets.first_frame") || held("assets.last_frame") || held("assets.motion_context") || Object.keys(overrides).length;
-  if (prompt && !String((raw[prompt.slot.id] || {})[prompt.role.input] ?? "").trim() && !picture) notes.push("This shot has no text and no first frame, so the model makes whatever it likes.");
   // Streaming's timed prompts are prompts too: each line's words get what the scene's prompt gets (anchor and prefix, shortcuts,
   // $variables, postfix). The "30:" in front of a line stays as it is. The setting lives in the menus' settings tree (or on a card of
   // its own where a pipeline gives the feature one).

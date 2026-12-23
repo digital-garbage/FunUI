@@ -22,17 +22,25 @@ export function startsWith(p) {
   return out;
 }
 
-/** Give every scene, and each one added later, this picture as its `key`; when they have it already, take it off again. -> { on, n } scenes changed. */
+/** Give every scene, and each one added later, this picture as its `key`; when they have it already, take it off again: each scene gets back what
+ *  it had before (kept in `p.before_all`, by scene). -> { on, n, back }: scenes changed, and how many got a picture of their own back. */
 export function useForAll(p, key, id) {
-  const on = p[FOR_ALL[key]] !== id;
-  let n = 0;
+  const shared = p[FOR_ALL[key]], on = shared !== id, before = { ...((p.before_all || {})[key] || {}) }, out = { on, n: 0, back: 0 };
   p[FOR_ALL[key]] = on ? id : null;
   for (const s of p.scenes || []) {
-    if (on ? s[key] === id : s[key] !== id) continue;
-    s[key] = on ? id : key === "source_image" ? "" : null;
-    n += 1;
+    if (on) {
+      if (!(s.id in before) || (shared && s[key] !== shared)) before[s.id] = s[key] && s[key] !== shared ? s[key] : null;       // what every scene had until now is not its own
+      if (s[key] === id) continue;
+      s[key] = id;
+    } else {
+      if (s[key] !== id || before[s.id] === id) continue;          // picked for this scene alone
+      s[key] = before[s.id] || (key === "source_image" ? "" : null);
+      if (before[s.id]) out.back += 1;
+    }
+    out.n += 1;
   }
-  return { on, n };
+  p.before_all = { ...(p.before_all || {}), [key]: on ? before : {} };
+  return out;
 }
 
 /** The same for a reference. `room(scene)` says whether the scene can take one more, `has(scene)` whether it has it already (a pinned one counts).
@@ -40,8 +48,11 @@ export function useForAll(p, key, id) {
 export function referenceForAll(p, id, { has, room }) {
   const every = p.every_references || [], on = !every.includes(id), out = { on, n: 0, have: 0, full: 0 };
   p.every_references = on ? [...every, id] : every.filter((x) => x !== id);
+  const own = { ...((p.before_all || {}).references || {}) }, had = own[id] || [];          // the scenes that had it by themselves keep it
+  if (on) own[id] = (p.scenes || []).filter((s) => (s.references || []).includes(id)).map((s) => s.id); else delete own[id];
+  p.before_all = { ...(p.before_all || {}), references: own };
   for (const s of p.scenes || []) {
-    if (!on) { if ((s.references || []).includes(id)) { s.references = s.references.filter((x) => x !== id); out.n += 1; } continue; }
+    if (!on) { if ((s.references || []).includes(id) && !had.includes(s.id)) { s.references = s.references.filter((x) => x !== id); out.n += 1; } continue; }
     if (has(s)) out.have += 1;
     else if (!room(s)) out.full += 1;
     else { s.references = [...(s.references || []), id]; out.n += 1; }
@@ -66,6 +77,7 @@ export function clearReferences(p) {
   const n = allReferences(p).size;
   for (const s of p.scenes || []) if ((s.references || []).length) s.references = [];
   if ((p.every_references || []).length) p.every_references = [];
+  if (p.before_all) p.before_all = { ...p.before_all, references: {} };
   return n;
 }
 
@@ -73,7 +85,11 @@ export function clearReferences(p) {
 export function dropMedia(p, gone) {
   let hit = false;
   const lost = (id) => Boolean(id) && gone(id);
-  for (const fixed of Object.values(FOR_ALL)) if (lost(p[fixed])) { p[fixed] = null; hit = true; }
+  for (const [key, fixed] of Object.entries(FOR_ALL)) {
+    if (lost(p[fixed])) { p[fixed] = null; hit = true; }
+    const before = (p.before_all || {})[key] || {};
+    for (const id of Object.keys(before)) if (lost(before[id])) { before[id] = null; hit = true; }
+  }
   if ((p.every_references || []).some(lost)) { p.every_references = p.every_references.filter((id) => !lost(id)); hit = true; }
   const fixed = Object.entries(p.fixed_references || {}), kept = fixed.filter(([id]) => !lost(id));
   if (kept.length < fixed.length) { p.fixed_references = Object.fromEntries(kept); hit = true; }

@@ -23,6 +23,13 @@ What is new in each version, in plain words. Newest first.
 - An add-on that could not be installed says why, and installs also work with an older pip.
 - The installer finishes an installation that was cut off, and `FUNUI_DIR` may be a relative path.
 - A backend started with `--always-key` is recognised: the app asks for its link and starts no second one beside it.
+- Undo never takes a finished video off the timeline: it only takes back your own edits.
+- A result that finishes while the page is closed goes on its clip when FunUI is opened again, also in a new tab.
+- Taking a picture off all scenes gives each scene back the one it had before, and a reference a scene had by itself stays.
+- A scene with a first or last frame, a carried motion or a reference can be generated without text.
+- A backend on this computer that closes in the middle of a run is noticed within seconds.
+- **Transition…** is greyed on the last clip, where there is nothing to blend into, and **Restart backend** while no backend is connected.
+- A name or number still being typed is saved when the page is closed.
 - **Video input** in the Project tab works again: a reference video is cropped, resized and cut to the chosen frames on this computer, and the run gets the finished clip. Its settings are greyed out while it is off, and offer the size the project really uses.
 - Changing the model in Settings picks that model's own files instead of keeping the last model's.
 - Streaming in SparkStreamer mode without its adapter file is refused before the run, and no longer runs in Plain mode instead.

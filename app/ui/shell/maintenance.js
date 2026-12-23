@@ -128,12 +128,13 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
   return {
     /** What each action would do right now: {update, branch, rollback, ok} for the cards' hints. */
     async hints() {
-      const [gs, far] = await Promise.all([api.gitFull().catch(() => null), api.gitBackend ? api.gitBackend().catch(() => null) : null]);
-      if (!gs || !gs.ok) return { ok: false, update: "Git unavailable for this install", branch: "Git unavailable for this install", rollback: "Git unavailable for this install" };
+      const [gs, far, h] = await Promise.all([api.gitFull().catch(() => null), api.gitBackend ? api.gitBackend().catch(() => null) : null, api.health().catch(() => null)]);
+      const noBackend = Boolean(h && h.backend === "");
+      if (!gs || !gs.ok) return { ok: false, noBackend, update: "Git unavailable for this install", branch: "Git unavailable for this install", rollback: "Git unavailable for this install" };
       // The backend's own lag counts too: this copy can be up to date while a rented backend still runs older code.
       const here = gs.fetch_ok === false ? "Could not reach origin: update status unknown" : gs.dirty ? "Local changes - commit first" : gs.behind > 0 ? `${gs.behind} commit(s) behind origin/${gs.branch}` : `origin/${gs.branch} up to date`;
       const there = far && far.behind && !gs.dirty ? ` · Update available for the backend: ${far.say}` : "";
-      return { ok: true, backendBehind: Boolean(there), updateAvailable: Boolean(there || (gs.fetch_ok !== false && !gs.dirty && gs.behind > 0)),
+      return { ok: true, noBackend, backendBehind: Boolean(there), updateAvailable: Boolean(there || (gs.fetch_ok !== false && !gs.dirty && gs.behind > 0)),
         update: gs.behind > 0 || !there ? `${here}${there}` : `Update available for the backend: ${far.say} (this app: ${gs.fetch_ok === false ? "origin could not be reached" : `origin/${gs.branch} up to date`})`,
         branch: `On ${gs.branch}${gs.dirty ? " · local changes - commit first" : " · pick another"}`,
         rollbackOk: Boolean(gs.rollback_target),

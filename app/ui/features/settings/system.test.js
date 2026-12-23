@@ -19,3 +19,14 @@ test("Update turns green only when an update is available", async () => {
     page.node.remove();
   }
 });
+
+test("Restart backend is greyed, with the reason, while no backend is connected", async () => {
+  for (const noBackend of [true, false]) {
+    const page = system({ maintenance: { hints: async () => ({ ok: true, noBackend, update: "", branch: "", rollback: "" }) } })();
+    document.body.append(page.node);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const button = [...page.node.querySelectorAll("button")].find((b) => b.textContent.trim() === "Restart");
+    assert.deepEqual([button.disabled, button.title], [noBackend, noBackend ? "No backend connected" : ""]);
+    page.node.remove();
+  }
+});

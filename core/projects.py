@@ -424,6 +424,9 @@ class Project:
     fixed_first_frame: str | None = None
     fixed_last_frame: str | None = None
     every_references: list = field(default_factory=list)
+    #: What the scenes had before a picture was set for all of them, to give it back: {"first_frame": {scene id: media id or null}, ...,
+    #: "references": {media id: [ids of the scenes that had it by themselves]}}.
+    before_all: dict = field(default_factory=dict)
     #: Reference-video preparation for the whole project, and whose wins: "auto" = the project's when it is on,
     #: otherwise the scene's; "project" / "scene" = that one only.
     video_input: dict = field(default_factory=lambda: _clean_video_input(None))
@@ -498,6 +501,7 @@ class Project:
             fixed_references=_pins(d.get("fixed_references")),
             **{key: d.get(key) if media.is_id(d.get(key)) else None for key in ("fixed_source_image", "fixed_first_frame", "fixed_last_frame")},
             every_references=list(dict.fromkeys(r for r in _blob(d.get("every_references"), list) if media.is_id(r)))[:16],
+            before_all={k: v for k, v in _blob(d.get("before_all"), dict).items() if isinstance(v, dict)},
             video_input=_clean_video_input(d.get("video_input")),
             video_input_from=d.get("video_input_from") if d.get("video_input_from") in ("auto", "project", "scene") else "auto",
             scene_renders=_blob(d.get("scene_renders"), dict),

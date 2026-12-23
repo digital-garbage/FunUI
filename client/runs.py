@@ -162,6 +162,35 @@ class Runs:
                 return None
         return self._public(job_id)
 
+    @staticmethod
+    def _over(j: dict) -> bool:
+        """The run has ended and all it brings is here."""
+        return j["seen"].get("state") not in LIVE and not (_brings(j["seen"]) and j["outputs"] is None)
+
+    def told(self, job_id: str) -> None:
+        """Its page has the end of this run, so no other page needs to put the result on its clip."""
+        with self.lock:
+            j = self.jobs.get(job_id)
+            if j is not None and self._over(j):
+                j["told"] = True
+
+    def left(self, client: str, here) -> Optional[dict]:
+        """The oldest run nobody looks after: its page is not among those open now (`here`), and the end of the run was told to no page. It
+        belongs to `client` from here on, which puts the result on its clip. None when there is none."""
+        with self.lock:
+            for jid, j in self.jobs.items():
+                extra, own = j["extra"], j["client"] == client
+                if j.get("told") or j["seen"].get("state") == "cancelled" or not extra.get("funui_project_id"):
+                    continue
+                if not own and (j["client"] in here or (extra.get("funui_made") or {}).get("preview")):       # a training preview goes on no clip
+                    continue
+                j["client"] = client
+                j["told"] = self._over(j)
+                break
+            else:
+                return None
+        return self._public(jid)
+
     def file(self, name: str) -> Optional[Path]:
         if "/" in name or "\\" in name or name.startswith("."):
             return None
