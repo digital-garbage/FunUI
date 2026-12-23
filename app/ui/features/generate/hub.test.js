@@ -478,7 +478,7 @@ test("Generate reports video processing while an Upscale or Interpolate runs, an
   let state = "running";
   const job = waitJob(async () => ({ state, media: { filename: "up.mp4" } }), "job-1", () => new Promise((r) => setTimeout(r, 5)));
   await new Promise((r) => setTimeout(r, 20));
-  assert.match(go().textContent, /Processing video/);
+  assert.match(go().textContent, /Processing…/);
   assert.equal(go().disabled, true);
   state = "done";
   await job;
@@ -492,7 +492,7 @@ test("after a page reload Generate reports the video processing still running", 
   const { host } = rig("idle", {}, { toolJobs: async () => ({ running: ["j1"] }) });
   const go = () => host.querySelector("button");
   await new Promise((r) => setTimeout(r, 20));
-  assert.match(go().textContent, /Processing video/);
+  assert.match(go().textContent, /Processing…/);
   assert.equal(go().disabled, true);
 });
 

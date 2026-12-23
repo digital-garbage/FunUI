@@ -91,6 +91,7 @@ export function enhance(app, own) {
   const PROMPTS = [
     ["instructions", "Rewrite instructions", "What the model does with each prompt. The Style above decides the built-in text.", 6, () => (defaults ? (defaults.styles || {})[styleNow()] || defaults.instructions : "")],
     ["request_prompt", "Which part is the prompt", "Tells the model which part of the request is the prompt to rewrite. Sent when a dictionary, a comment, a rating or an answer stands beside the prompt.", 3],
+    ["marks_prompt", "Markup rule", "Tells the model to keep (word:1.5) and [a|b] in a rewrite. Sent when a prompt holds them.", 3],
     ["fixed_prompt", "Fixed text around it", "Tells the model what the global prefix and postfix say, so it writes for the whole prompt.", 4, null, "own"],
     ["reference_intro", "Reference intro", "Opens the lorebook and shortcut entries sent along with a prompt.", 3, () => (defaults ? defaults.reference_intro : "")],
     ["briefing_prompt", "Briefing question", "How the model decides on the one question it may ask you before a rewrite.", 4, null, "brief"],
@@ -192,12 +193,11 @@ export function enhance(app, own) {
         num("Seed", val("seed", 0), 0, 2 ** 53, 1, "seed", "0 = a fresh rewrite every Generate; any other number repeats the same rewrite. Greedy does not use it.", free(engineSet, !greedy), true),
         ...DIALS.filter(([n]) => /penalty$/.test(n)).map(([n, d, lo, hi, st, hint]) => num(DIAL_LABEL[n], val(n, d), lo, hi, st, n, hint, free(engineSet))),
         c.toggle.default({ label: "Show live writing on this page", hint: "Off: the Enhance page stays still while the model writes, so nothing jumps under your hands. The Chat tab still streams, and Last run fills in when the run ends.", checked: liveOn(), disabled: off(), onChange: (x) => { try { localStorage.setItem("fp.enhance.live", x ? "1" : "0"); } catch { /* private window: lasts until reload */ } liveFlag = x; if (!x) writing = null; draw(); } }),
-        c.toggle.default({ label: "Ask why when I dislike a render", hint: "Right after you rate a render Disliked, a window asks what was wrong. Your answer is a comment on the last rewrite, used by the next Generate. Needs \"Send everything into chat\".", checked: Boolean(app.project && app.project.pref("enhance_ask_dislike", false) === true), disabled: off(chat), onChange: (v) => { if (app.project) app.project.setPref("enhance_ask_dislike", v); } }),
       ]),
       group("think", "Thinking", thinks.length ? thinks.join(", ").replace(/^./, (x) => x.toUpperCase()) : "Off", [
         toggle("Thinking", "Let a thinking model reason first on a plain rewrite, with no comments. Its reasoning eats the token budget.", "thinking", false, off()),
-        toggle("Enable thinking on comments", "A rewrite that has comments to follow reasons first. Off: it answers straight away and saves time.", "thinking_comments", true, off(chat)),
-        toggle("Enable thinking on chat messages", "Messages of the Chat tab are reasoned over first. Off: they answer straight away.", "thinking_chat", true, free(engineSet, chat)),
+        toggle("Enable thinking on comments", "A rewrite that has comments to follow reasons first. Off: it answers straight away and saves time. Needs \"Send everything into chat\" (Conversation).", "thinking_comments", true, off(chat)),
+        toggle("Enable thinking on chat messages", "Messages of the Chat tab are reasoned over first. Off: they answer straight away. Needs \"Send everything into chat\" (Conversation).", "thinking_chat", true, free(engineSet, chat)),
         toggle("Enable thinking in Helper", "The Helper reasons first before it acts. Off: it acts straight away, which is faster.", "thinking_helper", true, free(engineSet)),
         num("Thinking budget", val("thinking_budget", 0), 0, 16384, 64, "thinking_budget", "Most tokens a model may think before the app closes the thought and makes it answer. 0 means no limit; 512 to 1024 is short.", free(engineSet)),
       ]),
@@ -221,10 +221,11 @@ export function enhance(app, own) {
       group("conv", "Conversation", chat ? "On" : "Off", [
         toggle("Send everything into chat", "Keeps one running conversation with the model: each request goes out with its earlier answers, your ratings and comments on them. Your earlier prompts are not sent again. Off: each request goes out alone, with nothing said before it. Reset in the Chat tab starts it over.", "to_chat", false, free()),
         toggle("Pass the rating", "Part of the conversation: adds the rating of this scene, or of the scene just before it, next to the rewrite it is about.", "pass_rating", false, off(chat), true),
+        toggle("Comment button", "Shows a Comment button next to a scene's rating. A comment goes to the model with the next Generate, the same as in the Chat tab.", "comment_button", false, off(chat), true),
+        c.toggle.default({ under: true, label: "Ask why when I dislike a render", hint: "Right after you rate a render Disliked, a window asks what was wrong. Your answer is a comment on the last rewrite, used by the next Generate.", checked: Boolean(app.project && app.project.pref("enhance_ask_dislike", false) === true), disabled: off(chat), onChange: (v) => { if (app.project) app.project.setPref("enhance_ask_dislike", v); } }),
         toggle("Let the model edit its own rules", "The model can read its system prompts and propose changes to them in the Chat tab. Each change is shown before/after and applies only if you allow it. Needs a model with tool calls (Gemma 4, Qwen 3 and most newer chat models).", "self_edit", false, free(chat, engineSet), true),
         toggle("Summarise long conversations", "When a request would nearly fill the model's context window, the conversation so far is summarised and the summary is sent instead of every turn.", "compact", true, free(engineSet)),
         num("Context window (tokens)", val("context_tokens", 0), 0, 1048576, 256, "context_tokens", "Summarising starts at 80% of this. 0 uses 32768, or the model's own size if smaller.", free(engineSet, sum), true),
-        toggle("Comment button", "Shows a Comment button next to a scene's rating. A comment goes to the model with the next Generate, the same as in the Chat tab.", "comment_button", false, off(chat)),
       ]),
       group("help", "Helper", `Temperature ${val("helper_temperature", 0.3)}`, [
         num("Max tokens in Helper", val("helper_max_length", 0), 0, 16384, 8, "helper_max_length", "The most the Helper may write in one answer. 0 means no limit, which is the default; it has its own setting so the rewrite's limit does not cut it short.", free(engineSet)),

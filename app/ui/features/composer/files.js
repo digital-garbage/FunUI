@@ -7,6 +7,8 @@ const size = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1
 
 const KNOWN = {
   "shortcuts.json": { label: "Shortcuts", lost: "Delete the whole shortcut library? Every shortcut is lost, in every project." },
+  "shortcut_categories.json": { label: "Shortcut categories", lost: "Delete the categories of your shortcuts? The shortcuts stay, without their groups." },
+  "shortcut_revolver.json": { label: "Shortcut revolver", lost: "Delete what the shortcut revolver holds? The shortcuts stay." },
   "markers.json": { label: "Cut words", lost: "Delete your cut words? The built-in word is used again." },
 };
 

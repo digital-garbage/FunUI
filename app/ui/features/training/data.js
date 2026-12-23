@@ -46,7 +46,7 @@ export function dataStep({ app, session, go, ui }) {
   const open = !!session.name;
   const counts = session.counts();
   const total = ((session.doc || {}).items || []).length;
-  const status = c.hint.default({ text: open ? (total ? `${total} in "${session.name}": ${countsLine(counts)}.` : `"${session.name}" is empty. Add something below, or go on and add later.`) : "Make a set first. It is only a saved list, nothing is copied or changed." });
+  const status = c.hint.default({ text: open ? (total ? `${total} in "${session.name}": ${countsLine(counts)}.` : `"${session.name}" is empty. Add pictures or clips below to go on.`) : "Make a set first. It is only a saved list, nothing is copied or changed." });
 
   const dropzone = c.dropzone.default({ label: "Drop pictures or clips here", hint: "They are kept in your Bin and added to this set", accept: "image/*,video/*", onFiles: async (files) => {
     if (!open) { c.toast.warn({ text: "Make or pick a set first." }); return; }

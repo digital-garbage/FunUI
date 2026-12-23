@@ -106,6 +106,7 @@ body { -webkit-font-smoothing: antialiased; letter-spacing: -.003em; }
 .cx-fieldcard { background: var(--elev-2); border-radius: var(--r-5); padding: var(--sp-7); gap: var(--sp-6); }
 .cx-fieldcard .cx-input, .cx-fieldcard .cx-textarea, .cx-fieldcard .cx-select { background: var(--elev-3); }
 .cx-fieldcard .cx-segmented { background: var(--elev-3); }
+.cx-stack > .cx-stack:empty { display: none; }              /* a part with nothing to say yet leaves no double gap */
 .cx-panel-body > .cx-eyebrow, .cx-stack > .cx-eyebrow { margin-block-start: var(--sp-4); }
 
 /* list views read as a grouped card, like a settings list */

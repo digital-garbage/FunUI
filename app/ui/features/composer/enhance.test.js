@@ -312,7 +312,7 @@ test("every group says its main choice while it is closed, and stays as the pers
   document.body.append(page.node);
   await new Promise((r) => setTimeout(r, 20));
   const folds = () => [...page.node.querySelectorAll("details.cx-inset-fold")], says = () => Object.fromEntries(folds().map((d) => [d.querySelector(".cx-inset-name").textContent, d.querySelector(".cx-inset-sum").textContent]));
-  assert.deepEqual(says(), { "Engine model": "m · ready", Speed: "fp8", "Main settings": "Only my own text", Thinking: "Chat", Picture: "Every picture of the scene", Reference: "2 shortcuts", "System prompts": "1 of 17 changed",
+  assert.deepEqual(says(), { "Engine model": "m · ready", Speed: "fp8", "Main settings": "Only my own text", Thinking: "Chat", Picture: "Every picture of the scene", Reference: "2 shortcuts", "System prompts": "1 of 18 changed",
     Conversation: "On", Helper: "Temperature 0.3", "Last rewrite": "Nothing yet" });
   const speed = folds().find((d) => d.textContent.startsWith("Speed"));
   speed.open = true; speed.dispatchEvent(new window.Event("toggle"));
@@ -323,3 +323,14 @@ test("every group says its main choice while it is closed, and stays as the pers
 
 // A declined install is not asked again by the status poll: only pressing Load model asks again.
 // (Covered by the askedFor rule in followInstall: Cancel keeps it until install_needed goes away.)
+
+test("every system prompt the model may change has a field, and what needs the chat stands under its switch", async () => {
+  const { RULE_LABELS } = await import("../../shell/editrequest.js");
+  const ps = { slots: () => [{ id: "e", node: "FunUIEnhancePrompt", inputs: { enabled: true } }], ensureLoaded: async () => {}, save: async () => {}, subscribe: () => () => {} };
+  const api = { enhancerEngine: async () => ({ phase: "idle" }), enhancerEncoders: async () => ({ files: [], families: [] }), enhancerDefaults: async () => ({}), enhancerRuns: async () => ({ runs: [] }) };
+  const page = enhance({ dom: createDom(), pipeline: ps, api }, () => {});
+  const fields = [...page.node.querySelectorAll("textarea")].map((t) => t.getAttribute("aria-label"));
+  for (const label of Object.values(RULE_LABELS)) assert.ok(fields.includes(label), label);
+  const text = page.node.textContent, order = ["Pass the rating", "Comment button", "Ask why when I dislike a render", "Summarise long conversations"].map((w) => text.indexOf(w));
+  assert.ok(order.every((at, i) => at >= 0 && (!i || at > order[i - 1])), JSON.stringify(order));
+});

@@ -150,7 +150,8 @@ def save(payload: dict, original_name: str | None = None) -> list[Shortcut]:
     name would move the entry to the end, reordering the picker under the
     user's feet for no reason they asked for. Raises ValueError for a
     shortcut with no triggers: nothing can ever match it, so saving one
-    would be silent data loss dressed up as success."""
+    would be silent data loss dressed up as success. `original_name` "" says the entry is new: a name
+    that is taken is refused. None (an import, the Helper) updates the entry of that name."""
     item = Shortcut.from_dict(payload)
     if not item.triggers:
         raise ValueError("a shortcut needs at least one trigger")
@@ -165,6 +166,8 @@ def save(payload: dict, original_name: str | None = None) -> list[Shortcut]:
             idx = next((i for i, it in enumerate(items) if same(it.name, target)), None)
         clash = next((i for i, it in enumerate(items) if same(it.name, item.name)), None)
         renamed = idx is None or items[idx].name != item.name
+        if original_name == "":
+            idx, renamed = None, True
         if renamed and clash is not None and clash != idx:
             raise ValueError(f"a shortcut named {items[clash].name!r} already exists")
         if idx is None:

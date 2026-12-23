@@ -1,6 +1,6 @@
 // Composer: the floating "prompt craft" window. Opens from the timeline header; its tabs are the ones v4 had.
 import { composer as c } from "../../composer/composer.js";
-import { applyStory, applyUnsplitStory, clash, joinStory, shownStory } from "../../shell/story.js";
+import { applyStory, applyUnsplitStory, clash, clearStory, joinStory, shownStory } from "../../shell/story.js";
 import { shortcuts } from "./shortcuts.js";
 import { cuts } from "./cuts.js";
 import { enhance } from "./enhance.js";
@@ -34,6 +34,14 @@ export const story = (app, own) => {
       return;
     }
     const mine = ++asked, pid = p.project.id;
+    if (!text.trim()) {
+      const seen = [];
+      let n = 0;
+      p.edit((pr) => (n = clearStory(pr, shown, seen)) > 0);
+      if (seen.length) shown = seen;
+      if (n > 1) c.toast.info({ text: `The prompts of ${n} scenes are empty now. The scenes stay on the timeline, and Undo brings the words back.` });
+      return;
+    }
     try {
       const { scenes } = await app.api.storySplit(text);
       if (mine !== asked || !p.project || p.project.id !== pid) return;     // typed more meanwhile, or another project opened: not for this one

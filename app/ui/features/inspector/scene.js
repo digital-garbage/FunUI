@@ -24,10 +24,10 @@ const mediaField = (app, p, sc, { label, hint, key, multiple, kinds, empty, clea
     ].filter(Boolean) }) });
 };
 
-/** A number-or-mode pair: "Project default / Timeline trim / Custom", and the number only when Custom. */
+/** A number-or-mode pair: "Project default / Custom", and the number only when Custom. "Timeline trim" stands there once an edge was pulled on the timeline. */
 const lengthField = (p, sc, label, modeKey, valueKey, shown, grid) => {
-  const mode = sc[modeKey] || "project";
-  return [c.field.default({ label, control: c.select.md({ label, options: MODES, value: mode, onChange: (v) => p.setScene(sc.id, modeKey, v) }) }),
+  const trims = modeKey === "frames_mode", mode = !trims && sc[modeKey] === "timeline" ? "custom" : sc[modeKey] || "project";       // the timeline sets lengths, never a rate
+  return [c.field.default({ label, control: c.select.md({ label, options: MODES.filter((m) => m.value !== "timeline" || mode === "timeline"), value: mode, onChange: (v) => p.setScene(sc.id, modeKey, v) }) }),
     mode === "custom" ? c.field.default({ under: true, label: `${label} of this scene`, control: c.number.md({ label: `${label} (custom)`, min: grid ? grid.step + grid.base : 1, max: 16384, step: grid ? grid.step : 1, precision: 0, value: sc[valueKey] ?? shown,
       snap: grid ? (v) => snapFrames(v, "round", grid) : undefined, onChange: (v) => p.setScene(sc.id, valueKey, v) }) }) : null];
 };

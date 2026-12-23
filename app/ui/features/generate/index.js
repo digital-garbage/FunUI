@@ -268,7 +268,7 @@ export default {
       drawn = key;
       const why = blocked();
       const working = busy || checking || held || jobsRunning() > 0 || tools > 0 || g.state().phase === QUEUED || g.state().phase === RUNNING;     // also a run this page did not start; an Upscale or Interpolate holds the card too, so Generate stays on "Generating…" until it ends or is stopped
-      const activity = checking ? "Checking…" : g.state().phase === QUEUED ? "Queued…" : g.state().phase === RUNNING || busy || held ? "Generating…" : jobsRunning() || tools ? toolKinds.length === 1 && toolKinds[0] === "upscale" ? "Upscaling…" : toolKinds.length === 1 && toolKinds[0] === "interpolate" ? "Interpolating…" : "Processing video…" : "Generate";
+      const activity = checking ? "Checking…" : g.state().phase === QUEUED ? "Queued…" : g.state().phase === RUNNING || busy || held ? "Generating…" : jobsRunning() || tools ? toolKinds.length === 1 && toolKinds[0] === "upscale" ? "Upscaling…" : toolKinds.length === 1 && toolKinds[0] === "interpolate" ? "Interpolating…" : "Processing…" : "Generate";
       const go = c.button.sm({ icon: "play", label: activity, minChars: 16, tone: "primary", busy: working, disabled: working || Boolean(why) || !open, title: why || "Generate every scene on the timeline, except left-out scenes and video clips. An earlier render of a scene stays as a take. Right-click for Generate selected.",
         onClick: () => runUnits(unitsOf(p.scenes)) });
       go.node.id = "funui-generate";

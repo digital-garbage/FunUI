@@ -72,7 +72,7 @@ export default {
       const media = p.pref("upscaleMode", "never") === "button" ? target() : null;
       if (!media) return put();
       const working = busy.has(keyOf(media)) || wentThrough(media, "upscale");
-      put(c.button.sm({ label: busy.has(keyOf(media)) ? "Upscaling…" : wentThrough(media, "upscale") ? "Upscaled" : "Upscale", tone: "ghost", busy: busy.has(keyOf(media)), disabled: working,
+      put(c.button.sm({ label: wentThrough(media, "upscale") ? "Upscaled" : "Upscale", minChars: 10, tone: "ghost", busy: busy.has(keyOf(media)), disabled: working,
         title: "Upscale this video with the engine picked in Settings ▸ Editor. The original stays in the takes.", onClick: () => run(media, true) }).node);
     }
 

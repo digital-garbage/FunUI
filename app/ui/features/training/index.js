@@ -6,6 +6,7 @@ import { applyTagging, tagsStep } from "./tags.js";
 import { footNote, monitor, notice, settingsOf, trainStep } from "./train.js";
 import { resultsStep } from "./results.js";
 import { makeSession, srcKey } from "./state.js";
+import { scrollParent } from "../../shell/chatkit.js";
 
 const VIDEO = /\.(mp4|webm|mov|mkv)$/i;
 
@@ -76,13 +77,14 @@ export default {
       train: () => trainStep({ app, session, go, ui }),
       results: () => resultsStep({ app, ui }),
     };
-    function go(tab) { if (tab !== "data" && tab !== "results" && !((session.doc || {}).items || []).length) tab = "data"; ui.tab = tab; if (tab === "results") loadRuns(); draw(); }
+    function go(tab) { if (tab !== "data" && tab !== "results" && !((session.doc || {}).items || []).length) tab = "data"; const moved = tab !== ui.tab; ui.tab = tab; if (tab === "results") loadRuns(); draw(); if (moved) toTop(); }
+    const toTop = () => { const sc = win && scrollParent(body.node); if (sc) sc.scrollTop = 0; };          // a step begins at its title
     function draw() {
       if (!win) return;
       const note = session.error ? c.inlineError.default({ text: session.error }) : null;
       const info = STEPS[ui.tab], order = TABS.map((t) => t.value), at = order.indexOf(ui.tab);
       const ready = ((session.doc || {}).items || []).length > 0;         // nothing to learn from: no way on to training
-      body.set([c.label.section({ text: `${at + 1} / ${order.length} · ${info.title}` }), c.hint.default({ text: info.sub }), note, steps[ui.tab]()].filter(Boolean));
+      body.set([c.region.stack({ gap: "sm", children: [c.label.section({ text: `${at + 1} / ${order.length} · ${info.title}` }), c.hint.default({ text: info.sub })] }), note, steps[ui.tab]()].filter(Boolean));
       const results = (ui.tab === "data" || ui.tab === "train") ? c.button.sm({ label: "See results", tone: "ghost", title: "Earlier runs, the live graph and downloads", onClick: () => go("results") }) : null;
       const back = ui.tab === "results" ? c.button.sm({ label: "Back to training", tone: "ghost", onClick: () => go("train") })      // a run carries on while another set is made or tags are fixed
         : at ? c.button.sm({ label: "Back", tone: "ghost", onClick: () => go(order[at - 1]) }) : null;

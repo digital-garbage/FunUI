@@ -269,3 +269,20 @@ test("every text box for prompts gets shortcut completion", async () => {
   assert.deepEqual(seen.filter((name) => !BOXES.has(name) && !/variable|note/i.test(name)), []);
   host.remove();
 });
+
+test("the timeline sets a scene's length, never its rate: FPS offers no trim, and Frames only once an edge was pulled", () => {
+  let fire;
+  const scene = { id: "a", text: "x", fps_mode: "timeline", fps: 10 };
+  const doc = { id: "P", frame_rate: 25, num_frames_per_scene: 49, scenes: [scene], scene_renders: {} };
+  const p = { project: doc, video: {}, get scenes() { return doc.scenes; }, get selected() { return scene; }, selectedId: "a", setText: () => {}, setScene: () => {}, setField: () => {}, setVideo: () => {}, edit: (fn) => fn(doc) };
+  const host = document.createElement("div");
+  document.body.append(host);
+  hub.setup({ host, app: { dom: createDom(), project: p, on: (fn) => { fire = fn; return () => {}; }, api: {}, say: () => {} } });
+  const options = (label) => [...host.querySelector(`select[aria-label="${label}"]`).options].map((o) => o.textContent);
+  assert.deepEqual(options("FPS"), ["Project default", "Custom"]);
+  assert.equal(host.querySelector('[aria-label="FPS (custom)"]').value, "10", "a rate kept under that name is shown");
+  assert.deepEqual(options("Frames"), ["Project default", "Custom"]);
+  scene.frames_mode = "timeline"; scene.frames = 30; fire("change");
+  assert.deepEqual(options("Frames"), ["Project default", "Timeline trim", "Custom"]);
+  host.remove();
+});

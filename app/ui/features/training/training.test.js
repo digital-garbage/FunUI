@@ -69,6 +69,17 @@ test("captions: tags are trimmed and unique, counts are per caption, bulk edits 
   assert.equal(addTags("a long prompt,", ["x"]), "a long prompt, x");
 });
 
+test("a step opens at its top, also when the one before was scrolled down", async () => {
+  const f = fake(), { button, off } = await open(f);
+  button.click();
+  await wait(40);
+  const body = document.querySelector(".cx-modal-body");
+  body.style.overflowY = "auto"; body.scrollTop = 300;
+  click("See results").click();
+  assert.equal(body.scrollTop, 0);
+  off();
+});
+
 test("the window is hidden while the add-on is off", async () => {
   const f = fake({ enabled: false });
   const { button, off } = await open(f);

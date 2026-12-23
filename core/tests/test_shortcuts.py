@@ -396,3 +396,13 @@ def test_a_damaged_category_list_is_kept_as_a_copy(tmp_path, monkeypatch):
     path.write_text('[{"name": "Light"')
     assert shortcuts._saved_categories() == []
     assert (tmp_path / "shortcut_categories.json.bad").read_text() == '[{"name": "Light"'
+
+
+def test_a_new_shortcut_does_not_replace_one_of_the_same_name(store):
+    shortcuts.save({"name": "Keep", "triggers": ["keep"], "replacements": ["a"]})
+    with pytest.raises(ValueError, match="already exists"):
+        shortcuts.save({"name": "keep", "triggers": ["other"], "replacements": ["b"]}, "")
+    assert [s.triggers for s in shortcuts.listing()] == [["keep"]]
+    shortcuts.save({"name": "Fresh", "triggers": ["f"], "replacements": ["b"]}, "")
+    shortcuts.save({"name": "keep", "triggers": ["k2"], "replacements": ["a"]})           # an import or the Helper: updated
+    assert [s.triggers for s in shortcuts.listing()] == [["k2"], ["f"]]

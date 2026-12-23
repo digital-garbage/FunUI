@@ -64,12 +64,21 @@ export const clash = (p, words) => {
   return storyRoots(p).find((s) => re.test(s.text || "")) || null;
 };
 
+/** The box was emptied: every prompt it showed is empty now. The scenes stay, with their clips and takes. `seen` as in applyStory. -> how many prompts were emptied. */
+export function clearStory(p, shown = null, seen = []) {
+  const base = shown && shown.length ? shown : shownStory(p), roots = storyRoots(p).filter((r) => base.some((b) => b.id === r.id));
+  const said = roots.filter((r) => (r.text || "").trim());
+  said.forEach((r) => p.scenes.forEach((s) => { if (genUnitId(s) === genUnitId(r) && !isSubclip(s)) s.text = ""; }));
+  seen.push(...roots.map((r) => ({ id: r.id, text: "" })));
+  return said.length;
+}
+
 /** Make the plan say `parts` (the story split at its markers). Roots that no part owns are removed WITH their cuts
  *  and clips, as Remove does (Undo brings them back); parts nothing owns become new scenes. Plan order only moves when the parts were reordered.
  *  `shown` may be older than the plan (another window changed it): a scene it does not know is left alone, and a part that still says what
  *  was shown does not write over a newer text. `seen` is filled with what the box shows from now on. -> true when anything changed. */
 export function applyStory(p, parts, shown = null, seen = []) {
-  if (!parts.some((t) => String(t).trim())) return false;        // an emptied box is not an instruction to delete everything
+  if (!parts.some((t) => String(t).trim())) return false;        // an emptied box is not an instruction to delete everything (clearStory)
   const before = JSON.stringify(p);
   const roots = storyRoots(p);
   // Parts are matched against what the box showed (its ids), then each hit is turned back into the scene with that id.

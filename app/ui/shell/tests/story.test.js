@@ -155,3 +155,13 @@ test("an older box leaves alone what another window wrote, now and at its next k
   applyStory(p, ["fox"], shown);                    // a scene the box did show is still removed by its person
   assert.deepEqual(said().map(([id]) => id), ["A", "C"]);
 });
+
+test("an emptied box empties the prompts it showed and keeps every scene", async () => {
+  const { clearStory } = await import("../story.js");
+  const p = proj(), shown = shownStory(p), seen = [];
+  p.scenes.push({ id: "n", text: "added in another window" });
+  assert.equal(clearStory(p, shown, seen), 3);
+  assert.deepEqual(texts(p), ["a:", "b:", "v:", "c:", "n:added in another window"]);
+  assert.deepEqual(seen, [{ id: "a", text: "" }, { id: "b", text: "" }, { id: "c", text: "" }]);
+  assert.equal(clearStory(p, seen, []), 0);
+});

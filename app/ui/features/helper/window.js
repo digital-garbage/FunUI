@@ -7,10 +7,11 @@ import { addScene, split } from "../../shell/edits.js";
 import { applyStory, applyUnsplitStory, shownStory, storyRoots } from "../../shell/story.js";
 import { MAX_REFERENCES, sceneReferences } from "../../shell/reference_wiring.js";
 import { dropEnd, engineOf, rulesOf, scrollParent } from "../../shell/chatkit.js";
-import { askEdit } from "../../shell/editrequest.js";
+import { askEdit, RULE_LABELS } from "../../shell/editrequest.js";
 import { watched } from "./revert.js";
 
 const NODE = "FunUIEnhancePrompt";
+const ruleName = (field) => RULE_LABELS[field] || field;
 const PHRASES = ["Pondering", "Mulling it over", "Reading the project", "Weighing the options", "Working it out", "Sketching a plan", "Thinking it through", "Checking the scenes"];
 const DOING = { read_prompt: "Reading prompts", edit_prompt: "Editing prompts", find_shortcuts: "Finding shortcuts", save_shortcut: "Editing shortcuts", edit_shortcuts: "Editing shortcuts", remove_shortcut: "Editing shortcuts",
   find_settings: "Finding a setting", change_many: "Changing several things", set_setting: "Changing a setting", find_node_inputs: "Finding a pipeline input", set_node_inputs: "Changing the pipeline",
@@ -324,7 +325,7 @@ export function openHelper(app, origin) {
   const slot = () => ((app.pipeline && app.pipeline.slots()) || []).find((x) => x.node === NODE), inputs = () => (slot() || {}).inputs || {};
   const history = c.region.stack({ gap: "sm" });
   const box = c.textarea.md({ label: "Helper", rows: 3, value: draft, placeholder: "e.g. make scene 2 longer, or add a scene where the dog runs away", onInput: (v) => { draft = v; } });
-  const send = c.button.md({ label: "Ask helper", tone: "primary", onClick: () => ask() });
+  const send = c.button.md({ label: "Ask helper", minChars: 14, tone: "primary", onClick: () => ask() });
   const stopper = c.button.md({ label: "Stop", tone: "ghost", disabled: true, title: "Stop what the helper is doing", onClick: () => stopAll() });
   const turns = () => { if (!log.has(p.project.id)) log.set(p.project.id, saved(p.project.id)); return log.get(p.project.id); };
   const clear = c.button.md({ label: "Clear", tone: "ghost", title: "Forget this conversation with the helper", onClick: async () => {
@@ -402,7 +403,9 @@ export function openHelper(app, origin) {
     const kept = (x) => { if (!x.t1) return draw(x); const key = `${x.reply.length}|${x.status}|${x.done.length}|${x.thinking.length}|${planKey(x)}|${undoKey(x)}`; if (!x.kept || x.kept.key !== key) x.kept = { key, els: draw(x) }; return x.kept.els; };
     history.set(t.length ? t.flatMap(kept)
       : [c.hint.default({ text: "Ask the helper to change the project. Every change is shown first and needs Allow. It uses the engine model set in Composer > Enhance." })]);
-    send.setLabel ? send.setLabel(busy ? "Interrupt and ask" : "Ask helper") : null;       // a new message while it works stops that work and is read together with it
+    send.setLabel(busy ? "Interrupt" : "Ask helper");
+    send.node.title = busy ? "Stops what the helper is doing and sends your new message. It reads both together." : "";
+         // a new message while it works stops that work and is read together with it
     if (stopper.setDisabled) stopper.setDisabled(!busy);
     if (follow) later(() => { const sc = scrollParent(history.node); if (sc) sc.scrollTop = sc.scrollHeight; });
   };
@@ -457,7 +460,7 @@ export function openHelper(app, origin) {
             if (bad) { saved = false; why = bad.replace(/^Not changed: /, ""); }
           }
         } catch (err) { saved = false; why = String((err && err.message) || "saving failed"); }       // the answer below must go out either way
-        tell(answer === null ? `No answer in time: ${ev.field} not changed` : saved ? `Saved the system prompt: ${ev.field}` : (yes ? `Not saved: ${ev.field}` : turn.stopped ? `Stopped: change to ${ev.field} not made` : answer === true ? `Not saved: ${ev.field} (another project was opened)` : `Refused: change to ${ev.field}`));
+        tell(answer === null ? `No answer in time: ${ruleName(ev.field)} not changed` : saved ? `Saved the system prompt: ${ruleName(ev.field)}` : (yes ? `Not saved: ${ruleName(ev.field)}` : turn.stopped ? `Stopped: change to ${ruleName(ev.field)} not made` : answer === true ? `Not saved: ${ruleName(ev.field)} (another project was opened)` : `Refused: change to ${ruleName(ev.field)}`));
         paint();
         const sent = answer !== null ? await app.api.enhancerEditDecision(ev.id, yes, why || ((answer === true || turn.stopped) && !yes ? turn.stopped ? "the request was stopped" : "another project was opened, so nothing was changed" : "")).catch(() => null) : null;
         if (answer !== null && !sent) { turn.done.push(yes ? "The answer could not be sent to the Helper, so it does not know whether the change was made." : "The answer could not be sent to the Helper."); paint(); }

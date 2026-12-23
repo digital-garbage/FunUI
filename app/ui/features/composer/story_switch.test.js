@@ -56,3 +56,14 @@ test("Composer cannot overwrite other scenes while cut words are loading or unav
   await app.beforeRun[0]();
   assert.deepEqual(project.scenes.map(s => s.text), ["first changed", "second"]);
 });
+
+test("emptying the global prompt empties the scene's prompt, so a run does not use words that are not on the screen", async () => {
+  const project = { id: "demo", scenes: [{ id: "a", text: "a striped zebra" }] };
+  const app = { project: { project, edit: (fn) => fn(project) }, api: { storyMarkers: async () => ({ markers: ["qcut"] }), storySplit: async () => assert.fail("nothing to split") },
+    on: () => () => {}, dom: { focusOn: () => true, typingIn: () => false }, beforeRun: [] };
+  const component = story(app, () => {}), area = component.node.querySelector("textarea");
+  await new Promise((resolve) => setImmediate(resolve));
+  area.value = ""; area.dispatchEvent(new window.Event("input", { bubbles: true }));
+  await app.beforeRun[0]();
+  assert.deepEqual(project.scenes, [{ id: "a", text: "" }]);
+});

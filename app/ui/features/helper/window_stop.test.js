@@ -31,7 +31,7 @@ test("the Helper's Stop ends the work, and a new message while it works stops th
     assert.match(modal.textContent, /Stopped\./);
     type("second"); button("Ask helper").click();
     await wait(() => pending.length === 1 && sent.length === 2);
-    type("third"); button("Interrupt and ask").click();                                  // new input while it works
+    type("third"); button("Interrupt").click();                                  // new input while it works
     await wait(() => /ok third/.test(modal.textContent));
     assert.deepEqual(sent, ["first", "second", "third"]);
     assert.ok((modal.textContent.match(/Stopped\./g) || []).length >= 2, "the first and second were stopped");

@@ -19,6 +19,11 @@ What is new in each version, in plain words. Newest first.
 - Streaming in SparkStreamer mode without its adapter file is refused before the run, and no longer runs in Plain mode instead.
 - Short messages, such as why a connection failed, are seen above Settings and the Log. The search box of Settings finds the rows of every page.
 - A failed generation stays in the corner card, with the scene and the reason, until you close it or start the next one.
+- A new shortcut with a name that is taken is refused instead of replacing the older one.
+- Emptying the box of **Global prompt** empties the prompts it showed. The scenes stay.
+- **Comment button** and **Ask why when I dislike a render** stand in Composer ▸ Enhance ▸ Conversation, under the switch they need. The rule for (word:1.5) and [a|b] has its own field in System prompts.
+- Buttons keep their name and size while they work: Send, Upscale, Interpolate and **Ask helper**, which reads **Interrupt** while the Helper is busy.
+- A step of LoRA training opens at its top.
 - Previews during a LoRA training always use the LoRA, also while its module or every enhancement is switched off, and share one seed, so they show what the training changed. They wait for a generation of yours as long as it takes, and Stop no longer ends that generation. A training carries on with the set it began with, whichever set is open.
 - The Helper keeps to the scene it means when scenes are moved or added meanwhile. Its card shows the prompt it would replace and the scenes a new story would remove. A shortcut it saves again keeps its category and stays off when it was off, and it knows model files by their names.
 - The Log also shows what the app itself reported (**App**), such as a project file that could not be read; it opens there by itself while no backend is connected.

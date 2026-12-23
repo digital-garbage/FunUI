@@ -22,7 +22,7 @@ export function shortcuts(app, own) {
       c.toggle.default({ label: "Enabled", checked: draft.enabled, onChange: (v) => { draft.enabled = v; } }),
     ] }) });
     const save = async () => {
-      try { draw(await app.api.saveShortcut(draft, existing && existing.name)); win.close("done"); } catch (err) { tell(err.message); }
+      try { draw(await app.api.saveShortcut(draft, existing ? existing.name : "")); win.close("done"); } catch (err) { tell(err.message); }
     };
     const remove = async () => {
       if (!(await c.modal.dialogue({ title: "Delete shortcut", message: `Delete “${existing.name}”?`, tone: "danger", confirmLabel: "Delete" }).result)) return;
