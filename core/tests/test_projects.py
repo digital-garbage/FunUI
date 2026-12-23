@@ -768,3 +768,16 @@ def test_what_every_scene_starts_with_survives_a_round_trip_and_bad_ids_are_drop
     assert (again.fixed_first_frame, again.fixed_last_frame, again.every_references) == (good, other, [good, other])
     p = projects.Project.from_dict({"fixed_first_frame": "bad", "fixed_last_frame": 4, "every_references": "no list"})
     assert (p.fixed_first_frame, p.fixed_last_frame, p.every_references) == (None, None, [])
+
+
+def test_a_project_file_that_cannot_be_read_is_said_when_the_list_leaves_it_out(store):
+    from core import log
+    kept = projects.save(projects.Project())
+    for name, text in (("aaaaaaaaaaaa", "{broken"), ("bbbbbbbbbbbb", "[]")):
+        (projects._dir() / f"{name}.json").write_text(text, encoding="utf-8")
+    before = len(log.history())
+    assert [p["id"] for p in projects.listing()] == [kept.id]
+    projects.listing()
+    said = [r["message"] for r in log.history()[before:]]
+    assert len(said) == 2 and all("could not be read" in m for m in said), "each once, however often the list is shown"
+    assert (projects._dir() / "aaaaaaaaaaaa.json.bad").read_text(encoding="utf-8") == "{broken"

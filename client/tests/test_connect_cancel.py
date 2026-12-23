@@ -178,3 +178,18 @@ def test_the_page_gets_its_module_names_without_a_backend_that_hangs_and_health_
             assert (none["where"], (await get("health"))["where"]) == ("", "http://127.0.0.1:5")
             assert [m["id"] for m in (await get("modules"))["modules"]] == names
     asyncio.run(go())
+
+
+def test_the_apps_own_log_is_given_without_a_backend(tmp_path, monkeypatch):
+    from core import log
+    _, app = make(tmp_path, monkeypatch, None)
+
+    async def go():
+        async with TestClient(TestServer(app)) as tc:
+            log.alert("projects", "x.json could not be read (line 1).\nA copy was kept.")
+            own = await (await tc.get("/fun/api/log?of=app")).json()
+            assert own["lines"][-2].endswith("[Log] Alert: projects | x.json could not be read (line 1).") and own["lines"][-1] == "A copy was kept."
+            assert own["tones"][-2:] == ["warn", "warn"] and len(own["tones"]) == len(own["lines"])
+            theirs = await (await tc.get("/fun/api/log")).json()
+            assert theirs["no_backend"] is True and theirs["lines"] == []
+    asyncio.run(go())

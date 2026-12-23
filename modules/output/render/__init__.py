@@ -136,8 +136,16 @@ def routes(table, base, web):
         if not clips and not stitch.has_graphics(proj):
             return bad("Nothing to render: add overlays, audio, or generated clips.")
         job = jobs.new()
-        asyncio.create_task(jobs.run(job, stitch.render, proj, clips, body.get("real_fps") is True, body.get("sound_only") is True, body.get("size"), error=stitch.RenderError))
+        _under_way[proj.id] = job
+        asyncio.create_task(jobs.run(job, _made_and_kept, stitch.render, proj, clips, body.get("real_fps") is True, body.get("sound_only") is True, body.get("size"), error=stitch.RenderError))
         return web.json_response({"job_id": job})
+
+    @table.get(base + "/projects/{pid}/render")
+    async def _render_under_way(req):
+        """The render of this project that still runs, so a page that was loaded again shows it."""
+        job = _under_way.get(project_of(req).id)
+        running = job and (jobs.get(job) or {}).get("state") in ("queued", "running")
+        return web.json_response({"job_id": job if running else None})
 
     @table.get(base + "/projects/{pid}/render/{job}")
     async def _render_status(req):
@@ -152,7 +160,7 @@ def routes(table, base, web):
         if not isinstance(clips, list) or not clips:
             return bad("Nothing to export.")
         job = jobs.new()
-        asyncio.create_task(jobs.run(job, stitch.concat, clips, error=stitch.RenderError))
+        asyncio.create_task(jobs.run(job, _made_and_kept, stitch.concat, clips, error=stitch.RenderError))
         return web.json_response({"job_id": job})
 
     @table.get(base + "/projects/{pid}/export-clips/{job}")
@@ -167,21 +175,42 @@ def routes(table, base, web):
         clip = body.get("clip")
         if not isinstance(clip, dict) or not (clip.get("bin_media_ref") or clip.get("filename")):
             return bad("Missing clip source.")
-        name, sound = str(body.get("name") or "").strip(), str(clip.get("filename") or "").lower().endswith(".m4a")
-        if not name:        # no name given: a hash of which video it is, as every other saved render gets (never the project's name)
-            name = serving.saved_name("|".join(str(clip.get(k) or "") for k in ("bin_media_ref", "type", "subfolder", "filename", "in", "dur")), ".m4a" if sound else ".mp4")
-        if not name.lower().endswith((".m4a",) if sound else (".mp4", ".webm", ".mov", ".mkv", ".avi")):
-            name += ".m4a" if sound else ".mp4"
         try:
-            data = await asyncio.to_thread(_clip_bytes, clip)
-            entry = await asyncio.to_thread(media.save_upload, name, data, limit=None, export=True)      # our own render: a long one is over the upload limit
+            entry = await asyncio.to_thread(_keep, clip, str(body.get("name") or "").strip())
         except (files.ClipError, stitch.RenderError) as exc:
             return bad(str(exc), 400)
         except ValueError as exc:
             return bad(str(exc), 400)
         except OSError as exc:                                     # a full or read-only disk
-            return bad(f"The video could not be saved in the media bin ({exc.strerror or exc}). It is still in the temp folder as {clip.get('filename') or name}.", 507)
+            return bad(_not_saved(clip, exc), 507)
         return web.json_response({"media": entry})
+
+
+_under_way: dict[str, str] = {}          # project id -> its last render job
+
+
+def _keep(clip: dict, name: str = "") -> dict:
+    """Copy a clip or a finished render into the media bin, under Exports. -> its entry. Blocking."""
+    sound = str(clip.get("filename") or "").lower().endswith(".m4a")
+    if not name:            # no name given: a hash of which video it is, as every other saved render gets (never the project's name)
+        name = serving.saved_name("|".join(str(clip.get(k) or "") for k in ("bin_media_ref", "type", "subfolder", "filename", "in", "dur")), ".m4a" if sound else ".mp4")
+    if not name.lower().endswith((".m4a",) if sound else (".mp4", ".webm", ".mov", ".mkv", ".avi")):
+        name += ".m4a" if sound else ".mp4"
+    return media.save_upload(name, _clip_bytes(clip), limit=None, export=True)      # our own render: a long one is over the upload limit
+
+
+def _not_saved(clip: dict, exc: OSError) -> str:
+    where = f" It is still in the temp folder as {clip['filename']}." if clip.get("filename") else ""
+    return f"The video could not be saved in the media bin ({exc.strerror or exc}).{where}"
+
+
+def _made_and_kept(make, *args) -> dict:
+    """A render or a joined export, kept in the media bin by the job itself: a page that is closed or loaded again while it runs loses nothing."""
+    done = make(*args)
+    try:
+        return {**done, "kept": _keep(done["media"])}
+    except OSError as exc:                                         # a full or read-only disk
+        raise stitch.RenderError(_not_saved(done["media"], exc)) from exc
 
 
 def _clip_bytes(clip: dict) -> bytes:

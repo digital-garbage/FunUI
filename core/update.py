@@ -608,10 +608,17 @@ def _pip_run(cmd, timeout, on_line):
     return subprocess.CompletedProcess(cmd, proc.returncode, "".join(lines), "")
 
 
+def _torch_index(installed) -> list:
+    """pip's options that let it find the torchvision made for the installed torch. PyPI only has the one for its own CUDA version, and
+    that one does not load beside another build of torch."""
+    _, _, build = str(installed.get("torch") or "").partition("+")
+    return ["--extra-index-url", f"https://download.pytorch.org/whl/{build}"] if re.fullmatch(r"cpu|cu\d+|rocm[\d.]+", build) and "torchvision" not in installed else []
+
+
 def _install_each(status, constraints_path, before, floor_note, timeout, model_broken, on_line=None):
     failed, done = [], []
     for line in status.get("install", []):
-        cmd = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "-c", constraints_path, line]
+        cmd = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "-c", constraints_path, *_torch_index(before), line]
         if on_line is not None:
             cmd[5:5] = ["--progress-bar", "raw"]                 # byte counts on a pipe: the page shows the file and its speed
         try:

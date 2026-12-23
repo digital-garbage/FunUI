@@ -92,6 +92,7 @@ def build_filter(clips: list[dict], tracks: list[dict] | None = None, *, keep_or
                 parts.append(_clip_audio(i, c, dur))
         acc_v, acc_a = "[v0]", "[a0]"
         acc_dur = _f(clips[0].get("dur"))
+        laid = frames(starts[0], acc_dur)                  # the whole frames in the picture so far: a blend is counted in them, not in seconds
         for i in range(1, len(clips)):
             prev, dur_i = clips[i - 1], _f(clips[i].get("dur"))
             gap = _f(prev.get("gap_after"))
@@ -101,6 +102,7 @@ def build_filter(clips: list[dict], tracks: list[dict] | None = None, *, keep_or
                     parts.append(f"color=c=black:s={cw}x{ch}:r={fps:g}:d={black / fps:.6f},format=yuv420p,setsar=1,settb=AVTB[vgap{i}]")
                     parts.append(f"{acc_v}[vgap{i}]concat=n=2:v=1:a=0[vcgap{i}]")
                     acc_v = f"[vcgap{i}]"
+                    laid += black
                 acc_dur += gap
                 if keep_original:
                     parts.append(f"anullsrc=r={RATE}:cl=stereo:d={gap:.3f},{STEREO}[agap{i}]")
@@ -108,16 +110,24 @@ def build_filter(clips: list[dict], tracks: list[dict] | None = None, *, keep_or
                     acc_a = f"[acgap{i}]"
             name = str(prev.get("transition") or "").strip()
             td = _f(prev.get("tdur"))
+            blend = laid - frame_at(starts[i]) if _overlaps(prev, clips[i]) else 0
+            if blend > 0:
+                # Begins a quarter of a frame early, so it always has a frame of the first clip to begin on: xfade drops the second clip's picture
+                # when the first one ends before the blend. The frames are then put back on the grid, so many blends add up to no drift.
+                parts.append(f"{acc_v}[v{i}]xfade=transition={XFADE[name]}:duration={blend / fps:.6f}:"
+                             f"offset={max(0.0, (laid - blend - 0.25) / fps):.6f},setpts=N/({fps:g}*TB)[vx{i}]")
+                acc_v = f"[vx{i}]"
+            else:                                          # no overlap, or one shorter than a frame
+                parts.append(f"{acc_v}[v{i}]concat=n=2:v=1:a=0[vc{i}]")
+                acc_v = f"[vc{i}]"
+            laid += frames(starts[i], dur_i) - max(0, blend)
             if _overlaps(prev, clips[i]):
-                parts.append(f"{acc_v}[v{i}]xfade=transition={XFADE[name]}:duration={td:.3f}:"
-                             f"offset={max(0.0, acc_dur - td):.3f}[vx{i}]")
-                acc_v, acc_dur = f"[vx{i}]", acc_dur + dur_i - td
+                acc_dur += dur_i - td
                 if keep_original:
                     parts.append(f"{acc_a}[a{i}]acrossfade=d={td:.3f}[ax{i}]")
                     acc_a = f"[ax{i}]"
             else:
-                parts.append(f"{acc_v}[v{i}]concat=n=2:v=1:a=0[vc{i}]")
-                acc_v, acc_dur = f"[vc{i}]", acc_dur + dur_i
+                acc_dur += dur_i
                 if keep_original:
                     parts.append(f"{acc_a}[a{i}]concat=n=2:v=0:a=1[ac{i}]")
                     acc_a = f"[ac{i}]"

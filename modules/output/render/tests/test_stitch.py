@@ -22,7 +22,7 @@ def clip(name, dur=2.0, **extra):
 def test_a_crossfade_overlaps_and_a_hard_cut_concatenates():
     a = clip("a.mp4", transition="crossfade", tdur=0.5)
     g, audio = stitch.build_filter([a, clip("b.mp4"), clip("c.mp4")])
-    assert audio and "xfade=transition=fade:duration=0.500:offset=1.500" in g
+    assert audio and "xfade=transition=fade:duration=0.480000:offset=1.510000" in g
     assert "acrossfade=d=0.500" in g
     assert "[vx1][v2]concat=n=2:v=1:a=0[vc2]" in g.replace("[v2]", "[v2]")
 
@@ -684,3 +684,15 @@ def test_the_projects_own_size_is_the_one_it_generates_at(comfy):
     for size, want in (([320, 176], (320, 176)), (None, (160, 120)), ([0, 5], (160, 120)), (["a", 5], (160, 120))):
         out = stitch.render(proj, [clip("a.mp4", dur=0.5)], size=size)
         assert files.dimensions(str(comfy.temp / out["media"]["filename"])) == want
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("durs, tdur, fps", [((2.51, 2.0), 1 / 24, 24), ((2.51, 2.0, 1.27, 2.0), 1 / 24, 24), ((1.31, 1.0, 1.0), 0.02, 25), ((1.31, 1.27, 1.0, 1.49), 0.3, 30)])
+def test_a_blend_after_a_clip_that_is_not_whole_frames_keeps_every_picture(comfy, durs, tdur, fps):
+    make_clip(comfy.output / "a.mp4", 3.0)
+    clips = [clip("a.mp4", dur=d, fps=fps, transition="crossfade", tdur=tdur) for d in durs]
+    out = stitch.render(projects.Project(width=160, height=120, frame_rate=fps), clips)
+    path = comfy.temp / out["media"]["filename"]
+    frames = int(files.subprocess.run([files.ffmpeg().replace("ffmpeg", "ffprobe"), "-v", "error", "-count_frames", "-select_streams", "v", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", str(path)],
+                                      capture_output=True, text=True).stdout.strip().strip(","))
+    assert frames / fps == pytest.approx(sum(durs) - tdur * (len(durs) - 1), abs=1.01 / fps)

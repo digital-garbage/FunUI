@@ -399,6 +399,23 @@ def _pipeline_answer(slots, caps, backend=None, scene_prompt=False) -> dict:
 STREAMED = ("chat_stream", "chat_attach")          # module answers that are sent as they form (server-sent events)
 
 
+def _own_log() -> dict:
+    """What this app itself said (core.log), in the shape the backend gives its log."""
+    import time
+    from core import config, log
+    tone = {log.CRITICAL: "error", log.WARNING: "warn", log.ALERT: "warn"}
+    lines, tones = [], []
+    for entry in log.history():
+        try:
+            when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(entry.get("at") or 0)))
+        except (TypeError, ValueError, OverflowError, OSError):
+            when = ""
+        said = f"{when} {log.line(entry.get('level') or log.INFO, entry.get('source') or '', str(entry['message']))}".strip().splitlines()
+        lines += said
+        tones += [tone.get(entry.get("level"), "plain")] * len(said)
+    return {"lines": lines, "tones": tones, "path": str(config.LOG_FILE), "detail": "The app has nothing to report."}
+
+
 async def _stream_through(req, conn, path, body, head):
     """A module's server-sent answer, passed on line by line as the backend writes it."""
     import urllib.error
@@ -738,10 +755,13 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
 
     @table.get(P + "/api/log")
     async def _log(req):
-        """The Log page: the backend's own log file, asked of the backend (so also on a rental)."""
+        """The Log window: the backend's own log file, asked of the backend (so also on a rental), or with `of=app` what this app itself said
+        (projects, media, training sets, the tunnel), which needs no backend."""
+        if req.query.get("of") == "app":
+            return web.json_response(_own_log())
         session = backend.session
         if session is None:
-            return web.json_response({"lines": [], "tones": [], "path": None, "detail": NO_BACKEND})
+            return web.json_response({"lines": [], "tones": [], "path": None, "detail": NO_BACKEND, "no_backend": True})
         try:
             limit = int(req.query.get("limit", 600) or 600)
         except ValueError:

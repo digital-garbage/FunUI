@@ -12,6 +12,9 @@ What is new in each version, in plain words. Newest first.
 - Settings ▸ Models & Pipeline has one page per kind of module (Sampling, Guidance and so on), and the search finds a single setting by its name and opens its page: also model fields (Weights, Precision, a LoRA's strength) and settings that are greyed out at the moment.
 - Every module has one on/off switch. Its settings stay readable, greyed out, while it is off, and they are ordered from the main choice to the details.
 - The triangle on **Render** offers to save only the sound of the timeline, as one audio file.
+- A render is kept in the media bin by the app itself, so nothing is lost when the page is closed or loaded again meanwhile, and the page picks the running render up again.
+- The Log also shows what the app itself reported (**App**), such as a project file that could not be read; it opens there by itself while no backend is connected.
+- The installer gets torch and torchvision from the same place, so the torch chosen for your card is no longer replaced during a first install.
 - The page no longer reloads when a backend is connected for the first time, or when another one is connected.
 - The media bin has an **Exports** tab: finished renders, sounds and clips saved from the timeline stay there until you delete them.
 - A right-click on a file in the media bin has one **Use as** menu: reference, first frame, last frame or aspect ratio source, for the selected scene or for all scenes, new ones included. A second click takes it back.

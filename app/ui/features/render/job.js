@@ -8,6 +8,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export async function runJob(path, body, onStatus = () => {}) {
   const { job_id: job } = await call("POST", path, body);
+  return followJob(path, job, onStatus);
+}
+
+export async function followJob(path, job, onStatus = () => {}) {
   let state;
   let blips = 0;
   // A poll the server did not answer (a restart, a proxy's page) is asked again: the job runs on without the page.

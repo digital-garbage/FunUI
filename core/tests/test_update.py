@@ -535,3 +535,9 @@ def test_packages_installed_from_downloaded_files_are_read_with_their_versions(m
         return subprocess.CompletedProcess(cmd, 0, listed, "")
     monkeypatch.setattr(update.subprocess, "run", run)
     assert update._pip_freeze() == {"torch": "2.9.0+cu128", "tqdm": "4.67.1"}
+
+
+@pytest.mark.parametrize("installed, index", [({"torch": "2.11.0+cu128"}, "cu128"), ({"torch": "2.11.0+cpu"}, "cpu"), ({"torch": "2.11.0+rocm6.4"}, "rocm6.4"),
+                                              ({"torch": "2.11.0"}, None), ({}, None), ({"torch": "2.11.0+cu128", "torchvision": "0.26.0+cu128"}, None)])
+def test_a_missing_torchvision_is_looked_for_where_the_torch_came_from(installed, index):
+    assert update._torch_index(installed) == (["--extra-index-url", f"https://download.pytorch.org/whl/{index}"] if index else [])

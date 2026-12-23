@@ -610,9 +610,10 @@ def listing() -> list[dict]:
             continue
         try:
             d = json.loads(p.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError, UnicodeDecodeError):
-            continue  # an unreadable file is not a reason to have no list
-        if not isinstance(d, dict):
+            if not isinstance(d, dict):
+                raise ValueError("it holds no project")
+        except (OSError, ValueError) as exc:       # an unreadable file is not a reason to have no list, but its absence is said
+            _keep_a_copy(p, exc)
             continue
         try:
             scenes = d.get("scenes")

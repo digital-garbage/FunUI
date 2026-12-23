@@ -65,8 +65,44 @@ def test_the_sound_alone_goes_to_the_media_bin_as_a_sound(comfy, server):
     queued = call(server, "POST", f"{BASE}/projects/{proj.id}/render", {"clips": [clip(), clip()], "sound_only": True})[1]
     job = finish(server, f"{BASE}/projects/{proj.id}/render", queued["job_id"])
     assert job["state"] == "done" and job["media"]["filename"].endswith(".m4a")
-    status, out = call(server, "POST", f"{BASE}/import-clip", {"clip": job["media"]})
-    assert status == 200 and out["media"]["kind"] == "audio" and re.fullmatch(r"[0-9a-f]{12}\.m4a", out["media"]["name"])
+    kept = job["kept"]
+    assert kept["kind"] == "audio" and re.fullmatch(r"[0-9a-f]{12}\.m4a", kept["name"])
+    assert [(m["id"], m["export"]) for m in media.listing()] == [(kept["id"], True)], "kept by the job, without a page that waits for it"
+
+
+@needs_ffmpeg
+def test_a_page_loaded_again_finds_the_render_that_still_runs(comfy, server, monkeypatch):
+    import threading
+    from modules.output.render import stitch
+    go = threading.Event()
+
+    def slow(*_a):
+        go.wait(20)
+        raise stitch.RenderError("enough")
+    monkeypatch.setattr(stitch, "render", slow)
+    proj, other = projects.save(projects.Project()), projects.save(projects.Project())
+    path = f"{BASE}/projects/{proj.id}/render"
+    assert call(server, "GET", path) == (200, {"job_id": None})
+    job = call(server, "POST", path, {"clips": [clip()]})[1]["job_id"]
+    assert call(server, "GET", path)[1] == {"job_id": job}
+    assert call(server, "GET", f"{BASE}/projects/{other.id}/render")[1] == {"job_id": None}
+    go.set()
+    assert finish(server, path, job)["detail"] == "enough"
+    assert call(server, "GET", path)[1] == {"job_id": None}
+
+
+def test_a_render_that_does_not_fit_the_media_bin_says_where_it_is(comfy, server, monkeypatch):
+    from modules.output.render import stitch
+    (comfy.temp / "done.mp4").write_bytes(b"video")
+    monkeypatch.setattr(stitch, "render", lambda *_a: {"media": {"filename": "done.mp4", "subfolder": "", "type": "temp"}, "warnings": []})
+
+    def full(*_a, **_k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(media, "save_upload", full)
+    proj = projects.save(projects.Project())
+    queued = call(server, "POST", f"{BASE}/projects/{proj.id}/render", {"clips": [clip()]})[1]
+    job = finish(server, f"{BASE}/projects/{proj.id}/render", queued["job_id"])
+    assert job["state"] == "error" and "No space left on device" in job["detail"] and "done.mp4" in job["detail"]
 
 
 def test_a_render_that_cannot_be_made_ends_in_an_error_with_a_sentence(comfy, server):

@@ -131,6 +131,9 @@ pip_with_progress() {
   if [ -f "$DIR/tools/pip_progress.py" ]; then "$VPY" "$DIR/tools/pip_progress.py" "$@"; else "$VPY" -m pip install --quiet "$@"; fi
 }
 
+# The installed torch and what is built for it, as pip constraints: whatever comes later never replaces it.
+installed_torch() { "$VPY" -m pip list --format=freeze --disable-pip-version-check 2>/dev/null | grep -E '^(torch|torchvision|torchaudio)==' || true; }
+
 if [ "$ROLE" != ui ] && ! "$VPY" -c 'import torch' 2>/dev/null; then
   INDEX="${FUNUI_TORCH_INDEX:-}"
   if [ -z "$INDEX" ]; then
@@ -140,13 +143,23 @@ if [ "$ROLE" != ui ] && ! "$VPY" -c 'import torch' 2>/dev/null; then
     fi
   fi
   say "Installing torch (a large download)"
-  if [ -n "$INDEX" ]; then pip_with_progress --index-url "$INDEX" torch; else pip_with_progress torch; fi
+  # torchvision comes along from the same place: one made for another torch does not load, or brings that other torch with it.
+  if [ -n "$INDEX" ]; then pip_with_progress --index-url "$INDEX" torch torchvision; else pip_with_progress torch torchvision; fi
+elif [ "$ROLE" != ui ] && ! "$VPY" -c 'import importlib.metadata as m; m.version("torchvision")' 2>/dev/null; then
+  BUILD="$("$VPY" -c 'import importlib.metadata as m; print(m.version("torch").partition("+")[2])' 2>/dev/null || true)"
+  if [ -n "$BUILD" ]; then
+    HELD="$(mktemp)"; installed_torch > "$HELD"
+    pip_with_progress --index-url "${FUNUI_TORCH_INDEX:-https://download.pytorch.org/whl/$BUILD}" -c "$HELD" torchvision || say "Note: no torchvision was found for the installed torch, so upscaling with a model may not work."
+    rm -f "$HELD"
+  fi
 fi
 
 [ -f "$DIR/requirements/$ROLE.txt" ] || fail "branch $BRANCH has no requirements/$ROLE.txt, so it is not a version with a $ROLE install. Set FUNUI_BRANCH to another branch and run this again."
 say "Installing what FunUI needs"
 if [ -n "$FIRST_RUN" ] || [ -n "${FUNUI_UPGRADE:-}" ]; then
-  pip_with_progress -r "$DIR/requirements/$ROLE.txt"
+  HELD="$(mktemp)"; installed_torch > "$HELD"
+  pip_with_progress -c "$HELD" -r "$DIR/requirements/$ROLE.txt"
+  rm -f "$HELD"
 else
   # A re-run adds what is missing and leaves every installed package as it is. One that needs a newer version is named, not changed.
   KEEP="$(mktemp)"

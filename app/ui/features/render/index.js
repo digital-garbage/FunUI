@@ -5,7 +5,7 @@ import { call } from "../../shell/api.js";
 import { inPlace } from "../../shell/place.js";
 import { clipSpecs } from "./clips.js";
 import { sizeOf } from "../../shell/frame_grid.js";
-import { RENDER, runJob } from "./job.js";
+import { RENDER, followJob, runJob } from "./job.js";
 
 export default {
   id: "render",
@@ -25,16 +25,30 @@ export default {
         if (!laid) return tell("Nothing to render: generate at least one clip first.");
         if (!sound && !(await c.modal.dialogue({ title: "Render without clips?", message: "There is no generated clip to use. The video will have your overlays and sound on a black picture.", confirmLabel: "Render" }).result)) return;
       } else if (missing) tell(`${missing} scene(s) have no render yet and are left out.`);
+      await toTheEnd(async (onStatus) => {
+        await p.flush();
+        return runJob(`${RENDER}/projects/${open.id}/render`, { clips, size: sizeOf(open, app.pipeline && app.pipeline.slots && app.pipeline.slots()), real_fps: p.pref("renderRealFps", false) === true, sound_only: sound }, onStatus);
+      });
+    }
+    async function toTheEnd(work) {
       busy = true; status = "Rendering…"; draw();
       try {
-        await p.flush();
-        const state = await runJob(`${RENDER}/projects/${open.id}/render`, { clips, size: sizeOf(open, app.pipeline && app.pipeline.slots && app.pipeline.slots()), real_fps: p.pref("renderRealFps", false) === true, sound_only: sound }, (next) => { const says = next.replace("Render queued", "Queued"); if (status !== says) { status = says; draw(); } });
+        const state = await work((next) => { const says = next.replace("Render queued", "Queued"); if (status !== says) { status = says; draw(); } });
         if (state.state !== "done") return tell(state.detail || "The render failed.");
-        const { media } = await call("POST", `${RENDER}/import-clip`, { clip: state.media });
         if (app.say) app.say("media");                   // the bin shows it now
         (state.warnings || []).forEach(tell);
-        c.toast.good({ text: `Rendered: kept in the media bin under Exports as ${media.name}.` });
+        c.toast.good({ text: `Rendered: kept in the media bin under Exports as ${state.kept.name}.` });
       } catch (err) { tell(err.message); } finally { busy = false; draw(); }
+    }
+    /** A render that was running when the page was loaded again goes on in the app: show it and tell when it is done. */
+    let asked = null;
+    async function pickUp() {
+      const id = p.project && p.project.id;
+      if (!id || id === asked) return;
+      asked = id;
+      const path = `${RENDER}/projects/${id}/render`;
+      const { job_id: job } = await call("GET", path).catch(() => ({}));
+      if (job && !busy) toTheEnd((onStatus) => followJob(path, job, onStatus));
     }
     function draw() {
       const off = busy || !p.project;
@@ -48,9 +62,10 @@ export default {
       c.toggle.default({ label: "Keep the clips' own frame rate", hint: "Off: the final video uses the project's frame rate. On: it uses the fastest clip's frame rate. Clips with a different rate are adjusted to match.",
         checked: p.pref("renderRealFps", false) === true, onChange: (v) => p.setPref("renderRealFps", v) })] }));
     draw();
+    pickUp();
     const offered = offer(app, { id: "render-final", hint: "Joins the whole timeline into one video.", label: "Render", icon: "clapper", run: () => { if (!busy && p.project) render(); } });
     const offeredSound = offer(app, { id: "render-sound", optIn: true, hint: "Saves only the sound of the whole timeline, as one audio file.", label: "Render sound only", icon: "audio", run: () => { if (!busy && p.project) render(true); } });
-    const off = app.on(() => { if (Boolean(p.project) === node.disabled) draw(); });
+    const off = app.on(() => { pickUp(); if (Boolean(p.project) === node.disabled) draw(); });
     return () => { off(); offered(); offeredSound(); };
   },
 };

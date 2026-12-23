@@ -1,6 +1,5 @@
 // Export and Save to media bin: the picked clips, joined in timeline order, as one file. Nothing else is applied.
 import { composer as c } from "../../composer/composer.js";
-import { call } from "../../shell/api.js";
 import { viewUrl } from "../../shell/run.js";
 import { inPlace } from "../../shell/place.js";
 import { clipSpecs } from "./clips.js";
@@ -16,31 +15,29 @@ export default {
     let busy = false;
     const tell = (text) => c.toast.warn({ text });
 
-    // -> the joined file's media, or null (already told why)
+    // -> the joined file ({media, kept: its entry in the bin, under Exports}), or null (already told why)
     async function join() {
       const open = p.project, { clips, missing } = clipSpecs(open, new Set(sel.ids));
       if (!clips.length) return tell("Generate the picked clip(s) first, or pick a video clip that has media."), null;
       if (missing && !(await c.modal.dialogue({ title: "Some clips have no render", message: `${missing} picked clip(s) have no render yet and will be skipped. Continue with ${clips.length}?`, confirmLabel: "Continue" }).result)) return null;
       await p.flush();
       const state = await runJob(`${RENDER}/projects/${open.id}/export-clips`, { clips });
-      return state.state === "done" ? state.media : (tell(state.detail || "The export failed."), null);
+      return state.state === "done" ? state : (tell(state.detail || "The export failed."), null);
     }
     const run = (work) => async () => {
       if (busy) return;
       busy = true; draw();
       try { await work(); } catch (err) { tell(err.message); } finally { busy = false; draw(); }
     };
-    /** The joined file stays in the bin, under Exports. */
-    const keep = async (media, says = "Kept") => {
-      const { media: entry } = await call("POST", `${RENDER}/import-clip`, { clip: media });
+    const told = (kept, says = "Kept") => {
       app.say("media");
-      c.toast.good({ text: `${says} in the media bin under Exports as ${entry.name}.` });
+      c.toast.good({ text: `${says} in the media bin under Exports as ${kept.name}.` });
     };
     const exportIt = run(async () => {
-      const media = await join();
-      if (!media) return;
-      app.dom.download(viewUrl(media), media.filename);          // the server's hash name, never the project's
-      await keep(media, "Downloading, and kept");
+      const done = await join();
+      if (!done) return;
+      app.dom.download(viewUrl(done.media), done.media.filename);          // the server's hash name, never the project's
+      told(done.kept, "Downloading, and kept");
     });
     // the sound picked on an audio lane, or null: a clip and a sound are never picked together
     const sound = () => {
@@ -51,12 +48,11 @@ export default {
       const lane = sound();
       if (lane) {
         const { media: kept } = await app.api.soundToBin(lane.pinned_bin_ref, `${p.project.name || "Project"} ${lane.label || "audio"}.m4a`);
-        app.say("media");
-        c.toast.good({ text: `Kept in the media bin under Exports as ${kept.name}.` });
+        told(kept);
         return;
       }
-      const media = await join();
-      if (media) await keep(media);
+      const done = await join();
+      if (done) told(done.kept);
     });
     function draw() {
       const off = busy || !p.project || !sel.ids.length, lane = sound();

@@ -1,4 +1,4 @@
-// The backend's log, in the app.
+// The log, in the app: what the backend printed, and what the app itself had to say (projects, media, training sets).
 //
 // Users do not open devtools. "It did not work" with nothing to read is where a
 // bug report dies, and the one place the reason is written down is a terminal
@@ -24,7 +24,15 @@ export function mount({ dom, poll = EVERY, setFooter = () => {}, close = () => {
   let copyText = "";                 // what Copy gives: the lines, never the colour bookkeeping
 
   const view = composer.code.block({ text: "Reading…", tall: true });
-  const body = composer.region.stack({ gap: "sm", fill: true, children: [view] });
+  let of = "backend", chosen = false;  // whose log; with no backend the app's own opens by itself, until somebody chooses
+  const whose = composer.segmented.sm({
+    label: "Whose log", value: of,
+    options: [{ value: "backend", label: "Backend", title: "What the backend printed: models, generations, errors" },
+      { value: "app", label: "App", title: "What the app on this side reported: projects, media, training sets, the connection" }],
+    onChange: (v) => { chosen = true; show(v); },
+  });
+  const show = (v) => { of = v; previous = false; last = ""; follow = true; whose.setValue(v); refresh(); };
+  const body = composer.region.stack({ gap: "sm", fill: true, children: [whose, view] });
 
   const selecting = () => dom.selectingIn(view.node);
 
@@ -37,9 +45,12 @@ export function mount({ dom, poll = EVERY, setFooter = () => {}, close = () => {
 
   async function refresh() {
     if (selecting()) return;         // never redraw under a drag
+    const asked = `${of}${previous}`;
     try {
-      const res = await fetch(`/fun/api/log?limit=600${previous ? "&previous=1" : ""}`, { cache: "no-store" });
+      const res = await fetch(`/fun/api/log?limit=600${of === "app" ? "&of=app" : previous ? "&previous=1" : ""}`, { cache: "no-store" });
       const payload = await res.json().catch(() => ({}));
+      if (asked !== `${of}${previous}`) return;                  // another log was chosen while this one was on its way
+      if (payload.no_backend && !chosen) { chosen = true; return show("app"); }
       const lines = payload.lines || [];
       const text = lines.join("\n") || payload.detail || "Nothing in the log yet.";
       const key = text + "\u0000" + (payload.tones || []).join(",");
@@ -61,7 +72,8 @@ export function mount({ dom, poll = EVERY, setFooter = () => {}, close = () => {
 
   const footer = () => [
     composer.button.md({
-      label: previous ? "This run" : "Previous run", tone: "ghost", minChars: 16, title: "The server's console from before its last start, kept on disk",
+      label: previous ? "This run" : "Previous run", tone: "ghost", minChars: 16, title: of === "app" ? "The app's log goes on through restarts: older lines are above" : "The backend's console from before its last start, kept on disk",
+      disabled: of === "app",
       onClick: () => { previous = !previous; last = ""; follow = true; refresh(); },
     }),
     composer.button.md({
