@@ -29,6 +29,16 @@ test("a run that finished before the page reloaded lands on every clip of its un
   assert.ok(doc.scene_renders.b.inSec > 0, "the cut half plays from its cut");
 });
 
+test("a training preview found after a reload is put on no clip", async () => {
+  for (const phase of ["done", "running"]) {
+    const { handlers, doc } = rig(phase);
+    doc.scene_renders = { a: { media: { filename: "liked.mp4" } } };
+    handlers.adopt({ sceneId: "a", projectId: "P", made: { preview: true } });
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual([doc.scene_renders.a.media.filename, doc.scene_variants], ["liked.mp4", undefined]);
+  }
+});
+
 test("a run from before the reload goes to its own project while another one is open", async () => {
   let look = null;
   const { handlers, app } = rig("running", { subscribe: (fn) => { look = fn; return () => {}; } });

@@ -31,6 +31,13 @@ test("Split leaves the other tracks alone when audio, video, or an overlay is se
   }
 });
 
+test("the halves of a clip that fades do not fade at the cut", () => {
+  const p = project();
+  p.scenes[0].effects = { fade_in: 1, fade_out: 1.5, zoom: "in" };
+  assert.equal(splitAtSelection(p, 2, { ids: ["v"], grid }), true);
+  assert.deepEqual(p.scenes.map((s) => s.effects), [{ fade_in: 1, zoom: "in" }, { fade_out: 1.5, zoom: "in" }]);
+});
+
 test("embedded sound stays on its video and the independent audio lanes are numbered", () => {
   const p = project();
   assert.equal(splitAtSelection(p, 2, { ids: ["v"], grid }), true);

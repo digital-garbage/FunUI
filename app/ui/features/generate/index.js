@@ -244,7 +244,7 @@ export default {
         if (await upscaling()) return { busy: true, error: "An upscale model is running. It shares the backend's model memory, so the preview waits for it." };
         if (!wanted()) return { error: "The preview was stopped." };
         const done = g.waitForTerminal();
-        const queued = await g.generate({ sceneId: root.id, projectId: snap.id, inputs, slots: frozen });
+        const queued = await g.generate({ sceneId: root.id, projectId: snap.id, inputs, slots: frozen, made: { preview: true } });
         if (!queued) { done.cancel(); return { error: (g.run.state.error && g.run.state.error.message) || "The preview could not be queued. Is a backend connected?" }; }
         if (wanted()) onQueued(); else g.cancel();
         const end = await done;
@@ -307,6 +307,13 @@ export default {
     };
     // The page may know the run before it has opened a project, and another project may be the open one: the result goes to its own project all the same.
     g.on("adopt", (a) => {
+      if (a.made && a.made.preview) {                 // a training preview goes on no clip: the training window makes this step's preview again
+        const over = () => { busy = false; draw(); };
+        if ([g.DONE, g.FAILED, g.CANCELLED].includes(g.run.state.phase)) return;
+        busy = true; draw();
+        g.waitForTerminal().then(over);
+        return;
+      }
       if (claim(a)) return;
       let offs = [];
       const look = () => {                            // until its project opens, or the run is over

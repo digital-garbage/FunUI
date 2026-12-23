@@ -34,3 +34,22 @@ test("a new order is kept beside the other window's text", () => {
 test("lists of numbers are one value", () => {
   assert.deepEqual(merge({ v: [1, 2] }, { v: [3, 2] }, { v: [1, 4] }), { v: [3, 2] });
 });
+
+test("module settings written as one text are joined setting by setting", () => {
+  const at = (v) => ({ slots: [{ id: "funui", inputs: { settings: JSON.stringify(v) } }] });
+  const out = merge(at({ sharpness: { enabled: false }, clarity: { enabled: false } }), at({ sharpness: { enabled: false }, clarity: { enabled: true } }), at({ sharpness: { enabled: true }, clarity: { enabled: false } }));
+  assert.deepEqual(JSON.parse(out.slots[0].inputs.settings), { sharpness: { enabled: true }, clarity: { enabled: true } });
+});
+
+test("another order of fields is no change: a scene removed here stays removed", () => {
+  const theirs = { scenes: [{ text: "", id: "a" }, { text: "x", id: "b" }], negative: "blur" };
+  assert.deepEqual(merge({ scenes: [{ id: "a", text: "" }, { id: "b", text: "x" }], negative: "" }, { scenes: [{ id: "a", text: "" }], negative: "" }, theirs), { scenes: [{ text: "", id: "a" }], negative: "blur" });
+});
+
+test("a take rated in one window and a new take from the other: each video once, in order", () => {
+  const take = (n, rating = "") => ({ media: { type: "output", subfolder: "", filename: `${n}.mp4` }, rating });
+  const out = merge({ v: [take("one")] }, { v: [take("one", "like")] }, { v: [take("one"), take("two")] });
+  assert.deepEqual(out.v.map((t) => [t.media.filename, t.rating]), [["one.mp4", "like"], ["two.mp4", ""]]);
+  const both = merge({ v: [take("one")] }, { v: [take("one", "like")] }, { v: [take("one", "dislike")] });
+  assert.deepEqual(both.v.map((t) => t.rating), ["like"]);
+});

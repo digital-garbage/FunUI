@@ -246,6 +246,9 @@ export function split(p, id, atFrames, grid = LTX_GRID) {
   sc.frames = cut;
   sc.transition_to_next = ""; sc.transition_frames = null; sc.video_transition = "";
   if (sc.gap_after_sec) sc.gap_after_sec = 0;            // so does the pause after the clip
+  // The clip still fades once: in at its start, out at its end. Zoom, reverse and the looks go with each half.
+  if (sc.effects) { sc.effects = { ...sc.effects }; delete sc.effects.fade_out; }
+  if (second.effects) delete second.effects.fade_in;
   modeToTimeline(sc); modeToTimeline(second);
   const playsFromSource = isVideoClip(sc) || (sc.source && sc.source.type === "v2v" && sc.source.media_ref);
   if (playsFromSource) {

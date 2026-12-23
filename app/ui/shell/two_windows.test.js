@@ -48,7 +48,7 @@ function strict(stored) {
     const body = JSON.parse(init.body);
     state.puts += 1;
     if (body.updated_at !== state.stored.updated_at) return answer(409, { problems: ["meanwhile"], project: state.stored });
-    state.stored = { ...body, updated_at: body.updated_at + 1 };
+    state.stored = { ...body, scenes: body.scenes.map((s) => ({ gap: 0, ...s })), updated_at: body.updated_at + 1 };          // it fills in what a scene did not say
     return answer(200, state.stored);
   };
   return state;
@@ -75,6 +75,22 @@ test("a window that heard nothing of the other one joins its edit to the newer p
     const puts = server.puts;
     one.undo(); await one.flush();                           // a step back is saved like any edit, not taken for an older copy
     assert.deepEqual([server.puts, server.stored.scenes[0].text], [puts + 1, "a lake at night"]);
+  } finally { globalThis.fetch = real; }
+});
+
+test("a scene made and removed here does not come back when the other window saved in between", async () => {
+  const real = globalThis.fetch;
+  const server = strict({ id: "a", name: "A", scenes: [{ id: "s1", text: "", gap: 0 }], negative: "", updated_at: 1 });
+  try {
+    const one = createProject({}), two = createProject({});
+    await one.start();
+    const made = one.addScene();
+    await one.flush();
+    assert.equal(one.scenes[1].gap, 0);
+    await two.start();
+    two.setNegative("blur"); await two.flush();
+    one.removeScene(made.id); await one.flush();
+    assert.deepEqual([server.stored.scenes.map((s) => s.id), server.stored.negative], [["s1"], "blur"]);
   } finally { globalThis.fetch = real; }
 });
 

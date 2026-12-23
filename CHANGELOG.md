@@ -24,6 +24,7 @@ What is new in each version, in plain words. Newest first.
 - **Comment button** and **Ask why when I dislike a render** stand in Composer ▸ Enhance ▸ Conversation, under the switch they need.
 - Buttons keep their name and size while they work: Send, Upscale, Interpolate and **Ask helper**, which reads **Interrupt** while the Helper is busy.
 - A step of LoRA training opens at its top.
+- The Project tab shows a name, prefix, negative prompt or postfix that the Helper or another window changed. A clip that fades and is split fades in on its first half and out on its second, not at the cut. A training preview still running when the page is reloaded no longer lands on a clip.
 - One project open in two windows, also in two browsers or on two machines: a save joins the changes of both instead of putting an older copy back. A project deleted in another window says so, and a project that cannot be written says why.
 - Sound that starts later than its picture stays in its place in renders, prepared reference videos and training, a clip cut past the end of its sound renders silent instead of failing the render, and a render that fails gives ffmpeg's reason.
 - The Training button follows the add-on of the connected backend, also when that is another computer. The first tagger download brings the package that runs it.

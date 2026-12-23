@@ -212,7 +212,7 @@ export function createProject({ onChange, onError, onOpen, onSaved, onJoined, ke
     if (saving) { await saving.catch(() => {}); if (!dirty) return saving; }      // another flush wrote it meanwhile: wait for that write
     const write = async (tries) => {
       dirty = false;
-      const body = { ...target }, text = JSON.stringify(body);
+      const body = { ...target };
       let saved;
       try { saved = await put(body, leaving); } catch (err) {
         if (err.status !== 409 || !err.newer || !tries) throw err;
@@ -222,7 +222,7 @@ export function createProject({ onChange, onError, onOpen, onSaved, onJoined, ke
       saveFailed = false;
       // Only the fields the server owns are taken back: replacing the whole
       // project would overwrite whatever was typed while the PUT was in flight.
-      if (saved && target.id === saved.id) { target.updated_at = saved.updated_at; synced({ ...JSON.parse(text), updated_at: saved.updated_at }); }
+      if (saved && target.id === saved.id) { target.updated_at = saved.updated_at; fill(target, saved); synced(saved); }
       if (onSaved) onSaved(target.id);
     };
     saving = write(3).catch((err) => {
@@ -238,6 +238,12 @@ export function createProject({ onChange, onError, onOpen, onSaved, onJoined, ke
     return saving;
   }
 
+  /** The server fills in what a scene made here did not say yet: taken over, or it would look like a change of this window's. */
+  function fill(target, saved) {
+    const add = (to, from) => Object.keys(from).forEach((k) => { if (to[k] === undefined) to[k] = from[k]; });
+    add(target, saved);
+    (target.scenes || []).forEach((sc) => { const same = (saved.scenes || []).find((s) => s.id === sc.id); if (same) add(sc, same); });
+  }
   /** Another window saved `target` first: its changes and the ones made here, together, in the same object. */
   function join(target, newer) {
     const from = base && base.id === target.id ? JSON.parse(base.text) : newer;

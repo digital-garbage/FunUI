@@ -29,6 +29,28 @@ test("a scene's text changed elsewhere (the Story box) shows in the Prompt box, 
   assert.equal(box().value, "while typing");        // caught up once the focus left
 });
 
+test("the Project tab shows a prefix changed elsewhere, but not under the caret", async () => {
+  let fire;
+  const doc = { id: "P", name: "one", anchor: "old prefix", negative: "", postfix: "", frame_rate: 25, num_frames_per_scene: 49, scenes: [{ id: "a", text: "" }], scene_renders: {}, editor_settings: { "fold_project-prompt": true } };
+  const p = { project: doc, video: {}, get anchor() { return doc.anchor; }, get negative() { return ""; }, get postfix() { return doc.postfix; }, get scenes() { return doc.scenes; }, get selected() { return doc.scenes[0]; }, selectedId: "a",
+    pref: (_k, fallback) => fallback, setPref: () => {}, setField: () => {}, setVideo: () => {}, setAnchor: (v) => { doc.anchor = v; fire("change"); }, edit: (fn) => fn(doc) };
+  const host = document.createElement("div");
+  document.body.append(host);
+  hub.setup({ host, app: { dom: createDom(), project: p, on: (fn) => { fire = fn; return () => {}; }, api: {}, say: () => {} } });
+  [...host.querySelectorAll("button, [role=radio]")].find((b) => b.textContent.trim() === "Project").click();
+  const box = () => [...host.querySelectorAll("textarea")].find((t) => /prefix/i.test(t.getAttribute("aria-label") || "") || t.value.includes("prefix"));
+  assert.equal(box().value, "old prefix");
+  p.setAnchor("new prefix");
+  assert.equal(box().value, "new prefix");
+  box().focus();
+  p.setAnchor("prefix while typing");
+  assert.equal(box().value, "new prefix");
+  box().blur();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(box().value, "prefix while typing");
+  host.remove();
+});
+
 test("typing in the Prompt box, then pressing a button in the panel, does not rebuild the button out from under the click", async () => {
   let fire;
   const doc = { id: "P", frame_rate: 25, num_frames_per_scene: 49, scenes: [{ id: "a", text: "old" }], scene_renders: {} };
