@@ -1231,10 +1231,12 @@ class Engine:
                 else:
                     yield {"kind": kind, "text": part}
 
-        def finish():
-            """The call text gathered so far -> its event (a call that cannot be read is handed back as unreadable, so the model is told)."""
+        def finish(cut=False):
+            """The call text gathered so far -> its event (a call that cannot be read is handed back as unreadable, so the model is told).
+            `cut`: the writing ended before the closing marker, so the call counts only when its own text is complete."""
             nonlocal call_text
-            parsed = dialect.parse(call_text) if dialect.parse else None
+            whole = not cut or call_text.rstrip().endswith(("}", "</function>"))
+            parsed = dialect.parse(call_text) if dialect.parse and whole else None
             if not parsed and call_text.strip():                # not read: the model is told so (as the call's own answer) instead of the call vanishing
                 named = re.search(r"([\w.\-]+)", call_text.replace("call:", " ", 1))
                 parsed = {"name": named.group(1) if named else "unknown", "args": {}, "unreadable": call_text.strip()[:300]}
@@ -1247,7 +1249,7 @@ class Engine:
             yield from events(split.feed(chunk))
         yield from events(split.feed("", final=True))
         if call_text.strip():                                   # the turn ended (or was cut) before the call's closing marker: it is still a call
-            yield from finish()
+            yield from finish(cut=True)
 
 
 ENGINE = Engine()
@@ -1320,6 +1322,7 @@ class EngineClip:
         `live`: a name for what is being written ("rewrite"): the pieces are then also kept in LIVE for the tabs to show."""
         self.engine, self.on_event, self.tools, self.handler, self.calls, self.live = engine or ENGINE, on_event, tools, handler, [], live
         self.cache, self.lookup, self.compiled = bool(cache), max(0, int(lookup)), bool(compiled)
+        self.unfinished = False                                     # the last run ended with tool calls it had no round left for
 
     def run(self, system, user, *, rounds=(), thinking=False, max_length=0, temperature=0.7, top_p=0.92, top_k=50, min_p=0.05,
             repetition_penalty=1.0, presence_penalty=0.0, do_sample=True, seed=None, image=None):
@@ -1334,7 +1337,7 @@ class EngineClip:
                 messages.append({"role": "assistant", "content": str(a)})
         messages.append({"role": "user", "content": str(user)})
         started, thought, answer, speed, why = time.time(), "", "", "", ""
-        self.calls = []
+        self.calls, self.unfinished = [], False
         if self.live:
             rid = LIVE.start(self.live, str(user)[:80])
         try:
@@ -1377,6 +1380,7 @@ class EngineClip:
                     messages[-1] = last
                     continue
                 if not (round_calls and self.handler and step < self.MAX_TOOL_ROUNDS):
+                    self.unfinished = bool(round_calls and self.handler)
                     break
                 ids = [f"call{step}_{i}" for i in range(len(round_calls))]
                 messages.append({"role": "assistant", "content": said.strip(), "tool_calls": [{"id": i, "type": "function", "function": {"name": c["name"], "arguments": c["args"]}} for i, c in zip(ids, round_calls)]})

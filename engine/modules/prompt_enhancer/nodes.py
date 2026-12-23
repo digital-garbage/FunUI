@@ -234,6 +234,8 @@ def _chat_reply(conversation, message, *, stop, notes="", prompts=None, comments
         reply, status = "Done. The changes it asked for were handled above.", "ok"
     if helper and not reply and actions is not None and getattr(actions, "calls", 0) and not getattr(actions, "changes", 0):          # it only looked: say so instead of "nothing"
         reply, status = "I looked, but changed nothing.", "ok"
+    if clip.tools and clip.unfinished:                                # as in text mode: never "Done." while something it asked for was not run
+        reply = f"{reply or ''}\n\n(Stopped after {clip.MAX_TOOL_ROUNDS} rounds of changes, with more still asked for: that part was not done. Ask again to continue.)".strip()
     if editing and editor is not None and reply:                      # a change written into the answer (a model that does not call the tool): the same approval as a call
         from . import rules as rl
         reply, written = rl.parse_edits(reply)

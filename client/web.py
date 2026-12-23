@@ -445,12 +445,15 @@ def _caps(backend: Backend, fresh: bool = False) -> dict:
     import time
     kept = getattr(backend, "caps_kept", None)          # (session, caps, when): the last good answer of this connection
     have = kept[1] if kept and kept[0] is session else None
-    if have is not None and fresh and time.monotonic() - kept[2] > 3.0:
+    changed = getattr(backend, "caps_changed", False)          # the backend wrote a file of its own since (a LoRA in training)
+    if have is not None and (changed or (fresh and time.monotonic() - kept[2] > 3.0)):
         try:                                             # asked for the files right now (a menu was opened): wait for the backend's own answer
+            backend.caps_changed = False
             got = session.conn.capabilities(timeout=8.0)
             backend.caps_kept = (session, got, time.monotonic())
             return got
         except (OSError, RuntimeError):
+            backend.caps_changed = changed
             return have
     if have is not None:
         if time.monotonic() - kept[2] > 3.0 and not getattr(backend, "caps_refreshing", False):

@@ -102,7 +102,15 @@ def test_start_sends_the_media_once_then_the_page_follows_the_backends_record():
                 if snap["run"] == "abcdef012345":
                     break
                 await asyncio.sleep(0.05)
-            assert snap["state"] == "training" and snap["step"] == 2
+            assert snap["state"] == "training" and snap["step"] == 2 and not getattr(backend, "caps_changed", False)
+            conn.snapshot = {**kept, "state": "paused", "paused": {"preview": "p.safetensors"}}
+            await c.get("/api/m/training_lora/run")
+            assert backend.caps_changed is True          # a LoRA file was written: the next run asks for the files again
+            backend.caps_changed = False
+            await c.get("/api/m/training_lora/run")
+            assert backend.caps_changed is False          # once per pause
+            backend.session = None
+            assert (await (await c.get("/api/m/training_lora/run")).json())["no_backend"] is True
     asyncio.run(go())
     assert sorted(conn.sent) == ["0.png", "1.png"] or len(conn.sent) == 2
     body = conn.posted[0]

@@ -241,7 +241,7 @@ def _routes(table, base, web):
 
     @table.post(base + "/edit_decision")
     async def _edit_decision(req):
-        """The person's answer to a rule change the model proposed: {"id", "allow"}."""
+        """The person's answer to a change the model proposed: {"id", "allow"}, with "failed", or "told" and "scenes", as in rules.decide."""
         from . import rules
         try:
             body = await req.json()
@@ -249,7 +249,7 @@ def _routes(table, base, web):
             body = None
         if not isinstance(body, dict) or not body.get("id"):
             return web.json_response({"ok": False}, status=400)
-        return web.json_response({"ok": rules.decide(body["id"], body.get("allow") is True, body.get("failed") or "")})
+        return web.json_response({"ok": rules.decide(body["id"], body.get("allow") is True, body.get("failed") or "", body.get("told") or "", body.get("scenes"))})
 
     @table.post(base + "/briefing_answer")
     async def _briefing_answer(req):

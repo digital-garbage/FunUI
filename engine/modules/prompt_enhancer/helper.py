@@ -183,7 +183,7 @@ def describe(name, args) -> str:
     if name == "copy_reference":
         return f"Scene {args.get('scene')}: use the same reference pictures as scene {args.get('from_scene')}"
     if name == "set_setting":
-        return f"{args.get('title') or args.get('module')}: {args.get('label') or args.get('setting')}: {args.get('now')} -> {args.get('value')}"
+        return f"{args.get('title') or args.get('module')}: {args.get('label') or args.get('setting')}: {args.get('was', args.get('now'))} -> {args.get('shown', args.get('value'))}"
     if name == "share_reference":
         return f"Give every scene the reference pictures of scene {args.get('from_scene')}"
     if name == "run_action":
@@ -536,7 +536,9 @@ class Actions:
                 return f"Error: the value must be between {lo} and {hi}.", None
             return None, int(round(v)) if kind == "int" else v
         if kind == "enum":
-            return (None, v) if v in (spec.get("options") or []) else (f"Error: the value must be one of: {', '.join(map(str, spec.get('options') or []))}.", None)
+            options = spec.get("options") or []
+            named = [o for o in options if shown(spec, o).strip().lower() == str(v).strip().lower()]
+            return (None, v) if v in options else (None, named[0]) if len(named) == 1 else (f"Error: the value must be one of: {', '.join(shown(spec, o) for o in options)}.", None)
         return (None, v.strip()) if isinstance(v, str) and len(v) <= 2000 else ("Error: this setting takes text of at most 2000 characters.", None)
 
     def many(self, args) -> str:
@@ -612,7 +614,7 @@ class Actions:
             spec = self.settings[(str(args["module"]), str(args["setting"]))]
             if value == spec.get("now"):
                 return "Nothing to change: it already has that value."
-            args = {**args, "value": value, "now": spec.get("now"), "title": spec.get("title"), "label": spec.get("label")}
+            args = {**args, "value": value, "now": spec.get("now"), "title": spec.get("title"), "label": spec.get("label"), "was": shown(spec, spec.get("now")), "shown": shown(spec, value)}
         elif name == "edit_scene":
             if not isinstance(args.get("scene"), int) or not 1 <= args["scene"] <= self.scenes:
                 return f"Error: scene must be a number from 1 to {self.scenes}."
@@ -662,11 +664,11 @@ class Actions:
                         self.variables.add(c["args"]["name"])
                     elif c["tool"] == "remove_variable":
                         self.variables.discard(c["args"]["name"])
-            if name == "add_scene":
+            if slot.get("scenes") is not None:
+                self.scenes = slot["scenes"]
+            elif name in ("add_scene", "cut_scene"):
                 self.scenes += 1
-            elif name == "cut_scene":
-                self.scenes += 1
-            elif name == "set_variable":
+            if name == "set_variable":
                 self.variables.add(args["name"])
             elif name == "remove_variable":
                 self.variables.discard(args["name"])
@@ -689,16 +691,26 @@ class Actions:
                 left = [n for n in self.shortcuts if n not in self.touched]
                 more = (f" {len(self.touched)} of {len(self.shortcuts)} shortcuts have been changed in this request; {len(left)} have not been touched yet."
                         + (f" The next ones: {'; '.join(left[:20])}. If the user asked for all of them, send the next batch now, then check the item." if left else ""))
-            return "Allowed: the change is made in the project." + (" Skipped, already renamed earlier: " + "; ".join(args["skipped"][:10]) + "." if args.get("skipped") else "") + more
+            return "Allowed: the change is made in the project." + (" Skipped, already renamed earlier: " + "; ".join(args["skipped"][:10]) + "." if args.get("skipped") else "") + (f" {slot['told']}" if slot.get("told") else "") + more
         return ("Disallowed by the user. Nothing was changed. Ask yourself why: compare this change with what the user asked and with the project as it is, and find what you got wrong "
                 "(the wrong scene, a value too far, more than was asked). Then propose one corrected change that fixes it, or, if you cannot tell, ask the user one short question. Never propose the same change again.")
+
+
+def shown(spec, value) -> str:
+    """A choice by the name the app shows for it (a file is saved by its fingerprint, which says nothing), any other value as it is."""
+    options, labels = spec.get("options") or [], spec.get("labels") or []
+    if len(labels) == len(options) and value in options:
+        name = str(labels[options.index(value)])
+        if [str(x) for x in labels].count(name) == 1:
+            return name
+    return str(value)
 
 
 def line(x) -> str:
     """One setting as the model reads it."""
     kind = x.get("type")
-    allowed = f"one of {', '.join(map(str, x['options']))}" if kind == "enum" else f"{x['min']} to {x['max']}" if x.get("min") is not None and x.get("max") is not None else kind
-    return f"{x['module']}.{x['name']} ({x.get('title') or ''}: {x.get('label') or x['name']}; {allowed}; now {x.get('now')}) {str(x.get('hint') or '')[:140]}"
+    allowed = f"one of {', '.join(shown(x, o) for o in x.get('options') or [])}" if kind == "enum" else f"{x['min']} to {x['max']}" if x.get("min") is not None and x.get("max") is not None else kind
+    return f"{x['module']}.{x['name']} ({x.get('title') or ''}: {x.get('label') or x['name']}; {allowed}; now {shown(x, x.get('now'))}) {str(x.get('hint') or '')[:140]}"
 
 
 def node_line(x) -> str:
@@ -719,7 +731,7 @@ def announced(reply) -> bool:
     return bool(_TOOL_WORDS.search(str(reply or "")))
 
 
-_TOOL_BLOCK = re.compile(r"(?<![A-Z_])TOOL[ \t]*:[ \t]*([A-Za-z_]+)[ \t]*\n(.*?)(?:\n?[ \t]*END_TOOL|\Z)", re.S)
+_TOOL_BLOCK = re.compile(r"(?<![A-Z_])TOOL[ \t]*:[ \t]*([A-Za-z_]+)[ \t]*\n(.*?)(\n?[ \t]*END_TOOL|\Z)", re.S)
 
 
 def tool_lines(with_rules=False) -> str:
@@ -779,6 +791,9 @@ def parse_calls(text):
 
     def take(m):
         body = m.group(2).strip()
+        if not m.group(3) and not body.rstrip("` \n").endswith("}"):          # the answer ended in the middle of it: half a text must not be written into the project
+            found.append({"name": m.group(1), "args": {}, "error": "the block was cut off before its end, so nothing was done; write the whole block again, up to END_TOOL"})
+            return ""
         try:
             args = loose_json(body) if body else {}
             found.append({"name": m.group(1), "args": args if isinstance(args, dict) else {}, **({} if isinstance(args, dict) else {"error": "the arguments must be a JSON object"})})

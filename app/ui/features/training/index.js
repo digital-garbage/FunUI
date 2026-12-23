@@ -18,7 +18,8 @@ const STEPS = {
 };
 const POLL = 1000;
 const QUEUE_WAIT = 60000;
-const BUSY_WAIT = 1000, BUSY_TRIES = 120;
+const BUSY_WAIT = 1000;
+const GONE_AFTER = 5;                              // so many answers in a row without the run, from a backend that does answer: it restarted
 
 const smooth = (values) => {                       // a gentle moving average, so the trend shows through a noisy loss
   const w = Math.max(3, Math.round(values.length / 40)), out = [];
@@ -38,9 +39,9 @@ export default {
       tab: "data", openBin: false, openRated: false, clips: {}, picked: new Set(), ratedPicked: new Set(), bin: [], rated: { results: [], counts: {} }, ratedKind: "liked", include: ["main"], selected: new Set(), filter: "all", tag: "", limit: 48,
       tagger: { id: "wd_vit_v3", list: [], job: null, general: 0.35, limit: 0, characters: false, mode: "add", scope: "untagged" },
       advanced: false, runs: [], chosenRun: "", record: null,
-      run: { shown: false, active: false, state: "idle", loss: [], times: [], stepSeconds: null, lastStep: null, smooth: [], step: 0, total: 0, elapsed: 0, message: "", error: "", lora: "", before: "", runId: "", paused: null },
+      run: { shown: false, active: false, state: "idle", loss: [], times: [], stepSeconds: null, lastStep: null, smooth: [], step: 0, total: 0, elapsed: 0, message: "", error: "", lora: "", before: "", runId: "", set: "", paused: null },
       previews: [], holdPause: false, awaitStart: false, peek: (item) => peek(item),
-      pause: () => pause(), resume: () => launch(ui.run.runId), restore: (id) => { ui.run.loss = []; ui.run.times = []; ui.run.runId = id; ui.record = null; return launch(id); }, previewNow: () => previewNow(),
+      pause: () => pause(), resume: () => launch(ui.run.runId), restore: (id, set) => { ui.run.loss = []; ui.run.times = []; ui.run.runId = id; ui.run.set = set || ""; ui.record = null; return launch(id); }, previewNow: () => previewNow(),
       monitorBox: null, redraw: () => draw(), pollTaggers: () => pollTaggers(true), loadRecord: (id) => loadRecord(id), loadRuns: () => loadRuns(),
       start: () => start(), stop: () => stop(),
       /** Ask for the frame counts of clips not known yet; `then` runs when new numbers arrived. */
@@ -53,7 +54,7 @@ export default {
       },
     };
     let foot = () => {};
-    let win = null, body = null, timers = [], offSession = null, tagPoll = null, runPoll = null, takingTags = false;
+    let win = null, body = null, timers = [], offSession = null, tagPoll = null, runPoll = null, takingTags = false, removed = false;
 
     const button = c.button.sm({ icon: "graduation", label: "Training", tone: "neutral", title: "Make a LoRA from your media and rated results", onClick: () => (win ? win.close() : open()) });
     button.node.hidden = true;
@@ -138,10 +139,17 @@ export default {
       ui.launching = true;
       try { await launchRun(resumeId); } finally { ui.launching = false; }
     }
+    /** The set a run learns from: another one may be open on screen by now. */
+    async function setOf(name) {
+      if (!name || name === session.name) return session.doc;
+      try { return await api.trainSet(name); } catch { throw new Error(`The set "${name}" this training learns from cannot be read any more, so it cannot carry on.`); }
+    }
     async function launchRun(resumeId) {
-      const doc = session.doc;
-      if (!doc) return;
+      const from = (resumeId && ui.run.set) || session.name;
       await session.flush();
+      let doc;
+      try { doc = await setOf(from); } catch (err) { setRun({ shown: true, active: false, state: "paused", error: err.message, message: "" }); draw(); return; }
+      if (!doc) return;
       const settings = settingsOf(doc);
       delete settings.preview_strength;               // used by the previews only
       settings.trigger = doc.trigger || "";
@@ -150,7 +158,7 @@ export default {
       else { ui.previews = []; settings.resume = ""; }
       ui.holdPause = false;
       setRun(resumeId ? { shown: true, active: true, state: "queued", message: "Carrying on. The models load again first.", error: "", paused: null }
-        : { shown: true, active: true, state: "queued", loss: [], times: [], stepSeconds: null, lastStep: null, smooth: [], step: 0, total: settings.steps, elapsed: 0, message: "Checking the pipeline", error: "", lora: "", runId: "", paused: null });
+        : { shown: true, active: true, state: "queued", loss: [], times: [], stepSeconds: null, lastStep: null, smooth: [], step: 0, total: settings.steps, elapsed: 0, message: "Checking the pipeline", error: "", lora: "", runId: "", set: from, paused: null });
       draw();
       let before = "";
       ui.staleStarted = 0;
@@ -160,7 +168,7 @@ export default {
         else before = last.run || "";
       } catch { /* first run */ }
       try {
-        const plan = await api.trainPlan(session.name, app.pipeline.slots(), settings);
+        const plan = await api.trainPlan(from, app.pipeline.slots(), settings);
         if (plan.problems && plan.problems.length) throw new Error(plan.problems.join("; "));
         const left = plan.request.left_out || [];
         if (left.length) c.toast.warn({ text: `Left out of the training: ${left.slice(0, 3).join("; ")}${left.length > 3 ? `; and ${left.length - 3} more` : ""}` });
@@ -179,6 +187,7 @@ export default {
     }
     function watch() {
       clearTimeout(runPoll);
+      let gone = 0;
       const queuedAt = Date.now(), mine = (ui.watching = (ui.watching || 0) + 1);      // one loop at a time: an older one still waiting on the server stops when it hears back
       const tick = async () => {
         if (!ui.run.active || mine !== ui.watching) return;
@@ -190,11 +199,20 @@ export default {
         try { snap = await api.trainRun(ui.run.loss.length); } catch { /* try again */ }
         if (mine !== ui.watching) return;
         if (snap && ui.run.state === "previewing") { runPoll = setTimeout(tick, POLL); return; }      // the pause is being dealt with: its snapshot must not set the state back to paused
+        // A backend that answers and knows of no run any more has restarted. One that is not connected says nothing about the run.
+        gone = snap && ui.run.state === "training" && !snap.run && snap.state === "idle" && !snap.no_backend ? gone + 1 : 0;
+        if (gone >= GONE_AFTER) {
+          setRun({ active: false, state: "error", message: "", error: "The backend restarted, so this training ended there. Restore and continue in Results carries on from the last saved state, when there is one." });
+          draw();
+          loadRuns();
+          loadRecord(ui.run.runId);
+          return;
+        }
         if (snap && snap.run && snap.run !== ui.before && !(ui.awaitStart && (ui.staleStarted ? snap.started === ui.staleStarted : snap.state === "paused"))) {
           ui.awaitStart = false;
           const times = snap.loss_from === ui.run.loss.length ? ui.run.times.concat(snap.times || []) : ui.run.times;
           const loss = snap.loss_from === ui.run.loss.length ? ui.run.loss.concat(snap.loss) : ui.run.loss;
-          setRun({ times, stepSeconds: snap.step_seconds, lastStep: snap.last_step_seconds, state: snap.state, step: snap.step, total: snap.total || ui.run.total, elapsed: snap.elapsed, message: snap.message, loss, smooth: smooth(loss), error: snap.error || "", lora: snap.lora || "", runId: snap.run, paused: snap.paused || null });
+          setRun({ times, stepSeconds: snap.step_seconds, lastStep: snap.last_step_seconds, state: snap.state, step: snap.step, total: snap.total || ui.run.total, elapsed: snap.elapsed, message: snap.message, loss, smooth: smooth(loss), error: snap.error || "", lora: snap.lora || "", runId: snap.run, set: snap.set || ui.run.set, paused: snap.paused || null });
           if (snap.state === "paused") {
             setRun({ active: false });
             draw();
@@ -229,11 +247,11 @@ export default {
       if (!moved) return;
       ui.before = "";
       if (snap.state === "training") {
-        setRun({ shown: true, active: true, state: "training", runId: snap.run, loss: snap.loss, times: snap.times || [], stepSeconds: snap.step_seconds, lastStep: snap.last_step_seconds, smooth: smooth(snap.loss), step: snap.step, total: snap.total, elapsed: snap.elapsed, message: snap.message, error: "", paused: null });
+        setRun({ shown: true, active: true, state: "training", runId: snap.run, set: snap.set || "", loss: snap.loss, times: snap.times || [], stepSeconds: snap.step_seconds, lastStep: snap.last_step_seconds, smooth: smooth(snap.loss), step: snap.step, total: snap.total, elapsed: snap.elapsed, message: snap.message, error: "", paused: null });
         draw();
         watch();
       } else {
-        setRun({ shown: true, active: false, state: "paused", runId: snap.run, loss: snap.loss, times: snap.times || [], stepSeconds: snap.step_seconds, lastStep: snap.last_step_seconds, smooth: smooth(snap.loss), step: snap.step, total: snap.total, elapsed: snap.elapsed, message: "", paused: snap.paused });
+        setRun({ shown: true, active: false, state: "paused", runId: snap.run, set: snap.set || "", loss: snap.loss, times: snap.times || [], stepSeconds: snap.step_seconds, lastStep: snap.last_step_seconds, smooth: smooth(snap.loss), step: snap.step, total: snap.total, elapsed: snap.elapsed, message: "", paused: snap.paused });
         draw();
         if (snap.paused && snap.paused.reason === "preview" && !ui.holdPause) previewNow(true);
       }
@@ -242,7 +260,7 @@ export default {
       const waiting = ui.run.state === "paused" || ui.run.state === "previewing";
       setRun({ message: "Stopping" });
       refreshLive();
-      if (ui.run.state === "previewing") { ui.stopAfterPreview = true; try { app.generate.cancel(); } catch { /* it was over */ } }
+      if (ui.run.state === "previewing") { ui.stopAfterPreview = true; if (ui.previewRuns) { try { app.generate.cancel(); } catch { /* it was over */ } } }       // a preview that still waits for another run must not end that run
       try { await api.trainStop(); } catch { /* it ends anyway */ }
       if (ui.run.state === "queued" || waiting) { setRun({ active: false, state: "stopped", message: "" }); draw(); }
     }
@@ -253,22 +271,27 @@ export default {
       refreshLive();
     }
     /** A picture or clip made by the pipeline with the LoRA so far; when `auto`, training carries on afterwards. */
-    const previewStrength = () => { const v = Number(settingsOf(session.doc).preview_strength); return Number.isFinite(v) ? v : 1; };
+    const previewStrength = async () => { const v = Number(settingsOf(await setOf(ui.run.set)).preview_strength); return Number.isFinite(v) ? v : 1; };
     async function previewNow(auto) {
       const paused = ui.run.paused;
       if (!paused || !paused.preview || ui.run.state === "previewing") return;      // one preview at a time
-      ui.stopAfterPreview = false;
-      setRun({ state: "previewing", message: `Making a preview with the LoRA at step ${paused.step}` });
+      ui.stopAfterPreview = ui.previewRuns = false;
+      const making = `Making a preview with the LoRA at step ${paused.step}`, waiting = "The preview waits until the run that is going is over";
+      setRun({ state: "previewing", message: making });
       draw();
       let out;
       try {
-        // The trainer reports its pause while the backend is still closing the training run: a busy answer means wait and ask again, never skip this step's preview.
+        const strength = await previewStrength(), seed = parseInt(String(ui.run.runId).slice(0, 7), 16) || 1;          // one seed for all previews of a run: they differ by the training alone
+        // The trainer reports its pause while the backend is still closing the training run, and a generation of the person's own may be going: a busy answer means wait and ask again, never skip this step's preview.
         for (let tries = 0; ; tries += 1) {
-          out = app.runner && app.runner.preview ? await app.runner.preview({ lora: paused.preview, strength: previewStrength() }) : { error: "Previews need the app's Generate." };
-          if (!out.busy || ui.stopAfterPreview || tries >= BUSY_TRIES) break;
+          out = app.runner && app.runner.preview ? await app.runner.preview({ lora: paused.preview, strength, seed, wanted: () => !ui.stopAfterPreview, onQueued: () => { ui.previewRuns = true; if (ui.run.message === waiting) { setRun({ message: making }); refreshLive(); } } }) : { error: "Previews need the app's Generate." };
+          if (!out.busy || ui.stopAfterPreview || removed) break;
+          if (tries === 3 && ui.run.message === making) { setRun({ message: waiting }); refreshLive(); }
           await new Promise((r) => setTimeout(r, BUSY_WAIT));
         }
       } catch (err) { out = { error: err.message }; }
+      ui.previewRuns = false;
+      if (removed) return;
       if (out.image) {
         const im = out.image;
         ui.previews.push({ id: `p${ui.previews.length + 1}`, step: paused.step, src: { kind: "output", type: im.type || "output", subfolder: im.subfolder || "", filename: im.filename }, media_kind: VIDEO.test(im.filename) ? "video" : "image" });
@@ -283,13 +306,13 @@ export default {
         const snap = await api.trainRun(0);
         if (snap.state === "paused") {
           ui.before = "";
-          setRun({ shown: true, active: false, state: "paused", loss: snap.loss, times: snap.times || [], stepSeconds: snap.step_seconds, lastStep: snap.last_step_seconds, elapsed: snap.elapsed, smooth: smooth(snap.loss), step: snap.step, total: snap.total, message: "", runId: snap.run, paused: snap.paused });
+          setRun({ shown: true, active: false, state: "paused", loss: snap.loss, times: snap.times || [], stepSeconds: snap.step_seconds, lastStep: snap.last_step_seconds, elapsed: snap.elapsed, smooth: smooth(snap.loss), step: snap.step, total: snap.total, message: "", runId: snap.run, set: snap.set || "", paused: snap.paused });
           ui.holdPause = !(snap.paused && snap.paused.reason === "preview");      // a pause the person asked for waits for them; one for a preview step was never theirs, so the preview and the carrying on go ahead
           ui.tab = "train";
           if (!ui.holdPause) previewNow(true);
         } else if (snap.state === "training") {
           ui.before = "";
-          setRun({ shown: true, active: true, state: "training", runId: snap.run, loss: snap.loss, times: snap.times || [], stepSeconds: snap.step_seconds, lastStep: snap.last_step_seconds, smooth: smooth(snap.loss), step: snap.step, total: snap.total, elapsed: snap.elapsed, message: snap.message });
+          setRun({ shown: true, active: true, state: "training", runId: snap.run, set: snap.set || "", loss: snap.loss, times: snap.times || [], stepSeconds: snap.step_seconds, lastStep: snap.last_step_seconds, smooth: smooth(snap.loss), step: snap.step, total: snap.total, elapsed: snap.elapsed, message: snap.message });
           ui.tab = "train";
           draw();
           watch();
@@ -325,6 +348,6 @@ export default {
     }
     const offOpen = session.on(() => { try { if (session.name) localStorage.setItem("fp.training.set", session.name); } catch { /* private mode */ } });
 
-    return () => { ui.run.active = false; clearTimeout(tagPoll); clearTimeout(runPoll); clearTimeout(syncPoll); timers.forEach(clearTimeout); if (offSession) offSession(); offOpen(); if (win) win.close(); };
+    return () => { removed = true; ui.run.active = false; clearTimeout(tagPoll); clearTimeout(runPoll); clearTimeout(syncPoll); timers.forEach(clearTimeout); if (offSession) offSession(); offOpen(); if (win) win.close(); };
   },
 };

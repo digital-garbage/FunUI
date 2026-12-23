@@ -597,3 +597,87 @@ test("A page opened while the set is being sent shows it, and Stop works from th
   assert.ok(f.calls.some((x) => x[0] === "stop"));
   off();
 });
+
+const pausedRun = (extra = {}) => ({ run: "r9", set: "cats", state: "paused", step: 4, total: 9, elapsed: 3, message: "", loss: [0.9], loss_from: 0, paused: { reason: "user", step: 4, preview: "cats_preview.safetensors", checkpoint: true }, ...extra });
+
+test("Resume carries on with the set the training began with, also when another set is open", async () => {
+  const f = fake();
+  f.api.trainSets = async () => ({ sets: [{ name: "dogs", count: 2 }, { name: "cats", count: 2 }] });
+  f.api.trainSet = async (name) => ({ ...structuredClone(f.doc), name, settings: { steps: name === "cats" ? 9 : 5, preview_strength: name === "cats" ? 0.7 : 0.2 }, trigger: name });
+  f.api.trainRun = async () => pausedRun();
+  const strengths = [];
+  f.app.runner = { preview: async (o) => { strengths.push(o.strength); return { error: "x" }; } };
+  const { button, off } = await open(f);
+  button.click();
+  await wait(80);
+  click("Preview now").click();
+  await wait(40);
+  assert.deepEqual(strengths, [0.7], "the preview strength is the trained set's");
+  click("Resume").click();
+  await wait(60);
+  const plan = f.calls.find((c) => c[0] === "plan");
+  assert.equal(plan[1], "cats");
+  assert.equal(plan[2].steps, 9);
+  assert.equal(plan[2].trigger, "cats");
+  off();
+});
+
+test("Resume says so when the set of the training is gone, and starts nothing", async () => {
+  const f = fake();
+  f.api.trainSet = async (name) => { if (name === "gone") throw new Error("no such set"); return structuredClone(f.doc); };
+  f.api.trainRun = async () => pausedRun({ set: "gone" });
+  const { button, off } = await open(f);
+  button.click();
+  await wait(80);
+  click("Resume").click();
+  await wait(60);
+  assert.ok(!f.calls.some((c) => c[0] === "plan" || c[0] === "queue"));
+  assert.match(text(), /The set "gone" this training learns from cannot be read any more/);
+  off();
+});
+
+test("Stop during a preview ends only the preview's own run, not a generation the preview waits for", async () => {
+  const f = fake();
+  let cancels = 0, queue = null;
+  f.app.generate = { cancel: () => { cancels += 1; } };
+  f.app.runner = { preview: async ({ wanted, onQueued }) => { if (!queue) return { busy: true, error: "waits" }; onQueued(); await queue; return { error: wanted() ? "x" : "stopped" }; } };
+  f.api.trainRun = async () => pausedRun();
+  const { button, off } = await open(f);
+  button.click();
+  await wait(80);
+  click("Preview now").click();
+  await wait(30);
+  click("Stop").click();
+  await wait(30);
+  assert.equal(cancels, 0, "the person's own generation goes on");
+  off();
+  let finish;
+  queue = new Promise((r) => { finish = r; });
+  const again = await open(f);
+  again.button.click();
+  await wait(80);
+  click("Preview now").click();
+  await wait(30);
+  click("Stop").click();
+  await wait(30);
+  assert.equal(cancels, 1, "a preview that runs is ended");
+  finish();
+  again.off();
+});
+
+test("a backend that restarted during a training ends it on screen, one that is only out of reach does not", async () => {
+  const f = fake();
+  let answer = { run: "r9", set: "cats", state: "training", step: 3, total: 9, elapsed: 3, message: "", loss: [0.9], loss_from: 0 };
+  f.api.trainRun = async () => answer;
+  const { button, off } = await open(f);
+  button.click();
+  await wait(80);
+  answer = { run: "", state: "idle", loss: [], loss_from: 0, no_backend: true };
+  await wait(6300);
+  assert.ok(!text().includes("The backend restarted"));
+  answer = { run: "", state: "idle", loss: [], loss_from: 0 };
+  await wait(5600);
+  assert.ok(text().includes("The backend restarted, so this training ended there."));
+  assert.ok(click("Start training"), "a new one can be started");
+  off();
+});

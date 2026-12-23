@@ -509,7 +509,9 @@ def switched_off(tree: dict, caps: dict) -> set:
     if off.get("camera") is True:
         ids.add("shot_camera")
     from core import control
-    return ids | {i for i in control.held() if i in decls}          # a module that failed a run stays out until it is released
+    ids |= {i for i in control.held() if i in decls}                # a module that failed a run stays out until it is released
+    keep = off.get("keep") if isinstance(off.get("keep"), list) else []
+    return ids - {i for i in keep if isinstance(i, str)}            # what this one run is about (a training preview's LoRA) is on, whatever is off
 
 
 def module_settings(slots: List[dict], caps: dict) -> Tuple[Dict[str, dict], List[str]]:

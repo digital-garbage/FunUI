@@ -1,4 +1,4 @@
-// Project Setup Wizard: look, a name and a model's starting point, then the tour offer. Opens from File ▸ Project Setup Wizard.
+// Project Setup Wizard: the look and a name, then the tour offer. Opens from File ▸ Project Setup Wizard.
 import { composer as c } from "../../composer/composer.js";
 
 export default {

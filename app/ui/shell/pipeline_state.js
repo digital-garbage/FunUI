@@ -381,6 +381,17 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   // "Disable all guidance enhancements": every module of the Guidance category sits out; their choices are kept underneath.
   const guidanceOff = (from) => Boolean((currentValues(from)._off || {}).guidance);
   const setGuidanceOff = (on) => setModuleValue("_off", "guidance", Boolean(on));
+  /** For one run only: these (copied) slots with module `id` on, whatever the project turned off. */
+  function keepOn(copied, id) {
+    (copied || []).forEach((slot) => Object.entries(slot.inputs || {}).forEach(([key, v]) => {
+      if (typeof v !== "string" || (sinks && !isSink(slot, key))) return;
+      let tree;
+      try { tree = JSON.parse(v || "{}"); } catch (_) { return; }
+      if (!tree || typeof tree !== "object" || Array.isArray(tree)) return;
+      if (sinks || Object.keys(tree).some((x) => x === "_off" || modulesById[x])) slot.inputs[key] = JSON.stringify({ ...tree, _off: { ...tree._off, keep: [id] } });
+    }));
+    return copied;
+  }
   // The screen is the truth: an edit is written into the live slots the moment it is made (the same blob the
   // server's place() writes), so a run started now reads what is shown without waiting for any round trip.
   function mirrorValues(values) {
@@ -768,7 +779,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   return {
     ensureLoaded, reloadModules, recheck, writeRefusals: () => writeRefusals, save, edit, restore, snapshot, setGroup, setBypass, adopt, settled, readyToRun, subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, valuesAlreadyPlaced, currentValues, setModuleValue,
     modulesById: offeredModules,
-    setEditGuard: (fn) => { editGuard = fn; }, adoptedOk: () => adoptedOk, unreachable: () => slots === null || unreachableLast, refusal: () => refusalLast, activeModules, useful, usefulness, isOff, setOff, allOff, setAllOff, cameraOff, setCameraOff, guidanceOff, setGuidanceOff, refreshControl, control: () => controlState,
+    setEditGuard: (fn) => { editGuard = fn; }, adoptedOk: () => adoptedOk, unreachable: () => slots === null || unreachableLast, refusal: () => refusalLast, activeModules, useful, usefulness, isOff, setOff, allOff, setAllOff, cameraOff, setCameraOff, guidanceOff, setGuidanceOff, keepOn, refreshControl, control: () => controlState,
     removedIds: () => [...removed],
     whole: () => whole,
     unwiredMap: () => JSON.parse(JSON.stringify(unwired)),

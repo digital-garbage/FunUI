@@ -1,10 +1,10 @@
 // The helper: ask the model to act on the project. It sees a sheet of the scenes and proposes changes; each one is a card with Allow and
 // Disallow, and an allowed change is made here, in the open project (so it can be undone like any other edit).
 import { composer as c } from "../../composer/composer.js";
-import { effFps, effFrames, genUnitId, ownerOf, snapFrames } from "../../shell/scenes.js";
+import { effFps, effFrames, genUnitId, isVideoClip, ownerOf, planSeconds, snapFrames } from "../../shell/scenes.js";
 import { familyOf, gridOf } from "../../shell/frame_grid.js";
 import { addScene, split } from "../../shell/edits.js";
-import { applyStory, shownStory } from "../../shell/story.js";
+import { applyStory, applyUnsplitStory, shownStory, storyRoots } from "../../shell/story.js";
 import { MAX_REFERENCES, sceneReferences } from "../../shell/reference_wiring.js";
 import { dropEnd, engineOf, rulesOf, scrollParent } from "../../shell/chatkit.js";
 import { askEdit } from "../../shell/editrequest.js";
@@ -78,7 +78,7 @@ const actionsLine = (app) => {
 /** The project as the model reads it: one line per scene, numbered from 1, with its length and prompt. */
 export function sheetOf(project) {
   if (!project) return "";
-  const fps = Number(project.frame_rate) || 25, units = (project.scenes || []).map(genUnitId), lines = (project.scenes || []).map((s, i) => `Scene ${i + 1} (${(effFrames(s, project) / effFps(s, project)).toFixed(2)} s${s.excluded ? ", left out" : ""}${refsOf(ownerOf(project, s), project.fixed_references)}${typeof s.anchor === "string" ? `, own prefix: ${s.anchor.trim() || "(none)"}` : ""}${units.filter((u) => u === units[i]).length > 1 ? `, one clip with scenes ${units.map((u, j) => (u === units[i] ? j + 1 : 0)).filter(Boolean).join(" and ")}` : ""}): ${(s.text || "").trim() || "(empty)"}`);
+  const fps = Number(project.frame_rate) || 25, units = (project.scenes || []).map(genUnitId), lines = (project.scenes || []).map((s, i) => isVideoClip(s) ? `Scene ${i + 1} (${planSeconds(s, project).toFixed(2)} s${s.excluded ? ", left out" : ""}): a video clip from the media bin. It has no prompt, and its length is set on the timeline.` : `Scene ${i + 1} (${(effFrames(s, project) / effFps(s, project)).toFixed(2)} s${s.excluded ? ", left out" : ""}${refsOf(ownerOf(project, s), project.fixed_references)}${typeof s.anchor === "string" ? `, own prefix: ${s.anchor.trim() || "(none)"}` : ""}${units.filter((u) => u === units[i]).length > 1 ? `, one clip with scenes ${units.map((u, j) => (u === units[i] ? j + 1 : 0)).filter(Boolean).join(" and ")}` : ""}): ${(s.text || "").trim() || "(empty)"}`);
   const vars = (project.variables || []).map((v) => `$${v.name} = ${v.value}`);
   return [`Anchor (also called prefix, put in front of every scene prompt): ${(project.anchor || "").trim() || "(empty)"}`, `Postfix (${project.postfix_enabled === false ? "switched off" : "on"}): ${(project.postfix || "").trim() || "(empty)"}`, `Negative prompt: ${(project.negative || "").trim() || "(empty)"}`,
     `Variables: ${vars.length ? "" : "(none)"}`, ...vars, `Default clip length: ${((project.num_frames_per_scene || 97) / fps).toFixed(2)} seconds at ${fps} fps.`, ...lines].join("\n");
@@ -89,7 +89,7 @@ export function catalogOf(ps) {
   if (!ps || !ps.activeModules) return [];
   const values = ps.currentValues();
   return ps.activeModules().flatMap((m) => Object.entries(m.settings || {}).filter(([, spec]) => ["bool", "int", "float", "enum", "text", "multiline", "string"].includes(spec.type) || !spec.type)
-    .map(([name, spec]) => ({ module: m.id, title: m.title || m.id, name, label: spec.label || name, type: spec.type || "text", min: spec.min, max: spec.max, options: spec.type === "enum" ? (spec.options || []).map((o) => o.value) : undefined,
+    .map(([name, spec]) => ({ module: m.id, title: m.title || m.id, name, label: spec.label || name, type: spec.type || "text", min: spec.min, max: spec.max, options: spec.type === "enum" ? (spec.options || []).map((o) => o.value) : undefined, labels: spec.type === "enum" ? (spec.options || []).map((o) => String(o.label || o.value)) : undefined,
       now: values[m.id] && values[m.id][name] !== undefined ? values[m.id][name] : spec.default, hint: String(spec.hint || "").slice(0, 160) })));
 }
 
@@ -116,23 +116,58 @@ export function actionFailed(result) {
   return /^(not done|no such|unknown change|that action is not|that scene cannot|the story was not changed|story not changed|every scene already has|cut words not saved|shortcut not saved|not changed|not saved|changed \d+ of \d+)/i.test(String(result));
 }
 
-export function applyAction(project, ev, ps, api, app) {
+const NUMBERING = new Set(["add_scene", "cut_scene", "set_story"]);          // the changes after which scenes have other numbers
+/** The scenes as the model has to count them from now on, for the answer to a change that moved the numbers. */
+const numbering = (project) => `The scenes are numbered like this now: ${(project.scenes || []).map((s, i) => { const t = isVideoClip(s) ? "a video clip" : (ownerOf(project, s).text || "").replace(/\s+/g, " ").trim(); return `${i + 1} = ${t.length > 50 ? `${t.slice(0, 50)}…` : t || "(empty)"}`; }).join("; ")}.`;
+
+/** How a new Story goes into the scenes: at the cut words, or whole into the first scene when there are none. */
+async function storyPlan(api, story) {
+  const words = api.storyMarkers ? await Promise.resolve(api.storyMarkers()).then((r) => r && r.markers, () => null) : null;
+  return words && !words.length ? { whole: story } : { scenes: (await api.storySplit(story)).scenes };
+}
+const putStory = (pr, plan, shown) => (plan.scenes ? applyStory(pr, plan.scenes, shown) : applyUnsplitStory(pr, plan.whole));
+
+/** What a card has to tell beside the change itself: the prompt that would be replaced, the scenes that would go. `known`: see applyAction. -> lines */
+export async function aboutAction(project, ev, api, known = null) {
+  const pr = project.project, a = ev.args || {};
+  if (ev.tool === "change_many") return (await Promise.all((a.changes || []).map((x) => aboutAction(project, x, api, known)))).flat();
+  if (ev.tool === "edit_scene") {
+    const at = sceneAt(pr, known, a.scene), sc = pr.scenes[at];
+    if (!sc) return [];
+    return [...(at + 1 !== Number(a.scene) ? [`The scenes have moved since: this is scene ${at + 1} now.`] : []), ...(typeof a.text === "string" && a.text.trim() && !isVideoClip(sc) ? [`The prompt of scene ${at + 1} now: ${(ownerOf(pr, sc).text || "").trim() || "(empty)"}`] : [])];
+  }
+  if (ev.tool === "set_story" && api) {
+    const plan = await storyPlan(api, String(a.text || "")), copy = JSON.parse(JSON.stringify(pr));
+    if (!plan.scenes) return ["There are no cut words, so the whole text becomes the prompt of the first scene. The other scenes stay as they are."];
+    putStory(copy, plan, shownStory(pr));
+    const left = new Set((copy.scenes || []).map((s) => s.id)), gone = storyRoots(pr).filter((s) => !left.has(s.id)), made = gone.filter((s) => (pr.scene_renders || {})[s.id]).length;
+    return gone.length ? [`This removes ${gone.length} scene${gone.length === 1 ? "" : "s"}${made ? `, ${made === gone.length ? "" : `${made} of them `}with the video already made` : ""}: ${gone.map((s) => (s.text || "").trim() || "(empty)").join("; ")}`] : [];
+  }
+  return [];
+}
+
+/** The place in the plan of the scene the model calls number `k`. `known`: the ids in the order the model was told, so a scene moved or removed meanwhile is never mistaken for another. */
+const sceneAt = (pr, known, k) => (known ? (pr.scenes || []).findIndex((s) => s.id === known[Number(k) - 1]) : Number(k) - 1);
+
+export function applyAction(project, ev, ps, api, app, known = null) {
   if (ev.tool === "change_many") {            // one question, many changes: each is made as if it had been asked alone, in order
     return (async () => {
       const list = (ev.args && ev.args.changes) || [], seen = [];
       for (const c of list) {
-        try { seen.push(String(await applyAction(project, { tool: c.tool, args: c.args }, ps, api, app))); } catch (err) { seen.push(`not done: ${(err && err.message) || "it failed"}`); }
+        try { seen.push(String(await applyAction(project, { tool: c.tool, args: c.args }, ps, api, app, known))); } catch (err) { seen.push(`not done: ${(err && err.message) || "it failed"}`); }
       }
       const bad = seen.filter((r) => actionFailed(r));
       return bad.length ? `changed ${list.length - bad.length} of ${list.length}: ${bad[0]}` : `${list.length} changes made`;
     })();
   }
-  const a = ev.args || {}, n = (project.project.scenes || []).length;
+  const a = ev.args || {}, n = (project.project.scenes || []).length, place = (k) => sceneAt(project.project, known, k);
+  const isClip = (at) => isVideoClip(project.project.scenes[at]);
   const grid = gridOf(ps && ps.slots && ps.slots()) || undefined;       // lengths the model makes
   const secs = (pr, sc, s) => snapFrames(s * effFps(sc, pr), "round", grid);
   if (ev.tool === "edit_scene") {
-    const at = Number(a.scene) - 1;
+    const at = place(a.scene);
     if (!(at >= 0 && at < n)) return "no such scene";
+    if (isClip(at)) return `not changed: scene ${at + 1} is a video clip. It has no prompt, and its length is set by its edges on the timeline`;
     project.edit((pr) => {
       const sc = pr.scenes[at];
       const own = ownerOf(pr, sc);        // a cut's prompt and prefix are the whole uncut scene's
@@ -153,16 +188,22 @@ export function applyAction(project, ev, ps, api, app) {
         if ((first.references || []).length) sc.references = [...new Set([...first.references, ...(sc.references || [])])];
         if (first.source_image && !sc.source_image) sc.source_image = first.source_image;
       }
-      const after = Number.isInteger(a.after) ? a.after : pr.scenes.length - 1;
+      const before = Number.isInteger(a.after) ? pr.scenes[sceneAt(pr, known, a.after)] : null;
       pr.scenes.splice(pr.scenes.indexOf(sc), 1);
-      pr.scenes.splice(Math.min(Math.max(after, 0), pr.scenes.length), 0, sc);
+      pr.scenes.splice(before && before !== sc ? pr.scenes.indexOf(before) + 1 : pr.scenes.length, 0, sc);
+      if (before && pr.timeline_manually_ordered && Array.isArray(pr.timeline_order)) {          // a cut ordered by hand plays it there too
+        const order = pr.timeline_order.filter((id) => id !== sc.id), at = order.indexOf(before.id);
+        order.splice(at < 0 ? order.length : at + 1, 0, sc.id);
+        pr.timeline_order = order;
+      }
       return true;
     });
     return "Scene added";
   }
   if (ev.tool === "copy_reference") {
-    const to = Number(a.scene) - 1, from = Number(a.from_scene) - 1;
+    const to = place(a.scene), from = place(a.from_scene);
     if (!(to >= 0 && to < n && from >= 0 && from < n && to !== from)) return "no such scene";
+    if (isClip(to)) return `not changed: scene ${to + 1} is a video clip, it uses no references`;
     project.edit((pr) => { const src = ownerOf(pr, pr.scenes[from]), dst = ownerOf(pr, pr.scenes[to]); dst.references = [...(src.references || [])]; if (src.source_image) dst.source_image = src.source_image; else delete dst.source_image; return true; });
     if (app && app.selection) app.selection.pick(project.project.scenes[to].id);        // the media bin shows the references of the picked scene
     return `Scene ${to + 1} uses the references of scene ${from + 1}`;
@@ -170,28 +211,28 @@ export function applyAction(project, ev, ps, api, app) {
   if (ev.tool === "run_action" && app) {
     const act = (app.actions || []).find((x) => x.id === a.action);
     if (!act || (act.when && !act.when())) return "that action is not available now";
-    const ids = (a.scenes || []).map((k) => (project.project.scenes[k - 1] || {}).id).filter(Boolean);
+    const ids = (a.scenes || []).map((k) => (project.project.scenes[place(k)] || {}).id).filter(Boolean);
     if (app.selection && ids.length) ids.forEach((id, i) => app.selection.pick(id, { additive: i > 0 }));
     Promise.resolve().then(() => act.run()).catch((e) => c.toast.warn({ text: `${act.label}: ${(e && e.message) || e}` }));
     return `Started: ${act.label}`;
   }
   if (ev.tool === "set_story" && api) {
     const shown = shownStory(project.project), pid = project.project.id;
-    return Promise.resolve(api.storySplit(String(a.text || ""))).then(({ scenes }) => {
+    return storyPlan(api, String(a.text || "")).then((plan) => {
       if (!project.project || project.project.id !== pid) return "another project was opened, so the Story was not changed";
       let did = false;
-      project.edit((pr) => { did = Boolean(applyStory(pr, scenes, shown)); return did; });
-      return did ? `Story rewritten (${scenes.length} scene${scenes.length === 1 ? "" : "s"})` : "the Story was not changed";
+      project.edit((pr) => { did = Boolean(putStory(pr, plan, shown)); return did; });
+      return did ? plan.scenes ? `Story rewritten (${plan.scenes.length} scene${plan.scenes.length === 1 ? "" : "s"})` : "Story written into the first scene" : "the Story was not changed";
     }, (e) => `Story not changed: ${(e && e.message) || e}`);
   }
   if (ev.tool === "share_reference") {
-    const from = Number(a.from_scene) - 1;
+    const from = place(a.from_scene);
     if (!(from >= 0 && from < n)) return "no such scene";
     let given = 0;
     project.edit((pr) => {
       const src = ownerOf(pr, pr.scenes[from]), fx = pr.fixed_references || {};
       for (const sc of pr.scenes) {
-        if (sc === src || ownerOf(pr, sc) !== sc) continue;
+        if (sc === src || ownerOf(pr, sc) !== sc || isVideoClip(sc)) continue;
         const plan = sceneReferences(sc, fx), add = (src.references || []).filter((id) => !plan.ids.includes(id));
         if (add.length && plan.ids.length + add.length <= MAX_REFERENCES) { sc.references = [...(sc.references || []), ...add]; given += 1; }
       }
@@ -200,7 +241,7 @@ export function applyAction(project, ev, ps, api, app) {
     return given ? `${given} scene${given === 1 ? "" : "s"} got the references of scene ${from + 1}` : "every scene already has them";
   }
   if (ev.tool === "cut_scene") {
-    const at = Number(a.scene) - 1;
+    const at = place(a.scene);
     if (!(at >= 0 && at < n)) return "no such scene";
     let did = false;
     project.edit((pr) => { const sc = pr.scenes[at]; did = Boolean(split(pr, sc.id, typeof a.at_seconds === "number" ? Math.round(a.at_seconds * effFps(sc, pr)) : undefined)); return did; });
@@ -220,8 +261,11 @@ export function applyAction(project, ev, ps, api, app) {
     return ev.tool === "remove_variable" ? `Removed $${a.name}` : `Set $${a.name}`;
   }
   if ((ev.tool === "save_shortcut" || ev.tool === "remove_shortcut") && api) {
-    const done = ev.tool === "remove_shortcut" ? api.deleteShortcut(a.name) : api.saveShortcut({ name: a.name, triggers: a.triggers, replacements: a.replacements, enabled: true, category: a.category || "", sub_category: "" }, a.existing ? a.name : undefined);
-    return Promise.resolve(done).then(() => (ev.tool === "remove_shortcut" ? `Deleted shortcut ${a.name}` : `Saved shortcut ${a.name}`), (e) => `Shortcut not saved: ${(e && e.message) || e}`);
+    const save = async () => {          // a shortcut that exists keeps its place in the library, and stays off when it was off
+      const cur = (a.existing && ((await Promise.resolve(api.shortcuts ? api.shortcuts() : null) || {}).shortcuts || []).find((x) => x.name === a.name)) || {};
+      return api.saveShortcut({ name: a.name, triggers: a.triggers, replacements: a.replacements, enabled: cur.enabled !== false, category: a.category || cur.category || "", sub_category: a.category && a.category !== cur.category ? "" : cur.sub_category || "" }, a.existing ? a.name : undefined);
+    };
+    return Promise.resolve(ev.tool === "remove_shortcut" ? api.deleteShortcut(a.name) : save()).then(() => (ev.tool === "remove_shortcut" ? `Deleted shortcut ${a.name}` : `Saved shortcut ${a.name}`), (e) => `Shortcut not saved: ${(e && e.message) || e}`);
   }
   if (ev.tool === "edit_shortcuts" && api) {
     return (async () => {
@@ -248,7 +292,7 @@ export function applyAction(project, ev, ps, api, app) {
     const spec = (ps.modulesById()[a.module] || { settings: {} }).settings[a.setting];
     if (!spec) return "no such setting";
     const value = a.value;
-    return Promise.resolve(ps.setModuleValue(a.module, a.setting, value)).then(() => saveFailed(ps) || `${a.title || a.module}: ${a.label || a.setting} set to ${value}`);
+    return Promise.resolve(ps.setModuleValue(a.module, a.setting, value)).then(() => saveFailed(ps) || `${a.title || a.module}: ${a.label || a.setting} set to ${a.shown ?? value}`);
   }
   if (ev.tool === "set_clip_length" && typeof a.seconds === "number" && a.seconds > 0) {
     project.edit((pr) => { pr.num_frames_per_scene = snapFrames(a.seconds * (Number(pr.frame_rate) || 25), "round", grid); return true; });
@@ -257,7 +301,7 @@ export function applyAction(project, ev, ps, api, app) {
   return "unknown change";
 }
 
-/** Ask whether the helper may make a change. `ev`: { summary, reason }. -> Promise<boolean>; closing the window means no. */
+/** Ask whether the helper may make a change. `ev`: { summary, reason, about: more lines }. -> Promise<boolean>; closing the window means no. */
 export function askAction(ev, signal) {
   return new Promise((resolve) => {
     let settled = false;
@@ -265,7 +309,7 @@ export function askAction(ev, signal) {
     const done = (yes) => { if (settled) return; settled = true; clearTimeout(late); win.close("answered"); resolve(yes); };
     const no = c.button.md({ label: "Disallow", tone: "ghost", onClick: () => done(false) }), yes = c.button.md({ label: "Allow", tone: "primary", onClick: () => done(true) });
     const win = c.modal.generic({ title: "Allow the helper to change the project?", subtitle: ev.reason || "", size: "md", closeOnOutside: false, closeOnEsc: false,
-      body: c.region.stack({ gap: "sm", children: [c.text.sm({ text: ev.summary })] }), actions: [no, yes], onClose: () => { if (!settled) { settled = true; resolve(false); } } });
+      body: c.region.stack({ gap: "sm", children: [c.text.sm({ text: ev.summary }), ...(ev.about || []).map((text) => c.hint.default({ text }))] }), actions: [no, yes], onClose: () => { if (!settled) { settled = true; resolve(false); } } });
     if (signal) { if (signal.aborted) done(false); else signal.addEventListener("abort", () => done(false)); }          // the request was stopped: the question goes away as a no
   });
 }
@@ -371,7 +415,7 @@ export function openHelper(app, origin) {
     const message = draft.trim(), inp = inputs(), eng = engineOf(inp);
     if (!message) return;
     if (!eng) { c.toast.warn({ text: "The helper needs an engine model: set one in Composer > Enhance." }); return; }
-    const turn = { you: message, thinking: "", live: "", reply: "", status: "", done: [], t0: Date.now(), t1: 0, open: false, seed: Math.floor(Math.random() * PHRASES.length), stopped: false, abort: new AbortController(), pid: p.project.id };
+    const turn = { you: message, thinking: "", live: "", reply: "", status: "", done: [], t0: Date.now(), t1: 0, open: false, seed: Math.floor(Math.random() * PHRASES.length), stopped: false, abort: new AbortController(), pid: p.project.id, known: (p.project.scenes || []).map((s) => s.id) };
     turns().forEach((t) => { t.open = false; t.planOpen = false; t.kept = null; });            // a new message never leaves a thought open
     turns().filter((t) => !t.t1).forEach(stopTurn);                        // new input stops what is still working; the server then reads the old message together with this one
     log.set(p.project.id, [...turns(), turn]); draft = ""; box.setValue(""); active += 1; busy = true; pin = true; paint(true);
@@ -422,17 +466,20 @@ export function openHelper(app, origin) {
       })();
       else if (ev.kind === "action_request") (async () => {
         turn.waiting = true; paint();
-        const answer = turn.stopped ? false : await waited(askAction(ev, turn.abort.signal)), yes = answer === true && !turn.stopped && !elsewhere();
+        const about = turn.stopped || elsewhere() ? [] : await aboutAction(p, ev, app.api, turn.known).catch(() => []);
+        const answer = turn.stopped ? false : await waited(askAction({ ...ev, about }, turn.abort.signal)), yes = answer === true && !turn.stopped && !elsewhere();
         turn.waiting = false;
         let result, tell = (line) => turn.done.push(line);
         const tools = ev.tool === "change_many" ? ((ev.args || {}).changes || []).map((x) => x.tool) : [ev.tool];
-        const act = () => (elsewhere() ? `Not done: ${ev.summary} (another project was opened)` : applyAction(p, ev, app.pipeline, app.api, app));
+        const act = () => (elsewhere() ? `Not done: ${ev.summary} (another project was opened)` : applyAction(p, ev, app.pipeline, app.api, app, turn.known));
         try { if (yes && !tools.includes("run_action")) ({ result, tell } = await make(turn, tools, act)); else result = answer === null ? `No answer in time: ${ev.summary} not done` : yes ? await act() : turn.stopped ? `Stopped: ${ev.summary} not done` : answer === true ? `Not done: ${ev.summary} (another project was opened)` : `Refused: ${ev.summary}`; }
         catch (err) { result = `Not done: ${ev.summary} (${err && err.message ? err.message : "it failed"})`; }       // the answer below must go out, or the request waits ten minutes
         tell(result);
         paint();
         const failed = yes && actionFailed(result);
-        const sent = answer !== null ? await app.api.enhancerEditDecision(ev.id, yes, failed || (!yes && (answer === true || turn.stopped)) ? String(result) : "").catch(() => null) : null;
+        let told;
+        if (yes && !failed && NUMBERING.has(ev.tool)) { turn.known = p.project.scenes.map((s) => s.id); told = { text: numbering(p.project), scenes: turn.known.length }; }
+        const sent = answer !== null ? await app.api.enhancerEditDecision(ev.id, yes, failed || (!yes && (answer === true || turn.stopped)) ? String(result) : "", told).catch(() => null) : null;
         if (answer !== null && !sent) { turn.done.push(yes ? "The answer could not be sent to the Helper, so it does not know whether the change was made." : "The answer could not be sent to the Helper."); paint(); }
         if (sent && sent.ok === false && yes && !failed) { turn.done.push("The Helper had already stopped waiting for that answer, but the change was made."); paint(); }        // the model is told what really happened (no answer at all: the server says so itself)
       })();
@@ -456,7 +503,7 @@ export function openHelper(app, origin) {
     try {
       r = await app.api.enhancerChatAttach(`helper:${p.project.id}`, (ev) => {
         if (ev.kind === "begin") {
-          turn = { you: String(ev.message || ""), thinking: "", live: "", reply: "", status: "", done: [], t0: Date.now() - (Number(ev.seconds) || 0) * 1000, pid: p.project.id, t1: 0, open: false, seed: Math.floor(Math.random() * PHRASES.length), stopped: false, abort: new AbortController() };
+          turn = { you: String(ev.message || ""), thinking: "", live: "", reply: "", status: "", done: [], t0: Date.now() - (Number(ev.seconds) || 0) * 1000, pid: p.project.id, known: (p.project.scenes || []).map((s) => s.id), t1: 0, open: false, seed: Math.floor(Math.random() * PHRASES.length), stopped: false, abort: new AbortController() };
           log.set(p.project.id, [...turns(), turn]); active += 1; busy = true; pin = true;
           if (!tick) tick = setInterval(paint, 1000);
           heard = hear(turn);

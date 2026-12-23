@@ -65,13 +65,16 @@ def parse_edits(text):
     return re.sub(r"\n{3,}", "\n\n", clean).strip(), found
 
 
-def decide(proposal, allow, failed="") -> bool:
-    """The page's answer to a proposal. `failed`: why an allowed change could not be made. -> whether a proposal was waiting for it."""
+def decide(proposal, allow, failed="", told="", scenes=None) -> bool:
+    """The page's answer to a proposal. `failed`: why an allowed change could not be made. `told`: what the model has to know after it (how the
+    scenes are numbered now), with how many `scenes` there are. -> whether a proposal was waiting for it."""
     slot = _DECISIONS.get(str(proposal))
     if slot is None or slot["event"].is_set():              # one answer to a question: the first
         return False
     slot["allow"] = bool(allow)
     slot["failed"] = str(failed or "")[:300]
+    slot["told"] = str(told or "")
+    slot["scenes"] = scenes if isinstance(scenes, int) and not isinstance(scenes, bool) and scenes >= 0 else None
     slot["event"].set()
     return True
 

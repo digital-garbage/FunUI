@@ -1275,6 +1275,12 @@ def test_a_call_whose_closing_marker_never_comes_is_still_a_call():
     cut = []
     list(eng.Engine._pieces(["<|tool_call>call:edit_scene{scene:1,te"], eng.Splitter(d), cut, d))                                  # cut off by the length limit: told as unreadable, not dropped
     assert cut and cut[0]["name"] == "edit_scene" and cut[0].get("unreadable")
+    json_like = eng.Dialect("json", call_open="<c>", call_close="</c>", parse=eng._json_call)
+    for written, read in (('<c>{"name": "edit_scene", "arguments": {"scene": 1, "text": "a red fox runs thr', False), ('<c><function=edit_scene><parameter=text>a red fox runs thr', False),
+                          ('<c>{"name": "edit_scene", "arguments": {"scene": 1}}', True), ('<c><function=edit_scene><parameter=scene>1</parameter></function>', True)):
+        cut = []
+        list(eng.Engine._pieces([written], eng.Splitter(json_like), cut, json_like))
+        assert len(cut) == 1 and ("unreadable" not in cut[0]) is read, written          # half a text is never taken for the whole one
 
 
 def _llama_that_writes(tokens):
@@ -1871,3 +1877,22 @@ def test_stop_of_the_job_ends_a_rewrite_and_prismml_asks_before_it_fetches_anyth
     with pytest.raises(gguf.NeedsInstall) as asked:
         prism.ensure_server(lambda t: None)
     assert not ran and "PrismML" in asked.value.what
+
+
+def test_tool_calls_left_when_the_rounds_ran_out_are_said_instead_of_done(tiny, comfyui, monkeypatch):
+    from engine.modules.prompt_enhancer import engine as eng, nodes
+    monkeypatch.setattr(nodes, "ENGINE", tiny)
+    monkeypatch.setattr(tiny.tok, "chat_template", "tools {{ tools }}", raising=False)
+    monkeypatch.setattr(eng, "dialect_for", lambda *a, **k: type("D", (), {"call_open": "<c>"})())
+    nodes.CONVOS.clear()
+
+    def stream(messages, **kw):
+        call = {"name": "find_settings", "args": {"query": "x"}}
+        yield {"kind": "call", "call": call}
+        yield {"kind": "end", "calls": [call], "tokens": 1, "tps": 1.0}
+    monkeypatch.setattr(tiny, "stream", stream, raising=False)
+    out = nodes.chat_reply("h:rounds", "what can be set?", engine_model="tiny", max_length=8, on_event=lambda ev: None, helper={"sheet": "x", "scenes": 1})
+    assert out["ok"] and "Stopped after 4 rounds" in out["reply"] and "not done" in out["reply"]
+    clip = eng.EngineClip(tiny, handler=lambda call: "ok", tools=[{}])
+    clip.run("", "hi")
+    assert clip.unfinished

@@ -256,5 +256,9 @@ test("a message that failed comes back above the one being written meanwhile", a
     fail(new Error("connection lost"));
     await new Promise((r) => setTimeout(r, 50));
     assert.equal(box().value, "first message\n\nsecond, still being written");
+    const again = chat(app, (f) => off.push(f)), written = () => again.node.querySelector("textarea[aria-label=Message]").value;          // the tab was left and opened again
+    assert.equal(written(), "first message\n\nsecond, still being written");
+    app.project.project = { id: "q", scenes: [] };
+    assert.equal(chat(app, (f) => off.push(f)).node.querySelector("textarea[aria-label=Message]").value, "", "another project has its own");
   } finally { off.forEach((f) => f()); teardownDom(); }
 });

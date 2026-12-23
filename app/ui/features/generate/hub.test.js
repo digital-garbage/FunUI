@@ -357,6 +357,23 @@ test("the Training preview uses the new project length without changing the save
   assert.equal(slots[1].inputs.file_1, "original.safetensors");
 });
 
+test("the Training preview runs with the LoRA module on, tells when it is queued and is dropped when no longer wanted", async () => {
+  const requests = [];
+  let cancelled = 0, queued = 0;
+  const { app, doc } = rig("idle", { generate: async (req) => { requests.push(req); return true; }, cancel: () => { cancelled += 1; } });
+  doc.scenes = [{ id: "a", text: "Fixture", frames_mode: "project" }];
+  app.pipeline.slots = () => [{ id: "module.lora", module: "lora", inputs: {} }, { id: "s", roles: [{ at: "generation.seed", input: "seed" }], inputs: {} }];
+  app.pipeline.keepOn = (slots, id) => slots.map((s) => ({ ...s, on: id }));
+  await app.runner.preview({ lora: "a.safetensors", seed: 77, onQueued: () => { queued += 1; } });
+  assert.equal(requests[0].slots[0].on, "lora");
+  assert.equal(queued, 1);
+  assert.equal(requests[0].inputs.s.seed, 77);
+  const stopped = await app.runner.preview({ lora: "a.safetensors", wanted: () => false });
+  assert.match(stopped.error, /stopped/);
+  assert.equal(requests.length, 1);
+  assert.equal(cancelled, 0);
+});
+
 test("the guided tour follows Generate when the queued state replaces its button", async (t) => {
   const { default: tour } = await import("../tour/index.js");
   let redraw, startTour;

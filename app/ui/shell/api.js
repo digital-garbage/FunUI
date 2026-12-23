@@ -141,8 +141,8 @@ export const api = {
   enhancerChatClear: (conversation) => call("POST", "/api/m/conditioning_prompt_enhancer/chat_clear", { conversation }),
   /** The person's answer to a rule change the model proposed. */
   enhancerBriefingAnswer: (id, text) => call("POST", "/api/m/conditioning_prompt_enhancer/briefing_answer", { id, text: text || "" }),
-  enhancerEditDecision: async (id, allow, failed = "") => {          // the answer to a question reaches the Helper, or says it did not: one more try after a failed send
-    const send = () => call("POST", "/api/m/conditioning_prompt_enhancer/edit_decision", { id, allow: !!allow, failed: String(failed || "") });
+  enhancerEditDecision: async (id, allow, failed = "", told = undefined) => {          // the answer to a question reaches the Helper, or says it did not: one more try after a failed send
+    const send = () => call("POST", "/api/m/conditioning_prompt_enhancer/edit_decision", { id, allow: !!allow, failed: String(failed || ""), ...(told ? { told: told.text, scenes: told.scenes } : {}) });
     try { return await send(); } catch (_) {
       await new Promise((r) => setTimeout(r, 1500));
       const again = await send();

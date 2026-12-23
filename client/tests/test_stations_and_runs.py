@@ -418,6 +418,9 @@ def test_the_menus_get_every_features_settings_and_only_stations_get_cards():
     holder["inputs"]["settings"] = json.dumps({"_off": {"all": True}})
     off = stations.switched_off(stations.tree_of(slots), caps)
     assert {"two_stage", "lora", "compile_model"} <= off, "every module, as the screen says"
+    holder["inputs"]["settings"] = json.dumps({"_off": {"all": True, "modules": ["lora"], "keep": ["lora"]}})
+    off = stations.switched_off(stations.tree_of(slots), caps)
+    assert "lora" not in off and "two_stage" in off, "a run that is about one module keeps it on"
 
 
 def test_the_aspect_source_reshapes_the_size_by_the_chosen_basis(monkeypatch):
@@ -607,6 +610,25 @@ def test_a_menu_that_opens_asks_the_backend_for_its_files_now():
     state["files"] = ["a", "adapter"]
     backend.caps_kept = (backend.session, backend.caps_kept[1], 0.0)          # old answer
     assert web._caps(backend, fresh=True) == {"models": ["a", "adapter"]}      # waited for, not served stale
+
+
+def test_files_the_backend_wrote_itself_are_asked_for_before_the_next_run():
+    import types
+    from client import web
+    files, failing = ["a"], [False]
+
+    class Conn:
+        def capabilities(self, timeout=None):
+            if failing[0]:
+                raise OSError("busy")
+            return {"models": list(files)}
+    backend = types.SimpleNamespace(session=types.SimpleNamespace(conn=Conn()), caps_error="")
+    web._caps(backend)
+    files.append("preview")
+    backend.caps_changed, failing[0] = True, True
+    assert web._caps(backend) == {"models": ["a"]} and backend.caps_changed          # it could not say yet: asked again next time
+    failing[0] = False
+    assert web._caps(backend) == {"models": ["a", "preview"]} and not backend.caps_changed
 
 
 def test_with_no_backend_the_editor_still_builds_the_stations_and_keeps_every_setting_it_is_given():

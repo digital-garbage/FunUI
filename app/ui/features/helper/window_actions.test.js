@@ -174,3 +174,64 @@ test("a batch makes every change of its list, and says how many failed", async (
   const part = await applyAction(p, { tool: "change_many", args: { changes: [{ tool: "edit_scene", args: { scene: 1, text: "x" } }, { tool: "edit_scene", args: { scene: 7, text: "y" } }] } });
   assert.match(part, /^changed 1 of 2: no such scene/);
 });
+
+import { aboutAction } from "./window.js";
+
+const story = (words) => ({ storyMarkers: async () => ({ markers: words }), storySplit: async (text) => ({ scenes: text.split(/\s*\nqcut\n\s*/) }) });
+const three = () => {
+  const project = { frame_rate: 24, num_frames_per_scene: 97, scenes: ["one fox", "two owls", "three deer"].map((text, i) => ({ id: "abc"[i], text, source: { type: "carry" } })), scene_renders: { b: { media: {} } } };
+  return { project, edit: (fn) => fn(project) };
+};
+
+test("a story without cut words goes into the first scene and leaves the others, and the card says so", async () => {
+  const p = three(), ev = { tool: "set_story", args: { text: "a new line" } };
+  assert.match((await aboutAction(p, ev, story([])))[0], /There are no cut words/);
+  await applyAction(p, ev, null, story([]));
+  assert.deepEqual(p.project.scenes.map((s) => s.text), ["a new line", "two owls", "three deer"]);
+});
+
+test("the card of a story that is shorter names the scenes that go, and the project is not touched by asking", async () => {
+  const p = three(), about = await aboutAction(p, { tool: "set_story", args: { text: "one fox\nqcut\nthree deer" } }, story(["qcut"]));
+  assert.equal(about.length, 1);
+  assert.match(about[0], /^This removes 1 scene, with the video already made: two owls$/);
+  assert.equal(p.project.scenes.length, 3);
+  assert.deepEqual(await aboutAction(p, { tool: "set_story", args: { text: "a\nqcut\nb\nqcut\nc" } }, story(["qcut"])), []);
+});
+
+test("the card of a prompt change shows the prompt as it is", async () => {
+  assert.deepEqual(await aboutAction(three(), { tool: "edit_scene", args: { scene: 2, text: "x" } }), ["The prompt of scene 2 now: two owls"]);
+});
+
+test("a scene number means the scene the model was told about, also after the person moved or removed scenes", async () => {
+  const p = three(), known = ["a", "b", "c"];
+  p.project.scenes.reverse();
+  applyAction(p, { tool: "edit_scene", args: { scene: 1, text: "still the first" } }, null, null, null, known);
+  assert.equal(p.project.scenes.find((s) => s.id === "a").text, "still the first");
+  assert.match((await aboutAction(p, { tool: "edit_scene", args: { scene: 1, text: "x" } }, null, known))[0], /this is scene 3 now/);
+  p.project.scenes = p.project.scenes.filter((s) => s.id !== "b");
+  assert.equal(applyAction(p, { tool: "edit_scene", args: { scene: 2, text: "x" } }, null, null, null, known), "no such scene");
+});
+
+test("a scene added on a timeline ordered by hand plays after the scene it was added after", () => {
+  const p = three();
+  Object.assign(p.project, { timeline_manually_ordered: true, timeline_order: ["c", "a", "b"] });
+  applyAction(p, { tool: "add_scene", args: { text: "new", after: 3 } });
+  const made = p.project.scenes.at(-1).id;
+  assert.deepEqual(p.project.timeline_order, ["c", made, "a", "b"]);
+});
+
+test("a video clip is told as one with its own length, and is not changed as if it had a prompt", () => {
+  const p = three();
+  p.project.scenes[1] = { id: "b", source: { type: "video" }, source_dur: 3.5 };
+  assert.match(sheetOf(p.project), /Scene 2 \(3\.50 s\): a video clip/);
+  assert.match(applyAction(p, { tool: "edit_scene", args: { scene: 2, seconds: 9 } }), /^not changed: scene 2 is a video clip/);
+  assert.equal(p.project.scenes[1].frames_mode, undefined);
+});
+
+test("saving over a shortcut keeps where it stands in the library and that it is off", async () => {
+  const saved = [], api = { shortcuts: async () => ({ shortcuts: [{ name: "sunset", triggers: ["s"], replacements: ["old"], enabled: false, category: "Light", sub_category: "Evening" }] }), saveShortcut: async (...x) => { saved.push(x); } };
+  await applyAction({ project: { scenes: [] } }, { tool: "save_shortcut", args: { name: "sunset", triggers: ["s"], replacements: ["new"], existing: true } }, null, api);
+  assert.deepEqual(saved[0], [{ name: "sunset", triggers: ["s"], replacements: ["new"], enabled: false, category: "Light", sub_category: "Evening" }, "sunset"]);
+  await applyAction({ project: { scenes: [] } }, { tool: "save_shortcut", args: { name: "dawn", triggers: ["d"], replacements: ["x"], existing: false } }, null, api);
+  assert.deepEqual(saved[1], [{ name: "dawn", triggers: ["d"], replacements: ["x"], enabled: true, category: "", sub_category: "" }, undefined]);
+});

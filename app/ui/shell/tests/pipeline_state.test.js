@@ -289,6 +289,9 @@ test("a value edit is in the live slots at once, before any save answers", async
   const sink = () => PS.slots().find((x) => x.id === "cfg").inputs.values;
   PS.setAllOff(true);
   assert.strictEqual(JSON.parse(sink())._off.all, true);
+  const copied = PS.keepOn(structuredClone(PS.slots()), "alg");
+  assert.deepStrictEqual(JSON.parse(copied.find((x) => x.id === "cfg").inputs.values)._off.keep, ["alg"], "a run about one module says so in its own copy");
+  assert.strictEqual(JSON.parse(sink())._off.keep, undefined, "the project keeps what it had");
 });
 
 test("a project opened after another does not inherit the first one's pending switch", async () => {

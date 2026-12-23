@@ -73,6 +73,7 @@ function typedOf(app) {
   const root = sc && isGenerative(sc) ? unitRoot(open, genUnitId(sc)) : null;
   return root ? (root.text || "").trim() : undefined;
 }
+const drafts = new Map();          // project id -> what is typed and not sent yet: it outlives a change of tab, a closed Composer and another project
 const firstOf = (r) => Object.values(r.rewrites || {})[0];
 
 // Every message has a chat id that only rises: the enhancer numbers its runs by its clock, and a comment takes the next number after everything it has seen,
@@ -96,7 +97,8 @@ export { engineOf, scrollParent };
 
 export function chat(app, own) {
   const p = app.project, page = c.region.stack({ gap: "sm" });
-  let refocus = false, last = null, all = [], live = null, writing = null, tick = 0, replying = false, stick = true, alive = true, key = "", draft = "", runs = app.lastRun.n;
+  let refocus = false, last = null, all = [], live = null, writing = null, tick = 0, replying = false, stick = true, alive = true, key = "", runs = app.lastRun.n;
+  const draft = () => drafts.get((p.project || {}).id) || "", setDraft = (v, id = (p.project || {}).id) => { if (v) drafts.set(id, v); else drafts.delete(id); };
   own(() => { alive = false; clearTimeout(tick); });
   const rounds = () => { const r = p.pref("enhance_chat", []); return Array.isArray(r) ? r : []; };
   const first = firstOf;
@@ -146,11 +148,11 @@ export function chat(app, own) {
     const notesBox = c.collapsible.default({ label: `Notes (${String(p.pref("enhance_notes", "") || "").split("\n").filter((x) => x.trim()).length})`,
       body: c.region.stack({ gap: "xs", children: [c.hint.default({ text: "Standing instructions, one per line. Every rewrite and chat reply starts with them; the model can add and drop lines when you tell it something lasting." }),
         c.textarea.md({ label: "Notes", rows: 4, value: String(p.pref("enhance_notes", "") || ""), placeholder: "e.g. warm light, no rain", onCommit: (v) => { p.setPref("enhance_notes", v.trim()); draw(true); } })] }) });
-    const box = c.textarea.md({ label: "Message", rows: 2, value: draft, placeholder: "Ask something, or leave a comment: warmer light, no rain", onInput: (v) => { draft = v; } });
+    const box = c.textarea.md({ label: "Message", rows: 2, value: draft(), placeholder: "Ask something, or leave a comment: warmer light, no rain", onInput: (v) => setDraft(v) });
     // A comment waits and goes with the next prompt; a message gets an answer now (needs a conversation and an encoder of its own).
     const slot = ((app.pipeline && app.pipeline.slots()) || []).find((x) => x.node === NODE), inp = (slot && slot.inputs) || {};
     const tail = convo.length ? convo[convo.length - 1] : last;
-    const comment = () => { if (addComment(app, draft, last, tail)) { draft = ""; draw(true); } };
+    const comment = () => { if (addComment(app, draft(), last, tail)) { setDraft(""); draw(true); } };
     const eng = engineOf(inp), canChat = inp.to_chat === true && Boolean(inp.encoder_file || eng);
     // The model proposes a change to one of its own rules: the person decides, an allowed text is saved into the project.
     const proposal = async (ev, sl) => {
@@ -166,13 +168,13 @@ export function chat(app, own) {
           if (bad) why = String(bad); else if (refusal) why = String(refusal);
         }
       } catch (err) { why = String((err && err.message) || "saving failed"); }       // the model is told what really happened, never left waiting
-      await app.api.enhancerEditDecision(ev.id, answer, why).catch(() => c.toast.warn({ text: "The answer could not be sent to the Helper, so it does not know whether the change was made." }));
+      await app.api.enhancerEditDecision(ev.id, answer, why).catch(() => c.toast.warn({ text: "The answer could not be sent to the model, so it does not know whether the change was made." }));
     };
     const shown = () => (p.project.scenes || []).find((s) => s.id === app.selection.focus && isGenerative(s)) || (p.project.scenes || []).find(isGenerative);
     const say = async () => {
-      const message = draft.trim();
+      const message = draft().trim();
       if (!message || replying) return;
-      replying = true; draft = ""; draw(true);
+      replying = true; setDraft(""); draw(true);
       const sentIn = p.project && p.project.id;
       const pick = ["temperature", "top_p", "top_k", "min_p", "repetition_penalty", "presence_penalty", "max_length", "compact", "context_tokens", "thinking", "thinking_chat", "greedy", "seed", "encoder_file", "engine_model", "self_edit", "precision", "prefix_cache", "lookup_tokens", "compile_decode", "chat_prompt", "notes_prompt", "compact_prompt", "edit_prompt", "edit_text_prompt"];
       try {
@@ -194,7 +196,7 @@ export function chat(app, own) {
         } else r = await app.api.enhancerChat(body);
         if (r && r.compacted) c.toast.warn({ text: "The conversation was getting long: the earlier turns were summarised." });
         if (r && ((r.remember || []).length || (r.forget || []).length) && (p.project && p.project.id) === sentIn) p.setPref("enhance_notes", applyNotes(p.pref("enhance_notes", ""), r.remember, r.forget));
-      } catch (e) { draft = [message, draft].filter((x) => x.trim()).join("\n\n"); c.toast.warn({ text: `No reply: ${(e && e.message) || e}` }); }
+      } catch (e) { setDraft([message, drafts.get(sentIn) || ""].filter((x) => x.trim()).join("\n\n"), sentIn); c.toast.warn({ text: `No reply: ${(e && e.message) || e}` }); }
       refocus = app.dom.typingIn(page.node, "TEXTAREA"); replying = false; stick = true; look(true);        // forced: a person typing the next message must still see this answer arrive
     };
     page.set([c.label.section({ text: "Chat" }), c.hint.default({ text: "Send gets an answer now. Comment is kept and goes with the next prompt as part of one message. Both need \"Send everything into chat\" (Enhance tab): with it off the enhancer gets each prompt alone, and what was said here stays out. Reset starts over." }),

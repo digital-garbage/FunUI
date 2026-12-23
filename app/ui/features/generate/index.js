@@ -217,11 +217,12 @@ export default {
     };
     /** One run for the Training window: the pipeline as it is, the LoRA module set to try only `lora`, the picked scene (else the first one) and the project's own settings.
      *  Nothing is put on the timeline; resolves to {image} or {error}. */
-    app.runner.preview = async ({ lora, strength = 1 }) => {
+    /** One run with the LoRA being trained and nothing else in the LoRA module. `wanted()`: asked again right before the run is queued; `onQueued`: from then on Stop ends this run. */
+    app.runner.preview = async ({ lora, strength = 1, seed, wanted = () => true, onQueued = () => {} }) => {
       if (await upscaling()) return { busy: true, error: "An upscale model is running. It shares the backend's model memory, so the preview waits for it." };
       if (busy || held || g.state().phase === QUEUED || g.state().phase === RUNNING) return { busy: true, error: "A run is already going: the preview waits for it." };       // after the wait: a Generate may have started meanwhile
       if (!p.project) return { error: "Open a project first: the preview uses its settings." };
-      const frozen = structuredClone(app.pipeline.slots() || []);
+      const frozen = app.pipeline.keepOn ? app.pipeline.keepOn(structuredClone(app.pipeline.slots() || []), "lora") : structuredClone(app.pipeline.slots() || []);       // also while the module, or every enhancement, is off: a preview without the LoRA shows nothing
       const slot = frozen.find((s) => s.module === "lora");
       if (!slot) return { error: "The LoRA module is not in this pipeline, so there is nowhere to try the LoRA. Turn it on in Settings ▸ Models & Pipeline." };
       slot.bypassed = false;
@@ -235,12 +236,14 @@ export default {
       busy = true; draw();
       try {
         await Promise.all((app.beforeRun || []).map((f) => f().catch(() => {})));
-        const { inputs, unwired, left } = await buildInputs({ project: snap, scene: root, slots: frozen, expand, frames, hooks: app.inputHooks, prefix: (app.promptPrefix || []).flatMap((f) => { try { return f(root, snap); } catch { return []; } }) });
+        const { inputs, unwired, left } = await buildInputs({ project: snap, scene: root, slots: frozen, expand, frames, hooks: app.inputHooks, ...(Number.isInteger(seed) ? { seed: () => seed } : {}), prefix: (app.promptPrefix || []).flatMap((f) => { try { return f(root, snap); } catch { return []; } }) });
         if (unwired) tell(unwiredText(unwired, left));
         if (await upscaling()) return { busy: true, error: "An upscale model is running. It shares the backend's model memory, so the preview waits for it." };
+        if (!wanted()) return { error: "The preview was stopped." };
         const done = g.waitForTerminal();
         const queued = await g.generate({ sceneId: root.id, projectId: snap.id, inputs, slots: frozen });
         if (!queued) { done.cancel(); return { error: (g.run.state.error && g.run.state.error.message) || "The preview could not be queued. Is a backend connected?" }; }
+        if (wanted()) onQueued(); else g.cancel();
         const end = await done;
         const images = g.run.state.images;
         if (end === g.DONE && images.length) return { image: images[images.length - 1] };

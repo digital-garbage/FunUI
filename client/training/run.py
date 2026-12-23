@@ -6,6 +6,7 @@ The sets, captions and tags live here (with the media); the learning runs on the
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 import uuid
@@ -133,6 +134,7 @@ def register(table, base: str, backend, caps_fn) -> None:
     base = base + "/api/m/training_lora"
     sending = Sending()
     wanted = {"steps": 0}
+    seen = {"wrote": None}
 
     def session():
         s = backend.session
@@ -171,7 +173,6 @@ def register(table, base: str, backend, caps_fn) -> None:
                 if not sending.hand_over(mine):
                     return
                 payload = {"set": request["set"], "model": request["model"], "settings": request["settings"], "items": items}
-                import json
                 status, _h, data = conn._request("POST", BASE + "/start", json.dumps(payload).encode(), {"Content-Type": "application/json"}, timeout=120)
                 answer = json.loads(data or b"{}")
                 if status != 200:
@@ -207,9 +208,14 @@ def register(table, base: str, backend, caps_fn) -> None:
         if mine is not None:
             return web.json_response(mine)
         if s is None:
-            return web.json_response({"state": "idle", "run": "", "step": 0, "total": 0, "loss": [], "loss_from": 0, "times": []})
+            return web.json_response({"state": "idle", "run": "", "step": 0, "total": 0, "loss": [], "loss_from": 0, "times": [], "no_backend": True})
         try:
             status, _h, data = await off(lambda: s.conn._request("GET", f"{BASE}/run?since={int(req.rel_url.query.get('since') or 0)}", None, None, 30))
+            now = json.loads(data or b"{}") if status == 200 else {}
         except Exception as exc:  # noqa: BLE001
             return web.json_response({"error": str(exc)}, status=502)
+        if isinstance(now, dict) and now.get("state") not in (None, "idle", "training"):          # it paused or ended: a LoRA file was written that the last list of files does not have
+            wrote = (now.get("run"), now.get("state"), now.get("step"))
+            if wrote != seen["wrote"]:
+                seen["wrote"], backend.caps_changed = wrote, True
         return web.Response(status=status, body=data, content_type="application/json")

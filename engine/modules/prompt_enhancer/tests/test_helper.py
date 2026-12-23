@@ -120,6 +120,7 @@ def test_the_helper_is_given_each_thing_once_and_never_the_chat_conversation(mon
 
     class Clip:
         tools = handler = None
+        unfinished = False
         def __init__(self, *a, **k): pass
         def run(self, system, user, rounds=(), **k):
             asked.append(f"{system}\n{rounds}\n{user}")
@@ -633,3 +634,44 @@ def test_shortcut_calls_past_five_point_to_the_shortcut_batch():
     acts.singles["save_shortcut"] = 5
     out = acts({"name": "save_shortcut", "args": {"name": "a", "triggers": ["a"], "replacements": ["y"], "reason": "r"}})
     assert out.startswith("Error") and "edit_shortcuts" in out
+
+
+def test_a_choice_saved_by_its_fingerprint_is_read_and_set_by_its_name():
+    files = {"module": "upscale", "name": "model", "title": "Upscale", "label": "Model file", "type": "enum", "options": ["", "ab" * 32, "cd" * 32], "labels": ["(none)", "sharp.safetensors", "soft.safetensors"], "now": "ab" * 32}
+    seen = []
+
+    def on_event(ev):
+        if ev["kind"] == "action_request":
+            seen.append(ev)
+            threading.Timer(0.01, lambda: rules.decide(ev["id"], True)).start()
+    acts = helper.Actions(1, on_event, wait=2, settings=[files])
+    told = acts({"name": "find_settings", "args": {"query": "upscale model"}})
+    assert "sharp.safetensors, soft.safetensors" in told and "now sharp.safetensors" in told and "abab" not in told
+    refused = acts({"name": "set_setting", "args": {"module": "upscale", "setting": "model", "value": "other.safetensors", "reason": "r"}})
+    assert refused.startswith("Error") and "soft.safetensors" in refused and "cdcd" not in refused
+    assert acts({"name": "set_setting", "args": {"module": "upscale", "setting": "model", "value": "Soft.safetensors", "reason": "r"}}).startswith("Allowed")
+    assert seen[0]["args"]["value"] == "cd" * 32 and seen[0]["summary"].endswith("sharp.safetensors -> soft.safetensors")
+
+
+def test_two_choices_with_the_same_name_are_told_apart_by_their_value():
+    spec = {"module": "m", "name": "f", "type": "enum", "options": ["a1", "b2"], "labels": ["same", "same"], "now": "a1"}
+    assert "one of a1, b2; now a1" in helper.line(spec)
+    assert helper.Actions(1, lambda ev: None, settings=[spec]).check({"module": "m", "setting": "f", "value": "same"})[0].startswith("Error")
+
+
+def test_the_model_hears_how_the_scenes_are_numbered_after_a_change_that_moved_them():
+    def on_event(ev):
+        if ev["kind"] == "action_request":
+            threading.Timer(0.01, lambda: rules.decide(ev["id"], True, "", "The scenes are numbered like this now: 1 = a; 2 = b.", 5)).start()
+    acts = helper.Actions(2, on_event, wait=2)
+    out = acts({"name": "set_story", "args": {"text": "a\nqcut\nb", "reason": "r"}})
+    assert out.startswith("Allowed") and out.endswith("The scenes are numbered like this now: 1 = a; 2 = b.")
+    assert acts.scenes == 5
+    assert "1 to 5" in acts({"name": "edit_scene", "args": {"scene": 6, "text": "x", "reason": "r"}})
+
+
+def test_a_tool_block_cut_off_in_the_middle_is_not_run():
+    text, calls = helper.parse_calls('Sure.\nTOOL: edit_scene\n{"scene": 1, "text": "a red fox runs through the')
+    assert text == "Sure." and "cut off" in calls[0]["error"] and calls[0]["args"] == {}
+    whole = helper.parse_calls('TOOL: edit_scene\n{"scene": 1, "text": "a red fox"}')[1][0]          # only the closing word is missing
+    assert "error" not in whole and whole["args"]["text"] == "a red fox"
