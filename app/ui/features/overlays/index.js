@@ -18,8 +18,10 @@ export default {
     const pictures = async () => { const list = (await app.api.media()).media || []; learn(list); return list.filter((m) => m.kind === "image"); };
 
     async function open(kind, existing) {
+      const pid = p.project && p.project.id;
       let bin = [];
       if (kind === "image") { try { bin = await pictures(); } catch (err) { return c.toast.warn({ text: `Could not read the media bin: ${err.message}` }); } }
+      if (!p.project || p.project.id !== pid) return;           // another project was opened while the bin was read
       openDialog({ kind, existing, bin, projectWidth: p.project ? p.project.width : undefined, onSave: (s) => edit((pr) => {
         if (existing) return ov.update(pr, existing.id, s);
         const at = app.playhead.at, made = kind === "text" ? ov.addText(pr, at, s) : ov.addImage(pr, s.media_ref, s.label, at);
@@ -61,10 +63,10 @@ export default {
     app.addMenu.push(addEntry);        // listed under the timeline's "＋ Add"
     const offDrop = onMediaDrop("lane:overlay", async (item, lane, e, where) => {       // a picture dropped on an overlay lane becomes an overlay there
       if (item.kind !== "image" || !p.project) return c.toast.warn({ text: "Only a picture can be laid over the cut." });
+      const pid = p.project.id, sec = app.timelineView && app.timelineView.timeAt ? app.timelineView.timeAt(e.clientX) : app.playhead.at;       // where it was let go, whatever scrolls meanwhile
+      const lanes = ov.lanesOf(p.project), laneId = (lanes[lanes.length - 1 - where.row] || {}).id;       // lanes draw top-first
       let name = "Image"; try { name = ((await app.api.media()).media || []).find((m) => m.id === item.id).name; } catch { /* keep the generic label */ }
-      const row = where.row, lanes = ov.lanesOf(p.project), laneId = (lanes[lanes.length - 1 - row] || {}).id;       // lanes draw top-first
-      const sec = app.timelineView && app.timelineView.timeAt ? app.timelineView.timeAt(e.clientX) : app.playhead.at;
-      edit((pr) => ov.addImage(pr, item.id, name, sec, laneId));
+      if (p.project && p.project.id === pid) edit((pr) => ov.addImage(pr, item.id, name, sec, laneId));
     });
     return () => { const k = app.addMenu.indexOf(addEntry); if (k >= 0) app.addMenu.splice(k, 1); offDrop(); const at = app.timelineLanes.indexOf(entry); if (at >= 0) app.timelineLanes.splice(at, 1); app.say("timeline.lanes"); };
   },

@@ -122,12 +122,6 @@ test("a reference video is prepared as the project says, and untouched when it i
   learn([]);
 });
 
-test("the project's start picture fit reaches the fit slot", async () => {
-  const s = [{ id: "f", node: "FunUIFitPicture", roles: [{ at: "project.picture_fit", input: "fit" }], inputs: { fit: "crop" } }];
-  const run = (project) => buildInputs({ project, scene: {}, slots: s, expand: async () => null });
-  assert.deepEqual((await run({ picture_fit: "pad", video: {} })).inputs.f, { fit: "pad" });
-});
-
 test("the project's Short side / Long side choice reaches the aspect slot", async () => {
   const s = [{ id: "a", node: "FunUIAspectSize", roles: [{ at: "project.video", input: "width" }, { at: "project.video", input: "height" }, { at: "project.resolution_basis", input: "basis" }], inputs: { width: 1344, height: 768, basis: "short" } }];
   const run = (project) => buildInputs({ project, scene: {}, slots: s, expand: async () => null });

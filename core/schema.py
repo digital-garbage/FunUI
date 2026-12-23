@@ -175,28 +175,6 @@ def validate_traits(value: Any, module_id: str):
     return value
 
 
-def refuse_or_warn(problems: List[str], where: str, guards_off: bool) -> None:
-    """Raise, or say it and carry on.
-
-    Full control means the user asked for the raw behaviour -- a one-step
-    schedule, a width the model cannot use -- so a refusal becomes a warning.
-    It is never silent: a run made without the guards has to be identifiable as
-    one afterwards, because the consequences land later than the choice.
-    """
-    if not problems:
-        return
-    if not guards_off:
-        # RuntimeError, not SchemaError: SchemaError means a DECLARATION is
-        # wrong and the module does not load. This is a value supplied at run
-        # time, and the run is what stops.
-        raise RuntimeError(f"{where}:\n  " + "\n  ".join(problems))
-
-    from . import log
-    for problem in problems:
-        log.warning(where, f"{problem} -- allowed because full control is on, "
-                           f"and the consequences are yours")
-
-
 def validate_provides(value: Any, module_id: str) -> dict:
     """Named capabilities: {name: callable}."""
     if value is None:

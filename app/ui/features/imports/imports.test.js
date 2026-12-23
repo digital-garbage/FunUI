@@ -51,3 +51,22 @@ test("a picture dropped on a scene is its first frame where the model takes one,
     stop();
   }
 });
+
+test("what was dropped or picked does not land in a project opened meanwhile, nor beside a clip removed meanwhile", async () => {
+  const other = { id: "Q", frame_rate: 24, scenes: [{ id: "z", text: "" }] };
+  for (const [target, item] of [["a", { id: "p1", kind: "image" }], [null, { id: "p1", kind: "image" }], [null, { id: "v1", kind: "video" }]]) {
+    const { doc, app, stop } = stand([]);
+    app.project.edit = (fn) => fn(app.project.project);
+    drop(target, item);
+    app.project.project = other;
+    await wait();
+    assert.deepEqual([doc.scenes.length, other.scenes.length], [1, 1]);
+    stop();
+  }
+  const { doc, stop } = stand([]);
+  drop("a", { id: "p1", kind: "image" });
+  doc.scenes.length = 0;
+  await wait();
+  assert.equal(doc.scenes.length, 0);
+  stop();
+});

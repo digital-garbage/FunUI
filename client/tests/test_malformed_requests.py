@@ -50,3 +50,46 @@ def test_what_is_known_about_the_backend_is_told_without_waiting_for_it(tmp_path
             backend.session = types.SimpleNamespace(conn=types.SimpleNamespace(health=lambda: asked.append(1)), mode="remote", close=lambda: None)
             return (await (await tc.get("/fun/api/backend?known=1")).json())["phase"]
     assert asyncio.run(go()) == "connected" and not asked
+
+
+@pytest.mark.parametrize("path,body,status,words", [
+    ("/fun/api/m/training_lora/clips", b"nope", 400, "not valid JSON"),
+    ("/fun/api/m/block_influence/clear", b"", 400, "not valid JSON"),
+    ("/fun/api/m/training_lora/taggers/remove", b"null", 500, "The Log has the details"),
+    ("/fun/api/m/taste/keys/import?name=no%2Fname", b"zip", 400, "A key name starts with a letter"),
+])
+def test_a_request_that_fails_is_answered_with_a_sentence(tmp_path, path, body, status, words):
+    async def go():
+        async with TestClient(TestServer(make(tmp_path))) as tc:
+            answer = await tc.post(path, data=body, headers={"Content-Type": "application/json"})
+            return answer.status, str(await answer.json())
+    got, text = asyncio.run(go())
+    assert got == status and words in text
+
+
+def test_an_answer_that_already_began_is_not_replaced(tmp_path):
+    from aiohttp import web as aio
+    from shared import answers
+
+    async def go():
+        async def half(req):
+            out = aio.StreamResponse()
+            await out.prepare(req)
+            await out.write(b"first")
+            raise RuntimeError("later")
+        app = aio.Application(middlewares=[answers.in_words])
+        app.on_response_prepare.append(answers.mark_started)
+        app.router.add_get("/half", half)
+        async with TestClient(TestServer(app)) as tc:
+            answer = await tc.get("/half")
+            try:
+                return await answer.read()
+            except Exception:  # noqa: BLE001  cut off, as it should be
+                return b"cut"
+    assert b"could not" not in asyncio.run(go())
+
+
+@pytest.mark.parametrize("family", [[], {}, 5, None])
+def test_a_model_name_that_is_not_text_is_no_model(family):
+    from client import stations
+    assert stations.project_of([{"id": "model", "inputs": {"family": family}}], {})["model"].get("family") in (family, None, "")

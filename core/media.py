@@ -299,7 +299,7 @@ def save_upload(orig_name: str, data: bytes, limit=..., mid: str | None = None, 
     }
     if apart:
         entry["apart"] = True
-    if entry["kind"] == "video":
+    if entry["kind"] in ("video", "audio"):
         entry["sound"] = _has_sound(config.MEDIA_DIR / filename)
     if entry["kind"] in ("image", "video"):
         entry["width"], entry["height"] = _dims(config.MEDIA_DIR / filename, entry["kind"]) or (0, 0)

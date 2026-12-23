@@ -1,6 +1,6 @@
 // Generate / Selected / Stop: queue generated units one after another and put each result on its clips.
 import { composer as c } from "../../composer/composer.js";
-import { isGenerative, isVideoClip, genUnitId, unitRoot, effFrames, effFps } from "../../shell/scenes.js";
+import { isGenerative, isVideoClip, genUnitId, unitRoot, effFrames } from "../../shell/scenes.js";
 import { dropMedia } from "../../shell/edits.js";
 import { pickTake, renderFor, takesOf } from "../../shell/takes.js";
 import { QUEUED, RUNNING } from "../../shell/run.js";
@@ -94,12 +94,13 @@ export default {
     }
     async function runUnits(units, times = 1, once = {}) {
       if (checking) return;                       // the click before this one is still being looked at
+      const pid = p.project && p.project.id;       // the project of the click: another one opened during the checks does not start in its place
       checking = true; stopped = false; draw();
       let may = false;
       try { may = await mayRun() && !stopped; } finally { checking = false; if (!may) draw(); }
       if (!may) return;
+      if (!p.project || p.project.id !== pid) { tell("Not started: another project was opened."); draw(); return; }
       busy = true; draw();
-      const pid = p.project.id;
       let made = 0;
       said = false;
       if (failure) failure.remove();

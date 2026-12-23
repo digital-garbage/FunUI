@@ -6,9 +6,8 @@ import { plainly } from "../../shell/plainly.js";
 import { DRIVEN } from "../../shell/scenes.js";
 import { familyOf } from "../../shell/frame_grid.js";
 import { seedMode, stepsNote } from "./field.js";
-import { labelOf, showing, shownValues, sourcesFor, waiting as greyed } from "./wiring.js";
+import { labelOf, showing, shownValues, waiting as greyed } from "./wiring.js";
 
-const SEP = "\0", NEW_GROUP = "\0new";
 const fed = (v) => Array.isArray(v);
 export const plain = (n) => { const t = String(n).replace(/_/g, " ").replace(/\b(lora|sla|vae|gguf|fp8|int8)\b/gi, (w) => ({ lora: "LoRA", sla: "SLA", vae: "VAE", gguf: "GGUF", fp8: "FP8", int8: "INT8" })[w.toLowerCase()]); return t.charAt(0).toUpperCase() + t.slice(1); };          // a widget with no label of its own reads as words, not as its code name
 
@@ -42,7 +41,6 @@ const folderFor = (slot, w) => FOLDER[w.name] || MODULE_FOLDER[slot.module] || "
 export const needsChoice = (slot, spec, broken) => broken || spec === null || /Loader$/.test(slot.node) || Object.values(spec ? {} : slot.inputs || {}).some((v) => typeof v === "string" && FILE.test(v))
   || Boolean(spec) && ((spec.widgets || []).some((w) => NO_FILES(slot, w)) || (spec.widgets || []).some((w) => w.name === "steps" || w.name === "sampler_name"
     || (w.type === "COMBO" && [...(w.choices || []), (slot.inputs || {})[w.name]].some((v) => typeof v === "string" && FILE.test(v)))));
-const ALL_KEY = "funui_models_all";
 
 export const models = (app) => function mount(ctx = {}) {
   const ps = app.pipeline, api = app.api;
@@ -105,8 +103,6 @@ export const models = (app) => function mount(ctx = {}) {
         moved ? { changes: [{ slot: slot.id, name, was, now: value }], undo: () => put(was) } : null);
     };
   };
-  const confirm = (title, message, tone) => c.modal.dialogue({ title, message, tone, confirmLabel: title.split(" ")[0] }).result;
-
   const attentionRows = () => mods.attention().filter((a) => a.state !== "installed").map((a) => {
     if (a.state === "restart_required") return c.settingsRow.default({ label: a.title, hint: "Available after the backend restarts.",
       control: c.button.sm({ label: "Restart backend…", tone: "primary", onClick: () => app.maintenance.restart().catch((err) => c.toast.warn({ text: err.message })) }),
@@ -258,13 +254,6 @@ export const models = (app) => function mount(ctx = {}) {
     const marked = only ? new Set() : mods.troubles(), bare = loose.filter((t) => !marked.has(t)).map(plainly);          // what no row can be marked for is said here in full
     return [refused.length ? c.banner.warn({ text: `Could not save: ${refused.join(" ")}` }) : null, notes.length ? c.banner.info({ text: notes.join(" ") }) : null,
       incomplete.length ? c.banner.warn({ text: only ? incomplete.map(plainly).join(" ") : [bare.length < incomplete.length ? "Not ready to generate yet: open what is marked in red to see what it needs." : "Not ready to generate yet.", ...bare].join(" ") }) : connected === false && !only ? c.banner.info({ text: "No backend connected. Connect one in Settings ▸ Backend to generate." }) : ps.queueable() && !only ? c.hint.default({ text: "Every slot is filled - this pipeline is ready to generate." }) : null];
-  }
-
-  async function card() {
-    let url;
-    try { url = URL.createObjectURL(await api.settingsCard(slotsNow(), app.project.project && app.project.project.name, app.theme && app.theme.get ? app.theme.get() : "dark")); } catch (err) { return say(`Could not render the card: ${err.message}`); }
-    const win = c.modal.generic({ title: "Pipeline settings", size: "lg", body: c.viewer.media({ src: url, kind: "image" }), onClose: () => URL.revokeObjectURL(url) });
-    win.setFooter({ actions: [c.button.sm({ label: "Save PNG", tone: "primary", onClick: () => app.dom.download(url, "funui-settings.png") })] });
   }
 
   // A window for one part: its rows are drawn again whenever the page is, so a choice shows its effect at once.

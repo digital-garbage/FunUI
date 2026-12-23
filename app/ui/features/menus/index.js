@@ -1,10 +1,9 @@
-// The menubar: File, Edit, View, Help. What is not built yet is listed and greyed ("soon"), so the bar reads as v4's.
+// The menubar: File, Edit, View, Help.
 import { composer as c } from "../../composer/composer.js";
 import { list, remove } from "../../shell/project.js";
 import { segments } from "../../shell/scenes.js";
 import * as edits from "../../shell/edits.js";
 
-const soon = (label, hint = "soon") => ({ id: "-", label, hint, disabled: true });
 const sceneIds = (p) => segments(p).filter((s) => s.kind === "scene").map((s) => s.id);
 
 export default {
@@ -30,7 +29,7 @@ export default {
       },
       load: () => choose("Load project file", "a FunUI project .json", ".json,application/json", false, async ([file]) => {
         let data; try { data = JSON.parse(await file.text()); } catch { throw new Error("That is not a project file."); }
-        await p.importProject(data);
+        await p.importProject(data, (text) => c.toast.warn({ text }));
       }),
       import: () => choose("Import media", "images, clips, audio", undefined, true, async (files) => {
         const r = await app.api.uploadMedia(files);

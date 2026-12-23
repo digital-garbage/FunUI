@@ -1008,9 +1008,11 @@ def _run(manifest, ctx) -> dict:
     if any(str(role).startswith("reference_") and files_in for role, files_in in prepared["media"].items()):
         _say(ctx, "reading the reference files", compact="Reading reference files")
     ref_plan = _reference_plan(manifest, ctx, width, height, frames_out)
-    ref_items = ([{"type": "image", "data": im} for im in images_in] + ref_plan["items"]) if ref_plan["items"] else None
+    ref_items = _numbered(ref_plan["items"], images_in)
     if ref_items and images_in and "<picture" in spoken.lower():
-        ctx.note("Pictures", f"the first and last frame count as pictures in the prompt too: the first reference picture is <Picture {len(images_in) + 1}>")
+        shown = sum(i["type"] == "image" for i in ref_plan["items"])
+        told = " and ".join(f"the {'first' if p['index'] == 0 else 'last'} frame is <Picture {shown + n}>" for n, p in enumerate(pictures_in, 1))
+        ctx.note("Pictures", f"<Picture 1> in the prompt is the first reference picture; {told}" if shown else f"in the prompt, {told}")
     # Pictures, clips and sounds first: everything the text model does for this run then follows in one go, and nothing pushes it off the card in between.
     if pictures_in or ref_plan["blocks"]:
         _say(ctx, "encoding the pictures and references", compact="Encoding references")
@@ -1309,6 +1311,15 @@ def _pictures(manifest, ctx, width: int, height: int) -> list:
                                      "fit. Crop it to the clip's shape to avoid that.")
             out.append({"index": index, "image": pictures.load(path, width, height, stretch=True)})
     return out
+
+
+def _numbered(items: list, frames: list):
+    """What the text model reads, in the order the prompt counts it: the reference pictures, then the first and the last frame, then clips and sounds.
+    <Picture 1> is so the first reference with and without a first frame. None without references: the frames then go in on their own."""
+    if not items:
+        return None
+    pictures = [i for i in items if i["type"] == "image"]
+    return [*pictures, *({"type": "image", "data": im} for im in frames), *(i for i in items if i["type"] != "image")]
 
 
 def _probe_line(p) -> str:

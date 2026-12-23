@@ -81,22 +81,25 @@ def _reads_markup(run) -> bool:
 
 
 def _pictures(run) -> list:
-    """Every picture the job carries, for a model that sees them; clips and sounds are left out. None when there is no picture.
+    """The pictures the job carries, for a model that sees them; clips and sounds are left out. None when there is no picture.
+    Reference pictures go before a first and a last frame: a clip that has any is described from those alone, numbered as its prompt numbers them.
+    A model that makes pictures counts the picture to edit as its first one, so there all of them are shown.
     The previous scene's last frame comes first when the person wants it shown, and is left out when not."""
     from PIL import UnidentifiedImageError
 
     from backend import pictures
     media = run.values.get("media") or {}
-    out = []
-    roles = ["source_image", "last_image", *sorted((r for r in media if re.fullmatch(r"reference_\d+", r)), key=lambda r: int(r.rsplit("_", 1)[1]))]
+    frames, references = ["source_image", "last_image"], sorted((r for r in media if re.fullmatch(r"reference_\d+", r)), key=lambda r: int(r.rsplit("_", 1)[1]))
     carried = str(run.settings.get("carried_picture") or "")
-    if carried in roles:
-        roles.remove(carried)
-        if run.settings.get("last_frame") is True:
-            roles.insert(0, carried)
-    for item in [m for role in roles for m in (media.get(role) or [])[:1]]:
-        try:
-            out.append(pictures.load(run.ctx.assets.path(item["sha256"])))
-        except UnidentifiedImageError:                        # a clip or a sound
-            continue
-    return out or None
+    before = [carried] if carried in references and run.settings.get("last_frame") is True else []
+
+    def load(roles):
+        out = []
+        for item in [m for role in roles for m in (media.get(role) or [])[:1]]:
+            try:
+                out.append(pictures.load(run.ctx.assets.path(item["sha256"])))
+            except UnidentifiedImageError:                    # a clip or a sound
+                continue
+        return out
+    own = load([r for r in references if r != carried])
+    return load(before) + (load(frames) if not own or not run.values.get("frames") else []) + own or None

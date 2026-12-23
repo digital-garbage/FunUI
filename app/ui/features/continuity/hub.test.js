@@ -37,7 +37,7 @@ test("a dark last frame, a failed extraction and a missing predecessor each say 
 const make2 = (values, api, other = {}) => { const app = { api, pipeline: { currentValues: () => ({ continuity: values, ...other }) }, inputHooks: [], mediaMenu: [], project: { project: null, edit: () => true } }; hub.setup({ app }); return app.inputHooks[0]; };
 
 test("the end of the clip before goes on as a video with its sound and/or a sound, sized in frames, as the right kinds", async () => {
-  const { kinds, sounds } = await import("../../shell/bin.js");
+  const { kinds } = await import("../../shell/bin.js");
   const asked = [];
   const tail = async (pid, body) => { asked.push(body); return { video_id: "v1", audio_id: "a1", sound: true, notes: ["The file as generated is gone."] }; };
   const hook = make2({ carry: false, tail_video: true, tail_audio: true, tail_frames: 37 }, { tail, lastFrame: async () => assert.fail("the last picture is off") });
@@ -45,7 +45,7 @@ test("the end of the clip before goes on as a video with its sound and/or a soun
   const out = await hook({ project: p, scene: p.scenes[1], slots });
   assert.deepEqual(out.references, ["v1", "a1"]);
   assert.deepEqual([asked[0].frames, asked[0].video, asked[0].audio, asked[0].scene_id], [37, true, true, "a"]);
-  assert.deepEqual([kinds.get("v1"), kinds.get("a1"), sounds.has("v1")], ["video", "audio", true]);
+  assert.deepEqual([kinds.get("v1"), kinds.get("a1")], ["video", "audio"]);
   assert.match(out.notes[0], /as generated/);
 });
 

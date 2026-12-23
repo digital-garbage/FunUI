@@ -1,7 +1,7 @@
 // What one run sends: the scene's prompt (expanded with anchor/postfix/$variables), the project's video
 // settings, the scene's picked media -- each placed by the ROLE a pipeline slot declares, never by slot id.
 import { MAX_REFERENCES, referenceNumbers, sceneReferences, wireReferences } from "../../shell/reference_wiring.js";
-import { kinds, sounds } from "../../shell/bin.js";
+import { kinds } from "../../shell/bin.js";
 import { NOT_RATED, RATING_PREFIX, nameOf } from "../rating/choices.js";
 import { anchorOf, DRIVEN } from "../../shell/scenes.js";
 import { activeVideoInput, videoInputJson } from "../../shell/video_input.js";
@@ -31,7 +31,7 @@ export async function buildInputs({ project, scene, slots, expand, frames, words
 
   for (const { slot, role } of (slots || []).flatMap((s) => (s.roles || []).filter((r) => (r.at || "").startsWith("project.") && r.input).map((role) => ({ slot: s, role })))) {
     const video = project.video || {};
-    const v = role.at === "project.negative" ? project.negative : role.at === "project.resolution_basis" ? project.resolution_basis : role.at === "project.picture_fit" ? project.picture_fit
+    const v = role.at === "project.negative" ? project.negative : role.at === "project.resolution_basis" ? project.resolution_basis
       : DRIVEN[role.drives] ? (role.drives === "frames" && frames ? frames : project[DRIVEN[role.drives]]) : video[role.input];
     if (v !== undefined && v !== null && v !== "") put(slot, role.input, v);
   }

@@ -418,7 +418,7 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
     elif node == REFERENCE:
         widgets = [{"name": "media_id", "type": "STRING", "multiline": False, "default": "", "required": False,
                     "tooltip": "A picture the shot refers to as <Picture 1>, <Picture 2> ... in the prompt, counted without the empty slots. "
-                               "A First frame and a Last frame come first in that count. Empty: not used."}]
+                               "A First frame and a Last frame come after them in that count (before them for a model that makes pictures). Empty: not used."}]
         title = "Reference"
     elif node == SETTINGS:
         widgets = [{"name": "settings", "type": "STRING", "multiline": True, "default": "{}", "required": False,
@@ -649,7 +649,7 @@ def project_of(slots: List[dict], caps: dict) -> dict:
     by = _by_id(slots)
     m, p, s, g = by.get("model", {}), by.get("prompt", {}), by.get("size", {}), by.get("sampling", {})
     family = m.get("family")
-    model = families(caps).get(family)
+    model = families(caps).get(family) if isinstance(family, str) else None
     files, unread = {}, []
     if model is not None:
         for part in model.components:

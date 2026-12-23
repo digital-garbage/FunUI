@@ -6,7 +6,6 @@
 
 import { define } from "../internals/register.js";
 import { el } from "../internals/el.js";
-import { uid } from "../internals/ids.js";
 
 const pct = (v, min, max) => (max === min ? 0 : ((v - min) / (max - min)) * 100);
 

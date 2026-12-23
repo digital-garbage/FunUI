@@ -133,7 +133,6 @@ def _clean_source(raw) -> dict:
 #: How a picked reference video is got ready for the model (the loader choices): per project and per scene.
 #: `on` switches it; every number is a whole count or percent, `fit` is a word. Anything else is dropped.
 RESOLUTION_BASES = ("short", "long", "area")
-PICTURE_FITS = ("crop", "pad", "stretch")
 VIDEO_INPUT_FITS = ("crop", "pad", "stretch")
 VIDEO_INPUT_LIMITS = {"fps": (1, 1000), "skip_first": (0, 10 ** 6), "cut_last": (0, 10 ** 6), "every_nth": (1, 1000),
                       "frame_cap": (0, 10 ** 6), "width": (0, 16384), "height": (0, 16384), "multiple_of": (1, 256),
@@ -408,8 +407,6 @@ class Project:
     #: longer side of the clip the smaller / larger of the two, "area" keeps their pixel count (every project made before
     #: this setting existed: reading it as anything else would resize their clips).
     resolution_basis: str = "short"
-    #: How a start picture of another shape meets the clip: cut what overflows, pad the gap, or stretch.
-    picture_fit: str = "crop"
     #: Media ids marked "R", in mark order (R1, R2, ...): the order IS the identity.
     references: list = field(default_factory=list)
     #: Which clip's own resolution the final render takes: "" = the first clip on the timeline,
@@ -493,7 +490,6 @@ class Project:
             width=_int(d.get("width"), 768, 1, MAX_SETTING),
             height=_int(d.get("height"), 512, 1, MAX_SETTING),
             resolution_basis=d.get("resolution_basis") if d.get("resolution_basis") in RESOLUTION_BASES else "area",
-            picture_fit=d.get("picture_fit") if d.get("picture_fit") in PICTURE_FITS else "crop",
             references=[r for r in _blob(d.get("references"), list) if isinstance(r, str) and r][:256],
             export_size_from=_str(d.get("export_size_from"), "", 128),
             audio_tracks=_dicts(d.get("audio_tracks")),
@@ -570,19 +566,27 @@ def get(project_id: str) -> Project | None:
         raw = json.loads(path.read_text(encoding="utf-8"))
         project = Project.from_dict(raw)
         project.id = project_id                  # the file's name says who it is: a copied or edited file may hold another id
-        fields = raw if isinstance(raw, dict) else {}
-        lost = [k for k, v in fields.items() if _not_kept(v, getattr(project, k, v))]
-        scenes = fields.get("scenes")
-        if isinstance(scenes, list) and len(scenes) == len(project.scenes):
-            lost += [f"scene {n + 1} {k}" for n, (was, now) in enumerate(zip(scenes, project.scenes)) if isinstance(was, dict)
-                     for k, v in was.items() if _not_kept(v, getattr(now, k, v))]
-        if lost:
+        gone = lost(raw, project)
+        if gone:
             # The next save writes what was understood, so keep the file as it was.
-            _keep_a_copy(path, "not all of it: " + ", ".join(lost))
+            _keep_a_copy(path, "not all of it: " + ", ".join(gone))
         return project
     except (json.JSONDecodeError, OSError, UnicodeDecodeError, TypeError, ValueError, OverflowError, AttributeError) as exc:
         _keep_a_copy(path, exc)
         return None
+
+
+def lost(raw, project: Project) -> list[str]:
+    """What the file held that the project read from it does not: "timeline_order", "scene 2 references"."""
+    fields = raw if isinstance(raw, dict) else {}
+    out = [k for k, v in fields.items() if k != "id" and _not_kept(v, getattr(project, k, v))]
+    scenes = fields.get("scenes")
+    if isinstance(scenes, list) and len(scenes) == len(project.scenes):
+        out += [f"scene {n + 1} {k}" for n, (was, now) in enumerate(zip(scenes, project.scenes)) if isinstance(was, dict)
+                for k, v in was.items() if _not_kept(v, getattr(now, k, v))]
+    elif isinstance(scenes, list) and scenes:
+        out.append(f"{max(0, len(scenes) - len(project.scenes))} of {len(scenes)} scenes")
+    return out
 
 
 def _not_kept(was, now) -> bool:

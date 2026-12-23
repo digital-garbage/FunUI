@@ -36,8 +36,6 @@ export default {
       if (pick) app.openSettings(pick);
     }
 
-    const stillThere = (pid, key) => p.project && p.project.id === pid
-      && Object.values(p.project.scene_renders || {}).some((r) => r && r.media && keyOf(r.media) === key);
     async function run(media, pressed = false, project = null) {
       if (!p.project) return;
       if (!media || wentThrough(media, "upscale")) return;                    // never upscale twice, even after an interpolation in between

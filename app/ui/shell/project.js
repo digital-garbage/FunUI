@@ -343,7 +343,7 @@ export function createProject({ onChange, onError, onOpen, onSaved, onJoined, ke
      * on): imported always means "another one", even from the very checkout
      * it came from.
      */
-    async importProject(data) {
+    async importProject(data, tell = () => {}) {
       const mine = ++generation;
       await beforeSwitch(); await saved();
       const imported = await json("POST", `${BASE}/import`, data);
@@ -353,6 +353,8 @@ export function createProject({ onChange, onError, onOpen, onSaved, onJoined, ke
         remove(imported.id).catch(() => {});   // superseded -- see newProject()
         return project;
       }
+      const unread = imported.unread || [];
+      delete imported.unread;
       project = synced(imported);
       fresh = false;
       recent = [{ id: project.id, name: project.name }, ...recent];
@@ -360,6 +362,8 @@ export function createProject({ onChange, onError, onOpen, onSaved, onJoined, ke
       // a project file carries no media: a picture it named that is not in this bin is let go
       const lost = (id) => Boolean(here) && !here.has(id);
       const carried = dropMedia(project, lost);
+      if (carried) tell("Some pictures of this project are not in your media bin, so their slots are empty now. A project file carries no media.");
+      if (unread.length) tell(`Some of this file could not be read and was left out: ${unread.slice(0, 5).join(", ")}${unread.length > 5 ? ` and ${unread.length - 5} more` : ""}.`);
       forget();
       opened();
       // the cleared state is what the server keeps too (not through the edit timer: a pending edit of the old project must stay pending)

@@ -87,7 +87,7 @@ def register(table, base: str) -> None:
         """Take an exported key (the zip, as the raw request body) under `?name=`, streamed to a temp file."""
         name = req.query.get("name", "")
         if not store.valid(name):
-            return bad(f"{name!r} can't be a key name. {taste.KEY_RULE}")
+            return bad(f"{name!r} can't be a key name. {store.KEY_RULE}")
         fd, tmp = tempfile.mkstemp(suffix=".zip")
         size = 0
         try:

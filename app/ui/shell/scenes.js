@@ -23,8 +23,6 @@ export function unitRoot(p, unit) {
 /** What the model is given for a unit is held by its root: a cut shows and changes the root's, since the whole uncut scene is made at once. */
 export const UNIT_FIELDS = ["text", "anchor", "source_image", "first_frame", "last_frame", "references"];
 export const ownerOf = (p, sc) => (isSubclip(sc) && unitRoot(p, genUnitId(sc))) || sc;
-export const unitSceneIds = (p, unit) => (p.scenes || []).filter((s) => genUnitId(s) === unit && !s.excluded).map((s) => s.id);
-
 /** Frame counts a model can make: `base + k * step`. LTX is 8k+1; a family says its own (see the probe). */
 export const LTX_GRID = { step: 8, base: 1, fps: null };
 

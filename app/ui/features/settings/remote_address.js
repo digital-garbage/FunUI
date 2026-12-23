@@ -30,5 +30,3 @@ export function parseAddress(text) {
   if (out.port != null && !(out.port > 0 && out.port < 65536)) { delete out.port; out.wrongPort = true; }          // said, never replaced by 22 behind the person's back
   return out;
 }
-
-export const addressText = ({ host, port } = {}) => (host ? `${host}${port && port !== 22 ? `:${port}` : ""}` : "");

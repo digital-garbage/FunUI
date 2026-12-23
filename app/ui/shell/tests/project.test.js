@@ -737,8 +737,14 @@ test("a loaded project file keeps the pictures this bin holds and lets go of the
   project.scenes = [{ id: "s1", text: "", references: ["m2", "m1"] }];
   const p = createProject({});
   await p.start();
-  const loaded = await p.importProject({});
+  project.unread = ["scene 1 effects"];
+  const told = [];
+  const loaded = await p.importProject({}, (text) => told.push(text));
   assert.deepEqual([loaded.fixed_references, loaded.scenes[0].references], [{ m1: 1 }, ["m1"]]);
+  assert.equal(told.length, 2);
+  assert.match(told[0], /not in your media bin/);
+  assert.match(told[1], /left out: scene 1 effects\./);
+  assert.equal("unread" in loaded, false, "what was left out is told, not kept in the project");
 });
 
 test("leaving the page writes an edit the autosave timer has not reached, in a request that outlives the page", async () => {

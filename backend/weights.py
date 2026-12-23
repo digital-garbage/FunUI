@@ -13,7 +13,7 @@ import struct
 import threading
 import warnings
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, Optional, Tuple
 
 import torch
 
@@ -226,7 +226,3 @@ def assign(module: torch.nn.Module, state: Dict[str, torch.Tensor], what: str) -
         if value.is_floating_point() != state[key].is_floating_point():
             raise WeightsError(f"The {what} weight {key} is stored as {state[key].dtype}, but the model needs {value.dtype}: the file is not for this model or is damaged.")
     module.load_state_dict({k: state[k].to(own[k].dtype) for k in own}, strict=True)
-
-
-def keys_under(tensors: Dict[str, dict], prefix: str) -> List[str]:
-    return [k[len(prefix):] for k in tensors if k.startswith(prefix)]

@@ -18,7 +18,7 @@ from typing import Dict, Optional
 
 from aiohttp import web
 
-from shared import access
+from shared import access, answers
 from . import find, launch, stations
 from .delivered import Delivered
 from .runs import Runs
@@ -671,7 +671,8 @@ def _alone(state: Path) -> bool:
 
 def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> web.Application:
     from core import media, routes as core_routes
-    app = web.Application(client_max_size=1 << 30, middlewares=[who_may(key)])
+    app = web.Application(client_max_size=1 << 30, middlewares=[who_may(key), answers.in_words])
+    app.on_response_prepare.append(answers.mark_started)
     table = web.RouteTableDef()
     sockets = set()
     loop_box = {}

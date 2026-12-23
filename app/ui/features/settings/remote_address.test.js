@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseAddress, addressText } from "./remote_address.js";
+import { parseAddress } from "./remote_address.js";
 
 test("plain host, host:port and user@host:port", () => {
   assert.deepEqual(parseAddress("gpu.example.com"), { host: "gpu.example.com" });
@@ -17,8 +17,6 @@ test("nonsense ports are dropped, empty is empty", () => {
   assert.deepEqual(parseAddress("h:99999"), { host: "h", wrongPort: true });
   assert.equal(parseAddress("ssh -p abc root@h").wrongPort, true);
   assert.deepEqual(parseAddress("  "), {});
-  assert.equal(addressText({ host: "h", port: 22 }), "h");
-  assert.equal(addressText({ host: "h", port: 5 }), "h:5");
 });
 
 test("flags that take a value never become the host", () => {

@@ -23,7 +23,7 @@ from typing import Optional, Set
 
 from aiohttp import WSMsgType, web
 
-from shared import manifest as manifest_mod
+from shared import answers, manifest as manifest_mod
 
 from . import attention, attention_install
 from .assets import MAX_CHUNK, AssetError
@@ -786,7 +786,8 @@ class Server:
         return web.Response(text=PAGE, content_type="text/html")
 
     def app(self) -> web.Application:
-        app = web.Application(middlewares=[self.guard], client_max_size=MAX_CHUNK + 1024)
+        app = web.Application(middlewares=[self.guard, answers.in_words], client_max_size=MAX_CHUNK + 1024)
+        app.on_response_prepare.append(answers.mark_started)
         r = app.router
         r.add_get("/api/health", self.health)
         r.add_get("/api/capabilities", self.capabilities)

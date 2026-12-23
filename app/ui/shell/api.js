@@ -95,12 +95,6 @@ export const api = {
   setMediaSubject: (id, subject) => call("PATCH", `/api/media/${encodeURIComponent(id)}`, { subject }),
   readiness: () => call("GET", "/api/readiness"),
   kernelSpeed: () => call("GET", "/api/readiness?speed=1"),
-  /** The pipeline as a PNG (loaders, typed-in values, host torch/CUDA). -> a Blob. */
-  async settingsCard(slots, projectName, theme) {
-    const res = await fetch(`${BASE}/api/settings-card`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slots, project_name: projectName || null, theme: theme || "dark" }) });
-    if (!res.ok) throw new Error(why(res, await res.json().catch(() => null)));
-    return res.blob();
-  },
   describeNodes: (classes, fresh, family = "") => once(`nodes:${family}:${[...classes].sort().join(",")}`, () => call("GET", `/api/nodes?classes=${encodeURIComponent(classes.join(","))}${family ? `&family=${encodeURIComponent(family)}` : ""}${fresh ? "&fresh=1" : ""}`), fresh),
   system: () => once("system", () => call("GET", "/api/system")),
   stats: () => call("GET", "/api/stats"),

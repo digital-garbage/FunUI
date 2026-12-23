@@ -125,7 +125,7 @@ export function enhance(app, own) {
     const on = val("enabled", false), greedy = val("greedy", false);
     const styles = defaults && defaults.styles ? Object.keys(defaults.styles) : ["default", "dynamic"], style = styles.includes(val("style", "default")) ? val("style", "default") : "default";
     // A setting that hangs on another is greyed out, not hidden, while that one is off: `dep` names what it hangs on.
-    const engineSet = Boolean(String(val("engine_model", "")).trim() || val("encoder_file", "")), chat = val("to_chat", false), sum = val("compact", true), rate = val("pass_rating", false), encoder = Boolean(val("encoder_file", "")), pic = val("use_image", true), cont = continuityOn();
+    const engineSet = Boolean(String(val("engine_model", "")).trim() || val("encoder_file", "")), chat = val("to_chat", false), sum = val("compact", true), rate = val("pass_rating", false), pic = val("use_image", true), cont = continuityOn();
     const live = { own: val("scope", "whole") === "own", chat, rate: chat && rate, talk: chat && engineSet, edit: chat && engineSet && val("self_edit", false), refine: val("refine_passes", 0) > 0, brief: val("briefing", false), helper: true, sum };
     const CHAT = ["talk", "edit", "helper", "sum"];      // prompts the Chat tab and the Helper use: not tied to the enhancer's own switch
     const off = (...needs) => !on || needs.some((n) => !n);
@@ -200,8 +200,8 @@ export function enhance(app, own) {
         toggle("Enable thinking in Helper", "The Helper reasons first before it acts. Off: it acts straight away, which is faster.", "thinking_helper", true, free(engineSet)),
         num("Thinking budget", val("thinking_budget", 0), 0, 16384, 64, "thinking_budget", "Most tokens a model may think before the app closes the thought and makes it answer. 0 means no limit; 512 to 1024 is short.", free(engineSet)),
       ]),
-      group("pic", "Picture", !pic ? "Off" : cont && val("last_frame", false) ? "The scene's, and the last frame before it" : "Every picture of the scene", [
-        toggle("Use the picture", "Sends the scene's pictures (First frame, Last frame and every reference picture) to the model along with the prompt.", "use_image", true, off()),
+      group("pic", "Picture", !pic ? "Off" : cont && val("last_frame", false) ? "The scene's, and the last frame before it" : "The scene's references, else its frames", [
+        toggle("Use the picture", "Sends the scene's pictures to the model along with the prompt: its reference pictures, or its First and Last frame when it has no references. A scene with both sends only the references.", "use_image", true, off()),
         toggle("Pass the last frame of previous scene as enhancer input", "Shows the model the previous scene's last frame, before the scene's own pictures. Off: the model is not shown it. The first scene has none. Needs Continuity on.", "last_frame", false, off(pic, cont), true),
       ]),
       group("ref", "Reference", [some(count("shortcuts"), "shortcut"), some(count("lorebooks"), "file")].filter(Boolean).join(", ") || "None", [

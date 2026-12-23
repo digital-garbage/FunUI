@@ -318,3 +318,24 @@ test("the timeline sets a scene's length, never its rate: FPS offers no trim, an
   assert.deepEqual(options("Frames"), ["Project default", "Timeline trim", "Custom"]);
   host.remove();
 });
+
+test("a scene with a first frame and references says which of them the enhancer sees", async () => {
+  const { sceneRows } = await import("./scene.js");
+  const { kinds } = await import("../../shell/bin.js");
+  kinds.set("pic", "image"); kinds.set("snd", "audio");
+  const roles = (...at) => [...at.map((a) => ({ roles: [{ at: a }] })), { roles: [{ at: "size.length", drives: "frames" }] }];
+  const video = roles("assets.first_frame", "assets.last_frame", "assets.reference_1");
+  const said = (scene, slots, fixed) => {
+    const sc = { id: "s", text: "", source: {}, ...scene }, project = { scenes: [sc], fixed_references: fixed, video: {} };
+    const p = { project, scenes: project.scenes, selected: sc, setText() {}, setScene() {}, edit() {} };
+    const host = document.createElement("div");
+    sceneRows(p, { say() {}, api: { media: async () => ({ media: [] }) }, pipeline: { slots: () => slots } }).flat(9).filter(Boolean).forEach((r) => host.appendChild(r.node));
+    return /References go before the (.*?): the prompt enhancer is shown only the references/.exec(host.textContent)?.[1];
+  };
+  assert.equal(said({ first_frame: "f", references: ["pic"] }, video), "First frame");
+  assert.equal(said({ first_frame: "f", last_frame: "l", references: [] }, video, { pic: 1 }), "First frame and Last frame", "a reference pinned to every scene counts");
+  assert.equal(said({ first_frame: "f", references: [] }, video), undefined);
+  assert.equal(said({ references: ["pic"] }, video), undefined);
+  assert.equal(said({ first_frame: "f", references: ["snd"] }, video), undefined, "a sound is no picture");
+  assert.equal(said({ first_frame: "f", references: ["pic"] }, roles("assets.first_frame")), undefined, "this model takes no references");
+});

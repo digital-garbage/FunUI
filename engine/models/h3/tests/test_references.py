@@ -121,8 +121,11 @@ def test_a_run_with_reference_roles_encodes_them_and_hands_them_to_the_model(mon
         def encode_video_frames(self, frames, device):
             return torch.zeros(1, 24, 1, frames.shape[1] // 16, frames.shape[2] // 16)
 
+        def encode_picture(self, image, device):
+            return torch.zeros(1, 24, 1, image.shape[1] // 16, image.shape[2] // 16)
+
         def denoise(self, cond, shapes, seed, sigmas, stepper, hooks, device, refs=None, **kw):
-            seen["refs"] = refs
+            seen["refs"], seen["pins"] = refs, kw.get("keyframes")
             return torch.zeros(shapes[0]), torch.zeros(shapes[1])
 
         def decode(self, video, audio, decoder=None, pixels=None):
@@ -151,6 +154,20 @@ def test_a_run_with_reference_roles_encodes_them_and_hands_them_to_the_model(mon
          "seed": 1, "sampling": {"steps": 2}, "size": {"width": 96, "height": 64, "length": 20, "fps": 24}}
     server.run(m, Ctx())
     assert [i["type"] for i in seen["items"]] == ["image", "image"] and len(seen["refs"]) == 2 and seen["refs"][0]["kind"] == "image"
+
+    # A first and a last frame beside them: the model gets all four, and <Picture 1> stays the first reference.
+    from PIL import Image
+    for name, colour in (("a", 200), ("b", 150), ("f", 100), ("l", 50)):
+        Image.new("RGB", (96, 64), (colour,) * 3).save(tmp_path / name, "PNG")
+    Ctx.assets = types.SimpleNamespace(path=lambda sha: tmp_path / sha[0])
+    told = []
+    Ctx.note = staticmethod(lambda source, text: told.append(text))
+    m["inputs"]["prompt"] = "the woman of <Picture 1>"
+    m["inputs"]["media"].update(source_image=[{"sha256": "f" * 64, "name": "f.png"}], last_image=[{"sha256": "l" * 64, "name": "l.png"}])
+    server.run(m, Ctx())
+    assert [round(float(i["data"].mean()) * 255) for i in seen["items"]] == [200, 150, 100, 50]
+    assert len(seen["refs"]) == 2 and [p["index"] for p in seen["pins"]] == [0, 21]
+    assert any("<Picture 1> in the prompt is the first reference picture; the first frame is <Picture 3> and the last frame is <Picture 4>" in t for t in told)
 
 
 def test_a_clips_soundtrack_is_cut_to_the_frames_kept_and_the_store_names_are_sniffed(tmp_path, monkeypatch):

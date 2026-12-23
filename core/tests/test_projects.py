@@ -277,6 +277,14 @@ def test_a_downloaded_project_imports_back_as_a_new_one(server):
         "the import did not land as a project of its own"
 
 
+def test_importing_a_damaged_project_says_what_was_left_out(server):
+    status, imported = _request(server, "POST", "/fun/api/projects/import",
+                                {"name": "Hurt", "timeline_order": "abc", "scenes": [{"text": "one", "references": {"a": 5}}, {"text": "two"}]})
+    assert status == 200
+    assert imported["unread"] == ["timeline_order", "scene 1 references"]
+    assert [s["text"] for s in imported["scenes"]] == ["one", "two"]
+
+
 def test_importing_a_project_never_reuses_its_old_id(server):
     """Importing the SAME file twice -- or importing it back on the machine it
     came from -- must not silently overwrite whatever already has that id."""
@@ -698,12 +706,6 @@ def test_a_scene_keeps_its_own_prefix_even_an_empty_one():
     p = projects.Project.from_dict({"scenes": [{"id": "a" * 12, "text": "x"}, {"id": "b" * 12, "text": "y", "anchor": ""}, {"id": "c" * 12, "text": "z", "anchor": "warm"}, {"id": "d" * 12, "anchor": 5}]})
     assert [s.anchor for s in p.scenes] == [None, "", "warm", None]
     assert [s["anchor"] for s in projects.Project.from_dict(p.to_dict()).to_dict()["scenes"]] == [None, "", "warm", None]
-
-
-def test_picture_fit_is_crop_unless_the_project_says_a_known_fit():
-    assert projects.Project.from_dict({"name": "old"}).picture_fit == "crop"
-    assert projects.Project.from_dict({"picture_fit": "weird"}).picture_fit == "crop"
-    assert projects.Project.from_dict({"picture_fit": "pad"}).picture_fit == "pad"
 
 
 def test_a_scenes_first_and_last_frame_survive_a_round_trip_and_a_bad_id_is_dropped(store):

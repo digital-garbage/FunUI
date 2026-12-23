@@ -4,7 +4,7 @@
 import { trackFor } from "./audio.js";
 import { segments } from "./scenes.js";
 import {
-  UNIT_FIELDS, genUnitId, isVideoClip, isSubclip, effFps, effFrames, seconds, snapFrames, LTX_GRID,
+  UNIT_FIELDS, genUnitId, isVideoClip, isSubclip, effFps, seconds, snapFrames, LTX_GRID,
 } from "./scenes.js";
 
 const clone = (x) => JSON.parse(JSON.stringify(x));

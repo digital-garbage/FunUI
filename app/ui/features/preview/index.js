@@ -1,7 +1,7 @@
 // The monitor and its transport: plays the cut, clip after clip, wherever the playhead is. The playhead is the one
 // clock: playing moves it, seeking (scrubber, ruler, picking a clip) moves it, and the picture follows it.
 import { composer as c } from "../../composer/composer.js";
-import { segments, totalSeconds, isVideoClip, isSubclip, isPicture } from "../../shell/scenes.js";
+import { segments, totalSeconds, isVideoClip, isPicture } from "../../shell/scenes.js";
 import { viewUrl } from "../../shell/run.js";
 
 const pad = (n) => String(Math.floor(n)).padStart(2, "0");
@@ -166,7 +166,7 @@ export default {
     async function saveFrame() {
       const blob = await viewer.captureFrame();
       if (!blob) return c.toast.warn({ text: "No frame to save yet." });
-      const { problems, media } = await app.api.uploadMedia([new File([blob], `${(open() || {}).name || "frame"}-${timecode(head.at, 25).replaceAll(":", "-")}.png`, { type: "image/png" })]);
+      const { problems } = await app.api.uploadMedia([new File([blob], `${(open() || {}).name || "frame"}-${timecode(head.at, 25).replaceAll(":", "-")}.png`, { type: "image/png" })]);
       if (problems && problems.length) return c.toast.warn({ text: problems.join(" ") });
       app.say("media");
       c.toast.good({ text: "Frame saved to the media bin." });

@@ -53,7 +53,7 @@ export const taste = (app) => function mount() {
     refresh();
   }
   async function clearRatings() {
-    const open = app.project.project, { ids, labelled } = ratedIn(open);
+    const open = app.project.project, { ids } = ratedIn(open);
     if (!(await c.modal.dialogue({ title: "Clear saved ratings", message: `Forget what ${open.name ? `“${open.name}”` : "this project"} taught (${ids.length} rendered ${ids.length === 1 ? "clip" : "clips"}) and remove its rating labels? Other projects and your keys' other lessons stay. This cannot be undone.`, tone: "danger", confirmLabel: "Clear" }).result)) return;
     let failed = "";
     for (const id of ids) {

@@ -14,9 +14,14 @@ export default {
     const p = app.project;
     const lengthOf = (asset) => app.dom.length(asset.kind, `/fun/api/media/${encodeURIComponent(asset.id)}/file`);       // null when the browser cannot say
 
+    /** -> asks whether the project open now is still the one that was open when this was called: an answer that comes later belongs to that one alone. */
+    const staying = () => { const id = p.project && p.project.id; return () => Boolean(p.project) && p.project.id === id; };
+
     async function choose(kind) {
+      const here = staying();
       let bin;
       try { const all = (await app.api.media()).media || []; learn(all); bin = all.filter((m) => m.kind === kind); } catch (err) { return c.toast.warn({ text: `Could not read the media bin: ${err.message}` }); }
+      if (!here()) return;
       const chosen = [], put = c.button.md({ label: "Add", tone: "primary", disabled: true, onClick: async () => { win.close("done"); for (const id of chosen) await add(bin.find((m) => m.id === id)); } });
       const win = c.modal.generic({ title: kind === "video" ? "Add video clips" : "Add audio tracks", size: "sm", actions: bin.length ? [c.button.md({ label: "Cancel", tone: "ghost", onClick: () => win.close("cancelled") }), put] : undefined, body: c.region.stack({ gap: "sm", children: [
         c.hint.default({ text: kind === "video" ? "Pick one or more, in the order they should play. Video clips play as they are and are skipped by Generate." : "Pick one or more. Each gets a track of its own that starts at the playhead." }),
@@ -25,8 +30,8 @@ export default {
     }
 
     async function add(asset) {
-      const at = app.playhead.at, seconds = await lengthOf(asset);
-      if (!p.project) return;
+      const here = staying(), at = app.playhead.at, seconds = await lengthOf(asset);
+      if (!here()) return;
       const made = p.edit((pr) => (asset.kind === "video" ? addVideoClip(pr, asset, seconds) : addAudioTrack(pr, asset, at, seconds)));
       if (!made) return c.toast.warn({ text: "Could not add that." });
       if (asset.kind === "video") p.select(p.scenes[p.scenes.length - 1].id);
@@ -44,12 +49,13 @@ export default {
     const asset = async (item) => { let list = []; try { list = (await app.api.media()).media || []; } catch { /* the drop does nothing */ } return list.find((m) => m.id === item.id); };
     const offs = [
       onMediaDrop("lane:video", async (item, lane, e, where) => {
-        const a = await asset(item);
-        if (!a || !p.project) return;
+        const here = staying(), a = await asset(item);
+        if (!a || !here()) return;
         const id = where.clipId;
         if (a.kind === "video") return add(a);
         if (a.kind !== "image") return c.toast.warn({ text: "A sound goes on an audio lane." });
         const hit = id && p.scenes.find((s) => s.id === id);
+        if (id && !hit) return;                    // the clip it was dropped on was removed meanwhile
         if (hit) {
           if (isVideoClip(hit) || isSubclip(hit)) return c.toast.warn({ text: "Only a generated scene can start from a picture (not a video clip or a cut part)." });
           p.edit((pr) => { startFrom(pr.scenes.find((s) => s.id === id), a.id); return true; });
@@ -59,10 +65,11 @@ export default {
         if (made) p.select(made.id);
       }),
       onMediaDrop("lane:audio", async (item, lane, e) => {
-        const a = await asset(item);
-        if (!a || a.kind !== "audio" || !p.project) return a && c.toast.warn({ text: "Only a sound can go on an audio lane." });
+        const here = staying(), start = at(e), a = await asset(item);
+        if (!here()) return;
+        if (!a || a.kind !== "audio") return a && c.toast.warn({ text: "Only a sound can go on an audio lane." });
         const seconds = await lengthOf(a);
-        p.edit((pr) => addAudioTrack(pr, a, at(e), seconds));
+        if (here()) p.edit((pr) => addAudioTrack(pr, a, start, seconds));
       }),
     ];
     return () => { offs.forEach((f) => f()); const i = app.addMenu.indexOf(entry); if (i >= 0) app.addMenu.splice(i, 1); };

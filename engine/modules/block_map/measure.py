@@ -34,12 +34,6 @@ REFERENCE = 0.5                  # a nudge the typical block is taken to handle 
 HEADROOM = 3.0                   # ... times this is the most picture change any block is let produce
 FLAT = 0.10                      # leverage spread under this, and fragility spread under 0.05: nothing to aim at
 
-def set_enabled(on: bool) -> bool:
-    switch().parent.mkdir(parents=True, exist_ok=True)
-    switch().write_text("1" if on else "0")
-    return bool(on)
-
-
 def groups(n):
     """[(first, stop)] blocks per probe group."""
     return [(a, min(n, a + GROUP_SIZE)) for a in range(0, n, GROUP_SIZE)]

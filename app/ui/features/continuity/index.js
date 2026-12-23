@@ -3,7 +3,7 @@
 // pass the clip's last N frames as a video (with its own sound) and/or its sound alone; the choices live in Project settings.
 import { previousClip } from "../../shell/continuity.js";
 import { rolesAt } from "../generate/inputs.js";
-import { kinds, sounds } from "../../shell/bin.js";
+import { kinds } from "../../shell/bin.js";
 
 export default {
   id: "continuity",
@@ -38,7 +38,7 @@ export default {
       if (video || audio) {
         try {
           const got = await app.api.tail(project.id, { ...window, frames: Math.max(1, Math.round(Number(mine.tail_frames) || 50)), video, audio });
-          if (got.video_id) { kinds.set(got.video_id, "video"); if (got.sound) sounds.add(got.video_id); references.push(got.video_id); }
+          if (got.video_id) { kinds.set(got.video_id, "video"); references.push(got.video_id); }
           if (got.audio_id) { kinds.set(got.audio_id, "audio"); references.push(got.audio_id); }
           notes.push(...(got.notes || []));
         } catch (err) { notes.push(`The end of the clip before it could not be carried (${err.message}).`); }

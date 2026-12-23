@@ -211,15 +211,6 @@ def detect_config(sd):
     return config
 
 
-def load_upscaler(sd):
-    """The `latent_upscaler` capability: a built upscaler, or None if this state
-    dict is not this architecture. Returns an object with
-    `funui_latent_upscale(x, scale)`, which is all a caller needs."""
-    if not is_h3_latent_upscaler(sd):
-        return None
-    return from_state_dict(sd)
-
-
 def from_state_dict(sd, dtype=None):
     """Build the resizer this state dict describes and load it."""
     sd = strip_prefix(sd)

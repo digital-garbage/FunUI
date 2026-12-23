@@ -191,6 +191,24 @@ def test_a_missing_clip_file_is_a_sentence_not_a_traceback(comfy):
 
 
 @needs_ffmpeg
+def test_a_damaged_clip_is_named(comfy):
+    make_clip(comfy.output / "good.mp4", 1.0)
+    (comfy.output / "hurt.mp4").write_bytes(b"\0" * 500)
+    with pytest.raises(stitch.RenderError, match="hurt.mp4 cannot be read"):
+        stitch.render(projects.Project(), [clip("good.mp4", dur=1.0), clip("hurt.mp4", dur=1.0)])
+
+
+@needs_ffmpeg
+def test_a_clip_that_was_cut_off_keeps_its_length_so_the_ones_after_it_stay_in_place(comfy):
+    for name in ("hurt.mp4", "good.mp4"):
+        make_clip(comfy.output / name, 2.0)
+    whole = (comfy.output / "hurt.mp4").read_bytes()
+    (comfy.output / "hurt.mp4").write_bytes(whole[:len(whole) * 6 // 10])
+    out = stitch.render(projects.Project(), [clip("hurt.mp4", dur=2.0), clip("good.mp4", dur=2.0)])
+    assert probe(comfy.temp / out["media"]["filename"])[0] == pytest.approx(4.0, abs=0.15)
+
+
+@needs_ffmpeg
 def test_a_clip_name_that_climbs_out_of_the_output_folder_is_not_found(comfy):
     (comfy.root / "secret.mp4").write_bytes(b"x")
     with pytest.raises(stitch.RenderError):

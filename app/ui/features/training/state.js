@@ -1,7 +1,6 @@
 // What the Training window shares between its steps: which set is open, the set itself, and saving it.
 // A caption edited on screen is the truth: the server's copy follows a moment later, and tagger results are merged in by the window, not written behind its back.
 
-const TRAIN = "/fun/api/m/training_lora";
 const SAVE_AFTER = 600;
 
 export const LABEL_WORDS = { own: "Your media", liked: "Liked", disliked: "Disliked", bad_composition: "Bad composition", bad_image: "Bad image" };

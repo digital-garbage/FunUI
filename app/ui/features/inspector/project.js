@@ -2,7 +2,7 @@
 import { composer as c } from "../../composer/composer.js";
 import { anchorOf, DRIVEN, isVideoClip, segments, snapFrames } from "../../shell/scenes.js";
 import { gridOf, makesPictures, modelRate, sizeOf } from "../../shell/frame_grid.js";
-import { card, group } from "./scene.js";
+import { group } from "./scene.js";
 import { projectVideoInput } from "./videoinput.js";
 import { fold } from "./fold.js";
 import { settingRow, whenSatisfied } from "../settings/field.js";
@@ -15,11 +15,6 @@ const BASIS_HINT = { short: "What Width and Height set for a clip made from a pi
 /** For a model that fits the scene picture's shape to Width and Height: what those two numbers mean. */
 const basis = (p, slots) => (slots || []).some((s) => (s.roles || []).some((r) => r.at === "project.resolution_basis")) ? c.field.default({ label: "Fit size to", hint: BASIS_HINT[p.project.resolution_basis] || BASIS_HINT.short,
   control: c.select.md({ label: "Fit size to", options: BASES, value: BASES.some((b) => b.value === p.project.resolution_basis) ? p.project.resolution_basis : "area", onChange: (v) => p.setField("resolution_basis", v) }) }) : null;
-
-/** For a pipeline that fits the start picture to the clip's shape: crop, pad or stretch (every such pipeline reads this one setting). */
-const FITS = [{ value: "crop", label: "Crop" }, { value: "pad", label: "Pad" }, { value: "stretch", label: "Stretch" }];
-const pictureFit = (p, slots) => (slots || []).some((s) => (s.roles || []).some((r) => r.at === "project.picture_fit")) ? c.field.default({ label: "Start picture fit", hint: "When the start picture's shape differs from the clip's: Crop cuts what overflows, Pad keeps the whole picture with black bars, Stretch fills the clip and changes the picture's shape.",
-  control: c.select.md({ label: "Start picture fit", options: FITS, value: FITS.some((f) => f.value === p.project.picture_fit) ? p.project.picture_fit : "crop", onChange: (v) => p.setField("picture_fit", v) }) }) : null;
 
 // What the pipeline lets the project decide (width, length, rate...): one whole-number control per slot input
 // that declares the role. A role that `drives` length or rate edits the number the timeline draws.
@@ -133,7 +128,6 @@ export function projectRows(p, slots, api, app = {}) {
     fold("project-video", "Video", [frames.field, fps.field, ...size.map((x) => x.field),
       flip(p, size),
       basis(p, slots),
-      pictureFit(p, slots),
       ...custom(p, open, frames.label)], [size.map((x) => x.now).join(" × "), `${per.toFixed(1)} s`].filter(Boolean).join(" · "), true),
     fold("project-prompt", "Prompt", [c.field.default({ label: "Prefix", hint: "Put in front of every scene's prompt.", control: c.textarea.md({ label: "Prefix", value: p.anchor, rows: 2, onInput: (v) => p.setAnchor(v) }) }),
       negative ? c.field.default({ label: "Negative prompt", hint: "What to steer away from.", control: c.textarea.md({ label: "Negative prompt", value: p.negative, rows: 2, onInput: (v) => p.setNegative(v) }) }) : null,

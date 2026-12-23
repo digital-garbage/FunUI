@@ -7,16 +7,14 @@ thin adapters over pure functions in `serve`.
 import asyncio
 import json
 
-from . import (config, graph as graph_mod, jobs, log, media,
+from . import (config, jobs, log, media,
                projects,
                prompt_build,
-               settings_card,
                shortcuts as shortcuts_mod,
                suggestions,
                story,
-               sysinfo,
                temp_files,
-                              update as update_mod,
+               update as update_mod,
                registry as registry_mod, serve as static)
 
 # aiohttp is guarded so the pure helpers here import without it.
@@ -79,42 +77,6 @@ def register(routes, prefix=None):
             mount(routes, f"{P}/api/m/{spec.id}", web)
         except Exception as exc:  # noqa: BLE001
             _provider_failed(f"{spec.id}.routes", exc)
-
-    @routes.post(P + "/api/settings-card")
-    async def _settings_card(req):
-        """Render the CALLER's pipeline as a PNG. See core/settings_card.py.
-
-        The pipeline is stateless server-side (same reason /api/pipeline is a
-        GET that always rebuilds the default graph): the client holds the one
-        live copy of what is actually loaded, including any unsaved edit, so
-        it is the client that sends `slots` here rather than this route
-        re-deriving them. Host facts (torch/CUDA/GPU) are the one thing the
-        SERVER knows and the browser does not, which is why those still come
-        from sysinfo.collect() rather than the request body.
-        """
-        try:
-            body = await req.json()
-        except Exception:  # noqa: BLE001
-            return web.json_response({"problems": ["that is not JSON"]}, status=400)
-        if not isinstance(body, dict):
-            return web.json_response(
-                {"problems": [f"a request is an object, not a {type(body).__name__}"]},
-                status=400)
-        slots = body.get("slots")
-        if slots is None:
-            slots = []
-        malformed = graph_mod.shape_problems(slots)
-        if malformed:
-            return web.json_response({"problems": malformed}, status=400)
-
-        host = await asyncio.to_thread(sysinfo.collect)
-        report = settings_card.collect(slots, host, project_name=body.get("project_name"))
-        try:
-            png = await asyncio.to_thread(settings_card.render_png, report, body.get("theme") or "dark")
-        except Exception as exc:  # noqa: BLE001 -- a bad font/Pillow install must not 500 opaquely
-            return web.json_response({"problems": [f"could not render the card: {exc}"]}, status=500)
-        return web.Response(body=png, content_type="image/png")
-
 
     # --- keeping the install alive -------------------------------------------
     # Update, switch and restart are the app server's own routes; only requirements and the git status are answered here.
@@ -255,12 +217,14 @@ def register(routes, prefix=None):
         # sends someone to inspect their JSON when the real problem is on this
         # end (disk full, permissions).
         try:
-            saved = projects.save(projects.Project.from_dict(body))
+            read = projects.Project.from_dict(body)
+            unread = projects.lost(body, read)
+            saved = projects.save(read)
         except Exception as exc:  # noqa: BLE001
             log.broke("project import", exc, doing="saving the imported project")
             return web.json_response(
                 {"problems": [f"could not save the imported project: {exc}"]}, status=500)
-        return web.json_response(saved.to_dict())
+        return web.json_response({**saved.to_dict(), **({"unread": unread} if unread else {})})
 
     @routes.get(P + "/api/projects/{pid}/download")
     async def _projects_download(req):
@@ -310,6 +274,8 @@ def register(routes, prefix=None):
                 saved.append(await asyncio.to_thread(media.save_upload, part.filename, data))
                 if saved[-1]["kind"] in ("image", "video") and not saved[-1]["width"]:
                     problems.append(f"{part.filename} was added, but no picture could be read from it: it may be cut off, or something else under this name.")
+                elif saved[-1]["kind"] == "audio" and not saved[-1].get("sound"):
+                    problems.append(f"{part.filename} was added, but no sound could be read from it: it may be cut off, or something else under this name.")
             except ValueError as exc:
                 problems.append(f"{part.filename}: {exc}")
             except OSError as exc:                 # a full or read-only disk

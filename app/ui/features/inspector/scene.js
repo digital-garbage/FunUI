@@ -5,6 +5,8 @@ import { namesOf, pick } from "./mediapick.js";
 import { effFrames, effFps, genUnitId, isSubclip, isVideoClip, ownerOf, seconds, snapFrames } from "../../shell/scenes.js";
 import { gridOf, makesPictures, modelRate, takesReferences } from "../../shell/frame_grid.js";
 import { restoreToPlan } from "../../shell/edits.js";
+import { kinds } from "../../shell/bin.js";
+import { sceneReferences } from "../../shell/reference_wiring.js";
 
 const hasRole = (slots, at) => (slots || []).some((s) => (s.roles || []).some((r) => r.at === at));
 
@@ -51,6 +53,13 @@ const videoRows = (p, app, sc) => [
 export const card = (...children) => c.inset.group({ rows: children.flat().filter(Boolean) });
 export const group = (label, ...children) => c.inset.group({ label, rows: children.flat().filter(Boolean) });
 
+/** What happens when a scene has a first or last frame AND reference pictures: said where both are chosen. */
+function bothSet(slots, own, open) {
+  const frames = [["first_frame", "First frame"], ["last_frame", "Last frame"]].filter(([key]) => own[key] && hasRole(slots, `assets.${key}`)).map(([, name]) => name);
+  if (!frames.length || !takesReferences(slots) || makesPictures(slots) || !sceneReferences(own, open.fixed_references).ids.some((id) => (kinds.get(id) || "image") === "image")) return null;
+  return c.banner.info({ text: `References go before the ${frames.join(" and ")}: the prompt enhancer is shown only the references, and <Picture 1> in the prompt is the first reference. The video model gets both, so the clip still ${own.first_frame ? "starts" : "ends"} on your picture.` });
+}
+
 export function sceneRows(p, app) {
   const sc = p.selected, open = p.project, own = sc && ownerOf(open, sc), slots = app.pipeline && (app.pipeline.view || app.pipeline.slots)();
   if (!sc) return [c.emptyState.default({ icon: "film", title: "No scene", hint: "Add one on the timeline." })];
@@ -69,7 +78,7 @@ export function sceneRows(p, app) {
       key: "first_frame", multiple: false, kinds: ["image"], empty: "none", clear: true })] : []),
     ...(hasRole(slots, "assets.last_frame") ? [mediaField(app, p, own, { label: "Last frame", hint: "The clip ends on this picture. Empty: the end is free.",
       key: "last_frame", multiple: false, kinds: ["image"], empty: "none", clear: true })] : []),
-    ...(takesReferences(slots) || (own.references || []).length ? [mediaField(app, p, own, { label: "References", hint: "Pictures, videos and sounds the model takes looks, people or a voice from. In the prompt, <Picture 1> is the first picture, <Picture 2> the second. How many are used depends on the model.", key: "references", multiple: true, kinds: ["image", "video", "audio"], empty: "none", clear: true })] : [])],
+    ...(takesReferences(slots) || (own.references || []).length ? [mediaField(app, p, own, { label: "References", hint: "Pictures, videos and sounds the model takes looks, people or a voice from. In the prompt, <Picture 1> is the first picture, <Picture 2> the second. How many are used depends on the model.", key: "references", multiple: true, kinds: ["image", "video", "audio"], empty: "none", clear: true })] : []), bothSet(slots, own, open)],
       [own.source_image, own.first_frame, own.last_frame].filter(Boolean).length + (own.references || []).length ? `${[own.source_image, own.first_frame, own.last_frame].filter(Boolean).length + (own.references || []).length} set` : "none", true),
     fold("scene-length", "Length", [lengthField(p, sc, "Frames", `${makesPictures(slots) ? "How long the picture stays on the timeline" : "How long this scene is"}, in frames. Project default: the length in Project settings. Custom: a length of its own.`, "frames_mode", "frames", effFrames(sc, open), gridOf(slots)),
       lengthField(p, sc, "FPS", "Frames per second of this scene. The same frames at a higher number play shorter.", "fps_mode", "fps", effFps(sc, open)),

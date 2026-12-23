@@ -16,10 +16,6 @@ def split_tags(text) -> list[str]:
     return out
 
 
-def join_tags(tags) -> str:
-    return ", ".join(split_tags(", ".join(str(t) for t in tags)))[:MAX_CAPTION]
-
-
 def parts(text) -> list[str]:
     """The comma separated pieces of a caption as typed: trimmed, no empties, nothing dropped or reworded."""
     return [p.strip() for p in str(text or "").split(",") if p.strip()]
@@ -33,14 +29,6 @@ def with_parts(caption, prefix="", postfix="") -> str:
     """The caption between the prefix and the postfix, joined with commas. Empty parts are left out; the caption is not reworded."""
     pieces = [" ".join(str(x or "").split()) for x in (prefix,)] + [str(caption or "").strip()] + [" ".join(str(postfix or "").split())]
     return ", ".join(p.strip(", ") for p in pieces if p.strip(", "))
-
-
-def add_tags(caption, tags) -> str:
-    """The caption with these tags added at its end, after a comma, skipping any it already has. The caption itself is kept as typed."""
-    have = parts(caption)
-    new = [t for t in split_tags(", ".join(str(t) for t in tags)) if not any(_same(t, h) for h in have)]
-    text = str(caption or "").rstrip().rstrip(",").rstrip()
-    return (", ".join([text, *new]) if text else ", ".join(new))[:MAX_CAPTION]
 
 
 def frequency(captions) -> list[tuple[str, int]]:

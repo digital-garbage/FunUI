@@ -312,7 +312,7 @@ test("every group says its main choice while it is closed, and stays as the pers
   document.body.append(page.node);
   await new Promise((r) => setTimeout(r, 20));
   const folds = () => [...page.node.querySelectorAll("details.cx-inset-fold")], says = () => Object.fromEntries(folds().map((d) => [d.querySelector(".cx-inset-name").textContent, d.querySelector(".cx-inset-sum").textContent]));
-  assert.deepEqual(says(), { "Engine model": "m · ready", Speed: "fp8", "Main settings": "Only my own text", Thinking: "Chat", Picture: "Every picture of the scene", Reference: "2 shortcuts", "System prompts": "1 of 17 changed",
+  assert.deepEqual(says(), { "Engine model": "m · ready", Speed: "fp8", "Main settings": "Only my own text", Thinking: "Chat", Picture: "The scene's references, else its frames", Reference: "2 shortcuts", "System prompts": "1 of 17 changed",
     Conversation: "On", Helper: "Temperature 0.3", "Last rewrite": "Nothing yet" });
   const speed = folds().find((d) => d.textContent.startsWith("Speed"));
   speed.open = true; speed.dispatchEvent(new window.Event("toggle"));

@@ -1,7 +1,6 @@
 // One upscale job from queue to result. Pure of the page.
 import { waitJob } from "../../shell/renders.js";
 export { keyOf, plays, swap } from "../../shell/renders.js";
-export const UPSCALED = "funui_upscaled";
 export const RTX = "NVIDIA RTX Super Resolution";           // sent as the model name for that engine; the same string as modules/output/render/rtx.py NAME
 export const RTX_DEFAULTS = { quality: "ULTRA", resize: "scale", scale: 2, width: 1920, height: 1080, strength: 1, tenbit: false };
 const LEVEL = { LOW: "Low", MEDIUM: "Medium", HIGH: "High", ULTRA: "Ultra" };
