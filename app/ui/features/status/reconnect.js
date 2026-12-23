@@ -24,7 +24,7 @@ export function createReconnect({ api, dom = null, onAnswer = () => {} }) {
     const again = c.button.lg({ label: "Try again", tone: "primary", title: "Available when all tries are used up", onClick: act("again", "Trying again…") });
     parts = { says, at, bar, why, cancel, here, again };
     card = c.modal.stacked({ title: "Backend connection lost", size: "md", steady: "short", closeOnOutside: false, closeOnEsc: false,
-      body: c.region.stack({ gap: "md", children: [says, bar, at, why] }), actions: [cancel, ...(here ? [here] : []), again] });
+      body: c.region.stack({ gap: "sm", children: [says, bar, at, why] }), actions: [cancel, ...(here ? [here] : []), again] });
     if (dom) dom.blur();             // no button holds the keys: a space typed into a text as this opens would press it
   }
   function close() { if (card) card.close("done"); card = parts = null; }
