@@ -110,7 +110,7 @@ What is new in each version, in plain words. Newest first.
 - The variables in the Composer stand in one list, a line for each.
 - The prompt enhancer sends each shortcut and lorebook entry once, also when it is picked in two places, and keeps a rating next to the rewrite it is about. The shortcuts it shows the model can be edited in Composer ▸ Enhance ▸ Reference.
 - What you write or pick for the enhancer and the Helper is sent whole: long notes, answers, variables and conversations are no longer shortened. Shortcuts picked by name are always sent, and a lorebook gives the entries the prompt mentions.
-- Every instruction the app sends to the language model can be read and changed in Composer ▸ Enhance ▸ System prompts, the Helper's too.
+- The instructions the language model works by can be read and changed in Composer ▸ Enhance ▸ System prompts, the Helper's too. Only the short reminders in the middle of an answer (such as "call the tool now") are fixed.
 - The enhancer sees every picture of a scene, and a video or sound among the references no longer stops the rewrite.
 - The Helper is told your Notes and its tools once, and no longer gets copies of the enhancer's conversation.
 - The names of the timeline's tracks stay in view however far you scroll, and Render is easier to read in the light theme.

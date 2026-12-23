@@ -89,7 +89,7 @@ The kit is built the way a grid system is: you pick a step from a scale, and the
 - Windows (`floating.window`, modals, popovers) are bounded by the viewport in both axes and come fully back on screen when it shrinks.
 - Settings rows in a stack, a modal or a popover form one card with seams; do not add your own spacing around them.
 
-**Checking it.** `npm test` has a ratchet (`kit_uses_the_scale.test.js`) that fails when element CSS gains a literal pixel size. `cd app && npm run test:viewport` opens the real app in Chromium and Firefox (whichever are installed) at 1280x720, 1024x1024, 1366x768, 1920x1080, 2560x1440 and the vertical 768x1024, 720x1280, 1080x1920, against a stub server (`app/e2e/stub.mjs`), and fails on page overflow, a window outside the viewport, or a timeline lane cut off. It needs Playwright browsers, so it is not part of `npm test`.
+**Checking it.** `npm test` has a ratchet (`kit_uses_the_scale.test.js`) that fails when element CSS gains a literal pixel size. `cd app && npm run test:viewport` opens the real app in Chromium and Firefox (whichever are installed) at 1280x720, 1024x1024, 1000x700, 1366x768, 1920x1080, 2560x1440 and the vertical 768x1024, 720x1280, 1080x1920, against a stub server (`app/e2e/stub.mjs`), and fails on page overflow, a window outside the viewport, or a timeline lane cut off. It needs Playwright browsers, so it is not part of `npm test`.
 
 **Adding an element so it adapts.** Use `cx-` classes and tokens only. Let it be a flex or grid child that can shrink (`min-inline-size: 0`). Put a row of controls in a `toolbar`, not in your own flex box. If it needs a size, add a token to `tokens.css` and use that. Then run the viewport test and look at the element in the catalogue at a narrow width.
 
@@ -140,7 +140,7 @@ Never call `alert`, `confirm` or `prompt`. They block the page, cannot be themed
 
 ## Overlays and layers
 
-`z-index` is written in one place only: `internals/zlayer.js`. Elements ask for a layer; they never pick a number.
+The `z-index` of everything that floats over the page is given out in one place: `internals/zlayer.js`. Elements ask for a layer; they never pick a number. Inside one element, a small `z-index` (1 to 5) may order its own parts.
 
 Order, low to high: `local`, `dropline`, `sticky`, `menubar`, `backdrop`, `wizard`, `floatingWindow`, `notices`, `modal`, `popover`, `toast`, `autocomplete`, `tour`. Each rung owns a block of 100 slots, so peers stack inside a rung and never cross into the next.
 

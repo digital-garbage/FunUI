@@ -1,5 +1,6 @@
 // Renders the fixture modules through the real shell.
 
+import "../composer/composer.js";          // the elements the good module's panel is built from
 import { mountAll } from "../shell/panels.js";
 import { offer, _reset as resetMounts } from "../shell/mounts.js";
 import { _reset as resetValues, all as allValues } from "../shell/values.js";

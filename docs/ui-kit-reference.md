@@ -31,8 +31,8 @@ save.destroy();
 | `input.js` | `filterList`, `input`, `number`, `search`, `stepper`, `textarea` |
 | `choice.js` | `checkbox`, `checkboxRow`, `checklist`, `color`, `radioGroup`, `segmented`, `select`, `toggle` |
 | `slider.js` | `range`, `slider` |
-| `layout.js` | `actionBar`, `card`, `collapsible`, `field`, `frame`, `group`, `hero`, `list`, `panel`, `region`, `settingsRow`, `sidebar`, `splitPane`, `tabs`, `toolbar`, `workspace` |
-| `tile.js` | `grid`, `tile` |
+| `layout.js` | `actionBar`, `collapsible`, `field`, `frame`, `group`, `hero`, `list`, `panel`, `region`, `settingsRow`, `sidebar`, `splitPane`, `tabs`, `toolbar`, `workspace` |
+| `tile.js` | `card`, `grid`, `tile` |
 | `stage.js` | `stage` |
 | `chart.js` | `chart` |
 | `tags.js` | `tags` |

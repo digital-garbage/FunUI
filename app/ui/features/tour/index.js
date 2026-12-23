@@ -5,7 +5,7 @@ import { composer as c } from "../../composer/composer.js";
 // Each step points at a part of the screen by name: the menu bar, a zone, the page body, or a button by its label.
 const STEPS = [
   { at: "zone:2", side: "left", title: "Describe a scene", text: "Each clip on the timeline is a scene. Click one, then write in its Prompt box here what should be seen and heard." },
-  { at: "#funui-generate", side: "top", title: "Generate", text: "Press it and every scene with a prompt is made into video. Earlier results stay as takes. Right-click it for the selected scenes only; Takes ×N makes variations with new seeds." },
+  { at: "#funui-generate", side: "top", title: "Generate", text: "Press it and every scene is made into video, except the ones you left out. Earlier results stay as takes. Right-click it for the selected scenes only; Takes ×N makes variations with new seeds." },
   { at: "zone:1", side: "left", title: "Watch it", text: "The monitor plays the cut wherever the playhead is. The camera button above the timeline puts the current picture in the media bin." },
   { at: "zone:0", side: "right", title: "Assets", text: "Your projects and the media bin. Drop images, clips and audio here; right-click a tile to use it in a scene, tag, rename or delete it. Exports keeps what you render." },
   { at: "zone:3", side: "top", title: "Timeline", text: "One clip per scene. Drag the edges to trim, press S to split, Space to play. Lanes below carry separated sound." },

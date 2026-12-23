@@ -21,6 +21,15 @@ test("the kit reference names every element with its variants, every inner file 
   assert.deepEqual(missing, []);
 });
 
+test("the kit reference names the file each group is defined in", () => {
+  const table = doc("ui-kit-reference.md").split("### Where each group lives")[1].split("\n## ")[0], wrong = [];
+  for (const line of table.split("\n").filter((l) => /^\| `\w+\.js`/.test(l))) {
+    const [files, groups] = line.split("|").slice(1, 3), text = [...files.matchAll(/`(\w+\.js)`/g)].map(([, f]) => readFileSync(new URL(`../elements/${f}`, import.meta.url), "utf8")).join("\n");
+    for (const [, g] of groups.replace(/\([^)]*\)/g, "").matchAll(/`(\w+)`/g)) if (!text.includes(`define("${g}"`)) wrong.push(`${g} is not in ${files.trim()}`);
+  }
+  assert.deepEqual(wrong, []);
+});
+
 test("the design guide gives the layers in the order the kit uses", () => {
   const line = doc("ui-design-guidelines.md").split("\n").find((l) => l.startsWith("Order, low to high:"));
   assert.deepEqual([...line.split(". ")[0].matchAll(/`(\w+)`/g)].map((m) => m[1]), LADDER);
