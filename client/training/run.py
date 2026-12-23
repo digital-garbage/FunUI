@@ -19,8 +19,8 @@ from . import find, pick, plan_items, store
 
 BASE = "/api/m/training_lora"
 ERROR_STAYS = 15.0               # seconds a failed sending is told to pages that ask
-KEYS = ("name", "steps", "learning_rate", "rank", "algorithm", "optimizer", "loss", "batch_size", "grad_accumulation", "resolution", "aspect_buckets",
-        "frames", "fps", "start", "seed", "training_dtype", "lora_dtype", "gradient_checkpointing", "offloading", "bypass", "swap_blocks",
+KEYS = ("name", "steps", "learning_rate", "rank", "algorithm", "optimizer", "loss", "grad_accumulation", "resolution",
+        "frames", "fps", "start", "seed", "lora_dtype", "gradient_checkpointing", "swap_blocks",
         "preview_every", "save_every", "resume", "trigger", "postfix")
 
 

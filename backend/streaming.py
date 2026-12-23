@@ -32,8 +32,7 @@ def block_bytes(module: torch.nn.Module) -> int:
 
 
 class Streamer:
-    def __init__(self, blocks: Sequence[torch.nn.Module], device: torch.device, resident: Sequence[int],
-                 pin: bool = False):
+    def __init__(self, blocks: Sequence[torch.nn.Module], device: torch.device, resident: Sequence[int]):
         self.blocks = list(blocks)
         self.device = torch.device(device)
         self.resident = set(resident)
@@ -45,14 +44,7 @@ class Streamer:
         self.ready: Dict[int, Optional[torch.cuda.Event]] = {}
         self.copies = 0                     # how many block copies were made (for reports and tests)
         for i in self.streamed:
-            tensors = {}
-            for name, t in _tensors(self.blocks[i]):
-                data = t.data
-                if pin and self.cuda and not data.is_pinned():
-                    data = data.pin_memory()
-                    t.data = data
-                tensors[name] = data
-            self.home[i] = tensors
+            self.home[i] = {name: t.data for name, t in _tensors(self.blocks[i])}
 
     # --- moving -----------------------------------------------------------------------------------
 
@@ -123,10 +115,6 @@ class Streamer:
             self._leave(i)
         for i in self.streamed:
             self._set(i, False)
-
-    @property
-    def streamed_bytes(self) -> int:
-        return sum(block_bytes(self.blocks[i]) for i in self.streamed)
 
 
 def plan_resident(block_sizes: List[int], budget: int, ahead: int = 1) -> List[int]:

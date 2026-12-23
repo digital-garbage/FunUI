@@ -50,10 +50,10 @@ def shapes_for(width: int, height: int, frames: int):
     return torch.Size([1, 24, lt, height // 16, width // 16]), torch.Size([1, 32, 2, at])
 
 
-def sound_of(path, kind: str, frames: int, media):
-    """[1, 2, samples] at 32 kHz, exactly the length `frames` of picture need: the clip's own sound, else silence."""
+def sound_of(path, kind: str, frames: int, media, start_seconds: float = 0.0):
+    """[1, 2, samples] at 32 kHz, exactly the length `frames` of picture need: the clip's own sound from `start_seconds` on, else silence."""
     samples = round(frames / FPS * AUDIO_LATENT_FPS) * SOUND_PER_LATENT
-    wave = media.read_audio(path, samples / SOUND_RATE) if kind == "video" else None
+    wave = media.read_audio(path, samples / SOUND_RATE, start_seconds) if kind == "video" else None
     if wave is None:
         return torch.zeros(1, 2, samples)
     data, rate = wave
@@ -122,15 +122,15 @@ class Training:
         """(video latent [1,24,t,h,w], sound latent [1,32,2,a]) of one picture or clip, on the processor."""
         width, height = size
         if kind == "video":
-            pixels, rate = media.clip_frames(path, frames, fps or FPS, start, width, height)
+            pixels, begins = media.clip_frames(path, frames, fps or FPS, start, width, height)
         else:
             still = media.cover(media.picture(path), width, height)
-            pixels, rate = media.to_tensor([still] * frames), float(FPS)
+            pixels, begins = media.to_tensor([still] * frames), 0.0
         x = (pixels.permute(3, 0, 1, 2).unsqueeze(0) * 2 - 1).float()
         with torch.no_grad():
             with self.ctx.memory.use(self.names["h3.vae"]):
                 video = self.model.video_vae.encode(x.to(self.ctx.device), self.ctx.device).float().cpu()
-            sound = sound_of(path, kind, frames, media)
+            sound = sound_of(path, kind, frames, media, begins)
             with self.ctx.memory.use(self.names["h3.audio"]):
                 audio = self.model.audio_vae.encode(sound.to(self.ctx.device)).float().cpu()
         want_v, want_a = shapes_for(width, height, frames)

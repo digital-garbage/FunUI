@@ -659,7 +659,7 @@ def weight_bytes(path, projector=""):
 
 
 #: Set by the backend: lets go of the models a job keeps on the card, so a language model can have the room.
-FREE_CARD = lambda: None            # noqa: E731
+FREE_CARD = lambda needed: None            # noqa: E731
 
 
 def make_room(path, projector, say, margin=2 * 2 ** 30):
@@ -673,7 +673,7 @@ def make_room(path, projector, say, margin=2 * 2 ** 30):
         if free >= need:
             return
         say(f"engine: the model needs about {need / 2 ** 30:.0f} GB on the graphics card and {free / 2 ** 30:.0f} GB are free: unloading what the backend keeps there")
-        FREE_CARD()
+        FREE_CARD(need)
         torch.cuda.empty_cache()
         free, total = torch.cuda.mem_get_info()
     except Exception:                                               # noqa: BLE001 -- no card here: nothing to make room in
@@ -682,6 +682,18 @@ def make_room(path, projector, say, margin=2 * 2 ** 30):
         raise RuntimeError(f"the model files alone are {(need - margin) / 2 ** 30:.0f} GB and only {free / 2 ** 30:.0f} of {total / 2 ** 30:.0f} GB of the graphics card are free "
                            "even after the backend let go of its models. Pick a smaller quantization (Q4 or Q5), or free the card (something else is using it).")
     say(f"engine: {free / 2 ** 30:.0f} GB are free on the graphics card now")
+
+
+def make_room_for_torch(files, say, factor=1):
+    """The same room for a safetensors model, before its weights go to the card. `factor`: how many times the size of its files it takes there.
+    Nothing is refused: torch says itself when a model does not fit, and nothing else is lost by that."""
+    import torch
+    need = int(sum(os.path.getsize(f) for f in files if os.path.isfile(f)) * factor) + 2 * 2 ** 30
+    free, _ = torch.cuda.mem_get_info()
+    if free < need:
+        say(f"engine: the model needs about {need / 2 ** 30:.0f} GB on the graphics card and {free / 2 ** 30:.0f} GB are free: unloading what the backend keeps there")
+        FREE_CARD(need)
+        torch.cuda.empty_cache()
 
 
 def reinstall_prebuilt(say):

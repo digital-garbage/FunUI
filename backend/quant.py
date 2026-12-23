@@ -28,6 +28,8 @@ Formats follow comfy-kitchen (Apache-2.0), whose eager reference functions the
 tests compare against.
 """
 
+import copy
+import functools
 import json
 import math
 import re
@@ -79,6 +81,36 @@ def int8_matmul(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
     return torch._int_mm(a, b)[:m, :n]
 
 
+class _Through(torch.autograd.Function):
+    """The layer's own product, with the gradient of the weight it stands for. A stored format cuts the input to whole numbers or to float8,
+    and nothing flows back through that cut; seen from outside the layer is still a plain Linear, so the backward pass is that Linear's."""
+
+    @staticmethod
+    def forward(ctx, x, layer, run):
+        held = [(name, t) for name, t in layer._buffers.items() if t is not None]
+        ctx.names, ctx.layer = [name for name, _ in held], layer
+        # saved this way a checkpointed block lets go of them after its forward; a weight last moved during a generation is copied, autograd keeps no other
+        ctx.save_for_backward(*[t.clone() if t.is_inference() else t for _, t in held])
+        return run(layer, x)
+
+    @staticmethod
+    def backward(ctx, grad):
+        layer = copy.copy(ctx.layer)                  # the layer may have moved off the card since: its weight as it was in the forward
+        layer.__dict__["_buffers"] = dict(zip(ctx.names, ctx.saved_tensors))
+        weight = layer.dequantized()
+        return F.linear(grad.to(weight.dtype), weight.t()).to(grad.dtype), None, None
+
+
+def _trainable(run):
+    """A stored layer's `forward` that a backward pass can run through (LoRA training); outside training it is the forward itself."""
+    @functools.wraps(run)
+    def forward(self, x):
+        if x.requires_grad and torch.is_grad_enabled():
+            return _Through.apply(x, self, run)
+        return run(self, x)
+    return forward
+
+
 class Int8RotLinear(nn.Module):
     """A Linear whose weight is int8 with per-row scales, rotated in groups (or not, when group is 0).
 
@@ -124,6 +156,7 @@ class Int8RotLinear(nn.Module):
         h = hadamard(self.group, x.device, x.dtype)
         return (x.reshape(-1, shape[-1] // self.group, self.group) @ h).reshape(shape)
 
+    @_trainable
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         if self.draft is not None and _DRAFT["on"]:
             return self._drafted(x)
@@ -385,6 +418,7 @@ class NVFP4Linear(nn.Module):
                                None if self.bias is None else self.bias.to(torch.bfloat16), h.dtype)
         return y[:rows, : self.out_features]
 
+    @_trainable
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         dtype = torch.float32 if x.device.type == "cpu" or x.dtype not in (torch.bfloat16, torch.float16) else x.dtype
         h = x.to(dtype)
@@ -570,6 +604,10 @@ class MXFP8Linear(nn.Module):
             _turn_off("quantize_mxfp8", f"{type(exc).__name__}: {exc}")
             return quantize_mxfp8(h)
 
+    def dequantized(self, dtype=torch.float32) -> torch.Tensor:
+        return dequantize_mxfp8(self.weight, self.weight_scale, dtype)[: self.out_features, : self.in_features]
+
+    @_trainable
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         shape = x.shape
         h = x.reshape(-1, shape[-1])
@@ -587,8 +625,7 @@ class MXFP8Linear(nn.Module):
         else:
             dtype = torch.float32 if x.device.type == "cpu" else self.out_dtype
             a = dequantize_mxfp8(qx, sx, dtype)[:rows, : self.in_features]
-            w = dequantize_mxfp8(self.weight, self.weight_scale, dtype)[: self.out_features, : self.in_features]
-            y = F.linear(a, w, None if bias is None else bias.to(dtype))
+            y = F.linear(a, self.dequantized(dtype), None if bias is None else bias.to(dtype))
         return y.reshape(*shape[:-1], self.out_features).to(x.dtype)
 
 
@@ -822,6 +859,7 @@ class PackedInt8Linear(LazyInt8Linear):
         layer.bias, layer.exact_input = self.bias, self.exact_input
         return layer
 
+    @_trainable
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self._unpacked()(x)
 
@@ -863,6 +901,7 @@ class GGUFLinear(nn.Module):
         from .gguf_dequant import unpack
         return unpack(self.weight, self.kind, self.out_features, self.in_features, dtype)
 
+    @_trainable
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         dtype = x.dtype if x.dtype in (torch.bfloat16, torch.float16, torch.float32) else torch.float32
         h = x.to(dtype)
@@ -907,6 +946,7 @@ class FP8TensorLinear(nn.Module):
                                bias=None if self.bias is None else self.bias.to(x.dtype), out_dtype=x.dtype)
         return out.reshape(*x.shape[:-1], self.out_features)
 
+    @_trainable
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         if not self._matrix_units(x):
             return self._plain(x)
@@ -1198,6 +1238,7 @@ class FP8RotLinear(nn.Module):
         low = (xr.to(down.dtype) @ down.t()) @ up.t()
         return y + low.to(y.dtype)
 
+    @_trainable
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         shape = x.shape
         xr = self.rotate(x).reshape(-1, shape[-1])

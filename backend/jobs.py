@@ -80,6 +80,7 @@ class Job:
     captures: Dict[str, Dict[str, dict]] = field(default_factory=dict)    # module id -> what it kept of the run, for ratings
     briefing: Optional[Dict[str, str]] = None            # a question a module asks the person while the run waits: {id, question}
     code: str = ""                                       # the commit it was made on
+    cut: bool = False                                    # a soft Stop ended it early: its result is only the part that was finished
     partial: Optional[Dict[str, Any]] = None             # a growing result while the run goes on (a streamed video): {kind, sha, frames, total, n}; the finished result replaces it
 
     def to_public(self, with_manifest: bool = False) -> dict:
@@ -88,7 +89,7 @@ class Job:
                "error": self.error, "memory": dict(self.memory), "notes": list(self.notes),
                "captures": self.captures, "briefing": self.briefing, "partial": self.partial}
         if with_manifest:
-            out["manifest"], out["code"] = self.manifest, self.code
+            out["manifest"], out["code"], out["cut"] = self.manifest, self.code, self.cut
         return out
 
     @classmethod
@@ -302,17 +303,23 @@ class Queue:
         return ""
 
     def submit(self, manifest: Dict[str, Any]) -> Job:
-        """Queue a manifest. Refuses one whose shape is wrong or that was made for another backend."""
+        """Queue a manifest. Refuses one whose shape is wrong or that was made for another backend. The same request still running, or finished and
+        whole, is its own answer; one that is being stopped is waited for first, and then made anew. Blocks for that long."""
         job_id, _frozen = manifest_mod.freeze(manifest)          # raises ManifestError with every problem
         if manifest.get("backend_version") != self.backend_version:
             raise manifest_mod.ManifestError(
                 f"This job was planned for backend {manifest.get('backend_version')!r}, and this server is "
                 f"{self.backend_version!r}. Plan it again so it matches what this server runs.")
         with self._lock:
+            end = time.monotonic() + self.CANCEL_GRACE
+            while self._stopping(job_id) and time.monotonic() < end:
+                self._wake.wait(1.0)
             if self.paused:
                 raise Paused(self.paused)
+            if self._stopping(job_id):
+                raise Paused("The same run is still being stopped. Try again in a moment.")
             job = self.jobs.get(job_id)
-            if job is not None and (job.state in ("queued", "running") or job.state == "done" and job.code == self.code and self._still_there(job)):
+            if job is not None and (job.state in ("queued", "running") or job.state == "done" and not job.cut and job.code == self.code and self._still_there(job)):
                 return job
             job = Job(id=job_id, manifest=manifest_mod.thaw(_frozen))
             self.jobs[job_id] = job
@@ -322,6 +329,10 @@ class Queue:
             self._prune()
             self._wake.notify_all()
             return job
+
+    def _stopping(self, job_id: str) -> bool:
+        run = self._running
+        return run is not None and run._job.id == job_id and (run.cancel.is_set() or run.soft.is_set())
 
     def _still_there(self, job: Job) -> bool:
         """Whether a finished job's files are all in the store: the person may have cleaned it, and then the job runs again."""
@@ -531,8 +542,10 @@ class Queue:
                 job.results = results or {}
                 job.partial = None                  # the finished result (if any) is the whole of it now
                 job.state, job.error, job.finished = state, error, time.time()
+                job.cut = state == "done" and control.soft.is_set()
                 self._running = None
                 self._cancel_at = None                  # that Stop was answered: it must not count against the next run
+                self._wake.notify_all()                 # the same request may be waiting to be made again
                 self._changed(job)
                 self._drop_captures()
             took = job.finished - (job.started or job.finished)

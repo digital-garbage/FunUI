@@ -71,6 +71,10 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
     return gs;
   }
   const ask = (title, message) => c.modal.dialogue({ title, message, confirmLabel: "Go ahead" }).result;
+  /** What a restart does to a LoRA training that is going on, or "". */
+  const training = async () => {
+    try { return (await api.trainRun(1e9)).state === "training" ? " The LoRA training that is going on is paused first: carry it on in the training window afterwards." : ""; } catch { return ""; }
+  };
 
   async function reloadWhenBack(card) {
     const start = Date.now();
@@ -142,7 +146,7 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
         if (!(await ask("Check requirements", "FunUI has local changes, so the code cannot be updated. Check this install's requirements and install any that are missing?"))) return;
         return run("Checking requirements…", async () => ({ restarting: false, requirements: await api.requirements() }), (r) => deps({ requirements: r.requirements }) || "Every requirement is present.");
       }
-      if (!(await ask("Update", `Pull the latest "${branch}" from origin, check requirements and install any that are missing, then restart FunUI and the backend, always. A generation still running and any waiting ones are stopped.${gs.behind > 0 ? ` ${gs.behind} commit(s) available.` : ""}`))) return;
+      if (!(await ask("Update", `Pull the latest "${branch}" from origin, check requirements and install any that are missing, then restart FunUI and the backend, always. A generation still running and any waiting ones are stopped.${await training()}${gs.behind > 0 ? ` ${gs.behind} commit(s) available.` : ""}`))) return;
       // Requirements first and on their own, so a failed pull (no network, a refused merge) does not skip them.
       const action = async () => {
         let requirements; try { requirements = await api.requirements(); } catch (err) { requirements = { ran: false, ok: false, detail: err.message }; }
@@ -157,7 +161,7 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
       if (!(gs.branches || []).length) return tell("No git branches found.");
       const branch = await c.modal.choice({ title: "Switch FunUI branch", items: gs.branches.map((b) => ({ id: b, label: b, hint: b === gs.branch ? "current" : "" })) }).result;
       if (!branch || branch === gs.branch) return;
-      if (!(await ask("Switch branch", `Switch to "${branch}", pull from origin, and restart FunUI and the backend, always. A generation still running and any waiting ones are stopped.`))) return;
+      if (!(await ask("Switch branch", `Switch to "${branch}", pull from origin, and restart FunUI and the backend, always. A generation still running and any waiting ones are stopped.${await training()}`))) return;
       return run(`Switching to ${branch}…`, () => api.git("checkout", { branch }), (r) => `On ${branch}${r.updated ? ` (${r.before} → ${r.after})` : ", already up to date"}.${deps(r)}${far(r)}`);
     },
     async rollback() {
@@ -165,7 +169,7 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
       const gs = await status(true); if (!gs) return;
       const target = gs.rollback_target;
       if (!target) return tell("Nothing to roll back to - no update of this branch on record.");
-      if (!(await ask("Roll back", `Roll back to ${place(target)}${target.subject ? ` ("${target.subject}")` : ""}? If that update changed requirements.txt, dependencies are not reinstalled: run pip by hand afterwards if things do not load. FunUI and the backend restart, always, and a generation still running and any waiting ones are stopped.`))) return;
+      if (!(await ask("Roll back", `Roll back to ${place(target)}${target.subject ? ` ("${target.subject}")` : ""}? If that update changed requirements.txt, dependencies are not reinstalled: run pip by hand afterwards if things do not load. FunUI and the backend restart, always, and a generation still running and any waiting ones are stopped.${await training()}`))) return;
       return run(`Rolling back to ${place(target)}…`, () => api.git("rollback"), (r) => `Rolled back ${r.before} → ${r.after}.${far(r)}`);
     },
     /** Switch torch to the newest CUDA build of the same versions that this card's driver can run, then restart. `why` is the warning that offered it. */

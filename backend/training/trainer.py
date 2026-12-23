@@ -28,16 +28,16 @@ log = logging.getLogger(__name__)
 MAX_ITEMS = 5000
 DEFAULTS = {
     "name": "funui_lora", "steps": 500, "learning_rate": 0.0001, "rank": 16, "algorithm": "LoRA", "optimizer": "AdamW", "loss": "MSE",
-    "batch_size": 1, "grad_accumulation": 1, "resolution": 512, "aspect_buckets": False, "frames": 33, "fps": 0.0, "start": "start",
-    "trigger": "", "postfix": "", "seed": 0, "training_dtype": "bf16", "lora_dtype": "bf16", "gradient_checkpointing": True,
-    "offloading": False, "bypass": False, "swap_blocks": 0, "preview_every": 0, "save_every": 0, "resume": "", "text_precision": "",
+    "grad_accumulation": 1, "resolution": 512, "frames": 33, "fps": 0.0, "start": "start",
+    "trigger": "", "postfix": "", "seed": 0, "lora_dtype": "bf16", "gradient_checkpointing": True,
+    "swap_blocks": 0, "preview_every": 0, "save_every": 0, "resume": "", "text_precision": "",
 }
-RANGES = {"steps": (1, 100000), "learning_rate": (1e-7, 1.0), "rank": (1, 128), "batch_size": (1, 64), "grad_accumulation": (1, 256),
+RANGES = {"steps": (1, 100000), "learning_rate": (1e-7, 1.0), "rank": (1, 128), "grad_accumulation": (1, 256),
           "resolution": (64, 2048), "frames": (1, 1025), "fps": (0.0, 120.0), "swap_blocks": (0, 128), "preview_every": (0, 100000),
           "save_every": (0, 100000)}
-CHOICES = {"start": ("start", "middle"), "training_dtype": ("bf16", "fp32", "none"), "lora_dtype": ("bf16", "fp32"),
+CHOICES = {"start": ("start", "middle"), "lora_dtype": ("bf16", "fp32"),
            "optimizer": tuple(L.OPTIMIZERS), "loss": tuple(L.LOSSES), "algorithm": ("LoRA", "LoHa", "LoKr", "OFT")}
-FLAGS = ("aspect_buckets", "gradient_checkpointing", "offloading", "bypass")
+FLAGS = ("gradient_checkpointing",)
 TEXTS = ("name", "trigger", "postfix", "resume", "text_precision")
 
 
@@ -361,7 +361,7 @@ class Trainer:
                 sizes.append(media.size_of(path, item["kind"]))
             except Exception as exc:                           # noqa: BLE001
                 raise TrainError(f"{item['name'] or item['asset'][:8]} cannot be read: {exc}") from exc
-        buckets = media.buckets_for([w / h for w, h in sizes], cfg["resolution"], adapter.step, True)
+        buckets = media.buckets_for([w / h for w, h in sizes], cfg["resolution"], adapter.step)
         frames, rate = adapter.frames(cfg["frames"]), cfg["fps"] or adapter.fps
         clips = [p for p, i in zip(paths, items) if i["kind"] == "video"]
         if clips:
@@ -380,7 +380,7 @@ class Trainer:
                 if book.stop_requested():
                     raise Stopped()
                 say(f"Preparing {number} of {len(items)}")
-                shape = [item["asset"], item["kind"], list(size), frames, rate, cfg["start"], adapter.family, *vae_ids]
+                shape = [item["asset"], item["kind"], list(size), frames, rate, cfg["start"], adapter.family, media.READS, *vae_ids]
                 (video, audio), hit = self._cached("latent", shape, lambda: tuple(t.clone() for t in adapter.encode_item(path, item["kind"], size, frames, rate, cfg["start"], media)))
                 cond, hit_text = self._cached("text", [text, files["text_encoder"]["sha256"], precision, adapter.family], lambda: _normal(adapter.encode_text(text, precision)))
                 hits += hit and hit_text
@@ -413,7 +413,7 @@ class Trainer:
         lora_dtype = L.DTYPES[cfg["lora_dtype"]]
         shapes = [tuple(data[0]["video"].shape), tuple(data[0]["audio"].shape)]
         with adapter.denoiser([torch.Size(shapes[0]), torch.Size(shapes[1])]) as net:
-            lora = L.make(cfg["algorithm"], adapter.targets(net), cfg["rank"], cfg["rank"], lora_dtype, device, seed)
+            lora, held = L.make(cfg["algorithm"], adapter.targets(net), cfg["rank"], cfg["rank"], lora_dtype, device, seed), ()
             try:
                 log.info("%s on %d layers, rank %d, %.1fM trainable values", cfg["algorithm"], len(lora.names), cfg["rank"], lora.count() / 1e6)
                 optimizer = L.optimizer_for(cfg["optimizer"], lora.parameters(), cfg["learning_rate"])
@@ -432,8 +432,7 @@ class Trainer:
                         blocks[i].to("cpu")
                     hooks = [swap]
                     log.info("%d blocks wait in system memory and visit the card one at a time", len(held))
-                amp = cfg["training_dtype"] in ("bf16",) and device.type == "cuda"           # on a processor the model runs in float32 as it is
-                dtype = L.DTYPES.get(cfg["training_dtype"], torch.bfloat16)
+                amp = device.type == "cuda"                                 # on a processor the model runs in float32 as it is
                 save_every = int(cfg["save_every"])
                 preview_every = int(cfg["preview_every"])
                 for step in range(first, steps):
@@ -444,7 +443,7 @@ class Trainer:
                         gen = torch.Generator().manual_seed(seed + i)
                         pick = int(torch.randperm(len(data), generator=gen)[0])
                         level = 0.05 + 0.95 * torch.rand((1,), generator=gen).item()
-                        with torch.autocast(device.type, dtype=dtype, enabled=amp):
+                        with torch.autocast(device.type, dtype=torch.bfloat16, enabled=amp):
                             loss = adapter.loss(net, data[pick], level, seed + i * 1000, criterion, hooks)
                         (loss / accum).backward()
                         total += float(loss.item())
@@ -473,6 +472,8 @@ class Trainer:
                 return lora.state(), None
             finally:
                 lora.remove()
+                if held:
+                    ctx.memory.take_back(net)              # the next user of the model gets all of it on the card, not the part that visited
 
 
 class Facts:

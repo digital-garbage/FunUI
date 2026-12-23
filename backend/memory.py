@@ -158,13 +158,10 @@ def _free_bytes(device: torch.device) -> Optional[int]:
 
 class Memory:
     def __init__(self, device: str = "cpu", reserve_bytes: int = 1 << 30, home: str = "cpu",
-                 free_bytes=None, force_moves: bool = False, pin_budget_bytes: int = 0):
-        """`free_bytes(device)` and `force_moves` exist for tests: they let the CPU stand in for a small GPU.
-        `pin_budget_bytes` caps how much host memory may be pinned for streaming (0 = none)."""
+                 free_bytes=None, force_moves: bool = False):
+        """`free_bytes(device)` and `force_moves` exist for tests: they let the CPU stand in for a small GPU."""
         self.free_bytes = free_bytes or _free_bytes
         self.force_moves = force_moves
-        self.pin_budget = pin_budget_bytes
-        self.pinned = 0
         self.device = resolve_device(device)
         self.home = resolve_device(home)
         self.reserve = reserve_bytes
@@ -313,6 +310,21 @@ class Memory:
                 raise RuntimeError(f"{name} is in use and cannot be moved out")
             self._send_home(part)
 
+    def take_back(self, module: torch.nn.Module) -> None:
+        """A run moved some of this part's tensors on its own: all of it goes home, so that where it is and where it is said to be agree again."""
+        with self._lock:
+            part = next(p for p in self.parts.values() if p.module is module)
+            if part.settled:
+                self.unsettle(part)
+            else:
+                self._send_home(part, force=True)
+
+    def free_for_outside(self, needed: int) -> None:
+        """`needed` bytes of the card for a language model, which is loaded outside the manager: idle parts go home, then as many settled ones as it takes."""
+        self.release_all()
+        with self._lock:
+            self.room_for_outside(needed)
+
     def release_all(self, keep: tuple = ()) -> None:
         with self._lock:
             for part in self.parts.values():
@@ -380,10 +392,7 @@ class Memory:
             _move_except(part.module, part.stream.split("."), self.device)
             for i in resident:
                 _move(blocks[i], self.device)
-            pin = self.pin_budget > self.pinned
-            streamer = Streamer(blocks, self.device, resident, pin=pin)
-            if pin:
-                self.pinned += streamer.streamed_bytes
+            streamer = Streamer(blocks, self.device, resident)
             streamer.install()
             part.streamer = streamer
         except torch.OutOfMemoryError:

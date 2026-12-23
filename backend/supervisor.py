@@ -29,6 +29,7 @@ from aiohttp import client_exceptions
 from shared import access, door
 from shared.door import DIRECT_PORT
 from .jobs import drop_saved, left_running
+from .training.runbook import UNDER_WAY
 
 log = logging.getLogger("funui.control")
 
@@ -42,6 +43,7 @@ def direct_wanted(env=None) -> bool:
 
 
 UPDATE_SECONDS = 900.0               # an update is git and pip: it gets this long while the worker still answers health
+PAUSE_SECONDS = 40.0                # a worker that is told to leave gets this long to write a LoRA training down
 ASK_SECONDS = 10.0                  # how long the worker has to answer stop, restart or update before it is ended
 HEALTH_SECONDS = 3.0
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding", "upgrade",
@@ -121,9 +123,10 @@ class Supervisor:
             return
         log.warning("Ending the worker (process %s).", proc.pid)
         try:
+            training = (self.root / "state" / "train" / "runs" / UNDER_WAY).is_file()
             proc.terminate()
             try:
-                proc.wait(3)
+                proc.wait(PAUSE_SECONDS if training else 3)            # a LoRA training is written down first, so it can be carried on
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait(10)

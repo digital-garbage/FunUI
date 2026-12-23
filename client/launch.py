@@ -24,6 +24,7 @@ REPO = Path(__file__).resolve().parents[1]
 
 
 RESTART_CODE = 75
+LEAVE_SECONDS = 50.0         # our own server leaves in a moment, unless it writes a LoRA training down first (it takes up to 40 seconds for that)
 
 
 class Session:
@@ -59,7 +60,7 @@ class Session:
         if self.child is not None and self.child.poll() is None:
             self.child.terminate()
             try:
-                self.child.wait(10)
+                self.child.wait(LEAVE_SECONDS)
             except subprocess.TimeoutExpired:
                 self.child.kill()
 

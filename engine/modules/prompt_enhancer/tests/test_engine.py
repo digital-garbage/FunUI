@@ -1571,16 +1571,42 @@ def test_a_gguf_that_cannot_fit_the_card_is_refused_instead_of_aborting_the_proc
     f.write_bytes(b"x" * 1000)
     monkeypatch.setattr(gguf, "weight_bytes", lambda path, projector="": 30 * 2 ** 30)
     freed, said = [], []
-    monkeypatch.setattr(gguf, "FREE_CARD", lambda: freed.append(1))
+    monkeypatch.setattr(gguf, "FREE_CARD", lambda needed: freed.append(needed // 2 ** 30))
     monkeypatch.setattr(torch.cuda, "empty_cache", lambda: None)
     monkeypatch.setattr(torch.cuda, "mem_get_info", lambda *a: (10 * 2 ** 30, 24 * 2 ** 30))
     with pytest.raises(RuntimeError, match="only 10 of 24 GB"):
         gguf.make_room(str(f), "", said.append)
-    assert freed == [1]                                                  # the backend let go of its models first
+    assert freed == [32]                                                 # the backend let go of its models first
     monkeypatch.setattr(torch.cuda, "mem_get_info", lambda *a: (40 * 2 ** 30, 48 * 2 ** 30))
     freed.clear()
     gguf.make_room(str(f), "", said.append)
     assert freed == []                                                   # room enough: nothing touched
+
+
+def test_a_safetensors_model_gets_the_room_of_the_backends_models_before_it_goes_to_the_card(monkeypatch, tmp_path):
+    import torch
+    from engine.modules.prompt_enhancer import engine as eng, fp8, gguf
+    f = tmp_path / "m.safetensors"
+    with open(f, "wb") as out:
+        out.truncate(9 * 2 ** 30)                                        # a file with a hole: no disk is used
+    order, room = [], [10 * 2 ** 30]
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: None)
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda *a: (room[0], 24 * 2 ** 30))
+    monkeypatch.setattr(gguf, "FREE_CARD", lambda needed: order.append(needed // 2 ** 30))
+    monkeypatch.setattr(fp8, "build", lambda *a, **k: order.append("built") or torch.nn.Linear(1, 1))
+    monkeypatch.setattr("transformers.AutoTokenizer.from_pretrained", lambda folder: object())
+    e = eng.Engine()
+    monkeypatch.setattr(e, "_fetch", lambda source: (str(tmp_path), str(f)))
+    e.load("a/b::m.safetensors")
+    assert order == [11, "built"]                                        # 9 GB and 2 to work in, asked for before the weights go over
+    order.clear()
+    e.load("a/b::m.safetensors", precision="bf16")
+    assert order == [20, "built"]                                        # widened, the same file takes twice its size
+    order.clear()
+    room[0] = 24 * 2 ** 30
+    e.load("a/b::m.safetensors", precision="fp8")
+    assert order == ["built"]                                            # room enough: nothing touched
 
 
 def test_a_llama_build_that_dies_in_the_trial_process_is_an_error_not_a_dead_comfyui(monkeypatch, tmp_path):

@@ -303,3 +303,29 @@ def test_as_little_as_is_enough_leaves_the_card():
     assert mem.parts["large"].settled and not mem.parts["small"].settled
     mem._make_room(mem.parts["small"].bytes + 1, keep="work")
     assert not mem.parts["large"].settled
+
+
+def test_a_part_whose_blocks_a_run_moved_itself_is_brought_whole_the_next_time(monkeypatch):
+    import backend.memory as memory
+    net, moved = Net(), []
+    mem = Memory(device="cpu", reserve_bytes=0, force_moves=True, free_bytes=lambda d: 1 << 40)
+    mem.register("dit", net)
+    monkeypatch.setattr(memory, "_move", lambda module, device: moved.append(module))
+    with mem.use("dit") as m:
+        mine = m.blocks[0][0].weight.data
+        m.blocks[0][0].weight.data = mine.clone()          # block swap: this block came back from the card as a copy
+        mem.take_back(m)
+        assert not mem.parts["dit"].on_device and m.blocks[0][0].weight.data is not mine and torch.equal(m.blocks[0][0].weight, mine)
+        assert m.blocks[0][0].weight.data.data_ptr() == mine.data_ptr(), "the copy is let go of: the file's own weight is used again"
+    with mem.use("dit"):
+        assert moved == [net, net], "all of it goes to the card again for the next run"
+
+
+def test_room_for_a_language_model_takes_settled_parts_too():
+    room, net = [0], Net()
+    mem = Memory(device="cpu", reserve_bytes=0, force_moves=True, free_bytes=lambda d: room[0])
+    part = mem.register("dit", net)
+    part.on_device, part.settled = True, True
+    mem.unsettle = lambda p: (setattr(p, "settled", False), room.__setitem__(0, 100))
+    mem.free_for_outside(50)
+    assert not part.settled and room[0] == 100

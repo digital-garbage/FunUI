@@ -8,6 +8,7 @@ from core import log_policy
 import argparse
 import logging
 import os
+import signal
 import sys
 import time
 from pathlib import Path
@@ -50,7 +51,7 @@ def build(root: Path, comfy=(), guess_comfy=True, device="auto", always_key=Fals
     runner = Runner(library, assets, device)
     try:
         from engine.modules.prompt_enhancer import gguf
-        gguf.FREE_CARD = runner.memory.release_all
+        gguf.FREE_CARD = runner.memory.free_for_outside
         from engine.modules.prompt_enhancer import engine as _enh
         runner.memory.add_killer(_enh.ENGINE.kill)
         runner.memory.add_yielder(_enh.ENGINE.yield_card)       # the enhancer's model gives the card back when a model needs room
@@ -105,7 +106,7 @@ def _serve(make_app, host: str, port: int) -> None:
     from aiohttp import web
     for attempt in range(40):
         try:
-            web.run_app(make_app(), host=host, port=port, print=None, access_log=None)
+            web.run_app(make_app(), host=host, port=port, print=None, access_log=None, shutdown_timeout=2)
             return
         except OSError as exc:
             if exc.errno not in (98, 48, 10048):                    # address in use (Linux, macOS, Windows)
@@ -317,6 +318,10 @@ examples:
         _serve(server.app, a.host, a.port)
     finally:
         stop.set()
+        if server.trainer.busy():
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)          # the control process asks once more; it waits while a training is written down
+            logging.info("Leaving: the LoRA training is paused first, so it can be carried on later.")
+            server.trainer.set_aside()
         server.queue.stop()
 
 

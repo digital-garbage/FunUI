@@ -106,7 +106,7 @@ class Supply:
 
     def __init__(self, blocks, device, resident):
         from backend.streaming import Streamer
-        self.streamer = Streamer(blocks, device, resident, pin=False)
+        self.streamer = Streamer(blocks, device, resident)
         self.streamed = set(self.streamer.streamed)
 
     def enter(self, i: int) -> None:

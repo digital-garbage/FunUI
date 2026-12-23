@@ -1259,8 +1259,10 @@ def _run(manifest, ctx) -> dict:
         raise ValueError("The picture comes from the pi-H3 DWD adapter's last step, which was never reached.")
     _report_cards(model, ctx)
     from backend import attention as attention_providers
-    for name, why in attention_providers.WHY.items():
-        ctx.note("Attention", f"{name} attention did not run on this card ({why}); PyTorch's attention ran instead")
+    asked = getattr(hooks.state, "attention", "sdpa")
+    why = attention_providers.WHY.get(asked)
+    if why:
+        ctx.note("Attention", f"{asked} attention did not run on this card ({why}); PyTorch's attention ran instead")
     _say(ctx, ("decoding sound" if made is not None else "decoding picture and sound") + _host("host memory"), compact="Decoding video and audio")
     with (contextlib.nullcontext() if made is not None else ctx.memory.use(decoder_part)), ctx.memory.use(names["h3.audio"]):
         pictures, sound = model.decode(video, audio, decoder=station["video_decoder"], pixels=made)

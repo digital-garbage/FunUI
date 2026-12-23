@@ -74,7 +74,7 @@ def _plain(q, k, v) -> bool:
 
 
 _failed = set()
-WHY = {}                    # name -> why it gave way, for the run note
+WHY = {}                    # name -> why it gave way, for the note of the run that asked for it
 
 
 def _guarded(name, fast):

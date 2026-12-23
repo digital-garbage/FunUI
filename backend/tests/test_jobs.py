@@ -414,3 +414,47 @@ def test_a_finished_job_whose_files_were_cleaned_runs_again(tmp_path):
         assert wait(lambda: len(runs) == 2 and q.get(a.id).state == "done")
     finally:
         q.stop()
+
+
+def test_a_run_that_was_stopped_early_is_made_again_and_one_being_stopped_is_waited_for(tmp_path):
+    runs, slow = [], threading.Event()
+
+    def runner(job, control):
+        control.soft_ok = job.manifest["seed"] == 1
+        runs.append(job)
+        for part in range(1, 6):
+            if len(runs) in (1, 3):                         # the first run of each request gives its Stop time to arrive
+                slow.set()
+                time.sleep(0.1)
+            if control.soft.is_set():
+                return {"video": [f"{part} of 5"]}
+            control.check_cancel()
+        return {"video": ["whole"]}
+
+    q = Queue(tmp_path, runner, "t")
+    q.start()
+    try:
+        for seed, left in ((1, "done"), (2, "cancelled")):
+            slow.clear()
+            first = q.submit(manifest(seed))
+            assert slow.wait(5)
+            q.cancel(first.id, soft=True)
+            again = q.submit(manifest(seed))                 # Generate, right after Stop
+            assert again is not first and first.state == left
+            assert wait(lambda: again.state == "done") and again.results == {"video": ["whole"]}
+            assert q.submit(manifest(seed)) is again, "a whole result is still its own answer"
+        assert len(runs) == 4
+    finally:
+        q.stop()
+
+
+def test_a_result_that_was_cut_short_is_still_known_as_such_after_a_restart(tmp_path):
+    q = Queue(tmp_path, lambda j, c: (setattr(c, "soft_ok", True), c.soft.set(), {"video": ["part"]})[-1], "t")
+    q.start()
+    try:
+        job = q.submit(manifest())
+        assert wait(lambda: job.state == "done") and job.cut
+    finally:
+        q.stop()
+    later = Queue(tmp_path, lambda j, c: {}, "t")
+    assert later.get(job.id).cut and later.submit(manifest()).state == "queued"

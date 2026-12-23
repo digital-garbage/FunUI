@@ -749,6 +749,10 @@ class Engine:
                         if not (weights and write_embedded_tokenizer(weights, folder)):
                             raise ValueError(f"{exc} (the model has no tokenizer.json; sentencepiece must be installed to read its older tokenizer file)") from exc
                         tok = AutoTokenizer.from_pretrained(folder)
+                    if cuda:
+                        from . import gguf
+                        parts = [weights] if weights else [os.path.join(folder, f) for f in os.listdir(folder) if f.endswith(".safetensors")]
+                        gguf.make_room_for_torch(parts, _say, 2 if weights and precision == "bf16" else 1)
                     if weights:                                          # one scaled-fp8 file: kept fp8 in memory, widened layer by layer
                         from . import fp8
                         def step(done, total):

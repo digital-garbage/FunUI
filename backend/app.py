@@ -547,7 +547,7 @@ class Server:
         except (ValueError, RecursionError):
             return web.json_response({"error": "The job is not valid JSON."}, status=400)
         try:
-            job = self.queue.submit(manifest)
+            job = await asyncio.to_thread(self.queue.submit, manifest)
         except manifest_mod.ManifestError as exc:
             return web.json_response({"error": str(exc)}, status=422)
         except Paused as exc:

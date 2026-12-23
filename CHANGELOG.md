@@ -33,7 +33,10 @@ What is new in each version, in plain words. Newest first.
 - A changed prompt should start faster: the text model does all its work of a run in one go, the enhancer leaves the card before a model that has no other copy, and new ideas are read for about ten seconds a run at most. The normal log shows how long the text model and any move to host memory took.
 - Reference clips are read several times faster and take far less memory: each frame is brought to size while the clip is read. The normal log names the enhancer, the reference files and any module that takes more than two seconds before the video starts.
 - Codec pruning needs no extra download any more and runs on every system: FunUI has its own code for it. A reference it cannot read is used whole.
-- A paused LoRA training can be carried on after the backend restarted. A training that is going on counts as work: stopping, restarting or cleaning the backend asks first, and pauses it with its state kept.
+- A paused LoRA training can be carried on after the backend restarted. A training that is going on counts as work: stopping, restarting or cleaning the backend asks first, and pauses it with its state kept. Quit, Update, Switch branch and Roll back do the same.
+- LoRA training learns through every kind of model file, also int8, fp8, nvfp4, w3a8 to w6a8 and GGUF. Clips from a phone are read upright, and clips taken from their middle bring the sound of the same moment. Settings that did nothing for MiniMax H3 are gone.
+- Generate after Stop makes the video anew instead of answering with the part that was finished, or with the run that is still stopping.
+- A safetensors model for the enhancer or the Helper gets the card's room first, as GGUF models do: idle video models move out of its way.
 - When the backend dies in the middle of a streamed video, the chunks that already arrived are kept as a video.
 - Plain streaming goes on with the motion of the chunk before by default. The switch **Continue motion between chunks** brings the earlier way back.
 - An update clears the results on the backend that are already on this computer. Pictures and clips sent to it, and results that never arrived here, stay.

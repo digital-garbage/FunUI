@@ -63,9 +63,11 @@ export default {
       },
       quit: async () => {
         const phase = app.generate && app.generate.state && app.generate.state().phase, going = phase === "queued" || phase === "running";
+        const training = await app.api.trainRun(1e9).then((r) => r.state === "training", () => false);
         if (!(await c.modal.dialogue({ title: "Quit FunUI", confirmLabel: "Quit",
           message: "Close FunUI? Your project is saved first. A backend FunUI started itself stops with it; one that was already running keeps running."
-            + (going ? " A run is still going: it is lost if FunUI started the backend." : "") }).result)) return;
+            + (going ? " A run is still going: it is lost if FunUI started the backend." : "")
+            + (training ? " A LoRA training is going on: if FunUI started the backend, it is paused first and can be carried on later." : "") }).result)) return;
         await p.flush();
         if (p.unsaved && !(await c.modal.dialogue({ title: "Not saved", tone: "danger", confirmLabel: "Quit without saving",
           message: "The project could not be saved. Quitting now loses the changes since the last save." }).result)) return;

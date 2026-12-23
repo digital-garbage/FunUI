@@ -17,6 +17,8 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
+UNDER_WAY = "under_way"         # a file in the records' folder while a run is going on, for the control process: it gives the server time to pause it
+
 MAX_KEPT_LOSSES = 4000          # a saved run keeps a thinned curve: a 100000 step run is not a 100000 number file
 ID = re.compile(r"\A[0-9a-f]{12}\Z")
 IDLE = {"state": "idle", "run": "", "set": "", "name": "", "step": 0, "total": 0, "started": 0.0, "message": "", "error": "",
@@ -51,6 +53,8 @@ class RunBook:
         self.stop = False
         self.pause = False
         self.waiting = self.folder / "paused.json"
+        self.mark = self.folder / UNDER_WAY
+        self.mark.unlink(missing_ok=True)
         self._take_back(resumable)
 
     def _take_back(self, resumable) -> None:
@@ -82,6 +86,10 @@ class RunBook:
             self.now.update(IDLE, state="training", run=(resume or {}).get("run") or uuid.uuid4().hex[:12], step=len(self.loss), set=set_name,
                             name=name, total=int(total), started=time.time(), settings=dict(settings),
                             message="Loading the model and the training data")
+            try:
+                self.mark.touch()
+            except OSError:
+                pass                                         # only a hurried exit is worse off
             return self.now["run"]
 
     def step(self, loss: float, seconds: float | None = None) -> None:
@@ -128,6 +136,7 @@ class RunBook:
             try:
                 tmp.write_text(json.dumps({"now": self.now, "loss": self.loss, "times": self.secs}), encoding="utf-8")
                 tmp.replace(self.waiting)
+                self.mark.unlink(missing_ok=True)
             except OSError as exc:
                 log.warning("the paused training could not be noted, so it cannot be carried on after a restart: %s", exc)
 
@@ -151,6 +160,7 @@ class RunBook:
             self.now.update(state=state, lora=lora, error=error, message="", paused=None, banked=spent)
             record = {k: self.now.get(k) for k in ("run", "set", "name", "total", "started", "settings", "lora", "samples", "error")}
             self.waiting.unlink(missing_ok=True)
+            self.mark.unlink(missing_ok=True)
             record.update(state=state, steps=len(self.loss), seconds=round(spent, 1), step_seconds=_average(self.secs),
                           final_loss=self.loss[-1] if self.loss else None, loss=thin(self.loss), times=thin(self.secs))
         try:

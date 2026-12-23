@@ -5,8 +5,8 @@ import { stillOf } from "./state.js";
 /** The node's own defaults. A set remembers what was changed from them. */
 export const DEFAULTS = {
   name: "funui_lora", use: "all", preview_every: 0, preview_strength: 1, save_every: 0, steps: 500, learning_rate: 0.0001, rank: 16, algorithm: "LoRA", optimizer: "AdamW", loss: "MSE",
-  batch_size: 1, grad_accumulation: 1, resolution: 512, aspect_buckets: false, frames: 33, fps: 0, start: "start", seed: 0,
-  training_dtype: "bf16", lora_dtype: "bf16", gradient_checkpointing: true, offloading: false, bypass: false, swap_blocks: 0,
+  grad_accumulation: 1, resolution: 512, frames: 33, fps: 0, start: "start", seed: 0,
+  lora_dtype: "bf16", gradient_checkpointing: true, swap_blocks: 0,
 };
 const opts = (list) => list.map((v) => ({ value: v, label: v }));
 
@@ -48,15 +48,11 @@ export function trainStep({ app, session, go, ui }) {
     pickOf("algorithm", "Adapter", "LoRA is the common one.", opts(["LoRA", "LoHa", "LoKr", "OFT"])),
     pickOf("optimizer", "Optimizer", "How the weights are updated.", opts(["AdamW", "Adam", "SGD", "RMSprop"])),
     pickOf("loss", "Loss", "How the error is measured.", opts(["MSE", "L1", "Huber", "SmoothL1"])),
-    num("batch_size", "Batch size", "Samples per step. H3 always uses 1.", { min: 1, max: 64, step: 1 }),
     num("grad_accumulation", "Gradient accumulation", "Steps added up before the weights change: a bigger batch for less memory.", { min: 1, max: 256, step: 1 }),
-    pickOf("training_dtype", "Training precision", "bf16 is right for nearly everything.", opts(["bf16", "fp32", "none"])),
     pickOf("lora_dtype", "LoRA precision", "How the file is stored.", opts(["bf16", "fp32"])),
     num("seed", "Seed", "The same seed repeats the same run.", { min: 0, step: 1 }),
     flag("gradient_checkpointing", "Save memory (gradient checkpointing)", "Slower, but needs far less memory."),
     num("swap_blocks", "Blocks kept in system memory", "Block swap: this many transformer blocks wait in system memory and come to the card one layer at a time. Slower; each block frees about 0.75 GiB (H3 has 50). 0 keeps the whole model on the card.", { min: 0, max: 128, step: 1 }),
-    flag("offloading", "Keep weights in system memory (the backend's own)", "Slower. Prefer Blocks kept in system memory."),
-    flag("bypass", "Bypass mode", "Applies the LoRA by hooks, for quantized models."),
   ] }) });
 
   const run = ui.run;
@@ -81,7 +77,7 @@ export function trainStep({ app, session, go, ui }) {
     live,
     c.hint.default({ text: used.length ? `${used.length} item${used.length > 1 ? "s" : ""} will be learned from (${caption} with tags). ${used.length - caption ? "Items without a caption are learned from with only the prefix and postfix." : ""}`.trim()
       : `"${session.name}" is empty. Add media in the Data step.` }),
-    hasAudioVae ? c.banner.info({ text: "Trains picture and sound together, one clip at a time: slow, and needs a lot of memory. Start with learning rate 0.0001, rank 16, batch 1. A turbo model can lose its few-step quality." }) : null,
+    hasAudioVae ? c.banner.info({ text: "Trains picture and sound together, one clip at a time: slow, and needs a lot of memory. Start with learning rate 0.0001 and rank 16. A turbo model can lose its few-step quality." }) : null,
     c.group.default({ label: "Basics", rows: [name,
       num("steps", "Steps", "More steps learn more and can overdo it.", { min: 1, max: 100000, step: 10 }),
       num("learning_rate", "Learning rate", "How big each step is. Lower is safer and slower.", { min: 0.0000001, max: 1, step: 0.0001, precision: 7 }),
@@ -90,11 +86,10 @@ export function trainStep({ app, session, go, ui }) {
       num("preview_every", "Preview every (steps)", "0 never. Otherwise training waits every this many steps while your pipeline makes a picture or clip with the LoRA so far (the picked scene, the project's own settings), then carries on. Needs the LoRA module in the pipeline; each wait loads the models again.", { min: 0, max: 100000, step: 10 }),
       num("preview_strength", "Preview strength", "How strongly the LoRA is applied in previews. 1 is the usual; use a negative value (for example -1) to see a LoRA trained to be subtracted. Only for previews: it is not part of the training.", { under: true, min: -10, max: 10, step: 0.1, precision: 2 })] }),
     c.group.default({ label: "Pictures and clips", rows: [
-      num("resolution", "Size", "Pixels per side. Everything is fitted to about this area.", { min: 64, max: 2048, step: 32 }),
-      flag("aspect_buckets", "Keep each shape", "A few size groups instead of one shape for all. Not used for H3."),
+      num("resolution", "Size", "Pixels per side. Everything is fitted to about this area, and cut to the most common shape of the set.", { min: 64, max: 2048, step: 32 }),
       num("frames", "Frames per clip", "For video models. H3 rounds to its own grid (17 x n + 5).", { min: 1, max: 1025, step: 1 }),
       num("fps", "Frames per second", "0 uses each clip's own rate (H3: 24).", { min: 0, max: 120, step: 0.5 }),
-      pickOf("start", "Take frames from", "", [{ value: "start", label: "The start of the clip" }, { value: "middle", label: "The middle" }])] }),
+      pickOf("start", "Take frames from", "Which part of a clip longer than that is used, picture and sound.", [{ value: "start", label: "The start of the clip" }, { value: "middle", label: "The middle" }])] }),
     advanced,
   ].filter(Boolean) });
 }

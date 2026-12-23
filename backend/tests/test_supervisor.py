@@ -1,6 +1,8 @@
 import asyncio
 import json
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -329,3 +331,21 @@ def test_a_run_that_crashes_the_worker_is_named_and_never_ends_the_server(tmp_pa
     assert asyncio.run(go("running")) == 9                       # every crash was a run's own: the next ones still get their turn
     assert "native code" in (jobs / "1.txt").read_text() and (jobs / "0.txt").read_text() == ""
     assert asyncio.run(go("done")) == 6                          # nothing ran: a server that cannot stay up gives up
+
+
+@pytest.mark.parametrize("training", [False, True])
+def test_a_worker_that_writes_a_training_down_is_given_the_time_for_it(tmp_path, training):
+    from backend.training.runbook import RunBook
+    book = RunBook(tmp_path / "state" / "train" / "runs")
+    if training:
+        book.begin("set", "lora", 10, {})
+    done, ready = tmp_path / "written", tmp_path / "ready"
+    slow = ("import pathlib, signal, sys, time\n"
+            "def leave(*_):\n    time.sleep(4)\n    pathlib.Path(sys.argv[1]).touch()\n    sys.exit(0)\n"
+            "signal.signal(signal.SIGTERM, leave)\npathlib.Path(sys.argv[2]).touch()\ntime.sleep(60)\n")
+    sup = Supervisor(tmp_path, "127.0.0.1", free_port(), [], worker_cmd=[], worker_port=0)
+    sup.proc = subprocess.Popen([sys.executable, "-c", slow, str(done), str(ready)])
+    while not ready.exists():
+        time.sleep(0.05)
+    sup.kill()
+    assert sup.proc.poll() is not None and done.exists() == training

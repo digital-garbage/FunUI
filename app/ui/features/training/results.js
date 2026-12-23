@@ -19,7 +19,7 @@ export function resultsStep({ app, ui }) {
     rec.final_loss != null ? `final loss ${fmt(rec.final_loss)}` : null, rec.set ? `from "${rec.set}"` : null,
   ].filter(Boolean).join(" · ") : "";
   const s = (rec && rec.settings) || {};
-  const settings = rec ? ["algorithm", "rank", "learning_rate", "optimizer", "loss", "resolution", "batch_size", "use"].filter((k) => s[k] !== undefined).map((k) => `${k.replace("_", " ")} ${s[k]}`).join(" · ") : "";
+  const settings = rec ? ["algorithm", "rank", "learning_rate", "optimizer", "loss", "resolution", "use"].filter((k) => s[k] !== undefined).map((k) => `${k.replace("_", " ")} ${s[k]}`).join(" · ") : "";
   return c.region.stack({ gap: "lg", children: [
     live,
     list,

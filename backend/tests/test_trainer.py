@@ -100,7 +100,7 @@ def request(trainer, **settings):
     files = {p: {"name": p, "sha256": "0" * 64} for p in ("denoiser", "text_encoder", "video_vae", "audio_vae")}
     return {"set": "cats", "model": {"family": "toy", "files": files},
             "items": [{"asset": sha, "kind": "image", "name": f"{i}.png", "caption": f"cat {i}"} for i, sha in enumerate(trainer.assets_made)],
-            "settings": {"name": "mine", "steps": 6, "rank": 4, "resolution": 64, "learning_rate": 0.02, "frames": 5, "training_dtype": "none", **settings}}
+            "settings": {"name": "mine", "steps": 6, "rank": 4, "resolution": 64, "learning_rate": 0.02, "frames": 5, **settings}}
 
 
 def wait_for(trainer, states, seconds=20):
@@ -285,3 +285,46 @@ def test_a_training_counts_as_work_and_is_paused_when_the_person_stops_the_backe
             with pytest.raises(T.TrainError, match="stopping"):
                 rig.start(request(rig))
     asyncio.run(go())
+
+
+def test_a_server_that_is_told_to_leave_writes_the_training_down_first(rig, tmp_path, monkeypatch):
+    """Quit, an update and Ctrl+C end the server: its way out pauses the run, and the file that tells the control process to wait is gone after."""
+    import backend.__main__ as entry
+    from backend.training.runbook import UNDER_WAY
+    step = Training.loss
+    monkeypatch.setattr(Training, "loss", lambda self, *a, **k: time.sleep(0.02) or step(self, *a, **k))
+    queue = types.SimpleNamespace(start=lambda: None, stop=lambda: None, on_stuck=None)
+    server = types.SimpleNamespace(trainer=rig, queue=queue, _do_restart=None, library=types.SimpleNamespace(hash_all=lambda stop: None, comfy=[]), key="k",
+                                   install_wanted_addons=lambda: [], runner=rig.runner, app=None)
+    mark = rig.book.folder / UNDER_WAY
+
+    def serve(*_a):
+        rig.start(request(rig, steps=2000))
+        while len(rig.book.losses()) < 2:
+            time.sleep(0.02)
+        assert mark.is_file()
+        raise KeyboardInterrupt
+    monkeypatch.setattr(entry, "build", lambda *a: server)
+    monkeypatch.setattr(entry, "stop_children", lambda **k: None)
+    monkeypatch.setattr(entry, "_serve", serve)
+    monkeypatch.setattr("backend.logfile.install", lambda root: None)
+    was = entry.signal.getsignal(entry.signal.SIGTERM)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            entry.main(["--worker", "--root", str(tmp_path)])
+    finally:
+        entry.signal.signal(entry.signal.SIGTERM, was)
+    assert rig.book.state() == "paused" and not mark.exists()
+    after = T.Trainer(rig.runner, rig.assets, rig.library, tmp_path / "state")
+    assert after.book.state() == "paused" and L.has_checkpoint(after.checkpoints, after.book.snapshot()["run"]), "it can be carried on after the restart"
+
+
+def test_held_blocks_are_whole_again_for_the_next_user_of_the_model(rig, monkeypatch):
+    """Block swap leaves blocks in system memory; the memory manager must not think that they are on the card."""
+    seen = []
+    monkeypatch.setattr(Training, "blocks", lambda self, net: list(net.layers), raising=False)
+    monkeypatch.setattr(rig.runner.memory, "take_back", lambda net: seen.append(net))
+    rig.start(request(rig, steps=2, swap_blocks=1))
+    assert wait_for(rig, ("done",)) and len(seen) == 1 and isinstance(seen[0], Net)
+    rig.start(request(rig, steps=2))
+    assert wait_for(rig, ("done",)) and len(seen) == 1
