@@ -37,7 +37,7 @@ function world() {
 test("a setting and a pipeline input go back to what they were", async () => {
   const w = world();
   const { undo } = await watched(["set_setting", "set_node_inputs"], w.on, async () => { await w.on.ps.setModuleValue("sla", "strength", 3); await w.on.ps.save({ inputs: { s1: { model: "new" } } }); w.doc.models.graph = 2; });
-  assert.equal(await undo(), "undone");
+  assert.deepEqual(await undo(), { said: "undone", left: false });
   assert.deepEqual([w.values.sla.strength, w.slots[0].inputs.model, w.doc.models.graph], [1, "old", 2]);
 });
 
@@ -45,7 +45,7 @@ test("a setting changed again since stays, and that is said", async () => {
   const w = world();
   const { undo } = await watched(["set_setting"], w.on, () => w.on.ps.setModuleValue("sla", "strength", 3));
   await w.on.ps.setModuleValue("sla", "strength", 7);
-  assert.match(await undo(), /except what was changed again/);
+  assert.match((await undo()).said, /except what was changed again/);
   assert.equal(w.values.sla.strength, 7);
 });
 
@@ -70,4 +70,44 @@ test("cut words go back; a change that did nothing has no Undo; another project 
   w.on.project.project = other;
   await assert.rejects(text.undo(), /open the project/);
   assert.equal(other.anchor, "b");
+});
+
+test("a scene the change added goes also after a save filled in its other fields, but not once it was worked on", () => {
+  const before = { scenes: [{ id: "a" }] }, after = { scenes: [{ id: "a" }, { id: "x", text: "new" }] }, filled = { x: { frames: null, gain: 1 } };
+  const now = (more) => ({ scenes: [{ id: "a" }, { id: "x", text: "new", frames: null, gain: 1, ...more }] }), kept = { n: 0 };
+  assert.deepEqual(takeOut(now({}), before, after, kept, filled), before);
+  assert.equal(kept.n, 0);
+  assert.equal(takeOut(now({ gain: 0.5 }), before, after, kept, filled).scenes.length, 2);
+  assert.equal(kept.n, 1);
+});
+
+test("two changes of one setting, the older undone first: nothing is lost, and undoing both ends where it began", async () => {
+  const w = world(), first = await watched(["set_setting"], w.on, () => w.on.ps.setModuleValue("sla", "strength", 3));
+  const second = await watched(["set_setting"], w.on, () => w.on.ps.setModuleValue("sla", "strength", 7));
+  assert.equal((await first.undo()).left, true, "its button stays");
+  assert.equal(w.values.sla.strength, 7);
+  assert.equal((await second.undo()).left, false);
+  assert.equal(w.values.sla.strength, 3);
+  assert.deepEqual(await first.undo(), { said: "undone", left: false });
+  assert.equal(w.values.sla.strength, 1);
+});
+
+test("a scene added in a real project can still be taken back once the project saved itself", async () => {
+  const { createProject } = await import("../../shell/project.js");
+  const real = globalThis.fetch;
+  globalThis.fetch = async (path, init = {}) => {
+    const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+    if (init.method === "PUT") { const doc = JSON.parse(init.body); return ok({ ...doc, updated_at: doc.updated_at + 1, scenes: doc.scenes.map((s) => ({ rating: "", gap_after_sec: 0, ...s })) }); }
+    return ok(path.endsWith("/projects") ? { projects: [{ id: "a" }] } : { id: "a", name: "A", scenes: [{ id: "s1", text: "one" }], updated_at: 1 });
+  };
+  try {
+    const p = createProject({ onError() {} });
+    await p.start();
+    const { undo } = await watched(["add_scene"], { project: p, ps: null, api: {} }, () => p.edit((pr) => { pr.scenes.push({ id: "s2", text: "two" }); return true; }));
+    await p.flush();
+    assert.equal(p.project.scenes[1].gap_after_sec, 0, "the save filled it in");
+    assert.deepEqual(await undo(), { said: "undone", left: false });
+    assert.deepEqual(p.project.scenes.map((s) => s.id), ["s1"]);
+    await p.flush();
+  } finally { globalThis.fetch = real; }
 });

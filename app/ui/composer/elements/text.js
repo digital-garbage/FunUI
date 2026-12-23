@@ -1,7 +1,7 @@
 // Type. Nothing here carries a margin: spacing belongs to the container, so a
 // heading can be dropped anywhere without bringing its own gap.
 
-import { define } from "../internals/register.js";
+import { define, lookup } from "../internals/register.js";
 import { el } from "../internals/el.js";
 import { setText } from "../internals/text.js";
 import { uid } from "../internals/ids.js";
@@ -48,11 +48,12 @@ define("brand", "default", ({ name = "FunUI" } = {}) =>
     ] }),
      destroy() { this.node.remove(); } }));
 
-/** One message of a conversation: `you` sits to the right, `model` to the left. `who` is the small name above it. */
+/** One message of a conversation: `you` sits to the right, `model` to the left. `who` is the small name above it; `onRemove` puts an × beside it. */
 for (const side of ["you", "model"]) {
-  define("bubble", side, ({ text, who } = {}) =>
+  define("bubble", side, ({ text, who, onRemove, removeTitle = "Remove this message" } = {}) =>
     handle(el("div", { cls: ["cx-bubble", `cx-bubble-${side}`], attrs: { role: "group", "aria-label": who || (side === "you" ? "You" : "Model") }, children: [
-      who ? el("span", { cls: "cx-bubble-who", text: who }) : null,
+      who || onRemove ? el("div", { cls: "cx-bubble-top", children: [who ? el("span", { cls: "cx-bubble-who", text: who }) : null,
+        onRemove ? lookup("iconButton", "sm")({ icon: "close", label: removeTitle, title: removeTitle, onClick: onRemove }).node : null].filter(Boolean) }) : null,
       el("div", { cls: "cx-bubble-body", text }),
     ].filter(Boolean) })));
 }

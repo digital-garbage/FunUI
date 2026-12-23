@@ -60,7 +60,7 @@ Variants are listed after the group. Props shown are the ones every use needs; t
 | `hint` | `default`, `busy` | `text`. `busy` puts the turning mark in front: something is being loaded or checked. |
 | `label` | `field`, `section` | `text`, `for` |
 | `code` | `inline`, `block` | `text`, `label` (block), `tall` (block: a fixed height, so text that arrives moves nothing) |
-| `bubble` | `you`, `model` | One chat message: `you` sits to the right, `model` to the left. `text` (wraps, keeps line breaks), `who` (small name above it). Has `setText`. Put them in a `region.stack`. |
+| `bubble` | `you`, `model` | One chat message: `you` sits to the right, `model` to the left. `text` (wraps, keeps line breaks), `who` (small name above it), `onRemove` (an × beside the name; `removeTitle` says what it removes). Has `setText`. Put them in a `region.stack`. |
 | `brand` | `default` | `name` |
 
 ### Actions

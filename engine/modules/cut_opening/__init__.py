@@ -21,7 +21,7 @@ SWITCH = "enabled"
 
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": "Cut the opening",
-                "hint": "Removes the first frames of the finished clip (and the same stretch of sound). Useful after a start picture."},
+                "hint": "Removes the first frames of the finished clip (and the same stretch of sound). Useful with a First frame."},
     "frames": {"type": "int", "default": 0, "min": 0, "max": 4096, "label": "Frames to cut",
                "hint": "How many frames to cut off the front. 0 = keep everything.", "when": {"enabled": True}},
 }

@@ -23,8 +23,9 @@ export function splitTimed(text) {
 
 export const rolesAt = (slots, at) => (slots || []).flatMap((s) => (s.roles || []).filter((r) => r.at === at).map((role) => ({ slot: s, role })));
 
-/** `frames`: how long this unit is (its clips together); a fresh `seed` per call so a re-roll is a different result (`seed: null` keeps the node's own). */
-export async function buildInputs({ project, scene, slots, expand, frames, hooks = [], prefix = [], seed = () => Math.floor(Math.random() * 2 ** 31) }) {
+/** `frames`: how long this unit is (its clips together); a fresh `seed` per call so a re-roll is a different result (`seed: null` keeps the node's own);
+ *  `words`: the finished prompt of an earlier run, sent again as it was instead of expanding the text (a shortcut would draw other words). */
+export async function buildInputs({ project, scene, slots, expand, frames, words, hooks = [], prefix = [], seed = () => Math.floor(Math.random() * 2 ** 31) }) {
   const raw = {};
   const put = (slot, name, value) => { raw[slot.id] = { ...raw[slot.id], [name]: value }; };
 
@@ -167,13 +168,13 @@ export async function buildInputs({ project, scene, slots, expand, frames, hooks
     const text = sceneText;
     // The enhancer's "only my own text" mode needs to know where the global prefix and postfix sit in the finished prompt.
     const own = (slots || []).filter((s) => s.node === "FunUIEnhancePrompt" && ((raw[s.id] || {}).scope ?? (s.inputs || {}).scope) === "own");
-    const body = await expand({ text, anchor: [...prefix, anchorOf(scene, project)].filter((x) => x && String(x).trim()).join(" "), postfix: project.postfix, postfix_enabled: project.postfix_enabled, variables: project.variables, shot_numbers: shotNumbers(project), ...(own.length ? { parts: true } : {}) })
+    const body = typeof words === "string" ? { text: words } : await expand({ text, anchor: [...prefix, anchorOf(scene, project)].filter((x) => x && String(x).trim()).join(" "), postfix: project.postfix, postfix_enabled: project.postfix_enabled, variables: project.variables, shot_numbers: shotNumbers(project), ...(own.length ? { parts: true } : {}) })
       .catch(() => null);         // a failing prompt-craft feature must not block the run: send what was typed
     put(prompt.slot, prompt.role.input, body && typeof body.text === "string" ? body.text : text);
     if (!(body && typeof body.text === "string")) failedExpand = true;
     for (const e of own) {
       if (body && body.parts) { put(e, "head", body.parts.head); put(e, "tail", body.parts.tail); }
-      else if (body && typeof body.text === "string") { put(e, "enabled", false); enhancerSkipped = true; }      // cannot tell the prefix from the text: better no rewrite than a rewrite of the prefix
+      else if (body && typeof body.text === "string") { put(e, "enabled", false); enhancerSkipped = words === undefined; }      // cannot tell the prefix from the text: better no rewrite than a rewrite of the prefix
     }
   }
   // Features that add inputs of their own (a Chat comment for the enhancer, say) say so through a hook: { inputs: {slot: {name: value}}, notes: [text] }.
@@ -198,8 +199,10 @@ export async function buildInputs({ project, scene, slots, expand, frames, hooks
   }
   // Not refused (a picture alone may be the point), but a shot with nothing to go on is said, not silently made.
   // Judged on what is SENT (a carried frame counts; a picture t2v blanks, or one this pipeline has no input for, does not).
-  const picture = (source && (raw[source.slot.id] || {}).media_id) || Object.keys(overrides).length;
-  if (prompt && !String((raw[prompt.slot.id] || {})[prompt.role.input] ?? "").trim() && !picture) notes.push("This shot has no text and no start picture, so the model makes whatever it likes.");
+  // An aspect ratio source gives the shape and nothing to look at, so it does not count either (where a start video goes, it is one).
+  const held = (at) => rolesAt(slots, at).some(({ slot, role }) => (raw[slot.id] || {})[role.input || "media_id"]);
+  const picture = held("assets.first_frame") || held("assets.last_frame") || held("assets.motion_context") || (takesVideo && held("assets.source_image")) || Object.keys(overrides).length;
+  if (prompt && !String((raw[prompt.slot.id] || {})[prompt.role.input] ?? "").trim() && !picture) notes.push("This shot has no text and no first frame, so the model makes whatever it likes.");
   // Streaming's timed prompts are prompts too: each line's words get what the scene's prompt gets (anchor and prefix, shortcuts,
   // $variables, postfix). The "30:" in front of a line stays as it is. The setting lives in the menus' settings tree (or on a card of
   // its own where a pipeline gives the feature one).

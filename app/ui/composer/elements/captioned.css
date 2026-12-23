@@ -19,8 +19,8 @@
   border-radius: var(--r-pill); background: var(--elev-2); color: var(--text); font-size: var(--fs-7);
 }
 .cx-captioned-body { display: flex; flex-direction: column; flex: 1 1 auto; gap: var(--sp-3); min-width: 0; }
-.cx-captioned-head { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
-.cx-captioned-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-6); color: var(--text); }
+.cx-captioned-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); min-width: 0; }
+.cx-captioned-title { flex: 1 1 12ch; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-6); color: var(--text); }
 .cx-captioned-badge {
   flex: none; padding: 0 var(--sp-3); border: var(--bw) solid var(--line); border-radius: var(--r-pill);
   font-size: var(--fs-7); color: var(--muted); white-space: nowrap;

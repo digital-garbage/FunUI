@@ -262,3 +262,22 @@ test("a message that failed comes back above the one being written meanwhile", a
     assert.equal(chat(app, (f) => off.push(f)).node.querySelector("textarea[aria-label=Message]").value, "", "another project has its own");
   } finally { off.forEach((f) => f()); teardownDom(); }
 });
+
+test("one comment can be removed, and only that one", async () => {
+  setupDom();
+  const off = [];
+  try {
+    const kept = { enhance_chat: [{ id: "1", chat_id: 1, comment: "warmer" }, { id: "2", chat_id: 2, comment: "no rain" }] };
+    const app = { project: { project: { id: "p", scenes: [] }, pref: (k, d) => kept[k] ?? d, setPref: (k, v) => { kept[k] = v; } }, lastRun: { n: 0 }, selection: {}, dom: createDom(),
+      pipeline: { slots: () => [{ node: "FunUIEnhancePrompt", inputs: { to_chat: true } }], subscribe: () => () => {} }, api: { enhancerRuns: async () => ({ runs: [] }), enhancerLive: async () => ({}) }, on: () => () => {} };
+    const page = chat(app, (f) => off.push(f));
+    document.body.append(page.node);
+    await new Promise((r) => setTimeout(r, 0));
+    const removes = () => [...page.node.querySelectorAll("button[aria-label^='Remove this comment']")];
+    assert.equal(removes().length, 2);
+    removes()[0].click();
+    assert.deepEqual(kept.enhance_chat.map((x) => x.comment), ["no rain"]);
+    assert.equal(removes().length, 1);
+    assert.doesNotMatch(page.node.textContent, /warmer/);
+  } finally { off.forEach((f) => f()); teardownDom(); }
+});

@@ -50,6 +50,9 @@ export function takeAt(takes, now) {
 }
 
 /** Every scene render that plays `from` gets `to` (one file backs a whole chain run); `from` stays as a take of its own beside it. -> how many were swapped. */
+/** Whether a clip plays `media` now (a finished job's file may have gone to a take that is not on the clip). */
+export const plays = (p, media) => Object.values((p || {}).scene_renders || {}).some((r) => r && r.media && keyOf(r.media) === keyOf(media));
+
 export function swap(p, from, to) {
   const same = (m) => !!m && keyOf(m) === keyOf(from);
   let n = 0;

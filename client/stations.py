@@ -321,7 +321,7 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
 
     if "start_picture" in model.traits:
         extra.insert(0, {"id": "source_image", "group": "Preparation", "node": START, "station": True,
-                         "inputs": kept("source_image", {"media_id": ""}), "roles": [{"at": "assets.source_image", "input": "media_id", "label": "Start picture"}]})
+                         "inputs": kept("source_image", {"media_id": ""}), "roles": [{"at": "assets.source_image", "input": "media_id", "label": "Aspect ratio source"}]})
 
     if "start_picture" in model.traits:
         for place, (sid, node, role, label) in enumerate((("first_frame", FIRST, "assets.first_frame", "First frame"), ("last_frame", LAST, "assets.last_frame", "Last frame")), 1):
@@ -406,7 +406,7 @@ def describe(node: str, caps: dict, family: Optional[str] = None) -> Optional[di
     elif node == START:
         widgets = [{"name": "media_id", "type": "STRING", "multiline": False, "default": "", "required": False,
                     "tooltip": "Sets the shape (width and height) of the video from this picture. It is not the first frame: use First frame for that."}]
-        title = "Start picture"
+        title = "Aspect ratio source"
     elif node in (FIRST, LAST):
         first = node == FIRST
         widgets = [{"name": "media_id", "type": "STRING", "multiline": False, "default": "", "required": False,

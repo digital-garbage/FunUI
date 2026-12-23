@@ -42,11 +42,11 @@ export default {
         draw();
       }
     };
-    const inputRow = ({ slot, role }) => {
+    const inputRow = ({ slot, role }, under = false) => {
       const w = ((specs[slot.node] || {}).widgets || []).find((x) => x.name === role.input);
       if (!w) return null;
       const set = setter({ slot, role });
-      return c.settingsRow.default({ label: role.label || w.name, hint: w.tooltip || "", control: widgetControl({ ...w, name: role.label || w.name }, (slot.inputs || {})[role.input] ?? w.default, set) });
+      return c.settingsRow.default({ under, label: role.label || w.name, hint: w.tooltip || "", control: widgetControl({ ...w, name: role.label || w.name }, (slot.inputs || {})[role.input] ?? w.default, set) });
     };
     // Seed: fresh every Generate (the default), or the seed node's own number, so the same settings give the same clip.
     const seedRows = () => {
@@ -66,8 +66,8 @@ export default {
       const used = Number.isInteger(last);
       const tools = c.toolbar.default({ items: [c.button.sm({ label: "Use last", tone: "ghost", disabled: !used, title: used ? `Use ${last} from now on` : "Nothing was generated since the page was opened", onClick: keep }), dice] });
       return [seedMode(p, draw),
-        ...(fresh ? [] : list.map(inputRow)),
-        c.settingsRow.default({ label: "Pick a seed", hint: used ? `The seed of the last clip generated: ${last}.` : "Randomize picks a new one and keeps it. After a clip is made, Use last takes the seed of that clip.", control: tools })];
+        ...(fresh ? [] : list.map((x) => inputRow(x, true))),
+        c.settingsRow.default({ under: true, label: "Pick a seed", hint: used ? `The seed of the last clip generated: ${last}.` : "Randomize picks a new one and keeps it. After a clip is made, Use last takes the seed of that clip.", control: tools })];
     };
     const button = c.button.sm({ icon: "gauge", label: "Sampler", tone: "neutral", title: "Steps, sampler, scheduler and sampling settings: one click, no modal.", onClick: () => (pop ? pop.close() : open()) });
     button.node.hidden = true;

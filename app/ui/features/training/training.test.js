@@ -692,3 +692,51 @@ test("a backend that restarted during a training ends it on screen, one that is 
   assert.ok(click("Start training"), "a new one can be started");
   off();
 });
+
+test("the footer keeps every control in its place: Pause can be used once the run trains, is greyed once pressed, and becomes Resume", async () => {
+  const f = fake();
+  let state = "idle";
+  f.api.trainRun = async (since) => (state === "idle" ? { run: "", state, loss: [], loss_from: 0 } : { run: "r1", state, step: 2, total: 5, elapsed: 4, message: "", loss: [], loss_from: since, ...(state === "paused" ? { paused: { step: 2, preview: "x.safetensors", reason: "asked" } } : {}) });
+  f.api.trainPause = async () => { f.calls.push(["pause"]); };
+  const { button, off } = await open(f);
+  button.click();
+  await wait(60);
+  click("Skip to training").click();
+  await wait(20);
+  const labels = () => [...document.querySelectorAll(".cx-modal button")].map((b) => b.textContent.trim()).slice(-4), at = (n) => [...document.querySelectorAll(".cx-modal button")].slice(-4)[n];
+  assert.deepEqual(labels(), ["Pause", "Stop", "Preview now", "Start training"]);
+  assert.deepEqual([0, 1, 2, 3].map((n) => at(n).disabled), [true, true, true, false]);
+  click("Start training").click();
+  state = "training";
+  await wait(1200);
+  assert.deepEqual(labels(), ["Pause", "Stop", "Preview now", "Training…"]);
+  assert.deepEqual([0, 1, 2, 3].map((n) => at(n).disabled), [false, false, true, true]);
+  at(0).click();
+  await wait(20);
+  assert.equal(at(0).disabled, true, "pressed once");
+  assert.ok(f.calls.some((c) => c[0] === "pause"));
+  state = "paused";
+  await wait(1200);
+  assert.deepEqual(labels(), ["Resume", "Stop", "Preview now", "Start training"]);
+  assert.deepEqual([0, 1, 2, 3].map((n) => at(n).disabled), [false, false, false, true]);
+  off();
+});
+
+test("a run this tab followed is followed again after a reload, with the window closed; another tab leaves it alone", async () => {
+  const once = async (mine) => {
+    const kept = new Map(mine ? [["fp.training.mine", mine]] : []);
+    globalThis.sessionStorage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) };
+    const f = fake(), made = [];
+    f.app.project = { project: { id: "P" } };
+    f.app.runner = { preview: async (x) => { made.push(x.lora); return { error: "x" }; } };
+    f.api.trainRun = async () => ({ run: "r1", set: "cats", state: "paused", step: 2, total: 5, elapsed: 4, message: "", loss: [], loss_from: 0, paused: { step: 2, preview: "step2.safetensors", reason: "preview" } });
+    const { off } = await open(f);
+    await wait(60);
+    off();
+    return made;
+  };
+  assert.deepEqual(await once("r1"), ["step2.safetensors"]);
+  assert.deepEqual(await once(""), []);
+  assert.deepEqual(await once("older"), []);
+  delete globalThis.sessionStorage;
+});

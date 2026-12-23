@@ -60,8 +60,22 @@ export default {
     const button = c.button.sm({ icon: "graduation", label: "Training", tone: "neutral", title: "Make a LoRA from your media and rated results", onClick: () => (win ? win.close() : open()) });
     button.node.hidden = true;
     host.append(button.node);
+    // A run this tab was following is followed again after a reload: its previews are made from here, whether or not the window is open. Another tab does not
+    // take it over by itself, or two would make the same preview.
+    const MINE = "fp.training.mine";
+    const following = () => { try { return sessionStorage.getItem(MINE) || ""; } catch { return ""; } };
+    const pickUp = async () => {
+      if (!following()) return;
+      while (!removed && !(app.project && app.project.project)) await new Promise((r) => setTimeout(r, POLL));      // a preview needs the open project and its pipeline
+      const ready = app.pipeline.readyToRun || app.pipeline.settled;
+      if (ready) await ready();
+      if (removed || win || ui.run.shown) return;
+      const snap = await api.trainRun(0);
+      if (snap.run && snap.run === following() && !removed && !win && !ui.run.shown) await resume();
+    };
     const offered = () => api.trainState().then((s) => { if (!removed) button.node.hidden = !(s && s.enabled); }).catch(() => {});
     offered();
+    pickUp().catch(() => {});
     const offBackend = app.on((what) => { if (what === "backend" || what === "installs") offered(); });       // the add-on is the backend's: another one may have it, or not
 
     const peek = (item) => {
@@ -97,7 +111,7 @@ export default {
         c.button.sm({ label: "Fix tags", tone: "ghost", title: "Correct the captions; a training going on carries on", onClick: () => go("tags") })] : [];
       // Where to go stands at the left, what this step does at the right: a control that comes or goes moves none of the others.
       const ways = [back, results, ...elsewhere, skip].filter(Boolean);
-      foot = () => win && win.setFooter({ start: ways, actions: [next, ...(ui.tab === "train" ? ui.controls || [] : [])].filter(Boolean), note: ui.tab === "train" ? footNote(ui) : "" });
+      foot = () => win && win.setFooter({ start: ways, actions: [next, ...(ui.tab === "train" && ui.controls ? ui.controls() : [])].filter(Boolean), note: ui.tab === "train" ? footNote(ui) : "" });
       foot();
     }
 
@@ -136,7 +150,7 @@ export default {
     }
 
     // --- a run
-    const setRun = (patch) => Object.assign(ui.run, patch);
+    const setRun = (patch) => { Object.assign(ui.run, patch); if (patch.runId) try { sessionStorage.setItem(MINE, patch.runId); } catch { /* private mode */ } };
     const start = () => launch("");
     async function launch(resumeId) {
       if (ui.launching) return;                       // one request to the backend at a time: a second one queues a run that finds the first already over
@@ -278,6 +292,7 @@ export default {
     async function pause() {
       ui.holdPause = true;                            // a pause the person asked for stays: no preview step then carries on by itself
       setRun({ message: ui.run.state === "previewing" ? "It will wait after this preview" : "Pausing at the end of this step" });
+      refreshLive();
       if (ui.run.state === "training") { try { await api.trainPause(); } catch { /* the run goes on */ } }
       refreshLive();
     }
@@ -313,6 +328,7 @@ export default {
     }
     // A run already going when the window opens (page reloaded): pick it up.
     async function resume() {
+      if (ui.run.state === "previewing") return;            // its preview is being made here already
       try {
         const snap = await api.trainRun(0);
         if (snap.state === "paused") {

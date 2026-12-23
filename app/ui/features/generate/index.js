@@ -142,7 +142,7 @@ export default {
           if (group.every((s) => s.excluded) || !isGenerative(root)) continue;                  // all left out, or not made by the model
           // The unit is made once at the length of its clips together (each cut adds one shared frame).
           const frames = group.reduce((t, s) => t + effFrames(s, snap), 0) - (group.length - 1);
-          const { inputs, expandedText, unwired, unusedPicture, left, noPrompt, notes, placed } = await buildInputs({ project: snap, scene: root, slots: frozen, expand: same, frames, hooks: app.inputHooks, ...(once.seedOf ? { seed: () => once.seedOf(unit) } : fixedSeed ? { seed: null } : {}), prefix: (app.promptPrefix || []).flatMap((f) => { try { return f(root, snap); } catch { return []; } }) });
+          const { inputs, expandedText, unwired, unusedPicture, left, noPrompt, notes, placed } = await buildInputs({ project: snap, scene: root, slots: frozen, expand: same, frames, hooks: app.inputHooks, ...(once.wordsOf ? { words: once.wordsOf(unit, root) } : {}), ...(once.seedOf ? { seed: () => once.seedOf(unit) } : fixedSeed ? { seed: null } : {}), prefix: (app.promptPrefix || []).flatMap((f) => { try { return f(root, snap); } catch { return []; } }) });
           app.lastRun.typed = (root.text || "").trim();        // what a Chat comment made now would be about
           const seeded = rolesAt(frozen, "generation.seed")[0];
           const seed = seeded ? (inputs[seeded.slot.id] || {})[seeded.role.input] ?? (seeded.slot.inputs || {})[seeded.role.input] : undefined;
@@ -209,7 +209,9 @@ export default {
       const restore = async () => { if (!restored) { restored = true; await plain(false); } };      // as soon as the backend has the run: later edits are the person's again
       try {
         if (!was) { restored = false; await plain(true); }
-        await runUnits(units, 1, { seedOf: (u) => before.get(u).seed, onQueued: restore });
+        // The finished prompt of the clip too, while its text is unchanged: expanding it again may draw other variants, and then not only the enhancements differ.
+        const wordsOf = (u, root) => { const r = before.get(u).render; return typeof r.expandedText === "string" && r.text === (root.text || "") ? r.expandedText : undefined; };
+        await runUnits(units, 1, { seedOf: (u) => before.get(u).seed, wordsOf, onQueued: restore });
         const pairs = units.map((u) => [before.get(u), renderOf(u)]).filter(([b, a]) => b && a && keyOf(b.media) !== keyOf(a.media));
         const remade = (x, y) => (x.text !== undefined && x.text !== y.text) || (Boolean(x.durationSec && y.durationSec) && Math.abs(x.durationSec - y.durationSec) > 0.05);
         const back = () => p.edit((pr) => pairs.forEach(([b]) => {

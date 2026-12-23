@@ -37,6 +37,19 @@ test("the upscale-model flag is up while a model job runs and down after it, als
 });
 
 
+test("an upscale of a take that is not on the clip any more says so, instead of naming the clip", async () => {
+  let release;
+  const { app, host } = rig("4x.safetensors", () => new Promise((r) => { release = r; })), doc = app.project.project;
+  doc.scene_variants = { a: [{ media: doc.scene_renders.a.media }, { media: { filename: "b.mp4", subfolder: "", type: "output" } }] };
+  host.querySelector("button").click();
+  await new Promise((r) => setTimeout(r, 1300));
+  doc.scene_renders.a = { media: doc.scene_variants.a[1].media };                  // another take was picked meanwhile
+  release({ state: "done", media: { filename: "a_big.mp4", subfolder: "", type: "output" } });
+  await new Promise((r) => setTimeout(r, 100));
+  assert.match(document.body.textContent, /the larger video is in Takes/);
+  assert.equal(doc.scene_renders.a.media.filename, "b.mp4");
+});
+
 test("the settings page says why RTX cannot run, or that the backend does not answer", async () => {
   const page = async (answer) => {
     const { app } = rig("m");

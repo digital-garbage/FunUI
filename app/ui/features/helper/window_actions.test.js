@@ -146,6 +146,10 @@ test("pinned references show in the sheet, share_reference gives every scene the
   assert.deepEqual(picked, ["b"]);
 });
 
+test("the helper reads which picture a scene starts with and ends on", () => {
+  assert.match(sheetOf({ id: "P", scenes: [{ id: "a", text: "x", first_frame: "f1abcdef", last_frame: "l1abcdef" }] }), /first frame: f1abcdef, last frame: l1abcdef/);
+});
+
 test("a scene the helper adds gets the first scene's references and aspect source", () => {
   const p = make();
   p.project.scenes[0].references = ["m1abcdef", "m3abcdef"]; p.project.scenes[0].source_image = "m2abcdef";

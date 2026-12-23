@@ -111,6 +111,7 @@ export function createProject({ onChange, onError, onOpen, onSaved, onJoined, ke
   let generation = 0;
   let base = null;            // {id, text}: the open project as the server last had it, what another window's changes are told from
   const synced = (doc) => { base = { id: doc.id, text: JSON.stringify(doc) }; return doc; };
+  const filled = {};          // scene id -> the fields the server filled in: not a change anyone made
   let gone = "";              // the id of the open project once it was deleted in another window: nothing of it can be saved
   let fresh = false;          // the open project was made just now (it takes the live pipeline as its own)
 
@@ -240,9 +241,9 @@ export function createProject({ onChange, onError, onOpen, onSaved, onJoined, ke
 
   /** The server fills in what a scene made here did not say yet: taken over, or it would look like a change of this window's. */
   function fill(target, saved) {
-    const add = (to, from) => Object.keys(from).forEach((k) => { if (to[k] === undefined) to[k] = from[k]; });
+    const add = (to, from, note) => Object.keys(from).forEach((k) => { if (to[k] === undefined && from[k] !== undefined) { to[k] = from[k]; if (note) note[k] = from[k]; } });
     add(target, saved);
-    (target.scenes || []).forEach((sc) => { const same = (saved.scenes || []).find((s) => s.id === sc.id); if (same) add(sc, same); });
+    (target.scenes || []).forEach((sc) => { const same = (saved.scenes || []).find((s) => s.id === sc.id); if (same) add(sc, same, (filled[sc.id] ||= {})); });
   }
   /** Another window saved `target` first: its changes and the ones made here, together, in the same object. */
   function join(target, newer) {
@@ -263,6 +264,7 @@ export function createProject({ onChange, onError, onOpen, onSaved, onJoined, ke
   return {
     get project() { return project; },
     get fresh() { return fresh; },
+    get filled() { return filled; },
     get scenes() { return project ? project.scenes || [] : []; },
     get selectedId() { return selected; },
     get selected() { return sceneAt(selected); },

@@ -288,6 +288,21 @@ test("Quick A/B runs the picked scene with every enhancement off and the seed it
   assert.equal(off, true);
 });
 
+test("Quick A/B sends the words its clip was made with, not a new draw; a text changed since is expanded anew", async () => {
+  const sent = [];
+  const { app, doc } = rig("idle", { generate: async ({ inputs, made }) => { sent.push(made.expandedText); return true; } });
+  app.pipeline.slots = () => [{ id: "s", roles: [{ at: "generation.seed", input: "seed" }], inputs: {} }, { id: "p", roles: [{ at: "generation.prompt", input: "text" }], inputs: {} }];
+  app.pipeline.allOff = () => true;
+  app.selection.ids = ["a"];
+  const text = doc.scenes[0].text || "";
+  doc.scene_renders = { a: { media: { filename: "old.mp4" }, promptId: "p0", seed: 5, text, expandedText: "the drawn words" } };
+  await app.runner.quickAB();
+  doc.scene_renders = { a: { media: { filename: "old.mp4" }, promptId: "p0", seed: 5, text: "other text", expandedText: "the drawn words" } };
+  await app.runner.quickAB();
+  assert.equal(sent[0], "the drawn words");
+  assert.notEqual(sent[1], "the drawn words");
+});
+
 test("Quick A/B says so when the prompt changed after the earlier clip was made", async () => {
   const { showCompare } = await import("./compare.js");
   const said = (changed) => { const win = showCompare({ pairs: [{ before: { filename: "a.mp4" }, after: { filename: "b.mp4" }, seed: 1, changed }], back() {} }); const text = win.node.textContent; win.close("done"); return text; };

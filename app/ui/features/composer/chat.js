@@ -120,7 +120,11 @@ export function chat(app, own) {
     if (!p.project) return page.set([c.hint.default({ text: "Open a project first." })]);
     // Comments would reach nothing: said here, the way Enhance says it (they stay, for a pipeline that has one).
     if (!here) return page.set([c.emptyState.default({ icon: "pencil", title: "No prompt enhancer here", hint: "Chat comments go to the enhancer. Add the Prompt enhancer from the Enhance tab." })]);
-    const you = (text) => c.bubble.you({ text, who: "You" }), model = (text) => c.bubble.model({ text, who: "Model" });
+    const you = (text) => c.bubble.you({ text, who: "You" });
+    // A comment can be taken back on its own: every kept one goes along with each prompt.
+    const drop = (x) => { const now = rounds(), at = now.findIndex((y) => JSON.stringify(y) === JSON.stringify(x)); if (at < 0) return; p.setPref("enhance_chat", now.filter((_, i) => i !== at)); draw(true); };
+    const said = (x) => c.bubble.you({ text: x.comment, who: "You", onRemove: () => drop(x), removeTitle: "Remove this comment: it no longer goes with your prompts" });
+    const model = (text) => c.bubble.model({ text, who: "Model" });
     const ck = `${p.project.id}:${Number(p.pref("enhance_chat_epoch", 0)) || 0}`, convo = all.filter((r) => r.conversation === ck && r.ok);
     // "Average output speed: N tokens/s", under what the model wrote (the run's status line carries it).
     const pace = (x) => { const m = /([\d.]+) tokens\/s/.exec(String((x && x.status) || x || "")); return m && Number(m[1]) > 0 ? [c.hint.default({ text: `Average output speed: ${m[1]} tokens/sec` })] : []; };
@@ -129,12 +133,12 @@ export function chat(app, own) {
     let bubbles;
     if (convo.length) {                      // "Send everything into chat": the whole conversation in the order of the chat ids
       const asked = new Set(convo.map((r) => r.prompt_id)), stamped = (x) => Number.isFinite(x.chat_id);
-      const under = (r) => list.filter((x) => !stamped(x) && x.run === r.prompt_id).map((x) => you(x.comment));      // comments from before they had an id: under the rewrite they were about
+      const under = (r) => list.filter((x) => !stamped(x) && x.run === r.prompt_id).map(said);      // comments from before they had an id: under the rewrite they were about
       const rows = [...convo.map((r, i) => ({ at: Number.isFinite(r.chat_id) ? r.chat_id : -1 + i / (convo.length + 1), bubbles: [you(r.asked ?? r.before), ...thought(r), model(r.answered ?? r.after), ...pace(r), ...noted(r), ...(r.compacted ? [c.hint.default({ text: "The earlier conversation was summarised here to fit the context window." }), ...(r.summary ? [c.collapsible.default({ label: "Summary the model now works from", body: c.text.sm({ text: r.summary }) })] : [])] : []), ...under(r)] })),
-        ...list.filter(stamped).map((x) => ({ at: x.chat_id, bubbles: [you(x.comment)] }))].sort((a, b) => a.at - b.at);
-      bubbles = [...rows.flatMap((x) => x.bubbles), ...list.filter((x) => !stamped(x) && !asked.has(x.run)).map((x) => you(x.comment))];
+        ...list.filter(stamped).map((x) => ({ at: x.chat_id, bubbles: [said(x)] }))].sort((a, b) => a.at - b.at);
+      bubbles = [...rows.flatMap((x) => x.bubbles), ...list.filter((x) => !stamped(x) && !asked.has(x.run)).map(said)];
     } else {
-      bubbles = [...list.flatMap((r) => [first(r) ? model(first(r)) : null, you(r.comment)]),
+      bubbles = [...list.flatMap((r) => [first(r) ? model(first(r)) : null, said(r)]),
         ...(ok ? [c.hint.default({ text: `Last rewrite of: ${String(last.asked ?? last.before ?? "").slice(0, 80)}` }), ...thought(last), model(last.answered ?? last.after), ...pace(last)] : []),
         ...(!list.length && !ok ? [c.hint.default({ text: "Generate once with the enhancer on, then comment here." })] : [])];
     }

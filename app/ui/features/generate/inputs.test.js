@@ -64,17 +64,22 @@ test("a hook that throws does not stop the run: its problem comes back as a note
   assert.match(r.notes[0], /boom/);
 });
 
-test("a shot with no text and no start picture is said; text from the project's anchor counts as text", async () => {
+test("a shot with no text and no first frame is said; text from the project's anchor counts as text", async () => {
   const expand = async ({ text, anchor }) => ({ text: [anchor, text].filter(Boolean).join(" ") });
   const said = async (project, scene) => (await buildInputs({ project, scene, slots, expand })).notes.some((n) => /no text/.test(n));
   assert.equal(await said({}, { text: "  " }), true);
   assert.equal(await said({ anchor: "a cat" }, { text: "" }), false);
-  assert.equal(await said({}, { text: "", source_image: "m1" }), false);
+  const frames = [...slots, { id: "f", roles: [{ at: "assets.first_frame", input: "media_id" }] }, { id: "l", roles: [{ at: "assets.last_frame", input: "media_id" }] }];
+  const with_ = async (scene) => (await buildInputs({ project: {}, scene: { text: "", ...scene }, slots: frames, expand })).notes.some((n) => /no text/.test(n));
+  assert.equal(await with_({ first_frame: "m1" }), false);
+  assert.equal(await with_({ last_frame: "m1" }), false);
+  assert.equal(await with_({ source_image: "m1" }), true, "an aspect ratio source only gives the shape");
 });
 
 test("the no-text note goes by what is sent: a carried frame counts, a scene with nothing does not", async () => {
   const expand = async ({ text }) => ({ text });
-  const carry = [async () => ({ inputs: { s: { media_id: "frame" } } })];
+  const slots = [{ id: "p", roles: [{ at: "generation.prompt", input: "text" }] }, { id: "m", roles: [{ at: "assets.motion_context", input: "motion_context" }] }];
+  const carry = [async () => ({ inputs: { m: { motion_context: "frame" } } })];
   const noted = async (project, scene, hooks = []) => (await buildInputs({ project, scene, slots, expand, hooks })).notes.some((n) => /no text/.test(n));
   assert.equal(await noted({}, { text: "" }, carry), false);
   assert.equal(await noted({}, { text: "" }), true);
@@ -468,4 +473,10 @@ test("timed lines in a scene's own text leave the prompt and join Streaming's ti
   assert.ok(off.notes.some((n) => n.includes("timed lines")));
   const plain = await buildInputs({ project: {}, scene: { text: "a cat\n16:9 framing" }, slots, expand: id });
   assert.equal(plain.inputs.p.text, "a cat\n16:9 framing");
+});
+
+test("the finished words of an earlier run go out as they were, and nothing is expanded again", async () => {
+  let asked = 0;
+  const r = await buildInputs({ project: { anchor: "changed since" }, scene: { text: "$x" }, slots, words: "a red fox", expand: async () => { asked += 1; return { text: "a blue fox" }; } });
+  assert.deepEqual([r.inputs.p.text, r.expandedText, asked], ["a red fox", "a red fox", 0]);
 });

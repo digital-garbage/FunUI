@@ -56,6 +56,7 @@
 .cx-bubble { display: flex; flex-direction: column; gap: var(--sp-2); max-inline-size: 85%; min-inline-size: 0; }
 .cx-bubble-you { align-self: flex-end; align-items: flex-end; }
 .cx-bubble-model { align-self: flex-start; align-items: flex-start; }
+.cx-bubble-top { display: flex; align-items: center; }
 .cx-bubble-who { font-size: var(--fs-7); line-height: var(--lh-7); color: var(--faint); padding: 0 var(--sp-5); }
 .cx-bubble-body {
   padding: var(--sp-4) var(--sp-6); border: var(--bw) solid var(--line); border-radius: var(--r-5);

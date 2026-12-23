@@ -55,23 +55,9 @@ export function trainStep({ app, session, go, ui }) {
     num("swap_blocks", "Blocks kept in system memory", "Block swap: this many transformer blocks wait in system memory and come to the card one layer at a time. Slower; each block frees about 0.75 GiB (H3 has 50). 0 keeps the whole model on the card.", { min: 0, max: 128, step: 1 }),
   ] }) });
 
-  const run = ui.run;
   const live = c.region.stack({ gap: "md", children: [notice(ui, go)].filter(Boolean) });      // redrawn on its own while a run goes on: the settings above stay as they are
   ui.monitorBox = live;
-  const waiting = run.state === "paused" || run.state === "previewing";       // between steps: nothing is training, the run is still open
-  const busy = run.active || run.state === "previewing";
-  const start = c.button.lg({ label: busy ? "Training…" : "Start training", tone: "primary", busy: Boolean(busy), disabled: busy || waiting || !used.length, onClick: () => ui.start() });
-  start.node.hidden = waiting;
-  const stop = c.button.lg({ label: "Stop", tone: "danger", onClick: () => ui.stop() });
-  stop.node.hidden = !busy && !waiting;
-  const pause = c.button.lg({ label: run.state === "previewing" ? "Stay paused" : "Pause", tone: "neutral", disabled: ui.holdPause && run.state !== "paused", onClick: () => ui.pause() });
-  pause.node.hidden = !(run.state === "training" || run.state === "previewing");
-  const resume = c.button.lg({ label: "Resume", tone: "primary", onClick: () => ui.resume() });
-  resume.node.hidden = run.state !== "paused";
-  const previewNow = c.button.lg({ label: "Preview now", tone: "neutral", title: "Make a picture or clip with the LoRA so far", onClick: () => ui.previewNow() });
-  previewNow.node.hidden = !(run.state === "paused" && run.paused && run.paused.preview);
-
-  ui.controls = [stop, pause, previewNow, resume, start];          // shown in the window's footer, with the run's state beside them
+  ui.controls = () => footControls(ui, used.length);          // shown in the window's footer, with the run's state beside them
   live.node.hidden = !notice(ui, go);          // nothing to say yet: no gap for it either
   return c.region.stack({ gap: "lg", children: [
     live,
@@ -83,7 +69,7 @@ export function trainStep({ app, session, go, ui }) {
       num("learning_rate", "Learning rate", "How big each step is. Lower is safer and slower.", { min: 0.0000001, max: 1, step: 0.0001, precision: 7 }),
       num("rank", "Rank", "How much it can learn. Higher holds more detail and makes a bigger file.", { min: 1, max: 128, step: 1 }),
       num("save_every", "Save a copy every (steps)", "0 saves only the finished LoRA. Otherwise a copy of the LoRA so far goes to your loras folder every this many steps, named like yourname_step200, so you can pick the best moment.", { min: 0, max: 100000, step: 10 }),
-      num("preview_every", "Preview every (steps)", "0 never. Otherwise training waits every this many steps while your pipeline makes a picture or clip with the LoRA so far (the picked scene, the project's own settings), then carries on. Needs the LoRA module in the pipeline; each wait loads the models again.", { min: 0, max: 100000, step: 10 }),
+      num("preview_every", "Preview every (steps)", "0 never. Otherwise training waits every this many steps while your pipeline makes a picture or clip with the LoRA so far (the picked scene, the project's own settings), then carries on. Needs the LoRA module in the pipeline; each wait loads the models again. This browser tab makes the previews, so keep it open.", { min: 0, max: 100000, step: 10 }),
       num("preview_strength", "Preview strength", "How strongly the LoRA is applied in previews. 1 is the usual; use a negative value (for example -1) to see a LoRA trained to be subtracted. Only for previews: it is not part of the training.", { under: true, min: -10, max: 10, step: 0.1, precision: 2 })] }),
     c.group.default({ label: "Pictures and clips", rows: [
       num("resolution", "Size", "Pixels per side. Everything is fitted to about this area, and cut to the most common shape of the set.", { min: 64, max: 2048, step: 32 }),
@@ -92,6 +78,22 @@ export function trainStep({ app, session, go, ui }) {
       pickOf("start", "Take frames from", "Which part of a clip longer than that is used, picture and sound.", [{ value: "start", label: "The start of the clip" }, { value: "middle", label: "The middle" }])] }),
     advanced,
   ].filter(Boolean) });
+}
+
+/** The footer's controls. Each keeps its place and its width whatever the run does: what cannot be used now is greyed. Drawn again only when one of them changes. */
+function footControls(ui, items) {
+  const run = ui.run, waiting = run.state === "paused" || run.state === "previewing", busy = run.active || run.state === "previewing";       // waiting: between steps nothing is training, the run is still open
+  const canPreview = Boolean(run.state === "paused" && run.paused && run.paused.preview), asked = Boolean(ui.holdPause);
+  const key = JSON.stringify([run.state, busy, asked, canPreview, items > 0]);
+  if (ui.drawnControls && ui.drawnControls.key === key) return ui.drawnControls.list;
+  const pause = run.state === "paused" ? c.button.lg({ label: "Resume", minChars: 16, tone: "primary", onClick: () => ui.resume() })
+    : c.button.lg({ label: run.state === "previewing" ? "Stay paused" : "Pause", minChars: 16, tone: "neutral", disabled: asked || !["training", "previewing"].includes(run.state),
+      title: run.state === "previewing" ? "Wait after this preview instead of carrying on" : asked && run.state === "training" ? "Pausing at the end of this step" : "Wait at the end of a step; Resume carries on from there", onClick: () => ui.pause() });
+  ui.drawnControls = { key, list: [
+    pause, c.button.lg({ label: "Stop", tone: "danger", disabled: !busy && !waiting, title: "End this training", onClick: () => ui.stop() }),
+    c.button.lg({ label: "Preview now", tone: "neutral", disabled: !canPreview, title: canPreview ? "Make a picture or clip with the LoRA so far" : "Pause the training first: a preview is made with the LoRA so far", onClick: () => ui.previewNow() }),
+    c.button.lg({ label: busy ? "Training…" : "Start training", minChars: 18, tone: "primary", busy: Boolean(busy), disabled: busy || waiting || !items, onClick: () => ui.start() })] };
+  return ui.drawnControls.list;
 }
 
 /** What the controls said last (Pausing, Stopping): shown beside the controls in Train, not with the graph in Results. */
@@ -109,7 +111,7 @@ export function footNote(ui) {
 export function notice(ui, go) {
   const run = ui.run;
   if (!run.shown) return null;
-  const where = c.button.sm({ label: "Open Results", tone: "ghost", onClick: () => go("results") });
+  const where = c.toolbar.default({ items: [c.button.sm({ label: "Open Results", tone: "ghost", onClick: () => go("results") })] });
   if (run.error) return c.region.stack({ gap: "md", children: [c.inlineError.default({ text: run.error }), where] });
   const text = { done: "Training finished.", stopped: "Training stopped.", paused: `Training paused at step ${run.step || 0}.`, previewing: "Making a preview.", queued: `${(run.message || "Starting").replace(/\.$/, "")}.` }[run.state] || "Training started.";
   return c.region.stack({ gap: "md", children: [c.banner.info({ text: `${aboutControls(run.message) ? `${run.message}. ` : ""}${text} Graphs and previews are on the Results step.` }), where] });

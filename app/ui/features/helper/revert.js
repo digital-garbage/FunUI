@@ -7,14 +7,17 @@ const plain = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const idOf = (x) => (plain(x) ? x.id ?? x.name : undefined);
 const listed = (v) => Array.isArray(v) && v.every((x) => idOf(x) !== undefined);
 
+/** `item`, a thing the change made, without what the server filled in after it (`filled`: item id -> those fields). */
+const bare = (item, made, filled = {}) => { const own = filled[idOf(item)] || {}; return Object.fromEntries(Object.entries(item).filter(([k, v]) => !(made[k] === undefined && k in own && same(v, own[k])))); };
+
 /** `now` with the step `before` to `after` taken out. `kept.n` counts the places left as they are because they were changed again since. */
-export function takeOut(now, before, after, kept) {
-  if (same(before, after)) return now;
+export function takeOut(now, before, after, kept, filled) {
+  if (same(before, after) || same(now, before)) return now;
   if (same(now, after)) return clone(before);
   if (plain(now) && plain(before) && plain(after)) {
     const out = { ...now };
     for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
-      const v = takeOut(now[key], before[key], after[key], kept);
+      const v = takeOut(now[key], before[key], after[key], kept, filled);
       if (v === undefined) delete out[key]; else out[key] = v;
     }
     return out;
@@ -24,8 +27,8 @@ export function takeOut(now, before, after, kept) {
     for (const item of now) {
       const id = idOf(item), was = find(before, id), made = find(after, id);
       if (!made) out.push(item);                                         // the person's own, added since
-      else if (was) out.push(takeOut(item, was, made, kept));
-      else if (!same(item, made)) { kept.n += 1; out.push(item); }       // added by the change and worked on since
+      else if (was) out.push(takeOut(item, was, made, kept, filled));
+      else if (!same(bare(item, made, filled), made)) { kept.n += 1; out.push(item); }       // added by the change and worked on since
     }
     before.forEach((item, i) => {                                       // removed by the change: back after what it stood behind
       if (find(after, idOf(item)) || find(now, idOf(item))) return;
@@ -55,7 +58,7 @@ async function look(tools, { project, ps, api }) {
     words: tools.includes("set_cut_words") && api.storyMarkers ? clone(await api.storyMarkers()) : null };
 }
 
-/** Make a change (`make`) and learn how to take it back. -> { result, undo }: `undo()` answers what to show after the line; null when nothing it can put back changed. */
+/** Make a change (`make`) and learn how to take it back. -> { result, undo }: `undo()` answers { said: what to show after the line, left: whether something changed again since was left as it is }; null when nothing it can put back changed. */
 export async function watched(tools, on, make) {
   let before = null;
   try { before = await look(tools, on); } catch { /* the change matters more than the way back */ }
@@ -68,21 +71,21 @@ export async function watched(tools, on, make) {
     if (!project.project || project.project.id !== pid) throw new Error("open the project it was made in first");
     const kept = { n: 0 };
     if (after.doc && !same(before.doc, after.doc)) project.edit((pr) => {
-      const next = takeOut({ ...pr }, before.doc, after.doc, kept);
+      const next = takeOut({ ...pr }, before.doc, after.doc, kept, project.filled);
       for (const key of Object.keys(pr)) if (!(key in next)) delete pr[key];
       Object.assign(pr, next);
       return true;
     });
     if (after.values) for (const [id, own] of Object.entries(after.values)) for (const [name, value] of Object.entries(own || {})) {
       const was = (before.values[id] || {})[name], now = (ps.currentValues()[id] || {})[name];
-      if (same(was, value)) continue;
+      if (same(was, value) || same(now, was)) continue;
       if (!same(now, value)) kept.n += 1; else await ps.setModuleValue(id, name, was);
     }
     if (after.slots) {
       const inputs = {}, live = Object.fromEntries((ps.slots() || []).map((s) => [s.id, s.inputs || {}])), blob = (v) => typeof v === "string" && /^\s*\{/.test(v);       // the module settings travel as one text: they went back above, one by one
       for (const [id, own] of Object.entries(after.slots)) for (const [name, value] of Object.entries(own)) {
         const was = (before.slots[id] || {})[name];
-        if (same(was, value) || (blob(was) && blob(value))) continue;
+        if (same(was, value) || (blob(was) && blob(value)) || (live[id] && same(live[id][name] ?? "", was ?? ""))) continue;
         if (!live[id] || !same(live[id][name], value)) kept.n += 1; else (inputs[id] ||= {})[name] = was === undefined ? "" : was;
       }
       if (Object.keys(inputs).length) await ps.save({ inputs });
@@ -98,13 +101,14 @@ export async function watched(tools, on, make) {
       }
       for (const item of before.shortcuts) {
         const as = renamed(item) || item.name, made = get(after.shortcuts, as), live = get(now, as);
-        if (same(item, made)) continue;
+        if (same(item, made) || same(get(now, item.name), item)) continue;
         if (made ? same(live, made) : !live) await api.saveShortcut(clone(item), made ? as : undefined); else kept.n += 1;
       }
     }
     if (after.words && !same(before.words, after.words)) {
-      if (same(await api.storyMarkers(), after.words)) await api.saveStoryMarkers(before.words.markers || before.words); else kept.n += 1;
+      const words = await api.storyMarkers();
+      if (same(words, after.words)) await api.saveStoryMarkers(before.words.markers || before.words); else if (!same(words, before.words)) kept.n += 1;
     }
-    return kept.n ? "undone, except what was changed again since" : "undone";
+    return { said: kept.n ? "undone, except what was changed again since" : "undone", left: kept.n > 0 };
   } };
 }

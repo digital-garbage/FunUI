@@ -3,7 +3,7 @@ import { composer as c } from "../../composer/composer.js";
 import { inPlace } from "../../shell/place.js";
 import { genUnitId, isGenerative, unitRoot } from "../../shell/scenes.js";
 import { derived, free, gaveUp, take, wentThrough } from "../../shell/renders.js";
-import { RTX, RTX_DEFAULTS, keepsSize, keyOf, qualityLabel, swap, upscale } from "./job.js";
+import { RTX, RTX_DEFAULTS, keepsSize, keyOf, plays, qualityLabel, swap, upscale } from "./job.js";
 
 export default {
   id: "upscale",
@@ -58,9 +58,10 @@ export default {
         if (model !== RTX) { heavy.add(key); app.has.add("upscale.model"); }          // Generate waits: an upscale model shares the backend's model memory
         const out = await upscale(app.api, media, model, undefined, rtxOn() ? rtxOpts() : undefined);
         derived(media, out, "upscale");
-        const swapped = await p.editFor(pid, (pr) => swap(pr, media, out) > 0);
+        let shown = false;
+        const swapped = await p.editFor(pid, (pr) => { const n = swap(pr, media, out); shown = plays(pr, out); return n > 0; });
         if (!swapped) c.toast.warn({ text: "Upscaled, but that render was replaced meanwhile, so nothing was swapped." });
-        else c.toast.good({ text: "Upscaled: the render now plays the larger video." });
+        else c.toast.good({ text: shown ? "Upscaled: the render now plays the larger video." : "Upscaled: the larger video is in Takes. The clip plays another take now." });
       } catch (err) {
         if (err.stopped) c.toast.info({ text: "Upscale stopped. The render stays as it was." });
         else { giveUp(); c.toast.warn({ text: `Upscale failed: ${err.message}` }); }

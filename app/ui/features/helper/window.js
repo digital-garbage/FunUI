@@ -67,7 +67,7 @@ const watchers = new Map();     // project id -> windows that wait for a running
 
 /** The pictures a scene works from, as ids the model can compare: ", references: ab12 cd34, aspect source: ef56". */
 const short = (id) => String(id);
-const refsOf = (s, fixed) => { const ids = sceneReferences(s, fixed).ids; return `${ids.length ? `, references: ${ids.map((id) => (id in (fixed || {}) ? `${short(id)} (pinned to every scene)` : short(id))).join(" ")}` : ", no references"}${s.source_image ? `, aspect source: ${short(s.source_image)}` : ""}`; };
+const refsOf = (s, fixed) => { const ids = sceneReferences(s, fixed).ids; return `${ids.length ? `, references: ${ids.map((id) => (id in (fixed || {}) ? `${short(id)} (pinned to every scene)` : short(id))).join(" ")}` : ", no references"}${s.first_frame ? `, first frame: ${short(s.first_frame)}` : ""}${s.last_frame ? `, last frame: ${short(s.last_frame)}` : ""}${s.source_image ? `, aspect source: ${short(s.source_image)}` : ""}`; };
 
 /** The modules whose settings the helper can reach, one line (the settings themselves come from find_settings). */
 const modulesLine = (ps) => { const seen = new Set(catalogOf(ps).map((x) => x.title)); return seen.size ? `\nModules with settings: ${[...seen].join(", ")}.` : ""; };
@@ -353,16 +353,16 @@ export function openHelper(app, origin) {
     return [c.collapsible.default({ label, open: x.open, onToggle: (v) => { x.open = v; }, body: c.text.sm({ text: [x.thinking, x.live && `Written so far (not the answer):\n${x.live}`].filter(Boolean).join("\n\n") || "Nothing written yet." }) })];
   };
   // What the helper did, line by line. A change it made has an Undo of its own: settings, the pipeline and shortcuts are not in the editor's Undo.
-  const undoKey = (x) => (x.undos || []).map((u) => (u ? u.said || (u.busy ? "…" : "u") : "")).join();
+  const undoKey = (x) => (x.undos || []).map((u) => (u ? `${u.said || "u"}${u.left ? "+" : ""}${u.busy ? "…" : ""}` : "")).join();
   const doneLine = (x, { text, from }) => {
-    const mine = from.map((i) => (x.undos || [])[i]).filter(Boolean), open = mine.filter((u) => !u.said), said = [...new Set(mine.map((u) => u.said).filter(Boolean))];
-    const line = c.hint.default({ text: said.length && !open.length ? `${text} (${said.join("; ")})` : text });
+    const mine = from.map((i) => (x.undos || [])[i]).filter(Boolean), open = mine.filter((u) => !u.said || u.left), said = [...new Set(mine.map((u) => u.said).filter(Boolean))];
+    const line = c.hint.default({ text: said.length && open.every((u) => u.said) ? `${text} (${said.join("; ")})` : text });
     if (!open.length) return line;
-    return c.toolbar.default({ items: [line], trailing: [c.button.sm({ label: "Undo", tone: "ghost", disabled: open.some((u) => u.busy), title: "Take back this change of the helper", onClick: async () => {
+    return c.toolbar.default({ items: [line], trailing: [c.button.sm({ label: "Undo", tone: "ghost", disabled: open.some((u) => u.busy), title: open.every((u) => u.left) ? "Take back what is left of this change: undo the later change of the same place first" : "Take back this change of the helper", onClick: async () => {
       open.forEach((u) => { u.busy = true; });
       paint(true);
       for (const u of [...open].reverse()) {
-        try { u.said = await u.run(); } catch (err) { c.toast.warn({ text: `Not undone: ${(err && err.message) || err}` }); break; }
+        try { Object.assign(u, await u.run()); } catch (err) { c.toast.warn({ text: `Not undone: ${(err && err.message) || err}` }); break; }
       }
       open.forEach((u) => { u.busy = false; });
       paint(true);

@@ -57,3 +57,11 @@ test("a cut without words of its own is named by the scene it was cut from", () 
   const p = { num_frames_per_scene: 97, frame_rate: 25, scenes: [{ id: "a", gen_unit_id: "a", text: "a fox runs" }, { id: "a2", gen_unit_id: "a", cut_offset_frames: 40, text: "" }, { id: "b", text: "" }] };
   assert.deepEqual(videoLane(p, [], "").clips.map((x) => x.title), ["a fox runs", "a fox runs", "(empty scene)"]);
 });
+
+test("a clip says which picture it starts with, ends on and takes its shape from, and shows the first frame", () => {
+  const p = { num_frames_per_scene: 97, frame_rate: 25, scenes: [{ id: "a", text: "x", first_frame: "f1", last_frame: "l1", source_image: "s1" }, { id: "b", text: "y", source_image: "s1" }] };
+  const [a, b] = videoLane(p, [], "a").clips, titles = (x) => x.head.map((h) => h.title || "").join("|");
+  assert.match(titles(a), /First frame.*Last frame.*Aspect ratio source/);
+  assert.deepEqual([a.thumbs, b.thumbs], [["/fun/api/media/f1/thumb"], ["/fun/api/media/s1/thumb"]]);
+  assert.doesNotMatch(titles(b), /First frame/);
+});

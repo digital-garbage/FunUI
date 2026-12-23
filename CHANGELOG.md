@@ -34,6 +34,10 @@ What is new in each version, in plain words. Newest first.
 - A run that is refused before it starts says why in a card that stays until it is closed.
 - Models & Pipeline marks the module that keeps a run from starting, and no longer lists internal parts while it is still loading.
 - Settings > Backend opens at once while a backend is slow to answer, and says in plain words why a connection failed.
+- A clip and the media bin show which picture is a scene's First frame, Last frame and Aspect ratio source.
+- The Helper's Undo also takes back a scene that was saved meanwhile, and two changes of one setting can be undone in any order. One comment in the Composer's Chat can be removed.
+- Training: Pause can be used as soon as the run begins, the buttons under the window keep their places, and a page that is loaded again keeps making the previews of its run.
+- Quick A/B sends the words its clip was made with, so a shortcut does not draw other ones. Upscale and Interpolate say so when the clip plays another take by the time they finish.
 - The Project tab shows a name, prefix, negative prompt or postfix that the Helper or another window changed. A clip that fades and is split fades in on its first half and out on its second, not at the cut. A training preview still running when the page is reloaded no longer lands on a clip.
 - One project open in two windows, also in two browsers or on two machines: a save joins the changes of both instead of putting an older copy back. A project deleted in another window says so, and a project that cannot be written says why.
 - Sound that starts later than its picture stays in its place in renders, prepared reference videos and training, a clip cut past the end of its sound renders silent instead of failing the render, and a render that fails gives ffmpeg's reason.
