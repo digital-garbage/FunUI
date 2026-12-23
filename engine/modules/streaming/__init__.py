@@ -69,7 +69,7 @@ SETTINGS = {
                                  "without a cut. Off, the model reads only your prompt (prefixes, global prompt and postfixes). Without the lead-in each chunk "
                                  "may play the whole prompt from its start again.", "when": _PLAIN},
     # SparkStreamer
-    "adapter": {"type": "model", "kind": "spark_adapter", "default": "", "optional": True, "label": "SparkStreamer adapter file",
+    "adapter": {"type": "model", "kind": "spark_adapter", "default": "", "label": "SparkStreamer adapter file",
                 "hint": "Alibaba's SparkStreamer-H3 adapter (adapter.pt, in the loras or spark folder). 4 steps a chunk, the last 5 chunks in view, "
                         "history cache on (off with a camera move).", "when": _SPARK},
     "strength": {"type": "float", "default": 1.0, "min": 0.0, "max": 1.5, "step": 0.05, "label": "Adapter strength", "ui": "slider",

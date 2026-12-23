@@ -534,3 +534,6 @@ define("sidebar", "rail", ({ items = [], value, onChange, label } = {}) => {
   });
   return { node, get value() { return current; }, destroy: () => node.remove() };
 });
+
+/** The names of the rows and fields in an element, in order: what a search over a page looks through. */
+export const labelsIn = (handle) => [...nodeOf(handle, "labelsIn").querySelectorAll(".cx-settings-label, .cx-label, .cx-check-label")].map((n) => n.textContent.trim()).filter(Boolean);

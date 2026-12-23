@@ -567,6 +567,14 @@ def test_readiness_rows_are_real_checks():
     assert any("torch" in r["text"] for r in rows)
 
 
+def test_the_readiness_row_of_ffmpeg_names_its_version_and_nothing_cut_off(monkeypatch):
+    from backend import readiness
+    monkeypatch.setattr(readiness.shutil, "which", lambda name: "/bin/ffmpeg")
+    monkeypatch.setattr(readiness, "_encode_test", lambda *a: (True, ""))
+    monkeypatch.setattr(readiness, "_run", lambda *a, **k: (0, "ffmpeg version 6.1.1-3ubuntu5 Copyright (c) 2000-2023 the FFmpeg developers\nbuilt with gcc"))
+    assert readiness.collect()[0]["text"] == "ffmpeg version 6.1.1-3ubuntu5"
+
+
 def test_a_client_side_module_with_no_server_part_is_left_out_without_a_warning(caplog):
     import logging
     from backend import modules

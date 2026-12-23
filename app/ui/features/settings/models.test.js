@@ -27,8 +27,11 @@ test("Refresh and Undo sit above every page: Refresh only with a backend, Undo n
   await new Promise((r) => setTimeout(r, 5));
   const [refresh, undo] = tools.map((t) => t.node);
   assert.deepEqual([refresh.disabled, refresh.title, undo.disabled], [true, "No backend connected", true]);
+  assert.match(page.node.textContent, /No backend connected\. Connect one/);
+  assert.doesNotMatch(page.node.textContent, /ready to generate/);
   phase = "connected"; heard("backend");
   await new Promise((r) => setTimeout(r, 5));
+  assert.match(page.node.textContent, /ready to generate/);
   assert.equal(refresh.disabled, false);
   const before = asked; refresh.click();
   await new Promise((r) => setTimeout(r, 5));

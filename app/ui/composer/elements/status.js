@@ -150,7 +150,7 @@ for (const tone of ["info", "good", "warn", "danger"]) {
   define("toast", tone, ({ text, action, duration = 3200 } = {}) => {
     // Nothing to say: nothing shown. An empty bubble reads as a message that went missing.
     if (!String(text ?? "").trim() && !(action && action.node)) return { node: null, setText() {}, destroy() {} };
-    return lookup("notice", "post")({ tone, text: String(text ?? ""), action, duration });
+    return lookup("notice", "post")({ tone, text: String(text ?? ""), action, duration, over: true });
   });
 }
 

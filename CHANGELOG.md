@@ -15,6 +15,9 @@ What is new in each version, in plain words. Newest first.
 - A render is kept in the media bin by the app itself, so nothing is lost when the page is closed or loaded again meanwhile, and the page picks the running render up again.
 - A remote backend that stops answering is reached again, up to ten times, in a window that shows the tries. You can cancel, which starts nothing and keeps the connection remembered, or switch to the backend on this computer when there is one. FunUI no longer switches by itself.
 - **Video input** in the Project tab works again: a reference video is cropped, resized and cut to the chosen frames on this computer, and only the finished clip is sent to the backend. Its settings are greyed out while it is off, and offer the size the project really uses.
+- Changing the model in Settings picks that model's own files instead of keeping the last model's.
+- Streaming in SparkStreamer mode without its adapter file is refused before the run, and no longer runs in Plain mode instead.
+- Short messages, such as why a connection failed, are seen above Settings and the Log. The search box of Settings finds the rows of every page.
 - A failed generation stays in the corner card, with the scene and the reason, until you close it or start the next one.
 - Previews during a LoRA training always use the LoRA, also while its module or every enhancement is switched off, and share one seed, so they show what the training changed. They wait for a generation of yours as long as it takes, and Stop no longer ends that generation. A training carries on with the set it began with, whichever set is open.
 - The Helper keeps to the scene it means when scenes are moved or added meanwhile. Its card shows the prompt it would replace and the scenes a new story would remove. A shortcut it saves again keeps its category and stays off when it was off, and it knows model files by their names.

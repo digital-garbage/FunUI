@@ -633,6 +633,49 @@ def test_files_the_backend_wrote_itself_are_asked_for_before_the_next_run():
     assert web._caps(backend) == {"models": ["a", "preview"]} and not backend.caps_changed
 
 
+def test_another_model_takes_its_own_files_not_the_ones_picked_for_the_last(monkeypatch):
+    import asyncio
+    from aiohttp.test_utils import TestClient, TestServer
+    from client import web as cw
+    from client.web import Backend, build_app
+    import tempfile
+    from pathlib import Path
+    files = (("dit", "denoiser", "b"), ("other_dit", "denoiser", "1"), ("te", "text_encoder", "c"), ("vv", "vae", "d"), ("av", "vae", "e"))
+    caps = {**CAPS, "models": CAPS["models"] + [{"name": n, "kind": k, "sha256": c * 64} for n, k, c in files]}
+    state = Path(tempfile.mkdtemp())
+    backend = Backend(state, state / "install", finder=lambda *a, **k: None)
+    monkeypatch.setattr(cw, "_editor_caps", lambda b: caps)
+    model = lambda answer: next(s["inputs"] for s in answer["slots"] if s["id"] == "model")  # noqa: E731
+
+    async def go():
+        async with TestClient(TestServer(build_app(backend))) as client:
+            async def post(slots, **inputs):
+                return await (await client.post("/fun/api/pipeline", json={"slots": slots, "inputs": {"model": inputs} if inputs else {}})).json()
+            h3 = await post(stations.slots_for("h3", caps), denoiser="other_dit")
+            assert model(h3)["denoiser"] == "other_dit"
+            sd = await post(h3["slots"], family="sd15")
+            back = await post(sd["slots"], family="h3")
+            mixed = [dict(s, inputs={**s["inputs"], "denoiser": model(sd)["denoiser"]}) if s["id"] == "model" else s for s in back["slots"]]
+            gone = [dict(s, inputs={**s["inputs"], "denoiser": "deleted.safetensors"}) if s["id"] == "model" else s for s in back["slots"]]
+            return sd, back, stations.slots_for("h3", caps, {s["id"]: s["inputs"] for s in mixed}), await post(gone)
+    sd, back, mended, gone = asyncio.run(go())
+    assert model(sd)["denoiser"] in [m["name"] for m in caps["models"] if m["kind"] == "checkpoint"]
+    assert model(back)["denoiser"] == "dit" and not any("none is picked" in r for r in back["incomplete"])
+    assert model({"slots": mended})["denoiser"] == "dit", "a file another model left behind"
+    assert model(gone)["denoiser"] == "deleted.safetensors", "a file that is gone stays named"
+
+
+def test_a_taste_key_refusal_says_the_whole_rule():
+    from client import taste
+    caps = _every_module()
+    for bad in ("x" * 90, "_abc"):
+        slots = stations.slots_for("sd15", caps)
+        slots, _ = stations.apply_inputs(slots, {"settings": {"settings": json.dumps({"taste": {"key": bad}})}, "prompt": {"text": "a lamp"}})
+        assert any("at most 64 characters" in r and "starts with a letter" in r for r in stations.plan(slots, caps)["incomplete"])
+        with pytest.raises(ValueError, match="at most 64 characters"):
+            taste._dir(bad)
+
+
 def test_with_no_backend_the_editor_still_builds_the_stations_and_keeps_every_setting_it_is_given():
     import asyncio
     from aiohttp.test_utils import TestClient, TestServer

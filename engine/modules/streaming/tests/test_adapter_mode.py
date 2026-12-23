@@ -134,11 +134,9 @@ def test_settings_of_another_mode_are_not_used():
     run = ModuleRun("streaming", {"enabled": True, "camera": "orbit", "adapter": "x"}, RunHooks(), ctx_for(None), model=tiny_h3(blocks=2))
     server.sample(run)
     assert run.values["streaming"]["camera"] is None and "stepper_wrap" not in run.values, "plain mode: the adapter and its camera are left out"
-    notes = []                                               # a mode with no file is not a failure: the run goes on in plain mode, with a note
     spark = ModuleRun("streaming", {"enabled": True, "mode": "spark"}, RunHooks(), ctx_for(None), model=tiny_h3(blocks=2))
-    spark.note = notes.append
-    server.sample(spark)
-    assert any("needs its adapter file" in n and "plain mode" in n for n in notes)
+    with pytest.raises(ValueError, match="no file is picked for SparkStreamer adapter file"):          # never another mode than the one on the screen
+        server.sample(spark)
 
 
 def test_steps_per_chunk_without_the_adapter_thin_the_schedule_and_zero_keeps_it():

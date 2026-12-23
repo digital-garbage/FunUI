@@ -46,7 +46,7 @@ const ALL_KEY = "funui_models_all";
 export const models = (app) => function mount(ctx = {}) {
   const ps = app.pipeline, api = app.api;
   const page = c.region.stack({ gap: "md" });
-  let specs = {}, specsOf = "", note = "", off = null, gone = false, connected = false;
+  let specs = {}, specsOf = "", note = "", off = null, gone = false, connected = null;          // null: not asked yet
   const unfolded = new Map();          // which groups of fields are open, kept while the window is
   const together = (make, also) => (app.pipelineHistory ? app.pipelineHistory.together(make, also) : make());          // one step for Undo, however many saves it takes
   const slotsNow = () => ps.slots() || [];
@@ -243,7 +243,7 @@ export const models = (app) => function mount(ctx = {}) {
     return shown.length ? shown.join(" · ") : `${(spec.widgets || []).length} setting${(spec.widgets || []).length === 1 ? "" : "s"}`;
   };
   // A server message about this slot: by its id, or refused by the name the person sees. The dot and the banner both use it.
-  const mine = (t, id) => t.startsWith(`${id}:`) || t.startsWith(`${id}.`)
+  const mine = (t, id) => t.startsWith(`${id}:`) || t.startsWith(`${id}.`) || (id === "model" && /file, and none is picked\.$/.test(t))
     || ((slotsNow().find((s) => s.id === id) || {}).roles || []).some((r) => r.label && t.startsWith(`${r.label} is `));
   // A problem that names no slot first (a loop: "a feeds b feeds a") has no card of its own: its words are shown as they are,
   // and every slot it names counts as broken, so the simple view cannot hide it.
@@ -253,7 +253,7 @@ export const models = (app) => function mount(ctx = {}) {
     const all = ps.incomplete(), refused = ps.refused(), notes = ps.saveNotes(), loose = unclaimed();
     const incomplete = only ? all.filter((t) => mine(t, only)) : all;
     return [refused.length ? c.banner.warn({ text: `Could not save: ${refused.join(" ")}` }) : null, notes.length ? c.banner.info({ text: notes.join(" ") }) : null,
-      incomplete.length ? c.banner.warn({ text: only ? incomplete.join(" ") : `Not ready to generate yet: ${incomplete.length} step${incomplete.length === 1 ? "" : "s"} still ${incomplete.length === 1 ? "needs" : "need"} something (marked in red). Open one to see what.${loose.length ? ` ${loose.join(" ")}` : ""}` }) : ps.queueable() && !only ? c.hint.default({ text: "Every slot is filled - this pipeline is ready to generate." }) : null];
+      incomplete.length ? c.banner.warn({ text: only ? incomplete.join(" ") : `Not ready to generate yet: ${incomplete.length} step${incomplete.length === 1 ? "" : "s"} still ${incomplete.length === 1 ? "needs" : "need"} something (marked in red). Open one to see what.${loose.length ? ` ${loose.join(" ")}` : ""}` }) : connected === false && !only ? c.banner.info({ text: "No backend connected. Connect one in Settings ▸ Backend to generate." }) : ps.queueable() && !only ? c.hint.default({ text: "Every slot is filled - this pipeline is ready to generate." }) : null];
   }
 
   async function card() {
@@ -365,7 +365,11 @@ export const models = (app) => function mount(ctx = {}) {
     undoBtn.setDisabled(!step);
     undoBtn.node.title = undoText(step);
   };
-  const askBackend = async () => { try { connected = (await api.backend()).phase === "connected"; } catch { connected = false; } if (!gone) tools(); };
+  const askBackend = async () => {
+    const before = connected;
+    try { connected = (await api.backend()).phase === "connected"; } catch { connected = false; }
+    if (!gone && connected !== before && (before !== null || !connected)) draw(); else if (!gone) tools();
+  };
 
   function draw() {
     if (gone) return;

@@ -751,12 +751,15 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
         if caps and not any(s.get("node") == stations.MODEL for s in slots or []):       # nothing saved yet, or not this app's stations
             family = stations.default_family(caps)
             slots = stations.slots_for(family, caps) if family else []
+        was = next((s["inputs"].get("family") for s in slots or [] if s.get("id") == "model" and isinstance(s.get("inputs"), dict)), None)
         slots, refused = stations.apply_inputs(slots or [], body.get("inputs") or {})
         picked = next((s["inputs"].get("family") for s in slots if s.get("id") == "model"), None)
         if caps and picked and picked in stations.families(caps):
             keep = {s["id"]: s.get("inputs") or {} for s in slots}
+            if was != picked and "model" in keep:
+                keep["model"] = dict(keep["model"], family=was)          # the files on the page are still the other model's
             fresh = stations.slots_for(picked, caps, keep)
-            if stations.needs_rebuild(fresh, slots):
+            if was != picked or stations.needs_rebuild(fresh, slots):
                 slots = fresh                         # another model: its own stations, values carried where they fit
             else:                                     # a project saved earlier: what each input is for comes from the model as it is now
                 slots = [dict(s, roles=f["roles"]) if s.get("id") == f["id"] else s for f, s in zip(fresh, slots)]

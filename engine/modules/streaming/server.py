@@ -108,8 +108,7 @@ def sample(run) -> None:
     mix = mode == "mix"
     sha = (s.get("adapter") or "") if mode == "spark" else ""      # a file picked in another mode is not used
     if mode == "spark" and not sha:
-        run.note("Streaming: the SparkStreamer mode needs its adapter file and none is picked, so the run streams in the plain mode instead.")
-        mode = "plain"
+        raise ValueError("Streaming: no file is picked for SparkStreamer adapter file. Pick one, or switch Streaming to another mode.")
     if sha:
         install_adapter(run, Path(run.ctx.model_file(sha)), float(s.get("strength", 1.0)),
                         s.get("camera", "static"), float(s.get("camera_amount", 1.0)), chunk=int(s.get("chunk", 5)))

@@ -262,7 +262,11 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
             model_inputs[kind] = provider_choices(kind, caps)[0]
     old_model = keep.get("model") or {}
     if old_model.get("family") == family:
-        model_inputs.update({k: old_model.get(k, v) for k, v in files.items()})
+        # A file that is gone from the backend stays named, so that is said; one that belongs to another part or model was carried over by mistake.
+        there = {f.get("name") for f in caps.get("models") or []}
+        for part, first in files.items():
+            old = old_model.get(part, first)
+            model_inputs[part] = first if old in there and all(f["name"] != old for f in _files_for(part, caps, model)) else old
         model_inputs.update({k: old_model[k] for k in ("attention", "precision") if k in model_inputs and old_model.get(k) in provider_choices(k, caps)})
         if not caps.get("providers"):                                # the backend has not said what it offers (it is restarting): the choices wait
             model_inputs.update({k: old_model[k] for k in ("attention", "precision") if old_model.get(k)})
@@ -843,7 +847,7 @@ def plan(slots: List[dict], caps: dict, scene_prompt: bool = False) -> dict:
     if manifest is not None and chosen is not None:
         from . import taste
         if chosen["key"] and not taste.valid(chosen["key"]):
-            p.refusals.append(f"Taste key: {chosen['key']!r} can't be a key name: letters, digits, space, _ . - only.")
+            p.refusals.append(f"Taste key: {chosen['key']!r} can't be a key name. {taste.KEY_RULE}")
             manifest = None
         else:
             manifest["taste"] = chosen                      # read and removed on this computer when the run is sent

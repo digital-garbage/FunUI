@@ -15,3 +15,4 @@ export default composer;
 // what registered. Modules never import this file directly.
 export { entries, has, UnknownElement } from "./internals/register.js";
 export { anchorNotices } from "./elements/notice.js";
+export { labelsIn } from "./elements/layout.js";

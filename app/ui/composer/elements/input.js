@@ -197,8 +197,11 @@ define("filterList", "md", ({ items = [], value, onChange, placeholder = "Search
     // itself in the visible label/hint (a section called "About FunUI"
     // found by typing "commit", say).
     // `extra(q)` adds items found only while searching (entries deeper than the list: a setting, a module), asked fresh each time.
+    // What was typed is found as it stands, or as words in any order, each the start of a word.
+    const typed = q.split(/\s+/).filter(Boolean);
+    const found = (text) => text.includes(q) || typed.every((w) => text.split(/[^\p{L}\p{N}]+/u).some((h) => h.startsWith(w)));
     const shown = [...items.filter((i) =>
-      !q || `${i.label} ${i.hint || ""} ${i.keywords || ""}`.toLowerCase().includes(q)), ...(q && extra ? extra(q) : [])];
+      !q || found(`${i.label} ${i.hint || ""} ${i.keywords || ""}`.toLowerCase())), ...(q && extra ? extra(q) : [])];
     list.replaceChildren();
     if (!shown.length) { list.append(el("div", { cls: "cx-filter-empty", text: empty })); return; }
     let before;

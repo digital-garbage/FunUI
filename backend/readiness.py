@@ -177,7 +177,7 @@ def collect(speed: bool = False) -> List[dict]:
         rows.append(_row("fail", "ffmpeg is not installed on the backend: videos cannot be saved. Install it (apt install ffmpeg)."))
     else:
         code, said = _run([ffmpeg, "-version"], 10)
-        rows.append(_row("ok", "ffmpeg: " + (said.splitlines()[0][:60] if said else "found")))
+        rows.append(_row("ok", " ".join(said.split()[:3]) if said.startswith("ffmpeg version ") else "ffmpeg found"))
         ok, why = _encode_test(ffmpeg, "libx264")
         rows.append(_row("ok" if ok else "fail", "The CPU video encoder (x264) works." if ok else f"The CPU video encoder (x264) failed: {why}"))
         for name, encoder, options in (("H.265", "libx265", ()), ("AV1", "libsvtav1", ("-svtav1-params", "tune=0"))):

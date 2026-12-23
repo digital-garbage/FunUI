@@ -33,6 +33,7 @@ from core import log
 
 ROOT = Path.home() / ".funui-client" / "taste"      # the client sets <state>/taste when it starts
 _KEY = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}\Z")
+KEY_RULE = "A key name starts with a letter or a digit, does not end with a dot or a space, has at most 64 characters, and holds only letters, digits, spaces, _ . and -."
 _LOCK = threading.RLock()
 REWARD = {"liked": 1.0, "disliked": -1.0}
 # Each rating's vote shrinks by this per later rating: half the vote sits in the
@@ -66,7 +67,7 @@ def valid(key) -> bool:
 
 def _dir(key):
     if not valid(key):
-        raise ValueError(f"{key!r} is not a usable taste key name")
+        raise ValueError(f"{key!r} can't be a key name. {KEY_RULE}")
     return ROOT / key
 
 
@@ -721,7 +722,7 @@ class Handle:
 
     def __init__(self, key):
         if not valid(key):
-            raise ValueError(f"{key!r} can't be a key name: letters, digits, space, _ . - only")
+            raise ValueError(f"{key!r} can't be a key name. {KEY_RULE}")
         self.key = key
 
     @property

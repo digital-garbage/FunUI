@@ -112,4 +112,5 @@ test("a toast sits above a modal and the corner notices sit below it", () => {
   assert.ok(baseOf("toast") > baseOf("modal"));
   assert.ok(baseOf("notices") < baseOf("modal"));
   assert.ok(baseOf("notices") > baseOf("floatingWindow"));
+  assert.ok(baseOf("toast") > baseOf("popover"));
 });

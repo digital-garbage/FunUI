@@ -3,24 +3,34 @@
 //
 // `notice.post({ id, tone, title, text, body, action, duration, onClose })` adds an entry, or updates the one with the same id.
 // A row's detail has Dismiss; a long text is scrolls there and gets a "View" button that opens all of it in a window. `toast.*` (status.js)
-// is a short-lived entry of the same card. `anchorNotices(getRect)` (exported by composer.js) says what the card sits above (the right end of the timeline
+// is a short-lived entry of the same card, and is seen above an open window (`over`), since it often answers a click made in it. `anchorNotices(getRect)` (exported by composer.js) says what the card sits above (the right end of the timeline
 // header); without it the card sits in the bottom right corner.
 
 import { define, lookup } from "../internals/register.js";
 import { el } from "../internals/el.js";
 import { setText } from "../internals/text.js";
 import { portal } from "../internals/portal.js";
-import { claimFor } from "../internals/zlayer.js";
+import { claimFor, liveCount } from "../internals/zlayer.js";
 
 const LONG = 180;               // characters; more than this (or a line break) is shown clamped, with View
 const entries = new Map();      // id -> handle
 let card = null, list = null, count = null, layer = null, getRect = null, timer = 0, at = "";
 let counter = 0;
+const lifted = new Set();       // notes given while a window or a menu was open: the card is above it until they are gone
+
+function lift() {
+  if (!card) return;
+  if (!liveCount("modal") && !liveCount("popover")) lifted.clear();
+  const rung = lifted.size ? "toast" : "notices";
+  if (layer.rung === rung) return;
+  layer.release(); layer = claimFor(rung, card);
+}
 
 // The card stays where its anchor is. Looked at four times a second, and at once while the window or a splitter is moved: measuring on every
 // redraw makes the browser lay the page out again beside a playing video.
 function place() {
   if (!card || typeof window === "undefined") return;
+  lift();
   const r = getRect ? getRect() : null, held = r && r.width;
   const right = held ? `${Math.max(0, Math.min(window.innerWidth - r.right, window.innerWidth - card.offsetWidth))}px` : "";       // on a narrow window it moves right rather than off the left edge
   const bottom = held ? `${Math.max(0, window.innerHeight - r.top)}px` : "";
@@ -70,7 +80,7 @@ function view(title, text, tone) {
   lookup("modal", "generic")({ title: title || "Notice", size: "sm", centered: true, body: { node: el("div", { cls: "cx-notice-full-wrap", children: [dot, words] }), destroy() { this.node.remove(); } } });
 }
 
-define("notice", "post", ({ id, tone = "info", title, summary, text, body, action, duration = 0, onClose } = {}) => {
+define("notice", "post", ({ id, tone = "info", title, summary, text, body, action, duration = 0, onClose, over = false } = {}) => {
   const key = id || `n${(counter += 1)}`;
   if (entries.has(key)) { const old = entries.get(key); old.update({ tone, title, summary, text, body, action }); return old; }
   const dot = el("span", { cls: "cx-notice-dot", attrs: { "aria-hidden": "true" } });
@@ -117,6 +127,7 @@ define("notice", "post", ({ id, tone = "info", title, summary, text, body, actio
     setText: (value) => paint({ tone, title: shown.title, text: value }),
     remove(byPerson = false) {
       if (!entries.delete(key)) return;
+      lifted.delete(key); lift();
       if (timer) clearTimeout(timer);
       node.remove();
       if (onClose) onClose(byPerson);
@@ -128,6 +139,8 @@ define("notice", "post", ({ id, tone = "info", title, summary, text, body, actio
   const first = entries.size === 0;
   entries.set(key, handle);
   cardNode(); list.appendChild(node); count.textContent = String(entries.size);
+  if (over) lifted.add(key);
+  lift();
   if (first) open(true);               // the only entry reads open; with more, each is a line until clicked
   return handle;
 });
