@@ -10,6 +10,7 @@ the app still opens and works, and says where it looked.
 import asyncio
 import json
 import os
+import re
 import shutil
 import threading
 from pathlib import Path
@@ -424,8 +425,22 @@ def _remote_from(body: dict) -> dict:
         address = str(body.get("address") or "").strip()
         if not address:
             raise ValueError("Paste the link the backend printed.")
+        if not re.match(r"https?://[^\s/?#]", address, re.I):
+            raise ValueError("That is not a link to a backend. Paste the whole link it printed: it starts with http:// or https://.")
         return {"kind": "url", "address": address, "key": str(body.get("key") or "")}
     raise ValueError("Pick SSH or a link.")
+
+
+def _plain_failure(exc: Exception) -> str:
+    """Why a connection did not open, with what to do about it."""
+    why = str(exc)
+    if "refused" in why.lower():
+        return f"Nothing answers at that address and port. Check that the backend is running there and that the port is right. ({why})"
+    if "not known" in why or "getaddrinfo" in why or "No address" in why:
+        return f"No machine is known by that name. Check the address. ({why})"
+    if "timed out" in why.lower():
+        return f"The machine did not answer in time. Check the address, and that its port is open to this computer. ({why})"
+    return why
 
 
 SILENT_LOOKS = 3                            # searches in a row a backend this app started may stay silent before it is closed
@@ -1045,7 +1060,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
     @table.get(P + "/api/backend")
     async def _status(_req):
         session = backend.session
-        if session is not None and session.conn is not None:
+        if session is not None and session.conn is not None and "known" not in _req.query:          # `known`: only what is known already, without asking the backend
             busy = await off(runs.working)
             try:
                 await asyncio.wait_for(probe(session.conn.health), BUSY_WAIT if busy else 10)
@@ -1088,7 +1103,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
             return web.json_response({"error": str(exc), "fingerprints": [
                 {"kind": k.kind, "fingerprint": k.fingerprint} for k in exc.keys]}, status=409)
         except (ValueError, TypeError, RuntimeError, OSError) as exc:
-            return web.json_response({"error": str(exc)}, status=400)
+            return web.json_response({"error": _plain_failure(exc)}, status=400)
         return web.json_response(await off(backend.public))
 
     @table.post(P + "/api/backend/lost")

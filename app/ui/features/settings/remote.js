@@ -36,7 +36,7 @@ export const remote = (app) => function mount() {
     return row;
   }
 
-  function draw(s, message = "") {
+  function draw(s, message = "", failed = false) {
     const head = s.phase === "connected"
       ? c.hint.default({ text: `Connected to ${WHERE[s.how] || "a backend"}${s.where ? ` (${s.where})` : ""}.` })
       : s.phase === "searching" ? c.hint.busy({ text: "Looking for a backend…" })
@@ -48,7 +48,7 @@ export const remote = (app) => function mount() {
         c.inset.group({ rows: [
           ...(app.installs?.openBackendSetup ? [c.inset.link({ label: "Check backend…", onClick: () => app.installs.openBackendSetup() })] : []),
           kept(),
-          c.inset.link({ label: "Disconnect", chevron: false, onClick: async () => { try { const s = await api.backendDisconnect(); forgetSystem(); draw(s); } catch (err) { c.toast.warn({ text: `Could not disconnect: ${err.message}` }); } } }),
+          c.inset.link({ label: "Disconnect", chevron: false, onClick: async () => { try { if (app.say) app.say("backend.left"); const s = await api.backendDisconnect(); forgetSystem(); draw(s); } catch (err) { c.toast.warn({ text: `Could not disconnect: ${err.message}` }); } } }),
         ] })]);
       watch(s);
       return;
@@ -65,11 +65,11 @@ export const remote = (app) => function mount() {
     body.set([
       head, ...tried,
       c.inset.group({ label: "Connect over SSH or a link", rows: [address.row, key.row, link.row] }),
-      ...(message ? [c.hint.default({ text: message })] : []),
+      ...(message ? [(failed ? c.banner.warn : c.hint.default)({ text: message })] : []),
       ...trust,
       c.inset.group({ rows: [
         c.inset.link({ label: "Connect", chevron: false, onClick: () => connect() }),
-        c.inset.link({ label: "Look again on this computer", chevron: false, onClick: async () => { body.set([c.hint.busy({ text: "Looking for a backend…" })]); try { draw(await api.backendSearch()); } catch (err) { draw(s, `Could not look: ${err.message}`); } } }),
+        c.inset.link({ label: "Look again on this computer", chevron: false, onClick: async () => { body.set([c.hint.busy({ text: "Looking for a backend…" })]); try { draw(await api.backendSearch()); } catch (err) { draw(s, `Could not look: ${err.message}`, true); } } }),
         ...(s.last ? [c.inset.link({ label: `Reconnect to ${s.last}`, chevron: false, onClick: reconnect })] : []),
         ...(s.remembered || s.last ? [c.inset.link({ label: "Forget the last connection", chevron: false, onClick: async () => { try { draw(await api.backendForget(), "Forgotten: nothing will try that backend again."); } catch (err) { c.toast.warn({ text: `Could not forget it: ${err.message}` }); } } })] : []),
       ] }),
@@ -99,7 +99,7 @@ export const remote = (app) => function mount() {
       forgetSystem();
       app.pipeline && app.pipeline.reloadModules && app.pipeline.reloadModules();
     } catch (err) {
-      draw(await api.backend().catch(() => ({ phase: "none" })), err.message);
+      draw(await api.backend().catch(() => ({ phase: "none" })), err.message, true);
     }
   }
 
@@ -126,10 +126,10 @@ export const remote = (app) => function mount() {
       app.pipeline && app.pipeline.reloadModules && app.pipeline.reloadModules();
     } catch (err) {
       if (err.status === 409 && err.body && err.body.fingerprints) pending = { fingerprints: err.body.fingerprints };
-      draw(await api.backend().catch(() => ({ phase: "none" })), cancelled ? "Connecting was cancelled." : err.message);
+      draw(await api.backend().catch(() => ({ phase: "none" })), cancelled ? "Connecting was cancelled." : err.message, !cancelled && !pending);
     }
   }
 
-  api.backend().then((s) => draw(s)).catch((err) => draw({ phase: "none" }, err.message));
+  api.backend(true).then((s) => draw(s)).catch((err) => draw({ phase: "none" }, err.message));
   return body;
 };

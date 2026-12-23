@@ -240,7 +240,8 @@ export const api = {
   cleanBackendStorage: () => call("POST", "/api/backend/storage/clean", {}),
   git: (action, body) => call("POST", `/api/git/${action}`, body || {}),
   health: () => call("GET", "/api/health"),
-  backend: () => call("GET", "/api/backend"),
+  /** `known`: what the app knows now, without asking a backend that may be slow to answer. */
+  backend: (known = false) => call("GET", `/api/backend${known ? "?known=1" : ""}`),
   backendConnect: (target) => { forgetKept(); return call("POST", "/api/backend", target).finally(forgetKept); },
   backendConnectCancel: () => call("POST", "/api/backend/connect/cancel", {}),
   backendDisconnect: () => { forgetKept(); return call("DELETE", "/api/backend").finally(forgetKept); },

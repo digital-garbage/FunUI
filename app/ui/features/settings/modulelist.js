@@ -2,6 +2,7 @@
 // on/off switch, its install state and every setting it offers. (The old Modules and Engine pages are folded into this.)
 import { composer as c } from "../../composer/composer.js";
 import { RESTART_HINT } from "../addons/index.js";
+import { plainly } from "../../shell/plainly.js";
 import { chooser, settingRow, settingsShown } from "./field.js";
 
 // Which kind of module comes first: what changes the picture most, then what supports it.
@@ -22,7 +23,7 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
     ? { on: Boolean((values[m.id] || {}).enabled), hint: m.settings.enabled.hint || "", set: (v) => ps.setModuleValue(m.id, "enabled", v) }
     : (slotOf.own && slotOf.own(m.id)) || null);
   // What keeps the run from starting because of this module, in the words of the check.
-  const troubleOf = (m) => (ps.incomplete ? ps.incomplete() : []).filter((t) => t.startsWith(`module.${m.id}:`) || (t.startsWith(name(m)) && /^[:\s]/.test(t.slice(name(m).length))));
+  const troubleOf = (m) => (ps.incomplete ? ps.incomplete() : []).filter((t) => t.startsWith(`module.${m.id}:`) || (t.startsWith(name(m)) && /^(['’]s)?[:\s]/.test(t.slice(name(m).length))));
 
   // A module that lives on this computer (the Taste key) has settings but no switch and nothing for the backend to run: it is always listed.
   const localOnly = (m, control) => !control[m.id] && Object.values(m.settings || {}).some(shownSetting);
@@ -118,7 +119,7 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
     });
     const files = slotOf(m.id, false, !on || Boolean(held));          // the node this module brings (a file to pick, a model to load): it is part of the module now
     const trouble = on ? troubleOf(m) : [];
-    return [trouble.length ? c.banner.warn({ text: trouble.map((t) => t.replace(/^module\.\w+: /, "")).join(" ") }) : null, held ? c.banner.info({ text: held }) : null, head ? c.inset.group({ rows: [head] }) : null, ...((files && files.folds) || []), files && files.length ? c.inset.group({ label: "Options", rows: files }) : null, rows.length ? c.inset.group({ label: "Settings", rows }) : null].filter(Boolean);
+    return [trouble.length ? c.banner.warn({ text: trouble.map(plainly).join(" ") }) : null, held ? c.banner.info({ text: held }) : null, head ? c.inset.group({ rows: [head] }) : null, ...((files && files.folds) || []), files && files.length ? c.inset.group({ label: "Options", rows: files }) : null, rows.length ? c.inset.group({ label: "Settings", rows }) : null].filter(Boolean);
   }
 
   /** A row for one module: its state, and a window with everything it offers. */
@@ -178,6 +179,8 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
     row.node.dataset.setting = "all";
     return row;
   };
+  /** What the check says about modules: each has its row marked in red. */
+  const troubles = () => new Set(entries().flatMap((e) => e.trouble || []));
   const ids = () => new Set(entries().filter((e) => e.kind === "module").map((e) => e.id));
   // Search: every module, and every setting of every module by its own name. -> [{id, label, hint, keywords}]. A setting's id is "module|setting".
   const kindOf = (category) => (ORDER.find(([k]) => k === category) || ORDER[ORDER.length - 1])[1];
@@ -209,5 +212,5 @@ export const moduleRows = (app, edit, slotOf = () => null) => {
     setTimeout(() => app.dom.showSetting(`${moduleId}.${key}`), 60);
   };
   const modelRows = (redraw) => parts(redraw).find((p) => p.key === "model")?.rows || [];
-  return { load: loadAddons, attention, modelRows, groups, master, ids, find, open, waiting: () => addons.filter((a) => a.state === "pending") };
+  return { load: loadAddons, attention, modelRows, groups, master, ids, troubles, find, open, waiting: () => addons.filter((a) => a.state === "pending") };
 };

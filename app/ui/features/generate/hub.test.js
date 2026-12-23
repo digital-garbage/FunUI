@@ -227,7 +227,7 @@ test("a refusal said while a shot is being queued names the scene", async () => 
   doc.scenes.push({ id: "c", text: "y" });
   const before = document.body.textContent;
   await app.runner.units(["c"]);
-  assert.match(document.body.textContent.replace(before, ""), /Scene 3: Length is 5000/);
+  assert.match(document.body.textContent.replace(before, ""), /Scene 3 was not startedLength is 5000/, "in the card that stays until it is closed");
 });
 
 test("a scene removed while it was being made: the result is not dropped in silence, it says where the file is", async () => {

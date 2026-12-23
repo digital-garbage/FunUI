@@ -40,6 +40,22 @@ test("opened, the card says the project's saving and the backend, with its live 
   off(); closeCard();
 });
 
+test("a backend let go by Disconnect is no news; one that goes away by itself is", async () => {
+  for (const [left, warned] of [[true, false], [false, true]]) {
+    document.body.replaceChildren();
+    const host = document.createElement("div"); document.body.append(host);
+    let now = { phase: "connected", how: "remote", where: "x" }, tick, heard;
+    const real = globalThis.setInterval; globalThis.setInterval = (fn, ms) => { if (ms === 5000) tick = fn; return 0; };
+    const app = { project: { unsaved: false }, api: { backend: async () => now, stats: async () => { throw new Error("no"); } }, on: (fn) => { heard = fn; return () => {}; } };
+    const off = status.setup({ host, app }); globalThis.setInterval = real;
+    await wait();
+    now = { phase: "none" }; if (left) heard("backend.left");
+    await tick(); await wait();
+    assert.equal(/The backend is gone/.test(document.body.textContent), warned);
+    off();
+  }
+});
+
 test("with no backend the card says so and shows no load", async () => {
   const { host, off } = mount({ phase: "none" }, async () => ({ cpu: 1, ram: { used_gb: 1, total_gb: 2 }, gpu: {} }));
   await wait();

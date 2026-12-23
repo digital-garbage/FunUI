@@ -646,6 +646,38 @@ test("a module has one switch: it says whether the module runs, wherever the pro
   page.node.remove(); document.body.replaceChildren();
 });
 
+test("the banner sends nobody after a red mark that is not there, and names no part by its internal name", async () => {
+  const mods = { streaming: { id: "streaming", title: "Streaming", category: "sampling", settings: {} }, lora: { id: "lora", title: "LoRA", category: "sampling", settings: {} } };
+  const slot = { id: "module.lora", node: "FunUI lora", module: "lora", inputs: {} };
+  let says = ["Streaming's Continue motion does not work with Growing picture."];
+  const ps = { slots: () => [slot], snapshot: () => ({ slots: [slot] }), ensureLoaded: async () => {}, subscribe: () => () => {}, loading: () => false, loadError: () => null, saveNotes: () => [], incomplete: () => says, refused: () => [], queueable: () => false,
+    modulesById: () => mods, control: () => ({ streaming: { controllable: true }, lora: { controllable: true } }), usefulness: () => () => true, isOff: () => false, allOff: () => false, currentValues: () => ({}) };
+  let answer;
+  const open = async () => {
+    document.body.replaceChildren();
+    const page = models({ dom: createDom(), pipeline: ps, api: { describeNodes: () => new Promise((r) => { answer = () => r({ nodes: { "FunUI lora": { title: "LoRA", widgets: [{ name: "merge", type: "BOOLEAN" }] } } }); }) } })();
+    document.body.append(page.node);
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(page.node.querySelectorAll(".cx-link").length, 0, "nothing is listed before the parts are known");
+    assert.match(page.node.textContent, /Loading/);
+    answer();
+    await new Promise((r) => setTimeout(r, 5));
+    return page.node.textContent;
+  };
+  assert.match(await open(), /open what is marked in red/);
+  const red = () => [...document.querySelectorAll(".cx-link")].filter((r) => /danger/.test(r.className + r.dataset.tone));
+  assert.ok(red().length, "the clash marks its module");
+  says = ["No backend is connected."];
+  const text = await open();
+  assert.match(text, /Not ready to generate yet\. No backend is connected\./);
+  assert.doesNotMatch(text, /marked in red/);
+  says = ["module.lora: LoRA: style.safetensors is not among the backend's files."];
+  await open();
+  await openKind("Sampling"); await openKind("LoRA");
+  assert.doesNotMatch(document.body.textContent, /module\./);
+  assert.equal(document.body.textContent.split("is not among the backend's files").length, 2, "said once");
+});
+
 test("another model brings its own forms and files, and the seed box shows only when it is used", async () => {
   const slot = { id: "model", node: "FunUI Model", inputs: { family: "h3", denoiser: "" } }, steps = { id: "sampling", node: "FunUI Sampling", inputs: { seed: 5, steps: 20 }, roles: [{ at: "generation.seed", input: "seed" }] };
   const asked = [], prefs = { random_seed: true };

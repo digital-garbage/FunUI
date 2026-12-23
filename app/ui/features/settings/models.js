@@ -2,6 +2,7 @@
 // The server refuses what would not build (a type that does not fit, a loop) and says why; the reason is shown and nothing changes.
 import { composer as c } from "../../composer/composer.js";
 import { moduleRows } from "./modulelist.js";
+import { plainly } from "../../shell/plainly.js";
 import { DRIVEN } from "../../shell/scenes.js";
 import { familyOf } from "../../shell/frame_grid.js";
 import { seedMode, stepsNote } from "./field.js";
@@ -38,14 +39,15 @@ const NO_FILES = (slot, w) => w.type === "COMBO" && Array.isArray(w.choices) && 
 const FOLDER = { denoiser: "diffusion_models", text_encoder: "text_encoders", video_vae: "vae", audio_vae: "vae", vae: "vae", checkpoint: "checkpoints", lora: "loras", veda_predictor: "veda", adapter: "spark" };
 const MODULE_FOLDER = { lora: "loras", corrector: "h3_correctors", decode_vae: "vae", streaming: "spark", veda: "veda" };
 const folderFor = (slot, w) => FOLDER[w.name] || MODULE_FOLDER[slot.module] || "";
-export const needsChoice = (slot, spec, broken) => broken || !spec || /Loader$/.test(slot.node)
-  || (spec.widgets || []).some((w) => NO_FILES(slot, w)) || (spec.widgets || []).some((w) => w.name === "steps" || w.name === "sampler_name"
-    || (w.type === "COMBO" && [...(w.choices || []), (slot.inputs || {})[w.name]].some((v) => typeof v === "string" && FILE.test(v))));
+export const needsChoice = (slot, spec, broken) => broken || spec === null || /Loader$/.test(slot.node) || Object.values(spec ? {} : slot.inputs || {}).some((v) => typeof v === "string" && FILE.test(v))
+  || Boolean(spec) && ((spec.widgets || []).some((w) => NO_FILES(slot, w)) || (spec.widgets || []).some((w) => w.name === "steps" || w.name === "sampler_name"
+    || (w.type === "COMBO" && [...(w.choices || []), (slot.inputs || {})[w.name]].some((v) => typeof v === "string" && FILE.test(v)))));
 const ALL_KEY = "funui_models_all";
 
 export const models = (app) => function mount(ctx = {}) {
   const ps = app.pipeline, api = app.api;
   const page = c.region.stack({ gap: "md" });
+  let reading = true;             // the forms of the parts were not read yet: nothing to list
   let specs = {}, specsOf = "", note = "", off = null, gone = false, connected = null;          // null: not asked yet
   const unfolded = new Map();          // which groups of fields are open, kept while the window is
   const together = (make, also) => (app.pipelineHistory ? app.pipelineHistory.together(make, also) : make());          // one step for Undo, however many saves it takes
@@ -56,14 +58,14 @@ export const models = (app) => function mount(ctx = {}) {
   let again = true;             // the page was just opened: the files each station picks from are asked of the backend once more
   async function describe() {
     const family = familyOf(slotsNow());
-    if (again || family !== specsOf) { specs = {}; specsOf = family; }          // another model: its own forms and files
-    const missing = [...new Set(slotsNow().map((s) => s.node))].filter((n) => !(n in specs));
+    if (family !== specsOf) { specs = {}; specsOf = family; }          // another model: its own forms and files
+    const missing = [...new Set(slotsNow().map((s) => s.node))].filter((n) => again || !(n in specs));          // asked again: what is known stays on the page until the answer is here
     const fresh = again;
     if (!missing.length) return;
     again = false;
-    let answered = false;
-    try { Object.assign(specs, (await api.describeNodes(missing, fresh, family)).nodes || {}); answered = true; note = ""; } catch (err) { note = err.message; }
-    if (answered) missing.forEach((n) => { if (!(n in specs)) specs[n] = null; });      // only an answer can say a file is missing; no answer is asked again next time
+    let got = null;
+    try { got = (await api.describeNodes(missing, fresh, family)).nodes || {}; note = ""; } catch (err) { note = err.message; }
+    if (got && family === specsOf) missing.forEach((n) => { specs[n] = got[n] || null; });      // only an answer can say a file is missing; no answer is asked again next time
   }
   const setInput = (slot, name) => (value) => together(() => putInput(slot, name, value));
   async function putInput(slot, name, value) {
@@ -249,11 +251,13 @@ export const models = (app) => function mount(ctx = {}) {
   // and every slot it names counts as broken, so the simple view cannot hide it.
   const unclaimed = () => ps.incomplete().filter((t) => !slotsNow().some((x) => mine(t, x.id)));
   const namedIn = (id, texts) => texts.some((t) => new RegExp(`(^|[^\\w.])${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w])`).test(t));
-  function status(only) {
+  /** `known`: messages the page shows already. */
+  function status(only, known = () => false) {
     const all = ps.incomplete(), refused = ps.refused(), notes = ps.saveNotes(), loose = unclaimed();
-    const incomplete = only ? all.filter((t) => mine(t, only)) : all;
+    const incomplete = only ? all.filter((t) => mine(t, only) && !known(t)) : all;
+    const marked = only ? new Set() : mods.troubles(), bare = loose.filter((t) => !marked.has(t)).map(plainly);          // what no row can be marked for is said here in full
     return [refused.length ? c.banner.warn({ text: `Could not save: ${refused.join(" ")}` }) : null, notes.length ? c.banner.info({ text: notes.join(" ") }) : null,
-      incomplete.length ? c.banner.warn({ text: only ? incomplete.join(" ") : `Not ready to generate yet: ${incomplete.length} step${incomplete.length === 1 ? "" : "s"} still ${incomplete.length === 1 ? "needs" : "need"} something (marked in red). Open one to see what.${loose.length ? ` ${loose.join(" ")}` : ""}` }) : connected === false && !only ? c.banner.info({ text: "No backend connected. Connect one in Settings ▸ Backend to generate." }) : ps.queueable() && !only ? c.hint.default({ text: "Every slot is filled - this pipeline is ready to generate." }) : null];
+      incomplete.length ? c.banner.warn({ text: only ? incomplete.map(plainly).join(" ") : [bare.length < incomplete.length ? "Not ready to generate yet: open what is marked in red to see what it needs." : "Not ready to generate yet.", ...bare].join(" ") }) : connected === false && !only ? c.banner.info({ text: "No backend connected. Connect one in Settings ▸ Backend to generate." }) : ps.queueable() && !only ? c.hint.default({ text: "Every slot is filled - this pipeline is ready to generate." }) : null];
   }
 
   async function card() {
@@ -294,7 +298,7 @@ export const models = (app) => function mount(ctx = {}) {
     if (!slot) return null;
     if (short) { const s = summary(slot); return /not set|nothing picked|Not installed/.test(s) ? s : null; }
     const block = slotBlock(slot, idle, true);
-    return Object.assign([...status(slot.id), ...block.slice(1)].filter(Boolean), { folds: foldsOf(block) });
+    return Object.assign([...status(slot.id, (t) => t.startsWith(`${slot.id}:`)), ...block.slice(1)].filter(Boolean), { folds: foldsOf(block) });
   };
   slotOf.own = (id) => { const nodes = (ps.modulesById()[id] || {}).nodes || [], slot = visible().find((x) => x.module === id || nodes.includes(x.node)); return slot ? ownSwitch(slot) : null; };
   const mods = moduleRows(app, openEditor, slotOf);
@@ -327,7 +331,8 @@ export const models = (app) => function mount(ctx = {}) {
     if (ch.module === "_off") return [{ all: "Disable all enhancements", camera: "Disable Movement infusion", guidance: "Disable all guidance" }[ch.name], null];
     if (ch.module) {
       const m = ps.modulesById()[ch.module] || {}, w = (m.settings || {})[ch.name], title = m.title || plain(ch.module);
-      return [ch.name === "enabled" ? title : `${title}: ${(w && w.label) || plain(ch.name)}`, w];
+      const its = (w && w.label) || plain(ch.name);
+      return [ch.name === "enabled" || its === title ? title : `${title}: ${its}`, w];
     }
     const slot = slotsNow().find((s) => s.id === ch.slot), w = slot && ((specs[slot.node] || {}).widgets || []).find((x) => x.name === ch.name);
     if (!ch.name || !slot) return [slot ? label(slot) : plain(ch.slot), null];
@@ -374,7 +379,7 @@ export const models = (app) => function mount(ctx = {}) {
   function draw() {
     if (gone) return;
     tools();
-    if (ps.loading()) return page.set([c.hint.busy({ text: "Loading…" })]);
+    if (ps.loading() || (reading && !ps.loadError())) return page.set([c.hint.busy({ text: "Loading…" })]);
     if (ps.loadError()) return page.set([c.banner.warn({ text: `Could not load models & pipeline: ${ps.loadError()}` }),
       c.inset.group({ rows: [c.inset.link({ label: "Refresh", note: "Try loading the pipeline again", onClick: async () => { await ps.ensureLoaded(); draw(); } })] })]);
     const slots = visible();
@@ -414,7 +419,7 @@ export const models = (app) => function mount(ctx = {}) {
   mods.load().then(draw);
   const unstep = app.pipelineHistory ? app.pipelineHistory.on(tools) : null;
   const unhear = app.on ? app.on((what) => { if (what === "backend") { askBackend(); again = true; describe().then(() => { if (!typing()) draw(); }); } if (what === "installs") mods.load(true).then(() => { if (!typing()) draw(); }); }) : null;
-  ps.ensureLoaded().then(async () => { await describe(); if (ps.refreshControl) await ps.refreshControl(); draw(); });
+  ps.ensureLoaded().then(async () => { try { await describe(); } finally { reading = false; } if (ps.refreshControl) await ps.refreshControl(); draw(); });
   off = ps.subscribe(() => {
     if (!typing()) { describe().then(draw); }
   });

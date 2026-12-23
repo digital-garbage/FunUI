@@ -31,6 +31,9 @@ What is new in each version, in plain words. Newest first.
 - In a short or narrow window the preview keeps its place and its play buttons.
 - Greyed buttons above the timeline and in its Add menu say why, and the signs on a clip say what they mean.
 - Length and FPS explain themselves in seconds and frames per second.
+- A run that is refused before it starts says why in a card that stays until it is closed.
+- Models & Pipeline marks the module that keeps a run from starting, and no longer lists internal parts while it is still loading.
+- Settings > Backend opens at once while a backend is slow to answer, and says in plain words why a connection failed.
 - The Project tab shows a name, prefix, negative prompt or postfix that the Helper or another window changed. A clip that fades and is split fades in on its first half and out on its second, not at the cut. A training preview still running when the page is reloaded no longer lands on a clip.
 - One project open in two windows, also in two browsers or on two machines: a save joins the changes of both instead of putting an older copy back. A project deleted in another window says so, and a project that cannot be written says why.
 - Sound that starts later than its picture stays in its place in renders, prepared reference videos and training, a clip cut past the end of its sound renders silent instead of failing the render, and a render that fails gives ffmpeg's reason.

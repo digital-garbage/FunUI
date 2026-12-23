@@ -12,6 +12,7 @@ import { offer } from "../../shell/actions.js";
 import { names } from "../../shell/bin.js";
 import { showCompare } from "./compare.js";
 import { brief } from "./brief.js";
+import { plainly } from "../../shell/plainly.js";
 
 const MAX_TAKES = 24;
 // `commit`: a real run, so the shortcut revolver moves on to its next replacement
@@ -33,7 +34,7 @@ export default {
     const fail = (title, text) => { said = true; failure = c.notice.post({ id: "generation-failed", tone: "danger", title, text, onClose: () => { failure = null; } }); };
     let late = null;                                    // the last run that was reported lost: its result still goes on its clips if it comes after all
     let current = 0;                                    // the scene being queued: a refusal said meanwhile names it
-    g.on("say", (t) => tell(t && (current ? `Scene ${current}: ${t}` : t))); g.on("warn", tell);
+    g.on("say", (t) => { const says = plainly(t); if (says && current) fail(`Scene ${current} was not started`, says); else tell(says); });          // a refusal stays until it is read g.on("warn", tell);
     g.on("hold", () => { held = true; draw(); }); g.on("release", () => { held = false; draw(); });   // while the page asks the backend whether a run is already going          // the pipeline check's refusals: said where the person is looking
     let busy = false, checking = false, stopped = false, held = false, lastStop = 0, tools = 0, toolKinds = [];          // tools: Upscale and Interpolate jobs the backend side still runs, also for a page that was reloaded meanwhile
     const blocked = () => (app.backendHold && app.backendHold.text) || "";       // the backend installs an add-on or restarts: nothing new starts

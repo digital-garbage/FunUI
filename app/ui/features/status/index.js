@@ -46,7 +46,7 @@ export default {
         ...(connected && loadRows(load).length ? [c.inset.group({ label: "Backend load", rows: loadRows(load).map(([k, v]) => row(k, v)) })] : [])]);
     };
     const reconnect = createReconnect({ api: app.api, dom: app.dom, onAnswer: (answer) => take(answer) });
-    let soon = null, gone = false;
+    let soon = null, gone = false, left = 0;          // `left`: when Disconnect was pressed, for that is no news
     const ping = async () => {
       let read; try { read = await app.api.backend(); } catch { read = { phase: "none", lost: state.lost }; }
       if (!gone) take(read);
@@ -57,7 +57,7 @@ export default {
       clearTimeout(soon);
       if (state.lost && !state.lost.gave_up) soon = setTimeout(ping, 1000);          // the window counts the tries
       const now = state.phase === "connected" ? state.where : null;
-      if (was && !now && !state.lost) c.toast.warn({ text: "The backend is gone. Projects and media still work; generating waits for a backend (Settings ▸ Backend)." });
+      if (was && !now && !state.lost && Date.now() - left > 15000) c.toast.warn({ text: "The backend is gone. Projects and media still work; generating waits for a backend (Settings ▸ Backend)." });
       const moved = now !== was;
       was = now;
       if (moved && app.api.forgetKept) app.api.forgetKept();
@@ -77,7 +77,7 @@ export default {
     draw(); ping();
     let saved = Boolean(app.project.unsaved);
     const timers = [setInterval(() => { const now = Boolean(app.project.unsaved); if (now !== saved) { saved = now; draw(); } }, 600), setInterval(ping, 5000), setInterval(readLoad, 2000)];
-    const off = app.on(() => { saved = Boolean(app.project.unsaved); draw(); });
+    const off = app.on((what) => { if (what === "backend.left") left = Date.now(); saved = Boolean(app.project.unsaved); draw(); });
     return () => { gone = true; clearTimeout(soon); reconnect.close(); timers.forEach(clearInterval); off(); if (pop) pop.close(); button.node.remove(); };
   },
 };

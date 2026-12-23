@@ -129,8 +129,8 @@ export const taste = (app) => function mount() {
       if (state.used && state.mean_novelty != null) rows.push(c.settingsRow.default({ label: "Novelty", hint: "Near 1: blocks amplify what came before. Near 0: they add something new.",
         control: c.hint.default({ text: state.mean_novelty.toFixed(3) }) }));
       rows.push(c.settingsRow.default({ label: "Recording data", hint: "Download the stored data for this key, or clear it.", control: c.toolbar.default({ items: [
-        c.button.sm({ label: "⤓ Download", tone: "ghost", onClick: () => exportInfluence(state.key) }),
-        c.button.sm({ label: "Clear", tone: "danger", onClick: () => clearInfluence(state.key) })] }) }));
+        c.button.sm({ label: "⤓ Download", tone: "ghost", disabled: !state.runs, title: state.runs ? undefined : "Nothing is recorded yet.", onClick: () => exportInfluence(state.key) }),
+        c.button.sm({ label: "Clear", tone: "danger", disabled: !state.runs, title: state.runs ? undefined : "Nothing is recorded yet.", onClick: () => clearInfluence(state.key) })] }) }));
       if (four) rows.push(c.settingsRow.default({ label: "Clips rated", hint: `Key: ${four.key || state.key || "none yet"}`,
         control: c.hint.default({ text: four.used ? Object.entries(four.counts || {}).map(([g, n]) => `${g} ${n}`).join(", ") : "none yet" }) }));
       if (four && four.note) rows.push(c.hint.default({ text: four.note }));
