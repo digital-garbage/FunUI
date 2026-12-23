@@ -1,6 +1,6 @@
 """H3 corrector: a small trained network that fixes H3's picture prediction at every step.
 
-Ported from v5. At each step it reads the noisy picture, H3's prediction and the prompt's text states, and predicts what
+At each step it reads the noisy picture, H3's prediction and the prompt's text states, and predicts what
 is still wrong; that correction is capped at a share of the prediction's size and added to the picture part of the
 prediction (the sound is left alone). Optional: any H3 model runs without it. The corrector file must come from the same
 family as the model (Sulphur AI's s3_corrector works with Sulphur 3 and other H3 models). Costs one extra network pass

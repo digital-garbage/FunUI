@@ -41,7 +41,7 @@ def _marked(key: str, mark: str) -> bool:
     return False
 
 
-# (prefix, replacement), tried on every module name, as v5 did.
+# (prefix, replacement), tried on every module name.
 REKEY = (
     ("transformer.", ""), ("diffusion_model.", ""), ("model.diffusion_model.", ""),
     ("base_model.model.", ""), ("base_model.model.dit.", ""), ("base_model.model.diffusion_model.", ""),

@@ -1,6 +1,6 @@
 """First-step seed search: try a few seeds for one step, keep the one your taste likes.
 
-Ported from v5. Before the real run, each candidate seed gets exactly ONE denoising step, its predicted picture is scored by a
+Before the real run, each candidate seed gets exactly ONE denoising step, its predicted picture is scored by a
 judge trained on how your rated clips looked at their first step, and the run continues with the best seed. The first step
 already carries most of what a rating reacts to. A win on simple prompts; no help on prompts that depend on word trickery.
 Costs one extra model pass per candidate. Candidate steps are marked as probes, so no learning feature records a step the clip

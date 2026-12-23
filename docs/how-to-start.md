@@ -1,6 +1,6 @@
 # How to start generating with FunUI
 
-This is the short path from "installed" to "first clip". It does not explain every station or setting: the app does that where you use them (hover a control, read its hint).
+This is the short path from "installed" to "first clip". It does not explain every setting: the app does that where you use them (hover a control, read its hint).
 
 ## 1. Install
 
@@ -14,16 +14,18 @@ Start it with `funui`. It opens in your browser at `http://127.0.0.1:8189/fun/` 
 
 **File ▸ Project Setup Wizard** has three steps (Back and Continue sit in its footer): choose your look, name the project, then say yes to the tour if you want a walk through the screen (Help ▸ Start tour runs it again).
 
-| Model | State |
+These models work today. You choose one in the next step.
+
+| Model | What it makes |
 |---|---|
-| MiniMax H3 | Text to video with sound. On an RTX PRO 6000 its speed is on par with ComfyUI's. |
+| MiniMax H3 | Video with sound, from text, pictures and clips. On an RTX PRO 6000 its speed is on par with ComfyUI's. |
 | Stable Diffusion 1.5 | Text to picture (held as a clip). |
-| MiniMax H3-Image | Text to picture. |
+| MiniMax H3-Image | Pictures from text, edited pictures, and pictures made after several references. |
 
 ## 4. Pick your files
 
 1. Open **Settings ▸ Ready to generate?**. It checks the backend's machine: ffmpeg, GPU, model folders.
-2. Open **Settings ▸ Models & Pipeline**. Each model is a few fixed stations: model, prompt, size, sampling. Choose a file in each card marked in red (denoiser, text encoder, video and audio autoencoders); a card with no file yet says which folder to put it in. The page says how many stations still need something.
+2. Open **Settings ▸ Models & Pipeline**. Open **Model**, choose the model, then a file for each of its parts (denoiser, text encoder, video and audio autoencoders). A part without a file says which folder to put it in. **Steps and sampler** is the next row, and the features follow below. The page says how many steps still need something and marks them in red.
 
 Put model files in the backend's `~/FunUI/models` (`checkpoints`, `diffusion_models`, `text_encoders`, `vae`, `loras`). Models already in a ComfyUI install on that machine are found and used where they are, never moved or copied.
 

@@ -1,6 +1,6 @@
 """Attention explorer: each run tries a small attention change, and your ratings pick which ones stay.
 
-Ported from v5. The chosen blocks are split by depth into a few groups. Every run, each group draws
+The chosen blocks are split by depth into a few groups. Every run, each group draws
 one of three softmax temperatures (sharper, as is, looser) from how that group's earlier runs were
 rated (Thompson draws). A like makes the change that run used more likely for that group, a dislike
 less. How far a change goes learns too. Also learned from the same ratings: prompt focus (a gain on

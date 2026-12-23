@@ -203,7 +203,7 @@ test("filterList filters on label and hint, and reports a pick", () => {
     onChange: (id) => { picked = id; },
     items: [
       { id: "a", label: "bong_tangent", hint: "validated" },
-      { id: "b", label: "karras", hint: "2.3 era" },
+      { id: "b", label: "karras", hint: "more steps at the end" },
     ],
   }));
   const search = f.node.querySelector("input");

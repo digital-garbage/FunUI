@@ -1,8 +1,7 @@
 # Bundled fonts
 
 Self-hosted so the editor renders correctly offline, on air-gapped machines and
-behind firewalls that block Google's CDN. v4 linked Google Fonts and rendered in
-a fallback face for those users.
+behind firewalls that block Google's CDN.
 
 | Family | Role | Files | Licence |
 |---|---|---|---|

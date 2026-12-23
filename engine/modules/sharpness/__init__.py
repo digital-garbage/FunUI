@@ -1,6 +1,6 @@
 """Sharpen the video prediction during sampling, with no extra model calls.
 
-Classic extrapolates the previous sharpened prediction as in v5. Advanced tracks
+Classic extrapolates the previous sharpened prediction. Advanced tracks
 the spatial detail in consecutive predictions and favours consistent changes.
 """
 

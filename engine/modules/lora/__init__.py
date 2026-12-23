@@ -1,6 +1,6 @@
 """LoRA: up to eight LoRA files on the model, and optionally its text encoder, in order.
 
-Ported from v5's LoRA loader. With no file picked it is inactive: the job runs without it. The weights of the model are never changed: each LoRA rides beside the layers
+With no file picked it is inactive: the job runs without it. The weights of the model are never changed: each LoRA rides beside the layers
 it names for one run and is gone after it, so a quantized model stays quantized and nothing is ever undone.
 """
 

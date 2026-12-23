@@ -1,6 +1,6 @@
 """Detail: sharpen or soften what the model is producing, while it produces it.
 
-Ported from v5. An unsharp mask on the guidance DIFFERENCE (the conditioned answer minus the unconditioned one) at every step, so the detail forms
+An unsharp mask on the guidance DIFFERENCE (the conditioned answer minus the unconditioned one) at every step, so the detail forms
 in the picture instead of being filtered afterwards. Above zero it sharpens, below zero it softens. It needs a picture latent with no time axis
 and classifier-free guidance, so it is offered on SD1.5 and absent where it could not act.
 """

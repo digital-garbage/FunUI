@@ -1,6 +1,6 @@
 """Movement infusion: cut times, views and camera moves for the [Shot N] blocks of an H3 prompt, chosen by rules.
 
-Ported from v5. MiniMax H3 reads shots written into the prompt ("[Shot 2] At 00:03.000, the camera cuts to... The camera
+MiniMax H3 reads shots written into the prompt ("[Shot 2] At 00:03.000, the camera cuts to... The camera
 pushes in toward the lamp."). This writes them for you, with no language model: a small spaCy tagger finds what each shot
 is about (the camera add-on, optional), a few words pick the move. Off by default. Deterministic: the same prompt gives the
 same shots; "Variation" re-rolls. `[Shot N]` is H3's own shot, never a timeline scene.

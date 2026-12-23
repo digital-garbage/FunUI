@@ -51,7 +51,7 @@ export const DEMOS = {
     items: [
       { id: "bong", label: "bong_tangent", hint: "validated" },
       { id: "beta", label: "beta57", hint: "" },
-      { id: "karras", label: "karras", hint: "2.3 era" },
+      { id: "karras", label: "karras", hint: "more steps at the end" },
     ],
   },
 
@@ -170,7 +170,7 @@ export const DEMOS = {
   "floating.corner": (c) => ({ anchor: c.textarea.md({ label: "Global prompt", rows: 4 }), label: "💡", title: "Shortcut ideas" }),
   "viewer.cover": { label: "Close preview" },
   "stage.overlay": { label: "Overlays" },
-  "hero.default": { title: "FunUI 5", hint: "“Classy Chopper” · Cutting Room" },
+  "hero.default": { title: "FunUI", hint: "“Classy Chopper” · Cutting Room" },
   "panel.default": (c) => ({
     title: "Scene 3",
     actions: [c.iconButton.sm({ icon: "✎", label: "Rename" }), c.iconButton.sm({ icon: "✕", label: "Remove" })],

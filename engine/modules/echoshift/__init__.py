@@ -1,6 +1,6 @@
 """EchoShift: steer each late step's predicted picture away from clips you disliked.
 
-Ported from v5. A negative prompt for a model that ignores negative prompts, made of your own disliked clips
+A negative prompt for a model that ignores negative prompts, made of your own disliked clips
 instead of words. Every run keeps its final picture latent beside your rating (on this computer); when a run
 is sent, the latest disliked and liked clips go with it. Then, over the last half of the steps:
 1. each frame of the current prediction is matched (cosine, on a pooled fingerprint) against every disliked

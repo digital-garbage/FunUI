@@ -1,6 +1,6 @@
 """Late-branch guidance: push each step's picture away from a deliberately weakened copy.
 
-Ported from v5. STG-style skip guidance made cheap enough for CFG 1: the weak copy shares every block before the
+STG-style skip guidance made cheap enough for CFG 1: the weak copy shares every block before the
 branch with the normal one, so it only re-runs the tail. Branching late costs a few blocks a step, not a second
 forward. guided = normal + w * (normal - weak), picture only; sound can still react. The last step runs no weak
 copy. w is learned from ratings (drawn on this computer when the run is sent) or typed. Costs one tail re-run per step.

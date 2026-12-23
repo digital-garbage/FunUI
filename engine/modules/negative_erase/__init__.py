@@ -1,6 +1,6 @@
 """Negative erase: H3 runs at CFG 1, so the negative prompt does nothing; this takes its direction out of the positive prompt's words.
 
-Ported from v5. The negative prompt is pooled to one unit direction and that component is removed from each positive word. Projection,
+The negative prompt is pooled to one unit direction and that component is removed from each positive word. Projection,
 not subtraction: `h - a*(h.n)n` touches only the part of a word that lies along the negative (a word at right angles is untouched,
 and a=1 leaves exactly none of it). Whether a plain sentence has a clean linear presence in the encoder is unproven: nouns ("a hat")
 should work better than adjectives ("ugly"). Needs a negative prompt. Off at strength 0.

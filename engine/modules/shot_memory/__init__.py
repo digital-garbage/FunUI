@@ -1,6 +1,6 @@
 """Shot memory: the starting noise remembers the shots you liked.
 
-Ported from v5. With the prompt fixed, what a like or dislike reacts to is mostly the SHOT: where things sit, how the
+With the prompt fixed, what a like or dislike reacts to is mostly the SHOT: where things sit, how the
 frame is split. The model decides that from the coarse part of the starting noise, so a rating lands on the thing that
 caused it instead of on an averaged direction in a space thousands of dimensions wide. Each run's coarse noise (one value
 per 4x4-latent cell per channel, averaged over the whole clip) waits beside your rating. The next run then either reuses a

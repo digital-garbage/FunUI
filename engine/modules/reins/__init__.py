@@ -1,6 +1,6 @@
 """Taste steering: push chosen blocks' picture rows toward what you liked.
 
-Ported from v5. REINS-style ("Pulling The REINS", arXiv:2606.17257), training-free: every run records the average picture row
+REINS-style ("Pulling The REINS", arXiv:2606.17257), training-free: every run records the average picture row
 at every block on its last step. Once a block has 2+ liked and 2+ disliked runs on the Taste key, liked-minus-disliked is added
 back into that block's picture rows, scaled by their own size. Captured at EVERY block, steers only the named ones: changing
 which blocks steer never starts the learning over. Captured before the push, so what is learned is the model's own behaviour,

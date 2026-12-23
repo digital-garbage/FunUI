@@ -1,10 +1,10 @@
 """Taste guidance: every step's predicted picture is nudged toward what was rated up, through the whole run.
 
-Ported from v5. Motion and layout are settled in the first half of the steps, which the late-half gate the other
-learning features share never reaches. This keeps one judge per quarter of the schedule, each trained on what the
-prediction looked like during ITS quarter, each steering only inside its own quarter. v4's probe measured the early
-half carrying ~88% of the late half's rating signal across 51 rated runs: the direction was unanimous, nothing alone
-was significant. A quarter with too few ratings just does not act; the run says which do. Needs a Taste key.
+Motion and layout are settled in the first half of the steps, which the late-half gate the other learning features
+share never reaches. This keeps one judge per quarter of the schedule, each trained on what the prediction looked
+like during ITS quarter, each steering only inside its own quarter. The early half of a run tells almost as much
+about a rating as the late half does. A quarter with too few ratings just does not act; the run says which do.
+Needs a Taste key.
 """
 
 CONTRACT = 2

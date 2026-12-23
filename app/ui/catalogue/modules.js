@@ -1,7 +1,6 @@
 // What is installed, what announced itself, and what did not make it.
 //
-// The plan called this a required tool rather than a nicety, and it was right:
-// a module that fails to import is ABSENT, which is the correct behaviour and
+// A module that fails to import is ABSENT, which is the correct behaviour and
 // also indistinguishable from one nobody installed. Somewhere has to say the
 // difference out loud, and it must not be the main app, where an absent feature
 // is supposed to be simply absent.

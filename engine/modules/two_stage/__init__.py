@@ -1,6 +1,6 @@
 """Two stages: the first steps of a run on a smaller picture, the last steps at the full size.
 
-Ported from v5. The shot's layout and motion are decided in the first steps, when the picture is still
+The shot's layout and motion are decided in the first steps, when the picture is still
 mostly noise, and a smaller picture decides them nearly as well for a fraction of the work. So the
 schedule is cut in two: the first steps run on a picture scaled down, the model's clean guess at that
 point is enlarged to the full size (by a plain filter, or by a latent upscaler that adds learned detail),

@@ -1,6 +1,6 @@
 """DynaShift: a noise-schedule shift that changes from step to step and follows the schedule it is given.
 
-Ported from v5. A flow model's noise levels (sigmas) are often bent with one fixed "shift":
+A flow model's noise levels (sigmas) are often bent with one fixed "shift":
 sigma' = s*sigma / (1 + (s-1)*sigma). Above 1 spends more of the run at high noise (layout and motion),
 below 1 more at low noise (detail). This module bends the schedule the run was given, with a shift that moves
 from "Shift at the start" to "Shift at the end" across the whole run (Two stages cut the bent schedule, so

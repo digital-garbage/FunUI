@@ -1,6 +1,6 @@
 """Taste guidance: nudge each late step's predicted picture toward what you rated up.
 
-Ported from v5. Every run keeps a small fingerprint of its final predicted picture beside your rating (on this
+Every run keeps a small fingerprint of its final predicted picture beside your rating (on this
 computer). Once 10+ rated clips exist, a tiny judge learns to rank them, and over the last half of the steps the
 prediction is moved along the judge's gradient. No extra model pass: one backward through a few hundred thousand
 weights. `strength` is a fraction of the picture's own size per fully open step (0.02 = 2%). Sound untouched.

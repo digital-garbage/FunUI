@@ -1,6 +1,6 @@
 """Alternating prompts: what an `[A|B]` in the prompt means for the run.
 
-Ported from v5. `[A|B]` gives the run two prompts, A and B, each holding only its own option. The main prompt is read on every step that has
+`[A|B]` gives the run two prompts, A and B, each holding only its own option. The main prompt is read on every step that has
 no option assigned: "A while B" (default), "A B", only A or only B. With "Read A and B separately" on (off by default) two more things
 use them: the per-step fields (the steps that read only A and the steps that read only B, one model call per step as usual) and Step
 merging (its merged steps answer A and B separately and mix the answers). A step named in Step merging is answered by both options

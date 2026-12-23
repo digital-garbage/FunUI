@@ -1,6 +1,6 @@
 """Randomizer: loosen or tighten how firmly chosen blocks weigh the prompt.
 
-Ported from v5. Scales the query before attention at the named blocks, which is softmax temperature without
+Scales the query before attention at the named blocks, which is softmax temperature without
 ever building the score matrix: Q/T . K == (Q . K)/T. Above 1 the model is less sure which tokens matter and
 wanders; below 1 it commits harder to what the prompt already made confident. It can only re-weigh what is in
 context, so unlike added noise it stays inside the prompt. Keep it moderate, and off

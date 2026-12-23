@@ -1,10 +1,10 @@
 """Block repeat: run chosen blocks a second time, inside one sampler step.
 
-Ported from v5. x' = x + f(x), then x'' = x' + f(x'). No VAE round trip, no re-noise, no extra step: one more block forward per
+x' = x + f(x), then x'' = x' + f(x'). No VAE round trip, no re-noise, no extra step: one more block forward per
 repeat, ~2% of a step per block on a 50-block model. A repeat is a trajectory re-roll (a different take on the same prompt), not a
 sharpening pass. The band 20-41 behaved best; pushing further (more passes, wider spans) drifts out of distribution. "Video only"
 keeps the extra pass for the picture rows and gives text and sound the single pass, because repeating the sound rows is the lead
-suspect for the unprompted dialogue band 31-40 invents. (The v5 "whole span" shape is not ported yet: every block repeats in place.)
+suspect for the unprompted dialogue band 31-40 invents. Every block repeats in place.
 """
 
 CONTRACT = 2

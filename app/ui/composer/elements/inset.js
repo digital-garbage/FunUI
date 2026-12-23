@@ -1,4 +1,4 @@
-// Inset groups: the one way settings are laid out (v6 redesign).
+// Inset groups: the one way settings are laid out.
 //
 // `group` is a titled card of rows with seams between them, the macOS Settings
 // look, usable anywhere (a window, a docked panel, the Sampler card) instead of

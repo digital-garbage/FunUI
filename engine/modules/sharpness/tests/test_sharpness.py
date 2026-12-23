@@ -1,4 +1,4 @@
-"""Sharpness, with the same cases as v5's tests."""
+"""Sharpness."""
 
 import pytest
 

@@ -1,6 +1,6 @@
 """The explorer's learning, run on this computer when a job is sent: rated rows in, this run's changes out.
 
-Ported from v5 (modules/sampling/attention_bandit), numpy instead of torch. No torch here: the client
+Written in numpy instead of torch. No torch here: the client
 imports it. Rows are the Taste key's rated rows of kind KIND: {"reward", "rows": {name: array}}.
 """
 

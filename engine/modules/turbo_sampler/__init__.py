@@ -1,6 +1,6 @@
 """Turbo sampler: a step rule made for few-step turbo runs, aware of Two stages, for any step count.
 
-Ported from v5. Replaces the chosen sampler for the run (one model call per step, no extra cost) with a flow step that has these dials:
+Replaces the chosen sampler for the run (one model call per step, no extra cost) with a flow step that has these dials:
 fresh noise per step (the next point is `(1 - s) * picture + s * noise`; the noise is the model's own implied noise blended with
 fresh noise by `eta`, 0 = plain Euler, 1 = a full re-draw as in consistency sampling; `eta` runs from "Noise at the start" to
 "Noise at the end" across the WHOLE schedule, so it means the same for 3+2 steps, 4+4 or a run without Two stages), second order late

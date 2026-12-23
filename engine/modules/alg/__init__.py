@@ -1,6 +1,6 @@
 """ALG: stop an image-to-video model copying its anchor frame.
 
-Ported from v5. An image-to-video model is shown a sharp reference at step 0 and can satisfy the objective by barely
+An image-to-video model is shown a sharp reference at step 0 and can satisfy the objective by barely
 moving: the result matches the reference and hardly animates. ALG (arXiv 2506.08456) low-passes the anchor for the early,
 high-sigma steps, removing the detail that shortcut depends on, and puts the sharp anchor back once sigma drops so the later
 steps still resolve real detail. Here the anchor is the start (or last) picture H3 pins in its conditioning; each model call

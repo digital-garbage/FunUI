@@ -1,6 +1,6 @@
 """Momentum Guidance: smooth the fine-motion steps with a running average of past directions.
 
-Ported from v5. Each step's direction (where the model says the picture should move) is averaged into a
+Each step's direction (where the model says the picture should move) is averaged into a
 running memory. Once the noise has fallen below a level, the current direction is blended toward that memory,
 which calms jitter in the refinement steps. It is the late-step partner of ALG, which acts on the early ones
 (arXiv:2602.20360). It can damp motion; that is the price of averaging. The model's answer is edited directly,

@@ -1,6 +1,6 @@
 """Step merging: at chosen steps, run the step a second time on the same picture with different noise and blend the two answers.
 
-Ported from v5. Step N is answered twice. Picture A is the run's own answer. Picture B is the answer to the same step after A's
+Step N is answered twice. Picture A is the run's own answer. Picture B is the answer to the same step after A's
 picture is re-noised to this step's noise level with a second seed (and so is the sound, when the model has it). The two are then
 mixed: merged = base + strength * (other - base). `Merge order` picks the base. "B into A" keeps A's picture and lets B's
 variation in; "A into B" starts from B and lets A in. Two independent answers averaged lose contrast, so the mix is rescaled to

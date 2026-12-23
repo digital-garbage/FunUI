@@ -1,6 +1,6 @@
 """Taste prompt nudge: over the last half of the steps, shift the prompt's words toward what your liked prompts have in common.
 
-Ported from v5. The same learned direction as the Taste slider (liked prompts relative to everything rated), applied the cheap
+The same learned direction as the Taste slider (liked prompts relative to everything rated), applied the cheap
 way: the words the model reads are nudged once per step, with no extra model passes. It grows from nothing at the halfway point
 as the steps go on. Words only: reference-picture rows are left alone. Needs 3 liked clips on the Taste key, and shares the
 slider's learning, so turning on either teaches both.

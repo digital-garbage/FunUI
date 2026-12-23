@@ -1,6 +1,6 @@
 """STAS: steer the massive activations of a video DiT (arXiv 2603.17825).
 
-Ported from v5. A few channels of a video transformer's hidden state carry huge values ("massive activations"),
+A few channels of a video transformer's hidden state carry huge values ("massive activations"),
 strongest on the first frame and on the edges of each latent frame. They act as the model's own rescalers. STAS sets
 them, at one block and over the first steps only, to alpha x their current peak. The rows are every token of the first
 latent frame plus the first and last 8% of every frame's tokens; the channels are those whose peak is over 50x the mean

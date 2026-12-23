@@ -1,6 +1,6 @@
 """Taste slider: over the last half of the steps, lean the picture toward what your liked prompts have in common.
 
-Ported from v5. FreeSliders (arXiv 2511.00103), in score space: the step is predicted twice more, with the prompt's words
+FreeSliders (arXiv 2511.00103), in score space: the step is predicted twice more, with the prompt's words
 nudged a little TOWARD and a little AWAY from your taste, and the picture moves by the difference: base + eta * (plus - minus).
 The taste direction is where your liked clips' prompts sit relative to the average of everything you rated. "Similar prompts
 only" takes the direction from liked clips whose prompts resemble this one, when any do. Costs two extra model passes per step
