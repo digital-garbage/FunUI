@@ -16,6 +16,7 @@ log = logging.getLogger(__name__)
 
 LONGEST = 8                      # words in one piece
 AHEAD = 3                        # how many later actions of a prompt an action is known to come before
+SAME_SCENE = .7                 # two prompts with this share of pieces in common are versions of one
 OFTEN = 3                        # prompts after which an order counts no more, so running one prompt again and again proves nothing
 SAID = 48                        # pieces of a clip's own prompt noted beside its rating
 
@@ -336,6 +337,22 @@ def order(taste):
         return {}
 
 
+def scenes(taste):
+    """The phrase numbers of each prompt, the latest last: what was mentioned together."""
+    try:
+        return [[int(k) for k in s] for s in json.loads(_file(taste).with_name("attention_steering.scenes.json").read_text(encoding="utf-8"))]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def with_scene(held, keys):
+    """The scenes with this one at the end. A prompt that was hardly changed takes the place of its earlier version, so reruns do not count as a habit."""
+    new = set(keys)
+    if len(new) < 2:
+        return held
+    return [s for s in held if len(new & set(s)) < SAME_SCENE * len(new | set(s))] + [sorted(new)]
+
+
 def _write(path, data):
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
@@ -358,6 +375,8 @@ def learn(taste, prompt):
                 known = order(taste)
                 known.update({x: min(OFTEN, known.get(x, 0) + 1) for x in found})
                 _write(path.with_name("attention_steering.order.json"), [[a, b, n] for (a, b), n in known.items()])
+            if not about_children(prompt):
+                _write(path.with_name("attention_steering.scenes.json"), with_scene(scenes(taste), [phrases.key(p) for _, p in own]))
         except OSError as exc:                                                 # the run is worth more than its pieces
             log.warning("could not keep the phrases of this prompt: %s", exc)
     return others, own

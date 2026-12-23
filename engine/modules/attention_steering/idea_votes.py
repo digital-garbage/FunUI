@@ -16,6 +16,7 @@ MIXED = 3000                     # pairs sent with a run, the clearest ones
 HINT = .5                        # what the order of actions in prompts counts beside ratings
 ROOM = 16                        # ideas one prompt may get, and kept beside a clip
 AROUND = 200                     # rated clips sent along with the words around their ideas, the latest ones
+TOGETHER = 2000                  # prompts and shortcuts sent along for what they mention together, the latest ones
 LATER = 48                       # those of the later prompts of a streamed clip
 
 
@@ -227,3 +228,17 @@ def around(rows, offered):
     shares = []
     _credit(clips, shares)
     return [[*x, [[place[k], round(v, 3)] for k, v in got if k in place]] for x, got in zip(out, shares) if x[0]]
+
+
+def together(rows, scenes, groups, offered):
+    """[places in offered of the phrases one prompt or shortcut mentions], for those with at least two. Rated clips stand in for prompts from before scenes were kept."""
+    place = {phrases.key(p): i for i, (_, p) in enumerate(offered)}
+    held, known = [], {k for s in scenes for k in s}
+    for row in rows:
+        said = row["rows"].get("said_v1")
+        keys = [] if said is None else [int(k) for k in said.ravel() if k]
+        if keys and not set(keys) <= known:
+            held = own_ideas.with_scene(held, keys)
+    mentioned = [[phrases.key(p) for _, p in g] for g in groups] + held + scenes
+    found = ([place[k] for k in s if k in place] for s in mentioned[::-1])
+    return [s for s in found if len(s) > 1][:TOGETHER]

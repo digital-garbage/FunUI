@@ -1,10 +1,12 @@
+import random
+
 import numpy as np
 import pytest
 import torch
 from types import SimpleNamespace
 
 from engine.models.h3.text_encoder import H3Config, H3TextEncoder, VisionConfig
-from engine.modules.attention_steering import associations, idea_votes, own_ideas, phrases
+from engine.modules.attention_steering import associations, company, idea_votes, own_ideas, phrases
 
 WIDTH = 32
 ALL = range(len(phrases.ALL))
@@ -697,3 +699,87 @@ def test_an_idea_beside_a_negation_stays_available(reader):
     assert "a piano" in picks
     for seed in range(20):
         assert [held.names[i] for i, *_ in associations.draw(links, held, "It isn't falling rain and the lamp glows.", {}, seed, pool)] == ["a piano"]
+
+
+TALE = ["a hand", "a handshake", "a bright office", "a long meeting", "a wild party", "cold drinks", "a stone bridge", "a grey goat"]
+SCENES = [("a hand", "a handshake"), ("a handshake", "a bright office"), ("a bright office", "a long meeting"), ("a long meeting", "a wild party"),
+          ("a wild party", "cold drinks"), ("a stone bridge", "a grey goat")]
+
+
+@torch.no_grad()
+def pulled(reader, prompt="A hand.", votes=None, mixes=None, own=None, seeds=60, kinds=None, scenes=SCENES, kept=()):
+    held = associations.memory(*reader)
+    held._forget()
+    ideas = [((kinds or {}).get(p, "scene"), p) for p in TALE]
+    pool = held.know(*reader, ideas)
+    number = {held.names[i]: i for i in pool}
+    if own is not None:
+        pool = {number[p] for p in own}
+    votes = {phrases.key(p): v for p, v in (votes or {}).items()}
+    mixes = {tuple(sorted(map(phrases.key, x))): v for x, v in (mixes or {}).items()}
+    together = [[phrases.key(p) for p in s] for s in scenes]
+    first = [(number["a handshake"], 1., False)]
+    out = []
+    for seed in range(seeds):
+        ideas, trail = associations.pull_in(first, held, prompt, pool, together, votes, {}, [], mixes, seed, [number[p] for p in kept])
+        assert ideas[:1] == first and [i for i, *_ in ideas] == (trail or [first[0][0]])
+        out.append([held.names[i] for i, *_ in ideas])
+    held._forget()
+    return out
+
+
+def test_one_idea_pulls_in_the_next(reader):
+    got = pulled(reader)
+    whole = ["a handshake", "a bright office", "a long meeting", "a wild party", "cold drinks"]
+    assert all(x == whole[:len(x)] for x in got)
+    assert whole in got and ["a handshake"] in got and len({len(x) for x in got}) >= 4
+    assert got == pulled(reader)
+
+
+def test_a_chain_respects_the_prompt_and_the_ratings(reader):
+    def reached(name, **how):
+        return sum(name in x for x in pulled(reader, **how))
+    usual = reached("a bright office")
+    assert not reached("a bright office", prompt="A hand, no office.")
+    assert not reached("a long meeting", mixes={("a handshake", "a long meeting"): -.9})
+    assert 0 < reached("a bright office", votes={"a bright office": (-6., 6.)}, seeds=200) < 200 * usual / 60 / 3
+    assert not reached("a bright office", own=["a handshake", "a hand"])
+    assert not reached("a long meeting", kinds={"a handshake": "style", "a long meeting": "style"})
+    assert not reached("a long meeting", kinds={"a grey goat": "look", "a long meeting": "look"}, kept=["a grey goat"])
+
+
+def test_a_chain_crosses_prompts_through_the_same_thing():
+    words = {1: {"small", "office"}, 2: {"meeting"}, 3: {"office"}, 4: {"cake"}, 5: {"goat"}, 6: {"bridge"}}
+    group = company.Company([[1, 2], [3, 4], [5, 6]], words)
+    assert {2, 4} == set(group.pulls(1))
+    habit = company.Company([[1, 2]] * 5 + [[1, 4]] + [[5, 6]] * 6, words)
+    assert habit.pulls(1)[2] > 2 * habit.pulls(1)[4] and habit.pulls(99) == {}
+    assert company.Company([], {}).pulls(1) == {}
+
+
+def test_a_run_adds_the_chain_and_keeps_its_words_apart(reader):
+    ideas = {"own": [["scene", p] for p in TALE], "together": [[TALE.index(a), TALE.index(b)] for a, b in SCENES]}
+    runs = [run_for(reader, "A hand.", seed=s, learned={"ideas": ideas}) for s in range(12)]
+    sizes = [len(associations.add(run)) for run in runs]
+    notes = [n for run in runs for n in run.notes if n.startswith("Ideas added") and "pulled in" in n]
+    assert max(sizes) > 2 and notes and not any(p in n for n in notes for p in TALE)
+    assert any("One led to the next: " in n and " > " in n for run in runs for n in run.notes if n.startswith("Idea words"))
+    associations.memory(*reader)._forget()
+
+
+def test_a_prompt_about_children_starts_no_chain_to_other_prompts(reader):
+    ideas = {"own": [["scene", p] for p in TALE], "together": [[TALE.index(a), TALE.index(b)] for a, b in SCENES]}
+    for seed in range(10):
+        run = run_for(reader, "A child shakes a hand in a garden.", seed=seed, learned={"ideas": ideas})
+        got = associations.add(run)
+        assert not {phrases.key(p) for p in TALE[1:]} & set(got)
+    associations.memory(*reader)._forget()
+
+
+def test_a_chain_moves_on_instead_of_retelling_one_prompt():
+    scenes = [[1, 2, 3, 4, 5], [2, 6], [3, 7], [4, 8], [5, 9]]
+    group = company.Company(scenes, {k: {f"word{k}"} for k in range(1, 10)})
+    chains = [company.chain(group, 1, lambda k, had: 0., random.Random(seed), 9) for seed in range(300)]
+    moved = sum(any(k > 5 for k in x) for x in chains if len(x) > 1)
+    assert moved > .5 * sum(len(x) > 1 for x in chains)
+    assert all(len(set(x)) == len(x) <= company.LONGEST and 1 not in x for x in chains)

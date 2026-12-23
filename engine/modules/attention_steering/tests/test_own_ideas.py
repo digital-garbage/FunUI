@@ -175,6 +175,32 @@ def test_the_order_of_actions_is_kept_and_cleared(store):
     assert own_ideas.order(store) == {} == {k: v for k, v in own_ideas.order(store).items()} and own_ideas.read(store) == []
 
 
+def test_what_a_prompt_mentions_together_is_kept_once_and_cleared(store):
+    office, party = "An old desk stands in a bright office.", "A red balloon floats over a long table."
+    key = {t: {phrases.key(p) for _, p in own_ideas.cut(t)} for t in (office, party)}
+    for text in (office, party, office):                                      # a rerun is no habit
+        own_ideas.learn(store, text)
+    assert [set(s) for s in own_ideas.scenes(store)] == [key[party], key[office]]
+    own_ideas.learn(store, "A child sits at an old desk with a red balloon.")
+    frozen = SimpleNamespace(key=store.key, frozen=True)
+    own_ideas.learn(frozen, "A grey cat sleeps on a warm stove.")
+    assert len(own_ideas.scenes(store)) == 2
+    run = SimpleNamespace(taste=store, prompt="A quiet beach.", cond=None, note=lambda _: None)
+    ideas = client.prepare(run)[0]["ideas"]
+    sent = [{phrases.key(ideas["own"][i][1]) for i in s} for s in json.loads(json.dumps(ideas["together"]))]
+    assert key[party] in sent and key[office] in sent
+    taste.clear_kind("key", "attention_steering")
+    assert own_ideas.scenes(store) == []
+
+
+def test_rated_clips_and_shortcuts_tell_what_belongs_together():
+    offered = [["scene", p] for p in ("a desk", "an office", "a balloon", "a cake")]
+    key = [phrases.key(p) for _, p in offered]
+    rows = [{"rows": {"said_v1": np.array([key[0], key[1], 0])}}] * 3 + [{"rows": {}}]
+    assert idea_votes.together(rows, [], [], offered) == [[0, 1]]
+    assert sorted(idea_votes.together(rows, [key[:2]], [offered[2:], offered[:1]], offered)) == [[0, 1], [2, 3]]
+
+
 def test_a_refusal_of_the_enhancer_is_not_learned():
     for text in ("I'm sorry, but I can't help with that request.", "I cannot create a video of a red boat.", "As an AI, I only describe calm harbours."):
         assert own_ideas.cut(text) == []
