@@ -54,7 +54,7 @@ MARKER = "<__media__>"             # what llama-server's multimodal prompts mark
 
 _RUNNING = []                      # the servers this process started
 PIDFILE = os.path.join(tempfile.gettempdir(), "funui-llama-servers.json")   # [{"pid", "owner"}]: every server some backend started and has not ended
-_LOCK = threading.Lock()
+_LOCK = threading.RLock()          # the same thread may come back in: a server that is garbage collected while the list is written takes itself off it
 
 
 def _owners():
@@ -68,8 +68,10 @@ def _owners():
 
 def _save(rows):
     try:
-        with open(PIDFILE, "w", encoding="utf-8") as f:
-            json.dump(rows, f)
+        part = f"{PIDFILE}.{os.getpid()}"
+        with open(part, "w", encoding="utf-8") as f:      # beside it and renamed: whoever reads meanwhile gets a whole list
+            f.write(json.dumps(rows))
+        os.replace(part, PIDFILE)
     except OSError:
         pass                       # the list is a safety net: a server still runs without it
 
