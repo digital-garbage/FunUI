@@ -13,7 +13,6 @@ import threading
 FIELDS = {
     "instructions": "What you do with each prompt you are given to rewrite.",
     "request_prompt": "Which part of a request is the prompt to rewrite, and which part is only reference.",
-    "marks_prompt": "How you keep (word:1.5) and [a|b] markup in a rewrite.",
     "fixed_prompt": "How you treat the fixed text before and after the part you rewrite.",
     "reference_intro": "How you read the shortcut and lorebook entries sent along with a prompt.",
     "conversation_prompt": "The conversation rules when a plain encoder writes the rewrites.",

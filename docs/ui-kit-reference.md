@@ -68,7 +68,7 @@ Variants are listed after the group. Props shown are the ones every use needs; t
 | Element | Variants | Main props |
 |---|---|---|
 | `button` | `xl`, `lg`, `md`, `sm`, `menu` | `label`, `onClick`, `tone` (`neutral`, `primary`, `danger`, `ghost`, `render`), `icon`, `disabled`, `busy`, `type`, `title`, `pressed`, `minChars` (keeps the width while the label changes), `menu` (`{title, items, onPick}`: a triangle on the button, and a right-click, open it). With an icon and an empty label it is a square. Methods `setBusy`, `setDisabled`, `setPressed`, `setLabel`. |
-| `iconButton` | `md`, `sm`, `micro` | `icon`, `label` (required), `onClick`, `tone`, `disabled`, `pressed` |
+| `iconButton` | `md`, `sm`, `micro`, `toolbar` | `icon`, `label` (required), `onClick`, `tone`, `disabled`, `pressed` |
 | `buttonGroup` | `md` | `label`, `value`, `items` |
 | `splitButton` | `md` | `label`, `items`, `onClick` |
 
@@ -118,16 +118,17 @@ Variants are listed after the group. Props shown are the ones every use needs; t
 | `tile` | `action`, `node`, `add` | `title`, `sub`, `onClick`. `node` also takes `state` (`ready`, `needs`, `skipped`) and draws a dot. `add` is the dashed empty slot. |
 | `hero` | `default` | `title`, `hint`. The mark, a big title and one line (the top of About). |
 | `collapsible` | `default` | |
-| `tabs` | `underline`, `dock` | `value`, `tabs`. |
+| `tabs` | `underline`, `dock`, `folder` | `value`, `tabs`. |
 | `sidebar` | `rail` | `value`, `items`. |
-| `toolbar`, `actionBar` | `default`, `sticky` | Toolbars wrap; an action bar sticks to the bottom of its scroll area. |
+| `toolbar` | `default` | Buttons in a row; it wraps. |
+| `actionBar` | `sticky` | Sticks to the bottom of its scroll area. |
 | `list` | `rows`, `columns` | `rows`: grouped rows. `columns`: rows of fields with the column names once on top (`columns`, `items: [{ label, cells }]`, `onRemove`). |
 
 ### Status and feedback
 
 | Element | Variants | Main props |
 |---|---|---|
-| `banner` | `info`, `warn`, `danger` | `text` |
+| `banner` | `info`, `good`, `warn`, `danger` | `text` |
 | `chip` | `neutral`, `good`, `warn`, `danger`, `info` | `label` |
 | `dot` | `default` | `tone`, `label` |
 | `inlineError` | `default` | `text` |
@@ -189,6 +190,10 @@ Used by elements. A feature does not import them. They exist in `composer/intern
 | `drag.js`, `dragReorder.js`, `snap.js`, `swapping.js` | Dragging, reordering and snapping. |
 | `density.js` | Grid columns 0 to 4, saved per id. |
 | `motion.js` | Reduced motion check and shared timings. |
+| `genie.js` | A window pours out of the button that opens it and back into it. |
+| `hintmark.js` | The small "?" beside a label that shows the row's note. |
+| `icons.js` | The icon set, drawn as outlines in the text colour. |
+| `sweep.js` | Picking many tiles by pulling a rectangle over them. |
 
 ## Adding an element
 
@@ -226,3 +231,4 @@ Open `/fun/app/ui/catalogue/` in a running FunUI.
 | `elements.html` | Every registered element in both themes. |
 | `hide.html` | What happens when a module is broken or missing. |
 | `log.html` | The Log view. |
+| `modules.html` | What is installed, what announced itself, and what could not be loaded. |

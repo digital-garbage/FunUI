@@ -3,12 +3,13 @@
 Tiny random config, float32 on CPU, the same random state dict loaded strictly into both.
 """
 
+import os
 import sys
 
 import pytest
 import torch
 
-COMFY_PATH = "/home/user/v6env/comfyui"
+COMFY_PATH = os.environ.get("FUNUI_COMFYUI", "comfyui")          # a ComfyUI checkout to compare with
 TOL = 1e-5
 
 try:

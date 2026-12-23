@@ -1,4 +1,4 @@
-PTD few-step support for MiniMax-H3 (modules/sampling/ptd)
+PTD few-step support for MiniMax-H3 (engine/modules/few_step/ptd)
 
 This folder is a port of existing Apache-2.0 work; the licence text is in LICENSE-Apache-2.0.txt.
 

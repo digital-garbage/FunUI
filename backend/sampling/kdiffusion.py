@@ -1018,7 +1018,7 @@ def sample_res_multistep_ancestral(model, x, sigmas, extra_args=None, callback=N
 
 
 def sample_gradient_estimation(model, x, sigmas, extra_args=None, callback=None, disable=None, ge_gamma=2.0):
-    """Gradient-estimation sampler. Paper: https://openreview.net/pdf?id=o2ND9v0CeK"""
+    """Gradient-estimation sampler. Paper: https://arxiv.org/abs/2306.04848"""
     extra_args = {} if extra_args is None else extra_args
     s_in = x.new_ones([x.shape[0]])
     old_d = None

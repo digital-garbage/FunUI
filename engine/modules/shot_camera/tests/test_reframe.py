@@ -4,7 +4,7 @@ import pytest
 
 from engine.modules.shot_camera import engine, memory, server as nodes
 
-DANCE = "She sways her hips from side to side, smiling at the room."
+DANCE = "She swings her arms from side to side, smiling at the room."
 WAVE = "She raises her hand and waves at the camera with her fingers."
 
 

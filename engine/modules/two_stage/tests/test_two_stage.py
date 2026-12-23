@@ -22,9 +22,10 @@ def test_small_grid_keeps_the_shape():
 
 
 def test_bislerp_matches_comfyui():
+    import os
     import pathlib
     import sys
-    comfy_root = pathlib.Path("/home/user/v6env/comfyui")
+    comfy_root = pathlib.Path(os.environ.get("FUNUI_COMFYUI", "comfyui"))
     if not comfy_root.exists():
         pytest.skip("no ComfyUI checkout to compare with")
     sys.path.insert(0, str(comfy_root))

@@ -103,7 +103,7 @@ export const DEMOS = {
   "slider.readout": { value: 0.65, min: 0, max: 1, step: 0.05, unit: "x", label: "Lock strength" },
   "slider.macro": {
     value: 0.4, min: 0, max: 1, step: 0.05, label: "Variability",
-    presets: [{ label: "Chill", value: 0.2 }, { label: "Spicy", value: 0.5 }, { label: "Chaos", value: 0.9 }],
+    presets: [{ label: "Chill", value: 0.2 }, { label: "Lively", value: 0.5 }, { label: "Chaos", value: 0.9 }],
   },
   "range.md": { from: 0.3, to: 0.7, min: 0, max: 1, step: 0.05, label: "Sigma window" },
 
@@ -170,7 +170,7 @@ export const DEMOS = {
   "floating.corner": (c) => ({ anchor: c.textarea.md({ label: "Global prompt", rows: 4 }), label: "💡", title: "Shortcut ideas" }),
   "viewer.cover": { label: "Close preview" },
   "stage.overlay": { label: "Overlays" },
-  "hero.default": { title: "FunUI", hint: "“Classy Chopper” · Cutting Room" },
+  "hero.default": { title: "FunUI", hint: "“Dulcet Daffodil” · Cutting Room" },
   "panel.default": (c) => ({
     title: "Scene 3",
     actions: [c.iconButton.sm({ icon: "✎", label: "Rename" }), c.iconButton.sm({ icon: "✕", label: "Remove" })],

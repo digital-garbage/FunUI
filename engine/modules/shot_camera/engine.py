@@ -48,7 +48,7 @@ _LEAD_PHRASE = (r"(?:(?:then|suddenly|next)[,\s]+)?(?:(?:the\s+)?(?:camera|shot|
                 r"\s+(?:to|into|in\s+on)\b")
 CUT = re.compile(r"\b(?:the\s+)?(?:camera|shot)\s+" + _CUT_VERB + r"\s+to\b", re.I)
 # Whether a shot ALREADY has a camera move. Words like tilt, roll, pull, push, arc, focus are
-# ordinary body movement ("tilts <Subject 1>'s head up and down", "pulls out a knife"), and
+# ordinary body movement ("tilts <Subject 1>'s head up and down", "pulls out an umbrella"), and
 # "the camera" is often only where someone is looking, so those count only when the CAMERA
 # does them, or when a sentence opens with the bare camera verb ("Pan right to reveal...").
 _CAMERA_VERBS = (r"(?:moves?|pushes|pulls|pans|tilts|zooms|tracks|follows|drifts|circles|orbits|"

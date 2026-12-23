@@ -38,7 +38,7 @@ def test_every_phrase_the_module_writes_after_a_cut_time_is_its_own_words_never_
     assert len(prints) == 1, "a re-roll of the cut wording is the same prompt"
 
 
-DANCE = "She sways her hips from side to side, smiling at the room."
+DANCE = "She swings her arms from side to side, smiling at the room."
 WAVE = "She raises her hand and waves at the camera with her fingers."
 KINDS = ("dissolve", "fades", "wipes")
 

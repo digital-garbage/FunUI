@@ -91,7 +91,6 @@ export function enhance(app, own) {
   const PROMPTS = [
     ["instructions", "Rewrite instructions", "What the model does with each prompt. The Style above decides the built-in text.", 6, () => (defaults ? (defaults.styles || {})[styleNow()] || defaults.instructions : "")],
     ["request_prompt", "Which part is the prompt", "Tells the model which part of the request is the prompt to rewrite. Sent when a dictionary, a comment, a rating or an answer stands beside the prompt.", 3],
-    ["marks_prompt", "Markup rule", "Tells the model to keep (word:1.5) and [a|b] in a rewrite. Sent when a prompt holds them.", 3],
     ["fixed_prompt", "Fixed text around it", "Tells the model what the global prefix and postfix say, so it writes for the whole prompt.", 4, null, "own"],
     ["reference_intro", "Reference intro", "Opens the lorebook and shortcut entries sent along with a prompt.", 3, () => (defaults ? defaults.reference_intro : "")],
     ["briefing_prompt", "Briefing question", "How the model decides on the one question it may ask you before a rewrite.", 4, null, "brief"],

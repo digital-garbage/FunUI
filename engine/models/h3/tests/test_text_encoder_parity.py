@@ -14,7 +14,7 @@ import sys
 import pytest
 import torch
 
-COMFY_ROOT = "/home/user/v6env/comfyui"
+COMFY_ROOT = os.environ.get("FUNUI_COMFYUI", "comfyui")          # a ComfyUI checkout to compare with
 if not os.path.isdir(os.path.join(COMFY_ROOT, "comfy")):
     pytest.skip("ComfyUI is not available", allow_module_level=True)
 

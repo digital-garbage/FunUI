@@ -70,7 +70,7 @@ def test_an_odd_grid_is_padded_and_cropped_back():
 
 def test_the_port_gives_the_same_numbers_as_comfyui_steppe():
     """Bit for bit against the original package, when a copy of it is on this machine."""
-    original = Path("/home/user/steppe_src/ComfyUI-Steppe")
+    original = Path("ComfyUI-Steppe")
     if not (original / "steppe").is_dir():
         pytest.skip("no ComfyUI-Steppe checkout to compare with")
     sys.path.insert(0, str(original))

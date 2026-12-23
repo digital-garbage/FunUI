@@ -3,7 +3,7 @@ import { composer as c } from "../composer/composer.js";
 import { lineDiff } from "./diff.js";
 
 /** The names the person knows each rule by (the Enhance tab's labels). */
-export const RULE_LABELS = { instructions: "Rewrite instructions", marks_prompt: "Markup rule", fixed_prompt: "Fixed text around it", reference_intro: "Reference intro",
+export const RULE_LABELS = { instructions: "Rewrite instructions", fixed_prompt: "Fixed text around it", reference_intro: "Reference intro",
   conversation_prompt: "Conversation, plain encoders", turns_prompt: "Conversation, Gemma 4", rating_prefix: "Rating line opening",
   chat_prompt: "Chat answers", notes_prompt: "Notes rule", compact_prompt: "Conversation notes", edit_prompt: "Editing its own rules",
   request_prompt: "Which part is the prompt", briefing_prompt: "Briefing question", edit_text_prompt: "Editing its own rules, no tool calls", helper_prompt: "Helper", helper_text_prompt: "Helper, no tool calls", helper_compact_prompt: "Helper conversation notes" };

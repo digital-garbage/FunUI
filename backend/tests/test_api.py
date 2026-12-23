@@ -185,7 +185,7 @@ def test_always_key(tmp_path):
     run(server, body)
 
 
-CKPT = Path(os.environ.get("FUNUI_SD15", "/home/user/v6env/models/sd15.safetensors"))
+CKPT = Path(os.environ.get("FUNUI_SD15", "sd15.safetensors"))
 
 
 @pytest.mark.skipif(not CKPT.exists(), reason="SD 1.5 checkpoint missing")

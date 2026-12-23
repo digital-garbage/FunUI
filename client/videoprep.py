@@ -1,7 +1,7 @@
 """Getting a picked reference video ready as the project's Video input card says: which frames, at what rate, how large.
 
-It is done here, on the computer the app runs on, and the finished clip is what goes to the backend: only the part that is used
-travels. The order is the usual one of video loaders: the rate first, then the first and last frames are dropped, then every Nth is
+It is done here, on the computer the app runs on, and the finished clip is what the run gets: the backend decodes no more than the
+part that is used. The order is the usual one of video loaders: the rate first, then the first and last frames are dropped, then every Nth is
 kept, then the cap; and for the picture the edges are cropped, then it is brought to the size. The clip keeps its length and its
 sound: where frames are left out, the ones that stay are shown longer.
 """
