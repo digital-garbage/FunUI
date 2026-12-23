@@ -142,3 +142,81 @@ def test_memory_shortage_keeps_provider_result_and_stops_retrying(monkeypatch):
     for _ in range(2):
         assert attend(v, v, v, {"block_index": 25, "layout": layout}) is v
     assert len(notes) == 1 and generation_report(notes[0])
+
+
+def streaming_hook():
+    hooks, notes, values = RunHooks(), [], {}
+    hooks.state.steps, hooks.state.step = 8, 4
+    server.sample(SimpleNamespace(hooks=hooks, note=notes.append, values=values,
+                                  model=SimpleNamespace(denoiser=SimpleNamespace(blocks=range(50)))))
+    attend = hooks.wrap("attention", lambda q, k, v, info: v)
+
+    def chunk(index, states, prefix=0, cut=False, block=25):
+        layout, v = video(states)
+        if cut:
+            v[:, :, 7:] = torch.tensor(C)
+        values["stream_chunk"] = (index, prefix, len(states) - prefix)
+        result = attend(v, v, v, {"block_index": block, "layout": layout})
+        hooks.points["step_after"][0](7, None, None)
+        values.pop("stream_chunk")
+        assert torch.equal(v[:, :, :7 + 25 * prefix], result[:, :, :7 + 25 * prefix])
+        return result[0, 0, 7 + 25 * prefix + 12, 1].item()
+
+    return chunk, values["finish_persistence"], notes
+
+
+@pytest.mark.parametrize("prefix", [0, 5])
+def test_long_stream_recall_survives_more_than_32_latents(prefix):
+    chunk, finish, notes = streaming_hook()
+    chunk(0, [A, A, B, B, B])
+    for i in range(1, 11):
+        chunk(i, [B] * (prefix + 5), prefix)
+    assert chunk(11, [B] * prefix + [A] * 5, prefix) == pytest.approx(.16)
+    assert not notes
+    finish()
+    assert len(notes) == 1 and "12 streaming chunks" in notes[0]
+    assert chunk(12, [A] * 5) == 0  # even a reused hook no longer has a donor
+
+
+def test_overlap_cannot_manufacture_three_established_frames():
+    chunk, _, _ = streaming_hook()
+    chunk(0, [A, A, A, A, B])
+    assert chunk(1, [B] * 5 + [A] * 5, prefix=5) == 0
+
+
+@pytest.mark.parametrize("break_at", ["cut", "gap", "other block", "other run"])
+def test_lost_tracks_and_unrelated_streams_do_not_inherit_appearance(break_at):
+    chunk, _, _ = streaming_hook()
+    chunk(0, [A, A, B, B, B])
+    chunk(1, [B] * 5, cut=break_at == "cut")
+    if break_at == "other run":
+        chunk, _, _ = streaming_hook()
+    assert chunk(3 if break_at == "gap" else 2, [A] * 5, block=16 if break_at == "other block" else 25) == 0
+
+
+def test_short_chunks_share_real_history_and_storage_stays_fixed():
+    history = server.History()
+    def apply(states):
+        layout, v = video(states)
+        return server.persist(v, v, layout, .16, history)[1]
+
+    def storage():
+        return sum(x.untyped_storage().nbytes() for x in (history.tail, history.anchor, history.answer))
+
+    apply([A, B])
+    apply([B, B])
+    assert apply([A, A]) == 2
+    initial = storage()
+    for _ in range(20):
+        apply([A, A])
+    assert storage() == initial and len(history.tail) == 5
+
+
+def test_late_appearance_can_establish_a_new_state_but_is_never_invented():
+    chunk, _, _ = streaming_hook()
+    for index in range(6):
+        assert chunk(index, [A] * 5) == 0
+    assert chunk(6, [B] * 5) == 1
+    for index in range(7, 17):
+        assert chunk(index, [B] * 5) == 1
+    assert chunk(17, [A] * 5) == pytest.approx(.16)

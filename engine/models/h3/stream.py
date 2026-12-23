@@ -294,6 +294,7 @@ def run(env: Env) -> dict:
                     cfg["camera"].origin = cf * i
                     cfg["camera"].chunk = lat_n
                 env.hooks.state.step, env.hooks.state.steps = 0, steps
+                env.sample_values["stream_chunk"] = (i, prefix_v, lat_n)
                 with ctx.memory.use(env.names["h3.dit"], working_bytes=S.denoise_working(shapes)):
                     v, a = env.model.denoise(
                         cond_of(i), shapes, env.seed + 7919 * i, env.sigmas, env.stepper, env.hooks.stepper(env.before, env.after), ctx.device,
@@ -304,6 +305,8 @@ def run(env: Env) -> dict:
                         **({"refs": env.refs} if refs_here else {}), **({"refs_first": env.refs_first} if env.refs_first and i == 0 else {}),
                         cancel=ctx.check_cancel, **({"layout_extra": extra} if extra else {}),
                         **({"motion": opening} if opening is not None else {}))
+                # Cache commits and clean replays are not new video.
+                env.sample_values.pop("stream_chunk", None)
                 ctx.check_cancel()                                   # a hard Stop: nothing after the steps (decode, sound, join) runs
                 phase["steps"] += time.perf_counter() - began
                 if not (torch.isfinite(v).all() and torch.isfinite(a).all()):
@@ -419,6 +422,10 @@ def run(env: Env) -> dict:
             return {"video_parts": list(sent_parts), **untouched}                  # the app joins the parts on its own computer: nothing is decoded or joined here
         return {"video": [ctx.save(video.snapshot(wav), "video/mp4")], **untouched}          # the parts are joined as they are: a streamed run never encodes the finished clip again
     finally:
+        env.sample_values.pop("stream_chunk", None)
+        finish_memory = env.sample_values.pop("finish_persistence", None)
+        if finish_memory is not None:
+            finish_memory()
         if cache is not None:
             cache.clear()
         if mix is not None:

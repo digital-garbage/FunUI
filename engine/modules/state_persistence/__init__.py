@@ -16,5 +16,5 @@ SWITCH = "enabled"
 SETTINGS = {
     "enabled": {"type": "bool", "default": False, "label": TITLE,
                 "hint": "Helps a change last, for example when a jacket suddenly reappears after coming off. "
-                        "Can resist an intentional quick reversal. Works within each chunk of at least five latent frames. Experimental."},
+                        "Can resist an intentional quick reversal. Streaming remembers changes across chunks while the same area can be tracked. Experimental."},
 }

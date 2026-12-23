@@ -588,3 +588,28 @@ def test_idea_setup_follows_actual_first_chunk(monkeypatch, start, replaced):
     monkeypatch.setattr(ctx, "join", join)
     server.run(manifest(34), ctx())
     assert seen == [replaced]
+
+
+@pytest.mark.parametrize("motion", [False, True])
+def test_stream_supplies_only_real_chunk_boundaries_and_clears_them(monkeypatch, motion):
+    ctx, _, _ = setup(monkeypatch)
+    seen, finished = [], []
+    base = Fake.denoise
+
+    def join(self, station, values=None, **kw):
+        if station == "sample":
+            self.values = values
+            values["streaming"] = {"motion_continuity": motion}
+            values["finish_persistence"] = lambda: finished.append("stream_chunk" not in values)
+
+    instance = ctx()
+
+    def denoise(self, *args, **kw):
+        seen.append(instance.values["stream_chunk"])
+        return base(self, *args, **kw)
+
+    monkeypatch.setattr(ctx, "join", join)
+    monkeypatch.setattr(Fake, "denoise", denoise)
+    server.run(manifest(51), instance)
+    assert seen == [(0, 0, 5), (1, 5 if motion else 0, 5), (2, 5 if motion else 0, 5)]
+    assert finished == [True] and "finish_persistence" not in instance.values
