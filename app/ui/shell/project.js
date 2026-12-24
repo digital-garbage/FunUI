@@ -32,7 +32,7 @@ function newId() {
 
 async function json(method, path, body, keepalive) {
   const text = body === undefined ? undefined : JSON.stringify(body);
-  const res = await fetch(path, {
+  const res = await reach(path, {
     method, keepalive: Boolean(keepalive) && bytes(text || "") < KEEPALIVE,        // browsers refuse a keep-alive request over 64 KiB: a big project is sent the normal way
     headers: body === undefined ? {} : { "Content-Type": "application/json" },
     body: text,
@@ -45,6 +45,7 @@ async function json(method, path, body, keepalive) {
   return res.status === 204 ? null : res.json();
 }
 
+import { reach } from "./api.js";
 import { dropMedia, startsWith } from "./edits.js";
 import { merge } from "./merge.js";
 import { ownerOf, UNIT_FIELDS } from "./scenes.js";
@@ -635,8 +636,15 @@ export function createProject({ onChange, onError, onOpen, onSaved, onJoined, ke
      *  next save here would put its older copy back. The steps back belong to the older copy, so they go. */
     async catchUp(id) {
       const mine = generation, idle = () => mine === generation && project && project.id === id && !dirty && !saving;
-      if (!idle()) return false;
-      const found = await read(id);
+      if (!idle() || gone === id) return false;
+      let found;
+      try { found = await read(id); } catch (err) {
+        if (err.status !== 404 || mine !== generation || !project || project.id !== id) throw err;
+        gone = id;                          // deleted there: said now, not after the next edit or a whole run
+        if (onError) onError(err, true);
+        changed();
+        return false;
+      }
       if (!idle() || found.updated_at === project.updated_at || JSON.stringify(found) === JSON.stringify(project)) return false;
       project = synced(found);
       if (!sceneAt(selected)) selected = (project.scenes || [])[0]?.id ?? null;
@@ -659,8 +667,8 @@ export function createProject({ onChange, onError, onOpen, onSaved, onJoined, ke
     },
     /** The page is going away (reload, close): write what the autosave timer has not yet, in a request that outlives the page. */
     leave() { if (dirty && project) flush(project, true); },
-    /** Whether closing the page now could lose the last edit: the project is too big for a request that outlives the page. */
-    get atRisk() { return Boolean(project) && (dirty || Boolean(saving)) && bytes(JSON.stringify(project)) >= KEEPALIVE; },
+    /** Whether closing the page now could lose the last edit: the last save did not arrive, or the project is too big for a request that outlives the page. */
+    get atRisk() { return this.unsaved && (saveFailed || bytes(JSON.stringify(project)) >= KEEPALIVE); },
     /** The open project was deleted: nothing of it is written any more. */
     dropEdits() { dirty = false; saveFailed = false; if (timer) { clearTimeout(timer); timer = null; } },
     get unsaved() { return !this.gone && (dirty || Boolean(saving)); },

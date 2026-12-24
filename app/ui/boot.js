@@ -45,7 +45,7 @@ const windows = typeof BroadcastChannel === "undefined" ? null : new BroadcastCh
 function notSaved(err, first) {
   console.warn(err);
   if (err.status === 404) c.toast.warn({ text: "This project was deleted in another window, so it is no longer saved here. Open another one, or make a new one." });
-  else if (first && err.status) c.toast.warn({ text: `The project could not be saved: ${err.message} FunUI keeps trying.` });
+  else if (first) c.toast.warn({ text: `The project could not be saved: ${err.message} ${err.away ? "Keep this page open: your edits are saved when it is back." : "FunUI keeps trying."}` });
 }
 const project = createProject({ keepConsistent: syncSeparated, onSaved: (id) => windows && windows.postMessage(id), onChange: () => say("change"), onOpen: () => say("open"), onJoined: () => link.adopt(), onError: notSaved, beforeSwitch: () => pipeline.settled() });
 const catchUp = (id) => project.catchUp(id).then((moved) => moved && link.adopt()).catch(() => {});          // its pipeline too
@@ -59,7 +59,7 @@ const pipelineHistory = createPipelineHistory({ pipeline, projectId: () => (proj
 const frame = build(document.getElementById("app"));
 const selection = createSelection({ project });
 selection.on(() => say("select"));
-const app = { editorSettings: [], timelineLanes: [], timelineView: {}, timelineSelection: { audio: null, overlay: null }, monitor: {}, mediaMenu: [], addMenu: [], mediaPeek: {}, sceneSections: [], clipTags: [], has: new Set(), actions: [], inputHooks: [], beforeRun: [], promptPrefix: [], lastRun: { typed: undefined, n: 0 }, runner: {}, project, pipeline, pipelineHistory, pipelineOwned: link.owns, pipelineWhy: link.why, generate, api, on, say, title: frame.setZoneTitle, selection, playhead: createPlayhead(), theme: window.ComposerTheme, dock: createDock(), maintenance: createMaintenance({ api, setupRunning: () => app.installs.setupRunning, flush: async () => { await project.flush(); if (project.unsaved) throw new Error("Your latest edits could not be saved, so nothing was changed. Try again in a moment."); } }), keys: createKeys(), dom: createDom(), peek: createPeek(), resetLayout: () => { frame.resetLayout(); app.dock.reset(); } };
+const app = { editorSettings: [], toWindows: (id) => windows && windows.postMessage(id), timelineLanes: [], timelineView: {}, timelineSelection: { audio: null, overlay: null }, monitor: {}, mediaMenu: [], addMenu: [], mediaPeek: {}, sceneSections: [], clipTags: [], has: new Set(), actions: [], inputHooks: [], beforeRun: [], promptPrefix: [], lastRun: { typed: undefined, n: 0 }, runner: {}, project, pipeline, pipelineHistory, pipelineOwned: link.owns, pipelineWhy: link.why, generate, api, on, say, title: frame.setZoneTitle, selection, playhead: createPlayhead(), theme: window.ComposerTheme, dock: createDock(), maintenance: createMaintenance({ api, setupRunning: () => app.installs.setupRunning, flush: async () => { await project.flush(); if (project.unsaved) throw new Error("Your latest edits could not be saved, so nothing was changed. Try again in a moment."); } }), keys: createKeys(), dom: createDom(), peek: createPeek(), resetLayout: () => { frame.resetLayout(); app.dock.reset(); } };
 // Which backend modules the server has (loaded, even if this model cannot use them). Unknown (server down) = assume all, so nothing is hidden by a failed fetch.
 app.backendHold = { text: "" };
 app.installs = { state: null, key: "", prompted: false, setupRunning: false };       // the backend's install state and whether its restart prompt was shown

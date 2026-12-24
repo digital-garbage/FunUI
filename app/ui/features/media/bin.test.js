@@ -197,3 +197,19 @@ test("a tag is taken off, and files are deleted, for all the files picked togeth
   await tick(20);
   assert.deepEqual(gone.sort(), ["m1", "m2", "m3"]);
 });
+
+test("files another window added or deleted are there when this one is looked at again", async () => {
+  let list = FILES.slice(0, 2), look = null, asked = 0;
+  const host = document.createElement("div");
+  document.body.replaceChildren(host);
+  const stop = hub.setup({ host, app: { project: { project: { scenes: [] } }, dom: { onWindow: (_t, fn) => { look = fn; return () => { look = null; }; } }, api: { media: async () => { asked += 1; return { media: structuredClone(list) }; } }, mediaPeek: {}, say() {}, on: () => () => {} } });
+  await tick();
+  look(); await tick();
+  assert.equal(asked, 2, "nothing new: one look, nothing drawn again");
+  list = [FILES[2]];
+  look(); await tick();
+  assert.match(host.textContent, /song\.wav/);
+  assert.doesNotMatch(host.textContent, /harbour/);
+  stop();
+  assert.equal(look, null);
+});

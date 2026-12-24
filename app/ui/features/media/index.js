@@ -251,7 +251,10 @@ export default {
       draw(true);
     }
     refresh();
+    // Another window, or another machine, may have added or deleted files meanwhile.
+    const back = app.dom && app.dom.onWindow && app.dom.onWindow("focus", () => api.media().then((r) => { if (JSON.stringify(r.media || []) !== JSON.stringify(items)) refresh(); }).catch(() => {}));
     // "media": another feature put something in the bin. "backend": another one, or none, is connected now: what it holds is asked again.
-    return app.on((what) => (what === "media" ? refresh() : what === "backend" ? where().then(() => draw(true)) : draw()));
+    const off = app.on((what) => (what === "media" ? refresh() : what === "backend" ? where().then(() => draw(true)) : draw()));
+    return () => { off(); if (back) back(); };
   },
 };

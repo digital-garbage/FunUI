@@ -15,6 +15,7 @@ import { snapDelta } from "../internals/snap.js";
 const NICE = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
 const MIN_TICK_PX = 64;
 const MIN_CLIP_PX = 12;
+const READABLE_PX = 36;      // narrower than this a clip shows no words or signs, only cut-off slivers of them: they go into its hint
 const TAIL_SECONDS = 2;          // room past the last clip to drop or seek into
 const MOVE_THRESHOLD_PX = 12;    // a press that travels less than this is a click, not a reorder
 
@@ -100,6 +101,7 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
     });
     cell.style.insetInlineStart = `${clip.start * px}px`;
     cell.style.width = `${Math.max(MIN_CLIP_PX, clip.dur * px)}px`;
+    if (clip.dur * px < READABLE_PX) { cell.classList.add("cx-narrow"); cell.title = clip.title || clip.body || ""; }
     cell.addEventListener("dblclick", (e) => { if (!e.target.closest("[data-action]")) onActivate?.(clip.id); });
     cell.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect && onSelect(clip.id, {}); } });
 

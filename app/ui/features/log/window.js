@@ -10,6 +10,7 @@
 // which is the single thing anybody opens a log to do.
 
 import { composer } from "../../composer/composer.js";
+import { reach } from "../../shell/api.js";
 
 const EVERY = 2000;
 
@@ -47,7 +48,7 @@ export function mount({ dom, poll = EVERY, setFooter = () => {}, close = () => {
     if (selecting()) return;         // never redraw under a drag
     const asked = `${of}${previous}`;
     try {
-      const res = await fetch(`/fun/api/log?limit=600${of === "app" ? "&of=app" : previous ? "&previous=1" : ""}`, { cache: "no-store" });
+      const res = await reach(`/fun/api/log?limit=600${of === "app" ? "&of=app" : previous ? "&previous=1" : ""}`, { cache: "no-store" });
       const payload = await res.json().catch(() => ({}));
       if (asked !== `${of}${previous}`) return;                  // another log was chosen while this one was on its way
       if (payload.no_backend && !chosen) { chosen = true; return show("app"); }

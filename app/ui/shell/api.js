@@ -2,6 +2,13 @@
 import { clientId } from "./client.js";
 
 const BASE = "/fun";
+export const AWAY = "FunUI does not answer. It may be closed or starting again.";
+
+/** fetch, with words of ours when nobody answers (the browser's own are "Failed to fetch"). `away`: it was never answered. */
+export const reach = (input, init) => fetch(input, init).catch((err) => {
+  if (["AbortError", "TimeoutError"].includes(err && err.name)) throw err;
+  throw Object.assign(new Error(AWAY), { away: true, cause: err });
+});
 const TRAIN = "/api/m/training_lora";
 
 function why(res, payload) {
@@ -13,7 +20,7 @@ function why(res, payload) {
 
 /** POST and read server-sent events ("data: {json}" blocks) as they arrive; resolves the {kind: "result"} event's result. */
 export async function streamEvents(path, body, onEvent) {
-  const res = await fetch(BASE + path, body === undefined ? { method: "GET" } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const res = await reach(BASE + path, body === undefined ? { method: "GET" } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (body === undefined && res.ok && /json/.test(res.headers.get("content-type") || "")) return null;          // nothing to follow
   if (!res.ok || !res.body) {
     const payload = await res.json().catch(() => null);
@@ -40,7 +47,7 @@ export async function streamEvents(path, body, onEvent) {
 }
 
 export async function call(method, path, body, keepalive = false) {
-  const res = await fetch(BASE + path, {
+  const res = await reach(BASE + path, {
     method, headers: body === undefined ? {} : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body), ...(keepalive ? { keepalive } : {}),          // it arrives although the page is closing
   });
@@ -59,7 +66,7 @@ function post(url, form, onFraction) {
   return (env ? env.upload(url, form, onFraction) : Promise.resolve(null)).then((done) => done || plainPost(url, form, onFraction));
 }
 function plainPost(url, form, onFraction) {
-  if (typeof XMLHttpRequest === "undefined") return fetch(url, { method: "POST", body: form });
+  if (typeof XMLHttpRequest === "undefined") return reach(url, { method: "POST", body: form });
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", url);
@@ -170,7 +177,7 @@ export const api = {
   tasteKeyUrl: (name) => `${BASE}/api/m/taste/keys/${encodeURIComponent(name)}/export`,
   /** The zip as the raw body; `exists: true` comes back (not thrown) when the name is taken and `overwrite` was not asked. */
   async importTasteKey(name, file, overwrite) {
-    const res = await fetch(`${BASE}/api/m/taste/keys/import?name=${encodeURIComponent(name)}${overwrite ? "&overwrite=1" : ""}`, { method: "POST", body: file });
+    const res = await reach(`${BASE}/api/m/taste/keys/import?name=${encodeURIComponent(name)}${overwrite ? "&overwrite=1" : ""}`, { method: "POST", body: file });
     const payload = await res.json().catch(() => null);
     if (res.status === 409) return { exists: true };
     if (!res.ok) throw new Error((payload && payload.why) || `HTTP ${res.status}`);

@@ -32,7 +32,8 @@ export default {
     const modName = (id) => { const m = app.pipeline.modulesById && app.pipeline.modulesById()[id]; return (m && m.title) || id; };          // the name the Settings page shows, not the internal id
     const tell = (text) => { if (!text) return; said = true; c.toast.warn({ text }); };       // no words, no toast: an empty one read as a message gone missing
     let failure = null;                                 // why the last run ended early: stays in the corner card until it is closed or the next run starts
-    const fail = (title, text) => { said = true; failure = c.notice.post({ id: "generation-failed", tone: "danger", title, text, onClose: () => { failure = null; } }); };
+    let failed = null;                                  // its title and words, to add what the failure cost
+    const fail = (title, text) => { said = true; failed = [title, text]; failure = c.notice.post({ id: "generation-failed", tone: "danger", title, text, onClose: () => { failure = null; } }); };
     let late = null;                                    // the last run that was reported lost: its result still goes on its clips if it comes after all
     let current = 0;                                    // the scene being queued: a refusal said meanwhile names it
     g.on("say", (t) => { const says = plainly(t); if (says && current) fail(`Scene ${current} was not started`, says); else tell(says); });          // a refusal stays until it is read
@@ -90,6 +91,7 @@ export default {
           }
         } catch { /* the normal queue error explains a connection that cannot be checked */ }
       }
+      if (p.gone) { tell("This project was deleted in another window, so a result would have no place to go. Open another one, or make a new one."); return false; }
       if (busy) { tell("A run is already going: wait for it, or Stop it."); return false; }
       if (await upscaling()) { tell("An upscale model is running. It shares the backend's model memory, so Generate when it has finished."); return false; }
       if (busy) { tell("A run is already going: wait for it, or Stop it."); return false; }       // one that was started while the server was asked
@@ -119,6 +121,7 @@ export default {
       let made = 0;
       said = false; warned.clear();
       if (failure) failure.remove();
+      failed = null;
       try {
         app.dom.blur();           // a field still being typed in commits first, however Generate was started
         await Promise.all((app.beforeRun || []).map((f) => f().catch(() => {})));      // an edit still on its way (the Story box) lands first
@@ -140,6 +143,7 @@ export default {
         const fixedSeed = times === 1 && p.pref("random_seed", true) === false;        // takes are compared across seeds: always fresh ones
         const drawn = new Map();
         const same = times > 1 ? (body) => { const key = JSON.stringify(body); if (!drawn.has(key)) drawn.set(key, expand(body)); return drawn.get(key); } : expand;
+        let ended = false;                                  // by Stop, here or in another window
         let told = false;                                   // the wait is said once per Generate
         const waitForUpscale = async () => {       // an Always upscale of the shot before may be running: the next shot waits for it
           while (!stopped && await upscaling()) {
@@ -191,7 +195,7 @@ export default {
           if (!made && (!app.hasModule || app.hasModule("taste") || app.hasModule("attention_steering"))) app.api.newTasteGeneration(g.run.state.promptId).catch(() => {});        // a run really started: the last run's unrated clips can no longer be paired with what it learned
           made += 1;
           const end = await done;
-          if (end === g.CANCELLED) break;
+          if (end === g.CANCELLED) { ended = true; break; }
           const images = g.run.state.images;
           if (end !== g.DONE) {                         // the backend's own words: which module, and why
             const e = g.run.state.error;
@@ -205,6 +209,10 @@ export default {
           const kept = await record(pid, unit, images[images.length - 1], frames, g.run.state.promptId, root.text || "", expandedText, modelRate(frozen), seed);       // the next shot may continue from this one: it must be on the clip first
           if (kept === false) tell(`Scene ${snap.scenes.findIndex((s) => s.id === root.id) + 1} was removed while it was being made, so its result is not on the timeline. Undo brings the scene back with it. Its file is under Generated in Settings ▸ Generated & Output Files until FunUI starts again.`);
           snap.scene_renders = structuredClone(p.project.scene_renders || {});                       // ...and in what the next shot reads
+        }
+        if (waiting && !stopped && !ended) {                // the loop was left early: the scenes after it are not made, and that is said
+          const rest = waiting === 1 ? "The 1 scene after it was not started." : `The ${waiting} scenes after it were not started.`;
+          if (failed) fail(failed[0], `${failed[1]} ${rest}`); else tell(rest);
         }
         if (!made && !stopped && !said) tell(p.project && p.project.scenes.length ? "Nothing to generate: every scene is left out or a video clip." : "Nothing to generate yet: add a scene with “＋ Add” above the timeline and write its prompt.");
       } finally { waits(pid, 0); busy = false; draw(); }

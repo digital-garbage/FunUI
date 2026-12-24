@@ -1,6 +1,7 @@
 // Refinement & Taste: the refinement keys FunUI has learned from your ratings. Keys are files: carry one to another machine
 // as a zip, or delete one to start that taste over.
 import { composer as c } from "../../composer/composer.js";
+import { reach } from "../../shell/api.js";
 import { loadState } from "../../shell/load_state.js";
 import { modelRecords } from "../../shell/rating_keys.js";
 
@@ -37,7 +38,7 @@ export const taste = (app) => function mount() {
   };
   const exportKey = async (name) => {         // fetched first, so a refusal is said instead of navigating the page to its JSON
     try {
-      const r = await fetch(app.api.tasteKeyUrl(name));
+      const r = await reach(app.api.tasteKeyUrl(name));
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).why || `The server refused (${r.status}).`);
       app.dom.saveBlob(await r.blob(), `${name}.zip`);
     } catch (err) { tell(err.message); }
@@ -89,7 +90,7 @@ export const taste = (app) => function mount() {
   }
   const exportInfluence = async (key) => {
     try {
-      const r = await fetch(app.api.blockInfluenceExportUrl(key));
+      const r = await reach(app.api.blockInfluenceExportUrl(key));
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).why || `The server refused (${r.status}).`);
       app.dom.saveBlob(await r.blob(), `${key}.block_influence.npz`);
     } catch (err) { tell(err.message); }

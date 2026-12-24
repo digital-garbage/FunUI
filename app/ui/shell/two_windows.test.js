@@ -138,3 +138,36 @@ test("a typed comma splits thousands only where the slider goes that high", () =
   assert.equal(plainNumber("0,500", true), "0.500");
   assert.equal(plainNumber("1,250", false), "1.250");
 });
+
+test("a project deleted in the other window is known at the next look, not after the next edit", async () => {
+  const real = globalThis.fetch;
+  const server = strict({ id: "a", name: "A", scenes: [{ id: "s1", text: "" }], editor_settings: {}, updated_at: 1 });
+  try {
+    const said = [], p = createProject({ onError: (err) => said.push(err.status) });
+    await p.start();
+    server.stored = null;
+    assert.equal(await p.catchUp("a"), false);
+    assert.equal(p.gone, true);
+    await p.catchUp("a");
+    assert.deepEqual(said, [404], "said once");
+  } finally { globalThis.fetch = real; }
+});
+
+test("closing the page asks when the last save did not arrive, and an unanswered save says so in words", async () => {
+  const real = globalThis.fetch;
+  strict({ id: "a", name: "A", scenes: [{ id: "s1", text: "" }], editor_settings: {}, updated_at: 1 });
+  try {
+    const said = [], p = createProject({ onError: (err, first) => said.push([err.message, err.away, first]) });
+    await p.start();
+    p.setScene("s1", "text", "typed");
+    assert.equal(p.atRisk, false, "a small project is written while the page closes");
+    const server = globalThis.fetch;
+    globalThis.fetch = async () => { throw new TypeError("Failed to fetch"); };
+    await p.flush();
+    assert.equal(p.atRisk, true);
+    assert.deepEqual(said, [["FunUI does not answer. It may be closed or starting again.", true, true]]);
+    globalThis.fetch = server;
+    await p.flush();
+    assert.deepEqual([p.atRisk, p.unsaved], [false, false]);
+  } finally { globalThis.fetch = real; }
+});

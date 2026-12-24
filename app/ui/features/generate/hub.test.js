@@ -618,3 +618,28 @@ test("the page counts the scenes that still wait, and says so when it was loaded
     assert.equal(kept.size, 0, "said once");
   } finally { Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: was }); }
 });
+
+test("a scene that fails says how many after it were not started; a stopped run says nothing of the kind", async () => {
+  const three = (end) => {
+    const r = rig("idle", { generate: async () => true, waitForTerminal: () => Object.assign(Promise.resolve(end), { cancel() {} }) });
+    r.doc.scenes = [{ id: "a", text: "x" }, { id: "b", text: "y" }, { id: "c", text: "z" }];
+    return r.app;
+  };
+  const app = three("failed");
+  app.generate.run.state.images = [];
+  app.generate.run.state.error = { message: "Out of memory." };
+  await app.runner.units(["a", "b", "c"]);
+  assert.match(document.querySelector(".cx-notice-danger").textContent, /The 2 scenes after it were not started\./);
+  document.querySelectorAll(".cx-toast").forEach((n) => n.remove());
+  await three("cancelled").runner.units(["a", "b", "c"]);
+  assert.doesNotMatch(document.body.textContent, /not started/);
+});
+
+test("nothing is made for a project that was deleted in another window", async () => {
+  let runs = 0;
+  const { app } = rig("idle", { generate: async () => { runs += 1; return true; } });
+  app.project.gone = true;
+  await app.runner.units(["a"]);
+  assert.equal(runs, 0);
+  assert.match(document.body.textContent, /deleted in another window/);
+});

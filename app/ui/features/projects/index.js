@@ -34,6 +34,9 @@ export default {
     };
     const refresh = () => list().then((all) => { known = all; draw(); }).catch(() => draw());
     refresh();
-    return app.on((what) => { if (what === "open") refresh(); else draw(); });
+    // Another window may have made, renamed or deleted a project meanwhile.
+    const back = app.dom && app.dom.onWindow && app.dom.onWindow("focus", () => list().then((all) => { if (JSON.stringify(all) !== JSON.stringify(known)) { known = all; draw(); } }).catch(() => {}));
+    const off = app.on((what) => { if (what === "open") refresh(); else draw(); });
+    return () => { off(); if (back) back(); };
   },
 };

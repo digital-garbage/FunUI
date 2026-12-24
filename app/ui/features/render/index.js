@@ -7,6 +7,9 @@ import { clipSpecs } from "./clips.js";
 import { sizeOf } from "../../shell/frame_grid.js";
 import { RENDER, followJob, runJob } from "./job.js";
 
+const MINE = "funui.render";           // {project, job}: the render this page waits for
+const LOST = "The render was cut off, because FunUI was closed or started again meanwhile. Render again when it is not under Exports in the media bin.";
+
 export default {
   id: "render",
   mount: "timeline.actions",
@@ -27,9 +30,10 @@ export default {
       } else if (missing) tell(`${missing} scene(s) have no render yet and are left out.`);
       await toTheEnd(async (onStatus) => {
         await p.stored();
-        return runJob(`${RENDER}/projects/${open.id}/render`, { clips, size: sizeOf(open, app.pipeline && app.pipeline.slots && app.pipeline.slots()), real_fps: p.pref("renderRealFps", false) === true, sound_only: sound }, onStatus);
+        return runJob(`${RENDER}/projects/${open.id}/render`, { clips, size: sizeOf(open, app.pipeline && app.pipeline.slots && app.pipeline.slots()), real_fps: p.pref("renderRealFps", false) === true, sound_only: sound }, onStatus, (job) => kept({ project: open.id, job }));
       });
     }
+    const kept = (value) => { try { if (value === undefined) return JSON.parse(sessionStorage.getItem(MINE) || "null"); if (value) sessionStorage.setItem(MINE, JSON.stringify(value)); else sessionStorage.removeItem(MINE); } catch { /* private mode */ } return null; };
     async function toTheEnd(work) {
       busy = true; status = "Rendering…"; draw();
       try {
@@ -38,7 +42,7 @@ export default {
         if (app.say) app.say("media");                   // the bin shows it now
         (state.warnings || []).forEach(tell);
         c.toast.good({ text: `Rendered: kept in the media bin under Exports as ${state.kept.name}. To save it to your computer, right-click it there.` });
-      } catch (err) { tell(err.message); } finally { busy = false; draw(); }
+      } catch (err) { tell(err.status === 404 ? LOST : err.message); } finally { kept(null); busy = false; draw(); }
     }
     /** A render that was running when the page was loaded again goes on in the app: show it and tell when it is done. */
     let asked = null;
@@ -47,7 +51,8 @@ export default {
       if (!id || id === asked) return;
       asked = id;
       const path = `${RENDER}/projects/${id}/render`;
-      const { job_id: job } = await call("GET", path).catch(() => ({}));
+      const { job_id: running } = await call("GET", path).catch(() => ({}));
+      const mine = kept(), job = running || (mine && mine.project === id && mine.job);          // one that ended while this page was away is told too
       if (job && !busy) toTheEnd((onStatus) => followJob(path, job, onStatus));
     }
     function draw() {

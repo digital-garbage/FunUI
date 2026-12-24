@@ -102,10 +102,11 @@ export default {
       if (!text || !text.trim()) return;
       const runs = await Promise.resolve().then(() => app.api.enhancerRuns()).then((r) => { learnClock(r); return r.runs || []; }, () => []);
       const last = runs[runs.length - 1] || null;
-      if (promptId === undefined) return addComment(app, text, last);
+      const sent = () => c.toast.good({ text: "Comment sent: the next Generate rewrites with it. It stands in the Chat tab of Composer, where you can remove it." });
+      if (promptId === undefined) { if (addComment(app, text, last)) sent(); return; }
       // A reason for a dislike belongs to the clip that was rated, which need not be the last one made.
       const own = runs.filter((r) => r.prompt_id === promptId).pop() || null;
-      addComment(app, text, own === last ? last : null, own);
+      if (addComment(app, text, own === last ? last : null, own)) sent();
     };
     /** Right after a dislike, when the person switched it on: ask what was wrong, and the answer is feedback for the next rewrite. */
     const askWhy = (value, promptId) => {

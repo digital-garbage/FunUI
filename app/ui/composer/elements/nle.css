@@ -30,6 +30,7 @@
   background: linear-gradient(var(--elev-3), var(--elev-2)); color: var(--text);
   touch-action: none; user-select: none;
 }
+.cx-nle-clip.cx-narrow > :not(.cx-nle-trim) { display: none; }
 .cx-nle-clip:hover { border-color: var(--muted); }
 .cx-nle-clip.cx-on { border-color: var(--accent); background: linear-gradient(var(--accent-soft), var(--elev-2)); }
 .cx-nle-clip.cx-focus { box-shadow: inset 0 0 0 1px var(--accent); }

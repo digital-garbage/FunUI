@@ -6,8 +6,9 @@ export const RENDER = "/api/m/render";
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function runJob(path, body, onStatus = () => {}) {
+export async function runJob(path, body, onStatus = () => {}, onStart = () => {}) {
   const { job_id: job } = await call("POST", path, body);
+  onStart(job);
   return followJob(path, job, onStatus);
 }
 

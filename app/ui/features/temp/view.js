@@ -1,6 +1,7 @@
 // Two places a file can be found: the temp folder (everything generated; FunUI empties it when it starts) and the results folder (what was kept).
 // Clicking a file looks at it here; it can be opened in its own tab, or deleted after a question.
 import { composer } from "../../composer/composer.js";
+import { reach } from "../../shell/api.js";
 
 const ICON = { image: "image", video: "film", audio: "audio" };
 const PLACES = [{ value: "temp", label: "Generated" }, { value: "output", label: "Results folder" }];
@@ -42,7 +43,7 @@ export function mount({ dom, setFooter, close, onDeleted = () => {} }) {
   }
 
   async function erase(f) {
-    const res = await fetch("/fun/api/temp/delete", { method: "POST", headers: { "Content-Type": "application/json" },
+    const res = await reach("/fun/api/temp/delete", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ where, filename: f.filename, subfolder: f.subfolder || "" }) });
     const out = await res.json().catch(() => ({}));
     if (!res.ok || !out.deleted) throw new Error(out.detail || `HTTP ${res.status}`);
@@ -96,7 +97,7 @@ export function mount({ dom, setFooter, close, onDeleted = () => {} }) {
     looking = null; selecting = false; picked.clear();
     content.set([composer.hint.busy({ text: "Looking…" })]);
     try {
-      payload = await (await fetch(`/fun/api/temp?where=${where}`, { cache: "no-store" })).json();
+      payload = await (await reach(`/fun/api/temp?where=${where}`, { cache: "no-store" })).json();
     } catch (err) {
       payload = {};
       content.set([composer.banner.danger({ text: `Could not read the folder: ${err.message}` })]);

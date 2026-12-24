@@ -1,5 +1,6 @@
 // Step 4, Results: the runs that finished, with their loss graphs.
 import { composer as c } from "../../composer/composer.js";
+import { reach } from "../../shell/api.js";
 import { clock, fmt, monitor, seconds, stepTimes } from "./train.js";
 
 const STATES = { done: "Finished", error: "Failed", stopped: "Stopped", training: "Running" };
@@ -49,7 +50,7 @@ function downloads(app, ui, rec) {
   return [...pick, c.button.sm({ label: "Download LoRA", tone: "primary", title: `Save ${file} to this computer`, onClick: async () => {
     const file = chosen();
     try {
-      const res = await fetch(app.api.trainLoraUrl(rec.run, file === rec.lora ? "" : file));
+      const res = await reach(app.api.trainLoraUrl(rec.run, file === rec.lora ? "" : file));
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).why || `The server refused (${res.status}).`);
       app.dom.saveBlob(await res.blob(), file);
     } catch (err) { c.toast.warn({ text: err.message }); }

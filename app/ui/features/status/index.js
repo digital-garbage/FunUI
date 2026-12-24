@@ -5,6 +5,7 @@ import { composer as c } from "../../composer/composer.js";
 import { createReconnect } from "./reconnect.js";
 
 const LABEL = { running: "Here on this computer", started: "Here on this computer", remote: "Remote backend" };
+const AWAY_HELP = "The app itself is closed or starting again. Keep this page open: edits you make are saved when it is back. If it does not come back, start it again with funui.";
 const gb = (n) => (n >= 100 ? Math.round(n) : Math.round(n * 10) / 10);
 
 /** The live load as rows: [label, text]. Nothing when the backend gave no reading. */
@@ -25,7 +26,7 @@ export default {
   setup({ host, app }) {
     let state = { phase: "searching" }, was = null, load = null, pop = null, reading = false, due = false;
     const body = c.region.stack({ gap: "sm" });
-    const tone = () => state.phase === "none" ? "danger" : state.phase !== "connected" || app.project.unsaved ? "warn" : "good";
+    const tone = () => ["none", "away"].includes(state.phase) ? "danger" : state.phase !== "connected" || app.project.unsaved ? "warn" : "good";
     let mark = null, shown = "";
     const button = c.button.sm({ label: "Status", tone: "neutral", title: "Project saving, backend connection and live load", onClick: () => {
       if (pop) return pop.close();
@@ -34,21 +35,22 @@ export default {
     } });
     const row = (label, text, hint) => c.settingsRow.default({ label, hint, control: c.text.sm({ text }) });
     const draw = () => {
-      if (shown !== tone()) { shown = tone(); if (mark) mark.destroy(); mark = c.dot.default({ tone: shown, label: { danger: "No backend", warn: "Needs attention", good: "All good" }[shown] }); button.node.prepend(mark.node); }
+      if (shown !== tone()) { shown = tone(); if (mark) mark.destroy(); mark = c.dot.default({ tone: shown, label: { danger: state.phase === "away" ? "FunUI does not answer" : "No backend", warn: "Needs attention", good: "All good" }[shown] }); button.node.prepend(mark.node); }
       if (!pop) return;
       const connected = state.phase === "connected";
       const backend = connected ? row("Backend", LABEL[state.how] || "Connected")
         : state.phase === "searching" ? row("Backend", "Finding…")
         : state.phase === "reconnecting" ? row("Backend", "Reconnecting…")
+        : state.phase === "away" ? row("FunUI", "Does not answer")
         : row("Backend", "None connected");
       body.set([c.inset.group({ label: "Status", rows: [row("Project", app.project.gone ? "Deleted in another window" : app.project.unsaved ? "Not saved yet" : "Saved"), backend],
-        footnote: connected || state.phase !== "none" ? undefined : "Projects and media still work; generating waits for a backend (Settings ▸ Backend)." }),
+        footnote: state.phase === "away" ? AWAY_HELP : connected || state.phase !== "none" ? undefined : "Projects and media still work; generating waits for a backend (Settings ▸ Backend)." }),
         ...(connected && loadRows(load).length ? [c.inset.group({ label: "Backend load", rows: loadRows(load).map(([k, v]) => row(k, v)) })] : [])]);
     };
     const reconnect = createReconnect({ api: app.api, dom: app.dom, onAnswer: (answer) => take(answer) });
-    let soon = null, gone = false, left = 0;          // `left`: when Disconnect was pressed, for that is no news
+    let soon = null, gone = false, left = 0, silent = 0;          // `left`: when Disconnect was pressed, for that is no news
     const ping = async () => {
-      let read; try { read = await app.api.backend(); } catch { read = { phase: "none", lost: state.lost }; }
+      let read; try { read = await app.api.backend(); silent = 0; } catch { silent += 1; read = silent < 2 ? state : { phase: "away", lost: state.lost }; }       // one unanswered look may be a hiccup
       if (!gone) take(read);
     };
     const take = (read) => {
@@ -57,7 +59,7 @@ export default {
       clearTimeout(soon);
       if (state.lost && !state.lost.gave_up) soon = setTimeout(ping, 1000);          // the window counts the tries
       const now = state.phase === "connected" ? state.where : null;
-      if (was && !now && !state.lost && Date.now() - left > 15000) c.toast.warn({ text: "The backend is gone. Projects and media still work; generating waits for a backend (Settings ▸ Backend)." });
+      if (was && !now && !state.lost && Date.now() - left > 15000) c.toast.warn({ text: state.phase === "away" ? `FunUI does not answer. ${AWAY_HELP}` : "The backend is gone. Projects and media still work; generating waits for a backend (Settings ▸ Backend)." });
       const moved = now !== was;
       was = now;
       if (moved && app.api.forgetKept) app.api.forgetKept();
