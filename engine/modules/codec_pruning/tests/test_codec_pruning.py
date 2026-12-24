@@ -144,3 +144,15 @@ def test_both_spellings_of_the_vector_flag_are_understood_and_a_library_without_
     for names, there in ((("export_mvs",), True), (("EXPORT_MVS",), True), ((), False)):
         monkeypatch.setattr(context, "Flags2", SimpleNamespace(**{n: 1 for n in names}))
         assert prune.available() is there and (server.unavailable() is None) is there
+
+
+def test_a_run_without_anything_to_prune_says_so_once():
+    from backend.hooks import RunHooks
+    from backend.modules import ModuleRun
+    from engine.modules.codec_pruning import server
+    for blocks, pictures, said in (([], True, "no reference picture or clip"), ([{"kind": "image", "frames": None}], False, "Prune pictures too is off")):
+        run = ModuleRun("codec_pruning", {"enabled": True, "pictures": pictures}, RunHooks(), None)
+        server.prepare(run)
+        for _ in range(2):
+            run.values["ref_prune"]["start"](blocks)
+        assert len(run.notes) == 1 and said in run.notes[0]

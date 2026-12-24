@@ -112,6 +112,22 @@ def test_sd15_diffusers_names_reach_ldm_layers():
     assert m["mid_block.resnets.1.time_emb_proj"] == "middle_block.2.emb_layers.1"
 
 
+@pytest.mark.parametrize("spelling", ["unet.{}.lora_A.weight", "unet.{}.lora.down.weight", "base_model.model.{}.lora_A.weight", "{}.lora_A.weight", "lora_unet_{_}.lora_down.weight"])
+def test_every_sd15_layer_is_found_in_every_spelling_a_trainer_writes(spelling):
+    names = keys.sd_unet_diffusers()
+
+    class Net(nn.Module):
+        def named_modules(self, *a, **k):
+            return iter([(ldm, nn.Linear(4, 4, bias=False)) for ldm in names.values()])
+    lora = {}
+    for diff in names:
+        down = spelling.format(diff, _=diff.replace(".", "_"))
+        lora[down] = torch.zeros(2, 4)
+        lora[down.replace("lora_A", "lora_B").replace("down.weight", "up.weight").replace("lora_down", "lora_up")] = torch.zeros(4, 2)
+    got = keys.match(lora, {"denoiser": Net()}, "sd15")
+    assert (len(got.found), got.unplaced) == (len(names), 0)
+
+
 @pytest.mark.parametrize("conv", [False, True])
 def test_an_addition_equals_a_merged_weight_and_leaves_no_trace(conv):
     torch.manual_seed(0)

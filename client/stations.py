@@ -98,8 +98,8 @@ def ui_manifest(caps: dict, local=()) -> dict:
     out, control = [], {}
     from core import control as quarantine
     failed = quarantine.held()
-    # Apply the H3 compiler gate in the editor too, including when editing offline.
-    h3 = families(caps).get("h3") or families({"families": catalog.family_decls()}).get("h3")
+    # What the compiler would leave out for a model is not offered for it in the editor either, also when editing offline.
+    known = {**families({"families": catalog.family_decls()}), **families(caps)}
     for module_id, public in sorted(catalog.module_decls().items()):
         if module_id in HIDDEN_MODIFIERS:
             continue
@@ -122,8 +122,9 @@ def ui_manifest(caps: dict, local=()) -> dict:
                                      if f.get("name") and f.get("sha256")}
         if caps.get("no_card") and module_id in NEEDS_CARD:
             out[-1]["blocked"] = "Needs an NVIDIA card, and this backend has none."
-        if h3 and decl and decl.joins_jobs and not _usable(decl, h3):
-            out[-1]["unavailable_for"] = ["h3"]
+        unfit = [family for family, model in known.items() if decl and decl.joins_jobs and not _usable(decl, model)]
+        if unfit:
+            out[-1]["unavailable_for"] = unfit
         if decl is not None and decl.joins_jobs and decl.settings:          # a station module (SLA, Compile) is switched and found like any other: its settings live on its station
             control[ui_id] = {"controllable": True, **({"quarantine": failed[module_id]} if module_id in failed else {})}
     out += [{"id": m, "title": LOCAL_TITLES.get(m, m.capitalize()), "mount": "", "settings": dict(LOCAL_SETTINGS.get(m, {})), "requires": [], "uses": [], "uses_when": {}, "roles": [],

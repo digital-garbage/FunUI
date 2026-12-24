@@ -118,20 +118,27 @@ def sample(run) -> None:
     else:
         want = int(s.get("steps", 0) or 0)
         if want > 0:
+            said = set()
+            def once(text):                                          # every chunk asks again
+                if text not in said:
+                    said.add(text)
+                    run.note(text)
             def fewer(sigmas, want=want):
+                if len(sigmas) - 1 < want and not run.values.get("few_step"):
+                    once(f"the run has {len(sigmas) - 1} steps, so every chunk runs those and not {want}. Raise Steps for more")
                 if len(sigmas) - 1 <= want:
                     return None
                 if run.values.get("few_step"):                       # the adapter was trained for exactly its own noise levels
-                    run.note(f"Few-step brings its own {len(sigmas) - 1} steps, so Steps per chunk ({want}) is not used")
+                    once(f"Few-step brings its own {len(sigmas) - 1} steps, so Steps per chunk ({want}) is not used")
                     return None
                 stages = run.values.get("stages")
                 def thin(sigmas):
                     if len(sigmas) - 1 <= want:
                         return sigmas
-                    run.note(f"at most {want} steps per chunk")
+                    once(f"at most {want} steps per chunk")
                     return sigmas[torch.linspace(0, len(sigmas) - 1, want + 1).round().long()]
                 if stages is not None and not stages.c2s and stages.steppe is None and stages.refine:
-                    run.note(f"Two stages brings its own {stages.steps} and {stages.refine} steps, so Steps per chunk ({want}) is not used")
+                    once(f"Two stages brings its own {stages.steps} and {stages.refine} steps. Steps per chunk ({want}) only counts for a chunk too small to be split")
                     stages.unsplit = thin                                # ...unless the clip turns out too small to be split
                     return None
                 return thin(sigmas)

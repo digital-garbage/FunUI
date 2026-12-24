@@ -1383,6 +1383,21 @@ def test_a_part_the_model_cannot_run_is_marked_for_h3(monkeypatch):
     assert [i for i, m in cards.items() if m.get("unavailable_for")] == ["block_repeat"]
 
 
+def test_every_part_the_plan_would_leave_out_for_a_model_is_not_offered_for_it():
+    offered = {m["id"]: m for m in stations.ui_manifest({})["modules"]}
+    decls = catalog.module_decls()
+    seen = 0
+    for family, model in catalog.family_decls().items():
+        for module_id, decl in decls.items():
+            card = offered.get(stations.UI_IDS.get(module_id, module_id))
+            if card is None or decl["side"] not in ("server", "both"):
+                continue
+            fits = set(decl.get("requires") or ()) <= set(model["traits"])
+            assert (family in card.get("unavailable_for", [])) is not fits, (family, module_id)
+            seen += not fits
+    assert seen > 10
+
+
 def test_block_repeat_reaches_the_plan_on_h3():
     caps = dict(CAPS, families=catalog.family_decls(), models=[
         {"name": n, "kind": k, "sha256": c * 64} for n, k, c in

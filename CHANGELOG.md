@@ -30,6 +30,9 @@ What is new in each version, in plain words. Newest first.
 - Update, switch and roll back also work when FunUI was started with an option the other version does not have: it starts without it.
 - Training takes webm and mkv clips, and 24-bit and 8-bit sound, as they are.
 - Undo never takes a finished video off the timeline: it only takes back your own edits. A scene you removed while it was being made comes back with its video. Undo and Redo leave the playhead and the playing preview where they are, also in a project whose generated files are gone.
+- Settings lists only the modules the picked model can use: with Stable Diffusion 1.5 or H3-Image the ones for video are not there, and their settings wait for the next video model.
+- LoRAs for Stable Diffusion 1.5 that were saved with Diffusers names work in full.
+- The Log says when Steps per chunk is higher than the steps of the run, and when Codec pruning finds no reference to work on.
 - A Generate or Upscale that waits for a training or another run says so beside the button.
 - Chat keeps its message box and buttons in place while the conversation scrolls above them.
 - Stop in LoRA training asks first, because a stopped training cannot be carried on. A training set takes a rated clip and its upscaled copy only once.

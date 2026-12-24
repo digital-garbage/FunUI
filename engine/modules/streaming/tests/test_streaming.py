@@ -686,7 +686,7 @@ def test_with_two_stages_the_log_says_that_steps_per_chunk_is_not_used():
     from backend.hooks import RunHooks
     from backend.modules import ModuleRun
     from engine.modules.streaming import server as streaming
-    for stages, said in ((None, "at most 2 steps per chunk"), (types.SimpleNamespace(c2s=False, steppe=None, steps=2, refine=3), "Steps per chunk (2) is not used"),
+    for stages, said in ((None, "at most 2 steps per chunk"), (types.SimpleNamespace(c2s=False, steppe=None, steps=2, refine=3), "Steps per chunk (2) only counts for a chunk too small"),
                          (types.SimpleNamespace(c2s=True, steppe=None), "at most 2 steps per chunk")):
         hooks = RunHooks()
         run = ModuleRun("streaming", {"enabled": True, "steps": 2}, hooks, None)
@@ -798,6 +798,21 @@ def test_steps_per_chunk_waits_for_a_clip_that_two_stages_does_not_split():
     assert hooks.schedule(levels) is levels, "the levels Two stages cuts are the ones it was set for"
     assert not any("at most" in n for n in run.notes)
     assert len(stages.unsplit(levels)) == 3 and any("at most 2 steps per chunk" in n for n in run.notes)
+    before = list(run.notes)
+    hooks.schedule(levels), stages.unsplit(levels)
+    assert run.notes == before, "the next chunk says nothing twice"
+
+
+def test_more_steps_per_chunk_than_the_run_has_are_named():
+    from backend.hooks import RunHooks
+    from backend.modules import ModuleRun
+    from engine.modules.streaming import server as streaming
+    for steps, levels, said in ((60, 6, True), (5, 6, False), (3, 6, False)):
+        hooks = RunHooks()
+        run = ModuleRun("streaming", {"enabled": True, "steps": steps}, hooks, None)
+        streaming.sample(run)
+        hooks.schedule(torch.linspace(1, 0, levels))
+        assert any("the run has 5 steps" in n for n in run.notes) is said
 
 
 def test_the_log_names_what_a_chunk_really_reads():

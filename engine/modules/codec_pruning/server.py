@@ -11,7 +11,13 @@ def unavailable():
 
 def prepare(run) -> None:
     drop, pictures = float(run.settings.get("clip_drop", 0.7)), bool(run.settings.get("pictures", True))
-    run.values["ref_prune"] = {"start": lambda blocks: start(blocks, drop, pictures, run.note)}
+    said = set()
+
+    def note(text):                                      # a run may hand over its references twice, the second time smaller
+        if text not in said:
+            said.add(text)
+            run.note(text)
+    run.values["ref_prune"] = {"start": lambda blocks: start(blocks, drop, pictures, note)}
 
 
 def _mask(frames, clip: bool, drop: float, note):
@@ -29,6 +35,8 @@ def start(blocks, drop: float, pictures: bool, note=lambda text: None) -> None:
     from concurrent.futures import ThreadPoolExecutor
     work = [b for b in blocks if b["kind"] == "video" or b["kind"] == "image" and pictures]
     if not work:
+        note("nothing to leave out: " + ("the references are pictures, and Prune pictures too is off" if any(b["kind"] == "image" for b in blocks)
+                                         else "this scene has no reference picture or clip"))
         return
     pool = ThreadPoolExecutor(len(work), thread_name_prefix="funui-codec")
     for b in work:

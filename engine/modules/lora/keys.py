@@ -191,6 +191,7 @@ def key_map(components: Dict[str, torch.nn.Module], family: str) -> Dict[str, Tu
                         proc = proc[:-2]
                     for p in ("", "unet."):
                         out.setdefault(p + proc, target)
+                        out.setdefault(p + diff, target)             # PEFT and Kohya's Diffusers saving write the attention without ".processor"
     te = components.get("text_encoder")
     if te is not None:
         for name in layers(te):

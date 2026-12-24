@@ -1055,13 +1055,13 @@ def _run(manifest, ctx) -> dict:
 
     refs = []
     ref_began = time.perf_counter()
+    pruning = prepared.get("ref_prune")
+    if pruning:
+        pruning["start"](ref_plan["blocks"])                       # Codec pruning: the masks are made on the CPU while the card encodes the same references
     if ref_plan["blocks"]:
         from . import references
         has_video = any(b["kind"] in ("image", "video") for b in ref_plan["blocks"])
         has_sound = any(b.get("sound") is not None for b in ref_plan["blocks"])
-        pruning = prepared.get("ref_prune")
-        if pruning:
-            pruning["start"](ref_plan["blocks"])                   # Codec pruning: the masks are made on the CPU while the card encodes the same references
         with contextlib.ExitStack() as held_vaes:
             if has_video:
                 held_vaes.enter_context(ctx.memory.use(names["h3.vae"]))
