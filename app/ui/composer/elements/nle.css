@@ -48,7 +48,9 @@
 .cx-nle-clip-tag { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .cx-nle-clip-actions { margin-inline-start: auto; display: flex; gap: var(--sp-1); }
 .cx-nle-clip-action { border: 0; background: transparent; color: var(--faint); font-size: var(--fs-7); cursor: pointer; padding: 0 var(--sp-1); border-radius: var(--r-2); }
-.cx-nle-clip-action:hover { color: var(--text); background: var(--hover); }
+
+.cx-nle-clip-action:disabled { opacity: var(--disabled-opacity); cursor: default; }
+.cx-nle-clip-action:not(:disabled):hover { color: var(--text); background: var(--hover); }
 .cx-nle-clip-title { font-size: var(--fs-6); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cx-nle-clip-body { font-size: var(--fs-6); color: var(--faint); font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cx-nle-strip { display: flex; flex: 1 1 auto; min-block-size: 0; overflow: hidden; }

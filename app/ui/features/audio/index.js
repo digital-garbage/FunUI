@@ -1,6 +1,7 @@
 // Separate audio / Remove audio: pull the picked clip's own sound onto a lane of its own, or give it back.
 import { composer as c } from "../../composer/composer.js";
 import { inPlace } from "../../shell/place.js";
+import { shownClip } from "../../shell/selection.js";
 import { detachLegacyAudio, hasEmbeddedAudio, prepareAudio, removeTrack, separate } from "../../shell/audio.js";
 
 export default {
@@ -25,7 +26,7 @@ export default {
       } finally { separating = false; draw(); }
     }
     const draw = () => {
-      const open = p.project, sc = open && !app.timelineSelection.overlay && !app.timelineSelection.audio && sel.ids.includes(sel.focus) ? open.scenes.find((s) => s.id === sel.focus) : null;
+      const open = p.project, sc = shownClip(app);
       const selectedAudio = app.timelineSelection.audio;
       const lane = open && selectedAudio?.startsWith("t:") ? (open.audio_tracks || []).find((t) => t.id === selectedAudio.slice(2)) : null;
 

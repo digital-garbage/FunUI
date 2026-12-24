@@ -3,7 +3,7 @@
 //
 //   lanes: [{ id, label, kind: "video" | "audio" | "overlay", reorder?, clips: [clip] }]
 //   clip:  { id, start, dur, title?, head?: [text], badge?, body?, thumbs?: [url],
-//            actions?: [{ label, title, onClick }], selected?, focus?, excluded?, ghost?, rating?, trim? }
+//            actions?: [{ label, title, onClick, disabled? }], selected?, focus?, excluded?, ghost?, rating?, trim? }
 //   callbacks: onSeek(sec) onSelect(id, { additive, range }) onTrim(id, "in"|"out", deltaSec) onReorder(id, index) onMove(id, deltaSec)
 //              onNudge(id, startSec): a `nudge` lane's clip dropped at the same place in the order but another time (the pause before it follows)
 
@@ -77,7 +77,7 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
         ...(clip.head || []).map((t) => el("span", { cls: "cx-nle-clip-tag", text: t.text || t, attrs: { title: t.title } })),       // a tag is words, or a sign with a hint: { text, title }
         el("span", { cls: "cx-nle-clip-actions", children: (clip.actions || []).map((a) => el("button", {
           cls: ["cx-nle-clip-action", "cx-focusable"], text: a.label,
-          attrs: { type: "button", title: a.title, "data-action": "" },
+          attrs: { type: "button", title: a.title, "data-action": "", disabled: Boolean(a.disabled) },
           on: { click: (e) => { e.stopPropagation(); a.onClick(); } },
         })) }),
       ] }));

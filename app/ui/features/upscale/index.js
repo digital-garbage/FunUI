@@ -12,7 +12,7 @@ export default {
   modules: ["render"],
   setup({ host, app }) {
     const p = app.project, sel = app.selection;
-    const put = inPlace(host), busy = new Set(), heavy = new Set();
+    const put = inPlace(host), busy = new Set(), failures = new Map(), heavy = new Set();
     const render = (id) => ((p.project || {}).scene_renders || {})[id];
     const target = () => {                               // the picked clip's generation unit root, when it has a render
       const open = p.project, sc = open && open.scenes.find((s) => s.id === sel.focus);
@@ -65,6 +65,7 @@ export default {
       const release = () => { if (mine) { mine = false; free(media); } };
       const giveUp = () => { release(); gaveUp(media, "upscale"); };           // Interpolate may take the video over right there
       busy.add(key); draw();
+      if (failures.has(key)) { failures.get(key).remove(); failures.delete(key); }
       try {
         const out = await (job ? follow(app.api, job) : begin(media, pressed, pid, giveUp));
         if (!out) return;
@@ -75,7 +76,10 @@ export default {
         else c.toast.good({ text: shown ? "Upscaled: the render now plays the larger video." : "Upscaled: the larger video is in Takes. The clip plays another take now." });
       } catch (err) {
         if (err.stopped) c.toast.info({ text: "Upscale stopped. The render stays as it was." });
-        else { giveUp(); c.toast.warn({ text: `Upscale failed: ${err.message}` }); }
+        else {       // it may end long after it was started, so it stays until it is closed
+          giveUp();
+          failures.set(key, c.notice.post({ id: `upscale-failed-${key}`, tone: "danger", title: "Upscale failed", text: err.message }));
+        }
       }
       finally { release(); busy.delete(key); heavy.delete(key); if (!heavy.size) app.has.delete("upscale.model"); draw(); }
     }

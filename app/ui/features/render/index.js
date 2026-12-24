@@ -20,6 +20,9 @@ export default {
     const put = inPlace(host);
     let busy = false, node = null, status = "Rendering…";
     const tell = (text) => c.toast.warn({ text });
+    // Whoever started a long job may look away: how it failed stays until it is closed or the next render starts.
+    let notes = [];
+    const stay = (id, tone, title, text) => { notes.push(c.notice.post({ id, tone, title, text })); };
 
     async function render(sound = false) {
       const open = p.project, { clips, missing } = clipSpecs(open);
@@ -36,13 +39,14 @@ export default {
     const kept = (value) => { try { if (value === undefined) return JSON.parse(sessionStorage.getItem(MINE) || "null"); if (value) sessionStorage.setItem(MINE, JSON.stringify(value)); else sessionStorage.removeItem(MINE); } catch { /* private mode */ } return null; };
     async function toTheEnd(work) {
       busy = true; status = "Rendering…"; draw();
+      notes.forEach((n) => n.remove()); notes = [];
       try {
         const state = await work((next) => { const says = next.replace("Render queued", "Queued"); if (status !== says) { status = says; draw(); } });
-        if (state.state !== "done") return tell(state.detail || "The render failed.");
+        if (state.state !== "done") return stay("render-failed", "danger", "Render failed", state.detail || "The render failed.");
         if (app.say) app.say("media");                   // the bin shows it now
-        (state.warnings || []).forEach(tell);
+        if ((state.warnings || []).length) stay("render-warnings", "warn", "Rendered, but not everything went as asked", state.warnings.join("\n"));
         c.toast.good({ text: `Rendered: kept in the media bin under Exports as ${state.kept.name}. To save it to your computer, right-click it there.` });
-      } catch (err) { tell(err.status === 404 ? LOST : err.message); } finally { kept(null); busy = false; draw(); }
+      } catch (err) { stay("render-failed", "danger", "Render failed", err.status === 404 ? LOST : err.message); } finally { kept(null); busy = false; draw(); }
     }
     /** A render that was running when the page was loaded again goes on in the app: show it and tell when it is done. */
     let asked = null;

@@ -1,5 +1,6 @@
 // The window that makes or edits one overlay. Nothing changes in the project until Save / Add.
 import { composer as c } from "../../composer/composer.js";
+import { sizes } from "../../shell/bin.js";
 import { FONTS, TEXT_DEFAULTS } from "../../shell/overlays.js";
 
 const field = (label, control, hint, more) => c.field.default({ label, hint, control, ...more });
@@ -27,18 +28,19 @@ function textForm(s, width, again) {
 }
 
 function imageForm(s, bin, width, again) {
-  const kept = s.keep_aspect !== false;
+  const kept = s.keep_aspect !== false, shape = sizes.get(s.media_ref);
+  const fits = () => (shape ? Math.max(8, Math.round(s.width_px * shape[1] / shape[0])) : s.width_px);       // the height the picture's own proportions give
   return [
     c.inset.group({ label: "Picture", rows: [
       field("Picture", c.select.md({ label: "Picture", value: s.media_ref || "", options: [{ value: "", label: "Choose a picture…" }, ...(s.media_ref && !bin.some((m) => m.id === s.media_ref) ? [{ value: s.media_ref, label: "(no longer in the media bin)" }] : []), ...bin.map((m) => ({ value: m.id, label: m.name }))],
-        onChange: (v) => { s.media_ref = v; s.label = (bin.find((m) => m.id === v) || {}).name || "Image"; } }), bin.length ? undefined : "The media bin has no pictures yet."),
+        onChange: (v) => { s.media_ref = v; s.label = (bin.find((m) => m.id === v) || {}).name || "Image"; again(); } }), bin.length ? undefined : "The media bin has no pictures yet."),
       field("Opacity", c.slider.readout({ label: "Opacity", value: s.opacity ?? 1, min: 0, max: 1, step: 0.05, precision: 2, onCommit: (v) => { s.opacity = v; } })),
       c.toggle.default({ label: "Flip left-right", checked: Boolean(s.flip_h), onChange: (v) => { s.flip_h = v; } }),
       c.toggle.default({ label: "Flip upside down", checked: Boolean(s.flip_v), onChange: (v) => { s.flip_v = v; } })] }),
     c.inset.group({ label: "Size", rows: [
-      field("Width (px)", c.number.md({ label: "Width", value: s.width_px, min: 8, step: 1, precision: 0, onChange: (v) => { s.width_px = v; } }), measured(width)),
-      c.toggle.default({ label: "Keep the picture's proportions", hint: "On: the height follows from the width.", checked: kept, onChange: (v) => { s.keep_aspect = v; if (!v && s.height_px == null) s.height_px = s.width_px; again(); } }),
-      field("Height (px)", c.number.md({ label: "Height", value: s.height_px ?? s.width_px, min: 8, step: 1, precision: 0, disabled: kept, onChange: (v) => { s.height_px = v; } }), undefined, { under: true })] }),
+      field("Width (px)", c.number.md({ label: "Width", value: s.width_px, min: 8, step: 1, precision: 0, onChange: (v) => { s.width_px = v; if (kept) again(); } }), measured(width)),
+      c.toggle.default({ label: "Keep the picture's proportions", hint: "On: the height follows from the width.", checked: kept, onChange: (v) => { s.keep_aspect = v; if (!v) s.height_px = fits(); again(); } }),
+      field("Height (px)", c.number.md({ label: "Height", value: kept ? fits() : s.height_px ?? fits(), min: 8, step: 1, precision: 0, disabled: kept, onChange: (v) => { s.height_px = v; } }), undefined, { under: true })] }),
   ];
 }
 

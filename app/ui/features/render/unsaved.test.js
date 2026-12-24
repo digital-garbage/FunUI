@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { setupDom, teardownDom } from "../../composer/tests/_dom.js";
+import { _resetNotices } from "../../composer/elements/notice.js";
 // Its own file: messages stay in the document they were first shown in.
 
 test("a project that could not be saved is not rendered from its older copy", async () => {
@@ -17,5 +18,5 @@ test("a project that could not be saved is not rendered from its older copy", as
     assert.deepEqual(sent, []);
     assert.match(document.body.textContent, /could not be saved/);
     assert.equal(host.querySelector("button").disabled, false);
-  } finally { teardownDom(); }
+  } finally { _resetNotices(); teardownDom(); }
 });

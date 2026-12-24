@@ -98,6 +98,13 @@ export function syncSeparated(p) {
   }
 }
 
+/** Two pieces of one split sound on the same spot would hide each other on the timeline: the one that was changed gets a lane of its own. */
+export function settle(p, t) {
+  if (!t.lane_id) return;
+  const len = (x) => x.pinned_dur ?? x.source_dur ?? 1, from = t.start_sec || 0, to = from + len(t);
+  if ((p.audio_tracks || []).some((x) => x !== t && (x.lane_id || x.id) === t.lane_id && (x.start_sec || 0) < to - 0.001 && (x.start_sec || 0) + len(x) > from + 0.001)) t.lane_id = newId();
+}
+
 /** Slide a separated lane against its clip (it still follows the clip when the clip moves). */
 export function moveLane(p, id, deltaSec) {
   const t = (p.audio_tracks || []).find((x) => x.id === id);
@@ -105,6 +112,7 @@ export function moveLane(p, id, deltaSec) {
   if (t.kind !== "separated") {       // a file laid over the cut: it simply starts later or earlier
     const was = t.start_sec || 0;
     t.start_sec = Math.max(0, was + deltaSec);
+    settle(p, t);
     return t.start_sec !== was;
   }
   const seg = segments(p).find((s) => s.kind === "scene" && s.id === t.scene_id);
@@ -123,11 +131,13 @@ export function trimLane(p, id, edge, deltaSec) {
     if (dur == null) return false;
     if (edge === "out") {
       t.source_dur = Math.max(0.1, Math.min(dur + deltaSec, (t.source_end_sec ?? Infinity) - inAt));
+      settle(p, t);
       return t.source_dur !== dur;
     }
     const d = Math.min(Math.max(deltaSec, -inAt, -(t.start_sec || 0)), dur - 0.1);
     if (!d) return false;
     t.source_in_sec = inAt + d; t.source_dur = dur - d; t.start_sec = (t.start_sec || 0) + d;
+    settle(p, t);
     return true;
   }
   if (t.pinned_dur == null) return false;

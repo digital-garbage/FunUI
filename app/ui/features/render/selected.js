@@ -14,6 +14,8 @@ export default {
     const put = inPlace(host);
     let busy = false;
     const tell = (text) => c.toast.warn({ text });
+    let failure = null;
+    const failed = (text) => { failure = c.notice.post({ id: "export-failed", tone: "danger", title: "Export failed", text }); };       // stays until it is closed or the next try
 
     // -> the joined file ({media, kept: its entry in the bin, under Exports}), or null (already told why)
     async function join() {
@@ -22,12 +24,13 @@ export default {
       if (missing && !(await c.modal.dialogue({ title: "Some clips have no render", message: `${missing} picked clip(s) have no render yet and will be skipped. Continue with ${clips.length}?`, confirmLabel: "Continue" }).result)) return null;
       await p.stored();
       const state = await runJob(`${RENDER}/projects/${open.id}/export-clips`, { clips });
-      return state.state === "done" ? state : (tell(state.detail || "The export failed."), null);
+      return state.state === "done" ? state : (failed(state.detail || "The export failed."), null);
     }
     const run = (work) => async () => {
       if (busy) return;
       busy = true; draw();
-      try { await work(); } catch (err) { tell(err.message); } finally { busy = false; draw(); }
+      if (failure) { failure.remove(); failure = null; }
+      try { await work(); } catch (err) { failed(err.message); } finally { busy = false; draw(); }
     };
     const told = (kept, says = "Kept") => {
       app.say("media");

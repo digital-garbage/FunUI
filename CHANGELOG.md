@@ -154,6 +154,10 @@ What is new in each version, in plain words. Newest first.
 - Cut words are saved when you leave their box.
 - **The project's size** under Final render size is the Width and Height the project generates at, also for the picture shape the enhancer is told.
 - A text or picture laid over a place that is already taken gets a lane of its own, and its window greys out what its switches turn off.
+- Moving, trimming or restacking an overlay onto another one no longer hides one of them on the timeline: they get a lane each. The two halves of a split sound do too.
+- The Effect and Transition windows open with the values the clip has, and a zoom is taken off by applying it again.
+- A picture overlay's window shows the height its proportions give, and unlocking them starts from there.
+- A render, export, upscale, interpolation or tagging that failed says so until you close the message.
 - A long project list scrolls inside its own part of the Assets panel, so the media bin stays in sight.
 - A LoRA made for the full MiniMax H3 is placed on the right blocks of an H3-Tiny file that was made without some of them.
 - When a server's SSH key has changed, FunUI says so and lets you accept the new one instead of only refusing.

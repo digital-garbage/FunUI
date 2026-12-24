@@ -68,3 +68,25 @@ test("File opens at once while the backend has not answered; Stop Backend turns 
   assert.equal(row("Stop Backend").disabled, false);
   assert.equal(row("Stop Backend").getAttribute("aria-busy"), null);
 });
+
+test("Edit moves and leaves out only a clip that is shown as picked, and not past the ends", async () => {
+  document.querySelectorAll(".cx-menu").forEach((m) => m.remove());
+  const scenes = ["a", "b"].map((id) => ({ id, text: "" })), selection = { ids: ["a"], focus: "a" }, timelineSelection = {}, set = [];
+  const project = { project: { id: "P", name: "Demo", scenes, frame_rate: 25, num_frames_per_scene: 50 }, scenes, setScene: (...a) => set.push(a) };
+  const host = document.createElement("div"); document.body.append(host);
+  hub.setup({ host, app: { project, selection, timelineSelection, dom: { mac: false }, has: new Set(), on: () => () => {} } });
+  const edit = [...host.querySelectorAll("button")].find((b) => b.textContent === "Edit");
+  const greyed = async () => {
+    edit.click(); await new Promise((r) => setTimeout(r, 10));
+    const all = [...document.querySelectorAll(".cx-menu-item")], of = (name) => all.filter((b) => b.textContent.includes(name)).pop().disabled;
+    const out = ["Move Clip Left", "Move Clip Right", "Toggle Exclude", "Delete Scene"].map(of);
+    edit.click(); await new Promise((r) => setTimeout(r, 10));
+    return out;
+  };
+  assert.deepEqual(await greyed(), [true, false, false, false]);
+  Object.assign(selection, { ids: ["b"], focus: "b" });
+  assert.deepEqual(await greyed(), [false, true, false, false]);
+  timelineSelection.overlay = "o:1";
+  assert.deepEqual(await greyed(), [true, true, true, true]);
+  host.remove();
+});

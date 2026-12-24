@@ -1,13 +1,14 @@
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import { setupDom, teardownDom } from "../../composer/tests/_dom.js";
+import { _resetNotices } from "../../composer/elements/notice.js";
 import { createDom } from "../../shell/dom.js";
 import { split } from "../../shell/edits.js";
 import { stepTake } from "../../shell/takes.js";
 
 let hub;
 test.before(async () => { setupDom(); hub = (await import("./index.js")).default; });
-test.after(() => teardownDom());
+test.after(() => { _resetNotices(); teardownDom(); });
 
 // A project with one rendered scene and the Upscale button on: pressing it runs one job with the model file or with RTX.
 function rig(model, upscaleJob) {

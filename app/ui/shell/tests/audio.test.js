@@ -100,3 +100,18 @@ test("legacy audio with no saved source recovers the clip file without following
   const [track] = p.audio_tracks;
   assert.deepEqual([track.kind, track.pinned_media, track.start_sec, track.source_in_sec], ["detached", media, 2.25, 1]);
 });
+
+test("a half of a split sound that ends up on the other half gets a lane of its own", () => {
+  for (const [how, edit] of Object.entries({ move: (p, x) => moveLane(p, x.id, -1), "trim in": (p, x) => trimLane(p, x.id, "in", -1) })) {
+    const p = { scenes: [], audio_tracks: [{ id: "a", kind: "detached", start_sec: 0, source_in_sec: 0, source_dur: 4 }] };
+    const tail = splitTrack(p, "a", 2), lane = (t) => t.lane_id || t.id;
+    assert.equal(lane(p.audio_tracks[0]), lane(tail));
+    edit(p, tail);
+    assert.notEqual(lane(p.audio_tracks[0]), lane(tail), how);
+  }
+  const p = { scenes: [], audio_tracks: [{ id: "a", kind: "detached", start_sec: 0, source_in_sec: 0, source_dur: 4 }] }, tail = splitTrack(p, "a", 2);
+  moveLane(p, tail.id, 1);
+  assert.equal(p.audio_tracks[0].lane_id, tail.lane_id, "moved away it stays on the lane");
+  trimLane(p, "a", "out", 9);
+  assert.notEqual(p.audio_tracks[0].lane_id, tail.lane_id);
+});

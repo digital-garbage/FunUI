@@ -1,5 +1,12 @@
 // Which clips are selected: a set, one of them in focus (what the inspector shows), and an anchor for shift-ranges.
 // Click picks one, cmd/ctrl toggles, shift extends from the anchor. Pure; the project says which scene is focused.
+
+/** The clip the timeline shows as picked and in focus, or null: not while a sound or an overlay is picked there. */
+export function shownClip({ project, selection, timelineSelection: lane }) {
+  if (!project.project || (lane && (lane.audio || lane.overlay)) || !selection.ids.includes(selection.focus)) return null;
+  return project.project.scenes.find((s) => s.id === selection.focus) || null;
+}
+
 export function createSelection({ project }) {
   let ids = null;
   let projectId = project.project?.id;

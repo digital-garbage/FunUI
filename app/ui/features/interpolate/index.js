@@ -12,7 +12,7 @@ export default {
   modules: ["interpolate"],
   setup({ host, app }) {
     const p = app.project, sel = app.selection;
-    const put = inPlace(host), busy = new Set();
+    const put = inPlace(host), busy = new Set(), failures = new Map();
     const render = (id) => ((p.project || {}).scene_renders || {})[id];
     const target = () => {                               // the picked clip's generation unit root, when it has a render
       const open = p.project, sc = open && open.scenes.find((s) => s.id === sel.focus);
@@ -40,6 +40,7 @@ export default {
       if (busy.has(key)) return;
       if (!take(media)) return void (pressed && c.toast.info({ text: "This video is being upscaled now. Interpolate it when that is done." }));          // "always": the result comes back as a new render
       busy.add(key); draw();
+      if (failures.has(key)) { failures.get(key).remove(); failures.delete(key); }
       try {
         // Only counts when this machine has it on right now: a project saved elsewhere may still say "always"
         if (!job && !(await app.api.frameGeneration().then((r) => Boolean(r.rtx)).catch(() => false)))
@@ -51,7 +52,10 @@ export default {
         const swapped = await p.addMadeTo(pid, (pr, copy) => { const n = swap(pr, media, out); if (!copy) shown = plays(pr, out); return n > 0; });
         if (!swapped) c.toast.warn({ text: "Interpolated, but the clip it was for is not in the project any more. Its file is under Generated in Settings ▸ Generated & Output Files until FunUI starts again." });
         else c.toast.good({ text: shown ? `Interpolated: the render now plays at ${opts().multiplier} times the frames.` : `Interpolated: the version with ${opts().multiplier} times the frames is in Takes. The clip plays another take now.` });
-      } catch (err) { c.toast[err.stopped ? "info" : "warn"]({ text: err.stopped ? "Interpolate stopped. The render stays as it was." : `Interpolate failed: ${err.message}` }); }
+      } catch (err) {
+        if (err.stopped) c.toast.info({ text: "Interpolate stopped. The render stays as it was." });
+        else failures.set(key, c.notice.post({ id: `interpolate-failed-${key}`, tone: "danger", title: "Interpolate failed", text: err.message }));       // it may end long after it was started, so it stays until it is closed
+      }
       finally { free(media); busy.delete(key); draw(); }
     }
 

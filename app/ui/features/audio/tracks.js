@@ -1,7 +1,7 @@
 // The audio lanes laid over the cut (files from the bin, and a clip's separated sound): drawn on the timeline, slid and trimmed there,
 // and a window for each lane's volume, start, split and removal.
 import { composer as c } from "../../composer/composer.js";
-import { moveLane, trimLane, removeTrack, splitTrack } from "../../shell/audio.js";
+import { moveLane, trimLane, removeTrack, settle, splitTrack } from "../../shell/audio.js";
 
 const ID = "t:";
 
@@ -41,7 +41,7 @@ export default {
         c.button.sm({ label: "Remove", tone: "danger", onClick: async () => { if (await c.modal.dialogue({ title: "Remove audio track", message: separated ? "Remove this audio? The video clip will remain silent." : "Remove this audio track?", tone: "danger", confirmLabel: "Remove" }).result) { edit((pr) => removeTrack(pr, id)); win.close("done"); } } }),
         separated ? null : c.button.sm({ label: "Split at playhead", tone: "ghost", onClick: () => { if (edit((pr) => splitTrack(pr, id, app.playhead.at))) win.close("done"); else c.toast.warn({ text: "Put the playhead inside the track to split it." }); } }),
         c.button.sm({ label: "Cancel", tone: "ghost", onClick: () => win.close("cancel") }),
-        c.button.sm({ label: "Save", tone: "primary", onClick: () => { edit((pr) => { const x = pr.audio_tracks.find((y) => y.id === id); if (!x) return false; x.volume = volume; if (!separated) x.start_sec = Math.max(0, start); return true; }); win.close("done"); } }),
+        c.button.sm({ label: "Save", tone: "primary", onClick: () => { edit((pr) => { const x = pr.audio_tracks.find((y) => y.id === id); if (!x) return false; x.volume = volume; if (!separated) { x.start_sec = Math.max(0, start); settle(pr, x); } return true; }); win.close("done"); } }),
       ].filter(Boolean) });
     }
     const entry = {

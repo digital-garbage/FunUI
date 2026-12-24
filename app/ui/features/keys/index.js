@@ -2,6 +2,7 @@
 import * as edits from "../../shell/edits.js";
 import { removeTrack } from "../../shell/audio.js";
 import { remove as removeOverlay } from "../../shell/overlays.js";
+import { shownClip } from "../../shell/selection.js";
 import { segments } from "../../shell/scenes.js";
 
 export default {
@@ -14,7 +15,7 @@ export default {
     const frame = () => (p.project && p.project.frame_rate) || 25;
     const step = (dir) => scene((e) => (e && e.target && e.target.closest && e.target.closest("button, a, [role=slider], [role=tab], [role=radio], [role=option], [role=menuitem], [role=separator]") ? false : app.playhead.set(app.playhead.at + dir / frame())));       // a widget that uses the arrows keeps them
     const edge = (which) => {       // I / O: the playhead to the picked clip's in / out point
-      const s = p.project && segments(p.project).find((x) => x.kind === "scene" && x.id === sel.focus);
+      const at = shownClip(app), s = at && segments(p.project).find((x) => x.kind === "scene" && x.id === at.id);
       if (!s) return false;
       app.playhead.set(which === "start" ? s.start : s.start + s.dur);
     };

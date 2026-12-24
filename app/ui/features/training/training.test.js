@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { setupDom, teardownDom } from "../../composer/tests/_dom.js";
+import { _resetNotices } from "../../composer/elements/notice.js";
 import { createDom } from "../../shell/dom.js";
 import { addTags, bulk, frequency, joinTags, splitTags } from "./captions.js";
 
 let feature;
 test.before(async () => { setupDom(); feature = (await import("./index.js")).default; });
-test.after(() => teardownDom());
+test.after(() => { _resetNotices(); teardownDom(); });
 
 const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
@@ -624,7 +625,7 @@ test("tags that could not be written stay on offer; a deleted set lets go of the
   const { button, off } = await open(f);
   button.click(); await wait(80);
   assert.equal(taken.length, 0);
-  assert.match(document.body.textContent, /could not be put into dogs: no answer \(They are kept/);
+  assert.match(document.body.textContent, /could not be put into dogs.*no answer \(They are kept/);
   click("Delete set").click(); await wait(20);
   click("Delete", document.querySelector('[role="dialog"] .cx-modal-actions') || document).click(); await wait(20);
   button.click(); await wait(40);
