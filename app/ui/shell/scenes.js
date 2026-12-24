@@ -20,6 +20,12 @@ export function unitRoot(p, unit) {
   return group.find((s) => !isSubclip(s)) || group[0] || null;
 }
 
+/** The unit a run was started for by the id of its scene, also when that half of a split scene is gone; "" when the whole unit is. */
+export function unitOf(p, sceneId) {
+  const sc = (p.scenes || []).find((s) => s.id === sceneId) || (p.scenes || []).find((s) => genUnitId(s) === sceneId);
+  return genUnitId(sc);
+}
+
 /** What the model is given for a unit is held by its root: a cut shows and changes the root's, since the whole uncut scene is made at once. */
 export const UNIT_FIELDS = ["text", "anchor", "source_image", "first_frame", "last_frame", "references"];
 export const ownerOf = (p, sc) => (isSubclip(sc) && unitRoot(p, genUnitId(sc))) || sc;

@@ -156,8 +156,9 @@ const sceneAt = (pr, known, k) => (known ? (pr.scenes || []).findIndex((s) => s.
 export function applyAction(project, ev, ps, api, app, known = null) {
   if (ev.tool === "change_many") {            // one question, many changes: each is made as if it had been asked alone, in order
     return (async () => {
-      const list = (ev.args && ev.args.changes) || [], seen = [];
+      const list = (ev.args && ev.args.changes) || [], seen = [], pid = project.project.id;
       for (const c of list) {
+        if (!project.project || project.project.id !== pid) { seen.push("not done: another project was opened"); continue; }
         try { seen.push(String(await applyAction(project, { tool: c.tool, args: c.args }, ps, api, app, known))); } catch (err) { seen.push(`not done: ${(err && err.message) || "it failed"}`); }
       }
       const bad = seen.filter((r) => actionFailed(r));

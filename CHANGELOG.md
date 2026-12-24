@@ -23,7 +23,9 @@ What is new in each version, in plain words. Newest first.
 - An add-on that could not be installed says why, and installs also work with an older pip.
 - The installer finishes an installation that was cut off, and `FUNUI_DIR` may be a relative path.
 - A backend started with `--always-key` is recognised: the app asks for its link and starts no second one beside it.
-- Undo never takes a finished video off the timeline: it only takes back your own edits.
+- Undo never takes a finished video off the timeline: it only takes back your own edits. A scene you removed while it was being made comes back with its video.
+- Closing or reloading the page while scenes still wait for their turn asks first, and FunUI says afterwards how many were not started.
+- Quick A/B leaves your switches alone: only its own run is made without enhancements.
 - A result that finishes while the page is closed goes on its clip when FunUI is opened again, also in a new tab.
 - An Upscale or Interpolate goes on after the page is closed or loaded again, and its result still reaches the clip.
 - A module that sits out because it broke a run is named at every Generate until you turn it back on.

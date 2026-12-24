@@ -49,7 +49,7 @@ export default {
         derived(media, out, "interpolate");
         let shown = false;
         const swapped = await p.addMadeTo(pid, (pr, copy) => { const n = swap(pr, media, out); if (!copy) shown = plays(pr, out); return n > 0; });
-        if (!swapped) c.toast.warn({ text: "Interpolated, but that render was replaced meanwhile, so nothing was swapped." });
+        if (!swapped) c.toast.warn({ text: "Interpolated, but the clip it was for is not in the project any more. Its file is under Generated in Settings ▸ Generated & Output Files until FunUI starts again." });
         else c.toast.good({ text: shown ? `Interpolated: the render now plays at ${opts().multiplier} times the frames.` : `Interpolated: the version with ${opts().multiplier} times the frames is in Takes. The clip plays another take now.` });
       } catch (err) { c.toast[err.stopped ? "info" : "warn"]({ text: err.stopped ? "Interpolate stopped. The render stays as it was." : `Interpolate failed: ${err.message}` }); }
       finally { free(media); busy.delete(key); draw(); }

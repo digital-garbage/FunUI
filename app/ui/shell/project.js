@@ -607,8 +607,10 @@ export function createProject({ onChange, onError, onOpen, onSaved, onJoined, ke
     /** What a run or a tool made goes into the open project. It is no step of Undo: every version one can step back or forward to gets it too,
      *  so taking back an edit never takes a finished video away. `fn(project, copy)`: `copy` is true for those other versions. */
     addMade(fn) {
-      if (!project || !fn(project, false)) return false;
-      for (const at of [...past, ...future]) fn(at.project, true);
+      if (!project) return false;
+      const here = fn(project, false);
+      for (const at of [...past, ...future]) fn(at.project, true);          // also when its scene was removed: Undo brings the scene back with the result
+      if (!here) return false;
       typed = { key: "", at: 0 };
       scheduleSave();
       changed();

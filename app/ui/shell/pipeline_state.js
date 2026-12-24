@@ -382,13 +382,17 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   const guidanceOff = (from) => Boolean((currentValues(from)._off || {}).guidance);
   const setGuidanceOff = (on) => setModuleValue("_off", "guidance", Boolean(on));
   /** For one run only: these (copied) slots with module `id` on, whatever the project turned off. */
-  function keepOn(copied, id) {
+  const keepOn = (copied, id) => switched(copied, { keep: [id] });
+  /** For one run only: these (copied) slots with every enhancement off. The project keeps what it has. */
+  const plainRun = (copied) => switched(copied, { all: true });
+  function switched(copied, patch) {
+    (copied || []).forEach((slot) => (sinks || []).forEach((k) => { if (k.node === slot.node && (slot.inputs ||= {})[k.input] === undefined) slot.inputs[k.input] = "{}"; }));
     (copied || []).forEach((slot) => Object.entries(slot.inputs || {}).forEach(([key, v]) => {
       if (typeof v !== "string" || (sinks && !isSink(slot, key))) return;
       let tree;
       try { tree = JSON.parse(v || "{}"); } catch (_) { return; }
       if (!tree || typeof tree !== "object" || Array.isArray(tree)) return;
-      if (sinks || Object.keys(tree).some((x) => x === "_off" || modulesById[x])) slot.inputs[key] = JSON.stringify({ ...tree, _off: { ...tree._off, keep: [id] } });
+      if (sinks || Object.keys(tree).some((x) => x === "_off" || modulesById[x])) slot.inputs[key] = JSON.stringify({ ...tree, _off: { ...tree._off, ...patch } });
     }));
     return copied;
   }
@@ -779,7 +783,7 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   return {
     ensureLoaded, reloadModules, recheck, writeRefusals: () => writeRefusals, save, edit, restore, snapshot, setGroup, setBypass, adopt, settled, readyToRun, subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, valuesAlreadyPlaced, currentValues, setModuleValue,
     modulesById: offeredModules,
-    setEditGuard: (fn) => { editGuard = fn; }, adoptedOk: () => adoptedOk, unreachable: () => slots === null || unreachableLast, refusal: () => refusalLast, activeModules, useful, usefulness, isOff, setOff, allOff, setAllOff, cameraOff, setCameraOff, guidanceOff, setGuidanceOff, keepOn, refreshControl, control: () => controlState,
+    setEditGuard: (fn) => { editGuard = fn; }, adoptedOk: () => adoptedOk, unreachable: () => slots === null || unreachableLast, refusal: () => refusalLast, activeModules, useful, usefulness, isOff, setOff, allOff, setAllOff, cameraOff, setCameraOff, guidanceOff, setGuidanceOff, keepOn, plainRun, refreshControl, control: () => controlState,
     removedIds: () => [...removed],
     whole: () => whole,
     unwiredMap: () => JSON.parse(JSON.stringify(unwired)),

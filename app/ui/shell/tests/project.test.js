@@ -556,6 +556,19 @@ test("a finished video is no undo step: every version one can go back or forward
   assert.equal(p.addMade(() => false), false);
 });
 
+test("a video whose scene was removed meanwhile comes back with the scene", async () => {
+  server();
+  const p = createProject({});
+  await p.start();
+  p.addScene();
+  const id = p.selectedId;
+  p.edit((pr) => { pr.scenes = pr.scenes.filter((s) => s.id !== id); return true; });
+  const put = (pr) => pr.scenes.some((s) => s.id === id) && Boolean(pr.scene_renders = { ...pr.scene_renders, [id]: { media: { filename: "v.mp4" } } });
+  assert.equal(await p.addMadeTo(p.project.id, put), false, "it is on no clip now");
+  p.undo();
+  assert.equal(p.project.scene_renders[id].media.filename, "v.mp4");
+});
+
 test("letters typed without a pause are one undo step, so typing never pushes a removal out of reach", async () => {
   server();
   const p = createProject({});

@@ -115,6 +115,10 @@ export function removeScene(p, id) {
     if (sc.rating) { next.rating = sc.rating; next.rated = sc.rated || {}; }
     next.source = clone(sc.source || next.source || {});
     if (p.scene_variants && p.scene_variants[id]) { p.scene_variants[next.id] = p.scene_variants[id]; delete p.scene_variants[id]; }       // the takes follow the unit's new root
+    for (const own of Object.values(p.before_all || {})) {                // so does what it had before a picture for all scenes
+      if (id in own) { own[next.id] = own[id]; delete own[id]; }
+      else for (const list of Object.values(own)) if (Array.isArray(list) && list.includes(id)) list.splice(list.indexOf(id), 1, next.id);
+    }
     const removedFrames = sc.frames || 0;
     mates.filter((s) => s.id !== id && (s.cut_offset_frames || 0) > (sc.cut_offset_frames || 0))
       .forEach((s) => { s.cut_offset_frames = Math.max(0, s.cut_offset_frames - removedFrames); });

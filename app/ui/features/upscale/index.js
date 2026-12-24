@@ -71,7 +71,7 @@ export default {
         derived(media, out, "upscale");
         let shown = false;
         const swapped = await p.addMadeTo(pid, (pr, copy) => { const n = swap(pr, media, out); if (!copy) shown = plays(pr, out); return n > 0; });
-        if (!swapped) c.toast.warn({ text: "Upscaled, but that render was replaced meanwhile, so nothing was swapped." });
+        if (!swapped) c.toast.warn({ text: "Upscaled, but the clip it was for is not in the project any more. Its file is under Generated in Settings ▸ Generated & Output Files until FunUI starts again." });
         else c.toast.good({ text: shown ? "Upscaled: the render now plays the larger video." : "Upscaled: the larger video is in Takes. The clip plays another take now." });
       } catch (err) {
         if (err.stopped) c.toast.info({ text: "Upscale stopped. The render stays as it was." });

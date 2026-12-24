@@ -111,3 +111,19 @@ test("a scene added in a real project can still be taken back once the project s
     await p.flush();
   } finally { globalThis.fetch = real; }
 });
+
+test("a video that was finished while the change was made, or since, stays when the change is taken back", async () => {
+  const w = world(), take = (n) => ({ media: { filename: `${n}.mp4` }, promptId: n });
+  Object.assign(w.doc, { scene_renders: { a: take("old") }, scene_variants: { a: [take("old")] } });
+  const { undo } = await watched(["edit_scene"], w.on, async () => {
+    w.doc.scenes[0].text = "changed";
+    w.doc.scene_variants = { a: [take("old"), take("new")] }; w.doc.scene_renders = { a: take("new") };
+  });
+  await undo();
+  assert.deepEqual([w.doc.scenes[0].text, w.doc.scene_renders.a.promptId, w.doc.scene_variants.a.map((t) => t.promptId)], ["x", "new", ["old", "new"]]);
+});
+
+test("a change during which another project was opened has no way back in that one", async () => {
+  const w = world();
+  assert.equal((await watched(["edit_scene"], w.on, async () => { w.on.project.project = { id: "Q", scenes: [] }; })).undo, null);
+});

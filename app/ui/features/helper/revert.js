@@ -1,5 +1,7 @@
 // Taking back one change the helper made. What the change touched is compared before and after it, and only that is put back:
 // whatever the person changed since, there or elsewhere, stays.
+import { sameTake } from "../../shell/renders.js";
+
 const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 const text = (v) => JSON.stringify(v, (_k, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
 const same = (a, b) => text(a) === text(b);
@@ -43,6 +45,19 @@ export function takeOut(now, before, after, kept, filled) {
   return now;
 }
 
+/** `next`, the project with a change taken out, with every video that was finished since `before`: a result is no part of the change. */
+function keepMade(next, pr, before) {
+  for (const { id } of before.scenes || []) {
+    const had = (before.scene_variants || {})[id] || [], made = ((pr.scene_variants || {})[id] || []).filter((t) => !had.some((h) => sameTake(h, t)));
+    if (!made.length || !(next.scenes || []).some((s) => s.id === id)) continue;
+    const takes = [...((next.scene_variants || {})[id] || [])], on = (pr.scene_renders || {})[id];
+    for (const t of made) if (!takes.some((x) => sameTake(x, t))) takes.push(clone(t));
+    next.scene_variants = { ...next.scene_variants, [id]: takes };
+    if (made.some((t) => sameTake(t, on))) next.scene_renders = { ...next.scene_renders, [id]: clone(on) };
+  }
+  return next;
+}
+
 const library = async (api) => (((await api.shortcuts()) || {}).shortcuts || []);
 const SHORTCUTS = new Set(["save_shortcut", "remove_shortcut", "edit_shortcuts"]);
 const PIPELINE = new Set(["set_setting", "set_node_inputs", "edit_prompt"]);
@@ -60,18 +75,18 @@ async function look(tools, { project, ps, api }) {
 
 /** Make a change (`make`) and learn how to take it back. -> { result, undo }: `undo()` answers { said: what to show after the line, left: whether something changed again since was left as it is }; null when nothing it can put back changed. */
 export async function watched(tools, on, make) {
+  const { project, ps, api } = on, pid = project.project.id;
   let before = null;
   try { before = await look(tools, on); } catch { /* the change matters more than the way back */ }
   const result = await make();
   let after = null;
   try { after = before && await look(tools, on); } catch { /* as above */ }
-  if (!after || same(before, after)) return { result, undo: null };
-  const { project, ps, api } = on, pid = project.project.id;
+  if (!after || same(before, after) || !project.project || project.project.id !== pid) return { result, undo: null };          // another project was opened meanwhile: what is there now is no part of the change
   return { result, undo: async () => {
     if (!project.project || project.project.id !== pid) throw new Error("open the project it was made in first");
     const kept = { n: 0 };
     if (after.doc && !same(before.doc, after.doc)) project.edit((pr) => {
-      const next = takeOut({ ...pr }, before.doc, after.doc, kept, project.filled);
+      const next = keepMade(takeOut({ ...pr }, before.doc, after.doc, kept, project.filled), pr, before.doc);
       for (const key of Object.keys(pr)) if (!(key in next)) delete pr[key];
       Object.assign(pr, next);
       return true;

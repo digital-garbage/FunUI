@@ -96,7 +96,7 @@ app.project.start().catch((err) => console.warn("could not open a project:", err
 // A field that saves when it is left (a name, a number) is left first: what is typed in it is an edit too.
 app.dom.onWindow("pagehide", () => { app.dom.blur(); project.leave(); });
 // The last edit of a big project needs the page a moment longer: the browser asks before closing, and the save finishes meanwhile.
-app.dom.onWindow("beforeunload", (e) => { app.dom.blur(); if (project.atRisk) { project.leave(); e.preventDefault(); } });
+app.dom.onWindow("beforeunload", (e) => { app.dom.blur(); if (project.atRisk) { project.leave(); e.preventDefault(); } else if (app.runner.waiting && app.runner.waiting()) e.preventDefault(); });
 app.dom.onPage("visibilitychange", () => { if (document.visibilityState === "hidden") project.leave(); });
 steady();
 // A file dropped outside a drop zone must not make the browser open it and leave the page (and the unsaved work in it).

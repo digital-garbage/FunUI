@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addScene, removeScene, restoreToPlan, reorder, resize, trimLeft, slip, split, nudge, dropMedia } from "../edits.js";
+import { addScene, removeScene, restoreToPlan, reorder, resize, trimLeft, slip, split, nudge, dropMedia, useForAll, referenceForAll } from "../edits.js";
 import { seconds, segments } from "../scenes.js";
 
 const mk = (extra = {}) => ({
@@ -195,4 +195,15 @@ test("a picture that left the media bin is not given back to a scene", async () 
   dropMedia(p, (id) => id === "gone");
   useForAll(p, "first_frame", "x");
   assert.equal(p.scenes[0].first_frame, null);
+});
+
+test("the half that is left of a split scene gets back what the scene had before a picture for all", () => {
+  const p = { scenes: [{ id: "a", text: "x", first_frame: "own", references: ["R"], frames: 97 }, { id: "z", text: "y", references: [], frames: 97 }] };
+  const every = { has: (s) => (s.references || []).includes("R"), room: () => true };
+  useForAll(p, "first_frame", "all"); referenceForAll(p, "R", every);
+  const half = split(p, "a", 49);
+  removeScene(p, "a");
+  useForAll(p, "first_frame", "all"); referenceForAll(p, "R", every);
+  const left = p.scenes.find((s) => s.id === half.id);
+  assert.deepEqual([left.first_frame, left.references, p.scenes.find((s) => s.id === "z").references], ["own", ["R"], []]);
 });

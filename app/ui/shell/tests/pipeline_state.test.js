@@ -292,6 +292,9 @@ test("a value edit is in the live slots at once, before any save answers", async
   const copied = PS.keepOn(structuredClone(PS.slots()), "alg");
   assert.deepStrictEqual(JSON.parse(copied.find((x) => x.id === "cfg").inputs.values)._off.keep, ["alg"], "a run about one module says so in its own copy");
   assert.strictEqual(JSON.parse(sink())._off.keep, undefined, "the project keeps what it had");
+  await PS.setAllOff(false);
+  const plain = PS.plainRun(structuredClone(PS.slots()));
+  assert.deepStrictEqual([JSON.parse(plain.find((x) => x.id === "cfg").inputs.values)._off.all, PS.allOff()], [true, false], "a comparison without enhancements is plain in its own copy only");
 });
 
 test("a project opened after another does not inherit the first one's pending switch", async () => {

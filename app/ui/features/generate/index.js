@@ -1,6 +1,6 @@
 // Generate / Selected / Stop: queue generated units one after another and put each result on its clips.
 import { composer as c } from "../../composer/composer.js";
-import { isGenerative, isVideoClip, genUnitId, unitRoot, effFrames } from "../../shell/scenes.js";
+import { isGenerative, isVideoClip, genUnitId, unitOf, unitRoot, effFrames } from "../../shell/scenes.js";
 import { dropMedia } from "../../shell/edits.js";
 import { pickTake, renderFor, takesOf } from "../../shell/takes.js";
 import { QUEUED, RUNNING } from "../../shell/run.js";
@@ -15,6 +15,7 @@ import { brief } from "./brief.js";
 import { plainly } from "../../shell/plainly.js";
 
 const MAX_TAKES = 24;
+const WAITING = "funui.generate-waiting";       // {pid, n}: the scenes of a Generate that this page has not started yet
 // `commit`: a real run, so the shortcut revolver moves on to its next replacement
 export const expand = (body) => fetch("/fun/api/prompt/expand", { method: "POST", headers: { "Content-Type": "application/json" },
   body: JSON.stringify({ ...body, commit: true, seed: Math.floor(Math.random() * 2 ** 31) || 1 }) }).then((r) => (r.ok ? r.json() : null));
@@ -94,6 +95,18 @@ export default {
       if (busy) { tell("A run is already going: wait for it, or Stop it."); return false; }       // one that was started while the server was asked
       return true;
     }
+    // The scenes that still wait for their turn live in this page only: the page asks before it closes, and says it when it was closed all the same.
+    let waiting = 0;
+    const waits = (pid, n) => {
+      waiting = n;
+      try { if (n) sessionStorage.setItem(WAITING, JSON.stringify({ pid, n })); else sessionStorage.removeItem(WAITING); } catch { /* private mode: only the question before closing */ }
+    };
+    app.runner.waiting = () => waiting;
+    const lostTurns = () => {
+      let was = null;
+      try { was = JSON.parse(sessionStorage.getItem(WAITING) || "null"); sessionStorage.removeItem(WAITING); } catch { /* as above */ }
+      if (was && was.n > 0) c.toast.warn({ text: `The page was closed or loaded again during Generate, so ${was.n === 1 ? "1 scene that waited was" : `${was.n} scenes that waited were`} not started. Pick them and press Generate again.` });
+    };
     async function runUnits(units, times = 1, once = {}) {
       if (checking) return;                       // the click before this one is still being looked at
       const pid = p.project && p.project.id;       // the project of the click: another one opened during the checks does not start in its place
@@ -115,7 +128,7 @@ export default {
         if (ready && !(await ready())) { tell("Not started: this project's pipeline, or a change to it, is still on its way. The backend is slow to answer; try again in a moment."); return; }
         if (app.pipelineOwned && !app.pipelineOwned()) { tell(`Not started: ${(app.pipelineWhy && app.pipelineWhy()) || "this project's pipeline is not loaded yet."}`); return; }
         // The pipeline as it is NOW, at the click: every shot of this run uses it, whatever is opened or edited meanwhile.
-        const frozen = structuredClone(app.pipeline.slots() || []);
+        const frozen = (once.slots || ((s) => s))(structuredClone(app.pipeline.slots() || []));
         if (times > 1 && !rolesAt(frozen, "generation.seed").length) { tell("This pipeline has no seed input the app controls, so the takes would all come out the same."); return; }
         // The project too: text, lengths and references edited after the click reach the next Generate, not this one's later shots.
         const snap = structuredClone(p.project);
@@ -134,8 +147,10 @@ export default {
             await new Promise((r) => setTimeout(r, 2000));
           }
         };
-        for (const unit of Array.from({ length: times }, () => units).flat()) {
+        const queue = Array.from({ length: times }, () => units).flat();
+        for (const [i, unit] of queue.entries()) {
           if (stopped) break;
+          waits(pid, queue.length - i - 1);
           await waitForUpscale();
           if (stopped) break;
           if (!p.project || p.project.id !== pid) { tell("Stopped: another project was opened."); break; }
@@ -166,7 +181,6 @@ export default {
           current = snap.scenes.findIndex((s) => s.id === root.id) + 1;
           const queued = await g.generate({ sceneId: root.id, projectId: pid, inputs, slots: frozen, made: { frames, seed, rate: modelRate(frozen) || undefined, text: root.text || "", expandedText } });
           current = 0;
-          if (once.onQueued) await once.onQueued();
           if (!queued) {
             done.cancel();
             const n = snap.scenes.findIndex((s) => s.id === root.id) + 1;          // which clip: in a run of several, the toast alone does not say
@@ -189,11 +203,11 @@ export default {
           }
           if (!images.length) { tell("The backend finished without a result. Try again."); break; }
           const kept = await record(pid, unit, images[images.length - 1], frames, g.run.state.promptId, root.text || "", expandedText, modelRate(frozen), seed);       // the next shot may continue from this one: it must be on the clip first
-          if (kept === false) tell(`Scene ${snap.scenes.findIndex((s) => s.id === root.id) + 1} was removed while it was being made, so its result is not on the timeline. It is in the results folder as ${images[images.length - 1].filename}.`);
+          if (kept === false) tell(`Scene ${snap.scenes.findIndex((s) => s.id === root.id) + 1} was removed while it was being made, so its result is not on the timeline. Undo brings the scene back with it. Its file is under Generated in Settings ▸ Generated & Output Files until FunUI starts again.`);
           snap.scene_renders = structuredClone(p.project.scene_renders || {});                       // ...and in what the next shot reads
         }
         if (!made && !stopped && !said) tell(p.project && p.project.scenes.length ? "Nothing to generate: every scene is left out or a video clip." : "Nothing to generate yet: add a scene with “＋ Add” above the timeline and write its prompt.");
-      } finally { busy = false; draw(); }
+      } finally { waits(pid, 0); busy = false; draw(); }
     }
     app.runner.units = (units, times) => runUnits(units, times);
     /** Quick A/B: the picked scene(s) once more with every enhancement off and the seed each one's clip was made with, so the two clips differ only by the enhancements. Nothing stays changed. */
@@ -205,23 +219,18 @@ export default {
       const picked = unitsOf(pickedScenes()), before = new Map(picked.map((u) => [u, renderOf(u)]));
       const units = picked.filter((u) => Number.isInteger((before.get(u) || {}).seed));
       if (!units.length) { tell("Quick A/B needs a clip to compare with, and the seed it was made with: generate the scene once first."); return; }
-      const was = app.pipeline.allOff();
-      let restored = was;
-      const plain = (on) => (app.pipelineHistory ? app.pipelineHistory.quietly(() => app.pipeline.setAllOff(on)) : app.pipeline.setAllOff(on));       // not a change the person made: nothing to undo
-      const restore = async () => { if (!restored) { restored = true; await plain(false); } };      // as soon as the backend has the run: later edits are the person's again
-      try {
-        if (!was) { restored = false; await plain(true); }
-        // The finished prompt of the clip too, while its text is unchanged: expanding it again may draw other variants, and then not only the enhancements differ.
-        const wordsOf = (u, root) => { const r = before.get(u).render; return typeof r.expandedText === "string" && r.text === (root.text || "") ? r.expandedText : undefined; };
-        await runUnits(units, 1, { seedOf: (u) => before.get(u).seed, wordsOf, onQueued: restore });
-        const pairs = units.map((u) => [before.get(u), renderOf(u)]).filter(([b, a]) => b && a && keyOf(b.media) !== keyOf(a.media));
-        const remade = (x, y) => (x.text !== undefined && x.text !== y.text) || (Boolean(x.durationSec && y.durationSec) && Math.abs(x.durationSec - y.durationSec) > 0.05);
-        const back = () => p.edit((pr) => pairs.forEach(([b]) => {
-          const sc = pr.scenes.find((s) => s.id === b.scene), at = sc ? takeAt(takesOf(pr, sc).list, b.render) : -1;
-          if (at >= 0) pickTake(pr, sc, at);
-        }));
-        if (pairs.length) showCompare({ pairs: pairs.map(([b, a]) => ({ before: b.media, after: a.media, seed: b.seed, changed: remade(b.render, a.render) })), back });
-      } finally { await restore().catch(() => tell("Enhancements could not be switched back on: use Enable enhancements on the wheel.")); }
+      const pid = p.project.id;
+      // The finished prompt of the clip too, while its text is unchanged: expanding it again may draw other variants, and then not only the enhancements differ.
+      const wordsOf = (u, root) => { const r = before.get(u).render; return typeof r.expandedText === "string" && r.text === (root.text || "") ? r.expandedText : undefined; };
+      await runUnits(units, 1, { seedOf: (u) => before.get(u).seed, wordsOf, slots: app.pipeline.plainRun });          // off in this run's own copy: the switches on the screen stay as they are
+      if (!p.project || p.project.id !== pid) return;
+      const pairs = units.map((u) => [before.get(u), renderOf(u)]).filter(([b, a]) => b && a && keyOf(b.media) !== keyOf(a.media));
+      const remade = (x, y) => (x.text !== undefined && x.text !== y.text) || (Boolean(x.durationSec && y.durationSec) && Math.abs(x.durationSec - y.durationSec) > 0.05);
+      const back = () => p.edit((pr) => pairs.forEach(([b]) => {
+        const sc = pr.scenes.find((s) => s.id === b.scene), at = sc ? takeAt(takesOf(pr, sc).list, b.render) : -1;
+        if (at >= 0) pickTake(pr, sc, at);
+      }));
+      if (pairs.length) showCompare({ pairs: pairs.map(([b, a]) => ({ before: b.media, after: a.media, seed: b.seed, changed: remade(b.render, a.render) })), back });
     };
     /** One run for the Training window: the pipeline as it is, the LoRA module set to try only `lora`, the picked scene (else the first one) and the project's own settings.
      *  Nothing is put on the timeline; resolves to {image} or {error}. */
@@ -293,9 +302,8 @@ export default {
     }
     // A run found after a reload belongs to this page's last session: its result still goes on its clips.
     const claim = ({ sceneId, projectId, made = {} }) => {
-      const sc = p.project && p.project.id === projectId && p.project.scenes.find((s) => s.id === sceneId);
-      if (!sc) return false;
-      const unit = genUnitId(sc);
+      const unit = p.project && p.project.id === projectId && unitOf(p.project, sceneId);
+      if (!unit) return false;
       const finish = (end) => {
         const im = g.run.state.images;
         if ((end === g.DONE || end === g.FAILED) && im.length) record(projectId, unit, im[im.length - 1], made.frames, g.run.state.promptId, made.text, made.expandedText, made.rate || modelRate(app.pipeline.slots()), made.seed);
@@ -325,13 +333,13 @@ export default {
         if (!p.project || !offs.length) return;
         const over = () => { offs.forEach((f) => f()); offs = []; };
         const { phase, images, promptId, error } = g.run.state;
-        if (p.project.id === a.projectId) { over(); if (!claim(a)) tell("A run from before the reload is on, but its scene was removed. Its result will be in the results folder."); return; }
+        if (p.project.id === a.projectId) { over(); if (!claim(a)) tell("A run from before the reload is on, but its scene was removed. Its result will be under Generated in Settings ▸ Generated & Output Files until FunUI starts again."); return; }
         if ((phase === g.DONE || phase === g.FAILED) && images.length) {
           over();
           if (phase === g.FAILED) tell((error && error.message) || "A run from before the reload failed.");
-          Promise.resolve(record(a.projectId, (pr) => { const s = pr.scenes.find((x) => x.id === a.sceneId); return s ? genUnitId(s) : null; }, images[images.length - 1], (a.made || {}).frames, promptId, (a.made || {}).text, (a.made || {}).expandedText, (a.made || {}).rate, (a.made || {}).seed)).then((kept) => {
+          Promise.resolve(record(a.projectId, (pr) => unitOf(pr, a.sceneId), images[images.length - 1], (a.made || {}).frames, promptId, (a.made || {}).text, (a.made || {}).expandedText, (a.made || {}).rate, (a.made || {}).seed)).then((kept) => {
             if (kept === true) c.toast.info({ text: phase === g.DONE ? "A run from before the reload finished. Its result is in its own project." : "The part of the video finished before the failure is in its own project." });
-            else if (kept === false) tell("A run from before the reload finished, but its scene was removed. The result is in the results folder.");
+            else if (kept === false) tell("A run from before the reload finished, but its scene was removed. Its file is under Generated in Settings ▸ Generated & Output Files until FunUI starts again.");
           });
         } else if (phase === g.DONE || phase === g.FAILED) { over(); tell((error && error.message) || "A run from before the reload ended without a result."); }
         else if (phase === g.CANCELLED) over();
@@ -340,6 +348,7 @@ export default {
       look();
     });
     draw();
+    lostTurns();
     const askTools = () => { Promise.resolve().then(() => app.api.toolJobs && app.api.toolJobs()).then((r) => { const n = r && Array.isArray(r.running) ? r.running.length : 0; const kinds = r && Array.isArray(r.kinds) ? r.kinds : []; if (n !== tools || kinds.join() !== toolKinds.join()) { tools = n; toolKinds = kinds; draw(); } }).catch(() => {}); };
     askTools();
     const toolTimer = setInterval(askTools, 3000);
@@ -351,7 +360,7 @@ export default {
       late = null;
       Promise.resolve(keep(state.images[state.images.length - 1], promptId)).then((kept) => {
         if (kept === true) c.toast.info({ text: "The run came back with its result: it is on its scene now." });
-        else if (kept === false) tell("The run came back with its result, but its scene was removed meanwhile. The result is in the results folder.");
+        else if (kept === false) tell("The run came back with its result, but its scene was removed meanwhile. Its file is under Generated in Settings ▸ Generated & Output Files until FunUI starts again.");
       });
     };
     const offRun = g.subscribe((state) => { recover(state); draw(); }), offJobs = onJobs(draw);          // the Stop button also shows while an Upscale or Interpolate runs

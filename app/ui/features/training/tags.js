@@ -56,8 +56,9 @@ export function tagsStep({ app, session, go, ui, peek }) {
   } });
 
   // --- bulk edits on the selected (or all, when nothing is selected)
-  const tagBox = c.input.md({ label: "Tag", placeholder: "the tag to add, remove or replace" });
-  const toBox = c.input.md({ label: "Replace with", placeholder: "the new tag" });
+  const typed = (ui.typed ||= { tag: "", to: "" });          // kept across a redraw: one comes every second while a tagger works
+  const tagBox = c.input.md({ label: "Tag", placeholder: "the tag to add, remove or replace", value: typed.tag, onInput: (v) => { typed.tag = v; } });
+  const toBox = c.input.md({ label: "Replace with", placeholder: "the new tag", value: typed.to, onInput: (v) => { typed.to = v; } });
   const target = () => (sel.size ? sel : null);
   const apply = async (op) => {
     const word = tagBox.value;
@@ -68,6 +69,7 @@ export function tagsStep({ app, session, go, ui, peek }) {
     let n = 0;
     session.edit((d) => { n = bulk(d.items, op, word, toBox.value, target()); });
     c.toast.info({ text: n ? `Changed ${n} caption${n > 1 ? "s" : ""}${sel.size ? " (selected)" : " (all)"}.` : "Nothing changed." });
+    ui.typed = null;
     ui.redraw();
   };
   const bar = c.region.stack({ gap: "sm", children: [c.field.row({ fields: [c.field.default({ label: "Tag", control: tagBox }), c.field.default({ label: "Replace with", hint: "Only for the Replace button.", control: toBox })] }), reach,

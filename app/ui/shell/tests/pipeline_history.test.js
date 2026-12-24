@@ -32,12 +32,10 @@ test("a pull over a slider is one step, two separate changes of it are two", asy
   assert.deepEqual([s.h.size, s.h.last().changes[0].was, s.h.last().changes[0].now], [2, 3, 4]);
 });
 
-test("what belongs together is one step, with what is kept elsewhere; what the app does by itself is none", async () => {
+test("what belongs together is one step, with what is kept elsewhere", async () => {
   const s = stand(); let size = 720;
   await s.h.together(async () => { size = 1080; s.put("steps", 20); s.put("cfg", 5); }, { changes: [{ label: "Size", was: 720, now: 1080 }], undo: () => { size = 720; } });
   assert.deepEqual([s.h.size, s.h.last().changes.length], [1, 2]);
-  await s.h.quietly(async () => s.set("a", "enabled", true));
-  assert.equal(s.h.size, 1);
   await s.h.undo();
   assert.deepEqual([s.at(), size], [[8, 1, 1], 720]);
   await s.h.together(async () => { size = 1080; }, { changes: [{ label: "Size", was: 720, now: 1080 }], undo: () => { size = 720; } });

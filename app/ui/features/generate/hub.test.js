@@ -235,7 +235,7 @@ test("a scene removed while it was being made: the result is not dropped in sile
   app.project.addMadeTo = async (_id, fn) => fn(doc);
   const before = document.body.textContent;
   await app.runner.units(["a"]);
-  assert.match(document.body.textContent.replace(before, ""), /was removed while it was being made.*a\.mp4/);
+  assert.match(document.body.textContent.replace(before, ""), /was removed while it was being made.*Undo.*Generated & Output Files/);
 });
 
 test("a picture no longer in the media bin is dropped from the scene before the run, and said, instead of failing in the backend", async () => {
@@ -262,12 +262,10 @@ test("with New seed every Generate off, the seed node's own number runs, and the
   assert.notEqual(sent[1].s.seed, undefined, "the default draws a fresh one");
 });
 
-test("Quick A/B runs the picked scene with every enhancement off and the seed its clip was made with, then puts the enhancements back", async () => {
+test("Quick A/B runs the picked scene with every enhancement off and the seed its clip was made with; the next Generate has them again", async () => {
   const sent = [];
-  let off = false;
-  const { app, doc } = rig("idle", { generate: async ({ inputs }) => { sent.push({ inputs, off }); return true; } });
-  app.pipeline.allOff = () => off;
-  app.pipeline.setAllOff = async (on) => { off = on; };
+  const { app, doc } = rig("idle", { generate: async ({ inputs, slots }) => { sent.push({ inputs, off: slots[0].off }); return true; } });
+  app.pipeline.plainRun = (slots) => slots.map((s) => ({ ...s, off: true }));
   app.selection.ids = ["a"];
   await app.runner.quickAB();
   assert.equal(sent.length, 0, "no earlier run, nothing to compare with");
@@ -277,22 +275,19 @@ test("Quick A/B runs the picked scene with every enhancement off and the seed it
   doc.editor_settings = {};                                   // the default: a fresh seed every Generate, which Quick A/B must override
   await app.runner.quickAB();
   assert.equal(sent.length, 1);
-  assert.equal(sent[0].off, true, "enhancements were off while the run was queued");
+  assert.equal(sent[0].off, true, "enhancements are off in what the run gets");
   assert.equal(sent[0].inputs.s.seed, 1234);
-  assert.equal(off, false, "and are on again afterwards");
   assert.equal(app.lastRun.seed, 1234);
   await app.runner.units(["a"], 1);
   assert.notEqual(sent[1].inputs.s.seed, 1234, "the next ordinary Generate is fresh again");
-  off = true;                                                 // already plain: stays plain
-  await app.runner.quickAB();
-  assert.equal(off, true);
+  assert.equal(sent[1].off, undefined);
 });
 
 test("Quick A/B sends the words its clip was made with, not a new draw; a text changed since is expanded anew", async () => {
   const sent = [];
   const { app, doc } = rig("idle", { generate: async ({ inputs, made }) => { sent.push(made.expandedText); return true; } });
   app.pipeline.slots = () => [{ id: "s", roles: [{ at: "generation.seed", input: "seed" }], inputs: {} }, { id: "p", roles: [{ at: "generation.prompt", input: "text" }], inputs: {} }];
-  app.pipeline.allOff = () => true;
+  app.pipeline.plainRun = (slots) => slots;
   app.selection.ids = ["a"];
   const text = doc.scenes[0].text || "";
   doc.scene_renders = { a: { media: { filename: "old.mp4" }, promptId: "p0", seed: 5, text, expandedText: "the drawn words" } };
@@ -314,8 +309,7 @@ test("Quick A/B ends with the clip from before and the new clip, labelled, side 
   let n = 0;
   const { app, doc } = rig("idle", { generate: async () => true });
   Object.defineProperty(app.generate.run.state, "images", { get: () => [{ filename: `new${++n}.mp4` }] });
-  app.pipeline.allOff = () => false;
-  app.pipeline.setAllOff = async () => {};
+  app.pipeline.plainRun = (slots) => slots;
   app.selection.ids = ["a"];
   doc.scene_renders = { a: { media: { filename: "old.mp4" }, promptId: "p0", seed: 5 } };
   app.generate.run.state.promptId = "p1";
@@ -599,4 +593,28 @@ test("a note about the pipeline is said once per Generate, and the page listens 
   assert.deepEqual(kinds.filter((k) => !handlers[k]), []);
   handlers.warn("Sharpness sits out."); handlers.warn("Sharpness sits out."); handlers.warn(null);
   assert.equal(document.body.textContent.split("Sharpness sits out.").length - 1, 1);
+});
+
+test("a result goes on the half that is left when the scene was split and its first half removed", async () => {
+  const { handlers, doc } = rig("done");
+  doc.scenes = [{ id: "b", gen_unit_id: "a", cut_offset_frames: 0 }];
+  handlers.adopt({ sceneId: "a", projectId: "P" });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(doc.scene_renders.b.media.filename, "a.mp4");
+});
+
+test("the page counts the scenes that still wait, and says so when it was loaded again before their turn", async () => {
+  const kept = new Map(), was = globalThis.sessionStorage, seen = [];
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k) } });
+  try {
+    const { app, doc } = rig("idle", { generate: async () => { seen.push([app.runner.waiting(), kept.size]); return true; } });
+    doc.scenes = [{ id: "a", text: "x" }, { id: "b", text: "y" }, { id: "c", text: "z" }];
+    await app.runner.units(["a", "b", "c"], 1);
+    assert.deepEqual(seen, [[2, 1], [1, 1], [0, 0]]);
+    assert.deepEqual([app.runner.waiting(), kept.size], [0, 0]);
+    kept.set("funui.generate-waiting", JSON.stringify({ pid: "P", n: 2 }));
+    rig("idle");
+    assert.match(document.body.textContent, /2 scenes that waited were not started/);
+    assert.equal(kept.size, 0, "said once");
+  } finally { Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: was }); }
 });

@@ -289,6 +289,22 @@ test("Tags step: Remove selected takes the ticked items out of the set and saves
   off();
 });
 
+test("Tags step: what is typed for the bulk edit stays while a tagger is being downloaded", async () => {
+  const f = fake();
+  f.api.trainTaggers = async () => ({ taggers: [{ id: "wd_vit_v3", title: "WD ViT v3", state: "downloading", hint: "", done: 1, total: 9 }] });
+  const { button, off } = await open(f);
+  button.click();
+  await wait(60);
+  click("Next: tags").click();
+  await wait(20);
+  const box = (name) => document.querySelector(`input[aria-label="${name}"]`), was = box("Tag");
+  for (const [name, word] of [["Tag", "cat"], ["Replace with", "lion"]]) { box(name).value = word; box(name).dispatchEvent(new window.Event("input", { bubbles: true })); }
+  for (let i = 0; i < 40 && box("Tag") === was; i += 1) await wait(100);
+  assert.notEqual(box("Tag"), was, "drawn again");
+  assert.deepEqual([box("Tag").value, box("Replace with").value], ["cat", "lion"]);
+  off();
+});
+
 test("rated results are shown as pictures, and only the picked ones are added", async () => {
   const f = fake();
   f.api.trainRated = async () => ({ results: [

@@ -5,7 +5,7 @@ import { genUnitId, isGenerative } from "../../shell/scenes.js";
 import { fold } from "../inspector/fold.js";
 import { pickTake, stepTake, takesOf } from "../../shell/takes.js";
 import { mood } from "../../shell/mood.js";
-import { FOLDERS } from "../../shell/renders.js";
+import { FOLDERS, keyOf } from "../../shell/renders.js";
 
 const COUNTS = [2, 3, 4, 6, 8];
 
@@ -24,7 +24,7 @@ export default {
       } });
     host.append(many.node);
     const section = {
-      key: (sc, pr) => { const t = takesOf(pr, sc); return `${t.list.length}|${t.at}|${t.head.rating}`; },
+      key: (sc, pr) => { const t = takesOf(pr, sc); return `${t.list.map((x) => (x.media ? keyOf(x.media) : "") + (x.promptId || "")).join()}|${t.at}|${t.head.rating}`; },
       rows: (sc, pr) => {
         const { list, at } = takesOf(pr, sc);
         const bare = !(pr.scene_renders || {})[takesOf(pr, sc).head.id];          // the file of the one on the clip is gone: the others can still be put there

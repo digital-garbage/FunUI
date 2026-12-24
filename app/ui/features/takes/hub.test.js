@@ -15,7 +15,11 @@ test("it adds a Takes button and a Scene-tab section that steps through the take
   const off = hub.setup({ host, app });
   assert.match(host.textContent, /Takes/);
   const [section] = app.sceneSections;
-  assert.equal(section.key(doc.scenes[0], doc), "2|1|");
+  const shown = section.key(doc.scenes[0], doc), [first] = doc.scene_variants.a;
+  assert.equal(section.key(doc.scenes[0], doc), shown);
+  doc.scene_variants.a[0] = { ...first, media: { filename: "0.mp4" }, promptId: "p0" };
+  assert.notEqual(section.key(doc.scenes[0], doc), shown, "as many takes, but not the same ones");
+  doc.scene_variants.a[0] = first;
   assert.equal(section.rows(doc.scenes[0], doc).length, 1);
   doc.scene_variants.a.pop();
   assert.deepEqual(section.rows(doc.scenes[0], doc), [], "one take is nothing to step through");

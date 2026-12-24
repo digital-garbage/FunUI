@@ -37,7 +37,7 @@ export function changesBetween(before, after) {
 
 export function createPipelineHistory({ pipeline, projectId = () => null, now = () => Date.now() }) {
   const steps = [], heard = new Set();
-  let base = null, owner = null, quiet = 0, going = false, bundle = null;
+  let base = null, owner = null, going = false, bundle = null;
   const look = () => { const snap = pipeline.snapshot(); return snap && { snap, values: clone(pipeline.currentValues()) }; };
   const say = () => heard.forEach((fn) => { try { fn(); } catch (err) { console.error(err); } });
   const push = (step) => { steps.push(step); if (steps.length > MOST) steps.shift(); say(); };
@@ -50,7 +50,7 @@ export function createPipelineHistory({ pipeline, projectId = () => null, now = 
     base = next;
     if (!changes.length) return;
     if (kind === "load") { steps.length = 0; return say(); }          // another pipeline was put in: the steps belong to the one before
-    if (quiet || going) return;
+    if (going) return;
     const last = steps[steps.length - 1];
     if (bundle) { if (bundle.step) bundle.step.changes = changesBetween(bundle.step.before, next); else push(bundle.step = { before, changes, at: now() }); return; }
     if (last && last.before && changes.length === 1 && last.changes.length === 1 && now() - last.at < TOGETHER
@@ -74,7 +74,6 @@ export function createPipelineHistory({ pipeline, projectId = () => null, now = 
       }
     },
     /** What `make` changes is not the person's own change, so it is no step. */
-    async quietly(make) { quiet += 1; try { return await make(); } finally { quiet -= 1; } },
     /** Takes the newest change back. -> "" or why it could not. */
     async undo() {
       const step = steps[steps.length - 1];

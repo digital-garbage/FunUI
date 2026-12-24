@@ -92,7 +92,7 @@ test("Quick A/B is an opt-in wheel action, offered as soon as it is ticked, and 
   const project = createProject({});
   await project.start();
   let ran = 0;
-  const app = { dom: createDom(), project, pipeline: { allOff: () => false, setAllOff: async () => {} }, actions: [], editorSettings: [], lastRun: { n: 0 }, runner: { quickAB: async () => { ran += 1; } } };
+  const app = { dom: createDom(), project, pipeline: { allOff: () => false, setAllOff: async () => {}, plainRun: (s) => s }, actions: [], editorSettings: [], lastRun: { n: 0 }, runner: { quickAB: async () => { ran += 1; } } };
   const off = hub.setup({ host: document.createElement("div"), app });
   try {
     const a = app.actions.find((x) => x.id === "quick-ab");
