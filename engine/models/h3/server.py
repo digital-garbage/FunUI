@@ -292,9 +292,9 @@ class H3:
 
     def load_video_decoder(self, path):
         """Another video VAE file, for the decode only: (vae, info). Works in the main VAE's dtype."""
-        dtype = next(self.video_vae.parameters()).dtype
+        dtype = getattr(self.video_vae, "compute_dtype", None) or next(self.video_vae.parameters()).dtype
         vae, info = load_video_vae(path, dtype)
-        if info.kind not in ("video", "sol_video") or getattr(vae, "decoder", None) is None:
+        if info.kind not in ("video", "sol_video", "crisp_video") or getattr(vae, "decoder", None) is None:
             raise ValueError(f"{Path(path).name} has no video decoder that fits MiniMax H3.")
         return vae, info
 

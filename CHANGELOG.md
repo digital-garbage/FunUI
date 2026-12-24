@@ -4,6 +4,7 @@ What is new in each version, in plain words. Newest first.
 
 ## [6.0.0] "Dulcet Daffodil" - unreleased
 
+- MiniMax H3 supports CrispVAE in BF16 and INT8 ConvRot. Select a combined file as the main video VAE, or use **Decode-only VAE** for a decoder file and keep the main encoder for references. The content anchor covers the whole clip or, in Streaming, the current decode window.
 - FunUI runs on its own engine and needs no other backend.
 - MiniMax H3 (video with sound), MiniMax H3-Image and Stable Diffusion 1.5 run natively. Compared with ComfyUI, results match and speed is on par on an RTX PRO 6000.
 - Quantized model files (int8, nvfp4, mxfp8, and w3a8 to w6a8, which take 3 to 6 bits a value) run as they are. The packed ones are unpacked to int8 once where the card has the room, and at every step where it has not.

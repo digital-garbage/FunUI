@@ -17,6 +17,6 @@ REQUIRES = ["video_stream"]
 
 SETTINGS = {
     "file": {"type": "model", "kind": "vae", "fits": "h3:video_vae", "default": "", "label": "Decode-only VAE",
-             "hint": "A separate VAE used only for the final decode, such as Sol-H3-VAE, which decodes faster than the model's own. "
+             "hint": "Choose a decoder such as CrispVAE or Sol-H3-VAE. The main video VAE still encodes references. Streaming computes the CrispVAE anchor over each decode window. "
                      "None decodes with the model's own VAE."},
 }

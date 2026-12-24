@@ -7,8 +7,8 @@ identical to ComfyUI, so the same state dict loads with strict=True.
 
 Differences from the original: no comfy or comfy_kitchen imports. The fused
 kitchen kernels (norm+pad, fp16 conv, rms+rope) are replaced by the plain torch
-ops they compute, attention uses scaled_dot_product_attention, and the int8
-quantized decoder is not supported.
+ops they compute. Attention uses scaled_dot_product_attention. CrispVAE uses
+FunUI's INT8 projections when the file contains ConvRot weights.
 """
 
 import contextlib
@@ -333,6 +333,8 @@ class FeedForward(nn.Module):
 
     def forward(self, x, pre_norm, residual, residual_scale):
         h = self.w1(_rms_norm(x, pre_norm))
+        if hasattr(self.w2, "forward_swiglu"):
+            return torch.addcmul(residual, self.w2.forward_swiglu(h), residual_scale)
         gate, up = h.chunk(2, dim=-1)
         h = F.silu(gate).mul_(up)
         return torch.addcmul(residual, self.w2(h), residual_scale)
@@ -464,7 +466,7 @@ class NonCausalViT3DDecoder(nn.Module):
 
     def __init__(self, patch_size=16, patch_size_t=4, in_channels=24, out_channels=3, num_layers=24, heads=32, dim_head=64,
                  rope_theta=100.0, rope_dim_ratio=0.75, bias=True, eps=1e-5, num_register_tokens=4,
-                 window=16, block=5, time_shift=2, frames_to_trim=3):
+                 window=16, block=5, time_shift=2, frames_to_trim=3, crisp_config=None):
         super().__init__()
         dim = heads * dim_head
         self.patch_size, self.patch_size_t, self.out_channels = patch_size, patch_size_t, out_channels
@@ -478,6 +480,15 @@ class NonCausalViT3DDecoder(nn.Module):
         self.norm_out = LayerNorm(dim, eps=eps)
         self.proj_out = Linear(dim, out_channels * patch_size_t * patch_size * patch_size, bias=bias)
         self.pos_embed = RotaryEmbeddingND(int(dim_head * rope_dim_ratio), rope_theta, n_dim=3)
+
+        self.tap_at = None
+        if crisp_config is not None:
+            from .crisp import ContentAnchor, DetailHead
+            self.tap_at, dilations, depth = crisp_config
+            self.anchor = ContentAnchor(dim)
+            self.tap_gate = nn.ModuleList(Linear(dim + 512, 512) for _ in range(2))
+            self.tap_up = nn.ModuleList(Linear(512, dim) for _ in range(2))
+            self.detail = DetailHead(dim, dilations, depth)
 
     def _build_geometry(self, T, H, W):
         """CPU index tables for one latent shape: clip rows are block-major (a block's tokens in (t, y, x) order,
@@ -523,7 +534,7 @@ class NonCausalViT3DDecoder(nn.Module):
             geo["shifts"].append({"ids": ids, "windows_at": windows_at, "blocks_at": blocks_at})
         return geo
 
-    def iter_decode(self, z):
+    def iter_decode(self, z, only_first=False):
         """z: [1, C, T, H, W] -> yields (first frame index, pixels [1, 3, F, 16H, 16W]) per native block.
 
         Only the residual stream spans the clip; each layer streams over blocks with a ring of q/k/v slots."""
@@ -536,18 +547,31 @@ class NonCausalViT3DDecoder(nn.Module):
         shifts = [(sh["ids"].to(dev), [[(qi.to(dev), ki.to(dev)) for qi, ki in wins] for wins in sh["windows_at"]],
                    sh["blocks_at"]) for sh in geo["shifts"]]
         x = torch.empty(rows[-1][1], D, dtype=z.dtype, device=dev)
-        x[geo["tok"].to(dev)] = self.x_embedder(z[0].permute(1, 2, 3, 0).reshape(-1, C))
-        x[geo["glob"].to(dev)] = torch.cat([self.register_tokens[0].to(dtype=x.dtype, device=x.device), x.new_zeros(1, D)], 0).repeat(len(rows), 1)
+        registers = torch.cat([self.register_tokens[0].to(x), x.new_zeros(1, D)], 0)
+        if self.tap_at is None:
+            x[geo["tok"].to(dev)] = self.x_embedder(z[0].permute(1, 2, 3, 0).reshape(-1, C))
+            x[geo["glob"].to(dev)] = registers.repeat(len(rows), 1)
+        else:
+            from .crisp import inject
+            # Avoid a second clip-sized embedding while forming the anchor.
+            for (start, end), block in zip(rows, z[0].split(self.block, dim=1)):
+                x[start:end - S] = self.x_embedder(block.permute(1, 2, 3, 0).reshape(-1, C))
+                x[end - S:end] = registers
+            anchor = self.anchor(x, rows, S, H, W)
         q, k, v = (torch.empty(R * slot_rows, heads, dh, dtype=z.dtype, device=dev) for _ in range(3))
         attn_out = torch.empty(R * slot_rows, D, dtype=z.dtype, device=dev)
         for li, blk in enumerate(self.blocks):
+            if li == self.tap_at:
+                inject(self, x, rows, anchor, 0)
             attn, (ids, windows_at, blocks_at) = blk.attn, shifts[li % 2]
             for b, (r0, r1) in enumerate(rows):
                 s0 = (b % R) * slot_rows
                 s1 = s0 + r1 - r0
                 qkv = attn.to_qkv(_rms_norm(x[r0:r1], blk.norm1))
                 qq, kk, vv = qkv.view(1, r1 - r0, heads, 3 * dh).chunk(3, -1)
-                qq, kk = rms_rope_split_half(qq, kk, self.pos_embed(ids[None, r0:r1].to(z.dtype)), attn.eps)
+                positions = ids[None, r0:r1]
+                rope = self.pos_embed(positions).to(z.dtype) if self.tap_at is not None else self.pos_embed(positions.to(z.dtype))
+                qq, kk = rms_rope_split_half(qq, kk, rope, attn.eps)
                 q[s0:s1], k[s0:s1], v[s0:s1] = qq[0], kk[0], vv[0]
                 for qi, ki in windows_at[b]:
                     attn_out[qi] = attn.attention(*(t.transpose(1, 2) for t in (q[qi], k[ki], v[ki])))
@@ -558,14 +582,28 @@ class NonCausalViT3DDecoder(nn.Module):
                 for c in blocks_at[b]:
                     c0, c1 = rows[c]
                     cs = (c % R) * slot_rows
-                    x[c0:c1] = blk.post_attention(attn_out[cs:cs + c1 - c0], x[c0:c1])
+                    step = 6144 if self.tap_at is not None else c1 - c0
+                    for i in range(0, c1 - c0, step):
+                        j = min(i + step, c1 - c0)
+                        x[c0 + i:c0 + j] = blk.post_attention(attn_out[cs + i:cs + j], x[c0 + i:c0 + j])
         del q, k, v, attn_out, shifts
+        if self.tap_at is not None:
+            inject(self, x, rows, anchor, 1)
+            del anchor
+        state = {}
         f0 = 0
         for r0, r1 in rows:
-            y = unpatchify(self.proj_out(self.norm_out(x[r0:r1 - S]))[None], 1, (r1 - r0 - S) // (H * W), H, W,
+            tokens = self.norm_out(x[r0:r1 - S])
+            y = unpatchify(self.proj_out(tokens)[None], 1, (r1 - r0 - S) // (H * W), H, W,
                            self.out_channels, self.patch_size_t, self.patch_size)
             y = y[:, :, self.frames_to_trim:]  # the first latent of a block keeps one of its four frames
+            if only_first:
+                y = y[:, :, :1]
+            if self.tap_at is not None:
+                y = self.detail(tokens, y, H, W, self.frames_to_trim, state)
             yield f0, y
+            if only_first:
+                break
             f0 += y.shape[2]
 
 
@@ -965,7 +1003,7 @@ class MiniMaxH3VideoVAE(nn.Module):
             # the stock decoder's still path
             z = z.repeat(1, 1, self.decoder.block, 1, 1)
         for i in range(z.shape[0]):
-            for f0, part in self.decoder.iter_decode(self.post_quant_conv(z[i:i + 1])):
+            for f0, part in self.decoder.iter_decode(self.post_quant_conv(z[i:i + 1]), only_first=still):
                 if still:
                     output_buffer[i:i + 1].copy_(self._finalize_pixels(part[:, :, :1]))
                     break
@@ -1034,6 +1072,8 @@ class MiniMaxH3VideoVAE(nn.Module):
         return dec
 
     def encode(self, x, device=None):
+        if not hasattr(self, "encoder"):
+            raise ValueError("This video VAE only decodes. Use a VAE with an encoder for references and select the other file under Decode-only VAE.")
         # x: [B, 3, T, H, W] in [-1, 1] -> normalized latents [B, 24, T_lat, H/16, W/16]
         if x.ndim == 4:
             x = x.unsqueeze(2)
@@ -1132,7 +1172,7 @@ class MiniMaxH3ImageVAE(H3ImageVAE):
 
 @dataclass
 class H3VAEInfo:
-    kind: str  # "video", "sol_video", "ph3_image" or "h3_image"
+    kind: str  # "video", "sol_video", "crisp_video", "ph3_image" or "h3_image"
     latent_channels: int
     spatial_ratio: int
     not_video: bool
@@ -1206,7 +1246,9 @@ def create_h3_vae(sd, metadata=None):
     The returned sd is the state dict to load (the Sol decoder's unprefixed keys get a "decoder." prefix and
     missing latent statistics are filled in). Call model.load_state_dict(sd) afterwards, or use load_h3_vae.
     """
-    if any(k.endswith(".comfy_quant") for k in sd):
+    crisp = "anchor.query" in sd or "decoder.anchor.query" in sd
+    quantized = any(k.endswith(".comfy_quant") for k in sd)
+    if quantized and not crisp:
         sd = dequantize_state_dict(sd)
     if "blocks.0.scale1" in sd:  # Sol-H3-VAE as released: the decoder unprefixed, possibly merged with the H3 encoder
         top = ("encoder", "quant_conv", "post_quant_conv", "latents_mean", "latents_std")
@@ -1219,6 +1261,15 @@ def create_h3_vae(sd, metadata=None):
     noncausal = "decoder.blocks.0.scale1" in sd  # Sol-H3-VAE: distilled whole-clip decoder
     block_prefix = "decoder.blocks." if noncausal else "decoder.transformer_blocks."
     layers = sum(k.startswith(block_prefix) and k.endswith(".scale1") for k in sd)
+    decoder_kwargs = {}
+    if crisp:
+        from .crisp import config
+        if not noncausal:
+            raise ValueError("CrispVAE requires the H3 Sol decoder blocks.")
+        decoder_kwargs["crisp_config"] = config(metadata, layers)
+        # Decoder-only exports store the same pointwise projection as a matrix.
+        if sd["post_quant_conv.weight"].ndim == 2:
+            sd["post_quant_conv.weight"] = sd["post_quant_conv.weight"][:, :, None, None, None]
     still_frame = None
     if metadata is not None and metadata.get("h3_t1_direct") == "true" and not noncausal:  # stock decoder fine-tuned for single-latent stills
         still_frame = int(metadata.get("h3_t1_output_slice", 3))
@@ -1236,8 +1287,12 @@ def create_h3_vae(sd, metadata=None):
             kind = "ph3_image"
     else:
         model = MiniMaxH3VideoVAE(num_layers=layers, still_frame=still_frame, encoder_kept_blocks=kept,
-                                  encoder="encoder.conv_in.weight" in sd, decoder=layers > 0, noncausal_decoder=noncausal)
-        kind = "sol_video" if noncausal else "video"
+                                  encoder="encoder.conv_in.weight" in sd, decoder=layers > 0, noncausal_decoder=noncausal,
+                                  decoder_kwargs=decoder_kwargs)
+        kind = "crisp_video" if crisp else "sol_video" if noncausal else "video"
+        if crisp and quantized:
+            from backend.quant import install_quantized
+            sd = install_quantized(model, sd)
 
     # frames 17k+5 <-> latents 5k+2, 16x spatial
     latent_to_pixel = lambda a: max(1, (a - 2) // 5 * 17 + 5)
@@ -1263,7 +1318,12 @@ def create_h3_vae(sd, metadata=None):
                 latent_t = model.decoder.block
             tokens = latent_t * latent_h * latent_w
             block = min(latent_t, model.decoder.block) * latent_h * latent_w + model.decoder.num_global
-            return (tokens + block * (model.decoder.ring * 4 + 20)) * model.decoder.dim * _dtype_size(dtype) * 1.1
+            peak = (tokens + block * (model.decoder.ring * 4 + 20)) * model.decoder.dim
+            if crisp:
+                # Trimmed base and detail maps plus three frames of convolution scratch.
+                pixels = latent_h * latent_w * model.vae_ratio ** 2
+                peak = max(peak, tokens * model.decoder.dim + pixels * (17 * 12 + model.decoder.detail.frames * 160))
+            return peak * _dtype_size(dtype) * 1.1
         frames = latent_to_pixel(shape[2])
         height, width = shape[3] * 16, shape[4] * 16
         fixed = 150_000_000 if frames == 1 and still_frame is None else 110_000_000 if frames <= 22 else 270_000_000
@@ -1271,7 +1331,7 @@ def create_h3_vae(sd, metadata=None):
         return (9.5 * frames * height * width + fixed) * _dtype_size(dtype) * 1.03
 
     info = H3VAEInfo(kind=kind, latent_channels=24, spatial_ratio=16, not_video=not_video,
-                     working_dtypes=(torch.float16, torch.float32),
+                     working_dtypes=(torch.bfloat16, torch.float16, torch.float32) if crisp else (torch.float16, torch.float32),
                      latent_to_pixel_frames=latent_to_pixel, pixel_to_latent_frames=pixel_to_latent,
                      estimate_encode_memory=estimate_encode_memory, estimate_decode_memory=estimate_decode_memory)
     return model, info, sd
