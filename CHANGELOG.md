@@ -9,7 +9,7 @@ What is new in each version, in plain words. Newest first.
 - Quantized model files (int8, nvfp4, mxfp8, and w3a8 to w6a8, which take 3 to 6 bits a value) run as they are. The packed ones are unpacked to int8 once where the card has the room, and at every step where it has not.
 - `funui --remote` opens the whole app to other machines, and `funui-backend --remote` the backend alone: over https, with a link that holds the key and the machine's external address.
 - An optional encrypted direct door (`--direct`) moves files faster on rentals that forward a port; it is off unless asked for.
-- Settings ▸ Models & Pipeline has one page per kind of module (Sampling, Guidance and so on), and the search finds a single setting by its name and opens its page: also model fields (Weights, Precision, a LoRA's strength) and settings that are greyed out at the moment.
+- Settings ▸ Models & Pipeline has one page per kind of module (Sampling, Guidance and so on), and the search box of Settings finds a single setting or row by its name and opens its page: also model fields (Weights, Precision, a LoRA's strength) and settings that are greyed out at the moment.
 - Every module has one on/off switch. Its settings stay readable, greyed out, while it is off, and they are ordered from the main choice to the details.
 - The triangle on **Render** offers to save only the sound of the timeline, as one audio file.
 - A render is kept in the media bin by the app itself, so nothing is lost when the page is closed or loaded again meanwhile, and the page picks the running render up again.
@@ -39,7 +39,6 @@ What is new in each version, in plain words. Newest first.
 - Two titles one after another never lie on each other: the second takes over at its own frame, and in the middle of a blend between two clips.
 - Render draws moving WebP and GIF pictures as the monitor shows them, and turns PNG and WebP pictures the way their camera noted.
 - Clips a browser recorded (WebM without a length) can be rendered, and clips of wide pixels from some cameras keep their shape everywhere.
-- Loading a project file says which video clips, sounds and picture overlays of its timeline are not in your media bin.
 - After a scene was split, its parts can be made shorter, longer or cut again: the next Generate gives every part its own piece of the new video.
 - Carry-over length counts its frames at the rate the model makes them, also when the project plays at another FPS.
 - A button or menu entry whose work fails says why, and tags that could not be written into their training set are offered again.
@@ -62,7 +61,7 @@ What is new in each version, in plain words. Newest first.
 - **Video input** in the Project tab prepares a reference video: it is cropped, resized and cut to the chosen frames on this computer, and the run gets the finished clip. Its settings are greyed out while it is off, and offer the size the project really uses.
 - Changing the model in Settings picks that model's own files instead of keeping the last model's.
 - Streaming in SparkStreamer mode without its adapter file is refused before the run, with the name of the file it needs.
-- Short messages, such as why a connection failed, are seen above Settings and the Log. The search box of Settings finds the rows of every page.
+- Short messages, such as why a connection failed, are seen above Settings and the Log.
 - A failed generation stays in the corner card, with the scene and the reason, until you close it or start the next one.
 - A new shortcut with a name that is taken is refused instead of replacing the older one.
 - Emptying the box of **Global prompt** empties the prompts it showed. The scenes stay.
@@ -88,7 +87,7 @@ What is new in each version, in plain words. Newest first.
 - Sound that starts later than its picture stays in its place in renders, prepared reference videos and training, a clip cut past the end of its sound renders silent instead of failing the render, and a render that fails gives ffmpeg's reason.
 - The Training button follows the add-on of the connected backend, also when that is another computer. The first tagger download brings the package that runs it.
 - A scene with a First frame and references: the prompt enhancer is shown only the references (all pictures for a model that makes pictures), and `<Picture 1>` in the prompt is always the first reference. The video model still gets both, so the clip starts on your picture. The Scene tab says so where both are chosen.
-- A project file that is loaded says what could not be read from it and when its pictures are not in this media bin. A damaged clip is named when a render fails on it, and a request the app cannot carry out is answered with a sentence.
+- A project file that is loaded says what could not be read from it and which pictures, video clips, sounds and picture overlays of it are not in this media bin. A damaged clip is named when a render fails on it, and a request the app cannot carry out is answered with a sentence.
 - What is dropped or picked while another project is being opened no longer lands in that one.
 - Update, switch and roll back say when a render, an export or a clip tool is still being made. A video or picture nothing can be read from is said when it is added.
 - What cannot run is said before the run instead of after the wait: Streaming with the Steppe upscaler, SparkStreamer with Few-step, Continue motion with a growing picture or a pi-H3 DWD adapter, more than 3 reference clips or sounds for MiniMax H3, and a file that is no video decoder in Decode-only VAE.
@@ -150,7 +149,7 @@ What is new in each version, in plain words. Newest first.
 - Quick A/B says when the prompt or the length was changed after the earlier clip was made, so the enhancements are not blamed for it.
 - Quick A/B compares with the clip as the model made it, also when it was upscaled or interpolated since, and says so when only the changed one is left.
 - A video that was upscaled and interpolated is not offered the same step again after the page is loaded again.
-- Effects and the transition of a clip are removed one by one: **+ Add** has an entry for each.
+- The effects of a clip and its transition are removed separately: **+ Add** has an entry for each.
 - Cut words are saved when you leave their box.
 - **The project's size** under Final render size is the Width and Height the project generates at, also for the picture shape the enhancer is told.
 - A text or picture laid over a place that is already taken gets a lane of its own, and its window greys out what its switches turn off.

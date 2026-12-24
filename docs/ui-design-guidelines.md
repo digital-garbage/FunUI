@@ -164,7 +164,7 @@ Use plain words. Apply it to every label, hint, error and toast.
 - Short and plain. A label is a noun or a short verb phrase ("Steps", "Save project").
 - A hint is one sentence that says what the setting does for the result, not how it works inside ("Keeps the first picture's look through the clip").
 - Sentence case. No ending full stop on a label. A hint ends with one.
-- A plain hyphen. No em dash or en dash anywhere in the repo, docs and code strings included. Existing code comments still contain some; do not add more.
+- A plain hyphen. No em dash or en dash anywhere in the repo, docs and code strings included.
 - An error says what happened and what to do next ("The seed must be a whole number"). It never shows a stack trace or an internal name.
 - Do not promise what is only likely. Not "always", not "guaranteed". Say "usually" or describe the setting.
 - Do not describe a feature by its mechanism first. Lead with what the person gets.

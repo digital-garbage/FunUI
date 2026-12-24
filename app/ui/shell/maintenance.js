@@ -33,7 +33,7 @@ export function watchRestarts({ api, flush, reload = () => hardReload(), every =
     }
     if (phase === "failed" && m.error && m.error !== mem.failed) { mem.failed = m.error; if (onFailed) onFailed(m.error); }
     if (mem.active && h && h.backend === "") {            // down while it restarts: still held, and a way out when it takes too long
-      if (now() - mem.seen > giveUp) return onBlock({ text: "The backend did not come back after the install. Restart it from Settings, Backend, or look at its log.", lost: true });
+      if (now() - mem.seen > giveUp) return onBlock({ text: "The backend did not come back after the install. Look for it again in Settings > Backend, or start FunUI again. The Log says what went wrong.", lost: true });
       return onBlock({ text: "The backend is restarting. Generate is back when it is ready." });
     }
     mem.active = false;

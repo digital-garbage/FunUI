@@ -147,7 +147,7 @@ Variants are listed after the group. Props shown are the ones every use needs; t
 | `popover` | `anchored` | Positioned by `internals/anchor.js`, flips at an edge. `keepFocus`: a click inside leaves the caret in the text box it helps with. |
 | `menu` | `dropdown`, `context` | A context menu is anchored to a point, not an element. Rows: `{id, label, icon, hint, danger, disabled}`, `{heading}`, `{separator}`, `{text}` (a small note), `checked: true/false` (a choice), `busy: true` (greyed and turning until known), `items: [...]` (a menu beside the row). `.setItems(items)` swaps the rows while it is open: open the menu at once and fill in what has to be asked for. |
 | `tooltip` | `default` | |
-| `floating` | `window`, `corner` | `window` is a draggable window (the Settings and Sampler windows). `corner` is a small button pinned inside the bottom-right corner of `anchor` (a handle or a node); it follows the box and calls `onGone` when the box leaves. |
+| `floating` | `window`, `corner` | `window` is a draggable window (the Composer). `corner` is a small button pinned inside the bottom-right corner of `anchor` (a handle or a node); it follows the box and calls `onGone` when the box leaves. |
 | `slideOver` | `md` | A panel that slides in from the side. |
 | `overlay` | `blocking` | `message`. Blocks the page while something runs. |
 
