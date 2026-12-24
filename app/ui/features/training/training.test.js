@@ -613,6 +613,19 @@ test("Tags go into the set they were asked for, in the way chosen then, also whe
   assert.deepEqual([last[1], last[2].items[0].caption], ["dogs", "dog"]);
 });
 
+test("Tagging that was stopped gives the tags it had made, once", async () => {
+  const f = fake(), taken = [];
+  const job = { state: "cancelled", done: 1, total: 2, results: { aaaaaaaaaaaa: ["dog"] }, set: "cats", mode: "add", taken: false };
+  f.api.trainAutotagState = async () => ({ ...job });
+  f.api.trainAutotagTaken = async () => { taken.push(1); job.taken = true; return { ok: true }; };
+  const { button, off } = await open(f);
+  button.click(); await wait(80); button.click(); await wait(40); button.click(); await wait(80);
+  assert.deepEqual(f.calls.filter((x) => x[0] === "save").map((x) => x[2].items[0].caption), ["cat, grey, dog"]);
+  assert.equal(taken.length, 1);
+  assert.match(document.body.textContent, /Tagging was stopped\. Tagged 1 item/);
+  off();
+});
+
 test("A page opened while the set is being sent shows it, and Stop works from there", async () => {
   const f = fake();
   f.api.trainRun = async () => ({ run: "send1", state: "queued", message: "Sending 1 of 2 to the backend", loss: [], loss_from: 0, step: 0, total: 50 });

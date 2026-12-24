@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { interpolate, modeLabel } from "./job.js";
-import { derived, gaveUp, onGaveUp, swap, wentThrough, waitJob, jobsRunning, onJobs, stopJobs, JobStopped } from "../../shell/renders.js";
+import { derived, gaveUp, onGaveUp, swap, untouched, wentThrough, waitJob, jobsRunning, onJobs, stopJobs, JobStopped } from "../../shell/renders.js";
 
 const m = (f, sub = "") => ({ filename: f, subfolder: sub, type: "output" });
 
@@ -33,6 +33,14 @@ test("a file that went through a step is never offered it again, whichever order
   derived(up, both, "interpolate");                                   // upscaled first, then interpolated
   assert.ok(wentThrough(both, "upscale") && wentThrough(both, "interpolate"));    // so the upscale's "always" cannot take it again: no loop
   assert.ok(wentThrough(fi, "interpolate") && !wentThrough(fi, "upscale"));       // interpolated first: still upscalable once
+});
+
+test("the steps are saved with the file, so a page loaded again still knows them", () => {
+  const up = m("s_up.mp4", "funui_upscaled"), both = m("s_up_x2.mp4", "funui_interpolated");
+  derived(up, both, "interpolate");
+  const read = { ...JSON.parse(JSON.stringify(both)), filename: "s_read.mp4" };                  // a name this page has not seen
+  assert.ok(wentThrough(read, "upscale") && wentThrough(read, "interpolate") && !untouched(read));
+  assert.ok(untouched(m("s_raw.mp4")));
 });
 
 test("the interpolated file replaces the render everywhere it played", () => {

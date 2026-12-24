@@ -134,11 +134,12 @@ export default {
         const was = ui.tagger.job && ui.tagger.job.state;
         const job = await api.trainAutotagState();
         ui.tagger.job = job;
-        if (job.state === "done" && !job.taken && !takingTags) {          // also one that ended while this window was closed
+        const stopped = job.state === "cancelled";
+        if ((job.state === "done" || (stopped && Object.keys(job.results || {}).length)) && !job.taken && !takingTags) {          // also one that ended while this window was closed; one that was stopped gives what it had made
           takingTags = true;
           try {
             const n = await applyTagging(session, job);
-            c.toast.info({ text: `Tagged ${n} item${n === 1 ? "" : "s"}${job.set && job.set !== session.name ? ` of ${job.set}` : ""}.` });
+            c.toast.info({ text: `${stopped ? "Tagging was stopped. " : ""}Tagged ${n} item${n === 1 ? "" : "s"}${job.set && job.set !== session.name ? ` of ${job.set}` : ""}.` });
           } catch (err) { c.toast.warn({ text: `The tags could not be put into ${job.set}: ${err.message}` }); }
           await api.trainAutotagTaken().catch(() => {});
           takingTags = false;

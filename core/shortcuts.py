@@ -155,6 +155,8 @@ def save(payload: dict, original_name: str | None = None) -> list[Shortcut]:
     item = Shortcut.from_dict(payload)
     if not item.triggers:
         raise ValueError("a shortcut needs at least one trigger")
+    if not item.name.strip("."):                     # an address of dots alone leads elsewhere: such a shortcut could not be deleted
+        raise ValueError("a shortcut's name needs more than dots")
     with _LOCK:
         items = listing()
         same = lambda a, b: a.lower() == b.lower()  # noqa: E731 -- one identity rule, shared with import

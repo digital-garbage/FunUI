@@ -63,7 +63,7 @@ def test_the_title_is_in_the_top_left_corner(store):
 def test_a_long_label_is_cut_to_the_slot_width(store):
     from PIL import ImageDraw
     d = ImageDraw.Draw(Image.new("RGB", (10, 10)))
-    text, font = sheet._fit(d, "word " * 60, 28, 200)
+    text, font = sheet._fit(d, "word " * 60, 28, 200, set())
     assert text.endswith("…") and d.textlength(text, font=font) <= 200
 
 
@@ -148,6 +148,21 @@ def test_large_pictures_are_kept_at_slot_size_and_a_slash_in_the_title_stays_in_
     big = [_add((1200, 900), (10 * i, 0, 0)) for i in range(3)]
     held, real = [], refsheet._open
     monkeypatch.setattr(refsheet, "_open", lambda *a: held.append(real(*a)) or held[-1])
-    entry, missing = refsheet.build({"rows": 1, "cols": 3, "width": 128, "title": "Front / side", "slots": [{"picture": p} for p in big]})
-    assert [im.size for im in held] == [(128, 128)] * 3 and missing == []
+    entry, missing, unread = refsheet.build({"rows": 1, "cols": 3, "width": 128, "title": "Front / side", "slots": [{"picture": p} for p in big]})
+    assert [im.size for im in held] == [(128, 128)] * 3 and missing == [] and unread == []
     assert entry["name"] == "Front - side.png"
+
+
+def test_labels_in_any_script_are_drawn_and_what_no_font_has_is_named(monkeypatch):
+    import pytest
+    from shared import fonts
+    word = "Привет \u2013 é"
+    font, missing = fonts.plain(word, 24)
+    if missing:
+        pytest.skip("no font with these letters on this computer")
+    unread = set()
+    page = sheet.make(1, 1, "1:1", 256, word, [{"label": word}], lambda _p: None, unread)
+    assert unread == set() and not fonts.lacks(font, word)
+    monkeypatch.setattr(fonts, "WIDE", [])
+    boxes = sheet.make(1, 1, "1:1", 256, word, [{"label": word}], lambda _p: None, unread)
+    assert "П" in unread and page != boxes

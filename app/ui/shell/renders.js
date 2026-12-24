@@ -94,12 +94,14 @@ export function swap(p, from, to) {
 
 /** Where each step writes its files (modules/output/render/upscale.py and modules/output/interpolate/nodes.py say the same). */
 export const FOLDERS = { upscale: "funui_upscaled", interpolate: "funui_interpolated" };
-const steps = new Map();                                       // file key -> the steps it has been through (kept for this page's life)
-const doneOf = (m) => new Set([...(steps.get(keyOf(m)) || []), ...Object.keys(FOLDERS).filter((k) => FOLDERS[k] === m.subfolder)]);
+const steps = new Map();                                       // file key -> the steps it has been through
+const doneOf = (m) => new Set([...(steps.get(keyOf(m)) || []), ...(Array.isArray(m.steps) ? m.steps : []), ...Object.keys(FOLDERS).filter((k) => FOLDERS[k] === m.subfolder)]);
 /** Whether `media` already went through `step`. */
 export const wentThrough = (media, step) => doneOf(media).has(step);
-/** `to` came out of `from` by `step`: it has been through all of `from`'s steps and this one. */
-export const derived = (from, to, step) => { steps.set(keyOf(to), doneOf(from).add(step)); };
+/** `to` came out of `from` by `step`: it has been through all of `from`'s steps and this one. Written on `to` too, which is saved with the project. */
+export const derived = (from, to, step) => { const all = doneOf(from).add(step); steps.set(keyOf(to), all); to.steps = [...all]; };
+/** Whether `media` is as the model made it. */
+export const untouched = (media) => !doneOf(media).size;
 const inWork = new Set();                                      // files a step (Upscale or Interpolate) is working on: both replace the same render
 /** Take `media` for a step: false when another one has it. `free` gives it back. */
 export const take = (media) => { const k = keyOf(media); if (inWork.has(k)) return false; inWork.add(k); return true; };

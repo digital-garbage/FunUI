@@ -194,32 +194,46 @@ def run(tagger_id: str, img, **options) -> list[str]:
 
 # One tagging job at a time, polled by the editor. Results are handed over, never written into a set:
 # the editor owns the captions on screen, so a tagger cannot overwrite a caption being typed.
+_turn = 0                       # which job runs: the thread of a stopped one never writes into the next
 job: dict = {"state": "idle", "done": 0, "total": 0, "error": "", "results": {}, "problems": [], "set": "", "mode": "add", "taken": False}
 
 
 def autotag(tagger_id: str, targets, options: dict, load, set_name: str = "", mode: str = "add") -> bool:
     """Tag `targets` [(item id, path)] in a thread. `load(path)` gives a PIL image. False when one is running. The job keeps the set and what
     happens to captions that are there, as chosen now, for the editor that takes the results."""
+    global _turn
     with _lock:
         if job["state"] == "running":
             return False
+        _turn += 1
+        mine = _turn
         job.update(state="running", done=0, total=len(targets), error="", results={}, problems=[], set=set_name, mode=mode, taken=False)
 
     def work():
         try:
             session(tagger_id)
             for iid, path in targets:
-                if job["state"] != "running":
+                if job["state"] != "running" or _turn != mine:
                     break
                 try:
-                    job["results"][iid] = run(tagger_id, load(path), **options)
+                    got, problem = run(tagger_id, load(path), **options), ""
                 except Exception as exc:  # noqa: BLE001 -- one unreadable file does not stop the rest
-                    job["problems"].append(f"{path.name}: {exc}")
-                job["done"] += 1
-            if job["state"] == "running":
-                job["state"] = "done"
+                    got, problem = None, f"{path.name}: {exc}"
+                with _lock:
+                    if job["state"] != "running" or _turn != mine:             # stopped meanwhile: what the editor took is what counts
+                        break
+                    if problem:
+                        job["problems"].append(problem)
+                    else:
+                        job["results"][iid] = got
+                    job["done"] += 1
+            with _lock:
+                if job["state"] == "running" and _turn == mine:
+                    job["state"] = "done"
         except Exception as exc:  # noqa: BLE001
-            job.update(state="error", error=str(exc))
+            with _lock:
+                if _turn == mine:
+                    job.update(state="error", error=str(exc))
             log.warning(SOURCE, f"tagging stopped: {exc}")
 
     threading.Thread(target=work, name="funui-autotag", daemon=True).start()
@@ -227,5 +241,7 @@ def autotag(tagger_id: str, targets, options: dict, load, set_name: str = "", mo
 
 
 def cancel() -> None:
-    if job["state"] == "running":
-        job["state"] = "cancelled"
+    """Ends the job. The tags made until now stay in it, for the editor."""
+    with _lock:
+        if job["state"] == "running":
+            job["state"] = "cancelled"

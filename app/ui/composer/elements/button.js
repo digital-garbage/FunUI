@@ -24,7 +24,8 @@ function base(size, { label, onClick, tone = "neutral", icon, disabled = false, 
              "aria-pressed": pressed === undefined ? undefined : String(Boolean(pressed)) },
   });
   if (pressed) node.classList.add("cx-on");
-  if (minChars) node.style.minInlineSize = `${minChars}ch`;       // a label that changes does not change the width
+  // A label that changes does not change the width, and neither does the ring of a busy button without an icon.
+  if (minChars) node.style.minInlineSize = icon ? `${minChars}ch` : `calc(${minChars}ch + 1.25em)`;
 
   const spinner = el("span", { cls: "cx-btn-spin", attrs: { "aria-hidden": "true" } });
   const glyph = icon ? glyphNode(icon, "cx-btn-icon") : null;

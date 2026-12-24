@@ -67,6 +67,7 @@ export default {
           await reload(); app.say("media");
           c.toast.good({ text: `Saved “${out.media.name}” to the media bin.` });
           if (out.missing.length) c.toast.warn({ text: `Left empty (picture gone or not readable): ${out.missing.join(", ")}.` });
+          if ((out.unread || []).length) c.toast.warn({ text: `No font on this computer has these characters, so they are empty boxes on the sheet: ${out.unread.join(" ")}` });
           win.close("done");
         } catch (err) { c.toast.warn({ text: `Could not make the sheet: ${err.message}` }); } finally { make.setBusy(false); }
       } });

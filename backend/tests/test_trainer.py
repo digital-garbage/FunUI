@@ -191,6 +191,19 @@ def test_an_unreadable_item_is_named_before_the_model_loads(rig):
     assert "3.png cannot be read" in snap["error"] and len(Training.loaded) == before
 
 
+def test_a_clip_too_short_to_train_on_is_named(rig, monkeypatch):
+    lengths = dict(zip((str(rig.assets.path(a)) for a in rig.assets_made), (40, 3, 2)))
+    monkeypatch.setattr(T.media, "size_of", lambda _p, _k: (64, 64))
+    monkeypatch.setattr(T.media, "frames_at", lambda p, _r: lengths[str(p)])
+    monkeypatch.setattr(Training, "fit", staticmethod(lambda n: n if n >= 5 else 0))
+    asked = request(rig)
+    for item in asked["items"]:
+        item["kind"] = "video"
+    rig.start(asked)
+    error = wait_for(rig, ("done", "error"))["error"]
+    assert "too short" in error and "1.png, 2.png" in error and "0.png" not in error
+
+
 def test_pause_keeps_the_state_and_carrying_on_continues_the_same_run(rig):
     rig.start(request(rig, steps=40, preview_every=3, save_every=2))
     snap = wait_for(rig, ("paused",))

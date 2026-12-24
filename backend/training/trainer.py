@@ -392,14 +392,17 @@ class Trainer:
                 raise TrainError(f"{item['name'] or item['asset'][:8]} cannot be read: {exc}") from exc
         buckets = media.buckets_for([w / h for w, h in sizes], cfg["resolution"], family.step)
         frames, rate = family.frames(cfg["frames"]), cfg["fps"] or family.fps
-        clips = [p for p, i in zip(paths, items) if i["kind"] == "video"]
+        clips = [(p, i["name"] or i["asset"][:8]) for p, i in zip(paths, items) if i["kind"] == "video"]
         if clips:
-            shortest = min(media.frames_at(p, rate) for p in clips)
+            lengths = [(media.frames_at(p, rate), name) for p, name in clips]
+            shortest, which = min(lengths)
             if shortest < frames:
                 fit = family.fit(shortest)
                 if fit < 1:
-                    raise TrainError(f"the shortest clip has only {shortest} frames at {rate:g} fps: too short to train on")
-                book.say(f"the shortest clip gives {shortest} frames at {rate:g} fps, so every clip is read for {fit} frames and not {frames}")
+                    short = [name for n, name in lengths if family.fit(n) < 1]
+                    named = ", ".join(short[:5]) + (f" and {len(short) - 5} more" if len(short) > 5 else "")
+                    raise TrainError(f"too short to train on (at {rate:g} fps the shortest has {shortest} frame{'' if shortest == 1 else 's'}): {named}. Take {'it' if len(short) == 1 else 'them'} out of the set")
+                book.say(f"the shortest clip, {which}, gives {shortest} frames at {rate:g} fps, so every clip is read for {fit} frames and not {frames}")
                 frames = fit
         adapter = family(ctx, files, weights_kind, say=say)
         texts = [with_parts(i["caption"], cfg["trigger"], cfg["postfix"]) for i in items]

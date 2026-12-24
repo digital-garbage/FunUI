@@ -47,7 +47,10 @@ export default {
     }
     draw(true);
     const offSlots = app.pipeline && app.pipeline.subscribe ? app.pipeline.subscribe(() => draw(true)) : null;     // the pipeline arrives after the project
-    const offApp = app.on((what) => draw(what === "open"));
+    const offApp = app.on((what) => {
+      if (what === "tour.start" && tab !== "scene") { tab = "scene"; tabs.setValue("scene"); return draw(true); }          // the tour begins at the scene's Prompt box
+      draw(what === "open");
+    });
     return () => { offApp(); if (offSlots) offSlots(); };
   },
 };

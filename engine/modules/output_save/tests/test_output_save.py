@@ -102,3 +102,15 @@ def test_a_streamed_look_is_measured_on_the_first_chunk_that_has_frames():
     kept = state["look"]
     save.post(run(torch.rand(4, 16, 16, 3), 2))
     assert state["look"] is kept
+
+
+def test_a_watermark_with_characters_no_font_has_says_so(monkeypatch):
+    from shared import fonts
+    settings = {"watermark": "text", "watermark_text": "Fox \U0001f98a"}
+    monkeypatch.setattr(fonts, "WIDE", [])
+    run = ModuleRun("output_save", settings, RunHooks(), None, values={"pictures": clip()})
+    server.post(run)
+    assert any("\U0001f98a" in n and "empty boxes" in n for n in run.notes)
+    plain = ModuleRun("output_save", {**settings, "watermark_text": "Fox"}, RunHooks(), None, values={"pictures": clip()})
+    server.post(plain)
+    assert not any("empty boxes" in n for n in plain.notes)

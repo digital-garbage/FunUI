@@ -588,7 +588,7 @@ def test_a_title_is_set_as_the_monitor_sets_it(tmp_path):
 
 def test_text_no_font_can_draw_is_named(tmp_path, monkeypatch):
     ov = {"text": "Hi \U0001f98a", "font_size": 20}
-    monkeypatch.setattr(overlays, "_WIDE", [])
+    monkeypatch.setattr(overlays.fonts, "WIDE", [])
     overlays.text_png(ov, str(tmp_path / "t.png"))
     assert ov["missing"] == ["\U0001f98a"]
     plain = {"text": "Plain text, 1 2 3!"}

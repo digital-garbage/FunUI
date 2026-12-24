@@ -6,6 +6,8 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
+from shared import fonts
+
 from . import watermark
 
 SMOOTHINGS = ("off", "light", "strong")
@@ -111,6 +113,10 @@ def post(run) -> None:
         values["watermark"] = "off"                        # a mark with nothing to draw never costs the finished video
         if not run.values.get("chunk"):
             run.note("no watermark: there is nothing to draw")
+    if values.get("watermark") == "text" and not run.values.get("chunk"):
+        _, unread = fonts.plain(str(values["watermark_text"]).strip(), 64)
+        if unread:
+            run.note(f"no font on the backend's computer has these characters of the watermark, so they are empty boxes in the video: {' '.join(unread)}")
     run.values["encode"] = {k: values[k] for k in ("encoder", "codec", "quality") if values.get(k)}
     if neutral(values):
         return

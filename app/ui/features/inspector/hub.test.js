@@ -339,3 +339,18 @@ test("a scene with a first frame and references says which of them the enhancer 
   assert.equal(said({ first_frame: "f", references: ["snd"] }, video), undefined, "a sound is no picture");
   assert.equal(said({ first_frame: "f", references: ["pic"] }, roles("assets.first_frame")), undefined, "this model takes no references");
 });
+
+test("the tour opens the Scene tab, where its first step points", () => {
+  let fire;
+  const doc = { id: "P", frame_rate: 25, num_frames_per_scene: 49, scenes: [{ id: "a", text: "words" }], scene_renders: {} };
+  const p = { project: doc, get scenes() { return doc.scenes; }, get selected() { return doc.scenes[0]; }, selectedId: "a", setText: () => {}, setScene: () => {}, edit: (fn) => fn(doc) };
+  const host = document.createElement("div");
+  document.body.append(host);
+  hub.setup({ host, app: { dom: createDom(), project: p, on: (fn) => { fire = fn; return () => {}; }, api: {}, say: () => {} } });
+  const prompt = () => [...host.querySelectorAll("textarea")].some((t) => t.value === "words");
+  [...host.querySelectorAll("button")].find((b) => b.textContent.trim() === "Project").click();
+  assert.ok(!prompt());
+  fire("tour.start");
+  assert.ok(prompt());
+  assert.equal(host.querySelector("[aria-checked=true], [aria-pressed=true]").textContent.trim(), "Scene");
+});

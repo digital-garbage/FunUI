@@ -10,8 +10,9 @@ from collections import namedtuple
 import numpy as np
 import torch
 import torch.nn.functional as F
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 
+from shared import fonts
 
 MODES = ("off", "text", "picture")
 CORNERS = ("top-left", "top-right", "bottom-left", "bottom-right")
@@ -21,20 +22,13 @@ MAX_HEIGHT = 0.5                      # the mark never takes more than half the 
 Layer = namedtuple("Layer", "rgb alpha y x")        # rgb [h, w, 3] and alpha [h, w, 1] floats 0..1 (straight, not premultiplied); where its top-left lands
 
 
-def _font(px):
-    try:
-        return ImageFont.load_default(size=px)                # a scalable font (Pillow 10.1+)
-    except TypeError:
-        return ImageFont.load_default()                       # an older Pillow: a small fixed one, scaled up below
-
-
 def _text_alpha(text, target_w):
     """-> alpha [h, w] floats of `text` drawn at the size that makes it `target_w` pixels wide."""
     draw = ImageDraw.Draw(Image.new("L", (8, 8)))
-    probe = _font(64)
+    probe, _ = fonts.plain(text, 64)
     l, t, r, b = draw.textbbox((0, 0), text, font=probe)
     px = max(6, round(64 * target_w / max(1, r - l)))
-    font = _font(px)
+    font, _ = fonts.plain(text, px)
     l, t, r, b = draw.textbbox((0, 0), text, font=font)
     img = Image.new("L", (max(1, r - l), max(1, b - t)), 0)
     ImageDraw.Draw(img).text((-l, -t), text, font=font, fill=255)

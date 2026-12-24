@@ -96,3 +96,26 @@ def test_the_first_download_brings_the_package_that_runs_taggers(monkeypatch):
             break
         time.sleep(0.05)
     assert taggers.ready("wd_vit_v3") and len(asked) == 1 and asked[0].startswith("onnxruntime") and len(fetched) == 2
+
+
+def test_a_stopped_job_keeps_its_tags_and_never_writes_into_the_next(monkeypatch):
+    import threading
+    monkeypatch.setattr(taggers, "session", lambda _t: None)
+    monkeypatch.setattr(taggers, "run", lambda _t, picture, **_o: [picture])
+    reached, go = threading.Event(), threading.Event()
+
+    def load(path):
+        if path == "slow":
+            reached.set()
+            assert go.wait(5)
+        return path
+    assert taggers.autotag("x", [("a", "one"), ("b", "slow"), ("c", "three")], {}, load, "cats")
+    assert reached.wait(5)
+    taggers.cancel()
+    assert taggers.job["state"] == "cancelled" and taggers.job["results"] == {"a": ["one"]} and not taggers.job["taken"]
+    old = [t for t in threading.enumerate() if t.name == "funui-autotag"]
+    assert taggers.autotag("x", [("d", "four")], {}, lambda p: p, "dogs")
+    go.set()
+    for t in old + [t for t in threading.enumerate() if t.name == "funui-autotag"]:
+        t.join(5)
+    assert taggers.job["state"] == "done" and taggers.job["results"] == {"d": ["four"]} and taggers.job["done"] == 1

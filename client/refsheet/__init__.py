@@ -27,7 +27,7 @@ def _open(media_id, size=None):
 
 
 def build(body):
-    """-> (bin entry, [labels of slots whose picture could not be read]). Raises ValueError naming what to fix."""
+    """-> (bin entry, [labels of slots whose picture could not be read], [characters no font here has]). Raises ValueError naming what to fix."""
     if not isinstance(body, dict):
         raise ValueError("Send {rows, cols, format, width, title, slots: [{picture, label}]}.")
     slots = body.get("slots") or []
@@ -40,9 +40,10 @@ def build(body):
             seen[key] = _open(media_id, size)
         return seen[key]
     missing = [str(s.get("label") or i + 1) for i, s in enumerate(slots) if isinstance(s, dict) and s.get("picture") and opened(s["picture"]) is None]
-    png = sheet.make(body.get("rows", 2), body.get("cols", 3), body.get("format", "1:1"), body.get("width", 512), body.get("title"), slots, opened)
+    unread: set = set()
+    png = sheet.make(body.get("rows", 2), body.get("cols", 3), body.get("format", "1:1"), body.get("width", 512), body.get("title"), slots, opened, unread)
     name = " ".join(str(body.get("title") or "").replace("/", "-").replace("\\", "-").split())[:60] or "Reference sheet"
-    return media.save_upload(f"{name}.png", png, limit=None), missing
+    return media.save_upload(f"{name}.png", png, limit=None), missing, sorted(unread)
 
 
 def register(table, base: str) -> None:
@@ -55,10 +56,10 @@ def register(table, base: str) -> None:
         except Exception:                   # noqa: BLE001
             body = None
         try:
-            entry, missing = await asyncio.to_thread(build, body)
+            entry, missing, unread = await asyncio.to_thread(build, body)
         except ValueError as exc:
             return web.json_response({"detail": str(exc)}, status=400)
-        return web.json_response({"media": entry, "missing": missing})
+        return web.json_response({"media": entry, "missing": missing, "unread": unread})
 
     @table.get(base + "/formats")
     async def _formats(_req):

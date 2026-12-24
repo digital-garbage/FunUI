@@ -4,7 +4,7 @@ import { isGenerative, isVideoClip, genUnitId, unitOf, unitRoot, effFrames } fro
 import { dropMedia } from "../../shell/edits.js";
 import { pickTake, renderFor, takesOf } from "../../shell/takes.js";
 import { QUEUED, RUNNING } from "../../shell/run.js";
-import { jobsRunning, keyOf, onJobs, sameTake, stopJobs, takeAt } from "../../shell/renders.js";
+import { jobsRunning, keyOf, onJobs, sameTake, stopJobs, takeAt, untouched } from "../../shell/renders.js";
 import { inPlace, noteLast } from "../../shell/place.js";
 import { modelRate } from "../../shell/frame_grid.js";
 import { buildInputs, rolesAt } from "./inputs.js";
@@ -238,7 +238,9 @@ export default {
         const sc = pr.scenes.find((s) => s.id === b.scene), at = sc ? takeAt(takesOf(pr, sc).list, b.render) : -1;
         if (at >= 0) pickTake(pr, sc, at);
       }));
-      if (pairs.length) showCompare({ pairs: pairs.map(([b, a]) => ({ before: b.media, after: a.media, seed: b.seed, changed: remade(b.render, a.render) })), back });
+      // The clip as the model made it, where it is still among the takes: an upscale or interpolation afterwards is not what is compared.
+      const rawOf = (b) => { if (untouched(b.media)) return b.media; const t = ((p.project.scene_variants || {})[b.scene] || []).find((x) => x.media && b.render.promptId && x.promptId === b.render.promptId && untouched(x.media)); return t ? t.media : b.media; };
+      if (pairs.length) showCompare({ pairs: pairs.map(([b, a]) => ({ before: rawOf(b), worked: !untouched(rawOf(b)), swapped: rawOf(b) !== b.media, after: a.media, seed: b.seed, changed: remade(b.render, a.render) })), back });
     };
     /** One run for the Training window: the pipeline as it is, the LoRA module set to try only `lora`, the picked scene (else the first one) and the project's own settings.
      *  Nothing is put on the timeline; resolves to {image} or {error}. */

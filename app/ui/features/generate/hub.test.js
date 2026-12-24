@@ -283,6 +283,27 @@ test("Quick A/B runs the picked scene with every enhancement off and the seed it
   assert.equal(sent[1].off, undefined);
 });
 
+test("Quick A/B compares with the clip as the model made it, and says so; without that one it says what was done to the clip", async () => {
+  const { app, doc } = rig("idle", { generate: async () => { doc.scene_renders = { a: { media: { filename: "new.mp4", type: "output" }, promptId: "p1", seed: 5 } }; return true; } });
+  app.pipeline.plainRun = (slots) => slots;
+  app.selection.ids = ["a"];
+  const larger = { filename: "old_up.mp4", subfolder: "funui_upscaled", type: "output" };
+  const shown = () => [...document.querySelectorAll("video")].map((v) => v.src || v.getAttribute("src") || "").join(" ");
+  const close = () => document.querySelectorAll(".cx-modal").forEach((n) => [...n.querySelectorAll("button")].find((b) => /Close/.test(b.getAttribute("aria-label") || b.textContent)).click());
+  doc.scene_renders = { a: { media: larger, promptId: "p0", seed: 5 } };
+  doc.scene_variants = { a: [{ media: { filename: "old_raw.mp4", type: "output" }, promptId: "p0" }, { media: larger, promptId: "p0" }] };
+  await app.runner.quickAB();
+  assert.match(document.body.textContent, /as the model made them/);
+  assert.match(shown(), /old_raw/);
+  close();
+  await new Promise((r) => setTimeout(r, 400));
+  doc.scene_renders = { a: { media: larger, promptId: "p0", seed: 5 } };
+  doc.scene_variants = { a: [{ media: larger, promptId: "p0" }] };
+  await app.runner.quickAB();
+  assert.match(document.body.textContent, /was upscaled or interpolated afterwards and the new one was not/);
+  close();
+});
+
 test("Quick A/B sends the words its clip was made with, not a new draw; a text changed since is expanded anew", async () => {
   const sent = [];
   const { app, doc } = rig("idle", { generate: async ({ inputs, made }) => { sent.push(made.expandedText); return true; } });

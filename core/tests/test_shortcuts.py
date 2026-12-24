@@ -406,3 +406,11 @@ def test_a_new_shortcut_does_not_replace_one_of_the_same_name(store):
     shortcuts.save({"name": "Fresh", "triggers": ["f"], "replacements": ["b"]}, "")
     shortcuts.save({"name": "keep", "triggers": ["k2"], "replacements": ["a"]})           # an import or the Helper: updated
     assert [s.triggers for s in shortcuts.listing()] == [["k2"], ["f"]]
+
+
+@pytest.mark.parametrize("name", [".", "..", "..."])
+def test_a_name_of_dots_alone_is_refused(store, name):
+    """It travels in the address of a request, where dots mean another folder: it could not be deleted."""
+    with pytest.raises(ValueError, match="more than dots"):
+        shortcuts.save({"name": name, "triggers": ["x"], "replacements": ["y"]})
+    assert shortcuts.listing() == []

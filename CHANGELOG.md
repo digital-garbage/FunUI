@@ -132,7 +132,12 @@ What is new in each version, in plain words. Newest first.
 - Results added to a training set stay in it after FunUI starts again.
 - Tags are taken off, and files are deleted, for all the files picked together in the media bin's right-click menu, as tags are added.
 - Reference sheet keeps the pictures and labels of a slot when the grid is made smaller and larger again.
+- Labels of a Reference sheet and a text watermark are drawn in other scripts too, such as Cyrillic or accented letters. Characters no font on the computer has are named.
+- LoRA training: **Stop tagging** keeps the tags made until then. A clip that is too short to train on is named.
+- The tour opens the Scene tab for its first step, and a shortcut's name needs more than dots.
 - Quick A/B says when the prompt or the length was changed after the earlier clip was made, so the enhancements are not blamed for it.
+- Quick A/B compares with the clip as the model made it, also when it was upscaled or interpolated since, and says so when only the changed one is left.
+- A video that was upscaled and interpolated is not offered the same step again after the page is loaded again.
 - Effects and the transition of a clip are removed one by one: **+ Add** has an entry for each.
 - Cut words are saved when you leave their box.
 - **The project's size** under Final render size is the Width and Height the project generates at, also for the picture shape the enhancer is told.

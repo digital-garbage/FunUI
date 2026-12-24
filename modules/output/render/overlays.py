@@ -10,9 +10,10 @@ from __future__ import annotations
 import math
 import os
 import re
-import unicodedata
 import uuid
 from typing import Callable
+
+from shared import fonts
 
 _FONTS = {
     "arial": ["/System/Library/Fonts/Supplemental/Arial.ttf", "/Library/Fonts/Arial.ttf",
@@ -35,14 +36,6 @@ _FONTS = {
 _FALLBACK = ["/System/Library/Fonts/Supplemental/Arial.ttf", "/Library/Fonts/Arial.ttf",
              "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
              "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"]
-
-
-#: Fonts with many scripts, tried when the chosen one lacks a character of the text.
-_WIDE = ["/System/Library/Fonts/Supplemental/Arial Unicode.ttf", "/Library/Fonts/Arial Unicode.ttf",
-         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
-         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
-         "/usr/share/fonts/truetype/noto/NotoSansHebrew-Regular.ttf", "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
-         "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf"]
 
 
 def _num(value, default, lo=None, hi=None) -> float:
@@ -124,32 +117,11 @@ def _font(family, size: int, bold: bool, italic: bool):
     return ImageFont.load_default(), False, False
 
 
-def _lacks(font, text: str) -> list[str]:
-    """The characters of `text` this font draws as its empty box."""
-    def drawn(ch):
-        mask = font.getmask(ch)
-        return mask.size, bytes(mask)
-    box = drawn("\U0010fffe")
-    # Joiners and variation marks have no picture of their own.
-    return [ch for ch in dict.fromkeys(text) if not ch.isspace() and unicodedata.category(ch) not in ("Cf", "Mn", "Cc") and drawn(ch) == box]
-
-
 def _font_for(text: str, family, size: int, bold: bool, italic: bool):
     """`_font`, or a font with more scripts when it lacks some of the text. -> (font, has bold, has italic, characters no font has)."""
-    from PIL import ImageFont
-    font, has_bold, has_italic = _font(family, size, bold, italic)
-    missing = _lacks(font, text)
-    for path in _WIDE if missing else ():
-        try:
-            other = ImageFont.truetype(path, max(8, int(size)))
-        except OSError:
-            continue
-        left = _lacks(other, text)
-        if len(left) < len(missing):
-            font, has_bold, has_italic, missing = other, False, False, left
-        if not missing:
-            break
-    return font, has_bold, has_italic, missing
+    chosen, has_bold, has_italic = _font(family, size, bold, italic)
+    font, missing = fonts.covering(chosen, text, max(8, int(size)))
+    return (font, has_bold, has_italic, missing) if font is chosen else (font, False, False, missing)
 
 
 def text_png(ov: dict, out_path: str) -> tuple[int, int]:
