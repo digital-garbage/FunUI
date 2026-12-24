@@ -1326,6 +1326,8 @@ def serve(port: int, state: Path, install_file: Path, open_browser: bool = True,
     if name and remote is None:
         from shared import door
         door.tell([(f"https://{name}{P}/?key={door.shown(key, state)}", "")], "Anyone who has the link can use this FunUI, so keep it to yourself.")
+    from core.leaving import hang_up_is_stop
+    hang_up_is_stop()
     # Not asyncio.run: it would hold the quit until every call to a slow backend has ended.
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)

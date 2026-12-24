@@ -163,6 +163,17 @@ def register(table, base: str, backend, caps_fn) -> None:
         request = body.get("request") if isinstance(body, dict) else None
         if not isinstance(request, dict) or not isinstance(request.get("items"), list):
             return web.json_response({"why": "Send the plan the Train step made."}, status=400)
+        def refused():
+            """What the backend says to the settings before anything is sent. One that cannot be asked yet (older code) says it at the start."""
+            payload = {"model": request.get("model"), "settings": request.get("settings")}
+            status, _h, data = conn._request("POST", BASE + "/check", json.dumps(payload).encode(), {"Content-Type": "application/json"}, timeout=30)
+            return (json.loads(data or b"{}").get("why") or "The backend refused these settings.") if status == 400 else ""
+        try:
+            why = await off(refused)
+        except (ServerError, OSError, ValueError, RuntimeError) as exc:
+            why = "" if getattr(exc, "status", 0) in (404, 405) else str(exc)
+        if why:
+            return web.json_response({"why": why}, status=400)
         if sending.state is not None and not sending.state["error"] and not sending.state["done"]:
             return web.json_response({"why": "The set is still being sent."}, status=409)
         wanted["steps"] = int((request.get("settings") or {}).get("steps") or 0)

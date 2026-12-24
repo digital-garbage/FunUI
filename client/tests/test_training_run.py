@@ -74,6 +74,8 @@ class Conn:
         self.sent.append(path.name)
 
     def _request(self, method, path, body=None, headers=None, timeout=30):
+        if path.endswith("/check"):
+            return 404, {}, b"{}"                      # a backend from before this question existed
         if method == "POST":
             self.posted.append(json.loads(body))
             return 200, {}, b'{"run": "abcdef012345"}'
@@ -118,6 +120,41 @@ def test_start_sends_the_media_once_then_the_page_follows_the_backends_record():
     assert body["settings"] == {"steps": 9}
 
 
+def test_settings_the_backend_refuses_are_said_before_anything_is_sent():
+    from backend.training.trainer import TrainError, settings_of
+    make_set()
+
+    class Asked(Conn):
+        def _request(self, method, path, body=None, headers=None, timeout=30):
+            if not path.endswith("/check"):
+                return super()._request(method, path, body, headers, timeout)
+            try:
+                settings_of(json.loads(body)["settings"])
+            except TrainError as exc:
+                return 400, {}, json.dumps({"why": str(exc)}).encode()
+            return 200, {}, b'{"ok": true}'
+    conn = Asked()
+    backend = types.SimpleNamespace(session=types.SimpleNamespace(conn=conn))
+    table = web.RouteTableDef()
+    T.register(table, "", backend, lambda b: caps())
+    bad, _ = T.plan_request("cats", PIPELINE, {"name": "x", "algorithm": "OFT", "rank": 1}, caps())
+    good, _ = T.plan_request("cats", PIPELINE, {"name": "x"}, caps())
+
+    async def go():
+        app = web.Application()
+        app.add_routes(table)
+        async with TestClient(TestServer(app)) as c:
+            got = await c.post("/api/m/training_lora/start", json={"request": bad})
+            assert got.status == 400 and "OFT needs a rank of 2" in (await got.json())["why"] and not conn.sent and not conn.posted
+            assert (await c.post("/api/m/training_lora/start", json={"request": good})).status == 200
+            for _ in range(200):
+                if conn.posted:
+                    break
+                await asyncio.sleep(0.05)
+    asyncio.run(go())
+    assert len(conn.sent) == 2 and len(conn.posted) == 1
+
+
 def test_a_stop_while_the_set_is_sent_means_no_run_and_a_later_one_goes_to_the_backend():
     import threading
     make_set()
@@ -132,7 +169,7 @@ def test_a_stop_while_the_set_is_sent_means_no_run_and_a_later_one_goes_to_the_b
                 gate.wait(0.01)
 
         def _request(self, method, path, body=None, headers=None, timeout=30):
-            if method == "POST":
+            if method == "POST" and not path.endswith("/check"):
                 asked.append(path.rsplit("/", 1)[-1])
                 return 200, {}, b'{"stopped": true}'
             return super()._request(method, path, body, headers, timeout)

@@ -848,6 +848,31 @@ def _missing_on_backend(inactive, caps: dict) -> List[str]:
     return out
 
 
+def _unknown_there(active: Dict[str, dict], caps: dict) -> List[str]:
+    """Settings of the modules in this run that the connected backend, running older code, does not have. It would leave them out or use
+    something else in their place, so the run is refused and the setting named. One that is missing there but still at its default says nothing."""
+    out, there = [], caps.get("module_decls") or {}
+    for module_id, values in active.items():
+        theirs = (there.get(module_id) or {}).get("settings")
+        own = catalog.module_decls().get(module_id)
+        if not isinstance(theirs, dict) or own is None:
+            continue
+        for key, spec in own["settings"].items():
+            value = values.get(key, spec.get("default"))
+            if not all(values.get(k) in (v if isinstance(v, list) else [v]) for k, v in (spec.get("when") or {}).items()):
+                continue                                   # it is not shown, so it does nothing
+            name = f"{own.get('title', module_id)}: {spec.get('label', key)}"
+            if key not in theirs:
+                if value != spec.get("default"):
+                    out.append(f"{name} is a setting the backend does not have yet, because it runs older code than this app. Update the backend (Settings > Updates), or put the setting back to its default.")
+            elif spec.get("type") == "enum" and not spec.get("keep_missing"):
+                known = [o.get("value") for o in theirs[key].get("options") or []]
+                if known and value not in known:
+                    label = next((o.get("label", value) for o in spec.get("options") or [] if o.get("value") == value), value)
+                    out.append(f"{name} has no \"{label}\" on the backend, which runs older code than this app. Update the backend (Settings > Updates), or pick another one.")
+    return out
+
+
 def plan(slots: List[dict], caps: dict, scene_prompt: bool = False) -> dict:
     """The answer the app expects from a pipeline check: queueable, the frozen request, and why not.
     `scene_prompt`: a check of the stations alone. The prompt is the scene's and goes in when a run is made, so an empty one is not
@@ -879,6 +904,7 @@ def plan(slots: List[dict], caps: dict, scene_prompt: bool = False) -> dict:
     p.refusals.extend(gone)
     p.refusals.extend(unfit)
     p.refusals.extend(_missing_on_backend(p.inactive, caps))
+    p.refusals.extend(_unknown_there(p.settings, caps))
     manifest = p.manifest if p.ok and not (missing or gone or unfit) else None
     if manifest is not None:
         # The baseline-only sampling keys a model takes; others stay out of the frozen request.

@@ -75,7 +75,7 @@ export function enhance(app, own) {
   const set = async (name, value) => { const sl = slot(); if (sl) { await ps.save({ inputs: { [sl.id]: { [name]: value } } }); draw(); } };
   const continuityOn = () => { const k = (ps.currentValues && ps.currentValues() || {}).continuity; return Boolean(k) && k.carry !== false; };      // hidden while Continuity is not there or not carrying the frame
   const field = (label, control, hint, under, place) => c.field.default({ label, control, hint, under, place });
-  const num = (label, v, lo, hi, step, name, hint, disabled, under) => field(label, c.number.md({ label, value: v, min: lo, max: hi, step, disabled, onChange: (x) => set(name, x) }), hint, under);
+  const num = (label, v, lo, hi, step, name, hint, disabled, under) => field(label, c.number.md({ label, value: v, min: lo, max: hi, step, ...(Number.isInteger(step) ? { precision: 0 } : {}), disabled, onChange: (x) => set(name, x) }), hint, under);
 
   function readout(on) {
     const now = writing && !writing.done ? [c.hint.default({ text: writing.status || `Writing: ${writing.label}` }),

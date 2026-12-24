@@ -74,6 +74,25 @@ def test_a_station_form_is_described():
     assert stations.describe("SomeComfyNode", CAPS) is None
 
 
+def test_a_setting_an_older_backend_does_not_have_stops_the_run_and_is_named():
+    import copy
+    from client import catalog
+    own = catalog.module_decls()["two_stage"]
+    there = copy.deepcopy(own)
+    values = {"two_stage": {"enabled": True}}
+    assert stations._unknown_there(values, {"module_decls": {"two_stage": there}}) == []
+    assert stations._unknown_there(values, {}) == []                                    # a backend that does not list them
+    there["settings"]["resize"]["options"] = [o for o in there["settings"]["resize"]["options"] if o["value"] != "spectral"]
+    got = stations._unknown_there({"two_stage": {**{k: s.get("default") for k, s in own["settings"].items()}, "enabled": True}}, {"module_decls": {"two_stage": there}})
+    assert len(got) == 1 and "older code" in got[0] and own["title"] in got[0]
+    sharp, old = catalog.module_decls()["sharpness"], copy.deepcopy(catalog.module_decls()["sharpness"])
+    del old["settings"]["method"]
+    full = {**{k: s.get("default") for k, s in sharp["settings"].items()}, "enabled": True}
+    assert stations._unknown_there({"sharpness": full}, {"module_decls": {"sharpness": old}}) == []
+    other = next(o["value"] for o in sharp["settings"]["method"]["options"] if o["value"] != full["method"])
+    assert "does not have yet" in stations._unknown_there({"sharpness": {**full, "method": other}}, {"module_decls": {"sharpness": old}})[0]
+
+
 class FakeConn:
     def __init__(self):
         self.calls = 0

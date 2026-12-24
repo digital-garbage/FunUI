@@ -94,6 +94,28 @@ exec "{real}" "$@"
     assert run(FUNUI_DIR=str(here)).returncode == 0 and "newer" in (here / "client" / "__main__.py").read_text()
 
 
+@pytest.mark.parametrize("shell,there,written", [("bash", None, ".bash_profile"), ("bash", ".profile", ".profile"), ("fish", None, ".config/fish/conf.d/funui.fish")])
+def test_a_new_terminal_finds_the_command_whatever_shell_it_opens(machine, shell, there, written):
+    where, home, run = machine
+    if there:
+        (home / there).write_text("# mine\n")
+    for _ in range(2):
+        got = run(FUNUI_DIR=str(where / "FunUI"), SHELL=f"/bin/{shell}")
+        assert got.returncode == 0, got.stderr
+    text = (home / written).read_text()
+    assert text.count("FunUI: launchers") == 1 and (not there or text.startswith("# mine"))
+    if shell == "bash":
+        found = subprocess.run(["bash", "-l", "-c", "command -v funui"], capture_output=True, text=True, env={"HOME": str(home), "PATH": "/usr/bin:/bin"})
+        assert found.stdout.strip() == str(home / ".local" / "bin" / "funui")
+
+
+def test_a_login_file_that_reads_the_other_one_is_left_alone(machine):
+    where, home, run = machine
+    (home / ".bash_profile").write_text(". ~/.bashrc\n")
+    assert run(FUNUI_DIR=str(where / "FunUI"), SHELL="/bin/bash").returncode == 0
+    assert (home / ".bash_profile").read_text() == ". ~/.bashrc\n" and "launchers" in (home / ".bashrc").read_text()
+
+
 @pytest.mark.parametrize("why", ["no package", "no manager"])
 def test_an_install_goes_on_without_ffmpeg_when_the_system_has_no_package_for_it(machine, why):
     where, home, run = machine

@@ -331,6 +331,8 @@ examples:
         print("FunUI on this computer finds it by itself.", flush=True)
         print("To use it from another computer, open FunUI there and connect in Settings > Backend with this machine's SSH address.", flush=True)
         print(f"\nFor a link that works without SSH, stop this server (Ctrl+C) and start it with:\n\n    {_launcher()} --remote\n", flush=True)
+    from core.leaving import hang_up_is_stop
+    hang_up_is_stop()
     try:
         _serve(server.app, a.host, a.port)
     finally:

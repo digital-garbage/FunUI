@@ -11,6 +11,7 @@ passed on unchanged.
 """
 
 from core import log_policy
+from core.leaving import hang_up_is_stop
 
 import asyncio
 import json
@@ -477,12 +478,11 @@ class Supervisor:
         return app
 
     def run(self) -> None:
-        for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
-            if sig is not None:
-                try:
-                    signal.signal(sig, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
-                except (ValueError, OSError):
-                    pass
+        try:
+            signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
+        except (ValueError, OSError):
+            pass
+        hang_up_is_stop()
         web.run_app(self.app(), host=self.public_host, port=self.public_port, print=None, access_log=None, handle_signals=True)
 
 

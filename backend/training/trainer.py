@@ -162,8 +162,8 @@ class Trainer:
                 "state": self.book.state(), "loras": str(self.loras)}
 
     # --- checking a request
-    def check(self, request) -> tuple:
-        """-> (module, settings, items). Raises TrainError saying what to fix."""
+    def check_settings(self, request) -> tuple:
+        """-> (module, settings): all that can be told before the set's files are here. Raises TrainError saying what to fix."""
         if not isinstance(request, dict):
             raise TrainError("A training request is an object.")
         model = request.get("model") if isinstance(request.get("model"), dict) else {}
@@ -181,6 +181,11 @@ class Trainer:
         problems += Facts(module).problems(cfg)
         if problems:
             raise TrainError("; ".join(problems[:4]))
+        return module, cfg
+
+    def check(self, request) -> tuple:
+        """-> (module, settings, items). Raises TrainError saying what to fix."""
+        module, cfg = self.check_settings(request)
         items = request.get("items")
         if not isinstance(items, list) or not items:
             raise TrainError("The training set has nothing in it to learn from.")

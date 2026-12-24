@@ -1,6 +1,7 @@
 """The trainer's calls, under /api/m/training_lora: the same names the Training screens used, so the client passes them through.
 
 start     POST  a frozen request -> {run}            (the dataset's assets are already on the server)
+check     POST  the same request before its files are sent -> {ok}, or why it would be refused
 info      GET   what this server can train
 run       GET   the run now going on, or the last one, from step `since` of the loss curve
 run/pause POST  wait at the end of this step         run/stop POST  end at the end of this step
@@ -38,6 +39,14 @@ def routes(trainer: Trainer) -> List[tuple]:
             return bad(str(exc), 409 if "going on" in str(exc) else 400)
         return web.json_response({"run": run})
 
+    async def check(req):
+        """Asked before the set is sent: a setting that is refused must not cost the upload first."""
+        try:
+            await asyncio.to_thread(trainer.check_settings, await req.json())
+        except TrainError as exc:
+            return bad(str(exc))
+        return web.json_response({"ok": True})
+
     async def run(req):
         try:
             since = int(req.rel_url.query.get("since") or 0)
@@ -74,6 +83,6 @@ def routes(trainer: Trainer) -> List[tuple]:
     async def forget(req):
         return web.json_response({"deleted": await asyncio.to_thread(trainer.forget, req.match_info["run"])})
 
-    return [("GET", BASE + "/info", info), ("POST", BASE + "/start", start), ("GET", BASE + "/run", run),
+    return [("GET", BASE + "/info", info), ("POST", BASE + "/check", check), ("POST", BASE + "/start", start), ("GET", BASE + "/run", run),
             ("POST", BASE + "/run/pause", pause), ("POST", BASE + "/run/stop", stop), ("GET", BASE + "/runs", runs),
             ("GET", BASE + "/runs/{run}", record), ("GET", BASE + "/runs/{run}/lora", download), ("DELETE", BASE + "/runs/{run}", forget)]

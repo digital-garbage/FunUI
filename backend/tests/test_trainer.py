@@ -254,6 +254,15 @@ def test_a_resume_of_a_run_that_is_gone_says_so_and_a_bad_request_is_refused_by_
         rig.start(r)
 
 
+def test_the_settings_can_be_asked_about_before_the_files_are_here(rig):
+    r = request(rig)
+    r["items"] = []
+    rig.check_settings(r)
+    r["settings"] = {**(r.get("settings") or {}), "resolution": 100}
+    with pytest.raises(T.TrainError, match="multiple of 32"):
+        rig.check_settings(r)
+
+
 def test_a_failure_is_recorded_with_its_reason(rig, monkeypatch):
     monkeypatch.setattr(Training, "loss", lambda *a, **k: torch.tensor(float("nan"), requires_grad=True))
     rig.start(request(rig))

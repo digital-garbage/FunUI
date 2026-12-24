@@ -12,7 +12,7 @@
 # index, to pick the build by hand), the optional --run-after-installation flag (backend only),
 # FUNUI_YES=1 (install missing git, Python, ffmpeg or ssh without asking), FUNUI_UPGRADE=1 (on a re-run, also upgrade installed packages that are older than FunUI asks for).
 # Running it again updates the same install. Outside these folders it only adds two small launchers in
-# ~/.local/bin, a note of the install in ~/.funui/install.json, and a PATH line in ~/.bashrc and ~/.zshrc.
+# ~/.local/bin, a note of the install in ~/.funui/install.json, and a PATH line in the startup file of your shell.
 set -euo pipefail
 
 ROLE="${1:-bundle}"
@@ -277,11 +277,19 @@ fi
 case ":$PATH:" in
   *":$BIN:"*) ;;
   *)
+    shell_name="$(basename "${SHELL:-}")"
+    add_path() { grep -qs 'FunUI: launchers' "$1" || printf '\n# FunUI: launchers\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$1"; }
     for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
-      if [ -f "$rc" ] || [ "$(basename "${SHELL:-}")" = "$(basename "$rc" | sed 's/^\.//; s/rc$//')" ]; then
-        grep -qs 'FunUI: launchers' "$rc" || printf '\n# FunUI: launchers\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$rc"
-      fi
+      if [ -f "$rc" ] || [ "$shell_name" = "$(basename "$rc" | sed 's/^\.//; s/rc$//')" ]; then add_path "$rc"; fi
     done
+    if [ "$shell_name" = bash ]; then      # a login shell (every macOS terminal, an ssh session) reads only the first of these files
+      login="$HOME/.bash_profile"
+      for f in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do if [ -f "$f" ]; then login="$f"; break; fi; done
+      grep -qs 'bashrc' "$login" || add_path "$login"
+    fi
+    if [ "$shell_name" = fish ] || [ -d "$HOME/.config/fish" ]; then
+      mkdir -p "$HOME/.config/fish/conf.d" && printf '# FunUI: launchers\ncontains $HOME/.local/bin $PATH; or set -gx PATH $HOME/.local/bin $PATH\n' > "$HOME/.config/fish/conf.d/funui.fish"
+    fi
     NEWTERM=1 ;;
 esac
 

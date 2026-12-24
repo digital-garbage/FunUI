@@ -35,7 +35,7 @@ export function trainStep({ app, session, go, ui }) {
   if (!doc) return c.region.stack({ gap: "lg", children: [live, c.emptyState.default({ title: "No set open", hint: "Pick or make a training set in the Data step.", action: c.button.sm({ label: "Back to data", tone: "primary", onClick: () => go("data") }) })] });
   const v = settingsOf(doc);
   const set = (key) => (value) => { session.edit((d) => { d.settings = { ...(d.settings || {}), [key]: value }; }); };
-  const num = (key, label, hint, { under, ...o } = {}) => c.field.default({ label, hint, under, control: c.number.md({ label, value: v[key], onChange: set(key), ...o }) });
+  const num = (key, label, hint, { under, ...o } = {}) => c.field.default({ label, hint, under, control: c.number.md({ label, value: v[key], onChange: set(key), ...(Number.isInteger(o.step) ? { precision: 0 } : {}), ...o }) });      // steps of a whole number: the setting takes whole numbers only
   const pickOf = (key, label, hint, options) => c.field.default({ label, hint, control: c.select.md({ label, options, value: v[key], onChange: set(key) }) });
   const flag = (key, label, hint) => c.toggle.default({ label, hint, checked: v[key], onChange: set(key) });
 
@@ -71,7 +71,7 @@ export function trainStep({ app, session, go, ui }) {
       num("preview_every", "Preview every (steps)", "0 never. Otherwise training waits every this many steps while your pipeline makes a picture or clip with the LoRA so far (the picked scene, the project's own settings), then carries on. Needs the LoRA module in the pipeline; each wait loads the models again. This browser tab makes the previews, so keep it open.", { min: 0, max: 100000, step: 10 }),
       num("preview_strength", "Preview strength", "How strongly the LoRA is applied in previews. 1 is the usual; use a negative value (for example -1) to see a LoRA trained to be subtracted. Only for previews: it is not part of the training.", { under: true, min: -10, max: 10, step: 0.1, precision: 2 })] }),
     c.group.default({ label: "Pictures and clips", rows: [
-      num("resolution", "Size", "Pixels per side. Everything is fitted to about this area, and cut to one shape: the middle one between the tallest and the widest of the set.", { min: 64, max: 2048, step: 32 }),
+      num("resolution", "Size", "Pixels per side. Everything is fitted to about this area, and cut to one shape: the middle one between the tallest and the widest of the set.", { min: 64, max: 2048, step: 32, snap: (n) => Math.round(n / 32) * 32 }),
       num("frames", "Frames per clip", "For video models. H3 rounds to its own grid (17 x n + 5).", { min: 1, max: 1025, step: 1 }),
       num("fps", "Frames per second", "0 uses each clip's own rate (H3: 24).", { min: 0, max: 120, step: 0.5 }),
       pickOf("start", "Take frames from", "Which part of a clip longer than that is used, picture and sound.", [{ value: "start", label: "The start of the clip" }, { value: "middle", label: "The middle" }])] }),

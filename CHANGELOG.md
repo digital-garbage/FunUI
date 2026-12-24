@@ -21,6 +21,10 @@ What is new in each version, in plain words. Newest first.
 - LoRA training: a LoRA of your own whose name ends in "_preview" is never removed or written over. A paused training carries on with the learning rate and optimizer that are set now, and says at once when the rank or algorithm has changed. With **Save a copy every** set, a training that was cut off carries on from the last copy.
 - While an add-on is being installed or torch is being switched, Update, Roll back, Switch branch, Quit and Stop backend are refused with the reason, so an install is never cut in half.
 - An add-on that could not be installed says why, and installs also work with an older pip.
+- Closing the terminal of a backend, or a dropped SSH session, pauses a LoRA training as Ctrl+C does, so it can be carried on. A backend started with `nohup` keeps running.
+- A training setting the backend would refuse is said before the set is sent.
+- A run is refused, and the setting named, when the connected backend runs older code that does not have it.
+- After an installation a new terminal finds `funui` in bash on macOS and in fish too.
 - The installer goes on without ffmpeg when the system has no package for it, and says so: pictures work without it, videos need it.
 - Two different model files of one name are both listed with their folders, and a file added later never takes the place of the one a project uses.
 - The installer finishes an installation that was cut off, and `FUNUI_DIR` may be a relative path.

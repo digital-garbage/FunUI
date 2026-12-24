@@ -235,6 +235,8 @@ def register(table, base: str, result_file=None, on_backend=lambda: None) -> Non
             if path is not None:
                 targets.append((item["id"], path, item.get("name")))
         options = {k: body[k] for k in ("general", "character", "characters", "blocked", "limit") if k in body}
+        if isinstance(options.get("limit"), float) and options["limit"] == options["limit"]:
+            options["limit"] = int(options["limit"])
         started = taggers.autotag(tagger, targets, options, lambda p: frames.picture(p), name, "replace" if body.get("mode") == "replace" else "add")
         return web.json_response({"started": started, "total": len(targets)})
 
