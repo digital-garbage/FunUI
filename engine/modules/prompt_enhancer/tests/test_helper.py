@@ -329,7 +329,7 @@ def test_tool_arguments_written_loosely_by_a_small_model_are_still_read():
 def test_a_qwen_style_xml_call_and_a_loose_json_call_are_both_read():
     from engine.modules.prompt_enhancer import engine
     got = engine._json_call("<function=edit_scene>\n<parameter=scene>\n1\n</parameter>\n<parameter=text>\na face, close-up\n</parameter>\n</function>")
-    assert got == {"name": "edit_scene", "args": {"scene": 1, "text": "a face, close-up"}}
+    assert (got["name"], got["args"]) == ("edit_scene", {"scene": 1, "text": "a face, close-up"})
     assert engine._json_call("{'name': 'set_story', 'arguments': {'text': 'a \"b\" c'}}")["args"]["text"] == 'a "b" c'
 
 

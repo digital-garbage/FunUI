@@ -227,7 +227,8 @@ def describe(name, args) -> str:
 class Actions:
     """Answers the model's tool calls for one helper request. `scenes`: how many scenes the project has."""
 
-    def __init__(self, scenes, on_event, wait=rules.WAIT, settings=(), variables=(), shortcuts=(), inputs=(), actions=(), rules_given=None, chat_log=None, negative=True):
+    def __init__(self, scenes, on_event, wait=rules.WAIT, settings=(), variables=(), shortcuts=(), inputs=(), actions=(), rules_given=None, chat_log=None, negative=True, stopped=lambda: False):
+        self.stopped = stopped
         self.negative = negative                           # whether the picked model reads a negative prompt
         self.chat_log = chat_log
         self.scenes, self.on_event, self.wait = int(scenes or 0), on_event, wait
@@ -818,6 +819,8 @@ def run_text_calls(ask, actions, message, state, first, rounds=4):
                 break
             results = []
             for call in calls:
+                if actions.stopped():                              # the rest is not asked of a person who said Stop; the next `ask` ends the request
+                    break
                 out = f"Error: {call['error']}." if call.get("error") else actions(call)
                 results.append(f"{call['name']}: {out}")
                 ran.append(f"{call['name']}: {str(out).splitlines()[0][:120]}")

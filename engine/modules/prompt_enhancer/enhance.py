@@ -398,19 +398,32 @@ def extract_thinking(raw) -> str:
     return "\n\n".join(p.strip() for p in parts if p.strip())
 
 
+def without_thinking(raw) -> str:
+    """An answer without its thought. Whatever reads an answer for something to act on (notes, a question, blocks) reads this, never the thought."""
+    return re.sub(r"(?is)<think>.*", "", re.sub(r"(?is).*?</think>", "", str(raw or "")))
+
+
+def _quoted_whole(text) -> bool:
+    """Whether the quotes at both ends hold the whole text, and are not the first and the last of two spoken lines."""
+    if len(text) < 2 or text[0] not in "\"'\u201c" or text[-1] not in "\"'\u201d":
+        return False
+    close = "\u201d" if text[0] == "\u201c" else text[0]
+    inner = text[1:-1]
+    first = next((m.start() for m in re.finditer(re.escape(close), inner) if not (close == "'" and inner[m.start() + 1:m.start() + 2].isalnum())), -1)      # an apostrophe inside a word is no quote
+    return first < 0 or (close != "\u201d" and not inner[:first].rstrip("\\")[-1:].strip())          # the next one opens (a space before it): the outer pair is around everything
+
+
 def clean(raw, notes=True) -> str:
     """Strip what a chat model wraps around a prompt it was asked to output bare:
     thinking traces, code fences, "Here is..." preambles, whole-answer quotes.
     Quotes INSIDE the prompt survive -- speech is quoted on purpose."""
-    text = str(raw or "")
-    text = re.sub(r"(?is).*?</think>", "", text)
-    text = re.sub(r"(?is)<think>.*", "", text)
+    text = without_thinking(raw)
     text = re.sub(r"```[a-zA-Z]*\n?", "", text).replace("```", "")
     text = re.sub(r"(?i)^[\s*_#]*(here(?:'s| is)[^:\n]*:|(?:final |rewritten |new |revised )?(?:output|prompt|rewrite|result)\s*:)[\s*_]*", "", text.strip())
     if notes:
         text = re.sub(r"(?is)\n\s*\n[\s*_(\[-]*(?:notes?|explanation|changes made|what i changed|reasoning)\s*[:)\]*].*$", "", text)         # a closing note about what was done is not part of the prompt
     text = text.strip().strip("`").strip()
-    if len(text) > 1 and text[0] in "\"'“" and text[-1] in "\"'”":
+    if _quoted_whole(text):
         text = text[1:-1].strip()
     return text.strip()
 
@@ -557,7 +570,7 @@ def converse(clip, message, *, convo=None, notes="", prompts=None, macros=None, 
         if str(convo.get("summary") or "").strip():
             system += "\n\nSUMMARY OF THE CONVERSATION SO FAR:\n" + str(convo["summary"]).strip()
     raw, status = generate(clip, system, user, rounds=rounds, **{**sampling, "image": None})
-    body, add, drop = parse_notes(raw)
+    body, add, drop = parse_notes(without_thinking(raw))            # what it only thought of is no wish
     text, _ = trim_runaway(cut_chat_echo(clean(body, notes=False)), max_length=sampling.get("max_length")) if sampling.get("max_length") else (cut_chat_echo(clean(body, notes=False)), "")      # unlimited: only the engine's own loop guard may stop it
     if not text:
         return "", (status if "failed" in status or "unavailable" in status else "the model returned nothing"), [], [], extract_thinking(raw)

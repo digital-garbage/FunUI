@@ -258,6 +258,8 @@ def run(manifest, ctx) -> dict:
             raise FloatingPointError(f"The denoiser returned NaN or infinity at step {i + 1}.")
         ctx.progress(i + 1, steps)
 
+    if hooks.merges:
+        ctx.note("LoRA", "Merge into the weights is not used with this model: the LoRAs work beside the weights, with the same strength")
     hooks.merge_in(ctx.device, False)             # this model does not fold LoRA into its weights: what a module asked to merge rides beside the layer instead
     _say(ctx, f"sampling {steps} steps at {width}x{height}")
     tokens = (height // 32) * (width // 32) + sum((r["latent_h"] // 2) * (r["latent_w"] // 2) for r in refs)          # the pictures ride in the same sequence

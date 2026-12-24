@@ -620,6 +620,10 @@ def test_the_stage_of_a_lora_counts_only_while_two_stages_runs():
     for values, off, want in ((settings(True), set(), "Second"), (settings(False), set(), "Both"), (settings(True), {"two_stage"}, "Both"), ({"lora": {"stage_1": "Second", "strength_1": 0.5}}, set(), "Both")):
         stations._only_with(values, decls, off)
         assert values["lora"] == {"stage_1": want, "strength_1": 0.5}
+    for family, want in (("h3", "Second"), ("h3_image", "Both"), ("sd15", "Both")):              # switched on in the project, but this model has no stages
+        values = settings(True)
+        stations._only_with(values, decls, set(), stations.families({"families": catalog.family_decls()})[family].traits)
+        assert values["lora"]["stage_1"] == want, family
 
 
 def test_a_veda_file_that_is_gone_does_not_stop_a_run_that_does_not_use_veda():

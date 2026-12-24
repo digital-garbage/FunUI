@@ -149,13 +149,14 @@ def _json_call(text):
     raw = str(text or "").strip()
     xml = re.match(r"<function=([\w.-]+)>(.*?)(?:</function>|\Z)", raw, re.S)           # Qwen 3.5: <function=name><parameter=key>value</parameter></function>
     if xml:
-        got = {}
+        got, written = {}, {}
         for key, value in re.findall(r"<parameter=([\w.-]+)>\s*(.*?)\s*(?:</parameter>|(?=<parameter=)|\Z)", xml.group(2), re.S):
             try:
                 got[key] = json.loads(value) if value[:1] in "[{" or value in ("true", "false", "null") or re.fullmatch(r"-?\d+(\.\d+)?", value) else value
             except ValueError:
                 got[key] = value
-        return {"name": xml.group(1), "args": got}
+            written[key] = value
+        return {"name": xml.group(1), "args": got, "written": written}
     try:
         data = loose_json(raw)
     except ValueError:
@@ -169,6 +170,17 @@ def _json_call(text):
         except ValueError:
             return None
     return {"name": data["name"], "args": args if isinstance(args, dict) else {}}
+
+
+def as_declared(call, tools) -> dict:
+    """The XML form writes every value without quotes, so "25" can be a number or a text. What the tool declares decides: a text stays as it was written."""
+    written = call.pop("written", None)
+    spec = next((t.get("function") or {} for t in tools or () if (t.get("function") or {}).get("name") == call["name"]), {})
+    for key, value in (written or {}).items():
+        kind = ((spec.get("parameters") or {}).get("properties", {}).get(key) or {}).get("type")
+        if kind == "string" or (isinstance(kind, list) and "string" in kind and not isinstance(call["args"].get(key), (list, dict, bool, type(None)))):
+            call["args"][key] = value
+    return call
 
 
 DIALECTS = (
@@ -1121,7 +1133,7 @@ class Engine:
         worker.start()
         split, calls, call_text = Splitter(dialect, drops, opened), [], ""
         try:
-            yield from self._pieces(streamer, split, calls, dialect)
+            yield from self._pieces(streamer, split, calls, dialect, tools)
         finally:
             self.activity = {}
             if worker.is_alive():                           # the reader went away (page closed, request dropped): stop writing before the next request starts
@@ -1232,7 +1244,7 @@ class Engine:
                 stats["why"] = more["why"]
         split = Splitter(dialect, drops, opened)
         try:
-            yield from self._pieces(chunks(), split, calls, dialect)
+            yield from self._pieces(chunks(), split, calls, dialect, tools)
         finally:
             self.activity = {}
             cancel.set()
@@ -1248,7 +1260,7 @@ class Engine:
         yield {"kind": "end", "calls": calls, "tokens": stats["tokens"], "seconds": round(took, 2), "tps": round(tps, 2), "cached": 0, "read_seconds": round(read, 2), "why": stats.get("why", "")}
 
     @staticmethod
-    def _pieces(streamer, split, calls, dialect):
+    def _pieces(streamer, split, calls, dialect, tools=None):
         """The events the model's text makes as it arrives (tool calls are collected in `calls`)."""
         call_text = ""
 
@@ -1273,6 +1285,7 @@ class Engine:
                 parsed = {"name": named.group(1) if named else "unknown", "args": {}, "unreadable": call_text.strip()[:300]}
             call_text = ""
             if parsed:
+                parsed = as_declared(parsed, tools)
                 calls.append(parsed)
                 yield {"kind": "call", "call": parsed}
 
@@ -1415,7 +1428,10 @@ class EngineClip:
                     break
                 ids = [f"call{step}_{i}" for i in range(len(round_calls))]
                 messages.append({"role": "assistant", "content": said.strip(), "tool_calls": [{"id": i, "type": "function", "function": {"name": c["name"], "arguments": c["args"]}} for i, c in zip(ids, round_calls)]})
+                stop = getattr(ASKING, "stop", None)
                 for i, c in zip(ids, round_calls):
+                    if stop is not None and stop.is_set():          # the rest of the calls is not asked of a person who said Stop
+                        break
                     try:
                         result = str(self.handler(c))
                     except Exception as exc:                        # noqa: BLE001 -- the model hears that the tool failed and carries on
@@ -1423,6 +1439,8 @@ class EngineClip:
                     messages.append({"role": "tool", "tool_call_id": i, "name": c["name"], "content": result})
                     if self.on_event:
                         self.on_event({"kind": "tool_result", "name": c["name"], "result": result})
+                if stop is not None and stop.is_set():
+                    break
                 answer += "\n\n" if answer.strip() else ""
         except Exception as exc:                                    # noqa: BLE001 -- the enhancer hands the original prompt on and says why
             if self.live:

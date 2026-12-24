@@ -56,7 +56,8 @@ def forget(key):
 
 def clean(text) -> str:
     """The question a model wrote -> the question, or "" when it asked nothing."""
-    out = " ".join(str(text or "").replace("<think>", " ").split()).strip().strip('"')
+    from .enhance import without_thinking
+    out = " ".join(without_thinking(text).split()).strip().strip('"')
     if not out or out.upper().rstrip(".!") in ("NONE", "NO QUESTION", "NO QUESTIONS"):
         return ""
     return out[:600]

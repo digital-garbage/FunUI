@@ -364,7 +364,7 @@ def match(lora: Dict[str, torch.Tensor], components: Dict[str, torch.nn.Module],
     lora, removed = renumbered(lora, den)
     pairs, other = split(lora)
     lost = 0
-    if family == "h3" and den is not None:
+    if family in ("h3", "h3_image") and den is not None:          # the same layers under the same names
         found = layers(den)
         pairs, lost = h3_from_diffusers(pairs, lambda base: _shape(found[base])[0] if base in found else None)
     pairs = {**pairs, **specs_of(lora)}

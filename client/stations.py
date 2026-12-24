@@ -567,11 +567,12 @@ def module_settings(slots: List[dict], caps: dict) -> Tuple[Dict[str, dict], Lis
     return out, problems
 
 
-def _only_with(settings: Dict[str, dict], decls: Dict[str, ModuleDecl], off: set) -> None:
-    """A setting that counts only while another module runs (`only_with`) goes back to its default when that module does not."""
+def _only_with(settings: Dict[str, dict], decls: Dict[str, ModuleDecl], off: set, traits=None) -> None:
+    """A setting that counts only while another module runs (`only_with`) goes back to its default when that module does not. `traits`: what the
+    picked model offers; a module that needs more than that does not run on it, whatever its switch says."""
     def runs(module_id):
         decl = decls.get(module_id)
-        if decl is None or module_id in off:
+        if decl is None or module_id in off or (traits is not None and not set(decl.requires) <= set(traits)):
             return False
         return not decl.switch or bool((settings.get(module_id) or {}).get(decl.switch, decl.settings[decl.switch].get("default")))
     for module_id, values in settings.items():
@@ -830,7 +831,8 @@ def plan(slots: List[dict], caps: dict, scene_prompt: bool = False) -> dict:
     gone = [f"The {names.get(role, role.replace('_', ' '))} this run uses is no longer on this computer. Pick it again, or remove it." for role in dict.fromkeys(gone)]
     fams = families(caps)
     off = switched_off(tree_of(slots), caps) | HIDDEN_MODIFIERS
-    _only_with(project["settings"], modules(caps), off)
+    model = fams.get(project["model"].get("family"))
+    _only_with(project["settings"], modules(caps), off, model.traits if model is not None else None)
     p = compiler.compile_plan(project, [d for i, d in modules(caps).items() if i not in off], fams, caps)
     if waiting:
         p.refusals[:] = [r for r in p.refusals if not r.endswith("file, and none is picked.")]          # the file is picked, only not read yet

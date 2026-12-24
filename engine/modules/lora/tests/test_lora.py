@@ -78,7 +78,8 @@ def test_a_wrong_shape_is_dropped_and_a_missing_layer_counted():
     assert not m.found and m.dropped == 1 and m.unplaced == 1
 
 
-def test_diffusers_h3_q_k_v_land_on_their_rows_and_fc1_halves_swap():
+@pytest.mark.parametrize("family", ["h3", "h3_image"])
+def test_diffusers_h3_q_k_v_land_on_their_rows_and_fc1_halves_swap(family):
     dit = TinyDit()
     lora = {}
     for i, part in enumerate(("to_q", "to_k", "to_v")):
@@ -88,7 +89,7 @@ def test_diffusers_h3_q_k_v_land_on_their_rows_and_fc1_halves_swap():
     up, down = pair(32, 8, seed=9)
     lora["transformer.transformer_blocks.0.ff.net.0.proj.lora_B.weight"] = up
     lora["transformer.transformer_blocks.0.ff.net.0.proj.lora_A.weight"] = down
-    m = keys.match(lora, {"denoiser": dit}, "h3")
+    m = keys.match(lora, {"denoiser": dit}, family)
     rows = sorted(p.rows for c, n, p in m.found if n == "blocks.0.attn.qkv_proj")
     assert rows == [(0, 8), (8, 8), (16, 8)]
     fc1 = next(p for c, n, p in m.found if n == "blocks.0.mlp.fc1")

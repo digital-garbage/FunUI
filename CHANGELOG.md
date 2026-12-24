@@ -160,6 +160,8 @@ What is new in each version, in plain words. Newest first.
 - What you write or pick for the enhancer and the Helper is sent whole, also long notes, answers and variables. Only a conversation is summarised when it gets long, and that can be switched off. Shortcuts picked by name are always sent, and a lorebook gives the entries the prompt mentions.
 - The instructions the language model works by can be read and changed in Composer ▸ Enhance ▸ System prompts, the Helper's too. Only the short reminders in the middle of an answer (such as "call the tool now") are fixed.
 - The enhancer can work on a scene whose references include a video or a sound.
+- What a language model only thinks is never taken for its answer: no notes and no briefing question come out of it. After Stop, the Helper asks for no further change.
+- LoRA files in the Diffusers layout work with MiniMax H3-Image too, and a LoRA set to one stage works in the whole run of a model without stages.
 - The prompt enhancer is shown a scene's First and Last frame when the scene has no references. A switch adds the last frame of the previous scene, after the scene's own pictures.
 - Stable Diffusion 1.5 takes its shape from an Aspect ratio source too. Last frame is no longer offered for MiniMax H3-Image, which makes a picture, and references are greyed out for a model that takes none.
 - For a model that makes pictures, Frames and FPS say that they set how long a picture stays on the timeline.
