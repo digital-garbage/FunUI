@@ -368,3 +368,17 @@ test("a growing video shows up while the run goes, changes only when its number 
   assert.equal(run.state.live, null);
   assert.deepEqual(run.state.images.map((i) => i.filename), ["v.mp4"]);
 });
+
+test("the server hears once that this page has the end of its run, and nothing of a stranger's", async () => {
+  const { run, sent } = runner(ok({ id: "p-1" }));
+  const told = () => sent.filter((s) => s.url.endsWith("/told")).map((s) => s.url);
+  await run.start({});
+  run.handle(run_("p-1", "running"));
+  run.handle(run_("other", "done", { outputs: out() }));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(told(), []);
+  run.handle(run_("p-1", "done", { outputs: out([], [], [{ filename: "a.mp4" }]) }));
+  run.handle(run_("p-1", "done", { outputs: out([], [], [{ filename: "a.mp4" }]) }));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(told(), ["/fun/api/run/p-1/told"]);
+});

@@ -29,7 +29,7 @@ export function createGenerate({ pipeline }) {
 
   const session = wire({
     run, page: { transport }, check, id, finishedFor,
-    queuedFor: async (me) => (await leftFor(me)) || queuedFor(me),
+    queuedFor: async (me) => (await queuedFor(me)) || leftFor(me),          // its own run first: the page of another may wait, this one is being looked at
     slots: () => pendingSlots || pipeline.slots(),     // the pipeline as it was at the click, when the caller froze it
     inputs: async () => pendingInputs || {},
     extra: () => (ranForProject && ranFor

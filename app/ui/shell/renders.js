@@ -33,8 +33,9 @@ export const stopJobs = () => Promise.all([...active].map(async ([id, stop]) => 
 /** What waitJob throws for a job that was stopped: not a failure, so callers say "stopped" and not "failed". */
 export class JobStopped extends Error { constructor() { super("Stopped."); this.stopped = true; } }
 
-/** Wait for a FunUI background job. `read(id)` -> {state: running | done | error | stopped, media, detail}. -> the media, or throws a sentence (a JobStopped when it was stopped). `sleep` is injectable so a test need not wait. */
-export async function waitJob(read, id, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), stop = () => {}) {
+/** Wait for a FunUI background job. `read(id)` -> {state: running | done | error | stopped, media, detail}. -> the media, or throws a sentence (a JobStopped when it was stopped). `sleep` is injectable so a test need not wait.
+ *  `told(id)`: called once the end is known here, so a page opened later does not look after this job again. */
+export async function waitJob(read, id, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), stop = () => {}, told = async () => {}) {
   let lost = 0;
   active.set(id, stop); changed();
   try {
@@ -47,6 +48,7 @@ export async function waitJob(read, id, sleep = (ms) => new Promise((r) => setTi
         throw new Error("lost contact with the backend");
       }
       lost = 0;
+      if (["done", "error", "stopped"].includes(r.state)) Promise.resolve().then(() => told(id)).catch(() => {});
       if (r.state === "stopped" || (r.state === "error" && asked.has(id))) throw new JobStopped();       // a chunk that failed while Stop was landing is still a stop
       if (r.state === "error") throw new Error(r.detail || "failed inside the backend");
       if (r.state === "done") return r.media;
@@ -106,6 +108,16 @@ const gaveUpWatchers = [];
 /** A step that was due on `media` (an "always" mode) could not run: whoever waited for it may go on without it. */
 export const gaveUp = (media, step) => { for (const fn of gaveUpWatchers) fn(media, step); };
 export const onGaveUp = (fn) => { gaveUpWatchers.push(fn); };
+/** Once, when the first project is open: `each({job_id, media, project_id})` for every job of `tool` whose page was closed or loaded again meanwhile.
+ *  -> what to call at every change of the page. */
+export function pickUpJobs(api, project, tool, each) {
+  let asked = !api.toolJobsLeft;
+  return () => {
+    if (asked || !project.project) return;
+    asked = true;
+    Promise.resolve(api.toolJobsLeft(tool)).then((jobs) => jobs.forEach(each)).catch(() => {});
+  };
+}
 
 /** Every render file a project names (the one on each clip and every take), once each. */
 export function renderFiles(p) {

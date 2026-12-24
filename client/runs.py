@@ -175,17 +175,16 @@ class Runs:
                 j["told"] = True
 
     def left(self, client: str, here) -> Optional[dict]:
-        """The oldest run nobody looks after: its page is not among those open now (`here`), and the end of the run was told to no page. It
-        belongs to `client` from here on, which puts the result on its clip. None when there is none."""
+        """The oldest run nobody looks after, this client's own before those of others: its page is not among those open now (`here`), and no
+        page said it has the end of the run. It belongs to `client` from here on, which puts the result on its clip. None when there is none."""
         with self.lock:
-            for jid, j in self.jobs.items():
+            for jid, j in sorted(self.jobs.items(), key=lambda one: one[1]["client"] != client):
                 extra, own = j["extra"], j["client"] == client
                 if j.get("told") or j["seen"].get("state") == "cancelled" or not extra.get("funui_project_id"):
                     continue
                 if not own and (j["client"] in here or (extra.get("funui_made") or {}).get("preview")):       # a training preview goes on no clip
                     continue
                 j["client"] = client
-                j["told"] = self._over(j)
                 break
             else:
                 return None
@@ -234,6 +233,8 @@ class Runs:
             entry["seen"] = job
             changed = before != (job.get("state"), job.get("progress"), job.get("briefing"))
             ended = changed and before[0] in LIVE and job.get("state") not in LIVE
+            if before[0] == "failed" and job.get("state") != "failed":
+                entry["told"] = False                        # its page heard of a failure, and it goes on or finished after all
         if ended:
             if not log_policy.xverbose:
                 from core import log

@@ -2,8 +2,8 @@
 import { composer as c } from "../../composer/composer.js";
 import { inPlace } from "../../shell/place.js";
 import { genUnitId, isGenerative, unitRoot } from "../../shell/scenes.js";
-import { derived, free, freshRenders, gaveUp, take, wentThrough } from "../../shell/renders.js";
-import { RTX, RTX_DEFAULTS, keepsSize, keyOf, plays, qualityLabel, swap, upscale } from "./job.js";
+import { derived, free, freshRenders, gaveUp, pickUpJobs, take, wentThrough } from "../../shell/renders.js";
+import { RTX, RTX_DEFAULTS, keepsSize, keyOf, follow, plays, qualityLabel, swap, upscale } from "./job.js";
 
 export default {
   id: "upscale",
@@ -36,7 +36,26 @@ export default {
       if (pick) app.openSettings(pick);
     }
 
-    async function run(media, pressed = false, project = null) {
+    /** Start an upscale with the engine that is set, and wait for it. -> the larger video, or null when there is nothing to upscale with (said here). */
+    async function begin(media, pressed, pid, giveUp) {
+      // RTX only counts when this machine has it on right now: a project saved elsewhere may still say "rtx"
+      if (rtxOn() && !(await app.api.upscaleModels().then((r) => Boolean(r.rtx)).catch(() => false))) {
+        giveUp();
+        c.toast.warn({ text: `${RTX} is not available on this machine (or is switched off in Settings ▸ Models & Pipeline). Pick Upscale model as the Engine in Settings ▸ Editor.` });
+        return null;
+      }
+      const model = rtxOn() ? RTX : p.pref("upscaleModel", "");
+      if (!model) {
+        if (pressed) suggest(); else { giveUp(); c.toast.warn({ text: "Upscale: pick a model or NVIDIA RTX Super Resolution in Settings ▸ Editor." }); }
+        return null;
+      }
+      c.toast.info({ text: `Upscaling with ${model}…` });
+      if (model !== RTX) { heavy.add(keyOf(media)); app.has.add("upscale.model"); }          // Generate waits: an upscale model shares the backend's model memory
+      return upscale(app.api, media, model, undefined, rtxOn() ? rtxOpts() : undefined, pid);
+    }
+
+    // `job`: an upscale that was started before this page was loaded; it is only waited for.
+    async function run(media, pressed = false, project = null, job = "") {
       if (!p.project) return;
       if (!media || wentThrough(media, "upscale")) return;                    // never upscale twice, even after an interpolation in between
       const key = keyOf(media), pid = project || p.project.id;
@@ -47,14 +66,8 @@ export default {
       const giveUp = () => { release(); gaveUp(media, "upscale"); };           // Interpolate may take the video over right there
       busy.add(key); draw();
       try {
-        // RTX only counts when this machine has it on right now: a project saved elsewhere may still say "rtx"
-        if (rtxOn() && !(await app.api.upscaleModels().then((r) => Boolean(r.rtx)).catch(() => false)))
-          return void (giveUp(), c.toast.warn({ text: `${RTX} is not available on this machine (or is switched off in Settings ▸ Models & Pipeline). Pick Upscale model as the Engine in Settings ▸ Editor.` }));
-        const model = rtxOn() ? RTX : p.pref("upscaleModel", "");
-        if (!model) return void (pressed ? suggest() : (giveUp(), c.toast.warn({ text: "Upscale: pick a model or NVIDIA RTX Super Resolution in Settings ▸ Editor." })));
-        c.toast.info({ text: `Upscaling with ${model}…` });
-        if (model !== RTX) { heavy.add(key); app.has.add("upscale.model"); }          // Generate waits: an upscale model shares the backend's model memory
-        const out = await upscale(app.api, media, model, undefined, rtxOn() ? rtxOpts() : undefined);
+        const out = await (job ? follow(app.api, job) : begin(media, pressed, pid, giveUp));
+        if (!out) return;
         derived(media, out, "upscale");
         let shown = false;
         const swapped = await p.addMadeTo(pid, (pr, copy) => { const n = swap(pr, media, out); if (!copy) shown = plays(pr, out); return n > 0; });
@@ -123,7 +136,8 @@ export default {
       return page;
     });
 
-    draw(); watch();
-    return app.on(() => { watch(); draw(); });
+    const pickUp = pickUpJobs(app.api, p, "upscale", (j) => run(j.media, false, j.project_id, j.job_id));
+    draw(); watch(); pickUp();
+    return app.on(() => { watch(); draw(); pickUp(); });
   },
 };

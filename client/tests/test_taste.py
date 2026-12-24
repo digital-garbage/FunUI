@@ -374,3 +374,18 @@ def test_a_named_key_is_what_every_learner_uses_and_without_one_only_those_with_
     assert store.is_frozen(own) and not store.is_frozen("fox"), "Freeze also stops what is learned for the model file"
     learning.prepare(job())
     assert not store.is_frozen(own)
+
+
+def test_the_list_of_waiting_runs_is_written_whole(tmp_path, monkeypatch):
+    from client import taste
+    monkeypatch.setattr(taste, "ROOT", tmp_path / "taste")
+    taste._write_latest({"runs": {"a": {}}})
+
+    def cut(path, text, *a, **k):
+        with open(path, "w") as f:
+            f.write(text[:3])
+        raise OSError("no space left on device")
+    monkeypatch.setattr(type(tmp_path), "write_text", cut)
+    with pytest.raises(OSError):
+        taste._write_latest({"runs": {"b": {}}})
+    assert taste._read_latest() == {"runs": {"a": {}}}

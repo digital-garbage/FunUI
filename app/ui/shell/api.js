@@ -1,4 +1,6 @@
 // The server's routes, one line each. An error carries the sentence the server gave, not a bare status.
+import { clientId } from "./client.js";
+
 const BASE = "/fun";
 const TRAIN = "/api/m/training_lora";
 
@@ -202,9 +204,13 @@ export const api = {
   trainForgetRun: (id) => call("DELETE", `${TRAIN}/runs/${encodeURIComponent(id)}`),
   upscaleModels: () => call("GET", "/api/m/render/upscale_models"),
   /** The upscale is a background job of FunUI, not a queued prompt. -> {job_id}. */
-  upscale: (media, model, rtx) => call("POST", "/api/m/render/upscale", { media: { filename: media.filename, subfolder: media.subfolder || "", type: media.type === "temp" ? "temp" : "output" }, model, ...(rtx ? { rtx_options: rtx } : {}) }),
+  upscale: (media, model, rtx, projectId) => call("POST", "/api/m/render/upscale", { client: clientId(), project_id: projectId || "", media: { filename: media.filename, subfolder: media.subfolder || "", type: media.type === "temp" ? "temp" : "output" }, model, ...(rtx ? { rtx_options: rtx } : {}) }),
   upscaleBusy: () => call("GET", "/api/m/render/upscale_busy"),
   toolJobs: () => call("GET", "/api/m/render/tool_jobs"),
+  /** The Upscale ("upscale") or Interpolate ("interpolate") jobs whose page is gone: [{job_id, media, project_id}]. They are this page's from here on. */
+  toolJobsLeft: (tool) => call("POST", "/api/m/render/tool_jobs/left", { client: clientId(), tool }).then((d) => d.jobs || []),
+  /** This page has the end of the job: nobody else needs it. */
+  toolJobTold: (id) => call("POST", `/api/m/render/tool_jobs/${encodeURIComponent(id)}/told`, {}),
   stopToolJobs: () => call("POST", "/api/m/render/tool_jobs/stop", {}),
   upscaleJob: (id) => call("GET", `/api/m/render/upscale/${encodeURIComponent(id)}`),
   /** The Stop button for Upscale and Interpolate jobs (Upscale's route; Interpolate has its own below). -> {stopped} */
@@ -213,7 +219,7 @@ export const api = {
   refsheetMake: (body) => call("POST", "/api/m/refsheet/make", body),
   frameGeneration: () => call("GET", "/api/m/interpolate/frame_generation"),
   /** Interpolation is a background job of FunUI, not a queued prompt. -> {job_id}. */
-  interpolate: (media, options) => call("POST", "/api/m/interpolate/run", { media: { filename: media.filename, subfolder: media.subfolder || "", type: media.type === "temp" ? "temp" : "output" }, options }),
+  interpolate: (media, options, projectId) => call("POST", "/api/m/interpolate/run", { client: clientId(), project_id: projectId || "", media: { filename: media.filename, subfolder: media.subfolder || "", type: media.type === "temp" ? "temp" : "output" }, options }),
   interpolateJob: (id) => call("GET", `/api/m/interpolate/jobs/${encodeURIComponent(id)}`),
   /** Whether the app's queue holds a run of this project (queued from any tab). Unreadable: false, the queue decides. */
   async projectQueued(projectId) {

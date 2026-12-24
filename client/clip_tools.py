@@ -22,6 +22,7 @@ SUBFOLDERS = {"upscale": "funui_upscaled", "interpolate": "funui_interpolated"}
 RTX_UPSCALE = "NVIDIA RTX Super Resolution"
 BUSY_MODELS = [0]            # upscale-model jobs queued or running here (a reloaded page asks)
 TOOL_KINDS = {}
+ASKED = {}                   # job -> {tool, media, project_id, client}: what a page asked for, until a page has read how it ended
 TOOL_JOBS = set()            # every Upscale and Interpolate job queued or running here: Generate stays on "Generating" while one is, also on a reloaded page
 
 
@@ -122,7 +123,8 @@ def _stopped(interrupted) -> bool:
     return False
 
 
-def register(table, base: str, backend, on_here=lambda *shas: None) -> None:
+def register(table, base: str, backend, on_here=lambda *shas: None, open_pages=set) -> None:
+    """`open_pages()`: the ids of the pages that are open now."""
     def bad(detail, status=400):
         return web.json_response({"detail": detail}, status=status)
 
@@ -142,8 +144,11 @@ def register(table, base: str, backend, on_here=lambda *shas: None) -> None:
         except ServerError:
             return {}
 
-    def start(tool, media, model, options, models: bool):
+    def start(tool, media, model, options, models: bool, body):
         job = jobs.new(stoppable=True)
+        for old in [j for j in ASKED if jobs.get(j) is None]:
+            del ASKED[old]
+        ASKED[job] = {"tool": tool, "media": media, "project_id": str(body.get("project_id") or ""), "client": str(body.get("client") or "")}
         task = asyncio.create_task(jobs.run(job, functools.partial(run_tool, on_here=on_here), backend, tool, media, model, options, error=(ToolFailed, ValueError), stoppable=True, exclusive=True))
         TOOL_JOBS.add(job)
         TOOL_KINDS[job] = tool
@@ -175,7 +180,7 @@ def register(table, base: str, backend, on_here=lambda *shas: None) -> None:
         if media is None or not isinstance(model, str) or not model:
             return bad("Send {media: {filename, subfolder, type}, model, rtx_options}.")
         options = body.get("rtx_options") or "{}"
-        return start("upscale", media, model, options, model != RTX_UPSCALE)
+        return start("upscale", media, model, options, model != RTX_UPSCALE, body)
 
     @table.get(base + "/api/m/render/tool_jobs")
     async def _tool_jobs(_req):
@@ -184,6 +189,26 @@ def register(table, base: str, backend, on_here=lambda *shas: None) -> None:
     @table.post(base + "/api/m/render/tool_jobs/stop")
     async def _stop_tool_jobs(_req):
         return web.json_response({"stopped": [j for j in sorted(TOOL_JOBS) if jobs.stop(j)]})
+
+    @table.post(base + "/api/m/render/tool_jobs/left")
+    async def _left(req):
+        """A page that has just opened asks for the jobs nobody waits for: {client, tool} -> {"jobs": [{job_id, media, project_id}]}. Its own from
+        before a reload, and those whose page was closed. They are this page's from here on, which puts the result on its clip."""
+        body, found = await body_of(req), []
+        client, here = str(body.get("client") or ""), open_pages()
+        for job, one in ASKED.items():
+            state = (jobs.get(job) or {}).get("state")
+            if not client or one["tool"] != body.get("tool") or not one["project_id"] or state in (None, "stopped") or (one["client"] != client and one["client"] in here):
+                continue
+            one["client"] = client
+            found.append({"job_id": job, "media": one["media"], "project_id": one["project_id"]})
+        return web.json_response({"jobs": found})
+
+    @table.post(base + "/api/m/render/tool_jobs/{job}/told")
+    async def _told(req):
+        """A page has the end of this job."""
+        ASKED.pop(req.match_info["job"], None)
+        return web.json_response({})
 
     @table.get(base + "/api/m/render/upscale_busy")
     async def _busy(_req):
@@ -211,7 +236,7 @@ def register(table, base: str, backend, on_here=lambda *shas: None) -> None:
         media = media_of(body)
         if media is None:
             return bad("Send {media: {filename, subfolder, type}, options}.")
-        return start("interpolate", media, "", body.get("options") or {}, False)
+        return start("interpolate", media, "", body.get("options") or {}, False, body)
 
     table.post(base + "/api/m/interpolate/jobs/{job}/stop")(stop)
     table.get(base + "/api/m/interpolate/jobs/{job}")(job)

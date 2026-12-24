@@ -16,6 +16,8 @@ export const qualityLabel = (q) => {
 export const keepsSize = (q) => q.startsWith("DENOISE_") || q.startsWith("DEBLUR_");
 
 /** -> the upscaled media, or throws a sentence. `sleep` is injectable so a test need not wait. */
-export async function upscale(api, media, model, sleep, rtx) {
-  return waitJob(api.upscaleJob, (await api.upscale(media, model, rtx)).job_id, sleep, api.stopJob);
+export async function upscale(api, media, model, sleep, rtx, projectId) {
+  return follow(api, (await api.upscale(media, model, rtx, projectId)).job_id, sleep);
 }
+/** Wait for a job that is on its way already. */
+export const follow = (api, id, sleep) => waitJob(api.upscaleJob, id, sleep, api.stopJob, api.toolJobTold);

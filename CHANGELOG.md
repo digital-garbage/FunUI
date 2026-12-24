@@ -25,6 +25,8 @@ What is new in each version, in plain words. Newest first.
 - A backend started with `--always-key` is recognised: the app asks for its link and starts no second one beside it.
 - Undo never takes a finished video off the timeline: it only takes back your own edits.
 - A result that finishes while the page is closed goes on its clip when FunUI is opened again, also in a new tab.
+- An Upscale or Interpolate goes on after the page is closed or loaded again, and its result still reaches the clip.
+- A module that sits out because it broke a run is named at every Generate until you turn it back on.
 - Taking a picture off all scenes gives each scene back the one it had before, and a reference a scene had by itself stays.
 - A scene with a first or last frame or a reference can be generated without text.
 - Two stages works with every Streaming mode: SparkStreamer's own steps are split between the stages, Mix Forcing keeps its place on the timeline, and **Steps per chunk** no longer changes the stages' steps.

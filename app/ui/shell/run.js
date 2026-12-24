@@ -84,6 +84,14 @@ export function createRun({
 
   /** One run's record, as the backend last told it, onto what the page shows. */
   function apply(r) {
+    const was = state.phase;
+    show(r);
+    // The end is on this page now, so no other page needs to look after this run.
+    if (state.phase !== was && [DONE, FAILED, CANCELLED].includes(state.phase) && typeof doFetch === "function")
+      Promise.resolve().then(() => doFetch(`${base}/fun/api/run/${encodeURIComponent(r.id || state.promptId)}/told`, { method: "POST", keepalive: true })).catch(() => {});
+  }
+
+  function show(r) {
     // A question a module asks while the run waits ({id, question}); gone once answered or when the run ends.
     const asked = r.state === "running" && r.briefing ? r.briefing : null;
     if (((state.briefing && state.briefing.id) || "") !== ((asked && asked.id) || "")) emit({ briefing: asked });

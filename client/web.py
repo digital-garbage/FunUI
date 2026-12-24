@@ -712,9 +712,6 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
             return
         import json as _json
         text = _json.dumps(event)
-        data = event.get("data") or {}
-        if event.get("type") == "run" and data.get("client") in sockets.values():
-            runs.told(data.get("id"))
         for ws in list(sockets):
             loop.call_soon_threadsafe(asyncio.ensure_future, ws.send_str(text))
 
@@ -744,7 +741,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
     blockmap_routes.register(table, P)
     from . import refsheet, clip_tools
     refsheet.register(table, P)
-    clip_tools.register(table, P, backend, backend.delivered.add)
+    clip_tools.register(table, P, backend, backend.delivered.add, lambda: set(sockets.values()) - {""})
     from . import training
 
     def trains():
@@ -1082,8 +1079,13 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
         got = runs.get(req.match_info["id"])
         if got is None:
             return web.json_response({"error": "No such run."}, status=404)
-        runs.told(got["id"])
         return web.json_response(got)
+
+    @table.post(P + "/api/run/{id}/told")
+    async def _run_told(req):
+        """A page has the end of this run."""
+        runs.told(req.match_info["id"])
+        return web.json_response({})
 
     @table.post(P + "/api/run/{id}/cancel")
     async def _run_cancel(req):

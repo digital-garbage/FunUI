@@ -2,8 +2,8 @@
 import { composer as c } from "../../composer/composer.js";
 import { inPlace } from "../../shell/place.js";
 import { genUnitId, isGenerative, unitRoot } from "../../shell/scenes.js";
-import { derived, free, freshRenders, keyOf, onGaveUp, plays, swap, take, wentThrough } from "../../shell/renders.js";
-import { DEFAULTS, RTX, interpolate, modeLabel } from "./job.js";
+import { derived, free, freshRenders, keyOf, onGaveUp, pickUpJobs, plays, swap, take, wentThrough } from "../../shell/renders.js";
+import { DEFAULTS, RTX, follow, interpolate, modeLabel } from "./job.js";
 
 export default {
   id: "interpolate",
@@ -33,18 +33,19 @@ export default {
     }
 
     let told = false;
-    async function run(media, pressed = false) {
+    // `job`: an interpolation that was started before this page was loaded; it is only waited for.
+    async function run(media, pressed = false, project = null, job = "") {
       if (!media || wentThrough(media, "interpolate")) return;                // never interpolate twice
-      const key = keyOf(media), pid = p.project.id;
+      const key = keyOf(media), pid = project || p.project.id;
       if (busy.has(key)) return;
       if (!take(media)) return void (pressed && c.toast.info({ text: "This video is being upscaled now. Interpolate it when that is done." }));          // "always": the result comes back as a new render
       busy.add(key); draw();
       try {
         // Only counts when this machine has it on right now: a project saved elsewhere may still say "always"
-        if (!(await app.api.frameGeneration().then((r) => Boolean(r.rtx)).catch(() => false)))
+        if (!job && !(await app.api.frameGeneration().then((r) => Boolean(r.rtx)).catch(() => false)))
           return void (pressed ? suggest() : told || (told = true, c.toast.warn({ text: `${RTX} is not available on this machine (or is switched off in Settings ▸ Models & Pipeline). Interpolate "always" is skipped.` })));       // once, not at every render
-        c.toast.info({ text: `Interpolating with ${RTX}…` });
-        const out = await interpolate(app.api, media, opts());
+        if (!job) c.toast.info({ text: `Interpolating with ${RTX}…` });
+        const out = await (job ? follow(app.api, job) : interpolate(app.api, media, opts(), undefined, pid));
         derived(media, out, "interpolate");
         let shown = false;
         const swapped = await p.addMadeTo(pid, (pr, copy) => { const n = swap(pr, media, out); if (!copy) shown = plays(pr, out); return n > 0; });
@@ -97,7 +98,8 @@ export default {
       return page;
     });
 
-    draw(); watch();
-    return app.on(() => { watch(); draw(); });
+    const pickUp = pickUpJobs(app.api, p, "interpolate", (j) => run(j.media, false, j.project_id, j.job_id));
+    draw(); watch(); pickUp();
+    return app.on(() => { watch(); draw(); pickUp(); });
   },
 };

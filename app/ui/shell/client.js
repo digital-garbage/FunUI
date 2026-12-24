@@ -18,16 +18,18 @@ import { openSocket } from "./envelope.js";
 
 const KEY = "funui.client-id";
 
+let lone = null;
 export function clientId() {
   try {
     const kept = window.sessionStorage.getItem(KEY);
     if (kept) return kept;
   } catch { /* private mode: a fresh id per load, which still works */ }
 
+  if (lone) return lone;
   const fresh = (globalThis.crypto && globalThis.crypto.randomUUID)
     ? globalThis.crypto.randomUUID()
     : `funui-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  try { window.sessionStorage.setItem(KEY, fresh); } catch { /* not fatal */ }
+  try { window.sessionStorage.setItem(KEY, fresh); } catch { lone = fresh; }          // nowhere to keep it: the same one for as long as this page lives
   return fresh;
 }
 

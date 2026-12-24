@@ -136,13 +136,37 @@ def test_a_run_whose_page_was_closed_goes_to_the_next_page_once(tmp_path, monkey
         r.wait(jid, 5)
         got = r.left("new", {"new"})
         assert (got["id"], got["client"], got["state"]) == (jid, "new", "done") and got["outputs"]
+        assert r.left("third", {"new"}) is None, "the page that took it is open"
+        assert r.left("new", {"new"})["id"] == jid, "loaded again before it had the end: it gets it again"
+        r.told(jid)
         assert r.left("third", set()) is None, "once"
+        others, own = r.submit({"x": 1}, "gone", {"funui_project_id": "p"}), r.submit({"x": 1}, "me", {"funui_project_id": "p"})
+        assert r.left("me", {"me"})["id"] == own, "its own before those of others"
+        for one in (others, own):
+            r.wait(one, 5)
+            r.told(one)
         for extra, told in (({}, False), ({"funui_project_id": "p"}, True), ({"funui_project_id": "p", "funui_made": {"preview": True}}, False)):
             jid = r.submit({"x": 1}, "closed", extra)
             r.wait(jid, 5)
             if told:
                 r.told(jid)
             assert r.left("new", set()) is None, extra
+    finally:
+        r.close()
+
+
+def test_a_failure_that_turns_into_a_result_is_looked_after_again(tmp_path):
+    session = FakeSession()
+    r = runs_mod.Runs(tmp_path, lambda: session, lambda event: None)
+    try:
+        jid = r.submit({"x": 1}, "closed", {"funui_project_id": "p"})
+        r.wait(jid, 5)
+        done = dict(r.jobs[jid]["seen"])
+        r._update(jid, {**done, "state": "failed", "results": None, "error": {"reason": "lost"}})
+        r.told(jid)
+        assert r.left("new", set()) is None
+        r._update(jid, done)
+        assert r.left("new", set())["id"] == jid
     finally:
         r.close()
 
@@ -1022,6 +1046,47 @@ def test_shot_camera_lives_in_the_engine_menu_not_as_a_station():
     assert not [s for s in stations.slots_for("sd15", caps) if s.get("module") == "shot_camera"]
     card = [m for m in stations.ui_manifest(caps)["modules"] if m["id"] == "conditioning_shot_camera"][0]
     assert card["nodes"] == [] and "camera_moves" in card["settings"]
+
+
+def test_an_upscale_whose_page_is_gone_goes_to_the_next_page_until_one_has_its_end(monkeypatch):
+    import asyncio
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+    from client import clip_tools
+    made = {"filename": "a_up.mp4", "subfolder": "funui_upscaled", "type": "temp"}
+    monkeypatch.setattr(clip_tools, "run_tool", lambda *a, **k: {"media": made})
+    pages = {"tab"}
+
+    async def go():
+        table = web.RouteTableDef()
+        clip_tools.register(table, "", object(), open_pages=lambda: pages)
+        app = web.Application()
+        app.add_routes(table)
+        async with TestClient(TestServer(app)) as c:
+            async def post(path, body):
+                return await (await c.post("/api/m/render/" + path, json=body)).json()
+
+            async def left(client, tool="upscale"):
+                return (await post("tool_jobs/left", {"client": client, "tool": tool}))["jobs"]
+            clip = {"filename": "a.mp4", "subfolder": "", "type": "temp"}
+            job = (await post("upscale", {"media": clip, "model": "m", "client": "tab", "project_id": "P"}))["job_id"]
+            loose = (await post("upscale", {"media": clip, "model": "m"}))["job_id"]           # nobody's project: nothing to put it on
+            assert await left("new") == [], "its page is open"
+            pages.clear()
+            assert await left("new", "interpolate") == [] and await left("") == []
+            assert await left("new") == [{"job_id": job, "media": clip, "project_id": "P"}]
+            pages.add("new")
+            assert await left("third") == [] and len(await left("new")) == 1
+            for _ in range(100):
+                got = await (await c.get(f"/api/m/render/upscale/{job}")).json()
+                if got["state"] == "done":
+                    break
+                await asyncio.sleep(0.01)
+            assert got["media"] == made
+            await post(f"tool_jobs/{job}/told", {})
+            assert await left("new") == []
+            clip_tools.ASKED.pop(loose)
+    asyncio.run(go())
 
 
 def test_the_client_lists_and_stops_the_tool_jobs_it_still_runs_so_a_reloaded_page_knows():

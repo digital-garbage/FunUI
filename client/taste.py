@@ -228,11 +228,19 @@ def clear_kind(key, kind):
                 if not entry:
                     del runs[pid]
         if state:
-            _latest_path().write_text(json.dumps(state))
+            _write_latest(state)
 
 
 def _latest_path():
     return ROOT / "latest.json"
+
+
+def _write_latest(state):
+    """Whole or not at all: a file cut off half way would read as "no run waits for a rating"."""
+    ROOT.mkdir(parents=True, exist_ok=True)
+    tmp = _latest_path().with_suffix(".tmp")
+    tmp.write_text(json.dumps(state))
+    os.replace(tmp, _latest_path())
 
 
 MAX_PENDING = 64          # earlier runs of one Generate kept waiting, per kind
@@ -278,8 +286,7 @@ def capture(key, kind, rows, prompt_id=None, keep=MAX_ROWS, only=None, mixed=Fal
         kinds = runs.setdefault(prompt_id, {}).setdefault(key, [])
         if kind not in kinds:
             kinds.append(kind)
-        ROOT.mkdir(parents=True, exist_ok=True)
-        _latest_path().write_text(json.dumps({"key": key, "prompt_id": prompt_id, "runs": runs, "forgot": state.get("forgot", [])}))
+        _write_latest({"key": key, "prompt_id": prompt_id, "runs": runs, "forgot": state.get("forgot", [])})
 
 
 def _held_by(path, prompt_id):
@@ -309,7 +316,7 @@ def new_generation(keep=None):
             runs = state.get("runs", {})
             # remembered so a late rating can say this was why, and only then
             forgot = [*state.get("forgot", []), *(p for p in runs if p != keep)][-256:]
-            _latest_path().write_text(json.dumps({"key": state.get("key"), "runs": {p: v for p, v in runs.items() if p == keep}, "forgot": forgot}))
+            _write_latest({"key": state.get("key"), "runs": {p: v for p, v in runs.items() if p == keep}, "forgot": forgot})
     return dropped
 
 
@@ -565,7 +572,7 @@ def _forget_key_runs(key):
     state["runs"] = runs
     if state.get("key") == key:
         state["key"] = None
-    _latest_path().write_text(json.dumps(state))
+    _write_latest(state)
 
 
 def delete(key):

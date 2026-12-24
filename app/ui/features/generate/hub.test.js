@@ -589,3 +589,14 @@ test("the same request again adds no second take: the take it made is put on the
   assert.equal(doc.scenes[0].rating, "10");
   assert.match(document.body.textContent, /same as for Take 1/);
 });
+
+test("a note about the pipeline is said once per Generate, and the page listens to every kind of message", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { handlers } = rig("idle");
+  const source = readFileSync(new URL("../../shell/generate.js", import.meta.url), "utf8");
+  const kinds = [...source.matchAll(/(\w+): \[\]/g)].map((m) => m[1]);
+  assert.ok(kinds.includes("warn"));
+  assert.deepEqual(kinds.filter((k) => !handlers[k]), []);
+  handlers.warn("Sharpness sits out."); handlers.warn("Sharpness sits out."); handlers.warn(null);
+  assert.equal(document.body.textContent.split("Sharpness sits out.").length - 1, 1);
+});

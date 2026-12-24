@@ -121,3 +121,18 @@ test("Always also upscales a render that finished while another project was open
   open(null); await change(); open(other); await change(); open(first); await change();
   assert.deepEqual(asked, ["late.mp4"]);
 });
+
+test("an upscale from before a reload is waited for and goes on its clip", async () => {
+  const was = { filename: "a.mp4", subfolder: "", type: "output" }, out = { filename: "a_up.mp4", subfolder: "funui_upscaled", type: "temp" };
+  const doc = { id: "P", scenes: [{ id: "a", text: "x" }], scene_renders: { a: { media: was } }, editor_settings: {} }, told = [], ids = [];
+  const project = { project: null, pref: (k, d) => d, addMadeTo: async (id, fn) => { ids.push(id); return fn(doc); } };
+  let changed;
+  const app = { dom: createDom(), project, selection: { focus: "a", ids: ["a"] }, has: new Set(), editorSettings: [], on: (fn) => { changed = fn; return () => {}; }, openSettings() {},
+    api: { toolJobsLeft: async (tool) => [{ job_id: "j", media: was, project_id: "P", tool }], toolJobTold: async (id) => told.push(id), upscaleJob: async () => ({ state: "done", media: out }), stopJob() {} } };
+  hub.setup({ host: document.createElement("div"), app });
+  assert.deepEqual(ids, []);
+  project.project = { id: "Q", scenes: [] };                     // another project is open: the result still goes to its own
+  changed(); changed();
+  await new Promise((r) => setTimeout(r, 1300));
+  assert.deepEqual([ids, told, doc.scene_renders.a.media.filename], [["P"], ["j"], "a_up.mp4"]);
+});
