@@ -23,6 +23,10 @@ class Words:
 
 @pytest.fixture(scope="module")
 def reader():
+    return tiny_reader()
+
+
+def tiny_reader():
     torch.manual_seed(0)
     cfg = H3Config(vocab_size=2000, hidden_size=WIDTH, intermediate_size=48, num_hidden_layers=5, num_attention_heads=2, num_key_value_heads=1,
                      head_dim=16, mrope_section=(4, 2, 2),
@@ -722,7 +726,7 @@ def pulled(reader, prompt="A hand.", votes=None, mixes=None, own=None, seeds=60,
     out = []
     for seed in range(seeds):
         ideas, trail = associations.pull_in(first, held, prompt, pool, together, votes, {}, [], mixes, seed, [number[p] for p in kept])
-        assert ideas[:1] == first and [i for i, *_ in ideas] == (trail or [first[0][0]])
+        assert ideas[:1] == first and [i for i, *_ in ideas] == (trail[0] if trail else [first[0][0]])
         out.append([held.names[i] for i, *_ in ideas])
     held._forget()
     return out
@@ -779,7 +783,7 @@ def test_a_prompt_about_children_starts_no_chain_to_other_prompts(reader):
 def test_a_chain_moves_on_instead_of_retelling_one_prompt():
     scenes = [[1, 2, 3, 4, 5], [2, 6], [3, 7], [4, 8], [5, 9]]
     group = company.Company(scenes, {k: {f"word{k}"} for k in range(1, 10)})
-    chains = [company.chain(group, 1, lambda k, had: 0., random.Random(seed), 9) for seed in range(300)]
+    chains = [company.paths(group, [1], lambda k, had: 0., random.Random(seed), 9)[0] for seed in range(300)]
     moved = sum(any(k > 5 for k in x) for x in chains if len(x) > 1)
     assert moved > .5 * sum(len(x) > 1 for x in chains)
     assert all(len(set(x)) == len(x) <= company.LONGEST and 1 not in x for x in chains)
@@ -793,10 +797,10 @@ def test_chain_checks_orders_against_initial_and_intermediate_actions():
         order = {(keys[a], keys[b]): -1., (keys[b], keys[a]): reverse}
         return [associations.pull_in([(0, 1., False)], held, "A room.", {0, 1, 2}, [keys[:2], keys[1:]],
                                      {}, {}, [], {}, seed, order=order)[1] for seed in range(60)]
-    assert [0, 1, 2] in paths(0, 2, .5)
+    assert [[0, 1, 2]] in paths(0, 2, .5)
     assert not any(paths(0, 1, -1.))
     for start in (0, 1):
-        assert [0, 1] in paths(start, 2, -1.) and [0, 1, 2] not in paths(start, 2, -1.)
+        assert [[0, 1]] in paths(start, 2, -1.) and [[0, 1, 2]] not in paths(start, 2, -1.)
 
 
 def test_chain_uses_the_prompts_links_and_context_without_losing_the_only_choice():
@@ -813,3 +817,80 @@ def test_chain_uses_the_prompts_links_and_context_without_losing_the_only_choice
     assert 0 == reached(-12.) < reached(-1.5) < reached(0.) < reached(2.)
     assert reached(0., -.9) < reached(0.)
     assert associations.draw({"scene": torch.tensor([5., -12.])}, held, "A room.", {}, 1, {1})[0][0] == 1
+
+
+def test_competing_paths_follow_ratings_explore_and_check_each_other():
+    names = ["a hand", "a wave", "a cup", "a saucer", "a lamp", "a shade"]
+    keys = list(map(phrases.key, names))
+    held = SimpleNamespace(names=names, keys=keys, kinds=["scene"] * len(keys))
+    groups = [keys[i:i+2] for i in (0, 2, 4)]
+    initial = [(i, 1., False) for i in (0, 2, 4)]
+
+    def draw(seed, liked=1, mixes=None):
+        votes = {keys[liked]: (9., 9.), keys[5]: (-9., 9.)}
+        got, trails = associations.pull_in(initial, held, "A room.", set(range(6)), groups,
+                                           votes, {}, [], mixes, seed)
+        extra = [i for i, *_ in got[3:]]
+        assert extra == [path[1] for path in trails] and all(b == a + 1 for a, b in trails)
+        return tuple(extra)
+
+    runs = [draw(seed) for seed in range(1000)]
+    assert runs == [draw(seed) for seed in range(1000)]
+    first = [x[0] for x in runs if x]
+    assert first.count(1) > 3 * first.count(3) and first.count(3) > 40
+    assert () in runs and (1, 3) in runs and (3,) in runs
+    assert 0 < sum(5 in x for x in runs) < 60
+    assert sum(draw(seed, 3)[:1] == (3,) for seed in range(200)) > 100
+    bad = {tuple(sorted((keys[1], keys[3]))): -.9}
+    assert all(not {1, 3} <= set(draw(seed, mixes=bad)) for seed in range(100))
+
+
+def test_dead_ends_shared_targets_and_room():
+    group = company.Company([[1, 4], [2, 4], [3, 5], [4, 6]], {i: {str(i)} for i in range(1, 7)})
+    def paths(seed, room):
+        return company.paths(group, [1, 2, 3], lambda k, had: None if k == 5 else 1., random.Random(seed), room)
+    assert paths(0, 0) == ([], [])
+    assert all(len(paths(s, 1)[0]) <= 1 for s in range(100))
+    runs = [paths(seed, 8)[0] for seed in range(200)]
+    assert all(x in ([], [4], [4, 6]) for x in runs)
+    assert runs.count([4]) + runs.count([4, 6]) > 160
+
+
+def test_shortcut_paths_reach_h3_and_rating_record(monkeypatch, tmp_path):
+    from collections import namedtuple
+    from client import learning, taste
+    from core import shortcuts
+    from engine.modules.attention_steering import ID, server as steering
+    from engine.modules.streaming.tests.test_streaming import Fake, manifest, server, setup
+
+    monkeypatch.setattr(taste, "ROOT", tmp_path / "taste")
+    texts = ["A red balloon floats over a long table.", "An old desk stands in a bright office."]
+    monkeypatch.setattr(shortcuts, "listing", lambda: [shortcuts.Shortcut(replacements=texts)])
+    settings = {"enabled": True, "ideas_only": True, "full_dictionary": True}
+    job = dict(manifest(5), plan=[{"module": ID}], settings={ID: settings}, taste={"key": "test"}, inputs={"prompt": "Still."})
+    sent, _, _ = learning.prepare(job)
+    encoder, tokenizer = tiny_reader()
+    tokenizer.tokenizer = SimpleNamespace(encode=lambda text, **kw: SimpleNamespace(ids=tokenizer.encode_text(text), offsets=[(0, 5), (5, 6)]))
+    ctx, _, _ = setup(monkeypatch)
+    cond = namedtuple("Condition", "embeds token_tags")
+    monkeypatch.setattr(Fake, "decode", lambda m, v, a, **kw: (m.decode_video(v), m.decode_sound(a)), raising=False)
+    monkeypatch.setattr(Fake, "text_encoder", encoder, raising=False)
+    monkeypatch.setattr(Fake, "tokenizer", tokenizer, raising=False)
+    monkeypatch.setattr(Fake, "encode", lambda *a, **kw: cond(torch.zeros(1, 2, WIDTH), torch.ones(2, dtype=torch.long)))
+    run = run_for((encoder, tokenizer), "Still.", learned=sent["learned"][ID])
+    run.settings = settings
+
+    def join(self, station, values=None, **kw):
+        if station == "sample":
+            run.values, run.hooks = values, self.hooks
+            steering.sample(run)
+
+    monkeypatch.setattr(ctx, "join", join)
+    server.run(sent, ctx())
+    received = Fake.seen[0]["cond"]
+    rated = idea_votes.ideas_of({"rows": run.captures})
+    assert any("pulled in" in n for n in run.notes), run.notes
+    assert len(rated) == len(run.values["idea_rows"])
+    assert received.embeds.shape[1] == received.token_tags.numel() == run.values["idea_rows"][-1][1]
+    assert torch.equal(received.embeds, run.values["steered_prompt"])
+    assert not received.embeds[:, :2].any() and received.embeds[:, 2:].any()

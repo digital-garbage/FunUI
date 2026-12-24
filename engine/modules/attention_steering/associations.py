@@ -554,7 +554,7 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), ke
 
 
 def pull_in(chosen, held, prompt, own, together, votes, local_votes, resting, mixes, seed, kept=(), *, order=None, chain_fit=None):
-    """Let one of the drawn ideas bring in the next, that one the next, and so on. kept: as in draw(). -> (the ideas with the new ones, [numbers of the chain, its first one too])."""
+    """Return all ideas and the paths that contributed, each including its starting idea."""
     keys = {held.keys[i]: i for i in sorted(own | {i for i, *_ in chosen})}
     group = company.Company(together, {k: _concepts(held.names[i]) for k, i in keys.items()})
     rng = random.Random(f"{seed}/chain")
@@ -593,11 +593,8 @@ def pull_in(chosen, held, prompt, own, together, votes, local_votes, resting, mi
     starts = [held.keys[i] for i, *_ in chosen if held.keys[i] in group.where]
     if not starts or len(chosen) >= idea_votes.ROOM:
         return chosen, []
-    start = rng.choice(starts)
-    added = company.chain(group, start, fits, rng, idea_votes.ROOM - len(chosen))
-    if not added:
-        return chosen, []
-    return chosen + [(keys[k], None, False) for k in added], [keys[start]] + [keys[k] for k in added]
+    added, paths = company.paths(group, starts, fits, rng, idea_votes.ROOM - len(chosen))
+    return chosen + [(keys[k], None, False) for k in added], [[keys[k] for k in path] for path in paths]
 
 
 def arrange(chosen, held, order):
@@ -696,11 +693,11 @@ def add(run):
             chain_fit = {} if together else None
             chosen = draw(held.links(encoder, tokenizer, text), held, text, votes, seed, mine | set(kept), resting, rated, sorted(must, key=held.keys.__getitem__), sorted(kept, key=held.keys.__getitem__), order, before,
                           mixes, set(plan.get("wanted") or ()) if text == prompt else (), beside(text, around, sent), local_votes, chain_fit)
-            trail = []
+            paths = []
             if chosen and together:
-                chosen, trail = pull_in(chosen, held, text, mine, together, votes, local_votes, resting, mixes, seed, kept,
+                chosen, paths = pull_in(chosen, held, text, mine, together, votes, local_votes, resting, mixes, seed, kept,
                                          order=order, chain_fit=chain_fit)
-            trails.append([held.names[i] for i in trail])
+            trails.append([" > ".join(held.names[i] for i in path) for path in paths])
             chosen, acts = arrange(chosen, held, order)
             rows = {i: held.rows[i] for i, *_ in chosen}
             if len(acts) > 1:
@@ -739,7 +736,7 @@ def add(run):
             run.note("Ideas: looking for another " + " and ".join(what[k] for k in plan["wanted"] if k in what) + ", as your ratings ask")
         # The words are the user's own, so they stand on a line of their own: the one above can be shared without them.
         run.note("Idea words from your prompts: " + "; ".join(held.names[i] for i, *_ in chosen)
-                 + (". One led to the next: " + " > ".join(trails[-1]) if trails[-1] else ""))
+                 + (". One led to the next: " + " | ".join(trails[-1]) if trails[-1] else ""))
         if "idea_rows" not in values:                                           # where the rating looks for what caused it
             at = values["prompt"].shape[1]
             values["idea_rows"] = []

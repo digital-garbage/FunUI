@@ -7,7 +7,9 @@ also meets the company of phrases about the same thing, so two prompts are joine
 import math
 from collections import Counter
 
-LONGEST = 8                      # ideas one chain may add
+LONGEST = 8                      # shared across all chains of one prompt
+EXPLORE = .2                     # sometimes flatten positive scores while keeping penalties
+SKIP = .15                       # sit out a competing branch for this run
 GOES_ON, PULLS = .65, .25       # chance of a next link after a weak pull, and what a strong one adds to it
 RARELY = .05                     # chance of a next link ratings speak against
 STRONG = .5                      # a pull this strong counts in full
@@ -48,19 +50,51 @@ class Company:
         return {k: much / total * (1 - len(self.where[k]) / (len(self.scenes) + 1)) for k, much in seen.items() if not self.words[k] <= mine}
 
 
-def chain(company, start, fits, rng, room):
-    """-> [numbers] pulled in one after the other, beginning with what `start` pulls. fits(number, those already in the chain) is None for one
-    that may not come, else what speaks for it beside the pull."""
-    out, tip, known = [], start, {}
-    while len(out) < min(LONGEST, room):
-        pulls = company.pulls(tip)
-        offers = [(k, pulls[k] - ONWARD * min(pulls[k], known.get(k, 0.)) + more) for k in sorted(pulls) if k != start and k not in out and (more := fits(k, out)) is not None]
-        if not offers:
+def _pick(offers, rng, explore):
+    # Exploration softens favourites without giving a floor to disliked ideas.
+    scores = [min(x, 0.) + max(x, 0.) * (.2 if explore else 1.) for _, x in offers]
+    peak = max(scores)
+    return rng.choices(offers, [math.exp((x - peak) / WARMTH) for x in scores])[0]
+
+
+def paths(company, starts, fits, rng, room):
+    """Compare the live ends of all paths before each addition. Return paths including
+    their roots, in order of first use. Check compatibility across paths as well."""
+    trails, active, added = {}, {}, []
+    roots = set(starts)
+    for root in sorted(roots):
+        active[root] = (company.pulls(root), {})
+    while active and len(added) < min(LONGEST, room):
+        options, fit = {}, {}
+        for root, (pulls, known) in active.items():
+            offers = []
+            for key in sorted(pulls):
+                if key in roots or key in added:
+                    continue
+                if key not in fit:
+                    fit[key] = fits(key, added)
+                if fit[key] is not None:
+                    pull = pulls[key]
+                    offers.append((key, pull - ONWARD * min(pull, known.get(key, 0.)) + fit[key]))
+            if offers:
+                options[root] = offers
+        if not options:
             break
-        known = {k: max(pulls.get(k, 0.), known.get(k, 0.)) for k in pulls.keys() | known.keys()}
-        best = max(x for _, x in offers)
-        tip, much = rng.choices(offers, [math.exp((x - best) / WARMTH) for _, x in offers])[0]
+        if not added and len(options) > 1:
+            # Drop only competing paths. An empty draw restores all viable roots.
+            options = {k: v for k, v in options.items() if rng.random() >= SKIP} or options
+            active = {k: active[k] for k in options}
+        # A long list of weak neighbours should not win by sheer size.
+        explore = rng.random() < EXPLORE
+        root, _ = _pick([(k, max(x for _, x in v)) for k, v in options.items()], rng, explore)
+        key, much = _pick(options[root], rng, explore)
         if rng.random() >= max(RARELY, GOES_ON + (PULLS if much > 0 else GOES_ON) * min(1., much / STRONG)):
             break
-        out.append(tip)
-    return out
+        added.append(key)
+        trails.setdefault(root, [root]).append(key)
+        if len(added) < min(LONGEST, room):
+            pulls, known = active[root]
+            for k, value in pulls.items():
+                known[k] = max(value, known.get(k, 0.))
+            active[root] = company.pulls(key), known
+    return added, list(trails.values())
