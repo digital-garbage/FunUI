@@ -239,7 +239,12 @@ test("a run in progress draws its loss, then reports the saved file; Stop asks t
   tab("Train").click();
   await wait(20);
   click("Stop").click();
-  await wait(20);
+  await wait(30);
+  const ask = [...document.querySelectorAll(".cx-modal")].pop();
+  assert.match(ask.textContent, /at step 2 of \d for good\? It cannot be carried on/);
+  assert.ok(!f.calls.some((c) => c[0] === "stop"), "asked first");
+  [...ask.querySelectorAll("button")].find((x) => x.textContent === "Stop").click();
+  await wait(40);
   assert.ok(f.calls.some((c) => c[0] === "stop"));
   tab("Results").click();
   await wait(1200);
@@ -448,6 +453,11 @@ test("Pause asks the server, a paused run offers Resume, Preview now and Stop, a
   assert.ok(text().includes("paused at step 2"));
   assert.ok(click("Resume") && !click("Resume").hidden && !click("Preview now").hidden);
   click("Stop").click();
+  await wait(30);
+  const ask = [...document.querySelectorAll(".cx-modal")].pop();
+  assert.match(ask.textContent, /at step 2 of \d for good\? It cannot be carried on/);
+  assert.ok(!f.calls.some((c) => c[0] === "stop"), "asked first");
+  [...ask.querySelectorAll("button")].find((x) => x.textContent === "Stop").click();
   await wait(40);
   assert.ok(f.calls.some((c) => c[0] === "stop"));
   assert.ok(text().includes("Training stopped."));
@@ -712,6 +722,8 @@ test("Stop during a preview ends only the preview's own run, not a generation th
   await wait(30);
   click("Stop").click();
   await wait(30);
+  [...[...document.querySelectorAll(".cx-modal")].pop().querySelectorAll("button")].find((x) => x.textContent === "Stop").click();
+  await wait(30);
   assert.equal(cancels, 0, "the person's own generation goes on");
   off();
   let finish;
@@ -722,6 +734,8 @@ test("Stop during a preview ends only the preview's own run, not a generation th
   click("Preview now").click();
   await wait(30);
   click("Stop").click();
+  await wait(30);
+  [...[...document.querySelectorAll(".cx-modal")].pop().querySelectorAll("button")].find((x) => x.textContent === "Stop").click();
   await wait(30);
   assert.equal(cancels, 1, "a preview that runs is ended");
   finish();

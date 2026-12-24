@@ -56,6 +56,7 @@ export function dataStep({ app, session, go, ui }) {
     const out = await app.api.uploadMedia(files);
     if (out.problems && out.problems.length) c.toast.warn({ text: out.problems.join("; ") });
     if (app.say) app.say("media");
+    if (ui.loadBin) await ui.loadBin();                // "Choose in your Bin" lists them too
     await added((out.media || []).filter((m) => m.kind === "image" || m.kind === "video").map(binEntry), "the drop");
   } });
 
@@ -103,7 +104,7 @@ export function dataStep({ app, session, go, ui }) {
     const n = all.length, p = ratedPicked.size;
     const other = (ui.rated.results || []).filter((r) => r.doubtful).length;
     const left = other ? ` ${other} marked "old rating?": the rating may belong to another video that had this name on another backend. Its caption is still the prompt of the file you see.` : "";
-    ratedNote.setText((n ? `${n} rated result${n > 1 ? "s" : ""} found in your projects. ${p ? `${p} picked: only those are added.` : "None picked: all are added."}` : "None found yet. Rate results in your projects and they appear here.") + left);
+    ratedNote.setText((n ? `${n} rated result${n > 1 ? "s" : ""} found in your projects. ${p ? `${p} picked: only those are added.` : "None picked: all are added."}` : "") + left);
     addRated.node.disabled = !n || !open;
   }
   const include = c.field.default({ label: "Captions include", hint: "What goes into each caption from the result's prompt. Shortcuts are expanded; variables only when ticked.",

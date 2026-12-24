@@ -20,7 +20,7 @@ export const srcKey = (src) => (src.kind === "bin" ? `bin:${src.id}` : `${src.ty
 /** What a result is called: its project and how its prompt begins. Its file is named by a long code nobody can recognise. */
 export const nameOfResult = (project, prompt) => { const words = String(prompt || "").trim(); return [String(project || "").trim(), words.length > 48 ? `${words.slice(0, 48).trim()}…` : words].filter(Boolean).join(": ") || "Result"; };
 /** The name of an item of a set; one that was added under such a code is called by its caption. */
-export const nameOfItem = (item) => { const name = item.name || item.src.filename || item.src.id || ""; return /^[0-9a-f]{32,}(\.\w+)?$/i.test(name) ? nameOfResult("", item.caption) : name; };
+export const nameOfItem = (item) => { const name = item.name || item.src.filename || item.src.id || ""; return /^[0-9a-f]{32,}(?![0-9a-z])/i.test(name) ? nameOfResult("", item.caption) : name; };
 /** Whether a training is open: running, waiting between steps, or paused. */
 export const runIsOpen = (run) => run.active || ["paused", "previewing"].includes(run.state);
 /** "124 frames, 24 fps" for a clip whose numbers are known, else "". */

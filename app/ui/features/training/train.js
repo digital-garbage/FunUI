@@ -89,7 +89,7 @@ function footControls(ui, items) {
     : c.button.lg({ label: run.state === "previewing" ? "Stay paused" : "Pause", minChars: 16, tone: "neutral", disabled: asked || !["training", "previewing"].includes(run.state),
       title: run.state === "previewing" ? "Wait after this preview instead of carrying on" : asked && run.state === "training" ? "Pausing at the end of this step" : "Wait at the end of a step; Resume carries on from there", onClick: () => ui.pause() });
   ui.drawnControls = { key, list: [
-    pause, c.button.lg({ label: "Stop", tone: "danger", disabled: !busy && !waiting, title: "End this training", onClick: () => ui.stop() }),
+    pause, c.button.lg({ label: "Stop", tone: "danger", disabled: !busy && !waiting, title: "End this training for good. Pause keeps it for later.", onClick: () => ui.stop() }),
     c.button.lg({ label: "Preview now", tone: "neutral", disabled: !canPreview, title: canPreview ? "Make a picture or clip with the LoRA so far" : "Pause the training first: a preview is made with the LoRA so far", onClick: () => ui.previewNow() }),
     c.button.lg({ label: busy ? "Training…" : "Start training", minChars: 18, tone: "primary", busy: Boolean(busy), disabled: busy || waiting || !items, onClick: () => ui.start() })] };
   return ui.drawnControls.list;

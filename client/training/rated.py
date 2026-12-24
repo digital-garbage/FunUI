@@ -13,6 +13,7 @@ import re
 
 from .store import kind_of
 
+WORKED_ON = ("funui_upscaled", "funui_interpolated")            # where Upscale and Interpolate put what they made of a clip
 FORGET = "-Just forget it-"
 LABEL_TITLES = {"liked": "Liked results", "disliked": "Disliked results", "bad_composition": "Bad composition results",
                 "bad_image": "Bad image results"}
@@ -85,7 +86,8 @@ def scan(projects, expand=None, resolve=None, include=("main",)) -> list[dict]:
     """
     out, seen = [], set()
 
-    def take(doc, rating, media, caption, at=None):
+    def take(doc, rating, media, caption, at=None, run=None):
+        worked = bool(isinstance(media, dict) and media.get("steps"))
         label, media = label_of(rating), _media(media)
         if label is None or media is None:
             return
@@ -95,7 +97,8 @@ def scan(projects, expand=None, resolve=None, include=("main",)) -> list[dict]:
         seen.add(key)
         out.append({"project": doc.get("id", ""), "project_name": doc.get("name", ""), "label": label, "rating": str(rating),
                     "media": media, "caption": prompt_caption(caption, doc, include, expand, resolve), "prompt_text": " ".join(str(caption or "").split()),
-                    "rated_at": at if isinstance(at, (int, float)) else None})
+                    "rated_at": at if isinstance(at, (int, float)) else None,
+                    "run": str(run or ""), "worked_on": worked or media["subfolder"].split("/")[0] in WORKED_ON})
 
     for doc in projects:
         if not isinstance(doc, dict):
@@ -104,10 +107,16 @@ def scan(projects, expand=None, resolve=None, include=("main",)) -> list[dict]:
         for sid, render in (doc.get("scene_renders") or {}).items():
             scene, render = scenes.get(sid) or {}, render if isinstance(render, dict) else {}
             rated = scene.get("rated") if isinstance(scene.get("rated"), dict) else {}
-            take(doc, scene.get("rating"), render.get("media"), rated.get("text") or render.get("text") or scene.get("text"), rated.get("at"))
+            take(doc, scene.get("rating"), render.get("media"), rated.get("text") or render.get("text") or scene.get("text"), rated.get("at"), render.get("promptId"))
         for sid, takes in (doc.get("scene_variants") or {}).items():
             for t in takes if isinstance(takes, list) else []:
                 if isinstance(t, dict):
                     rated = t.get("rated") if isinstance(t.get("rated"), dict) else {}
-                    take(doc, t.get("rating"), t.get("media"), rated.get("text") or t.get("text"), rated.get("at"))
+                    take(doc, t.get("rating"), t.get("media"), rated.get("text") or t.get("text"), rated.get("at"), t.get("promptId"))
     return out
+
+
+def once(found) -> list[dict]:
+    """Without the upscaled or interpolated copy of a clip whose own video is in the list with the same rating: it would be learned from twice."""
+    own = {(r["project"], r["run"], r["label"]) for r in found if r["run"] and not r["worked_on"]}
+    return [r for r in found if not (r["worked_on"] and (r["project"], r["run"], r["label"]) in own)]

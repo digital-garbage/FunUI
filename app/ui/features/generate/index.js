@@ -266,13 +266,14 @@ export default {
       if (!p.project || p.project.id !== pid) return;
       const pairs = units.map((u) => [before.get(u), renderOf(u)]).filter(([b, a]) => b && a && keyOf(b.media) !== keyOf(a.media));
       const remade = (x, y) => (x.text !== undefined && x.text !== y.text) || (Boolean(x.durationSec && y.durationSec) && Math.abs(x.durationSec - y.durationSec) > 0.05);
-      const back = () => p.edit((pr) => pairs.forEach(([b]) => {
+      const back = (some) => p.edit((pr) => some.forEach(({ was: b }) => {
         const sc = pr.scenes.find((s) => s.id === b.scene), at = sc ? takeAt(takesOf(pr, sc).list, b.render) : -1;
         if (at >= 0) pickTake(pr, sc, at);
       }));
       // The clip as the model made it, where it is still among the takes: an upscale or interpolation afterwards is not what is compared.
       const rawOf = (b) => { if (untouched(b.media)) return b.media; const t = ((p.project.scene_variants || {})[b.scene] || []).find((x) => x.media && b.render.promptId && x.promptId === b.render.promptId && untouched(x.media)); return t ? t.media : b.media; };
-      if (pairs.length) showCompare({ pairs: pairs.map(([b, a]) => ({ before: rawOf(b), worked: !untouched(rawOf(b)), swapped: rawOf(b) !== b.media, after: a.media, seed: b.seed, changed: remade(b.render, a.render) })), back });
+      if (pairs.length) showCompare({ pairs: pairs.map(([b, a]) => ({ was: b, scene: p.project.scenes.findIndex((s) => s.id === b.scene) + 1, before: rawOf(b), worked: !untouched(rawOf(b)), swapped: rawOf(b) !== b.media, after: a.media, seed: b.seed, changed: remade(b.render, a.render) })), back });
+      else if (g.run.state.phase === g.DONE) tell("Quick A/B: with the enhancements off the model made the very same video, so there is nothing to compare.");
     };
     /** One run for the Training window: the pipeline as it is, the LoRA module set to try only `lora`, the picked scene (else the first one) and the project's own settings.
      *  Nothing is put on the timeline; resolves to {image} or {error}. */

@@ -45,7 +45,7 @@ export default {
       previews: [], holdPause: false, awaitStart: false, peek: (item) => peek(item),
       pause: () => pause(), resume: () => launch(ui.run.runId), restore: (id, set) => { ui.run.loss = []; ui.run.times = []; ui.run.runId = id; ui.run.set = set || ""; ui.record = null; return launch(id); }, previewNow: () => previewNow(),
       monitorBox: null, redraw: () => draw(), pollTaggers: () => pollTaggers(true), loadRecord: (id) => loadRecord(id), loadRuns: () => loadRuns(),
-      start: () => start(), stop: () => stop(),
+      start: () => start(), stop: () => stop(), loadBin: () => loadBin(),
       /** Ask for the frame counts of clips not known yet; `then` runs when new numbers arrived. */
       async needClips(srcs, then) {
         const fresh = srcs.filter((x) => !(srcKey(x) in ui.clips));
@@ -117,8 +117,9 @@ export default {
     }
 
     // --- the Bin and rated results, read when the window opens
+    async function loadBin() { try { ui.bin = (await api.media()).media || []; } catch { ui.bin = []; } }
     async function loadSources() {
-      try { ui.bin = (await api.media()).media || []; } catch { ui.bin = []; }
+      await loadBin();
       try { ui.rated = await api.trainRated(ui.include); } catch { ui.rated = { results: [], counts: {} }; }
       draw();
     }
@@ -286,6 +287,10 @@ export default {
       }
     }
     async function stop() {
+      const made = ui.run.step || 0;
+      if (made && !(await c.modal.dialogue({ title: "Stop this training", tone: "danger", confirmLabel: "Stop",
+        message: `End it at step ${made} of ${ui.run.total || 0} for good? It cannot be carried on afterwards; Pause keeps it for later. LoRA files saved along the way stay.` }).result)) return;
+      if (!runIsOpen(ui.run)) return;                  // it ended by itself while the question was open
       const waiting = ui.run.state === "paused" || ui.run.state === "previewing";
       setRun({ message: "Stopping" });
       refreshLive();

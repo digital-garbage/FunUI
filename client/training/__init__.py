@@ -172,8 +172,10 @@ def register(table, base: str, result_file=None, on_backend=lambda: None) -> Non
         parts = [p for p in (include or "main").split(",") if p in rated.INCLUDE]
         found = rated.scan(docs, expand, shortcuts.resolve_variables, parts)
         here = [(r, find({"kind": "output", **r["media"]})) for r in found]
+        paths = {id(r): p for r, p in here if p}                                 # a rating is not a video: only results still on this computer
         out = []
-        for r, path in [(r, p) for r, p in here if p]:                           # a rating is not a video: only results still on this computer
+        for r in rated.once([r for r, p in here if p]):
+            path = paths[id(r)]
             doubtful = not rated.is_this_video(r, path)
             r = {**r, "caption": rated.prompt_caption(r["prompt_text"], doc_of.get(r["project"]), parts, expand, shortcuts.resolve_variables)}
             out.append({**r, "doubtful": doubtful})

@@ -68,6 +68,18 @@ def test_rated_results_come_from_renders_and_earlier_takes_once_each():
     assert found[0]["caption"] == "a fox"
 
 
+def test_a_clip_and_its_upscaled_copy_are_learned_from_once():
+    own, large = {"filename": "a.mp4"}, {"filename": "a_2x.mp4", "subfolder": "funui_upscaled"}
+    take = lambda media, run="r1", rating="10": {"media": media, "promptId": run, "rating": rating}
+    names = lambda takes: [r["media"]["filename"] for r in rated.once(rated.scan([{"id": "p", "scene_variants": {"s": takes}}]))]
+    assert names([take(large), take(own)]) == ["a.mp4"]
+    assert names([take({"filename": "b.mp4", "steps": ["upscale"]}), take(own)]) == ["a.mp4"]
+    assert names([take(large)]) == ["a_2x.mp4"]                                  # its own video is gone: this one is what is left
+    assert names([take(large, rating="1"), take(own)]) == ["a_2x.mp4", "a.mp4"]   # rated apart: two opinions
+    assert names([take(large, run="r2"), take(own)]) == ["a_2x.mp4", "a.mp4"]
+    assert names([take(large, run=None), take(own, run=None)]) == ["a_2x.mp4", "a.mp4"]
+
+
 def test_a_rated_prompt_becomes_a_caption_from_the_parts_asked_for():
     doc = {"anchor": "cinematic", "postfix": "35mm", "postfix_enabled": True, "variables": [{"name": "hero", "value": "Ann"}]}
     expand = lambda t: t.replace("fox", "red fox")

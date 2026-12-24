@@ -11,7 +11,7 @@ const url = (f, where) => `/view?${new URLSearchParams({ filename: f.filename, s
 const size = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 const when = (t) => new Date((Number(t) || 0) * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 // A result is stored under a long code: the time it was made says more. A file with a name of its own keeps it.
-const named = (f) => (/^[0-9a-f]{32,}\b/.test(f.filename) ? when(f.mtime) : f.filename);
+export const named = (f) => (/^[0-9a-f]{32,}(?![0-9a-z])/i.test(f.filename) ? when(f.mtime) : f.filename);
 const id = (f) => `${f.subfolder}/${f.filename}`;
 
 export function mount({ dom, setFooter, close, onDeleted = () => {} }) {
@@ -37,7 +37,7 @@ export function mount({ dom, setFooter, close, onDeleted = () => {} }) {
     setFooter({ note: payload.path || "", actions: [composer.button.md({ label: "Deleting…", busy: true })] });
     try { await erase(f); } catch (err) { footer(); return composer.toast.warn({ text: `Could not delete it: ${err.message}` }); }
     viewer.close();
-    composer.toast.good({ text: `Deleted ${f.filename}.` });
+    composer.toast.good({ text: `Deleted “${named(f)}”.` });
     onDeleted();                                // the open project may have been showing it
     load();
   }

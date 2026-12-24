@@ -778,3 +778,29 @@ test("scenes that wait while another project is opened are said at once, with th
   end("cancelled"); await again;
   _resetNotices();
 });
+
+test("Quick A/B of several scenes names each one, plays one sound and puts back one scene at a time; the same video twice is said", async () => {
+  const { app, doc } = rig("idle", { generate: async () => true });
+  doc.scenes = [{ id: "x", text: "" }, { id: "a", text: "x" }, { id: "b", text: "y" }];
+  let n = 0, same = false;
+  Object.defineProperty(app.generate.run.state, "images", { get: () => [{ filename: same ? "old_a.mp4" : `new${Math.floor(n++ / 3)}_${n}.mp4` }] });
+  app.pipeline.plainRun = (slots) => slots;
+  app.selection.ids = ["a", "b"];
+  doc.scene_renders = { a: { media: { filename: "old_a.mp4" }, promptId: "pa", seed: 5 }, b: { media: { filename: "old_b.mp4" }, promptId: "pb", seed: 6 } };
+  app.generate.run.state.promptId = "p1";
+  await app.runner.quickAB();
+  const dialog = [...document.querySelectorAll(".cx-modal")].pop(), button = (re) => [...dialog.querySelectorAll("button")].filter((b) => re.test(b.textContent));
+  assert.match(dialog.textContent, /Scene 2.*Scene 3/s);
+  const vids = [...dialog.querySelectorAll("video")];
+  vids.forEach((v) => { v.play = async () => { v.played_ = true; }; });
+  button(/^Play both$/)[0].click();
+  assert.deepEqual(vids.map((v) => [Boolean(v.played_), v.muted]).slice(0, 2), [[true, false], [true, true]]);
+  assert.equal(vids.some((v, i) => i > 1 && v.played_), false);
+  button(/^Put the earlier clip back$/)[1].click();
+  assert.deepEqual([doc.scene_renders.a.media.filename === "old_a.mp4", doc.scene_renders.b.media.filename], [false, "old_b.mp4"]);
+  button(/^Put all earlier clips back$/)[0].click();
+  assert.equal(doc.scene_renders.a.media.filename, "old_a.mp4");
+  same = true; app.selection.ids = ["a"]; app.generate.run.state.phase = "done"; app.generate.run.state.promptId = "p2";
+  await app.runner.quickAB();
+  assert.match(document.body.textContent, /the very same video/);
+});
