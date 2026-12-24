@@ -117,7 +117,7 @@ export function saveFailed(ps) {
 
 /** Whether the text an applied change returned says it did not happen. Each failure text starts with its own words; model-typed text inside a good result never counts. */
 export function actionFailed(result) {
-  return /^(not done|no such|unknown change|that action is not|that scene cannot|the story was not changed|story not changed|every scene already has|cut words not saved|shortcut not saved|not changed|not saved|changed \d+ of \d+)/i.test(String(result));
+  return /^(not done|no such|unknown change|that action is not|that scene cannot|the global prompt was not changed|global prompt not changed|every scene already has|cut words not saved|shortcut not saved|not changed|not saved|changed \d+ of \d+)/i.test(String(result));
 }
 
 const NUMBERING = new Set(["add_scene", "cut_scene", "set_story"]);          // the changes after which scenes have other numbers
@@ -224,11 +224,11 @@ export function applyAction(project, ev, ps, api, app, known = null) {
   if (ev.tool === "set_story" && api) {
     const shown = shownStory(project.project), pid = project.project.id;
     return storyPlan(api, String(a.text || "")).then((plan) => {
-      if (!project.project || project.project.id !== pid) return "another project was opened, so the Story was not changed";
+      if (!project.project || project.project.id !== pid) return "not done: another project was opened";
       let did = false;
       project.edit((pr) => { did = Boolean(putStory(pr, plan, shown)); return did; });
-      return did ? plan.scenes ? `Story rewritten (${plan.scenes.length} scene${plan.scenes.length === 1 ? "" : "s"})` : "Story written into the first scene" : "the Story was not changed";
-    }, (e) => `Story not changed: ${(e && e.message) || e}`);
+      return did ? plan.scenes ? `Global prompt rewritten (${plan.scenes.length} scene${plan.scenes.length === 1 ? "" : "s"})` : "Global prompt written into the first scene" : "the global prompt was not changed";
+    }, (e) => `Global prompt not changed: ${(e && e.message) || e}`);
   }
   if (ev.tool === "share_reference") {
     const from = place(a.from_scene);

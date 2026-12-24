@@ -32,8 +32,7 @@ What is new in each version, in plain words. Newest first.
 - Undo never takes a finished video off the timeline: it only takes back your own edits. A scene you removed while it was being made comes back with its video. Undo and Redo leave the playhead and the playing preview where they are, also in a project whose generated files are gone.
 - A Generate or Upscale that waits for a training or another run says so beside the button.
 - Chat keeps its message box and buttons in place while the conversation scrolls above them.
-- Stop in Training asks first, because a stopped training cannot be carried on. A rated clip and its upscaled copy are learned from once.
-- Quick A/B of several scenes names each scene and can put back one scene's earlier clip.
+- Stop in LoRA training asks first, because a stopped training cannot be carried on. A training set takes a rated clip and its upscaled copy only once.
 - The Scene tab names the references pinned for every scene, and the reference picker numbers what you picked.
 - Opening another project while scenes wait their turn says so at once, with a button back. The line beside Generate also says when a stop is on its way and when the backend does not answer.
 - A run of several scenes says which scene is being made and how many come after it.
@@ -43,7 +42,8 @@ What is new in each version, in plain words. Newest first.
 - When a scene fails, FunUI says how many scenes after it were not started. A project deleted in another window is noticed when you come back to this one, and nothing is generated for it.
 - The media bin and the project list show what another window added or deleted as soon as you come back to a window.
 - When FunUI itself stops answering, the page says so instead of naming the backend, keeps your edits and asks before it is closed. A render that was cut off by it is told too.
-- Quick A/B leaves your switches alone: only its own run is made without enhancements. The watermark, look and file format stay as you set them.
+- Quick A/B, a choice of the picker wheel, makes the picked clips again without the enhancements and shows each pair side by side, so you see what the enhancements do. Seed, words, watermark, look and file format stay as the clip had them, and your switches are left alone.
+- Quick A/B compares with the clip as the model made it, also when it was upscaled or interpolated since. It says so when the prompt or the length was changed after the clip was made, names each scene, and can put back the earlier clip of any of them.
 - A result that finishes while the page is closed goes on its clip when FunUI is opened again, also in a new tab.
 - An Upscale or Interpolate goes on after the page is closed or loaded again, and its result still reaches the clip.
 - Render leaves out the separated sound and the titles of clips you left out, also behind the last clip, so nothing sounds over the next clip or makes the video longer.
@@ -57,7 +57,7 @@ What is new in each version, in plain words. Newest first.
 - Running the installer again leaves FunUI and its models in the folders they were put in.
 - Files also reach a backend over a very slow line: they are sent in smaller pieces there.
 - The page of a finished LoRA training lists the files of that training only, also after another one with the same name.
-- A module that sits out because it broke a run is named at every Generate until you turn it back on.
+- A module that fails a run is switched off for the next runs and shows "Failed while generating" with a **Turn back on** button. Every Generate names it until then.
 - Taking a picture off all scenes gives each scene back the one it had before, and a reference a scene had by itself stays.
 - A scene with a first or last frame or a reference can be generated without text.
 - Two stages works with every Streaming mode: SparkStreamer's own steps are split between the stages, Mix Forcing keeps its place on the timeline, and **Steps per chunk** no longer changes the stages' steps.
@@ -93,7 +93,7 @@ What is new in each version, in plain words. Newest first.
 - A clip and the media bin show which picture is a scene's First frame, Last frame and Aspect ratio source.
 - The Helper's Undo also takes back a scene that was saved meanwhile, and two changes of one setting can be undone in any order. One comment in the Composer's Chat can be removed.
 - Training: Pause can be used as soon as the run begins, the buttons under the window keep their places, and a page that is loaded again keeps making the previews of its run.
-- Quick A/B sends the words its clip was made with, so a shortcut does not draw other ones. Upscale and Interpolate say so when the clip plays another take by the time they finish.
+- Upscale and Interpolate say so when the clip plays another take by the time they finish.
 - The Project tab shows a name, prefix, negative prompt or postfix that the Helper or another window changed. A clip that fades and is split fades in on its first half and out on its second, not at the cut. A training preview still running when the page is reloaded no longer lands on a clip.
 - One project open in two windows, also in two browsers or on two machines: a save joins the changes of both instead of putting an older copy back. A project deleted in another window says so, and a project that cannot be written says why.
 - Sound that starts later than its picture stays in its place in renders, prepared reference videos and training, a clip cut past the end of its sound renders silent instead of failing the render, and a render that fails gives ffmpeg's reason.
@@ -117,7 +117,7 @@ What is new in each version, in plain words. Newest first.
 - A right-click on a file in the media bin has one **Use as** menu: reference, first frame, last frame or aspect ratio source, for the selected scene or for all scenes, new ones included. A second click takes it back.
 - Select mode in the media bin has **Select all** and **Deselect all**, and picks files by pulling a rectangle over them.
 - The media bin has a search and tags: files are found by name, format or tag, and can be narrowed to the ones that have all the chosen tags.
-- Quick A/B compares each clip at the seed it was made with, and can put the earlier clip back. Upscale and Interpolate keep the original as a take.
+- Upscale and Interpolate keep the original as a take.
 - The welcome window offers a tour that starts with writing a prompt and making the first video, and frames the part of the screen it talks about.
 - **Number shots** goes on counting from a shot tag already written in the prefix or a variable.
 - The picker wheel shows one icon per action and names the one you point at in its middle. It keeps one compact size and stays inside the window when opened near an edge.
@@ -161,8 +161,6 @@ What is new in each version, in plain words. Newest first.
 - Labels of a Reference sheet and a text watermark are drawn in other scripts too, such as Cyrillic or accented letters. Characters no font on the computer has are named.
 - LoRA training: **Stop tagging** keeps the tags made until then. A clip that is too short to train on is named.
 - The tour opens the Scene tab for its first step, and a shortcut's name needs more than dots.
-- Quick A/B says when the prompt or the length was changed after the earlier clip was made, so the enhancements are not blamed for it.
-- Quick A/B compares with the clip as the model made it, also when it was upscaled or interpolated since, and says so when only the changed one is left.
 - A video that was upscaled and interpolated is not offered the same step again after the page is loaded again.
 - The effects of a clip and its transition are removed separately: **+ Add** has an entry for each.
 - Cut words are saved when you leave their box.
@@ -203,6 +201,5 @@ What is new in each version, in plain words. Newest first.
 - The Helper is told your Notes and its tools once, and no longer gets copies of the enhancer's conversation.
 - The names of the timeline's tracks stay in view however far you scroll, and Render is easier to read in the light theme.
 - Roll back names the version, branch and commit it goes back to.
-- A module that fails a run is switched off for the next runs and shows "Failed while generating" with a **Turn back on** button.
 - Restarting the backend asks: **Restart and keep** (keeps its temporary files), **Restart and clean** (also empties them; your media and kept results stay) or Cancel.
 - Models bigger than the computer's memory still run: weights are read from disk as they are needed.

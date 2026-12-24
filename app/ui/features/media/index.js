@@ -65,18 +65,12 @@ export default {
     };
     /** What the dialog adds when clips, sounds or pictures on this project's timeline play from these files. */
     const onTimeline = (ids) => {
-      const dead = new Set(ids);
-      let n = 0;
-      const walk = (x) => {
-        if (!x || typeof x !== "object") return;
-        if (dead.has(x.media_ref) || dead.has(x.pinned_bin_ref)) n += 1;
-        Object.values(x).forEach(walk);
-      };
-      walk(p.project);
-      if (!n) return "";
-      const from = ids.length === 1 ? "it" : "them";
-      return n === 1 ? ` One item on this project's timeline plays from ${from}: it will be empty and the export will stop there until you remove or replace it.`
-        : ` ${n} items on this project's timeline play from ${from}: they will be empty and the export will stop there until you remove or replace them.`;
+      const pr = p.project || {}, dead = new Set(ids), from = ids.length === 1 ? "it" : "them";
+      const clips = (pr.scenes || []).filter((sc) => dead.has((sc.source || {}).media_ref)).length;
+      const rest = [...(pr.audio_tracks || []), ...(pr.overlay_tracks || [])].filter((x) => dead.has(x.media_ref) || dead.has(x.pinned_bin_ref)).length;
+      const say = (n, one, many, then) => (n ? ` ${n === 1 ? `One ${one} on this project's timeline plays` : `${n} ${many} on this project's timeline play`} from ${from}: ${then(n === 1)}` : "");
+      return say(clips, "clip", "clips", (one) => `Render stops there until you remove or replace ${one ? "it" : "them"}.`)
+        + say(rest, "sound or picture", "sounds or pictures", (one) => `Render leaves ${one ? "it" : "them"} out and says so.`);
     };
     /** Delete these from the bin, and nothing in this project may keep pointing at them. */
     async function gone(ids) {

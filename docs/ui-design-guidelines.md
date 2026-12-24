@@ -180,4 +180,4 @@ Use plain words. Apply it to every label, hint, error and toast.
 - [ ] If the feature cannot load, nothing is drawn and the Log says why. If this backend cannot run it, it is greyed out with the reason.
 - [ ] Text follows the word rules above, and has no long dashes.
 - [ ] Nothing a person is typing is overwritten by a redraw.
-- [ ] `npm test` passes; a new element has a demo in the catalogue.
+- [ ] `npm test` passes; a new element has a demo in the catalogue and a row in `ui-kit-reference.md`.

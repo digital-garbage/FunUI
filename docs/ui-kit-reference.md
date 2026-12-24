@@ -204,7 +204,8 @@ Used by elements. A feature does not import them. They exist in `composer/intern
 4. **Add a demo** to `catalogue/demos.js` under `"<group>.<variant>"`. A registered element with no demo fails the suite. A demo is a props object, or a function that receives `composer` when the props need other handles.
 5. **Teach the content test** any new string prop name. `composer/tests/content_is_data.test.js` attacks every string under the names in `CONTENT_KEYS` with a markup payload and proves it comes back as text. If your prop name is not in the set (for example `caption` or `empty`), add it, or the test fails with a message naming the demo.
 6. **Test behaviour** in `composer/tests/elements_behaviour.test.js` or a new `*.test.js` beside it: what the element does when used, not only that it renders.
-7. **Look at it** in `catalogue/elements.html` in dark and light.
+7. **Add its row** to the tables on this page: the element with every variant, and a new helper file under "Internals". `composer/tests/kit_docs.test.js` fails while one is missing.
+8. **Look at it** in `catalogue/elements.html` in dark and light.
 
 ## Rule tests that run over the whole kit
 
@@ -216,6 +217,7 @@ Used by elements. A feature does not import them. They exist in `composer/intern
 | `kit_never_interprets.test.js` | `tools/kit_lint` finds no markup parsing or `eval` in the kit and the shell, and still catches a bad example. |
 | `register.test.js` | Duplicate definitions are refused. |
 | `overlays.test.js`, `dismiss.test.js`, `zlayer.test.js`, `portal.test.js` | Layering, Escape and portal behaviour. |
+| `kit_docs.test.js` | This page names every element with its variants, and every helper file. |
 | `panel_schema.test.js` | `panel.js` draws every setting type. |
 
 ## `panel.js` and the catalogue

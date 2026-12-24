@@ -477,7 +477,7 @@ def rate(prompt_id, rating, axis=None, faults=None, marks=None):
             held = [k for k in entry if k in frozen]
             if held:                                   # a frozen key keeps what it learned: the rating cannot be taken back from it
                 out["frozen"] = held
-                out["why"] = "learning is frozen for this key, so taking the rating back changes nothing it learned: switch Freeze off first"
+                out["why"] = "learning is frozen for this key, so taking the rating back changes nothing it learned: switch Freeze learning off first"
             return out
         for key, kinds in entry.items():
             if key in frozen:

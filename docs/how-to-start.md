@@ -24,7 +24,7 @@ These models work today. You choose one in the next step.
 
 ## 4. Pick your files
 
-1. Open **Settings ▸ Ready to generate?**. It checks the backend's machine: ffmpeg, GPU, model folders.
+1. Open **Settings ▸ Ready to generate?** and press **Check this machine**. It checks the backend's machine: ffmpeg, GPU, model folders.
 2. Open **Settings ▸ Models & Pipeline**. Open **Model**, choose the model, then a file for each of its parts (denoiser, text encoder, video and audio autoencoders). A part without a file says which folder to put it in. **Steps and sampler** is the next row, and the features follow below. The page marks in red what still needs something.
 
 Put model files in the backend's `~/FunUI/models` (`checkpoints`, `diffusion_models`, `text_encoders`, `vae`, `loras`). Models already in a ComfyUI install on that machine are found and used where they are, never moved or copied.
