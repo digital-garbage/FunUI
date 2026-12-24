@@ -297,6 +297,17 @@ test("a value edit is in the live slots at once, before any save answers", async
   assert.deepStrictEqual([JSON.parse(plain.find((x) => x.id === "cfg").inputs.values)._off.all, PS.allOff()], [true, false], "a comparison without enhancements is plain in its own copy only");
 });
 
+test("a run without enhancements is still saved as the project says, unless that is off itself", async () => {
+  const PS = load([]);
+  lastApi.modules = async () => ({ modules: [{ id: "sharpen", settings: {} }, { id: "output_save", settings: {} }], control: {} });
+  await PS.ensureLoaded();
+  await PS.adopt([{ id: "model", node: "Loader", inputs: { file: "" } }, { id: "cfg", node: "Settings", inputs: { values: "{\"_off\":{}}" } }]);
+  const off = () => JSON.parse(PS.plainRun(structuredClone(PS.slots())).find((x) => x.id === "cfg").inputs.values)._off;
+  assert.deepStrictEqual([off().all, off().keep], [true, ["output_save"]]);
+  await PS.setOff("output_save", true);
+  assert.deepStrictEqual([off().all, off().keep], [true, undefined]);
+});
+
 test("a project opened after another does not inherit the first one's pending switch", async () => {
   const PS = load([]);
   await PS.ensureLoaded();

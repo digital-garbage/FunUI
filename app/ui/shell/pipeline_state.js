@@ -383,8 +383,9 @@ export function createPipelineState(rawApi, { answerMs = ANSWER_MS } = {}) {
   const setGuidanceOff = (on) => setModuleValue("_off", "guidance", Boolean(on));
   /** For one run only: these (copied) slots with module `id` on, whatever the project turned off. */
   const keepOn = (copied, id) => switched(copied, { keep: [id] });
-  /** For one run only: these (copied) slots with every enhancement off. The project keeps what it has. */
-  const plainRun = (copied) => switched(copied, { all: true });
+  /** For one run only: these (copied) slots with every enhancement off. How the file is saved, with its look and watermark, is no enhancement:
+   *  it stays as it is, unless it is off or held back itself. The project keeps what it has. */
+  const plainRun = (copied) => switched(copied, { all: true, ...(modulesById.output_save && !isOff("output_save") && !isQuarantined("output_save") ? { keep: ["output_save"] } : {}) });
   function switched(copied, patch) {
     (copied || []).forEach((slot) => (sinks || []).forEach((k) => { if (k.node === slot.node && (slot.inputs ||= {})[k.input] === undefined) slot.inputs[k.input] = "{}"; }));
     (copied || []).forEach((slot) => Object.entries(slot.inputs || {}).forEach(([key, v]) => {

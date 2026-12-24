@@ -43,7 +43,7 @@ export default {
       offer(app, { id: "freeze-learning", optIn: true, hint: "Ratings are kept but teach nothing until you resume.", icon: "snowflake", get label() { return frozen() ? "Resume learning" : "Freeze learning"; },
         when: () => Boolean(pipe() && pipe().setModuleValue && pipe().modulesById?.().taste),
         run: async () => { const now = !frozen(); await pipe().setModuleValue("taste", "freeze", now); say(now ? "Learning frozen: ratings are kept but teach nothing, no exploring" : "Learning resumed"); } }),
-      offer(app, { id: "quick-ab", optIn: true, hint: "Makes the picked scene again with every enhancement off and the same seed, and shows both clips side by side.", label: "Quick A/B", icon: "shuffle",
+      offer(app, { id: "quick-ab", optIn: true, hint: "Makes the picked scene again with every enhancement off and the same seed, and shows both clips side by side. Watermark, look and file format stay as they are.", label: "Quick A/B", icon: "shuffle",
         when: () => Boolean(app.runner && app.runner.quickAB && pipe() && pipe().plainRun),
         run: () => app.runner.quickAB() }),
       offer(app, { id: "clear-refs", optIn: true, hint: "Takes the reference pictures off every scene. The files stay in the media bin.", label: "Clear references", icon: "eraser",
