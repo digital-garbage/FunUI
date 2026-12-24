@@ -436,6 +436,8 @@ def _remote_from(body: dict) -> dict:
                 out[k] = int(body[k])
         if body.get("identity"):
             out["identity"] = str(body["identity"])
+        if body.get("jump"):
+            out["jump"] = str(body["jump"])
         return out
     if kind == "url":
         address = str(body.get("address") or "").strip()

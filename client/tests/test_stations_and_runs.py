@@ -1737,3 +1737,24 @@ def test_the_carried_last_frame_is_marked_in_the_job(tmp_path, monkeypatch):
     sent = stations.plan(slots, caps)["prompt"]["inputs"]["media"]
     assert "carried" not in sent["reference_1"][0] and sent["reference_2"][0]["carried"] is True
     assert not stations.needs_rebuild(fresh, slots)
+
+
+def test_a_picked_file_is_never_swapped_for_another_of_the_same_name():
+    caps = {**CAPS, "models": [dict(f) for f in CAPS["models"]]}
+    slots, _ = stations.apply_inputs(stations.slots_for("sd15", caps), {"prompt": {"text": "an apple"}})
+    name = slots[0]["inputs"]["denoiser"]
+    mine = next(f for f in caps["models"] if f["name"] == name)
+    mine["also"] = [name, f"a/{name}"]
+    twin = {**mine, "sha256": "f" * 64, "name": f"b/{name}", "also": [name, f"b/{name}"]}
+    caps["models"].append(twin)
+    mine["name"] = f"a/{name}"
+    answer = stations.plan(slots, caps)
+    assert not answer["queueable"] and [r for r in answer["incomplete"]] == [stations.project_of(slots, caps)["several"]["denoiser"]]
+    project = stations.project_of(slots, caps)
+    assert "denoiser" not in project["model"]["files"] and "2 different files" in project["several"]["denoiser"]
+    slots[0]["inputs"]["denoiser"] = f"a/{name}"
+    assert stations.project_of(slots, caps)["model"]["files"]["denoiser"]["sha256"] == mine["sha256"]
+    caps["models"].remove(twin)
+    mine["name"] = name                                            # alone again under the short name: still the same file
+    assert stations.project_of(slots, caps)["model"]["files"]["denoiser"]["sha256"] == mine["sha256"]
+    assert stations.slots_for("sd15", caps, {"model": slots[0]["inputs"]})[0]["inputs"]["denoiser"] == name

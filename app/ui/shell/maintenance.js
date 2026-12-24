@@ -148,10 +148,11 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
       const noBackend = Boolean(h && h.backend === "");
       if (!gs || !gs.ok) return { ok: false, noBackend, update: "Git unavailable for this install", branch: "Git unavailable for this install", rollback: "Git unavailable for this install" };
       // The backend's own lag counts too: this copy can be up to date while a rented backend still runs older code.
-      const here = gs.fetch_ok === false ? "Could not reach origin: update status unknown" : gs.dirty ? "Local changes - commit first" : gs.behind > 0 ? `${gs.behind} commit(s) behind origin/${gs.branch}` : `origin/${gs.branch} up to date`;
+      const nowhere = gs.on_origin !== false ? "" : gs.branch === "HEAD" ? "On a single commit, not on a branch: pick one with Switch branch to get updates" : `origin has no ${gs.branch} branch, so there is nothing to update to: pick another one with Switch branch`;
+      const here = gs.fetch_ok === false ? "Could not reach origin: update status unknown" : gs.dirty ? "Local changes - commit first" : gs.behind > 0 ? `${gs.behind} commit(s) behind origin/${gs.branch}` : nowhere || `origin/${gs.branch} up to date`;
       const there = far && far.behind && !gs.dirty ? ` · Update available for the backend: ${far.say}` : "";
       return { ok: true, noBackend, backendBehind: Boolean(there), updateAvailable: Boolean(there || (gs.fetch_ok !== false && !gs.dirty && gs.behind > 0)),
-        update: gs.behind > 0 || !there ? `${here}${there}` : `Update available for the backend: ${far.say} (this app: ${gs.fetch_ok === false ? "origin could not be reached" : `origin/${gs.branch} up to date`})`,
+        update: gs.behind > 0 || !there ? `${here}${there}` : `Update available for the backend: ${far.say} (this app: ${gs.fetch_ok === false ? "origin could not be reached" : nowhere || `origin/${gs.branch} up to date`})`,
         branch: `On ${gs.branch}${gs.dirty ? " · local changes - commit first" : " · pick another"}`,
         rollbackOk: Boolean(gs.rollback_target),
         rollback: gs.rollback_target ? `Undo the last update: back to ${place(gs.rollback_target)}` : "Nothing to undo yet" };
@@ -172,7 +173,7 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
         const res = await api.git("update", { branch }), after = res.requirements;      // the new code's own needs, checked after the pull: they count when there is something to say
         return { ...res, requirements: after && (after.ran || after.ok === false || (after.older || []).length) ? after : requirements };
       };
-      return run(`Pulling origin/${branch}…`, action, (r) => `${r.updated ? `Updated ${r.before} → ${r.after}.` : "Already up to date, restarting anyway."}${deps(r)}${far(r)}`);
+      return run(`Pulling origin/${branch}…`, action, (r) => `${r.updated ? `Updated ${r.before} → ${r.after}.` : r.on_origin === false ? `${r.output} Restarting anyway.` : "Already up to date, restarting anyway."}${deps(r)}${far(r)}`);
     },
     async switchBranch() {
       if (setupRunning()) return tell("Wait for backend setup to finish first.");

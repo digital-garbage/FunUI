@@ -130,6 +130,9 @@ test("Update says an update is available when only the backend runs older code",
   const both = createMaintenance({ api: { health: async () => ({ backend: "" }), gitFull: async () => ({ ...gs, behind: 2 }), gitBackend: async () => ({ behind: true, say: "x." }) }, flush: async () => {} });
   assert.match((await both.hints()).update, /^2 commit\(s\) behind origin\/milestone · Update available for the backend: x\.$/);
   assert.equal((await both.hints()).updateAvailable, true);
+  const nowhere = (branch) => createMaintenance({ api: { health: async () => ({ backend: "" }), gitFull: async () => ({ ...gs, branch, on_origin: false }) }, flush: async () => {} }).hints();
+  assert.match((await nowhere("old")).update, /^origin has no old branch, so there is nothing to update to/);
+  assert.match((await nowhere("HEAD")).update, /^On a single commit, not on a branch/);
   const back = (rollback_target) => createMaintenance({ api: { health: async () => ({ backend: "" }), gitFull: async () => ({ ...gs, rollback_target }) }, flush: async () => {} }).hints();
   assert.equal((await back({ commit: "1a2b3c4d5e6f", branch: "stable", version: "6.0.0" })).rollback, "Undo the last update: back to v6.0.0 on stable, commit 1a2b3c4d");
   assert.equal((await back({ commit: "1a2b3c4d5e6f", version: "" })).rollback, "Undo the last update: back to commit 1a2b3c4d");

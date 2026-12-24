@@ -240,9 +240,28 @@ def test_two_files_of_one_name_can_be_told_apart_and_a_copy_is_listed_once(tmp_p
     lib.hash_all()
     listed = lib.listing()
     names = [f["name"] for f in listed]
-    assert len(names) == 3 == len(set(names)) and names[0] == "x.safetensors" and all(n.endswith("x.safetensors") for n in names)
+    assert len(names) == 3 == len(set(names)) and all(n.endswith("/x.safetensors") for n in names)
     assert len({f["sha256"] for f in listed}) == 3
     assert all(f.sha256 == shown["sha256"] for f, shown in lib.named())
+
+
+def test_a_file_added_later_never_takes_over_the_name_another_was_picked_by(tmp_path):
+    models, other = tmp_path / "models", tmp_path / "other"
+    _safetensors(other / "text_encoders" / "q.safetensors", 4)
+    lib = Library(models, tmp_path / "state", guess_comfy=False, also=[other])
+
+    def listed():
+        lib.scan(), lib.hash_all()
+        return lib.listing()
+    first = listed()[0]
+    assert first["name"] == "q.safetensors"
+    _safetensors(models / "text_encoders" / "q.safetensors", 8)
+    both = {f["name"]: f for f in listed()}
+    assert sorted(both) == ["models/text_encoders/q.safetensors", "other/text_encoders/q.safetensors"]
+    assert both["other/text_encoders/q.safetensors"]["sha256"] == first["sha256"] and all("q.safetensors" in f["also"] for f in both.values())
+    (models / "text_encoders" / "q.safetensors").unlink()
+    alone = listed()
+    assert [f["name"] for f in alone] == ["q.safetensors"] and "other/text_encoders/q.safetensors" in alone[0]["also"]
 
 
 def test_a_file_cut_short_fits_no_model(tmp_path):

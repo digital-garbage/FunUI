@@ -5,6 +5,7 @@ read too, never written). Nothing here accepts a key by itself.
 """
 
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List
@@ -19,17 +20,22 @@ class HostKey:
     fingerprint: str    # SHA256:...
 
 
-def resolve(target: Target, ssh: str = "ssh"):
-    """(hostname, port) as ssh itself would use them, ~/.ssh/config included."""
-    from .tunnel import check_target
+def _config(target: Target, ssh: str = "ssh") -> List[str]:
+    """What ssh itself would use for this machine, ~/.ssh/config included, a line for each option."""
+    from .tunnel import check_target, way
     check_target(target)
-    args = [ssh, "-G"] + (["-p", str(target.port)] if target.port else []) + ["--", target.host]
+    args = [ssh, "-G", *way(target), "--", target.host]
     try:
         out = subprocess.run(args, capture_output=True, text=True, timeout=10).stdout
     except (OSError, subprocess.SubprocessError):
         out = ""
+    return out.splitlines()
+
+
+def resolve(target: Target, ssh: str = "ssh"):
+    """(hostname, port) as ssh itself would use them, ~/.ssh/config included."""
     host, port = target.host, target.port or 22
-    for line in out.splitlines():
+    for line in _config(target, ssh):
         key, _, value = line.partition(" ")
         if key == "hostname" and value:
             host = value.strip()
@@ -47,12 +53,41 @@ def host_name(target: Target) -> str:
     return _host_field(*resolve(target))
 
 
-def scan(target: Target, keyscan: str = "ssh-keyscan", keygen: str = "ssh-keygen", timeout: int = 10) -> List[HostKey]:
-    host, port = resolve(target)
-    out = subprocess.run([keyscan, "-p", str(port), "-T", str(timeout), "--", host],
-                         capture_output=True, text=True, timeout=timeout + 5)
+def _through(target: Target, ssh: str) -> bool:
+    """Whether ssh reaches the machine through another one (ProxyJump, ProxyCommand), where ssh-keyscan cannot follow."""
+    return any(key in ("proxyjump", "proxycommand") and value.strip() not in ("", "none")
+               for key, _, value in (line.partition(" ") for line in _config(target, ssh)))
+
+
+def _shown_behind(target: Target, ssh: str, timeout: int) -> List[str]:
+    """The key a machine behind another one shows: ssh goes the whole way, notes the key in a file of its own and signs in as nobody."""
+    from .tunnel import quiet_env, way
+    with tempfile.TemporaryDirectory() as tmp:
+        seen = Path(tmp) / "seen"
+        args = [ssh, "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", f'UserKnownHostsFile="{seen}"', "-o", "GlobalKnownHostsFile=/dev/null",
+                "-o", "HashKnownHosts=no", "-o", "PreferredAuthentications=none", "-o", f"ConnectTimeout={timeout}", *way(target), "--",
+                f"{target.user}@{target.host}" if target.user else target.host, "true"]
+        try:
+            said = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout * 3, env=quiet_env()).stderr
+        except subprocess.TimeoutExpired:
+            said = ""
+        lines = seen.read_text().splitlines() if seen.exists() else []
+    if not lines:
+        why = (said.strip().splitlines() or ["no answer"])[-1]
+        raise RuntimeError(f"{target.host} is reached through another machine, and that did not work: {why}. Connect to the machine in between once in a "
+                           "terminal with ssh, so its key is accepted there, then connect here again.")
+    return lines
+
+
+def scan(target: Target, keyscan: str = "ssh-keyscan", keygen: str = "ssh-keygen", timeout: int = 10, ssh: str = "ssh") -> List[HostKey]:
+    if _through(target, ssh):
+        shown = _shown_behind(target, ssh, timeout)
+    else:
+        host, port = resolve(target, ssh)
+        shown = subprocess.run([keyscan, "-p", str(port), "-T", str(timeout), "--", host],
+                               capture_output=True, text=True, timeout=timeout + 5).stdout.splitlines()
     keys = []
-    for line in out.stdout.splitlines():
+    for line in shown:
         if not line.strip() or line.startswith("#"):
             continue
         fp = subprocess.run([keygen, "-lf", "-"], input=line + "\n", capture_output=True, text=True, timeout=10)

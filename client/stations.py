@@ -229,6 +229,11 @@ def _files_for(part: str, caps: dict, model: Optional[ModelDecl] = None) -> List
     return found
 
 
+def _called(files: List[dict], name: str) -> List[dict]:
+    """The files a saved name can mean: the one listed under it, else those it was a name of while other files were on the backend."""
+    return [f for f in files if f.get("name") == name][:1] or [f for f in files if name in (f.get("also") or ())]
+
+
 def _ready(model: ModelDecl, caps: dict) -> bool:
     return all(_files_for(part, caps, model) for part in model.components)
 
@@ -266,6 +271,8 @@ def slots_for(family: str, caps: dict, keep: Optional[Dict[str, dict]] = None) -
         there = {f.get("name") for f in caps.get("models") or []}
         for part, first in files.items():
             old = old_model.get(part, first)
+            mine = _called(_files_for(part, caps, model), old) if old else []
+            old = mine[0]["name"] if len(mine) == 1 else old
             model_inputs[part] = first if old in there and all(f["name"] != old for f in _files_for(part, caps, model)) else old
         model_inputs.update({k: old_model[k] for k in ("attention", "precision") if k in model_inputs and old_model.get(k) in provider_choices(k, caps)})
         if not caps.get("providers"):                                # the backend has not said what it offers (it is restarting): the choices wait
@@ -651,12 +658,19 @@ def project_of(slots: List[dict], caps: dict) -> dict:
     m, p, s, g = by.get("model", {}), by.get("prompt", {}), by.get("size", {}), by.get("sampling", {})
     family = m.get("family")
     model = families(caps).get(family) if isinstance(family, str) else None
-    files, unread = {}, []
+    files, unread, several = {}, [], {}
     if model is not None:
         for part in model.components:
             name = m.get(part) or ""
-            hit = next((f for f in _files_for(part, caps, model) if f.get("name") == name), None)
-            if hit and hit.get("sha256"):
+            hits = _called(_files_for(part, caps, model), name) if name else []
+            hit = hits[0] if hits else None
+            if len(hits) > 1:
+                if all(f.get("sha256") for f in hits):
+                    word = part.replace("_", " ").replace("vae", "VAE")
+                    several[part] = f"{word[:1].upper()}{word[1:]}: the backend has {len(hits)} different files called {name} now. Pick the one you mean in Settings > Models & Pipeline."
+                else:
+                    unread.append(name)
+            elif hit and hit.get("sha256"):
                 files[part] = {"name": name, "sha256": hit["sha256"]}
             elif hit:
                 unread.append(name)
@@ -664,6 +678,7 @@ def project_of(slots: List[dict], caps: dict) -> dict:
     providers = {k: m[k] for k in ("attention", "precision") if m.get(k) in provider_choices(k, caps)}
     return {
         **({"unread": unread} if unread else {}),
+        **({"several": several} if several else {}),
         **({"providers": providers} if providers else {}),
         "model": {"family": family, "mode": "baseline", "files": files,
                   **({"text_precision": g["text_precision"]} if g.get("text_precision") else {}),
@@ -825,6 +840,7 @@ def plan(slots: List[dict], caps: dict, scene_prompt: bool = False) -> dict:
         project["prompt"] = "scene"
     project["settings"], missing = module_settings(slots, caps)
     waiting = [f"{n} is still being read by the backend (a big file takes a while the first time). Try again in a moment." for n in project.pop("unread", [])]
+    several = project.pop("several", {})
     gone, unfit = [], []
     project["media"] = _media_of(slots, gone, unfit)
     names = {"source_image": "First frame", "last_image": "Last frame"}
@@ -834,6 +850,9 @@ def plan(slots: List[dict], caps: dict, scene_prompt: bool = False) -> dict:
     model = fams.get(project["model"].get("family"))
     _only_with(project["settings"], modules(caps), off, model.traits if model is not None else None)
     p = compiler.compile_plan(project, [d for i, d in modules(caps).items() if i not in off], fams, caps)
+    if several:
+        p.refusals[:] = [r for r in p.refusals if not r.endswith("file, and none is picked.")]
+        p.refusals.extend(several.values())
     if waiting:
         p.refusals[:] = [r for r in p.refusals if not r.endswith("file, and none is picked.")]          # the file is picked, only not read yet
     p.refusals[:] = [r for r in p.refusals if ": no file is picked for " not in r or not any(r.split(": no file is picked for ")[0] in m for m in missing)]      # a file is picked, and what is wrong with it is said below

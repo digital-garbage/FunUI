@@ -349,6 +349,7 @@ def status(*, remote: bool = True) -> dict:
             "ahead": ahead,
             "behind": behind,
             "fetch_ok": fetch_ok,
+            "on_origin": branch != "HEAD" and _on_origin(branch),
             "checked_remote": bool(remote),
             "repo": str(REPO_ROOT),
             "rollback_target": rollback_target(),
@@ -765,7 +766,7 @@ def pull(branch: str | None = None, *, install_deps: bool = False) -> dict:
         if co.returncode != 0:
             raise GitUpdateError((co.stderr or co.stdout or "git checkout failed").strip())
     if not _on_origin(branch):                       # a branch that exists only here has nothing to pull, and nothing to lose
-        return {"branch": branch, "before": before, "after": _current_commit(), "updated": False, "requirements": None, "realigned": False,
+        return {"branch": branch, "before": before, "after": _current_commit(), "updated": False, "requirements": None, "realigned": False, "on_origin": False,
                 "output": f"origin has no {branch} branch, so there is nothing to pull."}
     _ignored_clash(f"origin/{branch}")
     pull_proc = _move(f"origin/{branch}", "merge", "--ff-only", f"origin/{branch}")          # already fetched above: a line that drops now changes nothing

@@ -55,7 +55,7 @@ export const remote = (app) => function mount() {
     }
     const address = field("SSH address", { value: form ? form.address.input.value : "", placeholder: "root@host -p 22 or the ssh line" },
       "The whole ssh line your provider shows works. The backend must be started there.");
-    const key = field("Key file", { value: form ? form.key.input.value : "", placeholder: "~/.ssh/id_ed25519" }, "Leave empty for your default keys.");
+    const key = field("Key file", { value: form ? form.key.input.value : "", placeholder: "~/.ssh/id_ed25519" }, "Leave empty for your default keys. A key with a passphrase has to be unlocked first: type ssh-add and its path in a terminal.");
     const link = field("Or a link", { value: form ? form.link.input.value : "", placeholder: "https://…/fun/?key=…" }, "The link a backend prints when it starts.");
     form = { address, key, link };
     const trust = pending ? [
@@ -111,8 +111,9 @@ export const remote = (app) => function mount() {
       const parsed = parseAddress(form.address.input.value);
       if (!parsed.host) return c.toast.warn({ text: "Fill in an SSH address or paste a link first." });
       if (parsed.wrongPort) return c.toast.warn({ text: "The port in that address is not a number from 1 to 65535." });
+      if (parsed.left) return c.toast.warn({ text: `FunUI does not read ${parsed.left.join(" and ")} from a pasted line. Put it under a Host name in ~/.ssh/config and type that name here.` });
       target = { kind: "ssh", host: parsed.user ? `${parsed.user}@${parsed.host}` : parsed.host,
-                 ...(parsed.port ? { port: parsed.port } : {}),
+                 ...(parsed.port ? { port: parsed.port } : {}), ...(parsed.jump ? { jump: parsed.jump } : {}),
                  ...((parsed.key || form.key.input.value) ? { identity: parsed.key || form.key.input.value } : {}) };
     }
     let cancelled = false;

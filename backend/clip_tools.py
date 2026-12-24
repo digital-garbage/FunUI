@@ -369,7 +369,11 @@ class Tools:
             raise ToolError(why)
         if tool == "interpolate" or model == VSR_NAME:
             return None
-        found = next((f for f, shown in self.library.named() if f.kind == "upscaler" and shown["name"] == model), None)
+        there = [(f, shown) for f, shown in self.library.named() if f.kind == "upscaler"]
+        called = [f for f, shown in there if shown["name"] == model] or [f for f, shown in there if model in shown["also"]]
+        if len(called) > 1:
+            raise ToolError(f"This server has {len(called)} different upscale models called {model} now. Pick the one you mean.")
+        found = called[0] if called else None
         if found is None:
             raise ToolError(f"{model} is not among this server's upscale models.")
         reader()

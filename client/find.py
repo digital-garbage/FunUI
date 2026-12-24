@@ -210,7 +210,7 @@ def reach(remote: dict, known_hosts: Optional[Path], trust: Optional[List[str]] 
             raise RuntimeError("this computer has no ssh command")
         from .tunnel import Target
         target = Target(host=remote["host"], user=remote.get("user", ""), port=remote.get("port"),
-                        server_port=remote.get("server_port", DEFAULT_PORT), identity=remote.get("identity", ""))
+                        server_port=remote.get("server_port", DEFAULT_PORT), identity=remote.get("identity", ""), jump=remote.get("jump", ""))
         seen = []
 
         def confirm(keys, changed):

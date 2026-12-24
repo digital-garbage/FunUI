@@ -582,6 +582,33 @@ def test_a_restart_leaves_out_what_the_code_on_disk_does_not_know(tmp_path):
     assert known_only(now, "elsewhere", tmp_path) == now
 
 
+def test_a_backend_that_moves_to_an_older_commit_stays_whole_when_the_disk_fills_up(cloned, monkeypatch):
+    from backend.codemove import move_code
+    work, _rewrite = cloned
+    seed = work.parent / "seed"
+    older = _git(seed, "rev-parse", "HEAD").stdout.strip()
+    (seed / "a.txt").write_text("newer\n")
+    _git(seed, "commit", "-aqm", "third"), _git(seed, "push", "-q", str(work.parent / "origin.git"), "main")
+    real = update._run_git
+    monkeypatch.setattr(update, "_run_git", lambda *a, **kw: (work / "a.txt").write_text("half") and subprocess.CompletedProcess(a, 128, "", "error: No space left on device")
+                        if a[0] == "reset" else real(*a, **kw))
+    with pytest.raises(update.GitUpdateError, match="No space left"):
+        move_code("main", older)
+    monkeypatch.setattr(update, "_run_git", real)
+    assert not update._is_dirty(untracked=False) and (work / "a.txt").read_text() == "newer\n"
+    assert move_code("main", older)["after"] in older
+
+
+def test_a_branch_origin_does_not_have_is_told_apart_from_one_that_is_up_to_date(cloned):
+    work, _rewrite = cloned
+    assert update.status()["on_origin"] is True
+    _git(work, "checkout", "-q", "-b", "mine")
+    assert update.status()["on_origin"] is False
+    assert update.pull("mine")["on_origin"] is False
+    _git(work, "checkout", "-q", "--detach")
+    assert update.status()["on_origin"] is False
+
+
 @pytest.mark.parametrize("how", ["pull", "checkout", "rollback"])
 def test_a_disk_that_fills_up_leaves_the_old_code_whole_and_the_next_try_works(cloned, tmp_path, monkeypatch, how):
     work, _rewrite = cloned

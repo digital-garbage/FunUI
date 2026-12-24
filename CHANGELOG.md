@@ -21,6 +21,8 @@ What is new in each version, in plain words. Newest first.
 - LoRA training: a LoRA of your own whose name ends in "_preview" is never removed or written over. A paused training carries on with the learning rate and optimizer that are set now, and says at once when the rank or algorithm has changed. With **Save a copy every** set, a training that was cut off carries on from the last copy.
 - While an add-on is being installed or torch is being switched, Update, Roll back, Switch branch, Quit and Stop backend are refused with the reason, so an install is never cut in half.
 - An add-on that could not be installed says why, and installs also work with an older pip.
+- The installer goes on without ffmpeg when the system has no package for it, and says so: pictures work without it, videos need it.
+- Two different model files of one name are both listed with their folders, and a file added later never takes the place of the one a project uses.
 - The installer finishes an installation that was cut off, and `FUNUI_DIR` may be a relative path.
 - A backend started with `--always-key` is recognised: the app asks for its link and starts no second one beside it. Such a backend tells its key to nobody who does not have it.
 - One FunUI folder runs one backend: a second one says which port the first is on, and the app finds a backend that was started by hand on another port.
@@ -68,6 +70,7 @@ What is new in each version, in plain words. Newest first.
 - Emptying the box of **Global prompt** empties the prompts it showed. The scenes stay.
 - **Comment button** and **Ask why when I dislike a render** stand in Composer ▸ Enhance ▸ Conversation, under the switch they need.
 - Buttons keep their name and size while they work: Send, Upscale and Interpolate. **Ask helper** keeps its size and reads **Interrupt** while the Helper is busy.
+- LoRA training at another frame rate than the model's keeps picture and sound together. A caption keeps up to 20,000 characters.
 - A step of LoRA training opens at its top.
 - A picture dropped on a scene in the timeline sets its shape and is its first frame too, where the model takes one.
 - Video clips from the media bin are named by their file and show a still. Their panel shows the file and its sound, not the settings of generated scenes.
@@ -167,6 +170,7 @@ What is new in each version, in plain words. Newest first.
 - A running or paused training can be paused, carried on and stopped whatever set is open. Rated results are listed by their project and prompt, and a name that is not allowed can be corrected right away.
 - A long project list scrolls inside its own part of the Assets panel, so the media bin stays in sight.
 - A LoRA made for the full MiniMax H3 is placed on the right blocks of an H3-Tiny file that was made without some of them.
+- SSH: a machine behind a jump host connects, from `~/.ssh/config` or from a pasted line with `-J`, and `-o Port=`, `-o User=` and `-o IdentityFile=` are read too. A key with a passphrase that is not unlocked is named, with what to type.
 - When a server's SSH key has changed, FunUI says so and lets you accept the new one instead of only refusing.
 - A video, streamed or not, is saved as H.264 when the backend's ffmpeg cannot write the chosen H.265 or AV1. **Check this machine** in Settings ▸ Ready to generate? names it before a run.
 - Shot memory works together with Two stages: the liked layout is placed on the smaller picture the run starts from.

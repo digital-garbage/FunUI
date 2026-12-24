@@ -81,6 +81,20 @@ find_python || MISSING+=(python)
 command -v ffmpeg >/dev/null || MISSING+=(ffmpeg)
 [ "$ROLE" = backend ] || command -v ssh >/dev/null || MISSING+=(ssh)
 
+pm_install() {
+  case "$PM" in
+    brew)   brew install "$@" ;;
+    apt)    $SUDO apt-get update -qq && DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y -qq "$@" ;;
+    dnf)    $SUDO dnf install -y -q "$@" ;;
+    pacman) $SUDO pacman -S --needed --noconfirm "$@" ;;
+    zypper) $SUDO zypper --non-interactive install "$@" ;;
+  esac
+}
+
+# ffmpeg alone never stops an install: pictures work without it, and not every system has a package for it.
+if [ "${MISSING[*]:-}" = ffmpeg ] && [ -z "$PM" ]; then
+  MISSING=()
+fi
 if [ "${#MISSING[@]}" -gt 0 ]; then
   WANT=()
   for m in "${MISSING[@]}"; do for p in $(pkgs_for "$m"); do WANT+=("$p"); done; done
@@ -96,18 +110,18 @@ if [ "${#MISSING[@]}" -gt 0 ]; then
     printf 'Install them? [Y/n] ' > /dev/tty
     read -r ANSWER < /dev/tty || ANSWER=y
   fi
-  case "${ANSWER:-y}" in [nN]*) fail "${MISSING[*]} not installed; FunUI needs them. Install them, then run this again." ;; esac
-  case "$PM" in
-    brew)   brew install "${WANT[@]}" ;;
-    apt)    $SUDO apt-get update -qq && DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y -qq "${WANT[@]}" ;;
-    dnf)    $SUDO dnf install -y -q "${WANT[@]}" ;;
-    pacman) $SUDO pacman -S --needed --noconfirm "${WANT[@]}" ;;
-    zypper) $SUDO zypper --non-interactive install "${WANT[@]}" ;;
-  esac || fail "installing ${WANT[*]} with $PM did not work. Install them by hand, then run this again."
+  case "${ANSWER:-y}" in [nN]*) [ "${MISSING[*]}" = ffmpeg ] || fail "${MISSING[*]} not installed; FunUI needs them. Install them, then run this again."; WANT=() ;; esac
+  if [ "${#WANT[@]}" -gt 0 ] && ! pm_install "${WANT[@]}"; then
+    REST=()
+    for p in "${WANT[@]}"; do [ "$p" = ffmpeg ] || REST+=("$p"); done
+    if [ "${#REST[@]}" -gt 0 ]; then
+      { [ "${#REST[@]}" -lt "${#WANT[@]}" ] && pm_install "${REST[@]}"; } || fail "installing ${WANT[*]} with $PM did not work. Install them by hand, then run this again."
+    fi
+  fi
 fi
 command -v git >/dev/null || fail "git is still missing."
 find_python || fail "FunUI needs Python 3.10 or newer with its venv module, and none was found."
-command -v ffmpeg >/dev/null || say "Note: ffmpeg is still missing. Pictures work; videos need it."
+command -v ffmpeg >/dev/null || say "Note: ffmpeg is missing. Pictures work; videos need it, so install it by hand when you can."
 
 # An install that was put elsewhere stays there: only a folder named now moves it.
 noted() { "$PY" -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get(sys.argv[2]) or "")' "$STATE/install.json" "$1" 2>/dev/null || true; }

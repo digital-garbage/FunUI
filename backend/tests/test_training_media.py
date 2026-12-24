@@ -57,6 +57,26 @@ def test_the_sound_is_taken_from_where_the_frames_are(clip):
     assert media_io.clip_frames(clip, 39, 24, "start", 64, 32)[1] == 0.0
 
 
+def test_the_sound_follows_the_pictures_at_every_frame_rate(tmp_path):
+    from engine.models.h3 import training
+    path = tmp_path / "beep.mp4"                              # a white picture and a tone from second 2 to 3, black and silent before and after
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=black:size=64x64:rate=48:duration=8,drawbox=color=white:t=fill:enable='between(t,2,3)'",
+                    "-f", "lavfi", "-i", "aevalsrc='0.5*sin(2*PI*440*t)*between(t,2,3)':d=8:s=32000", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(path)], check=True)
+    for fps in (12, 24, 48):
+        pixels, begins = media_io.clip_frames(path, 73, fps, "middle" if fps == 48 else "start", 64, 64)
+        if fps == 48:
+            pixels, begins = media_io.clip_frames(path, 124, fps, "start", 64, 64)
+        frames = len(pixels)
+        sound = training.sound_of(path, "video", frames, media_io, begins, fps)
+        assert sound.shape == training.sound_of(path, "image", frames, media_io).shape
+        seen = [i / frames for i in range(frames) if pixels[i].mean() > 0.5]
+        loud = (sound[0, 0].abs() > 0.1).nonzero().flatten() / sound.shape[-1]
+        assert abs(seen[0] - float(loud[0])) < 0.04 and abs(seen[-1] - float(loud[-1])) < 0.04, (fps, seen[0], seen[-1], float(loud[0]), float(loud[-1]))
+        tone = sound[0, 0, int((seen[0] + 0.03) * sound.shape[-1]):int((seen[-1] - 0.03) * sound.shape[-1])]
+        crossings = int(((tone[1:] > 0) != (tone[:-1] > 0)).sum()) / 2 / (len(tone) / 32000)
+        assert abs(crossings - 440) < 20, "at its own pitch"
+
+
 def test_a_sound_that_starts_after_the_picture_keeps_its_place(tmp_path):
     import subprocess
     path = tmp_path / "late.mp4"

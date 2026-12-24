@@ -55,6 +55,7 @@ to test a connection without the app (each has its own -h):
     sh.add_argument("destination", help="user@host, or a Host from ~/.ssh/config")
     sh.add_argument("-p", "--port", type=int, default=None, help="the machine's SSH port (default: 22, or what ~/.ssh/config says)")
     sh.add_argument("-i", "--identity", default="", metavar="FILE", help="the SSH key file to use (default: your usual keys)")
+    sh.add_argument("-J", "--jump", default="", metavar="HOST", help="a machine to go through first, as ssh -J takes it (default: none, or what ~/.ssh/config says)")
     sh.add_argument("--server-port", type=int, default=8190, metavar="PORT", help="port the backend listens on over there (default: 8190)")
     sh.add_argument("--state", default="~/.funui-client", metavar="FOLDER", help="folder that keeps the machines you accepted (default: ~/.funui-client)")
     ur = sub.add_parser("url", description="Connect to a backend by its link without the app, say what it runs on, and hold the connection until Ctrl+C.")
@@ -87,7 +88,7 @@ to test a connection without the app (each has its own -h):
             return input("Trust this machine? Type yes to connect: ").strip().lower() == "yes"
 
         state = Path(a.state).expanduser()
-        session = launch.ssh(Target(host, user, a.port, a.server_port, a.identity), state / "known_hosts", confirm)
+        session = launch.ssh(Target(host, user, a.port, a.server_port, a.identity, a.jump), state / "known_hosts", confirm)
     else:
         session = launch.url(a.address, a.key)
     health = session.conn.health() or {}

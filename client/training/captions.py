@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-MAX_CAPTION = 4000
+MAX_CAPTION = 20000
 
 
 def split_tags(text) -> list[str]:

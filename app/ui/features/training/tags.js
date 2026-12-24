@@ -1,7 +1,7 @@
 // Step 2, Tags: every item with its caption beside its picture, bulk edits, a tag cloud, and automatic tagging.
 import { composer as c } from "../../composer/composer.js";
 import { LABEL_TONES, LABEL_WORDS, clipWords, nameOfItem, srcKey, stillOf } from "./state.js";
-import { addTags, bulk, frequency, joinTags, splitTags } from "./captions.js";
+import { MAX, addTags, bulk, frequency, joinTags, splitTags } from "./captions.js";
 
 const PAGE = 48;
 const FILTERS = [
@@ -89,7 +89,7 @@ export function tagsStep({ app, session, go, ui, peek }) {
 
   // --- text put before and after every caption when training (the set's own; the project's prefix and postfix are not used)
   const phrase = (key, label, hint) => c.field.default({ label, hint, control: c.input.md({ label, placeholder: "none", value: doc[key] || "",
-    onCommit: (v) => session.edit((d) => { d[key] = v.split(/\s+/).filter(Boolean).join(" ").slice(0, 4000); }) }) });
+    onCommit: (v) => session.edit((d) => { d[key] = v.split(/\s+/).filter(Boolean).join(" ").slice(0, MAX); }) }) });
 
   return c.region.stack({ gap: "md", children: [
     c.field.row({ fields: [

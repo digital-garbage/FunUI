@@ -101,6 +101,8 @@ def plan_request(set_name: str, slots, settings: dict, caps: dict):
     if family not in train:
         who = f"The backend cannot train {family}." if family else "Pick a model in the pipeline first."
         return {}, [who + (f" It can train: {', '.join(sorted(train))}." if train and family else "")]
+    if project.get("several") or project.get("unread"):
+        return {}, [*(project.get("several") or {}).values(), *(f"{n} is still being read by the backend (a big file takes a while the first time). Try again in a moment." for n in project.get("unread") or [])]
     files = project["model"]["files"]
     lacking = [p.replace("_", " ") for p in ("denoiser", "text_encoder", "video_vae", "audio_vae") if p not in files]
     if lacking:

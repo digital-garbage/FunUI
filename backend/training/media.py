@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from fractions import Fraction
 from pathlib import Path
 
 import torch
@@ -10,7 +11,7 @@ import torch
 from shared import clips
 from shared.pictures import clip_size, upright_frame
 
-READS = 4                # goes up when the same file is read into other pictures or sound, so nothing encoded the old way is used again
+READS = 5                # goes up when the same file is read into other pictures or sound, so nothing encoded the old way is used again
 
 
 def bucket_for(aspect: float, resolution: int, step: int) -> tuple[int, int]:
@@ -132,6 +133,43 @@ def read_audio(path, seconds: float, start_seconds: float = 0.0):
     if wave.shape[1] < int(seconds * rate):
         wave = np.pad(wave, ((0, 0), (0, int(seconds * rate) - wave.shape[1])))
     return torch.from_numpy(wave.copy())[None], rate
+
+
+def at_tempo(wave, rate: int, tempo: float):
+    """[1, channels, samples] played `tempo` times as fast at the same pitch (ffmpeg's atempo)."""
+    import av
+    import numpy as np
+    from av.filter import Graph
+    data = np.ascontiguousarray(wave[0].float().numpy())
+    layout = {1: "mono", 2: "stereo"}.get(data.shape[0])
+    if layout is None:                                      # surround: the front left and right
+        data, layout = np.ascontiguousarray(data[:2]), "stereo"
+    graph = Graph()
+    steps = [graph.add_abuffer(sample_rate=rate, format="fltp", layout=layout, time_base=Fraction(1, rate))]
+    left = float(tempo)
+    while left > 2.0 or left < 0.5:                         # beyond these one filter drops samples instead of joining them
+        steps.append(graph.add("atempo", "2.0" if left > 2.0 else "0.5"))
+        left /= 2.0 if left > 2.0 else 0.5
+    steps += [graph.add("atempo", f"{left:.6f}"), graph.add("abuffersink")]
+    for a, b in zip(steps, steps[1:]):
+        a.link_to(b)
+    graph.configure()
+    out = []
+
+    def drain():
+        while True:
+            try:
+                out.append(steps[-1].pull().to_ndarray())
+            except (av.BlockingIOError, av.EOFError):
+                return
+    for at in range(0, data.shape[1], rate):
+        frame = av.AudioFrame.from_ndarray(np.ascontiguousarray(data[:, at:at + rate]), format="fltp", layout=layout)
+        frame.sample_rate, frame.pts, frame.time_base = rate, at, Fraction(1, rate)
+        steps[0].push(frame)
+        drain()
+    steps[0].push(None)
+    drain()
+    return torch.from_numpy(np.concatenate(out, axis=1).copy())[None] if out else wave[..., :0]
 
 
 def picture(path):

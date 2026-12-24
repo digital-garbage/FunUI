@@ -115,6 +115,14 @@ def _unchanged(f: ModelFile) -> bool:
     return False
 
 
+def _called(f: ModelFile, name: str, folders: int = 6) -> List[str]:
+    """The name alone, then with one folder more each time."""
+    out, parts = [name], list(f.path.parent.parts)
+    while parts and len(out) <= folders:
+        out.append(f"{parts.pop().strip('/')}/{out[-1]}")
+    return out
+
+
 class Library:
     def __init__(self, own: Path, state: Path, comfy: Iterable[str] = (), guess_comfy: bool = True, also: Iterable[Path] = ()):
         self.own = Path(own)
@@ -233,22 +241,28 @@ class Library:
         return [shown for _f, shown in self.named()]
 
     def named(self) -> List[tuple]:
-        """Every file under a name of its own: a second file of the same name carries its folder too, and a second copy of the same bytes is left out."""
+        """Every file under a name of its own. Different files of the same name all carry their folders, as many as tell them apart, so that a file added
+        later never takes over the name another one was picked by; a second copy of the same bytes is left out. `also`: the longer and shorter names a
+        file may have been picked by while other files were here."""
         with self._lock:
             files = sorted(self.files.values(), key=lambda f: (f.kind, f.path.name.lower()))
-        out, taken, bytes_of = [], set(), {}
+        out, groups = [], {}
         for f in files:
             shown = f.to_public()
-            same = bytes_of.setdefault((f.kind, shown["name"]), set())
-            if f.sha256 is not None and f.sha256 in same:
+            group = groups.setdefault((f.kind, shown["name"]), [])
+            twin = next((s for g, s in group if f.sha256 is not None and f.sha256 == g.sha256), None)
+            if twin is not None:
+                twin["also"] += [n for n in _called(f, twin["name"]) if n not in twin["also"]]
                 continue
-            same.add(f.sha256)
-            if (f.kind, shown["name"]) in taken:
-                folders = list(f.path.parent.parts)
-                name = shown["name"]
-                while folders and (f.kind, name) in taken:
-                    name = f"{folders.pop().strip('/')}/{name}"
-                shown["name"] = name
-            taken.add((f.kind, shown["name"]))
+            shown["also"] = _called(f, shown["name"])
+            group.append((f, shown))
             out.append((f, shown))
+        for group in groups.values():
+            if len(group) < 2:
+                continue
+            for f, shown in group:
+                others = [set(_called(g, s["name"], 99)) for g, s in group if g is not f]
+                shown["other"] = next((n for n in _called(f, shown["name"], 99)[1:] if not any(n in o for o in others)), None)
+            for f, shown in group:
+                shown["name"] = shown.pop("other") or str(f.path)
         return out

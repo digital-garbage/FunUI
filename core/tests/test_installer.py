@@ -92,3 +92,27 @@ exec "{real}" "$@"
     assert got.returncode != 0 and "could not be written" in got.stderr
     assert not (here / "new.txt").exists() and "the app runs" in (here / "client" / "__main__.py").read_text()
     assert run(FUNUI_DIR=str(here)).returncode == 0 and "newer" in (here / "client" / "__main__.py").read_text()
+
+
+@pytest.mark.parametrize("why", ["no package", "no manager"])
+def test_an_install_goes_on_without_ffmpeg_when_the_system_has_no_package_for_it(machine, why):
+    where, home, run = machine
+    tools = where / "tools"                                   # the commands of a system without ffmpeg
+    tools.mkdir()
+    for folder in ("/usr/local/bin", "/usr/bin", "/bin"):
+        for f in Path(folder).glob("*"):
+            if f.name not in ("ffmpeg", "apt-get", "brew", "dnf", "pacman", "zypper") and not (tools / f.name).exists():
+                (tools / f.name).symlink_to(f)
+    py = tools / "python3"
+    if not py.exists():
+        py.symlink_to(sys.executable)
+    asked = where / "asked"
+    if why == "no package":
+        (tools / "dnf").write_text(f'#!/bin/sh\necho "$@" >> {asked}\necho "No match for argument: ffmpeg" >&2\nexit 1\n')
+        (tools / "dnf").chmod(0o755)
+        (tools / "sudo").unlink(missing_ok=True)
+        (tools / "sudo").write_text('#!/bin/sh\nexec "$@"\n'), (tools / "sudo").chmod(0o755)
+    got = run(FUNUI_DIR=str(where / "FunUI"), PATH=str(tools))
+    assert got.returncode == 0, got.stdout + got.stderr
+    assert "ffmpeg is missing. Pictures work" in got.stdout and (where / "FunUI" / "client").is_dir()
+    assert asked.exists() == (why == "no package")
