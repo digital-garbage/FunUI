@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 
 from core import config, video_pipe
+from shared.pictures import square
 
 KEEP = 24                  # finished clips kept for the next run
 LONGEST = 300              # seconds of the result: no model reads as much of one reference
@@ -29,7 +30,7 @@ def _info(path) -> dict:
     if not exe:
         raise video_pipe.ClipError("ffprobe was not found: install ffmpeg to prepare reference videos.")
     out = subprocess.run([exe, "-v", "error", "-count_packets", "-show_entries",
-                          "stream=codec_type,width,height,avg_frame_rate,r_frame_rate,nb_read_packets,duration:stream_side_data=rotation", "-of", "json", str(path)],
+                          "stream=codec_type,width,height,sample_aspect_ratio,avg_frame_rate,r_frame_rate,nb_read_packets,duration:stream_side_data=rotation", "-of", "json", str(path)],
                          capture_output=True, text=True)
     streams = (json.loads(out.stdout or "{}").get("streams") or []) if out.returncode == 0 else []
     video = next((s for s in streams if s.get("codec_type") == "video"), None)
@@ -42,7 +43,7 @@ def _info(path) -> dict:
             return float(a) / float(b or 1)
         except (ValueError, ZeroDivisionError):
             return 0.0
-    w, h = int(video["width"]), int(video["height"])
+    w, h = square(int(video["width"]), int(video["height"]), video.get("sample_aspect_ratio"))
     if any(abs(int(float(d.get("rotation", 0)))) % 180 == 90 for d in video.get("side_data_list") or []):
         w, h = h, w                                        # ffmpeg turns such a clip upright first
     return {"w": w, "h": h, "fps": rate(video.get("avg_frame_rate")) or rate(video.get("r_frame_rate")) or 24.0,
@@ -79,7 +80,7 @@ def picture_size(w: int, h: int, o: dict):
 def _filters(info: dict, o: dict):
     rate, first, end, nth = frames_kept(info["frames"], info["fps"], o)
     (cw, ch, x, y), (tw, th) = picture_size(info["w"], info["h"], o)
-    picture = [f"fps={rate:.6f}", f"trim=start_frame={first}:end_frame={end}", "setpts=PTS-STARTPTS"]
+    picture = [f"fps={rate:.6f}", f"trim=start_frame={first}:end_frame={end}", "setpts=PTS-STARTPTS", f"scale={info['w']}:{info['h']}:flags=lanczos"]          # a clip of wide pixels in square ones first: nothing changes for any other
     if nth > 1:
         picture += [f"select='not(mod(n,{nth}))'", f"fps={rate / nth:.6f}"]
     if (cw, ch) != (info["w"], info["h"]):

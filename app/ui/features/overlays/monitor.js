@@ -4,7 +4,7 @@ import * as ov from "../../shell/overlays.js";
 import { clipSpecs } from "../render/clips.js";
 import { sizes } from "../../shell/bin.js";
 import { viewUrl } from "../../shell/run.js";
-import { isPicture } from "../../shell/scenes.js";
+import { isPicture, totalSeconds } from "../../shell/scenes.js";
 import { sizeOf } from "../../shell/frame_grid.js";
 
 /** The clip whose size the final render gets ("Final render size"): the chosen one, else the first; null when that is the project's own size. */
@@ -52,7 +52,11 @@ export default {
   setup({ host, app }) {
     const p = app.project, head = app.playhead;
     let drawn = "";
-    const shownAt = (open) => ov.inStackOrder(open).filter((o) => head.at >= (o.start_sec || 0) && head.at <= (o.start_sec || 0) + (o.duration_sec || 0));
+    /** Up to its end, not at it: the title that starts there has that frame. Only with nothing behind it does it stay while the playhead rests there. */
+    const shownAt = (open) => {
+      const end = totalSeconds(open), ends = (o) => (o.start_sec || 0) + (o.duration_sec || 0);
+      return ov.inStackOrder(open).filter((o) => head.at >= (o.start_sec || 0) - 0.001 && (head.at < ends(o) - 0.001 || (head.at >= end - 0.001 && head.at <= ends(o) + 0.001)));
+    };
     const again = () => { drawn = ""; draw(); };
     const stage = c.stage.overlay({
       onMove: (id, to) => p.edit((pr) => ov.update(pr, id, to)),

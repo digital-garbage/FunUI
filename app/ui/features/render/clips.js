@@ -18,5 +18,7 @@ export function clipSpecs(p, only) {   // `only`: a Set of scene ids to keep (th
       clips.push({ ...base, ...r.media, in: (r.inSec || 0) + (sc.source_in || 0) });
     } else missing += 1;
   }
+  const last = clips.at(-1), end = segments(p).at(-1);
+  if (last && !only) last.left_after = Math.max(0, end.start + end.dur - last.at - last.dur - last.gap_after);       // left out clips behind the last one
   return { clips, missing };
 }

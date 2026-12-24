@@ -62,3 +62,19 @@ test("a switch in the overlay window makes what it controls live or greyed at on
   assert.deepEqual(["Shadow colour hex value", "Box colour hex value"].map((n) => field(n).disabled), [false, true]);
   win.close("cancel");
 });
+
+test("of two titles one after another only the second is shown where they meet, and the last one stays at the very end", () => {
+  const open = project({ scenes: [{ id: "a", source: { type: "video", media_ref: "m1" }, source_dur: 4 }], scene_renders: {},
+    overlay_tracks: [{ id: "o1", kind: "text", text: "one", start_sec: 0, duration_sec: 2 }, { id: "o2", kind: "text", text: "two", start_sec: 2, duration_sec: 2 }] });
+  sizes.set("m1", [640, 640]);
+  const shown = (at) => {
+    const monitor = document.createElement("div"), picture = document.createElement("div");
+    for (const n of [monitor, picture]) n.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 400 });
+    monitor.append(picture); document.body.append(monitor);
+    const stop = hub.setup({ host: monitor, app: { project: { project: open, edit() {} }, playhead: { at, on: () => () => {} }, on: () => () => {}, dom: { shape: async () => null } } });
+    const said = [...monitor.querySelectorAll(".cx-stage-item")].map((n) => n.textContent.trim());
+    stop(); monitor.remove();
+    return said;
+  };
+  assert.deepEqual([1.9, 2, 3.9, 4].map(shown), [["one"], ["two"], ["two"], ["two"]]);
+});

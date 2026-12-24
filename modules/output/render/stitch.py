@@ -179,10 +179,18 @@ def _clip_audio(i: int, clip: dict, dur: float) -> str:
             f"[ao{i}][as{i}]concat=n=2:v=0:a=1,atrim=0:{dur:.3f},asetpts=PTS-STARTPTS{after}[a{i}]")
 
 
-def _live_tracks(project, clips_by_scene: dict) -> list[dict]:
-    """The lanes that can sound: a clip's own lane goes quiet with its clip (excluded, or not in this cut)."""
+def _live_tracks(project, clips_by_scene: dict, stretch=None) -> list[dict]:
+    """The lanes that can sound: a clip's own lane goes quiet with its clip (excluded, or not in this cut), any other one when it lies wholly on
+    left out clips."""
+    def on_a_left_out_clip(t) -> bool:
+        long = next((_f(t[key]) for key in ("source_dur", "pinned_dur") if t.get(key) is not None), 0.0)
+        if stretch is None or long <= 0 or (t.get("kind") == "separated" and t.get("scene_id")):
+            return False
+        start = max(0.0, _f(t.get("start_sec")))
+        a, b = stretch(start, start + long)
+        return b - a <= 1e-6
     return [t for t in project.audio_tracks
-            if t.get("kind") != "separated" or not t.get("scene_id") or t["scene_id"] in clips_by_scene]
+            if (t.get("kind") != "separated" or not t.get("scene_id") or t["scene_id"] in clips_by_scene) and not on_a_left_out_clip(t)]
 
 
 def _starts(clips: list[dict]) -> list[float]:
@@ -206,10 +214,12 @@ def _starts(clips: list[dict]) -> list[float]:
     return out
 
 
-def _on_the_cut(clips: list[dict], starts: list[float]):
+def _on_the_cut(clips: list[dict], starts: list[float], half: bool = False):
     """-> a function that takes a stretch of the timeline (start, end) to where it is in this render. The timeline shows clips end to end
     with the left out ones among them, while in the render a blended seam takes its length back and left out clips take no time: a title
-    or a sound stays with the picture it was put on. Clips that do not say where the timeline has them (`at`) leave times as they are."""
+    or a sound stays with the picture it was put on. The last clip says how many seconds of left out clips come after it (`left_after`). With `half`, what
+    ends on one clip of a blend and what begins on the other change over in the middle of it (titles, which would lie on each other there).
+    Clips that do not say where the timeline has them (`at`) leave times as they are."""
     if not clips or any(c.get("at") is None for c in clips):
         return lambda a, b: (a, b)
     at = [_f(c["at"]) for c in clips]
@@ -217,15 +227,28 @@ def _on_the_cut(clips: list[dict], starts: list[float]):
     def moved(t: float, i: int) -> float:
         if i < 0:
             return starts[0]                               # in a left out clip before the first one
-        inside = t - at[i]
+        inside, own = t - at[i], _f(clips[i].get("dur")) + max(0.0, _f(clips[i].get("gap_after")))
         if i + 1 < len(clips):                             # past this clip and its pause: in a left out clip, so where the next one begins
-            inside = min(inside, _f(clips[i].get("dur")) + max(0.0, _f(clips[i].get("gap_after"))))
+            inside = min(inside, own)
+        elif inside > own:                                 # past the last one: the left out clips after it take no time, what lies behind them does
+            inside = own + max(0.0, inside - own - max(0.0, _f(clips[i].get("left_after"))))
         return starts[i] + max(0.0, inside)
+
+    def blend(i: int) -> float:
+        """How long clip i and the next one are both in the picture."""
+        return _f(clips[i].get("tdur")) if 0 <= i < len(clips) - 1 and _overlaps(clips[i], clips[i + 1]) else 0.0
 
     def stretch(a: float, b: float) -> tuple[float, float]:
         first = max((i for i, x in enumerate(at) if x <= a + 1e-6), default=-1)
         last = max((i for i, x in enumerate(at) if x < b - 1e-6), default=-1)
-        return moved(a, first), moved(b, max(first, last))
+        last = max(first, last)
+        begin, end = moved(a, first), moved(b, last)
+        if half and end - begin > 1e-6:
+            late = max(begin, starts[first] + blend(first - 1) / 2) if first >= 0 else begin
+            early = min(end, starts[last + 1] + blend(last) / 2) if blend(last) else end
+            if early - late > 1e-6:
+                return late, early
+        return begin, end
     return stretch
 
 
@@ -252,7 +275,7 @@ def _audio_tracks(project, clips_by_scene: dict, resolve, starts: dict | None = 
     separation time (so a later regeneration of the picture keeps the old sound), else the
     clip's file. A lane whose file cannot be found is left out."""
     out = []
-    for t in _live_tracks(project, clips_by_scene):
+    for t in _live_tracks(project, clips_by_scene, stretch):
         separated = t.get("kind") == "separated" or (t.get("scene_id") and not t.get("media_ref")
                                                     and t.get("kind") != "overlay")
         start, vol = stretch(_f(t.get("start_sec")), _f(t.get("start_sec")))[0], _f(t.get("volume"), 1.0)
@@ -386,8 +409,8 @@ def render(project, clips: list[dict], real_fps: bool = False, sound_only: bool 
             have, want = files.duration(p), _f(c.get("dur"))
             have = None if have is None else have - _f(c.get("in"))
             if have is not None and want > 0 and have < want - max(0.5, 0.1 * want):
-                raise RenderError(f"Clip {i + 1}'s render has {max(have, 0):.1f}s of picture where the timeline "
-                                  f"expects {want:.1f}s: generate it again, then render.")
+                raise RenderError(f"Clip {i + 1} has {max(have, 0):.1f}s of picture where the timeline "
+                                  f"expects {want:.1f}s: {_mend(c)}, then render.")
         blank_canvas = None
     else:
         cw, ch = cw - cw % 2, ch - ch % 2
@@ -411,7 +434,7 @@ def render(project, clips: list[dict], real_fps: bool = False, sound_only: bool 
         return str(found) if found else None
 
     # Sizes of overlays are in the project's own pixels, as the monitor shows them: carried to the size this render is made at.
-    shown = [] if sound_only else _moved_overlays(project.overlay_tracks, stretch)
+    shown = [] if sound_only else _moved_overlays(project.overlay_tracks, _on_the_cut(clips, _starts(clips), half=True))
     drawn, pictures = overlays.prepare(shown, project.overlay_lanes, tempdir=tempdir, scale=cw / max(1, int(project.width or 768)),
                                        image_path=image_path)
     if blank and not tracks and not drawn:
@@ -443,11 +466,11 @@ def render(project, clips: list[dict], real_fps: bool = False, sound_only: bool 
     fonts = sorted({ov["font_gone"] for ov in drawn if ov.get("font_gone")})
     if fonts:
         warnings.append(f"Overlay text: this computer has no {', '.join(fonts)} font, so another one is used in the video.")
-    live = len(_live_tracks(project, by_scene))
+    live = len(_live_tracks(project, by_scene, stretch))
     if len(tracks) < live:
         warnings.append(f"{live - len(tracks)} audio lane(s) left out: their file is gone or has no sound.")
-    for path in pictures:
-        cmd += ["-i", path]
+    for ov, path in zip(drawn, pictures):
+        cmd += [*overlays.read_args(ov), "-i", path]
     graph, has_audio = build_filter(clips, tracks, keep_original=keep, base_input=base, blank=blank_canvas, picture=not sound_only)
     lines = graph.split(";") if graph else []
     labels = [f"[{base + len(tracks) + i}:v:0]" for i in range(len(pictures))]
@@ -472,6 +495,11 @@ def render(project, clips: list[dict], real_fps: bool = False, sound_only: bool 
         _remove([p for p in pictures if os.path.basename(p).startswith(overlays.TEXT_PNG)] + ([] if done else [out]))
     return {"media": {"filename": name, "subfolder": "", "type": "temp", "kind": "audio" if sound_only else "videos"},
             "clips": len(clips) or 1, "warnings": warnings}
+
+
+def _mend(clip: dict, first: str = "g") -> str:
+    """What to do about a clip shorter than its place: one from the media bin cannot be generated."""
+    return f"{'M' if first == 'G' else 'm'}ake the clip shorter on the timeline" if clip.get("bin_media_ref") else f"{first}enerate it again"
 
 
 def _remove(paths) -> None:
@@ -501,7 +529,7 @@ def concat(clips: list[dict]) -> dict:
                 raise files.ClipError(
                     f"Clip {i + 1} has {got:.1f}s of picture where the timeline expects {want:.1f}s: "
                     f"its render is shorter than the window cut from it (or the window starts past "
-                    f"its end). Generate it again, then export.")
+                    f"its end). {_mend(c, 'G')}, then export.")
             lengths.append(want or got or 0.0)
         sound = [files.has_audio(p) for p in parts]
         name = f"funui_export_{stamp}.mp4"

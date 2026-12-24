@@ -101,6 +101,14 @@ export function dropMedia(p, gone) {
   return hit;
 }
 
+/** What on the timeline plays a file of the media bin that `gone(id)` says is not there -> { videos, sounds, pictures }, counted. Nothing is removed. */
+export function missingMedia(p, gone) {
+  const count = (ids) => new Set(ids.filter((id) => id && gone(id))).size;
+  return { videos: count((p.scenes || []).map((s) => (s.source || {}).media_ref)),
+    sounds: count((p.audio_tracks || []).flatMap((t) => [t.media_ref, t.pinned_bin_ref])),
+    pictures: count((p.overlay_tracks || []).map((o) => o.media_ref)) };
+}
+
 /** Remove one scene. A root that owned a cut unit hands its prompt, pictures, source and offset to the next cut. */
 export function removeScene(p, id) {
   const at = index(p, id);

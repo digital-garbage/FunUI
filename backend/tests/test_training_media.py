@@ -94,3 +94,20 @@ def test_the_length_of_a_clip_is_known_in_every_kind_of_file_that_may_be_added(t
     assert shown.clip_info(path) == {"frames": total, "fps": 24.0}
     got, begins = media_io.clip_frames(path, 24, 24, "middle", 64, 64)
     assert got.shape[0] == 24 and begins == 1.5
+
+
+def test_a_clip_of_wide_pixels_is_read_in_its_real_shape_everywhere(tmp_path):
+    """Trainer, tagger, reference preparation and the model's own reader: a player shows such a clip twice as wide as it is stored."""
+    import shutil
+    import subprocess
+    if not shutil.which("ffmpeg"):
+        pytest.skip("needs ffmpeg")
+    from client import videoprep
+    from client.training import frames
+    from engine.models.h3 import references
+    path = tmp_path / "wide.mp4"
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=red:s=80x80:r=24:d=1,setsar=2", "-pix_fmt", "yuv420p", str(path)], check=True, capture_output=True)
+    assert media_io.size_of(path, "video") == (160, 80) == frames.picture(path).size
+    info = videoprep._info(path)
+    assert (info["w"], info["h"]) == (160, 80) and "scale=160:80" in videoprep._filters(info, {})[0]
+    assert tuple(references.load_video(path, 4).shape) == (4, 80, 160, 3)

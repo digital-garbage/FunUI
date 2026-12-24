@@ -204,11 +204,10 @@ def _dims(path: Path, kind: str):
                 return shown_size(im)
         if kind == "video":
             import av
+            from shared.pictures import clip_size
             with av.open(str(path)) as container:
                 s = container.streams.video[0]
-                w, h = int(s.codec_context.width), int(s.codec_context.height)
-                first = next(container.decode(s), None)          # a phone's clip is stored lying down, with a note to turn it
-                return (h, w) if first is not None and round(getattr(first, "rotation", 0) or 0) % 180 == 90 else (w, h)
+                return clip_size(s, next(container.decode(s), None))
     except Exception:  # noqa: BLE001 -- an unreadable file simply has no known size
         pass
     return None

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addScene, removeScene, restoreToPlan, reorder, resize, trimLeft, slip, split, nudge, dropMedia, useForAll, referenceForAll } from "../edits.js";
+import { addScene, removeScene, restoreToPlan, reorder, resize, trimLeft, slip, split, nudge, dropMedia, missingMedia, useForAll, referenceForAll } from "../edits.js";
 import { seconds, segments } from "../scenes.js";
 
 const mk = (extra = {}) => ({
@@ -206,4 +206,13 @@ test("the half that is left of a split scene gets back what the scene had before
   useForAll(p, "first_frame", "all"); referenceForAll(p, "R", every);
   const left = p.scenes.find((s) => s.id === half.id);
   assert.deepEqual([left.first_frame, left.references, p.scenes.find((s) => s.id === "z").references], ["own", ["R"], []]);
+});
+
+test("what the timeline plays from the media bin and is not there is counted, each file once, and stays", () => {
+  const p = { scenes: [{ id: "a", source: { type: "video", media_ref: "x" } }, { id: "b", source: { type: "video", media_ref: "x" } }, { id: "c", source: {} }],
+    audio_tracks: [{ media_ref: "y" }, { pinned_bin_ref: "z" }, { media_ref: "here" }], overlay_tracks: [{ media_ref: "w" }, { kind: "text" }] };
+  const before = JSON.stringify(p);
+  assert.deepEqual(missingMedia(p, (id) => id !== "here"), { videos: 1, sounds: 2, pictures: 1 });
+  assert.deepEqual(missingMedia(p, () => false), { videos: 0, sounds: 0, pictures: 0 });
+  assert.equal(JSON.stringify(p), before);
 });

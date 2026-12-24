@@ -8,8 +8,9 @@ from pathlib import Path
 import torch
 
 from shared import clips
+from shared.pictures import clip_size, upright_frame
 
-READS = 3                # goes up when the same file is read into other pictures or sound, so nothing encoded the old way is used again
+READS = 4                # goes up when the same file is read into other pictures or sound, so nothing encoded the old way is used again
 
 
 def bucket_for(aspect: float, resolution: int, step: int) -> tuple[int, int]:
@@ -44,18 +45,6 @@ def to_tensor(imgs) -> torch.Tensor:
     return torch.from_numpy(np.stack([np.asarray(i.convert("RGB"), dtype=np.float32) / 255.0 for i in imgs]))
 
 
-def turned(frame) -> int:
-    """How far a clip's frame has to be turned to stand upright: 0, 90, 180 or 270 degrees against the clock (a phone stores its clips lying down)."""
-    return round((getattr(frame, "rotation", 0) or 0) / 90) * 90 % 360
-
-
-def upright_frame(frame):
-    """A decoded frame as a PIL RGB image, the way a player shows it."""
-    from PIL import Image
-    img, turn = frame.to_image().convert("RGB"), turned(frame)
-    return img.transpose({90: Image.ROTATE_90, 180: Image.ROTATE_180, 270: Image.ROTATE_270}[turn]) if turn else img
-
-
 def size_of(path, kind: str) -> tuple[int, int]:
     """(width, height) as shown, without decoding the whole file."""
     if kind == "image":
@@ -67,9 +56,7 @@ def size_of(path, kind: str) -> tuple[int, int]:
     import av
     with av.open(str(path)) as box:
         s = box.streams.video[0]
-        w, h = int(s.codec_context.width), int(s.codec_context.height)
-        first = next(box.decode(s), None)                 # the note to turn it comes with the frames
-        return (h, w) if first is not None and turned(first) in (90, 270) else (w, h)
+        return clip_size(s, next(box.decode(s), None))
 
 
 def frames_at(path, fps: float) -> int:
@@ -102,7 +89,7 @@ def clip_frames(path, frames: int, fps: float, start: str, width: int, height: i
         got: dict[int, object] = {}
         for index, frame in enumerate(box.decode(s)):
             if index in need:
-                got[index] = cover(upright_frame(frame), width, height)
+                got[index] = cover(upright_frame(frame, s.sample_aspect_ratio), width, height)
             if index >= want[-1]:
                 break
     missing = [i for i in want if i not in got]

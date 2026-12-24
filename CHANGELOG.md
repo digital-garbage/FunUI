@@ -35,6 +35,11 @@ What is new in each version, in plain words. Newest first.
 - Quick A/B leaves your switches alone: only its own run is made without enhancements. The watermark, look and file format stay as you set them.
 - A result that finishes while the page is closed goes on its clip when FunUI is opened again, also in a new tab.
 - An Upscale or Interpolate goes on after the page is closed or loaded again, and its result still reaches the clip.
+- Render leaves out the separated sound and the titles of clips you left out, also behind the last clip, so nothing sounds over the next clip or makes the video longer.
+- Two titles one after another never lie on each other: the second takes over at its own frame, and in the middle of a blend between two clips.
+- Render draws moving WebP and GIF pictures as the monitor shows them, and turns PNG and WebP pictures the way their camera noted.
+- Clips a browser recorded (WebM without a length) can be rendered, and clips of wide pixels from some cameras keep their shape everywhere.
+- Loading a project file says which video clips, sounds and picture overlays of its timeline are not in your media bin.
 - A module that sits out because it broke a run is named at every Generate until you turn it back on.
 - Taking a picture off all scenes gives each scene back the one it had before, and a reference a scene had by itself stays.
 - A scene with a first or last frame or a reference can be generated without text.

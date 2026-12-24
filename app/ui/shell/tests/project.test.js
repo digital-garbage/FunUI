@@ -783,6 +783,21 @@ test("a loaded project file keeps the pictures this bin holds and lets go of the
   assert.equal("unread" in loaded, false, "what was left out is told, not kept in the project");
 });
 
+test("a loaded project file says which clips, sounds and pictures of its timeline are not in this bin, and keeps them", async () => {
+  const { project } = server();
+  const real = globalThis.fetch;
+  globalThis.fetch = async (path, opts) => (path === "/fun/api/media" ? { ok: true, status: 200, json: async () => ({ media: [{ id: "m1" }] }) } : real(path, opts));
+  project.scenes = [{ id: "s1", text: "", source: { type: "video", media_ref: "v1" } }, { id: "s2", text: "", source: { type: "video", media_ref: "v2" } }];
+  project.audio_tracks = [{ id: "t", kind: "overlay", media_ref: "a1" }, { id: "u", kind: "overlay", media_ref: "m1" }];
+  const p = createProject({});
+  await p.start();
+  const told = [];
+  const loaded = await p.importProject({}, (text) => told.push(text));
+  assert.equal(told.length, 1);
+  assert.match(told[0], /^Not in your media bin: 2 video clips, 1 sound\./);
+  assert.deepEqual([loaded.scenes[0].source.media_ref, loaded.audio_tracks.length], ["v1", 2]);
+});
+
 test("leaving the page writes an edit the autosave timer has not reached, in a request that outlives the page", async () => {
   const { sent } = server();
   const keep = [];

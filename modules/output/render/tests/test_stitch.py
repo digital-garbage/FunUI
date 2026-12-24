@@ -107,7 +107,7 @@ def test_each_overlay_reads_its_own_picture_even_when_an_earlier_one_is_not_draw
     ovs = [{"kind": "image", "duration_sec": 0}, {"kind": "image", "duration_sec": 2, "start_sec": 1, "x": 0.25}]
     lines, final = overlays.composite("[vbase]", ovs, canvas_w=160, image_labels=["[5:v:0]", "[6:v:0]"])
     assert final == "[vov1]" and "[6:v:0]scale=" in lines[0] and "[5:v:0]" not in "".join(lines)
-    assert "enable='between(t,1.000,3.000)'" in lines[-1] and "overlay=x=0.250000*W-w/2" in lines[-1]
+    assert "enable='gte(t,0.999000)*lt(t,2.999000)'" in lines[-1] and "overlay=x=0.250000*W-w/2" in lines[-1]
 
 
 def test_overlays_stack_by_lane_then_start():
@@ -415,7 +415,7 @@ def test_a_crossfade_after_a_hard_cut_or_a_gap_renders(comfy):
 @needs_ffmpeg
 def test_a_clip_whose_render_is_shorter_than_its_window_is_refused(comfy):
     make_clip(comfy.output / "a.mp4", 1.0)
-    with pytest.raises(stitch.RenderError, match="Clip 1's render has"):
+    with pytest.raises(stitch.RenderError, match="Clip 1 has"):
         stitch.render(projects.Project(width=160, height=120), [clip("a.mp4", dur=2.0)])
 
 
@@ -694,6 +694,115 @@ def test_titles_and_sounds_stay_with_their_picture_when_the_cut_is_shorter_than_
     assert stitch._on_the_cut([{"dur": 1}], [0.0])(1, 3.5) == (1, 3.5)
     kept = stitch._moved_overlays([{"id": 1, "start_sec": 2.5, "duration_sec": 1.5}, {"id": 2, "start_sec": 5.2, "duration_sec": 1}], go)
     assert kept == [{"id": 1, "start_sec": 2.0, "duration_sec": 1.5}]
+
+
+def test_titles_change_over_in_the_middle_of_a_blend_and_sounds_do_not():
+    clips = [{"at": 0, "dur": 2, "transition": "crossfade", "tdur": 0.5}, {"at": 2, "dur": 2}]
+    starts = stitch._starts(clips)
+    titles, sounds = stitch._on_the_cut(clips, starts, half=True), stitch._on_the_cut(clips, starts)
+    assert titles(0, 2) == (0, 1.75) and titles(2, 4) == (1.75, 3.5), "one ends where the other begins"
+    assert titles(0, 4) == (0, 3.5) and titles(0.5, 1.2) == (0.5, 1.2)
+    assert titles(1.9, 2.0) == (1.9, 2.0), "a title that lives inside the blend alone is not lost"
+    assert sounds(0, 2) == (0, 2) and sounds(2, 4) == (1.5, 3.5)
+
+
+def test_what_lies_on_a_left_out_clip_goes_with_it_the_last_clip_too():
+    go = stitch._on_the_cut([{"at": 0, "dur": 2}, {"at": 5, "dur": 2, "left_after": 3}], [0.0, 2.0])
+    assert go(3, 4) == (2.0, 2.0) and go(7.5, 9) == (4.0, 4.0)
+    assert go(8, 12) == (4.0, 6.0), "past the end of the timeline a sound goes on"
+    lanes = [{"id": "gone", "kind": "detached", "start_sec": 2, "source_dur": 3}, {"id": "last", "kind": "detached", "start_sec": 7, "source_dur": 3},
+             {"id": "music", "kind": "overlay", "start_sec": 0, "source_dur": 60}, {"id": "over", "kind": "detached", "start_sec": 1, "source_dur": 5},
+             {"id": "unknown", "kind": "overlay", "start_sec": 3}, {"id": "own", "kind": "separated", "scene_id": "a", "start_sec": 3, "source_dur": 1}]
+    live = stitch._live_tracks(projects.Project(audio_tracks=lanes), {"a": {}}, go)
+    assert [t["id"] for t in live] == ["music", "over", "unknown", "own"]
+
+
+@needs_ffmpeg
+def test_the_separated_sound_of_a_left_out_clip_is_not_in_the_render(comfy):
+    make_clip(comfy.output / "quiet.mp4", 1.0, audio=False)
+    make_clip(comfy.output / "loud.mp4", 1.0)
+    lane = {"id": "t", "kind": "detached", "start_sec": 1.0, "source_dur": 1.0, "source_in_sec": 0, "pinned_media": {"filename": "loud.mp4", "subfolder": "", "type": "output"}}
+    proj = projects.Project(width=160, height=120, frame_rate=25, audio_tracks=[lane])
+    for clips in ([clip("quiet.mp4", dur=1.0, at=0), clip("quiet.mp4", dur=1.0, at=2)], [clip("quiet.mp4", dur=1.0, at=0, left_after=1.0)]):
+        out = stitch.render(proj, clips)
+        path = comfy.temp / out["media"]["filename"]
+        assert loudest(path) < -80 and not out["warnings"]
+        assert files.duration(str(path)) == pytest.approx(len(clips), abs=0.1), "and it does not make the video longer"
+
+
+def pixel(path, at, x, y):
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{at:.3f}", "-i", str(path), "-frames:v", "1", "-vf", f"crop=2:2:{x}:{y},scale=1:1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                         capture_output=True, check=True).stdout
+    return max(range(3), key=lambda n: raw[n]) if max(raw) > 90 else None
+
+
+@needs_ffmpeg
+def test_a_picture_overlay_is_drawn_whatever_file_it_is(comfy, monkeypatch):
+    from PIL import Image
+    kinds, moving = sorted(stitch.media._IMAGE_EXT), ["m.gif", "m.webp", "m.png"]
+    red, blue = Image.new("RGB", (64, 32), "red"), Image.new("RGB", (64, 32), "blue")
+    turned = Image.Exif()
+    turned[0x0112] = 6                                                     # stands upright only when it is turned
+    red.paste((0, 0, 255), (0, 0, 32, 32))                                  # lying: blue is left; standing: blue is on top
+    for ext in kinds:
+        red.save(comfy.output / f"s{ext}")
+    for ext in (".jpg", ".png", ".webp"):
+        red.save(comfy.output / f"t{ext}", exif=turned)
+    for name in moving:
+        red.save(comfy.output / name, save_all=True, append_images=[blue.copy().point(lambda v: 0)], duration=[400, 400], loop=0)
+    make_clip(comfy.output / "a.mp4", 3.0)
+    black = subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=black:s=160x120:r=25:d=3", "-pix_fmt", "yuv420p", str(comfy.output / "k.mp4")], capture_output=True)
+    assert black.returncode == 0
+    monkeypatch.setattr(stitch.media, "is_id", lambda _r: True)
+    monkeypatch.setattr(stitch.media, "path_for", lambda ref: comfy.output / ref)
+
+    def drawn(name):
+        proj = projects.Project(width=160, height=120, frame_rate=25, overlay_tracks=[{"id": "o", "kind": "image", "media_ref": name, "width_px": 64, "start_sec": 1.0, "duration_sec": 1.6}])
+        out = stitch.render(proj, [clip("k.mp4", dur=3.0, at=0)])
+        assert not out["warnings"], name
+        return comfy.temp / out["media"]["filename"]
+    for ext in kinds:
+        path = drawn(f"s{ext}")
+        assert [pixel(path, 1.5, x, 60) for x in (60, 100)] == [2, 0], ext
+        assert pixel(path, 0.5, 60, 60) is None and pixel(path, 2.8, 60, 60) is None
+    for ext in (".jpg", ".png", ".webp"):
+        path = drawn(f"t{ext}")
+        assert [pixel(path, 1.5, 80, y) for y in (20, 100)] == [2, 0], ext
+    for name in moving:                                                    # 0.4 s with the picture, 0.4 s black, twice over, from the moment it appears
+        path = drawn(name)
+        assert [pixel(path, at, 60, 60) for at in (1.2, 1.6, 2.0, 2.4)] == [2, None, 2, None], name
+    assert not [f for f in os.listdir(comfy.temp) if f.startswith(overlays.TEXT_PNG)], "what was written for the render is gone"
+
+
+@needs_ffmpeg
+def test_a_clip_that_does_not_say_how_long_it_is_renders(comfy):
+    live = comfy.output / "live.webm"
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc=duration=2:size=160x120:rate=25", "-f", "lavfi", "-i", "sine=duration=2", "-c:v", "libvpx", "-c:a", "libopus", "-live", "1", "-f", "webm", str(live)],
+                   check=True, capture_output=True)
+    assert files.duration(str(live)) == pytest.approx(2.0, abs=0.05) and files.duration(str(live), sound=True) == pytest.approx(2.0, abs=0.05)
+    out = stitch.render(projects.Project(width=160, height=120, frame_rate=25), [clip("live.webm")])
+    assert files.duration(str(comfy.temp / out["media"]["filename"])) == pytest.approx(2.0, abs=0.05)
+
+
+def test_a_short_clip_from_the_bin_is_not_told_to_be_generated():
+    assert "generate" not in stitch._mend({"bin_media_ref": "m"}) and "enerate it again" in stitch._mend({"filename": "a"}, "G")
+
+
+@needs_ffmpeg
+def test_a_clip_of_wide_pixels_keeps_its_shape(comfy):
+    from core import media
+    wide = comfy.output / "wide.mp4"
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=black:s=80x80:r=25:d=1,drawbox=x=0:y=0:w=40:h=80:color=red:t=fill,setsar=2", "-pix_fmt", "yuv420p", str(wide)], check=True, capture_output=True)
+    assert files.dimensions(str(wide)) == (160, 80) == tuple(media._dims(wide, "video"))
+    out = stitch.render(projects.Project(width=160, height=80, frame_rate=25), [clip("wide.mp4", dur=1.0)])
+    path = comfy.temp / out["media"]["filename"]
+    assert files.dimensions(str(path)) == (160, 80)
+    assert [pixel(path, 0.5, x, 40) for x in (4, 70, 90)] == [0, 0, None], "no black bars, and the red half is half"
+    png = str(comfy.temp / "last.png")
+    files.last_frame(str(wide), png, 0, 1.0)
+    from PIL import Image
+    with Image.open(png) as im:
+        assert im.size == (160, 80)
 
 
 @needs_ffmpeg

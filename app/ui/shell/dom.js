@@ -59,7 +59,11 @@ export function createDom(doc = document) {
       const m = doc.createElement(kind === "audio" ? "audio" : "video");
       const done = (v) => { m.removeAttribute("src"); m.load(); resolve(v); };
       m.preload = "metadata";
-      m.onloadedmetadata = () => done(Number.isFinite(m.duration) ? m.duration : null);
+      m.onloadedmetadata = () => {
+        if (Number.isFinite(m.duration)) return done(m.duration);
+        m.ondurationchange = m.onseeked = () => { if (Number.isFinite(m.duration)) done(m.duration); };       // a file that does not say (what a browser records): it is known once its end was read
+        m.currentTime = 1e7;
+      };
       m.onerror = () => done(null);
       setTimeout(() => done(null), 8000);
       m.src = src;

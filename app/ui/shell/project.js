@@ -46,7 +46,7 @@ async function json(method, path, body, keepalive) {
 }
 
 import { reach } from "./api.js";
-import { dropMedia, startsWith } from "./edits.js";
+import { dropMedia, missingMedia, startsWith } from "./edits.js";
 import { merge } from "./merge.js";
 import { ownerOf, UNIT_FIELDS } from "./scenes.js";
 
@@ -364,6 +364,9 @@ export function createProject({ onChange, onError, onOpen, onSaved, onJoined, ke
       const lost = (id) => Boolean(here) && !here.has(id);
       const carried = dropMedia(project, lost);
       if (carried) tell("Some pictures of this project are not in your media bin, so their slots are empty now. A project file carries no media.");
+      const away = missingMedia(project, lost), named = [["videos", "video clip"], ["sounds", "sound"], ["pictures", "picture overlay"]]
+        .filter(([key]) => away[key]).map(([key, word]) => `${away[key]} ${word}${away[key] > 1 ? "s" : ""}`);
+      if (named.length) tell(`Not in your media bin: ${named.join(", ")}. They stay on the timeline but have nothing to play. Add the files to the bin and put them on the timeline again, or remove them.`);
       if (unread.length) tell(`Some of this file could not be read and was left out: ${unread.slice(0, 5).join(", ")}${unread.length > 5 ? ` and ${unread.length - 5} more` : ""}.`);
       forget();
       opened();

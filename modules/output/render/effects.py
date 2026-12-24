@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from . import files
+
 # ffmpeg's `reverse` holds every frame of its input in memory (there is no streaming
 # form). Inputs are trimmed to the clip first, so the bound is the clip's own length,
 # but a long imported video would try to buffer gigabytes and take the server down with it.
@@ -123,7 +125,7 @@ def clip_filters(fx: dict | None, cw: int, ch: int, fps: float, dur: float) -> l
     Raises ValueError when reverse is asked for and cannot be done."""
     fx = fx or {}
     vf: list[str] = []
-    vf += geometry(fx, cw, ch) + ["setsar=1", f"fps={fps:g}"]
+    vf += [files.SQUARE, *geometry(fx, cw, ch), "setsar=1", f"fps={fps:g}"]
     if fx.get("reverse"):
         refusal = reverse_refusal(dur, fps, (cw, ch))
         if refusal:

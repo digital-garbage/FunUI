@@ -39,3 +39,12 @@ test("a clip's effects and its seam transition reach the render spec (frames bec
   assert.deepEqual([a.fx, a.transition, a.tdur], [{ flip_h: true }, "crossfade", 0.4]);
   assert.deepEqual([b.fx, b.transition, b.tdur], [{}, "", 0]);
 });
+
+test("the last clip says how long the left out clips behind it are; a pick by hand does not", () => {
+  const q = { num_frames_per_scene: 50, frame_rate: 25, scenes: [{ id: "a", gap_after_sec: 0.5 }, { id: "b", excluded: true }],
+    scene_renders: { a: { media: { filename: "a.mp4" } }, b: { media: { filename: "b.mp4" } } } };
+  assert.equal(Math.round(clipSpecs(q).clips.at(-1).left_after * 100) / 100, 2);
+  assert.equal("left_after" in clipSpecs(q, new Set(["a"])).clips[0], false);
+  q.scenes[1].excluded = false;
+  assert.equal(Math.round(clipSpecs(q).clips.at(-1).left_after * 100) / 100, 0);
+});

@@ -14,6 +14,7 @@ import uuid
 from typing import Callable
 
 from shared import fonts
+from shared.pictures import ORIENTATION
 
 _FONTS = {
     "arial": ["/System/Library/Fonts/Supplemental/Arial.ttf", "/Library/Fonts/Arial.ttf",
@@ -230,9 +231,37 @@ def prepare(overlays: list[dict], lanes: list[dict] | None, *, tempdir: str,
         elif kind == "image":
             src = image_path(ov.get("media_ref"))
             if src and os.path.isfile(src):
-                paths.append(src)
-                ready.append(dict(ov))
+                path, plays = _readable(src, os.path.join(tempdir, f"{TEXT_PNG}{run}_{i}.png"))
+                paths.append(path)
+                ready.append({**ov, "plays": plays})
     return ready, paths
+
+
+def _readable(src: str, png: str) -> tuple[str, bool]:
+    """(the picture file ffmpeg reads for an overlay, whether it moves). ffmpeg cannot read a moving WebP and takes no notice of a camera's note to
+    turn a PNG, WebP or TIFF, so those are written again as `png`; every other file is read as it is."""
+    from PIL import Image, ImageOps, ImageSequence
+    try:
+        with Image.open(src) as im:
+            plays = getattr(im, "n_frames", 1) > 1 and im.format in ("GIF", "PNG", "WEBP")
+            if im.format == "WEBP" and plays:
+                frames, times = [], []
+                for one in ImageSequence.Iterator(im):
+                    frames.append(one.convert("RGBA"))
+                    times.append(one.info.get("duration") or 100)
+                frames[0].save(png, save_all=True, append_images=frames[1:], duration=times, loop=im.info.get("loop", 0), compress_level=1)
+            elif not plays and im.getexif().get(ORIENTATION, 1) != 1:
+                ImageOps.exif_transpose(im).convert("RGBA").save(png, compress_level=1)
+            else:
+                return src, plays
+            return png, plays
+    except (OSError, ValueError, SyntaxError):
+        return src, False                                    # not a picture Pillow knows: ffmpeg may still
+
+
+def read_args(ov: dict) -> list[str]:
+    """What goes in front of `-i` for an overlay's picture: a moving one goes on for as long as it is shown, over and over if its file says so."""
+    return ["-ignore_loop", "0", "-t", f"{max(0.04, _num(ov.get('duration_sec'), 0.0)):.3f}"] if ov.get("plays") else []
 
 
 def _size(ov: dict, canvas_w: int) -> tuple[int, int | None]:
@@ -263,6 +292,8 @@ def composite(base: str, overlays: list[dict], *, canvas_w: int, image_labels: l
         opacity = _num(ov.get("opacity"), 1.0, 0.0, 1.0)
         tw, th = _size(ov, max(1, int(canvas_w)))
         scale = f"scale={tw}:-1" if th is None else f"scale={tw}:{th}"
+        if ov.get("plays"):
+            scale = f"setpts=PTS-STARTPTS+{start:.6f}/TB,{scale}"           # it begins to move when it appears
         scaled = f"[ovs{seq}]"
         src = image_labels[seq]
         if opacity < 0.999:
@@ -277,6 +308,6 @@ def composite(base: str, overlays: list[dict], *, canvas_w: int, image_labels: l
                 flipped = nxt
         out = f"[vov{seq}]"
         parts.append(f"{cur}{flipped}overlay=x={nx:.6f}*W-w/2:y={ny:.6f}*H-h/2:"
-                     f"enable='between(t,{start:.3f},{start + dur:.3f})'{out}")
+                     f"enable='gte(t,{start - 0.001:.6f})*lt(t,{start + dur - 0.001:.6f})'{out}")          # up to its end, not the frame that starts there: the next title has that one
         cur = out
     return parts, cur

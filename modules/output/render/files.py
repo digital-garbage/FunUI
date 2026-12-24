@@ -27,6 +27,7 @@ import tempfile
 import threading
 from pathlib import Path
 
+from shared.pictures import square
 from shared.video import COLOURS, KEYFRAMES
 
 from ..._core import media, video_pipe
@@ -136,6 +137,10 @@ def signature(path: str) -> tuple:
     """(mtime_ns, size): the same pair means the same bytes, for cache keys."""
     st = os.stat(path)
     return (st.st_mtime_ns, st.st_size)
+
+
+# A clip stored in wide or narrow pixels (some cameras, discs) as it is shown: in square ones.
+SQUARE = "scale=round(iw*sar):ih,setsar=1"
 
 
 # A sound that starts later than the picture keeps its place: silence is put in front of it.
@@ -257,7 +262,7 @@ def last_frame(src: str, out_png: str, start=0.0, dur=None, fps=25.0, first=Fals
     have = duration(src)
     if have and not first:
         at = max(0.0, min(at, have - 2.0 / (fps or 25.0)))
-    run([ffmpeg(), "-y", "-ss", f"{at:.3f}", "-i", src, "-frames:v", "1", out_png])
+    run([ffmpeg(), "-y", "-ss", f"{at:.3f}", "-i", src, "-frames:v", "1", "-vf", SQUARE, out_png])
     if not os.path.isfile(out_png) or os.path.getsize(out_png) == 0:
         raise ClipError("the clip has no picture at its end (is the window past the end of the render?)")
     return judge(out_png)
@@ -310,7 +315,22 @@ def duration(path: str, *, sound: bool = False) -> float | None:
             return float(line.removeprefix("duration="))
         except ValueError:
             continue
-    return 0.0 if proc.returncode == 0 else None
+    return _last_moment(probe, path, "a:0" if sound else "v:0") if proc.returncode == 0 else None
+
+
+def _last_moment(probe: str, path: str, stream: str) -> float:
+    """The end of a file that does not say how long it is (what a browser records as WebM), from the times of its packets. 0 for one without any, or a still picture."""
+    said = subprocess.run([probe, "-v", "error", "-select_streams", stream, "-show_entries", "packet=pts_time,duration_time", "-of", "json", path],
+                          capture_output=True, text=True).stdout
+    times, longest = [], 0.0
+    for packet in (json.loads(said or "{}").get("packets") or []):
+        with contextlib.suppress(ValueError, KeyError):
+            times.append(float(packet["pts_time"]))
+        with contextlib.suppress(ValueError, KeyError):
+            longest = max(longest, float(packet["duration_time"]))
+    if len(times) < 2:                                       # nothing in it, or a still picture
+        return 0.0
+    return max(times) + (longest or (max(times) - min(times)) / (len(times) - 1))
 
 
 def dimensions(path: str) -> tuple[int, int] | None:
@@ -319,11 +339,11 @@ def dimensions(path: str) -> tuple[int, int] | None:
     if not probe:
         return None
     proc = subprocess.run([probe, "-v", "error", "-select_streams", "v:0", "-show_entries",
-                           "stream=width,height:stream_tags=rotate:stream_side_data=rotation", "-of", "json", path],
+                           "stream=width,height,sample_aspect_ratio:stream_tags=rotate:stream_side_data=rotation", "-of", "json", path],
                           capture_output=True, text=True)
     try:
         stream = json.loads(proc.stdout)["streams"][0]
-        w, h = int(stream["width"]), int(stream["height"])
+        w, h = square(int(stream["width"]), int(stream["height"]), stream.get("sample_aspect_ratio"))
         turns = [d["rotation"] for d in stream.get("side_data_list") or [] if "rotation" in d] or [(stream.get("tags") or {}).get("rotate") or 0]
         if round(float(turns[0])) % 180 == 90:
             w, h = h, w
@@ -356,7 +376,7 @@ def frame_rate(path: str) -> str | None:
 def poster(src: str, out_jpg: str, height: int = 96) -> None:
     """One small still from the middle of `src`, for a thumbnail."""
     mid = (duration(src) or 0.0) / 2
-    run([ffmpeg(), "-y", "-ss", f"{mid:.3f}", "-i", src, "-frames:v", "1", "-vf", f"scale=-2:{int(height)}", "-q:v", "5", out_jpg])
+    run([ffmpeg(), "-y", "-ss", f"{mid:.3f}", "-i", src, "-frames:v", "1", "-vf", f"{SQUARE},scale=-2:{int(height)}", "-q:v", "5", out_jpg])
     if not os.path.isfile(out_jpg) or os.path.getsize(out_jpg) == 0:
         raise ClipError("the clip has no picture to take a still from")
 

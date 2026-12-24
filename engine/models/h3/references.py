@@ -15,6 +15,7 @@ from typing import List, Optional
 import torch
 
 from shared.kinds import kind_of
+from shared.pictures import square
 
 from . import BASELINE
 
@@ -102,11 +103,11 @@ def load_video(path, max_frames: int, fit=None) -> torch.Tensor:
     """The clip at 24 frames a second as [N, H, W, 3] in 0..1, at most `max_frames` frames. `fit(width, height)` gives the size to bring each
     frame to while the clip is read, so a large clip never lies in memory at its full size."""
     probe = subprocess.run([shutil.which("ffprobe") or "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-                            "stream=width,height:stream_side_data=rotation", "-of", "json", str(path)], capture_output=True, text=True)
+                            "stream=width,height,sample_aspect_ratio:stream_side_data=rotation", "-of", "json", str(path)], capture_output=True, text=True)
     try:
         import json
         stream = json.loads(probe.stdout)["streams"][0]
-        w, h = int(stream["width"]), int(stream["height"])
+        w, h = square(int(stream["width"]), int(stream["height"]), stream.get("sample_aspect_ratio"))
         turned = any(abs(int(float(d.get("rotation", 0)))) % 180 == 90 for d in stream.get("side_data_list") or [])
         if turned:
             w, h = h, w                                    # ffmpeg turns a rotated clip upright; the frames come out at the turned size
@@ -126,7 +127,7 @@ def load_video(path, max_frames: int, fit=None) -> torch.Tensor:
     workers = max(1, min(8, os.cpu_count() or 1))
     out, waiting = [], deque()
     with tempfile.TemporaryFile() as said, ThreadPoolExecutor(workers, thread_name_prefix="funui-clip") as pool:
-        run = subprocess.Popen([_ffmpeg(), "-loglevel", "error", "-i", str(path), "-an", "-vf", f"fps={FPS}", "-frames:v", str(int(max_frames)),
+        run = subprocess.Popen([_ffmpeg(), "-loglevel", "error", "-i", str(path), "-an", "-vf", f"fps={FPS},scale={w}:{h}", "-frames:v", str(int(max_frames)),
                                 "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=said)
         try:
             while len(raw := run.stdout.read(w * h * 3)) == w * h * 3:
