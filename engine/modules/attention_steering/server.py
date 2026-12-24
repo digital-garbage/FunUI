@@ -221,7 +221,7 @@ def sample(run):
         suppressed = int(observed_correction.pop("suppressed", 0))
         if not stats["rows"] and not (raised or suppressed or ideas):
             why = ("no indexed sampling attention calls" if not seen else
-                   f"no blocks in 10–45 (saw {min(seen)}–{max(seen)})")
+                   f"no blocks in 10-45 (saw {min(seen)}-{max(seen)})")
             if stats["skips"]:
                 why = ", ".join(stats["skips"])
             run.note(f"Steering skipped, {targets}, {why}")
