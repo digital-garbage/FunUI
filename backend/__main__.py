@@ -4,6 +4,7 @@
 """
 
 from core import log_policy
+from core.restart import known_only
 
 import argparse
 import logging
@@ -152,17 +153,19 @@ def control(a, argv) -> int:
             os._exit(0)
         threading.Thread(target=watch, daemon=True, name="funui-parent").start()
     _hold_port(a.host, a.port)
+    _hold_folder(root / "state", a.port)
     sup.run()
     sup.kill()
     if sup.renew:
         logging.info("Starting again on the new code.")
+        again = known_only(sys.argv[1:] if argv is None else argv, "backend")
         if os.name == "nt":
             if a.parent_pid:
                 os._exit(RESTART_CODE)             # the client that started us starts a fresh one
             import subprocess
-            subprocess.Popen([sys.executable, "-m", "backend", *(sys.argv[1:] if argv is None else argv)], cwd=os.getcwd())
+            subprocess.Popen([sys.executable, "-m", "backend", *again], cwd=os.getcwd())
             os._exit(0)
-        os.execv(sys.executable, [sys.executable, "-m", "backend", *(sys.argv[1:] if argv is None else argv)])
+        os.execv(sys.executable, [sys.executable, "-m", "backend", *again])
     return 0
 
 
@@ -227,6 +230,18 @@ def _hold_port(host: str, port: int) -> None:
                     raise SystemExit(f"Port {port} is in use: a FunUI backend may already be running here (the installer starts one). "
                                      f"Stop it, or start this one with --port.")
         time.sleep(0.5)
+
+
+def _hold_folder(state: Path, port: int) -> None:
+    """One backend for one FunUI folder: a second one would start the waiting jobs of the first again and write over its files."""
+    from shared import alone
+    for attempt in range(40):                               # the one this replaces may still be leaving
+        if alone.take(state, "backend", str(port)):
+            return
+        time.sleep(0.25)
+    where = alone.note(state, "backend")
+    raise SystemExit(f"A FunUI backend already runs on this folder ({state.parent}){f', on port {where}' if where else ''}. "
+                     "Use that one or stop it first. A second backend needs its own folder: --root FOLDER.")
 
 
 def _launcher() -> str:

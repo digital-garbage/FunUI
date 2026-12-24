@@ -29,6 +29,7 @@ if [ "$#" -gt 0 ]; then
 fi
 
 DIR="${FUNUI_DIR:-$HOME/FunUI}"
+while [ "$DIR" != / ] && [ "${DIR%/}" != "$DIR" ]; do DIR="${DIR%/}"; done
 DATA="${FUNUI_DATA:-$DIR}"
 case "$DIR" in /*) ;; *) DIR="$PWD/$DIR" ;; esac       # the launchers run from anywhere, so they need whole paths
 case "$DATA" in /*) ;; *) DATA="$PWD/$DATA" ;; esac
@@ -109,6 +110,11 @@ find_python || fail "FunUI needs Python 3.10 or newer with its venv module, and 
 command -v ffmpeg >/dev/null || say "Note: ffmpeg is still missing. Pictures work; videos need it."
 
 # --- the code ------------------------------------------------------------------------------------------
+PART="$DIR.download"               # the download is whole before it gets its real name
+if [ -d "$DIR/.git" ] && [ ! -e "$DIR/.git/index" ] && [ ! -e "$DIR/.venv" ]; then
+  OLD="$DIR.unfinished-$(date +%s)"               # a download that was cut off before any file was there
+  mv "$DIR" "$OLD" && say "An unfinished download was moved to $OLD. It can be deleted."
+fi
 if [ -d "$DIR/.git" ]; then
   say "Updating FunUI in $DIR"
   git -C "$DIR" fetch --quiet origin "$BRANCH" || fail "The latest FunUI could not be fetched (no connection, or no branch $BRANCH). The installed copy is unchanged."
@@ -119,7 +125,9 @@ if [ -d "$DIR/.git" ]; then
 else
   [ -e "$DIR" ] && fail "$DIR exists and is not a FunUI folder. Move it, or set FUNUI_DIR to another place."
   say "Downloading FunUI into $DIR"
-  git clone --quiet --branch "$BRANCH" "$REPO" "$DIR" || fail "FunUI could not be downloaded (no connection, or no branch $BRANCH)."
+  rm -rf "$PART"
+  git clone --quiet --branch "$BRANCH" "$REPO" "$PART" || fail "FunUI could not be downloaded (no connection, or no branch $BRANCH)."
+  mv "$PART" "$DIR" || fail "The download could not be moved to $DIR. It is in $PART."
 fi
 
 # --- its own Python environment --------------------------------------------------------------------------

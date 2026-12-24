@@ -258,6 +258,14 @@ class Supervisor:
     def allowed(self, request: web.Request) -> bool:
         return access.allowed(request, self.key, self.always_key)
 
+    def refused(self, request: web.Request) -> Optional[web.Response]:
+        """The refusal for what this process answers without the worker, whose own checks these are too; None for a caller who may."""
+        if access.other_site(request):
+            return web.json_response({"error": "Requests from other sites are refused."}, status=403)
+        if not self.allowed(request):
+            return web.json_response({"error": "This server needs its key. Open the link the server printed."}, status=401)
+        return None
+
     async def health(self, request: web.Request):
         if not self.allowed(request):
             return web.json_response({"error": "This server needs its key. Open the link the server printed."}, status=401)
@@ -276,8 +284,9 @@ class Supervisor:
 
     async def log_page(self, request: web.Request):
         """The log is a file: it is read here, so it loads however busy the worker is."""
-        if not self.allowed(request):
-            return web.json_response({"error": "This server needs its key. Open the link the server printed."}, status=401)
+        no = self.refused(request)
+        if no is not None:
+            return no
         from . import logfile
         try:
             limit = int(request.query.get("limit", 600))
@@ -288,8 +297,9 @@ class Supervisor:
     async def control(self, request: web.Request):
         """Stop, restart and update: the worker answers them when it can; when it does not within a few seconds and the person chose to
         drop what runs, it is ended and the thing is done here."""
-        if not self.allowed(request):
-            return web.json_response({"error": "This server needs its key. Open the link the server printed."}, status=401)
+        no = self.refused(request)
+        if no is not None:
+            return no
         raw = await request.read()
         try:
             body = json.loads(raw or b"null")
@@ -411,6 +421,9 @@ class Supervisor:
         """For a client on this machine or through its SSH tunnel only: where the direct door is, and the key it asks for."""
         if not access.is_local(request):
             return web.json_response({"error": "Asked from this machine only."}, status=403)
+        no = self.refused(request)
+        if no is not None:
+            return no
         if not self.direct or self.direct_site is None:
             return web.json_response({"address": "", "why": self.direct_why})
         return web.json_response({"address": self.direct, "key": self.key, "certificate": self.direct_cert})

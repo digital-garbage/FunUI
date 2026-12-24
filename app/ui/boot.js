@@ -92,6 +92,7 @@ const result = await loadFeatures(paths, { app, onProgress: loading.progress }).
 recheck = result.recheck;
 recheck();                    // the list may have come while the features were loading
 settings.addButton();
+app.maintenance.unread();
 app.project.start().catch((err) => console.warn("could not open a project:", err.message));
 // A field that saves when it is left (a name, a number) is left first: what is typed in it is an edit too.
 app.dom.onWindow("pagehide", () => { app.dom.blur(); project.leave(); });

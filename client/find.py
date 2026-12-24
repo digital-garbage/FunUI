@@ -23,6 +23,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, List, Optional
 
+from shared import alone
+
 from . import launch
 from .connection import Connection, ServerError
 
@@ -139,14 +141,15 @@ def find(state: Path, install_file: Path, *, quick: float = 0.6, start_wait: flo
     seen = memory.get()
     found = Found()
 
-    ports, locked = [default_port] + [p for p in seen.get("ports", []) if p != default_port], []
+    here = installed_backend(install_file, python)
+    said = alone.note(Path(here["root"]).expanduser() / "state", "backend") if here else ""      # the port of the backend that last ran on that folder
+    ports, locked = list(dict.fromkeys([default_port, *([int(said)] if said.isdigit() else []), *seen.get("ports", [])])), []
     for port in ports:
         session = _running(port, quick, start_wait, locked)
         if session is not None:
             found.session, found.how = session, "running"
             found.tried.append(f"Found a backend running on this computer (port {port}).")
             return found
-    here = installed_backend(install_file, python)
     if locked:
         found.tried.append(f"A backend runs on this computer (port {locked[0]}) and asks for its key. Paste the link it printed into Settings ▸ Backend.")
     else:

@@ -90,6 +90,12 @@ def _current_commit() -> str:
     return (proc.stdout or "").strip()
 
 
+def same_commit(a: str, b: str) -> bool:
+    """Whether two commit names mean the same one: each copy of the repo shortens them to a length of its own."""
+    a, b = str(a or ""), str(b or "")
+    return a == b or (min(len(a), len(b)) >= 4 and (a.startswith(b) or b.startswith(a)))
+
+
 def _is_dirty(untracked: bool = True) -> bool:
     """Changes git would have to carry. `untracked=False` counts only changed tracked files: a log or a script of the
     person's own in the folder never blocks an update (a fast-forward leaves untracked files alone)."""
@@ -125,7 +131,8 @@ def _stash_if_dirty(context: str, target: str) -> str | None:
     # that gets shown -- in the UI, and in `git stash list` for anyone who
     # goes looking on the command line instead.
     message = f"FunUI: auto-stashed{' (incl. new files)' if new else ''} before {context}"
-    proc = _run_git("stash", "push", *(("-u",) if new else ()), "-m", message)
+    only = ("--", *(f":(literal){name}" for name in sorted(new))) if new and not _is_dirty(untracked=False) else ()       # nothing else has to move
+    proc = _run_git("stash", "push", *(("-u",) if new else ()), "-m", message, *only)
     if proc.returncode != 0:
         raise GitUpdateError((proc.stderr or proc.stdout or "git stash failed").strip())
     return message

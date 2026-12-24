@@ -31,6 +31,7 @@ from .jobs import Paused, Queue
 from .modules import UNAVAILABLE
 from .pipnote import PipNote
 
+from shared import access
 from shared.access import COOKIE, LOCAL_NAMES, PROXY_HEADERS, _loopback, is_local, load_key  # noqa: F401
 
 
@@ -126,12 +127,8 @@ class Server:
 
     @web.middleware
     async def guard(self, request: web.Request, handler):
-        origin = request.headers.get("Origin")
-        if origin:
-            # a page from another site may not drive or watch this server, even on this computer
-            # (browsers do not apply their cross-site rules to websockets, so every method is checked)
-            if origin.split("://", 1)[-1].lower() != (request.host or "").lower():
-                return web.json_response({"error": "Requests from other sites are refused."}, status=403)
+        if access.other_site(request):               # browsers do not apply their cross-site rules to websockets, so every method is checked
+            return web.json_response({"error": "Requests from other sites are refused."}, status=403)
         if request.path.startswith("/fun"):
             key = request.query.get("key")
             if key is not None and not self.always_key and is_local(request):

@@ -7,7 +7,9 @@ from pathlib import Path
 
 import torch
 
-READS = 2                # goes up when the same file is read into other pictures or sound, so nothing encoded the old way is used again
+from shared import clips
+
+READS = 3                # goes up when the same file is read into other pictures or sound, so nothing encoded the old way is used again
 
 
 def bucket_for(aspect: float, resolution: int, step: int) -> tuple[int, int]:
@@ -75,11 +77,9 @@ def frames_at(path, fps: float) -> int:
     import av
     with av.open(str(path)) as box:
         s = box.streams.video[0]
-        src = float(s.average_rate or s.guessed_rate or 24.0)
+        src = clips.rate_of(s)
         step = src / (float(fps) if fps else src)
-        total = int(s.frames or 0)
-        if not total and s.duration and s.time_base:
-            total = int(float(s.duration * s.time_base) * src)
+        total = clips.count_frames(box, s)
     return int((total - 1) / step) + 1 if total else 0
 
 
@@ -91,12 +91,10 @@ def clip_frames(path, frames: int, fps: float, start: str, width: int, height: i
     import av
     with av.open(str(path)) as box:
         s = box.streams.video[0]
-        src = float(s.average_rate or s.guessed_rate or 24.0)
+        src = clips.rate_of(s)
         rate = float(fps) if fps else src
         step = src / rate
-        total = int(s.frames or 0)
-        if not total and s.duration and s.time_base:
-            total = int(float(s.duration * s.time_base) * src)
+        total = clips.count_frames(box, s) if start == "middle" else 0
         span = math.ceil((frames - 1) * step) + 1
         first = max(0, (total - span) // 2) if start == "middle" and total else 0
         want = [first + int(round(i * step)) for i in range(frames)]
@@ -127,7 +125,12 @@ def read_audio(path, seconds: float, start_seconds: float = 0.0):
             if not chunks and frame.time:
                 late = max(0.0, frame.time - (box.start_time or 0) / av.time_base)          # the sound starts after the picture does
             arr = frame.to_ndarray()
-            arr = arr.astype(np.float32) / (32768.0 if arr.dtype.kind == "i" else 1.0)
+            if arr.dtype.kind == "u":                         # 8-bit sound has its silence in the middle
+                arr = (arr.astype(np.float32) - 128.0) / 128.0
+            elif arr.dtype.kind == "i":                       # 16-bit, or 24-bit and 32-bit (both arrive as 32-bit)
+                arr = (arr / -float(np.iinfo(arr.dtype).min)).astype(np.float32)
+            else:
+                arr = arr.astype(np.float32)
             if frame.format.is_planar:
                 chunks.append(arr)
             else:

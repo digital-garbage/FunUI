@@ -555,3 +555,28 @@ def test_the_reason_of_a_failed_install_is_the_line_pip_gave_for_it():
 def test_an_old_pip_is_not_asked_for_a_progress_it_does_not_know(monkeypatch, version, known):
     monkeypatch.setattr(update, "_installed_version", lambda n: version)
     assert bool(update.raw_progress()) is known
+
+
+def test_only_a_new_file_that_stands_in_the_way_is_set_aside(repo):
+    here = _git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    _git(repo, "checkout", "-q", "-b", "holds-one")
+    (repo / "in the way.txt").write_text("theirs\n")
+    _git(repo, "add", "-A"), _git(repo, "commit", "-qm", "one more")
+    _git(repo, "checkout", "-q", here)
+    (repo / "in the way.txt").write_text("mine\n")
+    (repo / "my notes.txt").write_text("stay\n")
+    assert "new files" in update._stash_if_dirty("testing", "holds-one")
+    assert (repo / "my notes.txt").exists() and not (repo / "in the way.txt").exists()
+    _git(repo, "stash", "pop")
+    assert (repo / "in the way.txt").read_text() == "mine\n"
+
+
+def test_a_restart_leaves_out_what_the_code_on_disk_does_not_know(tmp_path):
+    from core.restart import known_only
+    now = ["ui", "--port", "8189", "--remote", "8443", "--address=my.name", "--xverbose", "--no-browser"]
+    assert known_only(now, "client") == now and known_only(["--rem", "8443", "--always-key"], "backend") == ["--rem", "8443", "--always-key"]
+    assert known_only(["ssh", "root@box", "-p", "2222", "-i", "key"], "client") == ["ssh", "root@box", "-p", "2222", "-i", "key"]
+    (tmp_path / "client").mkdir()
+    (tmp_path / "client" / "__main__.py").write_text('ui.add_argument("--port", type=int)\nui.add_argument("--no-browser")\n')
+    assert known_only(now, "client", tmp_path) == ["ui", "--port", "8189", "--no-browser"]
+    assert known_only(now, "elsewhere", tmp_path) == now

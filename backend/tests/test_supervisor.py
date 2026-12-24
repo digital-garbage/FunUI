@@ -349,3 +349,59 @@ def test_a_worker_that_writes_a_training_down_is_given_the_time_for_it(tmp_path,
         time.sleep(0.05)
     sup.kill()
     assert sup.proc.poll() is not None and done.exists() == training
+
+
+def test_what_the_control_process_answers_itself_asks_for_the_key_and_refuses_other_sites(front):
+    """These never reach the worker, whose own checks would stop them."""
+    asks = [("GET", "/api/direct"), ("GET", "/api/log"), ("POST", "/api/restart"), ("POST", "/api/update"), ("POST", "/api/stop")]
+
+    async def go():
+        sup, base = await front("hang")
+        sup.direct, sup.direct_site = "1.2.3.4:5", object()
+        force = lambda *a: pytest.fail("a refused request ended the worker")
+        sup.force = force
+        async with ClientSession() as s:
+            for how, path in asks:
+                async with s.request(how, base + path, headers={"Origin": "http://evil.example"}, json={"drop_queue": True}) as r:
+                    assert r.status == 403, path
+            sup.always_key = True
+            for how, path in [*asks, ("GET", "/api/health")]:
+                async with s.request(how, base + path, json={"drop_queue": True}) as r:
+                    assert r.status == 401 and sup.key not in await r.text(), path
+            async with s.get(base + "/api/direct", headers={"Authorization": f"Bearer {sup.key}"}) as r:
+                assert (await r.json())["key"] == sup.key
+        sup.direct_site = None
+        sup.kill()
+    asyncio.run(go())
+
+
+def test_a_second_backend_on_the_same_folder_is_refused_and_names_the_first(tmp_path, monkeypatch):
+    from shared import alone
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    code = "import sys, time; from pathlib import Path; from shared import alone; print(alone.take(Path(sys.argv[1]), 'backend', '8333'), flush=True); time.sleep(60)"
+    first = subprocess.Popen([sys.executable, "-c", code, str(tmp_path / "state")], stdout=subprocess.PIPE, text=True, cwd=Path(__file__).parents[2])
+    try:
+        assert first.stdout.readline().strip() == "True"
+        from backend.__main__ import _hold_folder
+        with pytest.raises(SystemExit, match="already runs on this folder.*port 8333"):
+            _hold_folder(tmp_path / "state", 8444)
+        assert alone.note(tmp_path / "state", "backend") == "8333"
+    finally:
+        first.kill()
+        first.wait()
+    _hold_folder(tmp_path / "state", 8444)                 # the lock ends with the process, however it ended
+    assert alone.note(tmp_path / "state", "backend") == "8444"
+
+
+def test_a_folder_that_cannot_hold_a_lock_never_stops_a_start(tmp_path, monkeypatch):
+    import errno
+    import os
+    if os.name == "nt":
+        pytest.skip("other call there")
+    import fcntl
+    from shared import alone
+
+    def no(*a):
+        raise OSError(errno.ENOLCK, "no locks here")
+    monkeypatch.setattr(fcntl, "flock", no)
+    assert alone.take(tmp_path, "backend") is True

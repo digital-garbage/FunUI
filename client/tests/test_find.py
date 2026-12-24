@@ -1,6 +1,7 @@
 """Finding a backend on open: running here, installed here, last remote, then nothing. Torch-free."""
 
 import json
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -131,7 +132,8 @@ def test_a_backend_that_is_still_starting_is_waited_for_and_no_second_one_is_sta
             pass
     srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    monkeypatch.setattr(find, "installed_backend", lambda *a, **k: pytest.fail("a second backend was about to start"))
+    monkeypatch.setattr(find, "installed_backend", lambda *a, **k: {"python": "python", "root": str(tmp_path)})
+    monkeypatch.setattr(find.launch, "local", lambda *a, **k: pytest.fail("a second backend was about to start"))
     try:
         got = find.find(tmp_path, tmp_path / "install.json", default_port=srv.server_address[1], quick=0.3, start_wait=10)
     finally:
@@ -164,3 +166,17 @@ def test_a_backend_that_asks_for_its_key_is_said_and_no_second_one_is_started(tm
         assert find.find(tmp_path, tmp_path / "install.json", default_port=srv.server_address[1]).session is not None and started
     finally:
         srv.shutdown()
+
+
+def test_a_backend_started_by_hand_on_its_own_port_is_found_by_what_it_noted(tmp_path, monkeypatch):
+    srv = _serve({"backend_version": "6.0.0"})
+    root = tmp_path / "FunUI"
+    (root / "state").mkdir(parents=True)
+    (root / "state" / "backend.note").write_text(str(srv.server_address[1]))
+    (tmp_path / "install.json").write_text(json.dumps({"backend_python": sys.executable, "root": str(root)}))
+    monkeypatch.setattr(find.launch, "local", lambda *a, **k: pytest.fail("a second backend was about to start"))
+    try:
+        got = find.find(tmp_path, tmp_path / "install.json", default_port=1, quick=0.5)
+    finally:
+        srv.shutdown()
+    assert got.how == "running"

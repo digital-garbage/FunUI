@@ -67,6 +67,12 @@ def key_ok(request: web.Request, key: str) -> bool:
     return same(given, key)
 
 
+def other_site(request: web.Request) -> bool:
+    """Sent by a page of another site, which may not drive or watch a server, even one on this computer."""
+    origin = request.headers.get("Origin")
+    return bool(origin) and origin.split("://", 1)[-1].lower() != (request.host or "").lower()
+
+
 def allowed(request: web.Request, key: str, always_key: bool = False) -> bool:
     if not always_key and is_local(request):
         return True

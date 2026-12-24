@@ -22,7 +22,11 @@ What is new in each version, in plain words. Newest first.
 - While an add-on is being installed or torch is being switched, Update, Roll back, Switch branch, Quit and Stop backend are refused with the reason, so an install is never cut in half.
 - An add-on that could not be installed says why, and installs also work with an older pip.
 - The installer finishes an installation that was cut off, and `FUNUI_DIR` may be a relative path.
-- A backend started with `--always-key` is recognised: the app asks for its link and starts no second one beside it.
+- A backend started with `--always-key` is recognised: the app asks for its link and starts no second one beside it. Such a backend tells its key to nobody who does not have it.
+- One FunUI folder runs one backend: a second one says which port the first is on, and the app finds a backend that was started by hand on another port.
+- Switch branch and Roll back say which of your changed files they set aside and how to get them back, and leave the other new files where they are.
+- Update, switch and roll back also work when FunUI was started with an option the other version does not have: it starts without it.
+- Training takes webm and mkv clips, and 24-bit and 8-bit sound, as they are.
 - Undo never takes a finished video off the timeline: it only takes back your own edits. A scene you removed while it was being made comes back with its video.
 - Closing or reloading the page while scenes still wait for their turn asks first, and FunUI says afterwards how many were not started.
 - Quick A/B leaves your switches alone: only its own run is made without enhancements.

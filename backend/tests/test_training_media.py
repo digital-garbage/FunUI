@@ -65,3 +65,32 @@ def test_a_sound_that_starts_after_the_picture_keeps_its_place(tmp_path):
     wave, rate = media_io.read_audio(path, 3.0)
     level = lambda a, b: float(wave[0, 0, int(a * rate):int(b * rate)].abs().max())  # noqa: E731
     assert level(0, 0.9) < 0.01 < level(1.1, 1.3)
+
+
+@pytest.mark.parametrize("name,codec", [("a.wav", c) for c in ("pcm_u8", "pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_f32le")] + [("a.flac", "flac"), ("a.mp3", "libmp3lame")])
+def test_sound_is_read_at_its_own_loudness_whatever_its_sample_format(tmp_path, name, codec):
+    if not shutil.which("ffmpeg"):
+        pytest.skip("no ffmpeg")
+    path = tmp_path / name
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "aevalsrc=0.5*sin(2*PI*440*t):d=1:s=32000", "-c:a", codec, *(["-sample_fmt", "s32"] if codec == "flac" else []), str(path)], check=True)
+    wave, rate = media_io.read_audio(path, 1.0)
+    assert rate == 32000 and 0.45 < float(wave.abs().max()) < 0.55 and abs(float(wave.mean())) < 0.01
+
+
+@pytest.mark.parametrize("sound", [False, True])
+@pytest.mark.parametrize("ending", ["mp4", "webm", "mov", "mkv", "avi"])
+def test_the_length_of_a_clip_is_known_in_every_kind_of_file_that_may_be_added(tmp_path, ending, sound):
+    if not shutil.which("ffmpeg"):
+        pytest.skip("no ffmpeg")
+    from client.training import media_io as shown
+    from client.training.store import VIDEO_EXT
+    assert f".{ending}" in VIDEO_EXT and len(VIDEO_EXT) == 5
+    path = tmp_path / f"clip.{ending}"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=64x64:r=24:d=4", *(["-f", "lavfi", "-i", "sine=440:d=6:r=48000"] if sound else []), "-pix_fmt", "yuv420p",
+                    *(["-c:v", "libvpx", "-b:v", "200k"] if ending == "webm" else []), str(path)], check=True)
+    spare = 1 if ending == "avi" else 0                     # its own index may count an empty picture at the end
+    total = media_io.frames_at(path, 0)
+    assert 96 <= total <= 96 + spare and media_io.frames_at(path, 12) in (48, 48 + spare)
+    assert shown.clip_info(path) == {"frames": total, "fps": 24.0}
+    got, begins = media_io.clip_frames(path, 24, 24, "middle", 64, 64)
+    assert got.shape[0] == 24 and begins == 1.5

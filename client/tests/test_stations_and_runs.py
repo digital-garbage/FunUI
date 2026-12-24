@@ -1434,7 +1434,7 @@ def test_a_second_app_on_the_same_folder_leaves_the_first_ones_results(tmp_path)
     web.build_app(web.Backend(tmp_path, tmp_path / "i", finder=lambda *a, **k: None))
     assert not (tmp_path / "temp" / "left.mp4").exists()                  # alone: yesterday's results go
     (tmp_path / "temp" / "now.mp4").write_bytes(b"x")
-    code = "import sys; from pathlib import Path; from client import web; p = Path(sys.argv[1]); print(web._alone(p)); web.build_app(web.Backend(p, p / 'i'))"
+    code = "import sys; from pathlib import Path; from client import web; from shared import alone; p = Path(sys.argv[1]); print(alone.take(p, 'app')); web.build_app(web.Backend(p, p / 'i'))"
     out = subprocess.run([sys.executable, "-c", code, str(tmp_path)], capture_output=True, text=True, cwd=Path(web.__file__).parents[1])
     assert "False" in out.stdout, out.stderr
     assert (tmp_path / "temp" / "now.mp4").exists()

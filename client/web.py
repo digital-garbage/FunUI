@@ -14,11 +14,11 @@ import re
 import shutil
 import threading
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Optional
 
 from aiohttp import web
 
-from shared import access, answers
+from shared import access, alone as only_one, answers
 from . import find, launch, stations
 from .delivered import Delivered
 from .runs import Runs
@@ -666,33 +666,6 @@ def who_may(key: str = ""):
     return rule
 
 
-_HELD: Dict[str, object] = {}          # the state folders this process holds, with the open lock file of each
-
-
-def _alone(state: Path) -> bool:
-    """Whether this process is the only FunUI on this state folder. The lock lasts until the process ends, however it ends."""
-    key = str(Path(state).resolve())
-    if key in _HELD:
-        return True
-    try:
-        held = open(Path(state) / "app.lock", "a+")
-    except OSError:
-        return True
-    try:
-        if os.name == "nt":
-            import msvcrt
-            held.seek(0)
-            msvcrt.locking(held.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        held.close()
-        return False
-    _HELD[key] = held
-    return True
-
-
 def _say_broke(what: str, exc: BaseException) -> None:
     from core import log
     log.broke(what, exc, doing="answering the page")
@@ -721,7 +694,7 @@ def build_app(backend: Backend, cache: Optional[Path] = None, key: str = "") -> 
     for folder in (results, temp):
         folder.mkdir(parents=True, exist_ok=True)
     core_config.LOCAL_DIRS.update({"output": results, "temp": temp})
-    alone = _alone(backend.state)                                  # another window's app on the same folder still needs its results
+    alone = only_one.take(backend.state, "app")                                  # another window's app on the same folder still needs its results
     for old in temp.iterdir() if alone and temp.is_dir() else ():            # everything generated lives in temp and is gone at the next start
         try:
             old.unlink() if old.is_file() else shutil.rmtree(old, ignore_errors=True)

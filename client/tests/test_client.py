@@ -737,3 +737,23 @@ def test_the_app_does_not_restart_or_quit_while_its_own_backend_installs(tmp_pat
             backend.session = None
     asyncio.run(go())
     assert not touched
+
+
+def test_a_commit_shortened_to_another_length_is_the_same_commit():
+    from client import code_sync
+    from core import update as u
+    assert u.same_commit("1a2b3c4d", "1a2b3c4d5e") and u.same_commit("1a2b3c4d5e", "1a2b3c4d") and not u.same_commit("1a2b3c4d", "1a2b3c4e55")
+    assert not u.same_commit("", "1a2b3c4d") and not u.same_commit(None, "1a2b3c4d")
+
+    class Conn:
+        def health(self):
+            return {"code": {"branch": "milestone", "commit": "1a2b3c4d", "running": "1a2b3c4"}}
+
+    class Backend:
+        session = type("S", (), {"conn": Conn(), "mode": "ssh"})()
+
+        def done_with(self):
+            return []
+    assert code_sync.lag(Backend(), "milestone", "1a2b3c4d5e") == {"behind": False, "say": ""}
+    assert code_sync.switch(Conn(), "milestone", "1a2b3c4d5e", wait=1, poll=0) == {"say": "", "restarting": False, "blocked": False}
+    assert "already runs the same code" in code_sync.follow(Backend(), "milestone", "1a2b3c4d5e", moved=False, force=False)["say"]

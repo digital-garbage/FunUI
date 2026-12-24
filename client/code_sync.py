@@ -11,6 +11,8 @@ import logging
 
 from aiohttp import web
 
+from core import update as u
+
 from .connection import ServerError
 
 log = logging.getLogger(__name__)
@@ -26,6 +28,12 @@ def _needs(got: dict) -> str:
     return f" Installing its requirements FAILED: {first}"
 
 
+def _aside(got: dict) -> str:
+    """Where a backend put its own changed files to make room for the new code, as a sentence with a space in front, or ""."""
+    return (f" Files changed on the backend's computer were set aside first (\"{got['stashed']}\"): git stash pop in its FunUI folder brings them back."
+            if got.get("stashed") else "")
+
+
 def follow(backend, local_branch: str, local_commit: str, moved: bool, force: bool = True) -> dict:
     """The backend's part, as {"connected", "how", "say", ...}. Never raises: the code here already moved."""
     session = backend.session
@@ -36,10 +44,9 @@ def follow(backend, local_branch: str, local_commit: str, moved: bool, force: bo
         code = (conn.health() or {}).get("code") or {}
     except ServerError as exc:
         return {"connected": True, "error": str(exc), "say": f"The backend did not answer, so it was not updated: {exc}"}
-    from core import update as u
     done = {"done_with": backend.done_with()}               # what came to this computer already goes from the backend with an update
     same_folder = session.mode == "local" and code.get("repo") == str(u.REPO_ROOT)
-    stale = bool(code.get("running")) and code.get("running") != code.get("commit")      # the folder moved, the server did not restart
+    stale = bool(code.get("running")) and not u.same_commit(code.get("running"), code.get("commit"))      # the folder moved, the server did not restart
     if same_folder:
         if not moved and not stale and not force:
             return {"connected": True, "how": "same folder", "say": "The backend runs from this folder: nothing to change."}
@@ -60,7 +67,7 @@ def follow(backend, local_branch: str, local_commit: str, moved: bool, force: bo
     if not code:
         return {"connected": True, "how": "elsewhere", "error": "no git",
                 "say": "The backend does not say which code it runs (not a git checkout), so update it by hand."}
-    if code.get("branch") == local_branch and code.get("commit") == local_commit:
+    if code.get("branch") == local_branch and u.same_commit(code.get("commit"), local_commit):
         if not stale and not force:
             return {"connected": True, "how": "elsewhere", "say": "The backend already runs the same code."}
         try:
@@ -77,7 +84,7 @@ def follow(backend, local_branch: str, local_commit: str, moved: bool, force: bo
                 "say": f"The backend was not updated: {exc}"}
     if got.get("restarting"):
         return {"connected": True, "how": "elsewhere", "restarting": True, **got, "needs": _needs(got).strip(),
-                "say": f"The backend moved to {local_branch} {local_commit[:8]} and restarts.{_needs(got)}"}
+                "say": f"The backend moved to {local_branch} {local_commit[:8]} and restarts.{_aside(got)}{_needs(got)}"}
     return {"connected": True, "how": "elsewhere", **got, "say": "The backend already had this code."}
 
 
@@ -93,13 +100,12 @@ def lag(backend, local_branch: str, local_commit: str) -> dict:
         return {"behind": False, "say": ""}
     if not code:
         return {"behind": False, "say": ""}
-    stale = bool(code.get("running")) and code.get("running") != code.get("commit")
-    from core import update as u
+    stale = bool(code.get("running")) and not u.same_commit(code.get("running"), code.get("commit"))
     if session.mode == "local" and code.get("repo") == str(u.REPO_ROOT):
         return {"behind": stale, "say": "The backend still runs the code from before the last update." if stale else ""}
     if code.get("branch") != local_branch:
         return {"behind": True, "say": f"The backend is on {code.get('branch') or 'another branch'}, this app on {local_branch}."}
-    if code.get("commit") != local_commit or stale:
+    if not u.same_commit(code.get("commit"), local_commit) or stale:
         return {"behind": True, "say": "The backend runs older code than this app."}
     return {"behind": False, "say": ""}
 
@@ -117,8 +123,8 @@ def switch(conn, local_branch: str, local_commit: str, wait: float = 240.0, poll
         return {"say": f"The backend did not report its running version: {exc}", "restarting": False, "blocked": True}
     if not code or not local_branch:
         return {"say": "The backend or app did not report its version.", "restarting": False, "blocked": True}
-    same_checkout = code.get("branch") == local_branch and code.get("commit") == local_commit
-    stale = bool(code.get("running")) and code.get("running") != local_commit
+    same_checkout = code.get("branch") == local_branch and u.same_commit(code.get("commit"), local_commit)
+    stale = bool(code.get("running")) and not u.same_commit(code.get("running"), local_commit)
     if same_checkout and not stale:
         return {"say": "", "restarting": False, "blocked": False}
     if code.get("dirty"):
@@ -137,11 +143,7 @@ def switch(conn, local_branch: str, local_commit: str, wait: float = 240.0, poll
             return {"say": str(exc), "restarting": False, "blocked": True}
         return {"say": f"The backend runs {code.get('branch') or 'other code'} but this app is on {local_branch}; it was not moved: {exc}",
                 "restarting": False, "blocked": True}
-    if got.get("stashed"):
-        stash_note = f" {got['stashed']}"
-    else:
-        stash_note = ""
-    stash_note += _needs(got)
+    stash_note = _aside(got) + _needs(got)
     if not got.get("restarting"):
         return {"say": f"The backend is on {local_branch} now.{stash_note}", "restarting": False, "blocked": False}
     deadline = time.monotonic() + wait
@@ -149,7 +151,7 @@ def switch(conn, local_branch: str, local_commit: str, wait: float = 240.0, poll
     while time.monotonic() < deadline:
         try:
             now = (conn.health() or {}).get("code") or {}
-            if now.get("branch") == local_branch and now.get("commit") == now.get("running") == local_commit:
+            if now.get("branch") == local_branch and u.same_commit(now.get("commit"), local_commit) and u.same_commit(now.get("running"), local_commit):
                 say = (f"The backend restarted on {local_branch} {local_commit[:8]}." if same_checkout else
                        f"The backend moved from {code.get('branch') or 'its code'} to {local_branch} and restarted.") + stash_note
                 return {"say": say, "restarting": True, "blocked": False, "confirmed": True, "needs": _needs(got).strip()}
@@ -161,7 +163,6 @@ def switch(conn, local_branch: str, local_commit: str, wait: float = 240.0, poll
 
 
 def register(table, base: str, backend, runs) -> None:
-    from core import update as u
     lock = asyncio.Lock()
 
     async def off(fn, *args, **kw):

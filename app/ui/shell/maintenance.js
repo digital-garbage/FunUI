@@ -59,8 +59,20 @@ export function watchRestarts({ api, flush, reload = () => hardReload(), every =
   return { look, stop: () => { going = true; }, timer: timers.set(look, every) };
 }
 
+const SAID = "funui.restart-notes";        // what a restart has to say, kept until it was read: the page may load again under an open message
+
 export function createMaintenance({ api, flush, setupRunning = () => false }) {
   const tell = (text) => c.toast.warn({ text });
+  const unread = (notes) => {
+    try {
+      if (!notes) return JSON.parse(sessionStorage.getItem(SAID) || "[]");
+      if (notes.length) sessionStorage.setItem(SAID, JSON.stringify(notes)); else sessionStorage.removeItem(SAID);
+    } catch { /* private mode: they are only shown now */ }
+    return notes || [];
+  };
+  async function read(notes) {
+    for (let left = unread(notes); left.length; left = unread(left.slice(1))) await c.modal.dialogue({ title: left[0].title, message: left[0].message, confirmLabel: "OK", cancelLabel: null }).result;
+  }
 
   // -> git status when it is usable, else says why and returns null
   async function status(needClean) {
@@ -100,10 +112,12 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
         return c.modal.dialogue({ title: "Not restarted", message: `${res.blocked || (said ? said(res) : "Nothing changed.")} ${res.blocked ? "Restart the backend yourself when the generation has finished." : ""}`.trim(), confirmLabel: "OK", cancelLabel: null }).result;
       }
       const bad = res && res.requirements && res.requirements.ran && !res.requirements.ok;
-      if (bad) { await c.modal.dialogue({ title: "Dependencies failed", message: `${res.requirements.detail || ""}\n\nFunUI was updated, but installing its dependencies failed: it may not load until they are installed by hand. The backend is restarting.`, confirmLabel: "OK", cancelLabel: null }).result; }
-      if (res && res.backend && res.backend.error) await c.modal.dialogue({ title: "Backend not updated", message: res.backend.say || String(res.backend.error), confirmLabel: "OK", cancelLabel: null }).result;      // the page reloads next: say it before it does
-      const needs = res && ((res.backend || {}).needs || res.needs);
-      if (needs) await c.modal.dialogue({ title: "The backend's dependencies failed", message: `${needs}\n\nThe backend was updated, but some features may not load until its dependencies are installed there by hand.`, confirmLabel: "OK", cancelLabel: null }).result;
+      const needs = res && ((res.backend || {}).needs || res.needs), notes = [];
+      if (res && res.stashed) notes.push({ title: "Your changed files were set aside", message: `Files you had changed or added in the FunUI folder stood in the way, so they were set aside first, as "${res.stashed}".\n\nTo get them back, type this in a terminal in the FunUI folder: git stash pop` });
+      if (bad) notes.push({ title: "Dependencies failed", message: `${res.requirements.detail || ""}\n\nFunUI was updated, but installing its dependencies failed: it may not load until they are installed by hand. The backend is restarting.` });
+      if (res && res.backend && (res.backend.error || res.backend.stashed)) notes.push({ title: res.backend.error ? "Backend not updated" : "The backend's changed files were set aside", message: res.backend.say || String(res.backend.error) });
+      if (needs) notes.push({ title: "The backend's dependencies failed", message: `${needs}\n\nThe backend was updated, but some features may not load until its dependencies are installed there by hand.` });
+      if (notes.length) await read(notes);
       const line = said ? said(res) : message;
       card.setText(/Restarting the backend/.test(line) ? line : `${line}\nRestarting the backend…`);
     } catch (err) {
@@ -126,6 +140,8 @@ export function createMaintenance({ api, flush, setupRunning = () => false }) {
   const place = (t) => `${t.version ? `v${t.version}` : ""}${t.branch ? `${t.version ? " " : ""}on ${t.branch}` : ""}${t.version || t.branch ? ", " : ""}commit ${String(t.commit).slice(0, 8)}`;
 
   return {
+    /** What the last restart had to say and nobody has read: this page loaded again meanwhile. */
+    unread: () => read(),
     /** What each action would do right now: {update, branch, rollback, ok} for the cards' hints. */
     async hints() {
       const [gs, far, h] = await Promise.all([api.gitFull().catch(() => null), api.gitBackend ? api.gitBackend().catch(() => null) : null, api.health().catch(() => null)]);

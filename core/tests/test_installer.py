@@ -42,3 +42,16 @@ def test_an_install_that_was_cut_off_is_finished_by_running_it_again_and_a_folde
     assert "the app runs" in said.stdout, said.stderr
     again = run(FUNUI_DIR="My FunUI")
     assert again.returncode == 0 and "Updating FunUI" in again.stdout, again.stdout + again.stderr
+
+
+def test_a_first_download_that_was_cut_off_is_started_again(machine):
+    where, home, run = machine
+    here = where / "FunUI"
+    subprocess.run(["git", "clone", "-q", "--no-checkout", "--branch", "trunk", str(where / "repo"), str(here)], check=True)
+    (here / ".git" / "index.lock").write_text("")                          # as git leaves it when it is ended in the middle
+    (where / "FunUI.download").mkdir()                                     # and as this installer does
+    got = run(FUNUI_DIR=str(here) + "/")
+    assert got.returncode == 0, got.stdout + got.stderr
+    assert (here / "client" / "__main__.py").exists() and not (where / "FunUI.download").exists()
+    assert len(list(where.glob("FunUI.unfinished-*"))) == 1
+    assert run(FUNUI_DIR=str(here)).returncode == 0
