@@ -85,7 +85,7 @@ export default {
         for (const id of ids) { await api.deleteMedia(id); dead.add(id); }
       } catch (err) { tell(`${err.message}${dead.size ? ` (${dead.size} of ${ids.length} were deleted)` : ""}`); }
       try {
-        p.edit((pr) => dropMedia(pr, (id) => dead.has(id)));
+        p.addMade((pr) => dropMedia(pr, (id) => dead.has(id)));          // no step of Undo: the files cannot come back
         ids.forEach((id) => chosen.delete(id));
       } catch (err) { tell(err.message); }
       await refresh();

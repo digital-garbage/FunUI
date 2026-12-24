@@ -14,7 +14,7 @@ const rig = (phase, extra = {}, api = {}) => {
     state() { return this.run.state; }, on: (k, fn) => { handlers[k] = fn; }, subscribe: () => () => {}, cancel() {},
     waitForTerminal: () => Object.assign(Promise.resolve("done"), { cancel() {} }), ...extra };
   const project = { project: doc, get scenes() { return doc.scenes; }, selected: null,
-    edit: (fn) => fn(doc), addMadeTo: async (_id, fn) => fn(doc), pref: (k, d) => ((doc.editor_settings || {})[k] ?? d) };
+    edit: (fn) => fn(doc), addMade: (fn) => fn(doc), addMadeTo: async (_id, fn) => fn(doc), pref: (k, d) => ((doc.editor_settings || {})[k] ?? d) };
   const app = { dom: createDom(), project, selection: { ids: [] }, lastRun: { n: 0 }, runner: {}, pipeline: { slots: () => [{ id: "s", roles: [{ at: "generation.seed", input: "seed" }], inputs: {} }] }, generate: g, api: { newTasteGeneration: () => Promise.resolve({}), ...api }, on: () => () => {} };
   const host = document.createElement("div");
   hub.setup({ host, app });
@@ -708,4 +708,34 @@ test("nothing is made for a project that was deleted in another window", async (
   await app.runner.units(["a"]);
   assert.equal(runs, 0);
   assert.match(document.body.textContent, /deleted in another window/);
+});
+
+test("what is cut off a clip's start while its video is being made is cut off the new video too; an older trim is not", async () => {
+  const { split, slip, trimLeft } = await import("../../shell/edits.js");
+  const { clipSpecs } = await import("../render/clips.js");
+  const grid = { step: 8, base: 1 }, made = [];
+  let during = () => {};
+  const { app, doc } = rig("idle", { generate: async (r) => { made.push(r.made); app.generate.run.state = { phase: "idle", images: [{ filename: `v${made.length}.mp4` }], promptId: `p${made.length}` }; during(); return true; } });
+  app.pipeline.slots = () => [{ id: "s", roles: [{ at: "generation.seed", input: "seed" }], inputs: {} }];
+  const start = async () => { Object.assign(doc, { frame_rate: 24, num_frames_per_scene: 121, scenes: [{ id: "a", text: "x" }], scene_renders: {}, scene_variants: {} }); during = () => {}; await app.runner.units(["a"], 1); };
+  const near = (x, y, what) => assert.ok(Math.abs(x - y) < 0.06, `${what}: ${x} and ${y}`);
+  await start();
+  trimLeft(doc, "a", 1, grid);
+  const older = doc.scenes[0].source_in;
+  during = () => trimLeft(doc, "a", 1, grid);
+  await app.runner.units(["a"], 1);
+  near(doc.scenes[0].source_in, older, "only the second cut");
+  assert.deepEqual(made.at(-1).trims, { a: older }, "kept with the run for a page that is loaded again");
+  during = () => {};
+  await app.runner.units(["a"], 1);
+  assert.equal(doc.scenes[0].source_in, 0, "a trim from before the click is in the length that was asked for");
+  during = () => slip(doc, "a", 1);
+  await app.runner.units(["a"], 1);
+  near(doc.scenes[0].source_in, 0, "nothing is left to slide in a video of the clip's own length");
+  await start();
+  during = () => { trimLeft(doc, "a", 1, grid); split(doc, "a", 49, grid); };
+  await app.runner.units(["a"], 1);
+  const { clips } = clipSpecs(doc), cut = doc.scenes[0].source_in;
+  assert.ok(cut > 0.9);
+  near(clips[0].in, cut, "first part"); near(clips[1].in, clips[0].in + clips[0].dur, "second part goes on where the first ends");
 });

@@ -18,7 +18,7 @@ export default {
       draw();
       try {
         const prepared = await prepareAudio(open, id, app.api);
-        if (p.project !== open) return;
+        if (p.project?.id !== open.id) return;
         if (!prepared?.mediaId) return c.toast.warn({ text: "This video has no audio to separate." });
         if (p.edit((pr) => separate(pr, id, prepared))) app.say("media");
       } catch (err) {
@@ -41,17 +41,21 @@ export default {
       const open = p.project;
       if (!open || recovered.has(open)) return;
       recovered.add(open);
-      if ((open.audio_tracks || []).some(track => track.kind === "separated")) p.edit(detachLegacyAudio);
-      for (const old of open.audio_tracks || []) {
+      p.addMade(detachLegacyAudio);                  // the app's own upkeep: no step of Undo
+      const here = () => p.project?.id === open.id;
+      for (const old of [...(open.audio_tracks || [])]) {
         if (old.kind !== "detached" || !old.pinned_media || old.pinned_bin_ref) continue;
-        if (p.project !== open) return;
+        if (!here()) return;
         try {
           const { media } = await app.api.extractAudio(old.pinned_media);
-          if (p.project !== open) return;
+          if (!here()) return;
           if (!media?.id) continue;
-          const tracks = open.audio_tracks || [];
-          if (!tracks.includes(old)) continue;
-          p.setField("audio_tracks", tracks.map(track => track === old ? { ...track, pinned_bin_ref: media.id, pinned_media: null } : track), { quiet: true });
+          const file = old.pinned_media.filename;
+          p.addMade((pr) => {
+            const track = (pr.audio_tracks || []).find(t => t.id === old.id && !t.pinned_bin_ref && t.pinned_media?.filename === file);
+            if (track) Object.assign(track, { pinned_bin_ref: media.id, pinned_media: null });
+            return Boolean(track);
+          });
           app.say("media");
         } catch { /* the track remains in the project; preview and export report unavailable source files */ }
       }

@@ -39,7 +39,7 @@ test("a click on a tile looks at it on the monitor; the context menu's resolutio
 test("the selected scene's references are marked on their tiles, and the menu takes one back off", async () => {
   const set = [];
   const doc = { fixed_references: { m3: 3 }, scenes: [{ id: "s1", references: ["m2", "m1"] }, { id: "s2", references: ["m1"] }] };
-  const project = { selected: doc.scenes[0], project: doc, setScene: (...a) => set.push(a), edit: (fn) => fn(doc) };
+  const project = { selected: doc.scenes[0], project: doc, setScene: (...a) => set.push(a), edit: (fn) => fn(doc), addMade: (fn) => fn(doc) };
   const api = { media: async () => ({ media: [{ id: "m1", name: "cat.png", kind: "image" }, { id: "m2", name: "dog.png", kind: "image" }, { id: "m3", name: "owl.png", kind: "image" }] }) };
   const host = document.createElement("div");
   hub.setup({ host, app: { project, api, mediaPeek: {}, say: () => {}, on: () => () => {} } });
@@ -76,7 +76,7 @@ test("a changed pin repaints the slot numbers on the tiles even when the list of
 
 test("a reference's tile menu pins it at the slot number it holds, for every scene, and takes the pin off again", async () => {
   const doc = { fixed_references: {} };
-  const project = { selected: { id: "s1", references: ["m1", "m2"] }, project: doc, setScene: () => {}, edit: (fn) => fn(doc) };
+  const project = { selected: { id: "s1", references: ["m1", "m2"] }, project: doc, setScene: () => {}, edit: (fn) => fn(doc), addMade: (fn) => fn(doc) };
   const api = { media: async () => ({ media: [{ id: "m1", name: "cat.png", kind: "image" }, { id: "m2", name: "dog.png", kind: "image" }, { id: "m3", name: "owl.png", kind: "image" }] }) };
   const host = document.createElement("div");
   hub.setup({ host, app: { project, api, mediaPeek: {}, say: () => {}, on: () => () => {} } });
@@ -204,7 +204,7 @@ test("a project that opens after the bin still gets its saved view and sort", as
 
 function menuTest(name, mediaList, doc, label, check) {
   test(name, async () => {
-    const project = { selected: doc.scenes[0], project: doc, setScene: () => {}, edit: (fn) => fn(doc) };
+    const project = { selected: doc.scenes[0], project: doc, setScene: () => {}, edit: (fn) => fn(doc), addMade: (fn) => fn(doc) };
     const api = { media: async () => ({ media: mediaList }) };
     const host = document.createElement("div");
     hub.setup({ host, app: { project, api, mediaPeek: {}, say: () => {}, on: () => () => {} } });
@@ -251,7 +251,7 @@ for (const [key, label] of [["first_frame", "First frame"], ["last_frame", "Last
   test(`${label}: greyed with the reason while the model takes none, else set for one scene or for all`, async () => {
     const doc = { scenes: [{ id: "s1" }, { id: "s2", [key]: "m9" }] }, set = [];
     let slots = [];
-    const project = { selected: doc.scenes[0], project: doc, setScene: (...a) => set.push(a), edit: (fn) => fn(doc) };
+    const project = { selected: doc.scenes[0], project: doc, setScene: (...a) => set.push(a), edit: (fn) => fn(doc), addMade: (fn) => fn(doc) };
     const host = document.createElement("div");
     hub.setup({ host, app: { project, api: { media: async () => ({ media: cat }) }, pipeline: { slots: () => slots }, mediaPeek: {}, say: () => {}, on: () => () => {} } });
     await new Promise((r) => setTimeout(r, 10));
@@ -297,7 +297,7 @@ test("Delete after picking files ends Select mode, and the bin's controls are pi
 
 test("deleting a pinned picture from the bin clears its pin, its aspect ratio pin and the scene references", async () => {
   const doc = { fixed_source_image: "m2", fixed_references: { m2: 2, m1: 1 }, scenes: [{ id: "s1", source_image: "m2", references: ["m1", "m2"] }, { id: "s2", references: ["m2"] }] };
-  const project = { selected: doc.scenes[0], project: doc, setScene: () => {}, edit: (fn) => fn(doc) };
+  const project = { selected: doc.scenes[0], project: doc, setScene: () => {}, edit: (fn) => fn(doc), addMade: (fn) => fn(doc) };
   let list = [{ id: "m1", name: "cat.png", kind: "image" }, { id: "m2", name: "dog.png", kind: "image" }];
   const api = { media: async () => ({ media: list }), deleteMedia: async (id) => { list = list.filter((m) => m.id !== id); } };
   const host = document.createElement("div");
@@ -320,7 +320,7 @@ test("deleting a pinned picture from the bin clears its pin, its aspect ratio pi
 
 test("references are numbered per kind: the first sound is R1 even when a picture holds the first slot", async () => {
   const doc = { scenes: [{ id: "s1", references: ["m1", "m2", "m3"] }] };
-  const project = { selected: doc.scenes[0], project: doc, setScene() {}, edit: (fn) => fn(doc) };
+  const project = { selected: doc.scenes[0], project: doc, setScene() {}, edit: (fn) => fn(doc), addMade: (fn) => fn(doc) };
   const api = { media: async () => ({ media: [{ id: "m1", name: "cat.png", kind: "image" }, { id: "m2", name: "song.wav", kind: "audio" }, { id: "m3", name: "dog.png", kind: "image" }] }) };
   const host = document.createElement("div");
   hub.setup({ host, app: { project, api, mediaPeek: {}, say: () => {}, on: () => () => {} } });
@@ -331,7 +331,7 @@ test("references are numbered per kind: the first sound is R1 even when a pictur
 
 test("the pin menu of a sound says the number its tile shows (R1) and pins the slot it holds (2)", async () => {
   const doc = { fixed_references: {} };
-  const project = { selected: { id: "s1", references: ["m1", "m2"] }, project: doc, setScene: () => {}, edit: (fn) => fn(doc) };
+  const project = { selected: { id: "s1", references: ["m1", "m2"] }, project: doc, setScene: () => {}, edit: (fn) => fn(doc), addMade: (fn) => fn(doc) };
   const api = { media: async () => ({ media: [{ id: "m1", name: "cat.png", kind: "image" }, { id: "m2", name: "song.wav", kind: "audio" }] }) };
   const host = document.createElement("div");
   hub.setup({ host, app: { project, api, mediaPeek: {}, say: () => {}, on: () => () => {} } });
@@ -364,7 +364,7 @@ test("the first tile of the bin is a pinned plus tile that opens the file choose
 
 test("deleting a file the timeline plays from says so before it is gone", async () => {
   const doc = { fixed_references: {}, scenes: [{ id: "s1", references: [], source: { type: "video", media_ref: "m1" } }] };
-  const project = { selected: doc.scenes[0], project: doc, setScene: () => {}, edit: (fn) => fn(doc) };
+  const project = { selected: doc.scenes[0], project: doc, setScene: () => {}, edit: (fn) => fn(doc), addMade: (fn) => fn(doc) };
   const api = { media: async () => ({ media: [{ id: "m1", name: "cat.mp4", kind: "video" }, { id: "m2", name: "dog.png", kind: "image" }] }) };
   const host = document.createElement("div");
   hub.setup({ host, app: { project, api, mediaPeek: {}, say: () => {}, on: () => () => {} } });
@@ -383,7 +383,7 @@ test("deleting a file the timeline plays from says so before it is gone", async 
 
 test("a reference is greyed with the reason while the model takes none, and one that is set can still be taken off", async () => {
   const doc = { scenes: [{ id: "s1" }] }, slots = [{ id: "size", roles: [{ at: "project.video", input: "width" }] }];
-  const project = { selected: doc.scenes[0], project: doc, setScene: () => {}, edit: (fn) => fn(doc) }, host = document.createElement("div");
+  const project = { selected: doc.scenes[0], project: doc, setScene: () => {}, edit: (fn) => fn(doc), addMade: (fn) => fn(doc) }, host = document.createElement("div");
   hub.setup({ host, app: { project, api: { media: async () => ({ media: cat }) }, pipeline: { slots: () => slots }, mediaPeek: {}, say: () => {}, on: () => () => {} } });
   await new Promise((r) => setTimeout(r, 10));
   const look = (label) => {

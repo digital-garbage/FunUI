@@ -37,7 +37,7 @@ try {
 const loading = startLoading(c);
 
 // What the core offers a feature, by name. `on(fn)` hears every change; fn gets "open" when a
-// different project was opened, "change" for an edit.
+// different project was opened, "change" for an edit, "step" after the change that Undo or Redo made.
 const heard = new Set();
 const say = (what) => heard.forEach((fn) => { try { fn(what); } catch (err) { console.error(err); } });
 const on = (fn) => { heard.add(fn); return () => heard.delete(fn); };
@@ -47,7 +47,7 @@ function notSaved(err, first) {
   if (err.status === 404) c.toast.warn({ text: "This project was deleted in another window, so it is no longer saved here. Open another one, or make a new one." });
   else if (first) c.toast.warn({ text: `The project could not be saved: ${err.message} ${err.away ? "Keep this page open: your edits are saved when it is back." : "FunUI keeps trying."}` });
 }
-const project = createProject({ keepConsistent: syncSeparated, onSaved: (id) => windows && windows.postMessage(id), onChange: () => say("change"), onOpen: () => say("open"), onJoined: () => link.adopt(), onError: notSaved, beforeSwitch: () => pipeline.settled() });
+const project = createProject({ keepConsistent: syncSeparated, onSaved: (id) => windows && windows.postMessage(id), onChange: () => say("change"), onOpen: () => say("open"), onStep: () => say("step"), onJoined: () => link.adopt(), onError: notSaved, beforeSwitch: () => pipeline.settled() });
 const catchUp = (id) => project.catchUp(id).then((moved) => moved && link.adopt()).catch(() => {});          // its pipeline too
 if (windows) windows.onmessage = (e) => catchUp(e.data);
 // A window of another browser or another machine cannot be heard: coming back to this one looks whether the project moved on.

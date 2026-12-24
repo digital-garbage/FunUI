@@ -82,6 +82,11 @@ const stage = {
     const offRun = app.generate && app.generate.subscribe ? app.generate.subscribe(draw) : null;
     const off = [app.on((what) => {
       if (what === "open" || what === "select") { app.timelineSelection.audio = null; app.timelineSelection.overlay = null; }
+      if (what === "step" && p.project) {              // what was picked may not exist in this version
+        const pick = app.timelineSelection, has = (list, id) => (list || []).some((x) => x.id === id);
+        if (pick.audio && pick.audio.startsWith("t:") && !has(p.project.audio_tracks, pick.audio.slice(2))) pick.audio = null;
+        if (pick.overlay && !has(p.project.overlay_tracks, pick.overlay)) pick.overlay = null;
+      }
       if (what === "zoom.in") setZoom(zoom + 1); else if (what === "zoom.out") setZoom(zoom - 1);
       else if (what === "zoom.fit") { const total = p.project ? totalSeconds(p.project) : 0; const fit = ZOOM.filter((z) => z * (total + 2) <= view.node.clientWidth); setZoom(fit.length ? ZOOM.indexOf(fit[fit.length - 1]) : 0); }
       else draw();

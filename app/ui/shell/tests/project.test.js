@@ -667,8 +667,8 @@ test("a project just opened has no past to step into", async () => {
 test("taking an edit back saves it, and tells whoever draws it", async () => {
   const { sent } = server();
   const drew = [];
-  const opens = [];
-  const p = createProject({ onChange: () => drew.push(1), onOpen: () => opens.push(1) });
+  const opens = [], steps = [];
+  const p = createProject({ onChange: () => drew.push(1), onOpen: () => opens.push(1), onStep: () => steps.push(1) });
   await p.start();
   p.addScene();
   p.setText(p.selectedId, "a cat");
@@ -677,7 +677,7 @@ test("taking an edit back saves it, and tells whoever draws it", async () => {
   const before = drew.length;
   p.undo();
   assert.ok(drew.length > before, "nothing was told the project moved");
-  assert.ok(opens.length > 1, "the controls that follow a project were not put back");
+  assert.deepEqual([opens.length, steps.length], [1, 1], "it is the same project: the playhead and what is picked stay");
 
   await p.flush();
   assert.equal(sent.at(-1).scenes.at(-1).text, "", "the version saved was not the one on screen");
@@ -825,4 +825,45 @@ test("stored() writes the edits, and says so when they could not be written", as
   globalThis.fetch = works;
   await p.stored();
   assert.equal(sent.at(-1).negative, "blurry");
+});
+
+/** A server that keeps one project, refuses an older copy of it, and answers a save only when `gate` lets it. */
+function strict() {
+  let kept = { id: "abcdef012345", name: "Untitled", scenes: [{ id: "s", text: "" }], updated_at: 1 }, open = null;
+  const at = { gate: null, refused: 0, get kept() { return kept; }, other(change) { kept = { ...kept, ...change, updated_at: kept.updated_at + 1 }; } };
+  globalThis.fetch = async (path, opts = {}) => {
+    const reply = (status, data) => ({ ok: status < 400, status, json: async () => structuredClone(data) });
+    if (opts.method !== "PUT") return reply(200, path.endsWith("/projects") ? { projects: [{ id: kept.id }] } : kept);
+    const body = JSON.parse(opts.body);
+    if (at.gate) await at.gate;
+    if (body.updated_at !== kept.updated_at) { at.refused += 1; return reply(409, { detail: { message: "older", project: kept }, project: kept, newer: kept }); }
+    kept = { ...body, updated_at: kept.updated_at + 1 };
+    return reply(200, kept);
+  };
+  return at;
+}
+
+test("Undo pressed while a save is on its way keeps the other steps", async () => {
+  const at = strict(), p = createProject({});
+  await p.start();
+  p.setAnchor("one"); p.setNegative("two"); p.setPostfix("three");
+  let go; at.gate = new Promise((r) => { go = r; });
+  const save = p.flush();
+  p.undo();
+  go(); await save; at.gate = null;
+  await p.flush();
+  assert.equal(at.refused, 0, "the version Undo put in place has the server's stamp");
+  assert.deepEqual([at.kept.anchor, at.kept.negative, at.kept.postfix || ""], ["one", "two", ""]);
+  assert.deepEqual([p.canUndo, p.canRedo], [true, true]);
+  p.undo();
+  assert.equal(p.negative, "");
+});
+
+test("Undo keeps the name in the list of projects right", async () => {
+  strict();
+  const p = createProject({});
+  await p.start();
+  p.rename("First"); p.rename("Second");
+  p.undo();
+  assert.equal(p.recent[0].name, "First");
 });

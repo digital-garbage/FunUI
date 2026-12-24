@@ -27,7 +27,8 @@ What is new in each version, in plain words. Newest first.
 - Switch branch and Roll back say which of your changed files they set aside and how to get them back, and leave the other new files where they are.
 - Update, switch and roll back also work when FunUI was started with an option the other version does not have: it starts without it.
 - Training takes webm and mkv clips, and 24-bit and 8-bit sound, as they are.
-- Undo never takes a finished video off the timeline: it only takes back your own edits. A scene you removed while it was being made comes back with its video.
+- Undo never takes a finished video off the timeline: it only takes back your own edits. A scene you removed while it was being made comes back with its video. Undo and Redo leave the playhead and the playing preview where they are, also in a project whose generated files are gone.
+- What you do on the timeline while a video is being made is kept: a clip can be trimmed and moved meanwhile, and a start you cut off is cut off the new video too.
 - Closing or reloading the page while scenes still wait for their turn asks first, and FunUI says afterwards how many were not started.
 - When a scene fails, FunUI says how many scenes after it were not started. A project deleted in another window is noticed when you come back to this one, and nothing is generated for it.
 - The media bin and the project list show what another window added or deleted as soon as you come back to a window.

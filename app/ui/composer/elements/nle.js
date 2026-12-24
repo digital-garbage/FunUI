@@ -30,6 +30,7 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
   let lanes = initial;
   let playhead = 0;
   let disposers = [];
+  let pressed = false, waits = false;      // a clip is being dragged, or its button pressed: what arrives meanwhile is drawn after it, or the press would end on nothing
 
   const gutter = el("div", { cls: "cx-nle-gutter" });
   const ruler = el("div", { cls: "cx-nle-ruler" });
@@ -155,7 +156,9 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
     return cell;
   }
 
+  const redraw = () => { if (pressed) waits = true; else draw(); };
   function draw() {
+    waits = false;
     disposers.forEach((d) => d());
     disposers = [];
     const span = Math.max(spanOf(), ((node.clientWidth || 0) - 96) / px);       // the ruler runs to the window's edge, as an editor's does
@@ -175,6 +178,13 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
   const seek = ({ x }) => { if (onSeek) onSeek(Math.min(spanOf(), timeAt(x))); };
   const scrub = (handle) => drag(handle, { onStart: (e) => { node.classList.add("cx-nle-scrubbing"); seek(e); }, onMove: seek,
     onEnd: () => node.classList.remove("cx-nle-scrubbing") });
+  laneBox.addEventListener("pointerdown", (e) => { if (e.button === 0 && e.target.closest(".cx-nle-clip")) pressed = e.target.closest("[data-action]") ? "button" : "clip"; }, true);          // before the handle, which keeps the press to itself
+  const release = () => {
+    if (!pressed) return;
+    if (pressed === "clip") pressed = false;                  // its own answer to the release draws at once
+    setTimeout(() => { pressed = false; if (waits) draw(); });        // a button's click comes after the release
+  };
+  window.addEventListener("pointerup", release, true); window.addEventListener("pointercancel", release, true); window.addEventListener("blur", release);
   const stopRuler = scrub(ruler), stopGrip = scrub(grip);
   content.addEventListener("click", (e) => {
     if (e.target.closest(".cx-nle-clip, .cx-nle-ruler, .cx-nle-playhead-grip")) return;
@@ -185,13 +195,13 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
   draw();
   // The ruler follows the width it is given.
   let observer = null;
-  if (typeof ResizeObserver !== "undefined") { observer = new ResizeObserver(() => draw()); observer.observe(node); }
+  if (typeof ResizeObserver !== "undefined") { observer = new ResizeObserver(redraw); observer.observe(node); }
   return {
     node,
     get span() { return spanOf(); },
     get pxPerSecond() { return px; },
     timeAt,
-    setLanes(next = []) { lanes = next; draw(); },
+    setLanes(next = []) { lanes = next; redraw(); },
     setZoom(next) { px = Math.max(1, next); draw(); },
     /** `follow`: scroll along when the playhead leaves the visible part (while playing). */
     setPlayhead(seconds, follow = false) {
@@ -200,6 +210,6 @@ define("timeline", "stage", ({ pxPerSecond = 80, label = "Timeline", lanes: init
       const to = `translateX(${Math.round(Math.max(0, seconds) * px * 2) / 2}px)`;
       if (head.style.transform !== to) head.style.transform = to;
     },
-    destroy() { stopRuler(); stopGrip(); disposers.forEach((d) => d()); if (observer) observer.disconnect(); node.remove(); },
+    destroy() { window.removeEventListener("pointerup", release, true); window.removeEventListener("pointercancel", release, true); window.removeEventListener("blur", release); waits = false; stopRuler(); stopGrip(); disposers.forEach((d) => d()); if (observer) observer.disconnect(); node.remove(); },
   };
 });

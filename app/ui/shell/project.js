@@ -78,7 +78,7 @@ async function elsewhere(id, fn) {
   }
 }
 
-export function createProject({ onChange, onError, onOpen, onSaved, onJoined, keepConsistent, beforeSwitch = async () => {} } = {}) {
+export function createProject({ onChange, onError, onOpen, onStep, onSaved, onJoined, keepConsistent, beforeSwitch = async () => {} } = {}) {
   let project = null;
   let selected = null;
   // Every project this browser knows about, for the File menu. Read once at
@@ -157,8 +157,11 @@ export function createProject({ onChange, onError, onOpen, onSaved, onJoined, ke
     if (!(project.scenes || []).some((sc) => sc.id === selected)) {
       selected = (project.scenes || [])[0]?.id ?? null;
     }
+    const listed = recent.find((p) => p.id === project.id);
+    if (listed && project.name) listed.name = project.name;
     scheduleSave();
-    opened();                             // the project was REPLACED, not edited
+    changed();                            // still the same project: what follows a project (the playhead, what is picked, its preview) stays
+    if (onStep) onStep();
     return true;
   }
   // A DIFFERENT project is open now -- which is not the same event as a field
@@ -212,19 +215,21 @@ export function createProject({ onChange, onError, onOpen, onSaved, onJoined, ke
     // either order, and the loser is a version of the project the user has
     // already moved past.
     if (saving) { await saving.catch(() => {}); if (!dirty) return saving; }      // another flush wrote it meanwhile: wait for that write
+    // Undo and Redo put another object in place of the open project: what is written, and what learns the server's stamp, is the one that is open.
+    const latest = () => (project && project.id === target.id ? project : target);
     const write = async (tries) => {
       dirty = false;
-      const body = { ...target };
+      const sent = latest(), body = { ...sent };
       let saved;
       try { saved = await put(body, leaving); } catch (err) {
         if (err.status !== 409 || !err.newer || !tries) throw err;
-        join(target, err.newer);
+        join(latest(), err.newer);
         return write(tries - 1);
       }
       saveFailed = false;
       // Only the fields the server owns are taken back: replacing the whole
       // project would overwrite whatever was typed while the PUT was in flight.
-      if (saved && target.id === saved.id) { target.updated_at = saved.updated_at; fill(target, saved); synced(saved); }
+      if (saved && target.id === saved.id) { latest().updated_at = sent.updated_at = saved.updated_at; fill(sent, saved); synced(saved); }
       if (onSaved) onSaved(target.id);
     };
     saving = write(3).catch((err) => {
@@ -235,7 +240,7 @@ export function createProject({ onChange, onError, onOpen, onSaved, onJoined, ke
       else if (gone === target.id) return;
       if (onError) onError(err, first);
       if (gone === target.id) return;                     // deleted elsewhere: trying again cannot help
-      if (!timer && target === project) { timer = setTimeout(() => flush(target), AGAIN); if (timer.unref) timer.unref(); }        // tried again without waiting for the next edit
+      if (!timer && latest() === project) { timer = setTimeout(() => flush(latest()), AGAIN); if (timer.unref) timer.unref(); }        // tried again without waiting for the next edit
     }).finally(() => { saving = null; });
     return saving;
   }

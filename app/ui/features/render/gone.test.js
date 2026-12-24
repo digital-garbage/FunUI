@@ -35,7 +35,7 @@ test("ratings are kept without the files: each moves to the project's past ratin
   assert.deepEqual([p.scenes.map((s) => s.rating), p.scene_renders, p.scene_variants], [["", "", ""], {}, {}]);
 });
 
-const holder = (open) => ({ project: open, edit(fn) { return fn(this.project); } });
+const holder = (open) => ({ project: open, addMade(fn) { return fn(this.project); } });
 
 test("after a restart emptied the temp folder, opening a project forgets what is gone; with no answer nothing is touched", async () => {
   const p = holder(project());
