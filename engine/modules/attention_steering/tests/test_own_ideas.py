@@ -281,7 +281,7 @@ def test_one_candidate_per_shortcut_before_more(monkeypatch):
 def test_full_dictionary_includes_history_and_all_shortcut_groups(store, monkeypatch):
     monkeypatch.setattr(client, "HISTORY_LIMIT", 2)
     groups = [[["scene", "a red kite"], ["scene", "a blue boat"]], [["scene", "a white sail"]]]
-    monkeypatch.setattr(own_ideas, "shortcut_groups", lambda: groups)
+    monkeypatch.setattr(own_ideas, "shortcut_groups", lambda: (groups, groups))
     history = [["scene", p] for p in ("a green hill", "a lighthouse", "a blue boat")]
     own_ideas._file(store).parent.mkdir(parents=True, exist_ok=True)
     own_ideas._write(own_ideas._file(store), history)
@@ -291,3 +291,33 @@ def test_full_dictionary_includes_history_and_all_shortcut_groups(store, monkeyp
     assert plan["full_dictionary"] and plan["own"] == history + [groups[0][0], groups[1][0]]
     run.prompt = "A child waits."
     assert not any(p in history + sum(groups, []) for p in client.prepare(run)[0].get("ideas", {}).get("own", []))
+
+
+def test_shortcut_alternatives_stay_separate_in_the_graph(store, monkeypatch):
+    from core import shortcuts
+    replacements = ["A red balloon floats over a long table.", "An old desk stands in a bright office."]
+    monkeypatch.setattr(shortcuts, "listing", lambda: [shortcuts.Shortcut(replacements=replacements)])
+    expected = [{p for _, p in own_ideas.cut(text)} for text in replacements]
+    assert all(len(s) >= 2 for s in expected) and expected[0].isdisjoint(expected[1])
+    for full in (False, True):
+        run = SimpleNamespace(taste=store, prompt="Still.", cond=None, note=lambda _: None,
+                              settings={"ideas_only": True, "full_dictionary": full})
+        ideas = client.prepare(run)[0]["ideas"]
+        assert {p for _, p in ideas["own"]} == set.union(*expected)
+        assert [{ideas["own"][i][1] for i in scene} for scene in ideas["together"]] == expected
+
+
+def test_full_dictionary_keeps_all_links_and_default_shares_budget(store, monkeypatch):
+    from core import shortcuts
+    monkeypatch.setattr(idea_votes, "TOGETHER", 2)
+    replacement = "An old desk stands in a bright office."
+    monkeypatch.setattr(shortcuts, "listing", lambda: [shortcuts.Shortcut(replacements=[replacement])])
+    for prompt in ("A red balloon floats over a long table.", "A grey cat sleeps on a warm stove."):
+        own_ideas.learn(store, prompt)
+    run = SimpleNamespace(taste=store, prompt="Still.", cond=None, note=lambda _: None, settings={"ideas_only": True})
+    for full, count in ((False, 2), (True, 3)):
+        run.settings["full_dictionary"] = full
+        ideas = client.prepare(run)[0]["ideas"]
+        scenes = [{ideas["own"][i][1] for i in s} for s in ideas["together"]]
+        assert len(scenes) == count
+        assert {p for _, p in own_ideas.cut(replacement)} in scenes

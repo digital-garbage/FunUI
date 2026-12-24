@@ -152,10 +152,11 @@ def shortlist(history, prompt, clips):
     return [older[(start + i) % len(older)] for i in range(HISTORY_LIMIT - recent)] + history[-recent:]
 
 
-def candidates(history, said, prompt, clips, seed, full=False):
+def candidates(history, said, prompt, clips, seed, full=False, groups=None):
     """One pass over shortcuts before seconds. Rotate overflowing groups across seeds."""
     from collections import deque
-    groups = own_ideas.shortcut_groups()
+    if groups is None:
+        groups, _ = own_ideas.shortcut_groups()
     if full:
         seen = {p for _, p in said}
         result = []
@@ -218,10 +219,11 @@ def prepare(run):
     # A prompt about to be rewritten gives no ideas: the text that replaces it does, and comes back with the clip.
     rewritten = getattr(run, "rewritten", False)
     others, said = own_ideas.learn(run.taste, "" if rewritten else run.prompt)
-    offered = []
+    offered, replacements = [], []
+    full = bool(settings.get("full_dictionary"))
     if rewritten or not own_ideas.about_children(run.prompt):
-        full = bool(settings.get("full_dictionary"))
-        offered = candidates(others, said, run.prompt, ideas.get("clips", 0), getattr(run, "seed", None), full)
+        groups, replacements = own_ideas.shortcut_groups()
+        offered = candidates(others, said, run.prompt, ideas.get("clips", 0), getattr(run, "seed", None), full, groups)
         if full:
             ideas["full_dictionary"] = True
     offered.extend(list(x) for x in said)
@@ -230,7 +232,8 @@ def prepare(run):
         actions = {phrases.key(p) for k, p in offered if k == "action"}
         ideas["order"] = idea_votes.orders(rows, local, actions, own_ideas.order(run.taste))
         ideas["mixes"], ideas["around"] = idea_votes.mixes(rows, local), idea_votes.around(rows, offered)
-        ideas["together"] = idea_votes.together(rows, own_ideas.scenes(run.taste), [] if own_ideas.about_children(run.prompt) else own_ideas.shortcut_groups(), offered)
+        ideas["together"] = idea_votes.together(rows, own_ideas.scenes(run.taste),
+                                                [] if own_ideas.about_children(run.prompt) else replacements, offered, full)
         ideas["wanted"] = idea_votes.wanted(local)
         ideas["typed"] = "" if rewritten else own_ideas.digest(run.prompt)
     lacking = own_ideas.missing(local, correction.get("words", []), run.prompt, own_ideas.cut(run.prompt))

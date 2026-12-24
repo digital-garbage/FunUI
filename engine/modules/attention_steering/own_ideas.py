@@ -266,10 +266,11 @@ def cut(prompt):
 
 def shortcut_groups():
     """Read enabled replacement text without expanding triggers or advancing the revolver.
-    Keep groups separate so a long template cannot crowd out short ones.
+    Return one group per shortcut for fair sampling, and one per replacement for
+    associations. Alternative replacements do not occur together.
     """
     from core import shortcuts
-    groups = []
+    groups, scenes = [], []
     for item in shortcuts.listing():
         if not item.enabled:
             continue
@@ -280,14 +281,18 @@ def shortcut_groups():
                 continue
             # Let the usual noun filter screen standalone words, then keep their original form.
             standalone = bool(re.fullmatch(r"[^\W\d_]{4,}", text) and text.islower() and text not in EMPTY)
+            scene = {}
             for kind, phrase in cut("a " + text if standalone else text):
                 if standalone and kind == "scene":
                     phrase = text
                 if len(phrase) <= 120:
                     pieces.setdefault(phrase, kind)
+                    scene.setdefault(phrase, kind)
+            if len(scene) > 1:
+                scenes.append([[kind, p] for p, kind in scene.items()])
         if pieces:
             groups.append([[kind, p] for p, kind in pieces.items()])
-    return groups
+    return groups, scenes
 
 
 def missing(rows, targets, prompt, said):

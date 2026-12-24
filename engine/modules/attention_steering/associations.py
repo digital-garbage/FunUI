@@ -414,14 +414,20 @@ def _bridges(held, links, allowed, mixes):
     return bonus
 
 
-def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), kept=(), order=None, before=(), mixes=None, wanted=(), context=None, local_votes=None):
+def _bad_order(key, others, order):
+    """Both directions have to be known failures before the pair is ruled out."""
+    return bool(order) and any(max(order.get((other, key), 0.), order.get((key, other), 0.)) < MESS for other in others)
+
+
+def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), kept=(), order=None, before=(), mixes=None, wanted=(), context=None, local_votes=None, chain_fit=None):
     """-> [(number of a drawn phrase in the memory, its link, whether it is the probe)]. The same seed, prompt and ratings give the same ideas.
     own: the numbers of the user's phrases. Only these are drawn; the built-in ones are what links are measured with.
     rated: how many clips of this prompt have a rating. must: the numbers of phrases ratings called missing: they are added whatever the draw says.
     kept: the numbers of phrases an earlier prompt of the clip had; none of their kinds is drawn again.
     order: {(a, b): how well b goes after a}, by phrase numbers as in keys. before: the actions of the prompt itself, which come first.
     mixes: {(a, b): how two ideas do together}, the smaller number first.
-    wanted: the kinds ratings ask to change: an idea of them is always drawn. context: what beside() says for this prompt."""
+    wanted: the kinds ratings ask to change: an idea of them is always drawn. context: what beside() says for this prompt.
+    chain_fit: optional output by phrase index, keeping the original prompt's influence at later hops."""
     rng = random.Random(seed)
     out = [(i, STRONG, False) for i in must] + [(i, float(links[held.kinds[i]][held.members[held.kinds[i]].index(i)]), False) for i in kept if i not in must]
     closed = {held.kinds[i] for i in kept}
@@ -466,6 +472,13 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), ke
             link = link + FOLLOWS * torch.tensor([max(-1., min(1., sum(order.get((b, k), 0.) for b in before))) for k in keys])
         if variations:
             fits += torch.tensor([VARIATION if i in variations else 0. for i in m])
+        if chain_fit is not None:
+            # Capture prompt evidence before pair bonuses. A strong negative link
+            # can still be a first pick in a sparse dictionary, never a free extra.
+            relevance = (link + fits).tolist()
+            for j, raw in enumerate(links[kind].tolist()):
+                if free[kind][j] and raw > -STRONG:
+                    chain_fit[m[j]] = relevance[j]
         if bridges:
             fits += torch.tensor([MIXES * bridges.get(k, 0.) for k in keys])
         if denied:
@@ -493,7 +506,7 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), ke
                      and (not _said(told, held.names[i]) or i in variations and _variation(used, held.names[i]))
                      and not (i in variations and _concepts(held.names[i]) <= used)]
             if kind == "action" and order:                                    # two that went badly in both orders are not added together
-                there = [j for j in there if not any(max(order.get((k, keys[j]), 0.), order.get((keys[j], k), 0.)) < MESS for k in had)]
+                there = [j for j in there if not _bad_order(keys[j], had, order)]
             if not there:
                 break
             # The reader caches phrases in arrival order, which can differ after a reload.
@@ -515,9 +528,12 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), ke
             first = int(share.argmax())
             if len(there) > 1 and share[first] > TOP and wish[there].min() >= 0:
                 left = score[there].double()
+                # Do not reserve exploration probability for contrary evidence.
+                left[links[kind][there] <= -STRONG] = -math.inf
                 left[first] = -math.inf
-                share = torch.softmax(left / TEMPERATURE, 0) * (1 - TOP)
-                share[first] = TOP
+                if torch.isfinite(left).any():
+                    share = torch.softmax(left / TEMPERATURE, 0) * (1 - TOP)
+                    share[first] = TOP
             pick = torch.searchsorted(torch.cumsum(share, 0), rng.random())
             j = there[min(int(pick), len(there) - 1)]
             out_of_reach[j] = True
@@ -537,7 +553,7 @@ def draw(links, held, prompt, votes, seed, own, resting=(), rated=0, must=(), ke
     return out
 
 
-def pull_in(chosen, held, prompt, own, together, votes, local_votes, resting, mixes, seed, kept=()):
+def pull_in(chosen, held, prompt, own, together, votes, local_votes, resting, mixes, seed, kept=(), *, order=None, chain_fit=None):
     """Let one of the drawn ideas bring in the next, that one the next, and so on. kept: as in draw(). -> (the ideas with the new ones, [numbers of the chain, its first one too])."""
     keys = {held.keys[i]: i for i in sorted(own | {i for i, *_ in chosen})}
     group = company.Company(together, {k: _concepts(held.names[i]) for k, i in keys.items()})
@@ -552,6 +568,10 @@ def pull_in(chosen, held, prompt, own, together, votes, local_votes, resting, mi
         if i is None or i not in own or key in drawn:
             return None
         name, kind, had = held.names[i], held.kinds[i], drawn + chain
+        if kind == "action" and _bad_order(key, had, order):
+            return None
+        if chain_fit is not None and i not in chain_fit:
+            return None
         there = [keys[k] for k in had]
         if kind in closed or kind in ("camera", "style") and any(held.kinds[x] == kind for x in there):      # two of these pull a clip apart
             return None
@@ -563,7 +583,12 @@ def pull_in(chosen, held, prompt, own, together, votes, local_votes, resting, mi
             return None
         total, weight = votes.get(key, (0., 0.))
         close = min(0., (local_votes or {}).get(key, 0.))
-        return (total + close) / (DOUBT + weight) + sum(pairs) / 2 - (.2 if key in tired else 0.)
+        # Company pulls are usually below .5. Give direct support a modest
+        # bonus and penalize drift more as the chain gets farther from the prompt.
+        relevance = chain_fit[i] if chain_fit is not None else 0.
+        anchor = .1 * min(STRONG, relevance) + .25 * min(0., relevance)
+        drift = .04 * len(chain) * max(0., 1 - max(0., relevance) / ENOUGH)
+        return (total + close) / (DOUBT + weight) + sum(pairs) / 2 - (.2 if key in tired else 0.) + anchor - drift
 
     starts = [held.keys[i] for i, *_ in chosen if held.keys[i] in group.where]
     if not starts or len(chosen) >= idea_votes.ROOM:
@@ -668,11 +693,13 @@ def add(run):
             # A streamed clip keeps the looks and the style it began with, also where its prompt changes. The rest follows the new prompt.
             kept = [i for i in held.know(encoder, tokenizer, begun) if not _against(text, held.names[i], held.kinds[i])] if text != prompt and not own_ideas.about_children(text) else []
             before = [phrases.key(p) for k, p in own_ideas.cut(text) if k == "action"]
+            chain_fit = {} if together else None
             chosen = draw(held.links(encoder, tokenizer, text), held, text, votes, seed, mine | set(kept), resting, rated, sorted(must, key=held.keys.__getitem__), sorted(kept, key=held.keys.__getitem__), order, before,
-                          mixes, set(plan.get("wanted") or ()) if text == prompt else (), beside(text, around, sent), local_votes)
+                          mixes, set(plan.get("wanted") or ()) if text == prompt else (), beside(text, around, sent), local_votes, chain_fit)
             trail = []
             if chosen and together:
-                chosen, trail = pull_in(chosen, held, text, mine, together, votes, local_votes, resting, mixes, seed, kept)
+                chosen, trail = pull_in(chosen, held, text, mine, together, votes, local_votes, resting, mixes, seed, kept,
+                                         order=order, chain_fit=chain_fit)
             trails.append([held.names[i] for i in trail])
             chosen, acts = arrange(chosen, held, order)
             rows = {i: held.rows[i] for i, *_ in chosen}

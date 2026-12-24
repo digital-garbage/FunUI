@@ -1,5 +1,6 @@
 """What rated clips say about the ideas they were given."""
 import math
+from itertools import chain, islice, zip_longest
 
 from . import own_ideas, phrases
 
@@ -230,7 +231,7 @@ def around(rows, offered):
     return [[*x, [[place[k], round(v, 3)] for k, v in got if k in place]] for x, got in zip(out, shares) if x[0]]
 
 
-def together(rows, scenes, groups, offered):
+def together(rows, scenes, groups, offered, full=False):
     """[places in offered of the phrases one prompt or shortcut mentions], for those with at least two. Rated clips stand in for prompts from before scenes were kept."""
     place = {phrases.key(p): i for i, (_, p) in enumerate(offered)}
     held, known = [], {k for s in scenes for k in s}
@@ -239,6 +240,15 @@ def together(rows, scenes, groups, offered):
         keys = [] if said is None else [int(k) for k in said.ravel() if k]
         if keys and not set(keys) <= known:
             held = own_ideas.with_scene(held, keys)
-    mentioned = [[phrases.key(p) for _, p in g] for g in groups] + held + scenes
-    found = ([place[k] for k in s if k in place] for s in mentioned[::-1])
-    return [s for s in found if len(s) > 1][:TOGETHER]
+    def eligible(source):
+        for scene in source:
+            indices = [place[k] for k in scene if k in place]
+            if len(indices) > 1:
+                yield indices
+
+    # Only eligible groups use a slot. Alternate sources so a long history cannot
+    # crowd out every shortcut, and either source can use the other's spare room.
+    history = eligible(chain(reversed(scenes), reversed(held)))
+    replacements = eligible([phrases.key(p) for _, p in group] for group in groups)
+    merged = (s for pair in zip_longest(history, replacements) for s in pair if s)
+    return list(merged if full else islice(merged, TOGETHER))

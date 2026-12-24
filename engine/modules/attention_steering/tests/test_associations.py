@@ -783,3 +783,33 @@ def test_a_chain_moves_on_instead_of_retelling_one_prompt():
     moved = sum(any(k > 5 for k in x) for x in chains if len(x) > 1)
     assert moved > .5 * sum(len(x) > 1 for x in chains)
     assert all(len(set(x)) == len(x) <= company.LONGEST and 1 not in x for x in chains)
+
+
+def test_chain_checks_orders_against_initial_and_intermediate_actions():
+    names = ["opens a box", "waves slowly", "closes the window"]
+    keys = list(map(phrases.key, names))
+    held = SimpleNamespace(names=names, keys=keys, kinds=["action"] * 3)
+    def paths(a, b, reverse):
+        order = {(keys[a], keys[b]): -1., (keys[b], keys[a]): reverse}
+        return [associations.pull_in([(0, 1., False)], held, "A room.", {0, 1, 2}, [keys[:2], keys[1:]],
+                                     {}, {}, [], {}, seed, order=order)[1] for seed in range(60)]
+    assert [0, 1, 2] in paths(0, 2, .5)
+    assert not any(paths(0, 1, -1.))
+    for start in (0, 1):
+        assert [0, 1] in paths(start, 2, -1.) and [0, 1, 2] not in paths(start, 2, -1.)
+
+
+def test_chain_uses_the_prompts_links_and_context_without_losing_the_only_choice():
+    names = ["a lamp", "a flash of lightning"]
+    keys = list(map(phrases.key, names))
+    held = SimpleNamespace(names=names, keys=keys, kinds=["scene"] * 2, members={k: [0, 1] if k == "scene" else [] for k in phrases.KINDS},
+                          unit={"scene": None})
+    def reached(link, context=0.):
+        fit = {}
+        links = {"scene": torch.tensor([5., link])}
+        associations.draw(links, held, "A room.", {}, 1, {0, 1}, context={names[1]: context}, chain_fit=fit)
+        return sum(bool(associations.pull_in([(0, 1., False)], held, "A room.", {0, 1}, [keys],
+                                             {}, {}, [], {}, seed, chain_fit=fit)[1]) for seed in range(100))
+    assert 0 == reached(-12.) < reached(-1.5) < reached(0.) < reached(2.)
+    assert reached(0., -.9) < reached(0.)
+    assert associations.draw({"scene": torch.tensor([5., -12.])}, held, "A room.", {}, 1, {1})[0][0] == 1
