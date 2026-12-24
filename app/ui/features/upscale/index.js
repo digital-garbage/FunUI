@@ -80,7 +80,7 @@ export default {
 
     app.editorSettings.push(() => {
       const page = c.region.stack({ gap: "md" });
-      const set = (k, v) => { p.setPref("upscaleRtx", { ...rtxOpts(), [k]: v }); draw(); paint(info); };
+      const set = (k, v) => { p.setPref("upscaleRtx", { ...rtxOpts(), [k]: v }); draw(); if (k === "quality" || k === "resize") paint(info); };       // only these change which rows there are; a redraw takes the cursor out of the next field
       const gone = (v) => ({ value: v, label: `${v} (missing)` });
       const never = () => p.pref("upscaleMode", "never") === "never";
       const rtxRows = (r) => {

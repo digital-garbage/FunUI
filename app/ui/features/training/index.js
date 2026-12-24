@@ -372,8 +372,11 @@ export default {
       resume();
       draw();
     }
+    // A field that saves when it is left is left first; a caption still waiting for its save goes at once.
+    const offLeave = app.dom.onWindow("pagehide", () => { app.dom.blur(); session.leave(); });
+    const offAsk = app.dom.onWindow("beforeunload", (e) => { app.dom.blur(); if (session.leave()) e.preventDefault(); });
     const offOpen = session.on(() => { try { if (session.name) localStorage.setItem("fp.training.set", session.name); } catch { /* private mode */ } });
 
-    return () => { removed = true; ui.run.active = false; clearTimeout(tagPoll); clearTimeout(runPoll); clearTimeout(syncPoll); timers.forEach(clearTimeout); if (offSession) offSession(); offOpen(); offBackend(); if (win) win.close(); };
+    return () => { removed = true; ui.run.active = false; clearTimeout(tagPoll); clearTimeout(runPoll); clearTimeout(syncPoll); timers.forEach(clearTimeout); if (offSession) offSession(); offOpen(); offLeave(); offAsk(); offBackend(); if (win) win.close(); };
   },
 };

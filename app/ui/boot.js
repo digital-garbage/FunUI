@@ -14,6 +14,7 @@ import { createMaintenance, watchRestarts } from "./shell/maintenance.js";
 import { syncSeparated } from "./shell/audio.js";
 import { createKeys } from "./shell/keys.js";
 import { createDom } from "./shell/dom.js";
+import { steady } from "./shell/steady.js";
 import { createPeek } from "./shell/peek.js";
 import { createDock } from "./shell/dock.js";
 import { hostFor } from "./shell/mounts.js";
@@ -97,6 +98,7 @@ app.dom.onWindow("pagehide", () => { app.dom.blur(); project.leave(); });
 // The last edit of a big project needs the page a moment longer: the browser asks before closing, and the save finishes meanwhile.
 app.dom.onWindow("beforeunload", (e) => { app.dom.blur(); if (project.atRisk) { project.leave(); e.preventDefault(); } });
 app.dom.onPage("visibilitychange", () => { if (document.visibilityState === "hidden") project.leave(); });
+steady();
 // A file dropped outside a drop zone must not make the browser open it and leave the page (and the unsaved work in it).
 for (const type of ["dragover", "drop"]) window.addEventListener(type, (e) => { if (e.dataTransfer && [...(e.dataTransfer.types || [])].includes("Files")) e.preventDefault(); });
 window.FunUI = { frame, settings, app, ...result };

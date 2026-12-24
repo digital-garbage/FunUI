@@ -37,6 +37,22 @@ test("the upscale-model flag is up while a model job runs and down after it, als
 });
 
 
+test("with RTX, a change of width leaves the other fields where they are, a change of quality shows its own rows", async () => {
+  const { app } = rig("", async () => ({}));
+  const kept = { upscaleMode: "button", upscaleEngine: "rtx", upscaleRtx: { resize: "size" } };
+  Object.assign(app.project, { pref: (k, d) => kept[k] ?? d, setPref: (k, v) => { kept[k] = v; } });
+  app.api.upscaleModels = async () => ({ models: [], rtx: { qualities: ["high"] }, rtx_offered: true });
+  const page = app.editorSettings[0]();
+  document.body.append(page.node);
+  await new Promise((r) => setTimeout(r, 10));
+  const field = (name) => page.node.querySelector(`input[aria-label="${name}"]`), height = field("Height");
+  assert.ok(height);
+  field("Width").value = "1280"; field("Width").dispatchEvent(new window.Event("change", { bubbles: true }));
+  assert.equal(kept.upscaleRtx.width, 1280);
+  assert.equal(field("Height"), height, "the next field is still the same one");
+  page.node.remove();
+});
+
 test("an upscale of a take that is not on the clip any more says so, instead of naming the clip", async () => {
   let release;
   const { app, host } = rig("4x.safetensors", () => new Promise((r) => { release = r; })), doc = app.project.project;

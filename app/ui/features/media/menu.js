@@ -70,7 +70,7 @@ export function mediaMenu({ app, items, picked, slotOf, say, warn, redraw, refre
     };
   }
 
-  const pin = (item) => { const s = slotOf(item.id); return s && s.n <= 16 ? [{ id: "pin", label: `Pin this reference to slot R${s.ord}`, checked: s.pinned, title: "The same picture keeps this number in every scene." }] : []; };
+  const pin = (item) => { const s = slotOf(item.id); return s && s.n <= 16 ? [{ id: "pin", label: `Pin this reference to slot R${s.ord}`, checked: s.pinned, title: "The same picture keeps this place in every scene. The numbers in a prompt count without gaps: with nothing before it, it is Picture 1." }] : []; };
 
   async function save(changes) {
     try { for (const [id, tags] of changes) await app.api.setMediaTags(id, tags); } catch (err) { warn(`The tags were not saved: ${err.message}`); }

@@ -2,6 +2,7 @@
 // A caption edited on screen is the truth: the server's copy follows a moment later, and tagger results are merged in by the window, not written behind its back.
 
 const SAVE_AFTER = 600;
+const KEEPALIVE = 60000;          // bytes: browsers refuse a request that outlives its page over 64 KiB
 
 export const LABEL_WORDS = { own: "Your media", liked: "Liked", disliked: "Disliked", bad_composition: "Bad composition", bad_image: "Bad image" };
 export const LABEL_TONES = { own: "neutral", liked: "good", disliked: "bad", bad_composition: "bad", bad_image: "bad" };
@@ -22,25 +23,36 @@ export const clipWords = (info) => (info ? `${info.frames} f · ${info.fps} fps`
 export function makeSession(api) {
   const listeners = new Set();
   const s = { name: "", doc: null, sets: [], error: "", saving: false, state: null };
-  let timer = null, queued = null;
+  let timer = null, queued = null, sending = null;
 
   const emit = () => listeners.forEach((f) => f());
   s.on = (f) => { listeners.add(f); return () => listeners.delete(f); };
   s.emit = emit;
 
-  async function push() {
+  const small = (doc) => new Blob([JSON.stringify(doc)]).size < KEEPALIVE;
+  async function push(leaving) {
     if (!queued) return;
     const { name, doc } = queued;
     queued = null;
+    const mine = sending = { name, doc };
     const was = s.error;
     s.saving = true;
-    try { await api.trainSaveSet(name, doc); s.error = ""; } catch (err) {
+    try { await api.trainSaveSet(name, doc, leaving === true && small(doc)); s.error = ""; } catch (err) {
       s.error = `Could not save the set: ${err.message}`;
       if (!(err.status >= 400 && err.status < 500)) queued = queued || { name, doc };       // nothing was refused, it only did not arrive: the next save takes it along
     }
     s.saving = false;
+    if (sending === mine) sending = null;
     if (s.error !== was) emit();                    // a saved edit changes nothing on screen; redrawing would take the cursor out of the box being typed in
   }
+  /** The page is closing: what is not saved yet goes now. -> true when that needs the page a moment longer, because the set is big. */
+  s.leave = () => {
+    queued = queued || sending;                      // a save still on its way ends with the page, so it goes again
+    const doc = queued && queued.doc; 
+    clearTimeout(timer);
+    push(true);
+    return Boolean(doc) && !small(doc);
+  };
   s.flush = async () => { clearTimeout(timer); timer = null; await push(); };
   /** For work that reads the saved set on the server: the edits are written, or this says that they could not be. */
   s.stored = async () => { await s.flush(); if (queued) throw new Error("The training set could not be saved, so this was not started: it would use an older version. Check the connection and try again."); };

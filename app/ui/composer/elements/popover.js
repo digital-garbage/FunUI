@@ -238,7 +238,8 @@ define("autocomplete", "default", ({ input, source, onPick, minChars = 1 } = {})
           el("span", { cls: "cx-menu-label", text: item.label }),
           item.hint ? el("span", { cls: "cx-menu-hint", text: item.hint }) : null,
         ].filter(Boolean),
-        on: { click: () => { if (onPick) onPick(item); close(); } },
+        on: { mousedown: (e) => e.preventDefault(),          // the cursor stays in the field, so typing goes on where it was
+              click: () => { if (onPick) onPick(item); close(); } },
       }));
     });
     live.reposition();

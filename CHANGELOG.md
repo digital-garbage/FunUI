@@ -30,6 +30,10 @@ What is new in each version, in plain words. Newest first.
 - A backend on this computer that closes in the middle of a run is noticed within seconds.
 - **Transition…** is greyed on the last clip, where there is nothing to blend into, and **Restart backend** while no backend is connected.
 - A name or number still being typed is saved when the page is closed.
+- Typing goes on in the prompt after a click on a suggested shortcut.
+- Going from one field straight to the next, or to a button, always works: the click is no longer lost when the first field saves.
+- A chat message whose answer fails comes back to the box, also when another tab of Composer was opened meanwhile.
+- Captions, the prefix and the name of a LoRA in Training are saved when the page is closed or loaded again.
 - **Video input** in the Project tab works again: a reference video is cropped, resized and cut to the chosen frames on this computer, and the run gets the finished clip. Its settings are greyed out while it is off, and offer the size the project really uses.
 - Changing the model in Settings picks that model's own files instead of keeping the last model's.
 - Streaming in SparkStreamer mode without its adapter file is refused before the run, and no longer runs in Plain mode instead.

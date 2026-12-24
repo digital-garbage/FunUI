@@ -38,6 +38,20 @@ const zOf = (node) => Number(node.closest("[style*='z-index']")?.style.zIndex ||
 
 // --- the bug v4 had ---------------------------------------------------------
 
+test("a press on a suggestion leaves the cursor in the field", () => {
+  const input = composer.input.md({}), picked = [];
+  document.body.appendChild(input.node);
+  const ac = composer.autocomplete.default({ input, source: () => [{ label: "rooftop" }], onPick: (item) => picked.push(item.label), minChars: 1 });
+  input.node.value = "r";
+  fire(input.node, "input");
+  const row = document.querySelector(".cx-autocomplete button"), press = new window.MouseEvent("mousedown", { bubbles: true, cancelable: true });
+  row.dispatchEvent(press);
+  assert.equal(press.defaultPrevented, true);
+  row.click();
+  assert.deepEqual(picked, ["rooftop"]);
+  ac.destroy(); input.node.remove();
+});
+
 test("Escape inside a modal closes the autocomplete first, then the modal", () => {
   // v4's modal and its autocomplete each owned an Escape handler, so one press
   // closed both and you lost the dialog you were filling in.

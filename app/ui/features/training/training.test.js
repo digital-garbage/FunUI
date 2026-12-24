@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { setupDom, teardownDom } from "../../composer/tests/_dom.js";
+import { createDom } from "../../shell/dom.js";
 import { addTags, bulk, frequency, joinTags, splitTags } from "./captions.js";
 
 let feature;
@@ -34,7 +35,7 @@ function fake({ enabled = true } = {}) {
     media: async () => ({ media: [{ id: "bbbbbbbbbbbb", name: "a.png", kind: "image" }, { id: "dddddddddddd", name: "s.wav", kind: "audio" }] }),
     uploadMedia: async () => ({ media: [], problems: [] }),
   };
-  const app = { api, dom: {}, pipeline: { slots: () => [{ id: "model" }] }, say: () => {}, on: () => () => {} };
+  const app = { api, dom: createDom(), pipeline: { slots: () => [{ id: "model" }] }, say: () => {}, on: () => () => {} };
   return { api, app, calls, doc, run };
 }
 
@@ -769,4 +770,32 @@ test("an edit the server refused is told once and does not hold the set open", a
   assert.match(s.error, /No such set/);
   await s.open("dogs");
   assert.equal(s.name, "dogs");
+});
+
+test("what is typed last is saved when the page closes: a save on its way goes again, a big set asks for a moment", async () => {
+  const { makeSession } = await import("./state.js");
+  const sent = [];
+  const s = makeSession({ trainSet: async () => ({ items: [{ caption: "" }] }), trainSaveSet: (name, doc, keep) => { sent.push([doc.items[0].caption.length, keep]); return new Promise(() => {}); } });
+  await s.open("cats");
+  assert.equal(s.leave(), false);
+  assert.deepEqual(sent, [], "nothing to save");
+  s.edit((d) => { d.items[0].caption = "grey"; });
+  s.flush();                                         // on its way, and never answered
+  assert.equal(s.leave(), false);
+  s.edit((d) => { d.items[0].caption = "x".repeat(70000); });
+  assert.equal(s.leave(), true);
+  assert.deepEqual(sent, [[4, false], [4, true], [70000, false]]);
+});
+
+test("the Training window leaves the field being typed in when the page closes", async () => {
+  const f = fake(), { button, off } = await open(f);
+  button.click(); await wait();
+  f.app.dom.blur();
+  const field = document.createElement("input");
+  let left = 0;
+  field.addEventListener("blur", () => { left += 1; });
+  document.body.append(field); field.focus();
+  window.dispatchEvent(new window.Event("pagehide"));
+  assert.equal(left, 1);
+  field.remove(); off();
 });

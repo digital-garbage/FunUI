@@ -37,10 +37,10 @@ export async function streamEvents(path, body, onEvent) {
   return result;
 }
 
-export async function call(method, path, body) {
+export async function call(method, path, body, keepalive = false) {
   const res = await fetch(BASE + path, {
     method, headers: body === undefined ? {} : { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined ? undefined : JSON.stringify(body), ...(keepalive ? { keepalive } : {}),          // it arrives although the page is closing
   });
   const payload = await res.json().catch(() => null);
   if (!res.ok) throw Object.assign(new Error(why(res, payload)), { status: res.status, body: payload });      // status: a refusal (4xx) is not an outage
@@ -179,7 +179,7 @@ export const api = {
   trainSets: () => call("GET", `${TRAIN}/sets`),
   trainCreateSet: (name) => call("POST", `${TRAIN}/sets`, { name }),
   trainSet: (name) => call("GET", `${TRAIN}/sets/${encodeURIComponent(name)}`),
-  trainSaveSet: (name, doc) => call("PUT", `${TRAIN}/sets/${encodeURIComponent(name)}`, doc),
+  trainSaveSet: (name, doc, keepalive) => call("PUT", `${TRAIN}/sets/${encodeURIComponent(name)}`, doc, keepalive),
   trainDeleteSet: (name) => call("DELETE", `${TRAIN}/sets/${encodeURIComponent(name)}`),
   trainAdd: (name, entries) => call("POST", `${TRAIN}/sets/${encodeURIComponent(name)}/add`, { entries }),
   trainClips: (srcs) => call("POST", `${TRAIN}/clips`, { srcs }),

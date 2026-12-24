@@ -263,6 +263,29 @@ test("a message that failed comes back above the one being written meanwhile", a
   } finally { off.forEach((f) => f()); teardownDom(); }
 });
 
+test("a tab opened again shows the message still being answered, and gets it back when that fails", async () => {
+  setupDom();
+  const off = [];
+  try {
+    let fail;
+    const gate = new Promise((_, no) => { fail = no; });
+    const app = { project: { project: { id: "left", scenes: [] }, pref: (k, d) => d, setPref: () => {} }, lastRun: { n: 0 }, selection: {}, dom: createDom(),
+      pipeline: { slots: () => [{ node: "FunUIEnhancePrompt", inputs: { to_chat: true, engine_model: "a/b" } }], subscribe: () => () => {} },
+      api: { enhancerRuns: async () => { throw new Error("connection lost"); }, enhancerLive: async () => ({}), enhancerChatStream: async () => gate }, on: () => () => {} };
+    const first = [], page = chat(app, (f) => first.push(f));
+    const box = (at) => at.node.querySelector("textarea[aria-label=Message]"), send = (at) => [...at.node.querySelectorAll("button")].find((b) => b.textContent.includes("Send"));
+    box(page).value = "a long message"; box(page).dispatchEvent(new window.Event("input"));
+    send(page).click();
+    await new Promise((r) => setTimeout(r, 10));
+    first.forEach((f) => f());
+    const again = chat(app, (f) => off.push(f));
+    assert.deepEqual([send(again).disabled, box(again).value, /a long message/.test(again.node.textContent)], [true, "", true]);
+    fail(new Error("out of memory"));
+    await new Promise((r) => setTimeout(r, 30));
+    assert.deepEqual([send(again).disabled, box(again).value], [false, "a long message"]);
+  } finally { off.forEach((f) => f()); teardownDom(); }
+});
+
 test("one comment can be removed, and only that one", async () => {
   setupDom();
   const off = [];
